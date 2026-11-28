@@ -371,7 +371,10 @@ wrong-PIN count, its time and the lock for the household (`pin_failed_count`,
 `GET /api/households/{id}/pin-lock` (`households.manage`) answers `lockedUntil`, the
 lock's end while it is in force and otherwise null, and nothing else; the panel's PIN
 form shows it as a warning with **Clear lock** when a PIN is set, and a lock read that
-fails shows nothing. `POST /api/households/{id}/pin-lock/clear` (`households.manage`,
+fails shows nothing. At the lock's end by the staff device's clock the panel hides the
+warning and reads the lock again; while the server still answers the same end it shows
+the warning again and reads it every 30 seconds, so a device clock that runs ahead
+still shows a lock the server holds. `POST /api/households/{id}/pin-lock/clear` (`households.manage`,
 with the household's `revision`) starts the count again and lifts the lock, also when
 nothing was locked, advances the revision and writes `household.pin_lock.cleared`
 (`before.lockedUntil`, the stored end or null). No household response carries the

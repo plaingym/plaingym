@@ -571,6 +571,32 @@ describe('a household\'s PIN lock after wrong guesses', () => {
     const found = await service.lookup(gymA, { name: tag, pin: leeson.pin });
     expect(found.status === 'select_member' && found.members.map((member) => member.id)).toEqual([leeson.parent.id, leeson.child.id]);
   });
+  describe('a member typing a name another household carries', () => {
+    /** Household "Garcia…" has a member named "Maria Lopez…"; household "Lopez…" carries her surname as its name. */
+    const homes = async () => {
+      const tag = uuidv7().slice(-6), garcia = await family(gymA, `Garcia${tag}`, '1111'), lopez = await family(gymA, `Lopez${tag}`, '2222');
+      await factory('members', gymA, { householdId: garcia.id, firstName: 'Maria', lastName: lopez.name, status: 'active' });
+      return { garcia, lopez };
+    };
+    it('gets the front desk for her right PIN, which counts on the named household and not on hers', async () => {
+      const { garcia, lopez } = await homes();
+      const heard = vi.fn();
+      expect(await service.lookup(gymA, { name: lopez.name, pin: garcia.pin }, heard)).toEqual(frontDesk);
+      expect(heard).toHaveBeenCalledExactlyOnceWith('compared');
+      expect(await lockState(lopez.id)).toMatchObject({ count: 1, failedAt: clock.now() });
+      expect(await lockState(garcia.id)).toMatchObject({ count: 0, until: null, failedAt: null });
+    });
+    it('still counts a PIN matching no household on the named one only, and finds it by its own PIN', async () => {
+      const { garcia, lopez } = await homes();
+      const heard = vi.fn();
+      expect(await service.lookup(gymA, { name: lopez.name, pin: '9999' }, heard)).toEqual(frontDesk);
+      expect(heard).toHaveBeenCalledExactlyOnceWith('compared');
+      expect(await lockState(lopez.id)).toMatchObject({ count: 1, failedAt: clock.now() });
+      expect(await lockState(garcia.id)).toMatchObject({ count: 0, failedAt: null });
+      const found = await service.lookup(gymA, { name: lopez.name, pin: lopez.pin });
+      expect(found.status === 'select_member' && found.members.map((member) => member.id)).toEqual([lopez.parent.id, lopez.child.id]);
+    });
+  });
   it('finds no other household through a named search when the named household\'s PIN is cleared meanwhile', async () => {
     const tag = 'Ann' + uuidv7().slice(-6);
     const lee = await family(gymA, `${tag} Lee`, '1111'), leeson = await family(gymA, `${tag} Leeson`, '2222');

@@ -87,6 +87,8 @@ function DeleteHousehold({ household, onDeleted }: { household: c.Household; onD
     <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(() => memberRequest(c.membersContracts.deleteHousehold.response, `/api/households/${household.id}`, 'DELETE', { revision: household.revision }), onDeleted)}>{text('deleteHousehold')}</Button><ErrorMessage error={state.error}/>
   </div>;
 }
+/** How often the panel reads a lock again once this device's clock says it ended but the server still holds it. */
+const pinLockRecheckMs = 30_000;
 function PinForm({ household, gymId }: { household: c.Household; gymId: string }) {
   const [pin, setPin] = useState(''), state = useMemberSave(), { instantLabel } = useGymTime();
   // What the last save did; the household query refetches after it, so `household.pinSet` follows.
@@ -96,16 +98,19 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
   const lock = useQuery({ queryKey: ['members', gymId, 'household-pin-lock', household.id], enabled: household.pinSet,
     queryFn: ({ signal }) => memberRequest(c.householdPinLockResponseSchema, `/api/households/${household.id}/pin-lock`, 'GET', undefined, signal) });
   const lockedUntil = household.pinSet ? lock.data?.data.lockedUntil ?? null : null;
-  // A lock ends on its own: at its end the notice goes and the lock is read again, so a profile left open never
-  // shows an ended lock.
-  const [ended, setEnded] = useState<string | null>(null), refetchLock = lock.refetch;
+  // A lock ends on its own: at its end by this device's clock the notice goes and the lock is read again, so a
+  // profile left open never shows an ended lock. The server answers a lock only while it holds it, so a fresh answer
+  // with the same end shows the notice again (this device's clock runs ahead), and the lock is read again every
+  // `pinLockRecheckMs` until it answers no lock or another end.
+  const [ended, setEnded] = useState<{ until: string; at: number } | null>(null), refetchLock = lock.refetch;
+  const dataAt = lock.dataUpdatedAt, rechecking = lockedUntil !== null && ended?.until === lockedUntil;
   useEffect(() => {
     if (!lockedUntil) return;
-    const timer = setTimeout(() => { setEnded(lockedUntil); void refetchLock(); },
-      Math.min(Math.max(Date.parse(lockedUntil) - Date.now(), 0), 2 ** 31 - 1));
+    const timer = setTimeout(() => { setEnded({ until: lockedUntil, at: dataAt }); void refetchLock(); },
+      rechecking ? pinLockRecheckMs : Math.min(Math.max(Date.parse(lockedUntil) - Date.now(), 0), 2 ** 31 - 1));
     return () => clearTimeout(timer);
-  }, [lockedUntil, refetchLock]);
-  const locked = lockedUntil !== null && lockedUntil !== ended;
+  }, [lockedUntil, refetchLock, rechecking, dataAt, ended]);
+  const locked = lockedUntil !== null && !(rechecking && dataAt <= ended.at);
   const submit = (clear: boolean) => { setSaved(null); setLockCleared(false); void state.save(async () => {
     const result = await memberRequest(c.setHouseholdPinResponseSchema, `/api/households/${household.id}/pin`, 'PUT', c.setHouseholdPinRequestSchema.parse({ revision: household.revision, pin: clear ? null : pin }));
     setSaved({ cleared: clear, shared: result.sharedPin });

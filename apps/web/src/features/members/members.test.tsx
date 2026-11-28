@@ -219,7 +219,8 @@ describe('member admin UI', () => {
     const lockPath = `/api/households/${homeId}/pin-lock`, until = '2099-01-15T18:45:00Z';
     const notice = /Name-and-PIN check-in is locked until/;
     /** The household with a PIN and the lock read answering `lock` (a throw for a failed read). */
-    const answer = (lock: () => { data: { lockedUntil: string | null } }, pinSet = true) => {
+    type Lock = { data: { lockedUntil: string | null } };
+    const answer = (lock: () => Lock | Promise<Lock>, pinSet = true) => {
       const fallback = vi.mocked(memberRequest).getMockImplementation()!;
       vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => path === lockPath ? lock()
         : path === `${lockPath}/clear` ? { data: household(pinSet) }
@@ -240,17 +241,44 @@ describe('member admin UI', () => {
       await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
       expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
     });
-    it('drops the notice when the lock ends, without a reload, and reads the lock again', async () => {
+    const reads = () => vi.mocked(memberRequest).mock.calls.filter((call) => call[1] === lockPath).length;
+    it('drops the notice at the lock\'s end, without a reload, and keeps it gone when the lock read answers none', async () => {
       const soon = new Date(Date.now() + 1000).toISOString();
-      answer(() => ({ data: { lockedUntil: soon } }));
+      let lockedUntil: string | null = soon;
+      answer(() => ({ data: { lockedUntil } }));
       view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
       expect(await screen.findByText(notice)).toBeDefined();
-      const reads = () => vi.mocked(memberRequest).mock.calls.filter((call) => call[1] === lockPath).length, before = reads();
-      // The read still answers the ended time, as a cached answer would: the notice goes anyway.
+      const before = reads();
+      lockedUntil = null;
       await waitFor(() => expect(screen.queryByText(notice)).toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(reads()).toBe(before + 1));
       expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
-      await waitFor(() => expect(reads()).toBeGreaterThan(before));
       expect(screen.getByText('A PIN is set.')).toBeDefined();
+    });
+    it('shows a lock again that the server still answers after this device\'s clock says it ended, and reads it every 30 seconds', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        // The server's clock is behind this device's: every read answers the same end, one second ahead of when the panel opened.
+        const soon = new Date(Date.now() + 1000).toISOString();
+        let gate: Promise<void> = Promise.resolve();
+        answer(async () => { await gate; return { data: { lockedUntil: soon } }; });
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        const before = reads();
+        // Hold the re-read, so the hidden notice can be seen.
+        let open = () => {};
+        gate = new Promise((resolve) => { open = resolve; });
+        await waitFor(() => expect(screen.queryByText(notice)).toBeNull(), { timeout: 3000 });
+        expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        open();
+        expect(await screen.findByText(notice)).toBeDefined();
+        expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
+        expect(reads()).toBe(before + 1);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await waitFor(() => expect(reads()).toBe(before + 2));
+        expect(await screen.findByText(notice)).toBeDefined();
+      } finally { vi.useRealTimers(); }
     });
     it('shows no notice without a lock in force, and the PIN form works', async () => {
       answer(() => ({ data: { lockedUntil: null } }));
