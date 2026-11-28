@@ -76,10 +76,10 @@ being sent a failed load isn't read again by a window focus or reconnect. A port
 with no section to list (the household picker, or a household still loading) has
 no menu. A second move by the server while a household is loading keeps that layout until the household lists have
 been read again.
-The **Account** button takes the focus only in the render in which a view change (another of the shell's views, or
-another page) removed the header or sidebar control that held it; a view with no header leaves that to the next one.
-A control removed without a view change, such as a theme choice in a closing menu, is forgotten when the portal next
-renders that view. A link chosen in the phone menu leaves the focus on **Menu**.
+When the header or sidebar control that held the focus is removed and the focus fell to the page, such as the
+household switcher once one household is left or a theme choice in a closing menu, the **Account** button takes it at
+once; a view with no header leaves that to the next one. A link chosen in the phone menu leaves the focus on **Menu**,
+and so does a path change that closes the open phone menu while the menu holds the focus.
 The root layout supplies the source-code footer.
 
 The home page summarizes the next booked, scheduled class within 30 days (not a

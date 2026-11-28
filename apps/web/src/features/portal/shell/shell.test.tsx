@@ -17,8 +17,16 @@ import { portalNavigation } from './shell.js';
 // Keep shell request-order assertions independent of home summaries, covered in home.test.tsx and End-to-end.
 vi.mock('./home.js', () => ({ PortalHome: () => <h1>Welcome to your member portal</h1> }));
 
+/** Navigation entries a test registers beside the built-in ones. */
+const added = vi.hoisted(() => ({ portalNav: [] as NavigationEntry[] }));
+vi.mock('../../../lib/registries.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../../../lib/registries.js')>();
+  return { ...real, createRegistries: () => real.createRegistries([{ portalNav: added.portalNav }]) };
+});
+
 afterEach(() => {
   cleanup();
+  added.portalNav = [];
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1209,32 +1217,96 @@ it('leaves the focus on the link of the sidebar, which no phone menu holds, when
   await settled();
   expect(document.activeElement).toBe(sidebarLink());
 });
-it('forgets a theme choice that a closing account menu removed with no view change', async () => {
+it('moves the focus to Account at once when a closing account menu removes the focused theme choice', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   await screen.findByRole('heading', { name: 'Welcome to your member portal' });
   await act(() => f.router.navigate({ to: '/portal/account' }));
+  await act(() => f.router.navigate({ to: '/portal/household' }));
   await user.click(accountButton());
   await user.click(screen.getByRole('radio', { name: 'Light' }));
   expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Light' }));
   // Browser Back changes the page first; the menu then closes and removes the focused choice.
   await act(async () => { f.router.history.back(); });
   await waitFor(() => expect(screen.queryByRole('radio')).toBeNull());
-  expect(document.activeElement).toBe(document.body);
-  // The lists answer with a new name, so the portal renders again in the same view.
+  expect(f.router.state.location.pathname).toBe('/portal/account');
+  expect(document.activeElement).toBe(accountButton());
+  // Back again, with nothing focused in between, moves no focus.
+  const focused = vi.fn();
+  document.addEventListener('focusin', focused);
+  try {
+    await act(async () => { f.router.history.back(); });
+    await waitFor(() => expect(f.router.state.location.pathname).toBe('/portal'));
+    await settled();
+    expect(focused).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(accountButton());
+  } finally { document.removeEventListener('focusin', focused); }
+});
+/** The household lists from here on: the open household alone, or both with the second one renamed. */
+function listsBecome(f: ReturnType<typeof portal>, households: { householdId: string; name: string; role: string }[]) {
   const answer = f.fetcher.getMockImplementation()!;
   f.fetcher.mockImplementation(async (path, init) => path !== '/api/portal/households' ? answer(path, init)
-    : Response.json({ data: { current: ids.first, households: [{ householdId: ids.first, name: 'Alder household', role: 'payer' }, { householdId: ids.second, name: 'Cedar household', role: 'member' }] } }));
-  await act(() => f.cache.refetchQueries({ queryKey: portalHouseholdsKey(portalLoginKey(ids.user, ids.user)) }));
+    : Response.json({ data: { current: ids.first, households } }));
+  return act(() => f.cache.refetchQueries({ queryKey: portalHouseholdsKey(portalLoginKey(ids.user, ids.user)) }));
+}
+it('moves the focus to Account when a read of the lists leaves one household and removes the focused switcher', async () => {
+  const f = portal(ids.first);
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  const switcher = screen.getByRole('combobox');
+  act(() => switcher.focus());
+  await listsBecome(f, [{ householdId: ids.first, name: 'Alder household', role: 'payer' }]);
+  await waitFor(() => expect(switcher.isConnected).toBe(false));
+  expect(document.activeElement).toBe(accountButton());
+});
+it('leaves the focus on a control that stays when the same view renders again', async () => {
+  const f = portal(ids.first);
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  const switcher = screen.getByRole('combobox');
+  act(() => switcher.focus());
+  await listsBecome(f, [{ householdId: ids.first, name: 'Alder household', role: 'payer' }, { householdId: ids.second, name: 'Cedar household', role: 'member' }]);
   await screen.findByRole('option', { name: 'Cedar household' });
+  expect(document.activeElement).toBe(switcher);
+});
+it.each(['the focused payer-only link', 'a page button'] as const)('handles a role change that removes a sidebar link while %s has the focus', async focused => {
+  // No built-in section is the account holder's alone, so one is added.
+  added.portalNav = [{ id: 'portalNav.payer-only', href: '/portal/billing', labelKey: 'portal/shell:rolePayer', enabled: true, order: 100, permission: { kind: 'member', capability: 'billing.manage' } }];
+  const f = portal(ids.first);
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  const link = within(screen.getByRole('navigation', { name: 'Member navigation' })).getByRole('link', { name: 'Account holder' });
+  // The stand-in home page has no control of its own.
+  const control = focused === 'a page button' ? screen.getByRole('main').appendChild(document.createElement('button')) : link;
+  if (focused === 'a page button') act(() => link.focus());
+  act(() => control.focus());
+  expect(document.activeElement).toBe(control);
+  const answer = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async (path, init) => path !== '/api/portal/context' ? answer(path, init)
+    : Response.json({ data: { role: 'member', memberId: ids.member }, householdId: ids.first }));
+  await focusAgain();
+  await waitFor(() => expect(link.isConnected).toBe(false));
+  expect(document.activeElement).toBe(focused === 'a page button' ? control : accountButton());
+});
+it('leaves the focus on Menu when browser Back closes the phone menu that holds it', async () => {
+  const f = portal(ids.first), user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await act(() => f.router.navigate({ to: '/portal/account' }));
+  act(() => menuToggle().focus());
+  await user.keyboard('{Enter}');
+  await user.tab();
+  const links = within(screen.getByRole('navigation', { name: 'Member navigation' })).getAllByRole('link');
+  expect(document.activeElement).toBe(links[1]);
+  await act(async () => { f.router.history.back(); });
+  await waitFor(() => expect(menuToggle().getAttribute('aria-expanded')).toBe('false'));
+  expect(f.router.state.location.pathname).toBe('/portal');
+  expect(document.activeElement).toBe(menuToggle());
+});
+it('leaves the focus on a sidebar link, with no phone menu open, when browser Back changes the page', async () => {
+  const f = portal(ids.first);
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await act(() => f.router.navigate({ to: '/portal/account' }));
+  act(() => sidebarLink().focus());
+  await act(async () => { f.router.history.back(); });
+  await waitFor(() => expect(f.router.state.location.pathname).toBe('/portal'));
   await settled();
-  expect(document.activeElement).toBe(document.body);
-  // The choice is forgotten, so a later view change moves no focus either.
-  f.fetcher.mockImplementation(answer);
-  const held = await moveWithContextHeld(f);
-  await waitFor(() => expect(screen.queryByRole('banner')).toBeNull());
-  await act(async () => held.settle());
-  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
-  expect(document.activeElement).toBe(document.body);
+  expect(document.activeElement).toBe(sidebarLink());
 });
 it('keeps the mark through the failed-load view for the next view with a header', async () => {
   const f = portal(ids.first);

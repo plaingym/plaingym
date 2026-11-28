@@ -104,8 +104,10 @@ export function HouseholdPicker({ households, onChoose, pending = false, failed 
       </Button></li>)}</ul>
   </Page>;
 }
-export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, account = false }:
+export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, account = false, onElementsChange }:
   { name: string; person?: string; scope?: PortalContext['role']; entries: readonly NavigationEntry[]; children: ReactNode; onSignOut(): void; signingOut?: boolean; switcher?: ReactNode;
+    /** Told when elements come or go anywhere in the layout, a render of a child alone included. Pass a stable function. */
+    onElementsChange?(): void;
     /** What the page area says above a sign-out failure. */
     notices?: ReactNode;
     /** A sign-out failure. It has its own place above the page, so it stays mounted while the page's content changes. */
@@ -114,6 +116,12 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
     account?: boolean }) {
   const [open, setOpen] = useState(false), [online, setOnline] = useState(navigator.onLine);
   const root = useRef<HTMLDivElement>(null), header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!onElementsChange) return;
+    const observer = new MutationObserver(() => onElementsChange());
+    observer.observe(root.current!, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [onElementsChange]);
   // A menu with nothing to list closes, so it never holds the page, and the focus its link or button held goes to the account menu.
   useLayoutEffect(() => {
     if (!open || entries.length) return;
@@ -131,7 +139,14 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
   const pathname = useRouterState({ select: state => state.location.pathname });
   // The banner and React Query's reads follow the same answer.
   const update = useCallback(() => { setOnline(navigator.onLine); onlineManager.setOnline(navigator.onLine); }, []);
-  useEffect(() => setOpen(false), [pathname]);
+  // Another page closes the phone menu. A focus inside it would be hidden with it, so it goes back to the Menu button.
+  const menuPath = useRef(pathname);
+  useEffect(() => {
+    if (menuPath.current === pathname) return;
+    menuPath.current = pathname;
+    if (open && nav.current?.contains(document.activeElement)) menuButton.current?.focus();
+    setOpen(false);
+  }, [pathname, open]);
   // Navigation checks again, in case an event was missed. A layout effect runs before the new page's reads start.
   useLayoutEffect(update, [pathname, update]);
   useEffect(() => {
@@ -324,19 +339,15 @@ function AuthenticatedPortal() {
     document.addEventListener('focusin', remember); document.addEventListener('pointerdown', forget, true);
     return () => { document.removeEventListener('focusin', remember); document.removeEventListener('pointerdown', forget, true); };
   }, []);
-  // The view on screen, as the branch that renders it and the pathname, and the one the last commit showed.
-  const view = useRef(''), lastView = useRef('');
-  // A view that replaces another may take the focused header or sidebar control with it, so the account menu takes the
-  // focus. A view with no header leaves the mark for the next one. A control removed while its view stays (a closing menu's
-  // theme choice) is forgotten at the next render of that view, so no view after it moves the focus for it.
-  useLayoutEffect(() => {
-    const changed = view.current !== lastView.current;
-    lastView.current = view.current;
+  // When that control is removed and the focus fell to the page, the account menu takes it. A view with no header leaves
+  // the mark for the next one.
+  const refocus = useCallback(() => {
     if (!chromeFocus.current || chromeFocus.current.isConnected) return;
-    const account = document.querySelector<HTMLElement>('[data-portal-chrome] [aria-controls="account-menu"]');
-    if (changed) { if (document.activeElement === document.body) account?.focus(); }
-    else if (account) chromeFocus.current = null;
-  });
+    if (document.activeElement && document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>('[data-portal-chrome] [aria-controls="account-menu"]')?.focus();
+  }, []);
+  // Checked after every render of the shell; the layout reports the elements that come and go without one.
+  useLayoutEffect(refocus);
   // The failed-load view's status, present only while that view is on screen.
   const failedStatus = useRef<HTMLParagraphElement>(null);
   // A refetch that fails keeps the portal up: only a first load with nothing to show is an error page.
@@ -354,25 +365,18 @@ function AuthenticatedPortal() {
   // A retry or a household choice puts that message away. A sign-out still being sent is left alone, so its failure is told.
   const clearSignOutError = () => { if (signOut.isError) signOut.reset(); };
   // The status is mounted with the view, so a sign-out sent from here is announced, and a retry waits for it.
-  const failed = (retry: () => void) => {
-    view.current = 'failed|' + pathname;
-    return <Page className="px-4 py-6 sm:px-6"><ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); retry(); }} retryDisabled={signOut.isPending} /><Button onClick={() => signOut.mutate()} disabled={signOut.isPending}>{text('signOut')}</Button><FailedSignOutStatus ref={failedStatus} pending={signOut.isPending} />{signOutError}</Page>;
-  };
+  const failed = (retry: () => void) => <Page className="px-4 py-6 sm:px-6"><ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); retry(); }} retryDisabled={signOut.isPending} /><Button onClick={() => signOut.mutate()} disabled={signOut.isPending}>{text('signOut')}</Button><FailedSignOutStatus ref={failedStatus} pending={signOut.isPending} />{signOutError}</Page>;
   // A loading step keeps the portal layout while a sign-out is being sent or after it failed, so the account menu and its status
   // stay mounted and the failure is told above the loading state.
-  const loading = () => {
-    view.current = 'loading|' + pathname;
-    return signOut.isPending || signOut.isError
-      ? <PortalLayout name={bootstrap.data!.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} account={!!current} failure={signOutError}><LoadingState /></PortalLayout>
-      : <PortalLoading />;
-  };
+  const loading = () => signOut.isPending || signOut.isError
+    ? <PortalLayout name={bootstrap.data!.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} account={!!current} failure={signOutError} onElementsChange={refocus}><LoadingState /></PortalLayout>
+    : <PortalLoading />;
   if (households.isPending || choose.isPending) return loading();
   // A list load that fails while the portal has lists to show keeps it up, like the bootstrap: every key follows the lists.
   if (households.isError && !households.data) return failed(() => void households.refetch());
   if (!current) {
     if (!households.data.households.length) return failed(() => void households.refetch());
-    view.current = 'picker|' + pathname;
-    return <PortalLayout name={bootstrap.data.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} notices={<PortalRecoveryNotice />} failure={signOutError}>
+    return <PortalLayout name={bootstrap.data.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} notices={<PortalRecoveryNotice />} failure={signOutError} onElementsChange={refocus}>
       <HouseholdPicker households={households.data.households} onChoose={id => { clearSignOutError(); choose.mutate(id); }} pending={choose.isPending || signOut.isPending} failed={choose.isError} />
     </PortalLayout>;
   }
@@ -388,8 +392,7 @@ function AuthenticatedPortal() {
     {context.isError && !households.isFetching && <ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); void households.refetch(); void context.refetch(); }} />}
     <PortalRecoveryNotice />
   </>;
-  view.current = 'portal|' + pathname;
-  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={notices} failure={signOutError} account>
+  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={notices} failure={signOutError} account onElementsChange={refocus}>
     {choose.isError && <Alert variant="error">{text('chooseFailed')}</Alert>}<Outlet key={current} />
   </PortalLayout>;
 }

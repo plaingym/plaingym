@@ -94,6 +94,31 @@ try {
     const cdp = await page.context().newCDPSession(page); const manifest = await cdp.send('Page.getAppManifest'); expect(manifest.errors).toEqual([]);
     expect((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors).toEqual([]);
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
+    // By keyboard: a page change that removes or hides the focused control leaves the focus on Account or Menu.
+    await page.goto(origin + '/portal/'); await expect(page.getByRole('heading', { name: 'Welcome to your member portal' })).toBeVisible();
+    const account = page.getByRole('button', { name: 'Account' }), menu = page.getByRole('button', { name: 'Menu' }), nav = page.getByRole('navigation', { name: 'Member navigation' });
+    for (const section of ['household', 'billing']) {
+      if (width === 360) { await menu.focus(); await page.keyboard.press('Enter'); }
+      await nav.locator(`a[href="/portal/${section}"]`).focus(); await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(origin + '/portal/' + section);
+    }
+    await account.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
+    await expect(page.getByRole('radio', { name: 'System' })).toBeFocused();
+    await page.goBack(); await expect(page).toHaveURL(origin + '/portal/household');
+    await expect(page.getByRole('radio')).toHaveCount(0); await expect(account).toBeFocused();
+    await page.screenshot({ path: resolve(output, `focus-account-${width}.png`) });
+    await page.goBack(); await expect(page).toHaveURL(/\/portal\/?$/); await expect(account).toBeFocused();
+    await page.goForward(); await expect(page).toHaveURL(origin + '/portal/household');
+    if (width === 360) {
+      await menu.focus(); await page.keyboard.press('Enter'); await expect(nav.getByRole('link').first()).toBeFocused();
+      await page.keyboard.press('Tab'); await expect(nav.getByRole('link').nth(1)).toBeFocused();
+      await page.goBack(); await expect(page).toHaveURL(/\/portal\/?$/);
+      await expect(menu).toBeFocused(); await expect(menu).toHaveAttribute('aria-expanded', 'false');
+      await expect(nav).toBeHidden(); await page.screenshot({ path: resolve(output, `focus-menu-${width}.png`) });
+    } else {
+      const link = nav.locator('a[href="/portal/billing"]');
+      await link.focus(); await page.goBack(); await expect(page).toHaveURL(/\/portal\/?$/); await expect(link).toBeFocused();
+    }
     // The admin header shows the name and every role on the page itself, not inside the account popover or the phone menu.
     staff = true; await page.goto(origin + '/admin'); const who = page.getByTestId('signed-in-identity');
     await expect(who).toBeVisible(); await expect(who).toContainText('Dana Owner · Owner, Coach'); await expect(page.locator('#account-menu')).toBeHidden();
@@ -137,5 +162,5 @@ try {
     await expect(page.getByLabel('Login email')).toHaveValue(''); await check('invite-after-refusal');
     inviteRefused = false;
   }
-  expect(errors).toEqual([]); console.log('Passed: household picker and header switcher, portal shell, claim, access, invite/print/reset/revoke, outstanding invitations, replacement invitations, the dashboard shortlist, join confirmation and refusal at 360 and 1280 px; no overflow; 44 px controls; axe A/AA; Chromium PWA installability; no offline caches.');
+  expect(errors).toEqual([]); console.log('Passed: household picker and header switcher, portal shell, keyboard focus after a page change, claim, access, invite/print/reset/revoke, outstanding invitations, replacement invitations, the dashboard shortlist, join confirmation and refusal at 360 and 1280 px; no overflow; 44 px controls; axe A/AA; Chromium PWA installability; no offline caches.');
 } finally { await browser.close(); await new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())); await rm(profile, { recursive: true, force: true }); }
