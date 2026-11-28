@@ -171,7 +171,12 @@ jobs don't wait behind it. It uses the job context's clock and
 needs no additional runtime configuration. `createCreditExpiryService().expire(gymId)`
 scans candidate members in bounded pages, selecting only past-expiry openings
 with a positive remainder and no expiry entry. It takes a separate short transaction
-and member lock for each. It inserts an `expire` row for each expired lot's
+and member lock for each candidate member. Each past-expiry opening sums only its
+own lot's movements, through the `class_credit_entries_lot_idx` index, and checks
+only its own `expire` entry, so a page never reads the movements of lots that
+haven't expired. A used-up lot never gets an `expire` entry, so it stays a
+past-expiry opening that each page reads again, and a credit returned to it later
+is still found. It inserts an `expire` row for each expired lot's
 remaining credits and a `billing.credits.expired` system audit. The unique
 one-expire-per-lot index makes replays safe. A returned credit retains its lot's
 expiry and stays unusable even if that lot already has its single expiry entry.

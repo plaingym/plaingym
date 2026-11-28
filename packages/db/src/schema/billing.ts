@@ -324,5 +324,6 @@ export const classCreditEntries = pgTable('class_credit_entries', {
   uniqueIndex('class_credit_entries_adjust_lot_key').on(t.gymId, t.adjustmentId, t.lotId).where(sql`${t.kind} = 'adjust' and ${t.lotId} is not null`),
   uniqueIndex('class_credit_entries_adjust_open_key').on(t.gymId, t.adjustmentId).where(sql`${t.kind} = 'adjust' and ${t.lotId} is null`),
   index('class_credit_entries_member_idx').on(t.gymId, t.memberId, t.createdAt),
+  index('class_credit_entries_lot_idx').on(t.gymId, t.lotId).where(sql`${t.lotId} is not null`),
   index('class_credit_entries_expiry_idx').on(t.gymId, t.expiresAt).where(sql`${t.lotId} is null`),
 ]).enableRLS();

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, inject, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, classCreditEntries, uuidv7 } from '@plaingym/db';
-import { useTestDatabase } from '@plaingym/db/testing/database';
+// eslint-disable-next-line database/system-tables -- Read transaction-local statistics from the disposable test database.
+import { sql } from 'drizzle-orm';
+import { auditEvents, classCreditEntries, uuidv7, type Transaction } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- ANALYZE uses the disposable database's admin connection.
+import { openConnection } from '@plaingym/db/client';
+import { databaseUrl, useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { addDays, zonedInstant } from '@plaingym/shared/time';
 import { TestClock } from '../../../core/clock.js';
@@ -11,6 +15,7 @@ import { jobs as billingJobs } from '../jobs.js';
 import { createCreditExpiryJobs, createCreditExpiryService } from './expiry.jobs.js';
 import { lockMemberCredits, usableLots } from './index.js';
 import { createCreditLedgerService } from './ledger.service.js';
+import { expiryCandidates } from './ledger.store.js';
 
 const db = useTestDatabase(), factory = createFactories(db), timezone = 'America/New_York';
 async function fixture(expiresAt: Date) {
@@ -94,5 +99,108 @@ describe('daily credit expiry', () => {
     expect(await service.expire(f.gymId)).toBe(0);
     expect(await db.forGym(f.gymId, tx => tx.select().from(classCreditEntries).where(and(
       eq(classCreditEntries.kind, 'expire'), eq(classCreditEntries.lotId, f.lot.id))))).toHaveLength(1);
+  });
+});
+
+type Entry = typeof classCreditEntries.$inferInsert;
+const cutoff = new Date('2028-03-13T04:07:00Z'), expired = new Date('2028-03-13T04:00:00Z');
+const live = new Date('2028-06-01T04:00:00Z');
+
+async function ledgerTuplesRead(tx: Transaction) {
+  // eslint-disable-next-line database/system-tables -- Read PostgreSQL's statistics view through the measured transaction.
+  const [stats] = await tx.execute<{ tuples: number }>(sql`
+    select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as tuples
+    from pg_stat_xact_user_tables where schemaname = 'public' and relname = 'class_credit_entries'
+  `);
+  return stats!.tuples;
+}
+
+/** One page of the gym's expiry candidates, and the `class_credit_entries` tuples it read. */
+function candidates(gymId: string, cursor?: string) {
+  return db.forGym(gymId, async tx => {
+    const before = await ledgerTuplesRead(tx);
+    const rows = await expiryCandidates(tx, cutoff, cursor);
+    return { members: rows.map(row => row.memberId), tuples: (await ledgerTuplesRead(tx)) - before };
+  });
+}
+
+/** The same page before and after `ANALYZE class_credit_entries`. */
+async function candidatesWithAndWithoutAnalyze(gymId: string) {
+  const unanalyzed = await candidates(gymId);
+  const admin = openConnection(databaseUrl(inject('testDatabase').adminUrl, db.name), 1);
+  try { await admin.sql`analyze class_credit_entries`; } finally { await admin.close(); }
+  return [unanalyzed, await candidates(gymId)];
+}
+
+const opening = (gymId: string, memberId: string, credits: number, expiresAt: Date): Entry =>
+  ({ id: uuidv7(), gymId, memberId, kind: 'adjust', credits, adjustmentId: uuidv7(), reason: 'Opening', expiresAt });
+const use = (lot: Entry, attendanceId = uuidv7()): Entry =>
+  ({ id: uuidv7(), gymId: lot.gymId, memberId: lot.memberId, kind: 'use', credits: -1, lotId: lot.id, attendanceId });
+const withUses = (lot: Entry, uses: number) => [lot, ...Array.from({ length: uses }, () => use(lot))];
+
+async function insert(gymId: string, entries: Entry[]) {
+  for (let i = 0; i < entries.length; i += 1000) {
+    await db.forGym(gymId, tx => tx.insert(classCreditEntries).values(entries.slice(i, i + 1000)));
+  }
+}
+
+async function ledgerGym(members: number) {
+  const gymId = uuidv7(); await factory('gyms', gymId, { timezone });
+  const ids: string[] = [];
+  for (let i = 0; i < members; i++) ids.push((await factory('members', gymId)).id);
+  return { gymId, ids };
+}
+
+describe('daily credit expiry candidates over a long ledger', () => {
+  // First, so its page without ANALYZE runs before this file's first ANALYZE. The later
+  // tests' pages without ANALYZE plan with the statistics an earlier test's ANALYZE left.
+  it('reads only the expired opening\'s own lot beside a live ledger', async () => {
+    const { gymId, ids: [member, ...others] } = await ledgerGym(21);
+    const entries = [...withUses(opening(gymId, member!, 10, expired), 3),
+      ...others.flatMap(memberId => Array.from({ length: 10 }, () => withUses(opening(gymId, memberId, 10, live), 9)).flat())];
+    expect(entries).toHaveLength(2_004);
+    await insert(gymId, entries);
+    for (const page of await candidatesWithAndWithoutAnalyze(gymId)) {
+      expect(page.members).toEqual([member]);
+      expect(page.tuples).toBeLessThanOrEqual(500);
+    }
+  }, 120_000);
+
+  it('reads each used-up lot through its own movements', async () => {
+    const { gymId, ids } = await ledgerGym(50);
+    const entries = ids.flatMap(memberId => Array.from({ length: 20 }, () => withUses(opening(gymId, memberId, 10, expired), 10)).flat());
+    expect(entries).toHaveLength(11_000);
+    await insert(gymId, entries);
+    for (const page of await candidatesWithAndWithoutAnalyze(gymId)) {
+      expect(page.members).toEqual([]);
+      expect(page.tuples).toBeLessThanOrEqual(12_000);
+    }
+  }, 120_000);
+
+  it('returns a full page of expired members in member order', async () => {
+    const { gymId, ids } = await ledgerGym(100);
+    await insert(gymId, ids.flatMap(memberId => withUses(opening(gymId, memberId, 20, expired), 10)));
+    const ordered = [...ids].sort();
+    for (const page of await candidatesWithAndWithoutAnalyze(gymId)) {
+      expect(page.members).toEqual(ordered);
+      expect(page.tuples).toBeLessThanOrEqual(3_300);
+    }
+    expect((await candidates(gymId, ordered[49])).members).toEqual(ordered.slice(50));
+  }, 120_000);
+
+  it('returns an opening with credits left and no expire entry, in its own gym only', async () => {
+    const { gymId, ids } = await ledgerGym(5);
+    const [usedUp, expiredOnce, returned, unmoved, notDue] = ids as [string, string, string, string, string];
+    const other = await ledgerGym(1);
+    const spent = opening(gymId, usedUp, 2, expired), closed = opening(gymId, expiredOnce, 2, expired);
+    const back = opening(gymId, returned, 2, expired), attendanceId = uuidv7();
+    await insert(gymId, [spent, use(spent), use(spent), closed,
+      { id: uuidv7(), gymId, memberId: expiredOnce, kind: 'expire', credits: -2, lotId: closed.id },
+      back, use(back), use(back, attendanceId),
+      { id: uuidv7(), gymId, memberId: returned, kind: 'reverse', credits: 1, lotId: back.id, attendanceId },
+      opening(gymId, unmoved, 2, expired), opening(gymId, notDue, 2, live)]);
+    await insert(other.gymId, [opening(other.gymId, other.ids[0]!, 2, expired)]);
+    expect((await candidates(gymId)).members).toEqual([returned, unmoved].sort());
+    expect((await candidates(other.gymId)).members).toEqual(other.ids);
   });
 });

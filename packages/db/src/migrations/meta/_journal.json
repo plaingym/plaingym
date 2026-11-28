@@ -323,6 +323,13 @@
       "when": 1795779645686,
       "tag": "0046_household_pin_failed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795902721622,
+      "tag": "0047_class_credit_entries_lot_idx",
+      "breakpoints": true
     }
   ]
 }

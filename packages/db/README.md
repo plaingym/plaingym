@@ -218,6 +218,10 @@ Migration `0046_household_pin_failed_at.sql` adds the nullable `households.pin_f
 time of the latest wrong PIN the kiosk counted for the household, so the count starts again once
 it is old. Existing households start without one; their next wrong PIN starts the count again.
 
+Migration `0047_class_credit_entries_lot_idx.sql` adds the partial index
+`class_credit_entries_lot_idx` on `class_credit_entries (gym_id, lot_id)` where `lot_id` is set,
+so the daily pack credit expiry reads only each opening's own lot movements. It changes no data.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
