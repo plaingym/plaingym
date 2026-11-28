@@ -5,10 +5,10 @@ PlainGym uses [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html),
 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/), and
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 The root `package.json` is the product version. Every workspace package is private
-and has that same version; packages are not released separately. The current
-version is `1.0.0`, the first public stable release. Before it, `main` was published
-as nightly `v0.Y.Z` prereleases. Since then the head of `next` is published each night
-as `vX.(Y+1).0-nightly.N`, a prerelease of the minor after the newest stable release
+and has that same version; packages are not released separately. The first public
+stable release was `1.0.0`. Before it, `main` was published as nightly `v0.Y.Z`
+prereleases. Since then the head of `next` is published each night as
+`vX.(Y+1).0-nightly.N`, a prerelease of the minor after the newest stable release
 `vX.Y.Z` merged into `next`, signed with the prerelease key (`deploy/README.md`,
 "Prereleases"). A nightly sorts above every `vX.Y.*` release and below `vX.(Y+1).0`;
 the nightlies of one minor sort by `N` as a number.
