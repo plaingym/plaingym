@@ -14,7 +14,7 @@ import { useSendGeneration } from '../../../lib/send-generation.js';
 import { Label } from '../../../components/ui/label.js';
 import { Input } from '../../../components/ui/input.js';
 import { Select } from '../../../components/ui/select.js';
-import { Alert } from '../../../components/ui/alert.js';
+import { Alert, useRevealed } from '../../../components/ui/alert.js';
 import { Badge, StackedItem, StackedList } from '../../../components/ui/table.js';
 import { PageSection } from '../../../components/ui/page.js';
 import { LoadingState, ErrorState, EmptyState } from '../../../components/ui/states.js';
@@ -30,6 +30,11 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const cache = useQueryClient(), key = ['billing', gymId, 'invoice', invoiceId];
   const [action, setAction] = useState<Action | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [message, setMessage] = useState(''), [url, setUrl] = useState(''), [cardOpen, setCardOpen] = useState(false);
+  // Set by a charge or refund that didn't succeed: its message takes the focus, not the button that opened the form.
+  const [focusMessage, setFocusMessage] = useState(false);
+  const failedMessage = message === text('chargeFailed') || message === text('refundFailed');
+  // The error alert focuses itself, so only an info message needs it here.
+  const revealed = useRevealed<HTMLDivElement>(focusMessage && !failedMessage ? message : null);
   const actionTitle = useId(), heading = useRef<HTMLHeadingElement>(null), trigger = useRef<HTMLElement | null>(null);
   const linkSend = useSendGeneration('invoice-link'), { uncertain } = linkSend;
   const [draft, setDraft] = useState(false), [discard, setDiscard] = useState(false), keep = useRef<HTMLButtonElement>(null);
@@ -42,7 +47,9 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
   const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.activeDefaultCard(homeId!), enabled: !!homeId });
-  function open(next: Action) { linkSend.reset(); trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  function open(next: Action) { linkSend.reset(); trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
+  function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!detail.data || !action || busy) return;
     const form = new FormData(event.currentTarget), invoice = detail.data.invoice;
@@ -70,6 +77,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         creditChanged = result.data.status === 'succeeded';
         setMessage(text(result.data.status === 'succeeded' ? 'paid' : result.data.status === 'failed' ? 'chargeFailed'
           : result.data.status === 'requires_action' ? 'requiresAction' : 'pendingCharge'));
+        if (result.data.status !== 'succeeded') stayOnMessage();
       }
       // A card refund goes to Stripe, which takes only whole steps of the currency; a manual refund may take any minor unit.
       if (action.kind === 'refund') {
@@ -79,8 +87,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         creditChanged = result.data.status === 'succeeded';
         if (result.data.status !== 'succeeded') {
           setMessage(text(result.data.status === 'pending' ? 'refundPending' : 'refundFailed'));
-          // Focus returning to the refund button would scroll a phone past the message above the invoice.
-          trigger.current = null;
+          stayOnMessage();
         }
       }
       if (action.kind === 'receipt') { await client.call('resendReceipt', {}, { invoiceId }); setMessage(text('receiptQueued')); }
@@ -112,7 +119,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   if (detail.isError) return <ErrorState onRetry={() => void detail.refetch()}/>;
   const data = detail.data, invoice = data.invoice, collectible = ['open', 'past_due'].includes(invoice.status);
   return <div className="min-w-0 space-y-6">
-    {message && <Alert variant={message === text('chargeFailed') || message === text('refundFailed') ? 'error' : 'info'} focusOnReveal>{message}</Alert>}
+    {message && <Alert ref={revealed} tabIndex={-1} variant={failedMessage ? 'error' : 'info'} focusOnReveal
+      className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{message}</Alert>}
     <div hidden={!!action} className="space-y-6">
     {/* A card confirmation replaces the details, as an invoice action does: no invoice action opens beside it. */}
     <div hidden={cardOpen} className="space-y-6">

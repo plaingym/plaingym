@@ -130,7 +130,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // does, after the save error, a later read with no answer or a gateway's.
   const [unansweredAt, setUnansweredAt] = useState<number | null>(null);
   // The status read failures counted when a resend after an unanswered request failed with its own message; a later read
-  // that meets a restore's hold brings the "may be running" message back.
+  // that meets a restore's hold, or gets no answer or a gateway's, brings the "may be running" message back.
   const [failedAtReads, setFailedAtReads] = useState<number | null>(null);
   // Set when the read the form stopped waiting for works after all.
   const slowReadWorked = useRef(false);
@@ -307,13 +307,15 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     if (restoreUnanswered) { if (unfocused) errorBox.current?.focus(); return; }
     setQuietError(!unfocused); setRestoreUnanswered(true); setError('restoreUnanswered');
   }, [awaitingAnswer, restoreSending, restoreUnanswered, errorBox]);
-  // That resend's message is replaced once a read that failed after it meets the hold. The read count is watched only
-  // here, so a further read with the same answer doesn't pull the focus back to a message already shown.
+  // That resend's message is replaced once a read that failed after it meets the hold, or gets no answer or a gateway's:
+  // either leaves the restore possibly running. The read count is watched only here, so a further read with the same
+  // answer doesn't pull the focus back to a message already shown.
   useEffect(() => {
-    if (!awaitingAnswer || restoreSending || failedAtReads === null || status.errorUpdateCount <= failedAtReads) return;
+    if (restoreSending || failedAtReads === null || status.errorUpdateCount <= failedAtReads) return;
+    if (!awaitingAnswer && !(status.isError && unclearRead(status.error))) return;
     setFailedAtReads(null); setQuietError(document.activeElement !== null && document.activeElement !== document.body);
     setError('restoreUnanswered');
-  }, [awaitingAnswer, restoreSending, failedAtReads, status.errorUpdateCount]);
+  }, [awaitingAnswer, restoreSending, failedAtReads, status.errorUpdateCount, status.isError, status.error]);
   // After the save error that followed the request's own status read, a later read with no answer or a gateway's answer
   // leaves open whether the restore is running, so the unanswered message replaces that error. It takes the focus only
   // when nothing else holds it.

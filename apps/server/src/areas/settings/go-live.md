@@ -141,7 +141,8 @@ switches (the page behind it shows the error and **Try again**), billing is
 already on or the past-due list is empty. The section's heading takes the focus
 when the dialog closes for billing on or an emptied list with no message left (a
 message that stays takes the focus instead), after a confirmed save from the
-dialog, and when billing changed elsewhere while its switch held the focus. The
+dialog, and when a read shows that the billing, member-email or member-text
+switch holding the focus changed elsewhere (never while a save is running). The
 Stripe message is put away whenever a read shows billing on, with or without the
 dialog; if it held the focus, the heading takes it.
 

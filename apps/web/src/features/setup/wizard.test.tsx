@@ -2603,6 +2603,40 @@ describe('setup wizard restore progress', () => {
     expect(screen.getByLabelText('Backup private key')).toHaveProperty('value', privateKey);
     expect(shown()).toBe(false);
   });
+  it.each([
+    ['gets no answer', dropped],
+    ['answers 502', proxyAnswer(502)],
+  ])('says the restore may be running when a status read after a refused resend %s', async (_, unclear) => {
+    const answers = [dropped,
+      () => Promise.resolve(Response.json({ error: { code: 'rate_limited', message: 'Slow down' } }, { status: 429 }))];
+    const { fetcher, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
+    expect(await screen.findByText(unansweredText)).toBeDefined();
+    await sendRestore();
+    expect(await screen.findByText(rateLimitedText)).toBeDefined();
+    await settle();
+    const errorAlert = alertOf(rateLimitedText);
+    expect(document.activeElement).toBe(errorAlert);
+    const reads = statusReads(fetcher);
+
+    statusAnswer = unclear;
+    await refocus();
+    await settle();
+
+    expect(statusReads(fetcher)).toBe(reads + 1);
+    expect(alertOf(unansweredText)).toBe(errorAlert);
+    expect(document.activeElement).toBe(errorAlert);
+    expect(screen.queryByText(rateLimitedText)).toBeNull();
+    expect(screen.getByLabelText('Backup private key')).toHaveProperty('value', privateKey);
+    expect(shown()).toBe(false);
+
+    await act(async () => { (document.activeElement as HTMLElement).blur(); });
+    await refocus();
+    await settle();
+
+    expect(statusReads(fetcher)).toBe(reads + 2);
+    expect(screen.getByText(unansweredText)).toBeDefined();
+    expect(document.activeElement).toBe(document.body);
+  });
   it('leaves the focus in a field when a later 404 replaces a refused resend’s message', async () => {
     await sendRefusedAgain(snapshotRefused);
     expect(await screen.findByText(saveFailedText)).toBeDefined();

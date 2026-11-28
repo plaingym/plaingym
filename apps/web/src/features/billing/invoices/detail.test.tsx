@@ -154,10 +154,46 @@ it.each([
     const shown = screen.getByText(expected).closest(`[role="${role}"]`);
     expect(shown?.getAttribute('data-variant')).toBe(role === 'alert' ? 'error' : 'info');
     // The focus doesn't return to the refund button, which would scroll a phone past the message.
-    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Refund' }));
-    if (role === 'alert') expect(document.activeElement).toBe(shown);
+    expect(document.activeElement).toBe(shown);
   } else expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Refund' }));
   for (const other of [failedText, pendingText]) if (other !== expected) expect(screen.queryByText(other)).toBeNull();
+});
+
+function startCharge(status: 'succeeded' | 'failed' | 'requires_action' | 'pending') {
+  const chargeClient = createInvoiceClient(async (path, init) => {
+    const url = new URL(String(path), 'http://gym.test');
+    if (url.pathname === `/api/billing/invoices/${invoice.id}/charge` && init?.method === 'POST') {
+      return Response.json({ data: { id: id(8), createdAt, invoiceId: invoice.id, attemptNumber: 1, amountCents: 2500, currency: 'USD',
+        status, declineCode: null, resolvedAt: status === 'pending' ? null : createdAt } });
+    }
+    // Charging needs an active default card.
+    if (url.pathname.endsWith('/payment-methods')) return Response.json(page([{ ...card, isDefault: true }]));
+    return fetcher(path);
+  });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={chargeClient} access={{ record: true, refund: false, links: true }}/>
+    </ShellServicesContext.Provider></QueryClientProvider>);
+}
+
+it.each([
+  ['failed', 'The charge failed. The invoice stays open; choose another payment method.', 'alert'],
+  ['requires_action', 'The card needs the payer’s authentication. Send a pay link.', 'status'],
+  ['pending', 'The payment is still being resolved. A card payment usually settles within minutes; a bank debit can take a few business days.', 'status'],
+  ['succeeded', 'Paid', null],
+] as const)('puts the focus where a %s charge leaves the staff member', async (status, expected, role) => {
+  startCharge(status);
+  // The charge button stays disabled until the saved cards load.
+  const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
+  await waitFor(() => expect(charge.disabled).toBe(false));
+  charge.focus(); fireEvent.click(charge);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  const shown = screen.getByText(expected).closest('[data-variant]');
+  if (role) {
+    expect(shown?.getAttribute('role')).toBe(role);
+    expect(document.activeElement).toBe(shown);
+  } else expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Charge saved payment method' }));
 });
 
 it('keeps the refund dialog open with the refusal when a refund is already pending', async () => {

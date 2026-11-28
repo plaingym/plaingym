@@ -24,6 +24,7 @@ function restoreStripeNote(items: Checklist['items']): 'reconcileStripeConnected
   return 'reconcileWithoutStripe';
 }
 const statusTone = { ready: 'success', needs_attention: 'warning', not_applicable: 'muted' } as const;
+const switchNames = ['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'] as const;
 /**
  * The restore check answers only once it has read every payment change since the snapshot from Stripe, which can take
  * minutes, so its save waits this long rather than the usual timeout. Saves from other sections wait behind it.
@@ -53,9 +54,9 @@ export function GoLiveSettings() {
   // The heading acts on nothing, so it takes the focus when what held it goes away or would now change billing.
   const heading = useRef<HTMLHeadingElement>(null);
   const [headingFocus, setHeadingFocus] = useState(false);
-  const billingSwitch = useRef<HTMLButtonElement>(null);
-  // The billing value last seen, so a change made elsewhere is told apart from this page's own save.
-  const shownBilling = useRef<boolean | undefined>(undefined);
+  const switches = useRef<Partial<Record<keyof GoLiveSwitches, HTMLButtonElement | null>>>({});
+  // Each switch's value last seen, so a change made elsewhere is told apart from this page's own save.
+  const shown = useRef<Partial<Record<keyof GoLiveSwitches, boolean | undefined>>>({});
   // The page's alert: the plain one, or the read alert in its place.
   const messageBox = useRef<HTMLDivElement>(null);
   // The past-due dialog's own alert.
@@ -145,13 +146,16 @@ export function GoLiveSettings() {
     setHeadingFocus(false);
     heading.current?.focus();
   }, [headingFocus]);
-  // Billing changed elsewhere relabels the switch that holds the focus, so the heading, which acts on nothing, takes it.
+  // A change made elsewhere relabels the switch that holds the focus, so the heading, which acts on nothing, takes it.
+  // While a save is running the switches are disabled and a read may show that save's own value, so nothing moves.
   useEffect(() => {
-    const value = checklist?.billingEnabled, before = shownBilling.current;
-    shownBilling.current = value;
-    if (before === undefined || value === undefined || before === value || confirmBilling) return;
-    if (document.activeElement === billingSwitch.current) heading.current?.focus();
-  }, [checklist?.billingEnabled]);
+    for (const name of switchNames) {
+      const value = checklist?.[name], before = shown.current[name];
+      shown.current[name] = value;
+      if (before === undefined || value === undefined || before === value || confirmBilling || busy) continue;
+      if (document.activeElement === switches.current[name]) heading.current?.focus();
+    }
+  }, [checklist?.billingEnabled, checklist?.memberEmailsEnabled, checklist?.memberSmsEnabled]);
   // Read while rendering, before a swap between the two alerts can move the focus: a reason the settings have moved past,
   // with the owner working elsewhere, is about to be dropped, so the plain alert must not take the focus for it first.
   const leftBehind = messageRevision !== null && settings?.revision !== messageRevision
@@ -206,7 +210,7 @@ export function GoLiveSettings() {
       }
       if (result.status >= 300) throw new Error();
       const next = parseChecklist(result.data);
-      shownBilling.current = next.billingEnabled;
+      for (const each of switchNames) shown.current[each] = next[each];
       setChecklist(next);
       setConfirmBilling(false); setConfirmedKey(null);
       // The dialog gives the focus back to an opener that is still disabled, so the heading takes it.
@@ -239,12 +243,12 @@ export function GoLiveSettings() {
       <Button variant="outline" className="mt-3 sm:ml-3 sm:mt-0" onClick={retry}>{label('retry')}</Button></Alert>
       : message && <Alert ref={messageBox} variant="error" focusOnReveal={!confirmBilling && !leftBehind && !quietMessage}>{label(message)}</Alert>}
     {!checklist || !settings ? (busy || gym.loading) && <LoadingState label={label('loading')}/> : <>
-      <ul className="space-y-3">{(['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'] as const).map((name) => {
+      <ul className="space-y-3">{switchNames.map((name) => {
         const on = checklist[name], action = label(on ? 'turnOff' : 'turnOn');
         return <li key={name} className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0"><p className="font-medium">{label(name)}: <span>{label(on ? 'on' : 'off')}</span></p>
             <p className="text-sm text-muted-foreground">{label(name === 'billingEnabled' ? 'billingHelp' : name === 'memberEmailsEnabled' ? 'memberEmailsHelp' : 'memberSmsHelp')}</p></div>
-          <Button ref={name === 'billingEnabled' ? billingSwitch : undefined} className="shrink-0" variant={on ? 'outline' : 'default'} disabled={locked} aria-pressed={on}
+          <Button ref={(element) => { switches.current[name] = element; }} className="shrink-0" variant={on ? 'outline' : 'default'} disabled={locked} aria-pressed={on}
             aria-label={label('toggleNamed', { action, name: label(name) })} onClick={() => void toggle(name)}>{action}</Button>
         </li>;
       })}</ul>

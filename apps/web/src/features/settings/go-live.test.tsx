@@ -1041,6 +1041,52 @@ describe('go-live settings', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.activeElement).toBe(button);
   });
+  it.each(['Member emails', 'Member texts'])('moves the focus from %s to the heading when a read shows it turned on elsewhere', async (name) => {
+    const user = userEvent.setup(); start();
+    const button = await screen.findByRole('button', { name: 'Turn on: ' + name });
+    act(() => button.focus());
+    live.mockResolvedValue(reply(200, { data: { ...checklist().data,
+      [name === 'Member emails' ? 'memberEmailsEnabled' : 'memberSmsEnabled']: true } }));
+    focusRead();
+    await screen.findByRole('button', { name: 'Turn off: ' + name });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 })));
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+  it.each([
+    { focused: 'Member texts', changed: 'memberEmailsEnabled', label: 'Member emails' },
+    { focused: 'Billing', changed: 'memberSmsEnabled', label: 'Member texts' },
+  ])('leaves the focus on $focused when a read shows $label changed elsewhere', async ({ focused, changed, label }) => {
+    start();
+    const button = await screen.findByRole('button', { name: 'Turn on: ' + focused });
+    act(() => button.focus());
+    live.mockResolvedValue(reply(200, { data: { ...checklist().data, [changed]: true } }));
+    focusRead();
+    await screen.findByRole('button', { name: 'Turn off: ' + label });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(document.activeElement).toBe(button);
+  });
+  it('leaves the focus on a pressed billing switch when a window-focus read shows its new value before the save answers', async () => {
+    let answer!: (value: unknown) => void;
+    live.mockResolvedValue(reply(200, checklist(3, true)));
+    client.PATCH.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    const user = userEvent.setup(); start();
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'Turn off: Billing' });
+    await user.click(button);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    live.mockResolvedValue(reply(200, checklist(4)));
+    focusRead();
+    await screen.findByRole('button', { name: 'Turn on: Billing' });
+    // The read arrived while the save was still running.
+    expect(button.disabled).toBe(true);
+    expect(document.activeElement).toBe(button);
+    await act(async () => { answer(reply(200, checklist(4))); });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(document.activeElement).toBe(button);
+    expect(client.PATCH).toHaveBeenCalledTimes(1);
+  });
   it('does not move the focus to the heading after a billing switch pressed without the dialog saves', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
     live.mockResolvedValue(reply(200, checklist(3, true)));
