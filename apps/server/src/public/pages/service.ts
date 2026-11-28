@@ -70,6 +70,15 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       || [input.member.firstName, input.member.lastName, input.contact.name, input.contact.phone ?? ''].some(hasControlCharacter))
       throw new AppError('invalid_request', 'Invalid applicant');
   }
+  /**
+   * Each signer's name and a guardian's relationship, with the bounds the join form applies, checked before
+   * anything is read or signed. A line break would otherwise be stored in the signature.
+   */
+  function signers(waivers: readonly { signer: c.WaiverSigner }[]) {
+    const bad = (value: string, max: number) => value.trim().length > max || hasControlCharacter(value);
+    if (waivers.some(({ signer }) => bad(signer.name, 200) || (signer.kind === 'guardian' && bad(signer.relationship, 100))))
+      throw new AppError('invalid_request', 'Invalid signer');
+  }
   async function audit(tx: Parameters<Parameters<typeof forGym>[1]>[0], gymId: string, action: string, id: string) {
     await writeAudit(tx, { gymId, actorKind: 'system', action, targetType: 'member', targetId: id, occurredAt: clock.now() });
   }
@@ -146,6 +155,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     },
     async dropIn(gymId: string, body: unknown, timezone: string, ipAddress: string, requestId?: string) {
       const input = c.publicDropInRequestSchema.parse(body); applicant(input, timezone);
+      signers(input.waivers);
       await current(gymId, input.waivers);
       const id = input.waivers[0]!.signatureImageKey.split('/')[2];
       if (!id || !c.idSchema.safeParse(id).success

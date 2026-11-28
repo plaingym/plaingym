@@ -313,6 +313,34 @@ describe('core public pages through the production registrations', () => {
     const ordinary = { ...named, contact: { ...named.contact, name: 'Ana O\'Neil-Lefèvre' }, member: { ...named.member, firstName: 'Ana Sofía', lastName: 'O\'Neil-Lefèvre' } };
     expect((await f.post('/api/public/trial', ordinary)).status).toBe(200);
   });
+  it('refuses a drop-in waiver signer with a control character or an overlong name or relationship, signing nothing', async () => {
+    const f = await fixture(), admitted = await f.admit();
+    const memberId = admitted.waivers[0]!.signatureImageKey.split('/')[2]!;
+    const guardian = (name: string, relationship: string) => ({ kind: 'guardian' as const, name, relationship });
+    const refused = [
+      guardian('Parent\nNotice: call', 'Mother'), guardian('Parent', 'Mo\rther'), { kind: 'self' as const, name: 'New\tVisitor' },
+      guardian('a'.repeat(201), 'Mother'), guardian('Parent', 'b'.repeat(101)),
+    ];
+    for (const signer of refused) {
+      const reply = await f.post('/api/public/drop-in', { ...admitted, waivers: admitted.waivers.map(w => ({ ...w, signer })) });
+      expect(reply.status, JSON.stringify(signer)).toBe(400);
+      expect(await reply.json()).toMatchObject({ error: { code: 'invalid_request' } });
+    }
+    const after = await f.rows();
+    expect(after.signatures.filter(s => s.memberId === memberId)).toHaveLength(0);
+    expect(after.audits.filter(a => a.targetId === memberId && a.action === 'public.drop_in.received')).toHaveLength(0);
+    expect(f.notices.filter(n => n.memberId === memberId)).toHaveLength(0);
+    const signer = guardian('a'.repeat(200), 'b'.repeat(100));
+    expect((await f.post('/api/public/drop-in', { ...admitted, waivers: admitted.waivers.map(w => ({ ...w, signer })) })).status).toBe(200);
+    expect((await f.rows()).signatures.filter(s => s.memberId === memberId)).toHaveLength(2);
+    expect(f.notices.filter(n => n.memberId === memberId)).toHaveLength(1);
+    // The contract trims a line break at either end, so none reaches the signature.
+    const trimmed = await f.admit(body('trimmed@example.invalid')), trimmedId = trimmed.waivers[0]!.signatureImageKey.split('/')[2]!;
+    const edged = guardian('Parent', 'Mother\r');
+    expect((await f.post('/api/public/drop-in', { ...trimmed, waivers: trimmed.waivers.map(w => ({ ...w, signer: edged })) })).status).toBe(200);
+    const signed = (await f.rows()).signatures.filter(s => s.memberId === trimmedId);
+    expect(signed.map(s => readSnapshot(s.snapshot, s.snapshotHash).signer)).toEqual([{ kind: 'guardian', name: 'Parent', relationship: 'Mother' }, { kind: 'guardian', name: 'Parent', relationship: 'Mother' }]);
+  });
 
   it('renders branded pages with the website off, escaped terms, CSP, fee and source link', async () => {
     const f = await fixture();

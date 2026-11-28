@@ -93,8 +93,11 @@ the household address shape: `line1`, `line2`, `city` and `region` up to 200
 characters, `postalCode` up to 20, and `countryCode` as two capital letters; any
 other key is refused with 400. The native forms send no address. Applicant and
 contact names and the phone number are refused when they hold a control character
-or a line or paragraph separator, and the staff notice collapses any run of
-whitespace in a stored value to one space, so each value stays on its own line.
+or a line or paragraph separator. So are a join or drop-in waiver signer's name
+(over 200 characters is also refused) and a guardian's relationship (over 100),
+and the drop-in step checks them before it signs anything. The staff notice
+collapses any run of whitespace in a stored value to one space, so each value
+stays on its own line.
 Staff reads show a stored household address that doesn't parse as empty rather
 than failing the list.
 
