@@ -136,7 +136,7 @@ function startRefund(answer: () => Response) {
     </ShellServicesContext.Provider></QueryClientProvider>);
 }
 const failedText = "The refund didn't go through. Nothing was returned to the member.";
-const pendingText = 'The refund is processing. It shows here once Stripe confirms it.';
+const pendingText = 'The refund is processing. It shows as pending until Stripe confirms it.';
 
 it.each([
   ['failed', failedText, 'alert'],

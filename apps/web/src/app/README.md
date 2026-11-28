@@ -11,7 +11,7 @@ and locks the page's scroll while it is open.
 
 A successful password login clears cached data and reloads the server projection before selecting `/admin` or `/portal`. Signing out clears data and reloads `/login`. Every page reloads when the browser restores it from its back-forward cache, so the Back button can't bring back the last account's screen. Magic links return to `/login` so the same server projection determines their destination; callback destinations never come from URL parameters.
 
-Google start failures keep the returned sign-in error visible. A successful start removes the `error` search parameter with replacement navigation, so a later identical error is shown again. Only the Google button stays disabled while the browser leaves; email and password sign-in remain usable if navigation stops. There is no timed fallback that could start a second OAuth request. Returning through the back-forward cache resets the Google button; reload to try Google again after stopped navigation.
+Google start failures keep the returned sign-in error visible. A successful start removes the `error` search parameter with replacement navigation, so a later identical error is shown again. Only the Google button stays disabled while the browser leaves; email and password sign-in remain usable if navigation stops. There is no timed fallback that could start a second OAuth request. Returning through the back-forward cache reloads the page, which starts the Google button afresh; reload to try Google again after stopped navigation.
 
 Shell translations use `locales/en/shell/shell.json` in the catalog generated from `locales/loader.ts`. `createShellTranslator` accepts catalog overrides; missing keys retain the shared translator's visible-key fallback.
 

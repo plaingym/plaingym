@@ -129,7 +129,7 @@ describe('Google sign-in on the login page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
     await waitFor(() => expect(shell.requestMagicLink).toHaveBeenCalledWith('owner@gym.test'));
   });
-  it('starts afresh when the page comes back from the back-forward cache', async () => {
+  it('reloads the page when it comes back from the back-forward cache', async () => {
     const signInWithGoogle = vi.fn().mockResolvedValue('https://accounts.google.test/auth?state=one');
     open(googleServices(signInWithGoogle));
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
@@ -137,9 +137,9 @@ describe('Google sign-in on the login page', () => {
     // A plain pageshow (not from the cache) changes nothing.
     window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
     expect((screen.getByRole('button', { name: /Google/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(window.location.reload).not.toHaveBeenCalled();
     window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Sign in with Google' }) as HTMLButtonElement).disabled).toBe(false));
-    expect((screen.getByLabelText('Email address') as HTMLInputElement).disabled).toBe(false);
+    expect(window.location.reload).toHaveBeenCalledOnce();
   });
   it('does not allow another start after the former fallback while Google is still loading', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

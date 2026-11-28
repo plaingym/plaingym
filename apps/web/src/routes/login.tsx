@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../components/ui/button.js';
@@ -64,15 +64,8 @@ function LoginPage() {
       window.location.assign(url);
     },
   });
-  const { reset: resetGoogle } = google;
-  // A page restored from the back-forward cache keeps this state, so coming back from Google starts afresh.
-  useEffect(() => {
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) { setLeaving(false); resetGoogle(); } };
-    window.addEventListener('pageshow', restored);
-    return () => window.removeEventListener('pageshow', restored);
-  }, [resetGoogle]);
   // Do not time out a navigation: a slow load must not mint a second OAuth state.
-  // If the visitor stops the load, they can reload; returning from Google resets via pageshow.
+  // If the visitor stops the load, they can reload; a page restored from the back-forward cache reloads (`reloadRestoredPage`).
   const googleBusy = google.isPending || leaving;
   const login = useMutation({
     mutationFn: async (mode: 'password' | 'magic') => {
