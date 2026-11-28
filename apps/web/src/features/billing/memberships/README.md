@@ -19,8 +19,11 @@ defaulting to and no earlier than the stored one. For an annual membership, the
 freeze form says no billing date is skipped and that the resume moves the next
 billing date later by the days frozen (due 2027-03-01, frozen 2027-02-10, resumed
 2027-02-24: next due 2027-03-15). Its resume date is optional and starts blank; a
-blank date sends none, and a date earlier than the old date plus the days frozen is
-refused with its own message. Freeze history is available with `billing.read`,
+blank date sends none. The form names the earliest date the resume bills on, the
+later of the old date plus the days frozen and today (or the scheduled resume date,
+when that has passed), works it out from the membership once the gym's time zone has
+loaded, and takes no earlier date; a server refusal of an earlier date names it too.
+Freeze history is available with `billing.read`,
 loads on demand, and pages through the recorded freezes, newest first. Each event
 shows when it happened in the gym's timezone, the skipped billing date and the next
 due date recorded at the freeze, or, when those are the same (an annual freeze),
