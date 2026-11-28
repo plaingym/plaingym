@@ -1008,10 +1008,12 @@ released=2026-11-03T12:00:00Z
 The **Prerelease** workflow (`.github/workflows/prerelease.yml`) publishes the head of
 `next` as a nightly prerelease at 05:30 UTC, and on a manual run on `main`. The run, its
 workflow files and the `prerelease-main` environment stay on `main`; it calls the Release
-workflow with `prerelease: true`, which plans `next`'s head and checks out that commit, so
-the build on both architectures, the smoke tests, `publish.sh` and the GitHub release are
-the same steps a release runs. Prereleases exist for trying out the latest changes, not
-for a gym's live data.
+workflow with `prerelease: true`, which plans `next`'s head. The build on both
+architectures and the smoke tests run on that commit, and the publish step runs `main`'s
+scripts on it, taking from `next`'s commit only its deploy files, migrations and commit
+list, beside the images and rollback floor the build made; `publish.sh` and the GitHub
+release are the same steps a release runs. Prereleases exist for trying out the latest
+changes, not for a gym's live data.
 
 * **When it publishes.** Only from the run on `main`, only when `next` moved since the
   newest nightly merged into it, and only when **CI** and **Repo compliance** passed on
@@ -1046,7 +1048,8 @@ for a gym's live data.
   prerelease's deploy archive carries the prerelease public key as its
   `release-signing.pem`, so a server installed from it trusts prerelease manifests only,
   never a release's, and its updater doesn't move to a later nightly by itself or by
-  name.
+  name. The job that holds the key runs only `main`'s publishing scripts, the promoted
+  code, on `next`'s commit.
 * **Rollback floor.** The build runs the previous nightly's image (the newest nightly
   merged into `next`), with its own smoke test, on the database the new image migrated
   (`release/previous-minor.mjs --prerelease`). When it passes, the previous nightly is the

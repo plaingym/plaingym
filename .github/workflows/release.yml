@@ -321,11 +321,12 @@ jobs:
       contents: write
       packages: write
     steps:
+      # The scripts this job runs come from main, the run's own commit; only published content comes from next's commit.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.prepare.outputs.commit }}
           # The notes list the commits since the previous prerelease tag.
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
@@ -350,6 +351,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          # The commit published is next's; the checkout is main's.
+          git fetch --no-tags origin '+refs/heads/next:refs/remotes/origin/next'
+          next_status=0; git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/next || next_status=$?
+          if [ "$next_status" -eq 1 ]; then echo "::error::$COMMIT is not on next."; exit 1; fi
+          if [ "$next_status" -ne 0 ]; then echo "::error::Could not check whether $COMMIT is on next."; exit 1; fi
           floor=$(sed -n 's/^floor=//p' "$RUNNER_TEMP/floor/prerelease-floor.txt")
           [ -n "$floor" ] || { echo '::error::The build recorded no rollback floor.'; exit 1; }
           [ -f deploy/prerelease-signing.pem ] || { echo '::error::deploy/prerelease-signing.pem is missing.'; exit 1; }
@@ -394,8 +400,12 @@ jobs:
           if openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pem -rawin -in "$RUNNER_TEMP/probe" -sigfile "$RUNNER_TEMP/probe.sig" >/dev/null 2>&1; then
             echo '::error::PRERELEASE_SIGNING_KEY is the release key.'; exit 1
           fi
+          # main's publish.sh packs next's deploy files itself (git archive of $COMMIT); the migrations come from next's tree.
+          mkdir -p "$RUNNER_TEMP/next"
+          git archive --format=tar -o "$RUNNER_TEMP/next/migrations.tar" "$COMMIT" packages/db/src/migrations
+          tar -x -C "$RUNNER_TEMP/next" -f "$RUNNER_TEMP/next/migrations.tar"
           sh deploy/release/publish.sh --prerelease --registry ghcr.io --name "$owner/app" \
-            --version "$VERSION" --revision "$COMMIT" --migrations packages/db/src/migrations \
+            --version "$VERSION" --revision "$COMMIT" --migrations "$RUNNER_TEMP/next/packages/db/src/migrations" \
             --rollback-floor "$floor" \
             --archive "amd64=$RUNNER_TEMP/images/release-image-amd64.tar" --archive "arm64=$RUNNER_TEMP/images/release-image-arm64.tar" \
             --key "$RUNNER_TEMP/key.pem" --public-key deploy/prerelease-signing.pem --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"

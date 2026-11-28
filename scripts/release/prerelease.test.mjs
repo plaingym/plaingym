@@ -196,6 +196,17 @@ test('each signing key is reachable only from its own job, and no workflow write
   assert.match(nightly, /publish\.sh --prerelease .*/);
   assert.match(nightly, /--public-key deploy\/prerelease-signing\.pem/);
   assert.match(nightly, /gh release create "\$VERSION" .*--target "\$COMMIT" --prerelease --latest=false/);
+  // Every script the key's job runs is main's (its checkout), never one unpacked from next's commit.
+  const commands = [...nightly.matchAll(/(?:^|[\s;|&(])(?:sh|bash|node|source|\.) (\S+)/gm)].map((match) => match[1]);
+  assert.ok(commands.length >= 2, 'the prerelease job runs publish.sh and prerelease.mjs');
+  for (const path of commands) {
+    assert.match(path, /^(?:deploy|scripts)\//, path);
+    assert.doesNotMatch(path, /RUNNER_TEMP|\.\./, path);
+  }
+  // The folder unpacked from next's commit is only created, filled with the migrations and passed to publish.sh.
+  for (const line of nightly.split('\n').filter((text) => text.includes('RUNNER_TEMP/next'))) {
+    assert.match(line.trim(), /^(?:mkdir -p "\$RUNNER_TEMP\/next"|git archive --format=tar -o "\$RUNNER_TEMP\/next\/migrations\.tar" "\$COMMIT" packages\/db\/src\/migrations|tar -x -C "\$RUNNER_TEMP\/next" -f "\$RUNNER_TEMP\/next\/migrations\.tar"|--version .* --migrations "\$RUNNER_TEMP\/next\/packages\/db\/src\/migrations" \\)$/, line);
+  }
   // The dry run has no secrets, and nothing commits, pushes a branch or moves a ref on GitHub.
   assert.doesNotMatch(job(release, 'dry-run'), /secrets\./);
   for (const text of [release, prerelease]) assert.doesNotMatch(text, /git (?:push|commit|tag )|git\/refs/);
@@ -226,13 +237,24 @@ test('a prerelease run on main builds and publishes next\'s head, the commit its
   const nightly = job(release, 'publish-prerelease');
   assert.match(nightly, /^ {4}environment: prerelease-main$/m);
   assert.match(nightly, /^ {4}if: inputs\.prerelease && needs\.prepare\.outputs\.prerelease == 'true' && github\.ref == 'refs\/heads\/main'$/m);
-  for (const name of ['build', 'dry-run', 'publish-prerelease']) {
+  const checkoutsOf = (text) => text.match(/^ {6}- uses: actions\/checkout@.*\n(?: {8}.*\n)*/gm) ?? [];
+  for (const name of ['build', 'dry-run']) {
     const text = job(release, name);
     assert.doesNotMatch(text, /github\.sha|GITHUB_SHA/, name);
-    const checkouts = text.match(/^ {6}- uses: actions\/checkout@.*\n(?: {8}.*\n)*/gm) ?? [];
+    const checkouts = checkoutsOf(text);
     assert.ok(checkouts.length > 0, `${name} checks out`);
     for (const checkout of checkouts) assert.match(checkout, /^ {10}ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}$/m, name);
   }
+  // The job that holds the prerelease key runs main's scripts (the run's own checkout) and takes from next's
+  // commit only what it publishes: the deploy files publish.sh archives, the migrations and the commit list.
+  assert.doesNotMatch(nightly, /github\.sha|GITHUB_SHA/);
+  const nightlyCheckouts = checkoutsOf(nightly);
+  assert.equal(nightlyCheckouts.length, 1);
+  assert.doesNotMatch(nightlyCheckouts[0], /^ {8,}ref:/m);
+  assert.match(nightlyCheckouts[0], /^ {10}persist-credentials: false$/m);
+  assert.ok(nightly.includes('git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/next'));
+  assert.ok(nightly.includes('--migrations "$RUNNER_TEMP/next/packages/db/src/migrations"'));
+  assert.doesNotMatch(nightly, /node_modules\/\.bin|\bpnpm\b|\bnpx\b/);
   const build = job(release, 'build');
   assert.match(build, /^ {6}COMMIT: \$\{\{ needs\.prepare\.outputs\.commit \}\}$/m);
   assert.match(build, /REVISION=\$\{\{ env\.COMMIT \}\}/);

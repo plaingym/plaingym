@@ -1005,7 +1005,11 @@ the update moves to, pulled by digest and limited to PostgreSQL 18 and Caddy 2
 signed manifest decides what is installed (`deploy/README.md`, "Automatic patch
 updates" and "Releases"). Nightly prereleases of `next` are signed with a separate
 prerelease key that only the prerelease job of the run on `main` can use. That job runs
-the publishing scripts of the `next` commit it publishes. An install that trusts
+`main`'s publishing scripts, the code the maintainer promoted, and takes from the `next`
+commit it publishes only the deploy files, the migrations and the commit list, so a
+change to those scripts reaches nightlies once it is promoted to `main`. The images and
+the rollback floor it signs come from the build, which runs that commit's code;
+`publish.sh` accepts as the floor only a version no later than the nightly's. An install that trusts
 `release-signing.pem` refuses them, and the manifest check accepts a nightly
 version only with the signed `channel=prerelease` (`deploy/README.md`, "Prereleases").
 
