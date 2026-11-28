@@ -33,16 +33,25 @@ scopes. Jobs are at-least-once: after a crash or lost lease the handler can run
 again, so external effects must use idempotency keys. The lock token fences every
 heartbeat and acknowledgement so an old handler cannot overwrite its replacement.
 While a handler runs, its heartbeat renews the lease every third of the lease
-length (a tick), counted in real time from the start of the last renewal that
-worked. Each renewal is limited to half a tick, by a statement timeout and by a
-timer. A renewal that throws (a dropped connection, say) or runs out of time is
-logged once per job run as `jobs.heartbeat_failed` and tried again after a tenth
-of a tick, sooner when the lease is nearly over; the heartbeat stops, logging
+length (a tick), counted in real time from when the last renewal that worked got
+its database connection. Each job waits on at most one renewal at a time. A renewal
+gets a tick to get a connection and half a tick once it has one, by a statement
+timeout and by a timer. A renewal that throws (a dropped connection, say) or runs
+out of time is logged once per job run as `jobs.heartbeat_failed` and tried again
+after a tenth of a tick, sooner when the lease is nearly over; a retry waits
+again for a call that hasn't settled, and starts a new one only once the call is
+dropped, after both limits have passed since it started (and at least half a
+tick after it got its connection). A dropped call that never got a connection
+still waits in the connection pool's queue and can run later, so while the pool
+stays full each job adds one such call every one and a half ticks or so. The
+heartbeat stops, logging
 `jobs.lease_lost`, only when the lease is no longer this worker's: it has expired
-(another worker may claim the job) or another worker holds it. A renewal still in
-flight when the handler ends is abandoned: the acknowledgement does not wait for
-it, and if it commits later it can extend the lease only while the row still has
-this worker's lock token. The handler itself gets no signal either way.
+(another worker may claim the job) or another worker holds it. When the handler
+ends with a renewal in flight and less than half a tick of the lease left, the
+acknowledgement waits up to half a tick for that renewal; otherwise the renewal
+is abandoned at once. An abandoned renewal that commits later can extend the
+lease only while the row still has this worker's lock token. The handler itself
+gets no signal either way.
 Retries start at one second, double per failure, and are capped at one day.
 Unregistered job names stay pending for a worker that has their handlers. A
 job's `run_at` is when it is due; `finished_at` is when it succeeded or finally

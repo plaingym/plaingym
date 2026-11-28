@@ -140,6 +140,14 @@ const nameIn = (names: Iterable<string>) => {
 // Schema keys are (gym_id, idempotency_key); namespace caller keys by job name.
 const hashKey = (name: string, key: string) => createHash('sha256').update(JSON.stringify([name, key])).digest('hex');
 
+/** One lease renewal call, with real times from `performance.now()`. */
+type Renewal = {
+  result: Promise<boolean | { failed: unknown }>;
+  startedAt: number;
+  connectedAt: number | null;
+  settled: boolean;
+  onConnected?: (() => void) | undefined;
+};
 
 export class PostgresJobs implements Jobs, JobRecovery {
   readonly #eligibleGym: PostgresJobsOptions['eligibleGym'];
@@ -149,8 +157,10 @@ export class PostgresJobs implements Jobs, JobRecovery {
   readonly #leaseMs: number;
   /** The heartbeat's renewal interval, a third of the lease. */
   readonly #tick: number;
-  /** How long one renewal may take, half a tick. */
+  /** How long one renewal may take once it holds a connection, half a tick. */
   readonly #renewLimit: number;
+  /** How long one renewal may wait for a connection, a tick. */
+  readonly #acquireLimit: number;
   /** The wait before retrying a failed renewal, a tenth of a tick. */
   readonly #retryWait: number;
   readonly #retryBaseMs: number;
@@ -177,6 +187,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
     this.#leaseMs = positive(options.leaseMs ?? 30_000, 'leaseMs');
     this.#tick = Math.max(1, Math.floor(this.#leaseMs / 3));
     this.#renewLimit = Math.max(1, Math.floor(this.#tick / 2));
+    this.#acquireLimit = this.#tick;
     this.#retryWait = Math.max(1, Math.floor(this.#tick / 10));
     this.#retryBaseMs = positive(options.retryBaseMs ?? 1000, 'retryBaseMs');
     this.#maxScheduled = positive(options.maxScheduledPerTick ?? 100, 'maxScheduledPerTick');
@@ -321,8 +332,9 @@ export class PostgresJobs implements Jobs, JobRecovery {
     });
   }
   /** Extends this worker's live lease; `false` when no row matched: the lease expired or another worker holds it. */
-  async #renew(row: Row): Promise<boolean> {
+  async #renew(row: Row, connected?: () => void): Promise<boolean> {
     return this.#database.forSystem(async (tx) => {
+      connected?.();
       // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time.
       const now = this.clock.now();
       const renewed = await tx.update(jobs).set({ lockedUntil: new Date(now.getTime() + this.#leaseMs) }).where(and(
@@ -332,22 +344,48 @@ export class PostgresJobs implements Jobs, JobRecovery {
     });
   }
   /**
-   * One renewal, limited to `#renewLimit` both in the database (a statement timeout) and in real time (a timer, for a
-   * call that hangs before reaching it). An abort abandons a call still in flight at once; if the abandoned call commits
-   * later, it can extend the lease only while the row still has this worker's lock token, which an acknowledgement that
-   * writes clears.
+   * Starts one renewal call, limited in the database to `#renewLimit` by a statement timeout. The record notes in real
+   * time when the call started and when it got its connection; its result never rejects.
    */
-  async #boundedRenew(row: Row, signal: AbortSignal): Promise<boolean | 'aborted' | { failed: unknown }> {
+  #startRenewal(row: Row): Renewal {
+    const record: Renewal = { result: Promise.resolve(false), startedAt: performance.now(), connectedAt: null, settled: false };
+    record.result = withStatementTimeout(this.#renewLimit, () => this.#renew(row, () => {
+      record.connectedAt = performance.now();
+      record.onConnected?.();
+    })).then((renewed) => renewed, (error: unknown) => ({ failed: error }))
+      .finally(() => { record.settled = true; });
+    return record;
+  }
+  /**
+   * When a call that hasn't settled is abandoned: a tick for a connection plus half a tick once it has one, and never
+   * before half a tick after it got its connection, so no second call starts while this one may still be in the database.
+   */
+  #abandonAt(record: Renewal): number {
+    const limit = record.startedAt + this.#acquireLimit + this.#renewLimit;
+    return record.connectedAt === null ? limit : Math.max(limit, record.connectedAt + this.#renewLimit);
+  }
+  /**
+   * Waits for a renewal call in real time: up to `#acquireLimit` from its start while it waits for a connection, up to
+   * `#renewLimit` once it has one, and, once that time has passed, until the call is abandoned. A deadline answers
+   * `late`, an abort `'aborted'`; the call itself goes on either way, and the heartbeat waits for it again next time.
+   */
+  async #boundedRenew(record: Renewal, signal: AbortSignal): Promise<boolean | 'aborted' | { failed: unknown } | { late: Error }> {
     if (signal.aborted) return 'aborted';
     let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined;
-    const call = withStatementTimeout(this.#renewLimit, () => this.#renew(row));
-    // A call the race left behind may still reject later; keep that rejection observed.
-    call.catch(() => undefined);
     try {
       return await Promise.race([
-        call.then((renewed) => renewed, (error: unknown) => ({ failed: error })),
-        new Promise<{ failed: unknown }>((resolve) => {
-          timer = setTimeout(() => resolve({ failed: new Error('Lease renewal timed out') }), this.#renewLimit);
+        record.result,
+        new Promise<{ late: Error }>((resolve) => {
+          const arm = () => {
+            clearTimeout(timer);
+            const now = performance.now();
+            let at = record.connectedAt === null ? record.startedAt + this.#acquireLimit : record.connectedAt + this.#renewLimit;
+            if (at <= now) at = this.#abandonAt(record);
+            timer = setTimeout(() => resolve({ late: new Error(record.connectedAt === null
+              ? 'Lease renewal could not get a connection' : 'Lease renewal timed out') }), Math.max(0, at - now));
+          };
+          record.onConnected = arm;
+          arm();
         }),
         new Promise<'aborted'>((resolve) => {
           onAbort = () => resolve('aborted');
@@ -356,6 +394,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
       ]);
     } finally {
       clearTimeout(timer);
+      record.onConnected = undefined;
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }
   }
@@ -363,33 +402,47 @@ export class PostgresJobs implements Jobs, JobRecovery {
     const heartbeatAbort = new AbortController();
     const heartbeat = (async () => {
       // Real time, not the injected clock: the loop waits in real time while the lease is written with the clock.
-      // Ticks count from the start of the last renewal that worked. A renewal that fails or times out (a dropped
-      // connection, a hung socket) is retried after `#retryWait`, sooner when the lease is nearly over; only a lost
-      // lease or the handler's end stops the loop.
+      // Ticks count from when the last renewal that worked got its connection. A renewal that fails or runs out of
+      // time (a dropped connection, a saturated pool, a hung socket) is retried after `#retryWait`, sooner when the
+      // lease is nearly over; only a lost lease or the handler's end stops the loop. At most one call is in flight:
+      // a retry waits again for a call that hasn't settled until it is abandoned (`#abandonAt`).
       const { signal } = heartbeatAbort;
       let renewedAt = performance.now(), failing = false, reported = false;
+      let current: Renewal | null = null;
+      const report = (error: unknown) => {
+        failing = true;
+        if (reported) return;
+        reported = true;
+        logError('jobs.heartbeat_failed', { jobId: row.id, gymId: row.gymId }, error);
+      };
       while (!signal.aborted) {
         const now = performance.now(), left = renewedAt + this.#leaseMs - now;
         const wait = failing ? (left > 0 ? Math.min(this.#retryWait, left) : this.#retryWait) : renewedAt + this.#tick - now;
         if (wait > 0) {
           try { await delay(wait, undefined, { signal }); }
-          catch { return; }
+          catch { break; }
         }
-        if (signal.aborted) return;
-        const startedAt = performance.now();
-        const result = await this.#boundedRenew(row, signal);
-        if (result === 'aborted') return;
-        if (result === true) { renewedAt = startedAt; failing = false; }
+        if (signal.aborted) break;
+        if (current && !current.settled && performance.now() >= this.#abandonAt(current)) current = null;
+        const record: Renewal = current ??= this.#startRenewal(row);
+        const result = await this.#boundedRenew(record, signal);
+        if (result === 'aborted') break;
+        if (typeof result === 'object' && 'late' in result) { report(result.late); continue; }
+        current = null;
+        if (result === true) { renewedAt = record.connectedAt ?? record.startedAt; failing = false; }
         else if (result === false) {
           logError('jobs.lease_lost', { jobId: row.id, gymId: row.gymId });
           return;
-        } else {
-          failing = true;
-          if (!reported) {
-            reported = true;
-            logError('jobs.heartbeat_failed', { jobId: row.id, gymId: row.gymId }, result.failed);
-          }
-        }
+        } else report(result.failed);
+      }
+      // The handler has ended. A call in flight that may be about to extend a nearly expired lease gets up to
+      // `#renewLimit` to settle, so the lease-fenced acknowledgement can still match; any other call is abandoned.
+      const pending = current as Renewal | null;
+      if (pending && !pending.settled && performance.now() < this.#abandonAt(pending)
+        && renewedAt + this.#leaseMs - performance.now() < this.#renewLimit) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try { await Promise.race([pending.result, new Promise((resolve) => { timer = setTimeout(resolve, this.#renewLimit); })]); }
+        finally { clearTimeout(timer); }
       }
     })();
     // Keep a rejection observed immediately; acknowledgement remains lease-fenced.

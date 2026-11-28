@@ -539,25 +539,32 @@ describe('worker leases, caps, and lifecycle', () => {
     const firstLease = Date.parse('2026-01-01T00:00:00.900Z');
     /**
      * A queue whose system database sends every call made while a handler runs (its renewals) through `script`, with
-     * the call's number from one, and records in real time when each started. The handler from `held()` marks the run.
+     * the call's number from one, and records in real time when each started; `inside` runs the call's callback with a
+     * given transaction, as if it had its connection. Calls made while no handler runs (claims, acknowledgements) go
+     * straight to the database, their start times in `others`. The handler marks the run.
      */
-    function scriptedQueue(leaseMs: number, script: <T>(call: number, run: () => Promise<T>) => Promise<T> = (_, run) => run()) {
-      const state = { running: false, starts: [] as number[] };
+    function scriptedQueue(leaseMs: number,
+      script: <T>(call: number, run: () => Promise<T>, inside: (tx: unknown) => Promise<T>) => Promise<T> = (_, run) => run(),
+      extra: { perGymConcurrency?: number } = {}) {
+      const state = { running: false, starts: [] as number[], others: [] as number[] };
       const forSystem: typeof database.forSystem = (fn) => {
-        if (!state.running) return database.forSystem(fn);
+        if (!state.running) { state.others.push(performance.now()); return database.forSystem(fn); }
         const call = state.starts.push(performance.now());
-        return script(call, () => database.forSystem(fn));
+        return script(call, () => database.forSystem(fn), (tx) => fn(tx as Parameters<typeof fn>[0]));
       };
-      const q = new PostgresJobs({ database: { ...database, forSystem }, clock, leaseMs });
+      const q = new PostgresJobs({ database: { ...database, forSystem }, clock, leaseMs, ...extra });
       const started = latch(), released = latch();
       q.handle('work', async () => { state.running = true; started.resolve(); await released.promise; state.running = false; });
       return { q, state, started, released };
     }
     const never = <T>() => new Promise<T>(() => {});
     const since = (starts: readonly number[], from: number, to: number) => starts[to]! - starts[from]!;
+    /** A transaction whose renewal update never returns: a call that got its connection, then hangs. */
+    const hungTx = { update: () => ({ set: () => ({ where: () => ({ returning: never }) }) }) };
 
     it('retries a renewal that fails slowly long before the lease ends', async () => {
-      // A three-second lease: a tick of 1000 ms, renewals limited to 500 ms, retries after 100 ms.
+      // A three-second lease: a tick of 1000 ms, a tick to get a connection, renewals limited to 500 ms once they
+      // have one, retries after 100 ms. The first call fails as its connection wait runs out, and is retried at once.
       const { q, state, started, released } = scriptedQueue(3000, (call, run) =>
         call === 1 ? delay(1000).then(() => { throw new Error('connect timeout'); }) : run());
       const log = capture();
@@ -566,7 +573,7 @@ describe('worker leases, caps, and lifecycle', () => {
       try {
         await started.promise;
         await until(async () => state.starts.length >= 2);
-        expect(since(state.starts, 0, 1)).toBeLessThanOrEqual(900);
+        expect(since(state.starts, 0, 1)).toBeLessThanOrEqual(1500);
       } finally { released.resolve(); await active; log.restore(); }
       expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
       expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
@@ -609,7 +616,9 @@ describe('worker leases, caps, and lifecycle', () => {
       try {
         await started.promise;
         await until(async () => state.starts.length >= 2);
-        expect(since(state.starts, 0, 1)).toBeLessThanOrEqual(900);
+        // Abandoned after a tick to get a connection and half a tick more, then retried within a tenth of a tick.
+        expect(since(state.starts, 0, 1)).toBeGreaterThanOrEqual(1500 - 5);
+        expect(since(state.starts, 0, 1)).toBeLessThanOrEqual(1900);
         await until(async () => (await row(jobId)).lockedUntil!.getTime() > Date.parse('2026-01-01T00:00:03Z'));
         expect((await row(jobId)).lockedUntil).toEqual(new Date('2026-01-01T00:00:04Z'));
       } finally { released.resolve(); await active; log.restore(); }
@@ -617,8 +626,10 @@ describe('worker leases, caps, and lifecycle', () => {
       expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
       expect(log.events('jobs.lease_lost')).toEqual([]);
     });
-    it('counts ticks from the start of the last renewal, not from when it returned', async () => {
-      const { q, state, started, released } = scriptedQueue(3000, (_, run) => delay(300).then(run));
+    it('counts ticks from when the last renewal got its connection, not from when it returned', async () => {
+      // Each renewal holds its transaction for 300 ms after its update.
+      const { q, state, started, released } = scriptedQueue(3000, (_, __, inside) =>
+        database.forSystem(async (tx) => { const renewed = await inside(tx); await delay(300); return renewed; }));
       const log = capture();
       const { jobId } = await q.enqueue('work', {}, options);
       const active = q.runNext();
@@ -655,6 +666,155 @@ describe('worker leases, caps, and lifecycle', () => {
       expect(state.starts.length).toBeLessThanOrEqual(4);
       expect(log.lines).toEqual([]);
       expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
+    // A 900 ms lease: a tick of 300 ms, 300 ms to get a connection, 150 ms once connected, retries after 30 ms, so a
+    // call that hasn't settled is abandoned 450 ms after it started.
+    it('starts no second renewal until one that never settles is abandoned', async () => {
+      const { q, state, started, released } = scriptedQueue(900, () => never());
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => state.starts.length >= 2);
+        expect(since(state.starts, 0, 1)).toBeGreaterThanOrEqual(450 - 5);
+      } finally { released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
+    it('counts no failure for a renewal that waits most of a tick for its connection', async () => {
+      const { q, state, started, released } = scriptedQueue(900, (call, run) => {
+        if (call === 1) clock.advance(100);
+        return delay(240).then(run);
+      });
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => (await row(jobId)).lockedUntil!.getTime() > firstLease);
+        expect((await row(jobId)).lockedUntil).toEqual(new Date(firstLease + 100));
+        expect(state.starts.length).toBe(1);
+      } finally { released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.heartbeat_failed')).toEqual([]);
+      expect(log.events('jobs.lease_lost')).toEqual([]);
+    });
+    it('waits for a renewal that hangs once connected until it is abandoned', async () => {
+      const { q, state, started, released } = scriptedQueue(900, (call, run, inside) => call === 1 ? inside(hungTx) : run());
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => log.events('jobs.heartbeat_failed').length > 0);
+        expect(state.starts.length).toBe(1);
+        await until(async () => state.starts.length >= 2);
+        expect(since(state.starts, 0, 1)).toBeGreaterThanOrEqual(450 - 5);
+      } finally { released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
+    it('keeps one renewal in flight per job while the pool is saturated and renews each once when it frees', async () => {
+      // A 1500 ms lease: a tick of 500 ms, so each job's first renewal starts 500 ms in, runs out of its connection
+      // wait at 1000 ms and is abandoned at 1250 ms. The pool frees at 1100 ms.
+      const pool = latch();
+      let saturated = true, inFlight = 0, most = 0;
+      const script = <T,>(_: number, run: () => Promise<T>) => {
+        if (!saturated) return run();
+        inFlight++; most = Math.max(most, inFlight);
+        return pool.promise.then(run).finally(() => { inFlight--; });
+      };
+      const queues = Array.from({ length: 5 }, () => scriptedQueue(1500, script, { perGymConcurrency: 5 }));
+      const log = capture();
+      const ids: string[] = [];
+      for (let n = 0; n < 5; n++) ids.push((await queues[0]!.q.enqueue('work', {}, options)).jobId);
+      const active: Promise<boolean>[] = [];
+      try {
+        let from = 0;
+        for (const { q, started } of queues) {
+          active.push(q.runNext()); await started.promise;
+          from ||= performance.now();
+        }
+        await delay(Math.max(0, from + 1100 - performance.now()));
+        expect(queues.map(({ state }) => state.starts.length)).toEqual([1, 1, 1, 1, 1]);
+        expect(most).toBe(5);
+        clock.advance(100); saturated = false; pool.resolve();
+        await until(async () => (await rows()).every((job) => job.lockedUntil!.getTime() === Date.parse('2026-01-01T00:00:01.600Z')));
+        expect(queues.map(({ state }) => state.starts.length)).toEqual([1, 1, 1, 1, 1]);
+      } finally {
+        pool.resolve(); for (const { released } of queues) released.resolve();
+        await Promise.all(active); log.restore();
+      }
+      const failures = log.events('jobs.heartbeat_failed').map(({ jobId }) => jobId);
+      expect(new Set(failures).size).toBe(failures.length);
+      expect((await rows()).map(({ status }) => status)).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded']);
+      expect(log.events('jobs.lease_lost')).toEqual([]);
+    });
+    /**
+     * A 1500 ms lease (renewals limited to 250 ms once connected) whose renewals fail until less than 250 ms of it is
+     * left; the next one is held until `release` and then renewed, or held for good.
+     */
+    function nearlyOverQueue(release: 'later' | 'never') {
+      const holding = latch(), hold = latch(), times = { from: Infinity, renewed: 0 };
+      const queue = scriptedQueue(1500, <T,>(_: number, run: () => Promise<T>) => {
+        if (performance.now() - times.from < 1260) return Promise.reject(new Error('connection dropped'));
+        holding.resolve();
+        if (release === 'never') return never<T>();
+        return hold.promise.then(run).then((renewed) => { times.renewed = performance.now(); return renewed; });
+      });
+      return { ...queue, holding, hold, times };
+    }
+    it('waits briefly for a renewal in flight when the handler ends with the lease nearly over', async () => {
+      const { q, state, started, released, holding, hold, times } = nearlyOverQueue('later');
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise; times.from = performance.now();
+        await holding.promise;
+        released.resolve();
+        setTimeout(() => hold.resolve(), 100);
+        await active;
+      } finally { released.resolve(); hold.resolve(); await active; log.restore(); }
+      expect(times.renewed).toBeGreaterThan(0);
+      expect(state.others.at(-1)!).toBeGreaterThanOrEqual(times.renewed);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1, lockToken: null });
+    });
+    it('acknowledges before a renewal in flight settles when the lease has time left', async () => {
+      const holding = latch(), hold = latch();
+      let settled = 0;
+      const { q, state, started, released } = scriptedQueue(1500, (_, run) => {
+        holding.resolve();
+        return hold.promise.then(run).finally(() => { settled = performance.now(); });
+      });
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await holding.promise;
+        released.resolve();
+        await active;
+        expect(settled).toBe(0);
+        expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1, lockToken: null });
+      } finally { released.resolve(); hold.resolve(); await active; }
+      await until(async () => settled > 0);
+      expect(state.others.at(-1)!).toBeLessThan(settled);
+    });
+    it('ends the heartbeat within half a tick of the handler when a renewal in flight never settles', async () => {
+      const { q, state, started, released, holding, times } = nearlyOverQueue('never');
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      let ended: number;
+      try {
+        await started.promise; times.from = performance.now();
+        await holding.promise;
+        ended = performance.now(); released.resolve();
+        await active;
+      } finally { released.resolve(); await active; }
+      const acknowledged = state.others.at(-1)! - ended;
+      expect(acknowledged).toBeGreaterThanOrEqual(250 - 5);
+      expect(acknowledged).toBeLessThan(250 + 200);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1, lockToken: null });
     });
 
     it('keeps renewing after a failed renewal so a second worker cannot reclaim the job', async () => {
