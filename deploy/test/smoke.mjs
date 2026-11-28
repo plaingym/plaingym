@@ -121,7 +121,8 @@ try {
   assert.equal(response.status, 200);
   const health = JSON.parse(response.body);
   assert.equal(health.status, 'ok');
-  assert.match(health.version, /^\d+\.\d+\.\d+(?:\+[A-Za-z0-9.-]+)?$/);
+  // A release or a nightly prerelease (X.Y.0-nightly.N), either with a dry run's build metadata.
+  assert.match(health.version, /^\d+\.\d+\.\d+(?:-nightly\.[1-9]\d*)?(?:\+[A-Za-z0-9.-]+)?$/);
   assert.match(health.commit, /^(?:[a-f0-9]{40}|unknown)$/);
   const catalog = await get(https, httpsPort, ca, '/api/content-packs/catalog');
   assert.equal(catalog.status, 200);
