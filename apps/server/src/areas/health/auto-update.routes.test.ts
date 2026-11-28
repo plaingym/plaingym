@@ -14,7 +14,7 @@ import { createAutoUpdateRoutes } from './auto-update.routes.js';
 const db = useTestDatabase(), factory = createFactories(db);
 const roles = ['owner', 'admin', 'coach', 'front_desk'] as const;
 type Role = (typeof roles)[number];
-async function fixture(tenancy: TenancyMode = 'single') {
+async function fixture(tenancy: TenancyMode = 'single', env: NodeJS.ProcessEnv = {}) {
   const gymId = uuidv7(); await factory('gyms', gymId);
   const clock = new TestClock('2026-11-03T12:00:00Z'), user = await factory('authUser', gymId);
   const settings = createAutoUpdateSettings({ scope: db.forGym, clock });
@@ -22,7 +22,7 @@ async function fixture(tenancy: TenancyMode = 'single') {
   const request = (role: Role, method: 'GET' | 'PUT' = 'GET', body?: unknown, sessionGym = gymId) => createApp({ clock, authorize, skipSetup: true,
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
     session: async (c, next) => { c.set('context', { ...c.get('context'), principal: { kind: 'staff', gymId: sessionGym, userId: user.id, roles: [role] } }); await next(); },
-    contributions: { routes: createAutoUpdateRoutes({ settings, tenancy }) },
+    contributions: { routes: createAutoUpdateRoutes({ settings, tenancy, env }) },
   }).request('/api/health/auto-update', body === undefined ? { method } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const read = async (response: Response) => autoUpdateSettingsResponseSchema.parse(await response.json()).data;
   return { gymId, settings, request, read };
@@ -38,11 +38,11 @@ describe('automatic update setting routes', () => {
     expect(await f.settings.get(f.gymId)).toMatchObject({ enabled: false, revision: 2 });
     const response = await f.request('owner');
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await f.read(response)).toEqual({ enabled: false, available: true, revision: 2, windowStart: 2 });
+    expect(await f.read(response)).toEqual({ enabled: false, available: true, revision: 2, windowStart: 2, channel: 'stable' });
   });
   it('answers a stale revision 409 and an invalid body 400, changing nothing', async () => {
     const f = await fixture();
-    expect(await f.read(await f.request('owner', 'PUT', { enabled: false, revision: 1 }))).toEqual({ enabled: false, available: true, revision: 2, windowStart: 2 });
+    expect(await f.read(await f.request('owner', 'PUT', { enabled: false, revision: 1 }))).toEqual({ enabled: false, available: true, revision: 2, windowStart: 2, channel: 'stable' });
     expect((await f.request('owner', 'PUT', { enabled: true, revision: 1 })).status).toBe(409);
     for (const body of [{ enabled: true }, { enabled: 'yes', revision: 2 }, { enabled: true, revision: 2, available: true }, 'invalid',
       { enabled: true, revision: 2, windowStart: 22 }, { enabled: true, revision: 2, windowStart: -1 }])
@@ -51,8 +51,8 @@ describe('automatic update setting routes', () => {
   });
   it('saves the window start hour the owner picks', async () => {
     const f = await fixture();
-    expect(await f.read(await f.request('owner', 'PUT', { enabled: true, windowStart: 21, revision: 1 }))).toEqual({ enabled: true, available: true, revision: 2, windowStart: 21 });
-    expect(await f.read(await f.request('owner'))).toEqual({ enabled: true, available: true, revision: 2, windowStart: 21 });
+    expect(await f.read(await f.request('owner', 'PUT', { enabled: true, windowStart: 21, revision: 1 }))).toEqual({ enabled: true, available: true, revision: 2, windowStart: 21, channel: 'stable' });
+    expect(await f.read(await f.request('owner'))).toEqual({ enabled: true, available: true, revision: 2, windowStart: 21, channel: 'stable' });
     expect((await f.request('owner', 'PUT', { enabled: false, windowStart: 3, revision: 1 })).status).toBe(409);
     expect(await f.settings.get(f.gymId)).toMatchObject({ enabled: true, revision: 2, windowStart: 21 });
   });
@@ -66,8 +66,15 @@ describe('automatic update setting routes', () => {
   });
   it('reads unavailable and refuses changes on an install that serves several gyms', async () => {
     const f = await fixture('multi');
-    expect(await f.read(await f.request('owner'))).toEqual({ enabled: true, available: false, revision: 1, windowStart: 2 });
+    expect(await f.read(await f.request('owner'))).toEqual({ enabled: true, available: false, revision: 1, windowStart: 2, channel: 'stable' });
     expect((await f.request('owner', 'PUT', { enabled: false, revision: 1 })).status).toBe(409);
     expect(await f.settings.get(f.gymId)).toMatchObject({ enabled: true, revision: 1 });
+  });
+  it('names the channel the install follows, which only its .env changes', async () => {
+    const f = await fixture('single', { UPDATE_CHANNEL: 'nightly' });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ channel: 'nightly' });
+    expect(await f.read(await f.request('owner', 'PUT', { enabled: false, revision: 1 }))).toMatchObject({ enabled: false, channel: 'nightly' });
+    expect((await f.request('owner', 'PUT', { enabled: true, revision: 2, channel: 'stable' })).status).toBe(400);
+    expect(await f.read(await (await fixture('single', { UPDATE_CHANNEL: 'weekly' })).request('owner'))).toMatchObject({ channel: 'stable' });
   });
 });

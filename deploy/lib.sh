@@ -123,18 +123,19 @@ valid_version() {
 valid_published_version() {
   valid_version "$1" || printf '%s\n' "$1" | grep -Eq "$nightly_version_pattern"
 }
-version_order() { # A B: prints -1, 0 or 1 as A sorts below, with or above B (releases and nightly prereleases)
-  valid_published_version "$1" && valid_published_version "$2" || return 1
-  # A release X.Y.Z sorts as (X, Y, Z, 1, 0) and a nightly X.Y.0-nightly.N as (X, Y, 0, 0, N); each number has at
-  # most six digits, so the zero-padded keys compare as strings.
-  awk -v a="${1#v}" -v b="${2#v}" '
+# The awk function behind version_order: a release X.Y.Z sorts as (X, Y, Z, 1, 0) and a nightly X.Y.0-nightly.N as
+# (X, Y, 0, 0, N), both without their v; each number has at most six digits, so the zero-padded keys compare as strings.
+version_key_awk='
     function key(version,   at, nightly, release, fields) {
       at = index(version, "-nightly.")
       if (at) { nightly = substr(version, at + 9) + 0; version = substr(version, 1, at - 1); release = 0 }
       else { nightly = 0; release = 1 }
       split(version, fields, ".")
       return sprintf("%07d.%07d.%07d.%d.%07d", fields[1], fields[2], fields[3], release, nightly)
-    }
+    }'
+version_order() { # A B: prints -1, 0 or 1 as A sorts below, with or above B (releases and nightly prereleases)
+  valid_published_version "$1" && valid_published_version "$2" || return 1
+  awk -v a="${1#v}" -v b="${2#v}" "$version_key_awk"'
     BEGIN {
       left = key(a); right = key(b)
       if (left < right) print -1; else if (left > right) print 1; else print 0
@@ -164,14 +165,15 @@ history_install() { # Called after a successful installation, and once for an ex
   history_version=$(installed_version "$(read_env APP_IMAGE)") || return 0
   history_image_id=$(docker image inspect "$(read_env APP_IMAGE)" --format '{{.Id}}') || return 0
   history_floor=$history_version
-  valid_version "$history_floor" || history_floor=-
+  valid_published_version "$history_floor" || history_floor=-
   history_record "$history_version" "$history_image_id" install "$history_floor" -
 }
 schema_floor() { # The largest floor attempted, even if the newer image did not become healthy, unless the schema didn't change.
   [ -f "$ROOT/version-history.tsv" ] || return 0
-  awk -F '\t' '
-    function newer(a,b, x,y,i) { split(substr(a,2),x,".");split(substr(b,2),y,".");for(i=1;i<=3;i++){if(x[i]+0>y[i]+0)return 1;if(x[i]+0<y[i]+0)return 0}return 0 }
-    function raise(value) { if (value ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && (floor == "" || newer(value,floor))) floor=value }
+  # Releases and, from an install on the nightly channel, nightly prereleases, in version_order's order.
+  awk -F '\t' "$version_key_awk"'
+    function newer(a,b) { return key(substr(a,2)) > key(substr(b,2)) }
+    function raise(value) { if ((value ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ || value ~ /^v[0-9]+\.[0-9]+\.0-nightly\.[1-9][0-9]*$/) && (floor == "" || newer(value,floor))) floor=value }
     $4 == "abandoned" { pending=""; next }
     $4 == "failed" && pending != "" { next }
     { raise(pending); pending="" }
@@ -478,6 +480,46 @@ newest_patch() { # VERSION TAGS
     }
     BEGIN { best = part(current, 3) }
     END { if (tag != "") print tag }'
+}
+# --- Update channels (deploy/README.md, "Prereleases") ------------------------------------------------------
+# UPDATE_CHANNEL in .env: stable (also when the line is absent or empty) or nightly. Any other value prints nothing and
+# fails, so every update run refuses with invalid_update_channel and changes nothing.
+update_channel() {
+  update_channel_value=$(read_env UPDATE_CHANNEL) || return 1
+  case "$update_channel_value" in ''|stable) echo stable ;; nightly) echo nightly ;; *) return 1 ;; esac
+}
+# A nightly prerelease's version, before any dry run's build metadata.
+nightly_version() { printf '%s\n' "${1%%+*}" | grep -Eq "$nightly_version_pattern"; }
+# The one public key a version's manifest verifies with: a nightly prerelease's only with prerelease-signing.pem, a
+# release's only with release-signing.pem. The keys are never tried in turn.
+release_key_for() { # VERSION
+  if nightly_version "$1"; then printf '%s\n' "$ROOT/prerelease-signing.pem"; else printf '%s\n' "$ROOT/release-signing.pem"; fi
+}
+# A verified manifest's channel fits the key that verified it: channel=prerelease for a nightly, no channel for a release.
+manifest_channel_check() { # MANIFEST VERSION
+  if nightly_version "$2"; then [ "$(manifest_value "$1" channel)" = prerelease ]; else ! grep -q '^channel=' "$1"; fi
+}
+# The non-draft releases in a page of GitHub's release list that an install on the nightly channel may take, one tag a
+# line: a release (vX.Y.Z) GitHub doesn't mark prerelease, or a nightly (vX.Y.0-nightly.N) it does. Only each release's
+# tag and two flags are read, in whatever order GitHub lists them; the signed manifest is what is trusted.
+release_choices() { # RELEASES_JSON
+  release_flags=$(grep -Eo '"(tag_name|draft|prerelease)"[[:space:]]*:[[:space:]]*("[^"]*"|true|false)' "$1" | awk '
+    { at = index($0, ":"); name = substr($0, 1, at - 1); value = substr($0, at + 1); gsub(/[ \t"]/, "", name); gsub(/[ \t"]/, "", value)
+      if (name in got) split("", got)
+      got[name] = value
+      if (("tag_name" in got) && ("draft" in got) && ("prerelease" in got)) {
+        if (got["draft"] == "false") print got["tag_name"], got["prerelease"]
+        split("", got)
+      } }') || return 1
+  printf '%s\n' "$release_flags" | sed -n 's/ false$//p' | grep -E "$version_pattern" || true
+  printf '%s\n' "$release_flags" | sed -n 's/ true$//p' | grep -E "$nightly_version_pattern" || true
+}
+# The versions among VERSIONS (one per line) of VERSION's major that sort above it, newest first, each once.
+newer_in_major() { # VERSION VERSIONS
+  printf '%s\n' "$2" | awk -v current="${1#v}" "$version_key_awk"'
+    BEGIN { split(current, mine, "."); floor = key(current) }
+    /^v[0-9]/ { version = substr($0, 2); split(version, parts, ".")
+      if (parts[1] == mine[1] && key(version) > floor && !seen[version]++) print key(version), $0 }' | sort -r | cut -d' ' -f2
 }
 # Whether an IPv4 or IPv6 address is inside one of the ranges in a list such as
 # cloudflare-ranges.txt (one CIDR per line, # comments). Written for mawk: no hex helpers.

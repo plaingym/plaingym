@@ -95,6 +95,8 @@ services:
       UPLOADS_S3_ACCESS_KEY_ID: ${UPLOADS_S3_ACCESS_KEY_ID:-}
       UPLOADS_S3_SECRET_ACCESS_KEY: ${UPLOADS_S3_SECRET_ACCESS_KEY:-}
       UPDATE_CHECK: ${UPDATE_CHECK:-on}
+      # stable or nightly: what the update check offers; update.sh reads the same value from .env.
+      UPDATE_CHANNEL: ${UPDATE_CHANNEL:-stable}
       # The repository the update banner reads; the nightly updater reads the same value from .env.
       RELEASE_REPOSITORY: ${RELEASE_REPOSITORY:-plaingym/plaingym}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-}

@@ -89,6 +89,17 @@ describe('health page', () => {
     expect(screen.getByRole('link', { name: 'Source code' }).getAttribute('href')).toBe('https://example.test/source/v0.1.0');
     expect(document.body.textContent).not.toContain('health/status:');
   });
+  it.each([['nightly', 'Nightly prereleases'], ['stable', 'Stable releases']] as const)('names the %s channel on the update tile', (channel, name) => {
+    const update = healthTileSchema.parse({ id: 'update_available', status: 'healthy', checkedAt, message: 'Update check',
+      details: { currentVersion: '1.1.0', latestVersion: '1.2.0-nightly.3', available: false, releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3', channel } });
+    render(<HealthTiles tiles={[update]}/>);
+    expect(screen.getByText('Update channel').parentElement!.querySelector('dd')!.textContent).toBe(name);
+  });
+  it("links a nightly prerelease's source code at its tag", () => {
+    const source = 'https://github.com/plaingym/plaingym/tree/v1.2.0-nightly.3';
+    render(<HealthTiles tiles={[healthTileSchema.parse({ id: 'version', status: 'healthy', checkedAt, message: 'Version check', details: { version: '1.2.0-nightly.3', sourceUrl: source } })]}/>);
+    expect(screen.getByRole('link', { name: 'Source code' }).getAttribute('href')).toMatch(/\/tree\/v1\.2\.0-nightly\.3$/);
+  });
   it('displays safe load errors and permits retry', async () => {
     GET.mockRejectedValueOnce(new Error('private SQL password'));
     start();

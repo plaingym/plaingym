@@ -156,7 +156,8 @@ encryption key with `rotate-key.sh`.
 
 An image with a release version label requires its signed release manifest and signature,
 even when it came from a mirror or a local build, and `--unsigned` doesn't change that. A
-request with a `vX.Y.Z` tag must get an image labelled with that version: a registry tag can
+request with a `vX.Y.Z` tag (or a nightly's `vX.Y.0-nightly.N`, [below](#nightly-prereleases))
+must get an image labelled with that version: a registry tag can
 be moved to another image, so a mismatch stops with "The image's version doesn't match the
 requested tag. Nothing was changed." Only an image with no release version label (a local or
 development build) installs without a signature, and only with `./update.sh --unsigned IMAGE`;
@@ -166,6 +167,41 @@ repository publishing its signed releases, and install its release signing publi
 network outage, missing release assets, an invalid signature or a digest mismatch stops the
 update while the current app keeps running: check the reported repository and release,
 restore network access or publish the correct signed assets, then retry.
+
+## Nightly prereleases
+
+The project also publishes a nightly prerelease of what is coming next, `vX.Y.0-nightly.N`,
+signed with its own key (`prerelease-signing.pem`) and kept for the last 14 nights. Nightlies
+are for trying what comes next, not for a gym's live data. An install follows them only when
+its `.env` says `UPDATE_CHANNEL=nightly`; without it (or with `UPDATE_CHANNEL=stable`) it
+follows stable releases, and any other value makes every update refuse with
+`invalid_update_channel` and change nothing. A stable install refuses a nightly with
+"Nightly prereleases need UPDATE_CHANNEL=nightly." and never trusts the prerelease key.
+
+To opt in on a new server, install with `--channel nightly`
+([install reference](install-reference.md#nightly-prereleases)). An existing install opts in
+in two steps, in `/opt/plaingym`:
+
+1. add the line `UPDATE_CHANNEL=nightly` to `.env`;
+2. copy `prerelease-signing.pem` from its deployment files (the `deploy/` folder of a release's
+   `plaingym-deploy-vX.Y.Z.tar.gz`) beside `update.sh`, readable by all (`chmod 644`).
+
+Then restart the app (`sudo docker compose up -d`) so its update check reads the channel; the
+Health page, the update banner and Settings → Updates name it ("Nightly prereleases" or
+"Stable releases").
+
+On the nightly channel a nightly's manifest is checked only with `prerelease-signing.pem` and
+a release's only with `release-signing.pem`; neither key is ever replaced by an update. Each
+night the server installs the newest newer release or nightly of the version it runs whose
+database migrations are the running image's, so it also takes the next stable minor release
+when that ships, and never goes back to a lower version. One that changes the database waits
+for you: the Health page says so, and `sudo ./update.sh ghcr.io/plaingym/app:vX.Y.0-nightly.N`
+installs it with the usual checks and rollback floor.
+
+To leave the channel, set `UPDATE_CHANNEL=stable` (or remove the line) and restart the app.
+The database may already be newer than any stable release, so the server waits for the next
+stable minor release and you install that one by hand with `update.sh` when it ships; the
+nightly run skips until then.
 
 ## Key rotation and updates
 

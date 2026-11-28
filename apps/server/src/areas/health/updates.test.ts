@@ -9,8 +9,8 @@ import { createServerRegistry } from '../../core/registry.js';
 import { setLogSink } from '../../core/log.js';
 import { authorize } from '../staff/auth.permissions.js';
 import {
-  compareVersions, createReleaseCheck, createUpdateAvailableProvider, parseVersion, releaseRepository, releasesApiUrl, releasesApiUrlFor, updateKind,
-  type ReleaseCheck,
+  compareVersions, createReleaseCheck, createUpdateAvailableProvider, formatVersion, parseVersion, releaseListApiUrlFor, releaseRepository, releasesApiUrl,
+  releasesApiUrlFor, updateChannel, updateKind, type ReleaseCheck,
 } from './updates.js';
 import { configureUpdateRoutes, createUpdateRoutes } from './updates.routes.js';
 import { staleAfterHours, type AutoUpdateAttempt, type AutoUpdateState } from './auto-update.js';
@@ -36,6 +36,22 @@ describe('versions', () => {
     expect(updateKind(v('1.2.3'), v('1.3.0'))).toBe('minor');
     expect(updateKind(v('1.2.3'), v('2.0.0'))).toBe('major');
     expect(updateKind(v('1.9.0'), v('1.10.0'))).toBe('minor');
+  });
+  it('reads nightly prereleases of the next minor and orders them as the updater does', () => {
+    expect(parseVersion('v1.1.0-nightly.10')).toEqual({ major: 1, minor: 1, patch: 0, nightly: 10 });
+    for (const bad of ['v1.1.1-nightly.1', 'v1.1.0-nightly.0', 'v1.1.0-nightly.01', 'v1.1.0-nightly.1+0.gabc1234', 'v1.1.0-beta.1']) expect(parseVersion(bad), bad).toBeNull();
+    const ordered = ['v1.0.9', 'v1.1.0-nightly.1', 'v1.1.0-nightly.10', 'v1.1.0'].map(value => parseVersion(value)!);
+    for (let index = 1; index < ordered.length; index++) {
+      expect(compareVersions(ordered[index - 1]!, ordered[index]!)).toBeLessThan(0);
+      expect(compareVersions(ordered[index]!, ordered[index - 1]!)).toBeGreaterThan(0);
+    }
+    expect(compareVersions(parseVersion('1.1.0-nightly.2')!, parseVersion('v1.1.0-nightly.2')!)).toBe(0);
+    expect(formatVersion(parseVersion('v1.2.0-nightly.3')!)).toBe('1.2.0-nightly.3');
+  });
+  it('follows stable releases unless UPDATE_CHANNEL is nightly', () => {
+    expect(updateChannel({})).toBe('stable');
+    expect(updateChannel({ UPDATE_CHANNEL: ' nightly ' })).toBe('nightly');
+    for (const value of ['', 'stable', 'weekly', 'Nightly']) expect(updateChannel({ UPDATE_CHANNEL: value }), value).toBe('stable');
   });
 });
 
@@ -176,6 +192,65 @@ async function probe(env: NodeJS.ProcessEnv, release: ReleaseCheck = check('1.3.
   return { tile: healthTileSchema.parse(await createUpdateAvailableProvider({ env: { APP_VERSION: '1.2.0', ...env }, check: release, automatic }).read(context)), automatic };
 }
 const tile = async (...args: Parameters<typeof probe>) => (await probe(...args)).tile;
+describe('the nightly channel', () => {
+  // GitHub's list, newest first: a draft, a nightly of another major, and tags whose prerelease flag doesn't fit them.
+  const list = [release('v2.0.0-nightly.1', { prerelease: true }), release('v1.2.0-nightly.4', { prerelease: true, draft: true }),
+    release('v1.2.0-nightly.9'), release('v1.2.0-nightly.3', { prerelease: true, draft: false }), release('v1.1.1', { prerelease: true }),
+    release('v1.1.0', { prerelease: false }), release('v1.0.4')];
+  /** Answers the latest release and the release list from their own URLs. */
+  const github = () => vi.fn(async (url: string | URL | Request) =>
+    new Response(JSON.stringify(String(url) === releaseListApiUrlFor('plaingym/plaingym') ? list : release('v1.1.0'))));
+  const nightlyEnv = { UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.1.0' };
+  it('offers the newest release or nightly prerelease of the running major from the release list', async () => {
+    const fetcher = github();
+    const check = createReleaseCheck({ fetch: fetcher, channel: 'nightly', major: 1 });
+    expect(await settled(check, clock.now())).toMatchObject({ version: '1.2.0-nightly.3', url: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3' });
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(['https://api.github.com/repos/plaingym/plaingym/releases?per_page=100']);
+    // A release newer than every nightly of its minor wins over them.
+    const released = createReleaseCheck({ fetch: answer([...list, release('v1.2.0')]), channel: 'nightly', major: 1 });
+    expect(await settled(released, clock.now())).toMatchObject({ version: '1.2.0' });
+  });
+  it('offers v1.2.0-nightly.3 to an install on v1.1.0, which installs it by itself unless it changes the database', async () => {
+    const offered = createReleaseCheck({ fetch: github(), channel: 'nightly', major: 1 });
+    await settled(offered, clock.now());
+    expect(await tile(nightlyEnv, offered)).toMatchObject({ status: 'healthy',
+      details: { currentVersion: '1.1.0', latestVersion: '1.2.0-nightly.3', available: false, channel: 'nightly',
+        releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3' },
+      message: 'Version 1.2.0-nightly.3 is newer. It installs automatically unless it changes the database; this install runs 1.1.0.' });
+    const changed = nightly({ attempt: attempt({ result: 'skipped', reason: 'migrations_changed', fromVersion: 'v1.1.0', toVersion: 'v1.2.0-nightly.3' }) });
+    const held = await tile(nightlyEnv, offered, changed);
+    expect(held).toMatchObject({ status: 'warning', details: { available: true, channel: 'nightly' } });
+    expect(held.message).toContain('It changes the database, so it doesn\'t install by itself');
+    expect(await tile({ ...nightlyEnv, APP_VERSION: '1.2.0-nightly.3' }, offered)).toMatchObject({ status: 'healthy',
+      details: { currentVersion: '1.2.0-nightly.3', available: false }, message: expect.stringContaining('the newest nightly prerelease or release') });
+  });
+  it('on the stable channel offers nothing beyond v1.1.0 and never reads the release list', async () => {
+    const fetcher = github();
+    const check = createReleaseCheck({ fetch: fetcher });
+    await settled(check, clock.now());
+    expect(await tile({ APP_VERSION: '1.1.0' }, check)).toMatchObject({ status: 'healthy',
+      details: { latestVersion: '1.1.0', available: false, channel: 'stable' }, message: 'This install runs 1.1.0, the latest release.' });
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([releasesApiUrl]);
+    // A nightly as GitHub's latest release, flagged or not, is never a stable release.
+    for (const body of [release('v1.2.0-nightly.3', { prerelease: true }), release('v1.2.0-nightly.3')])
+      expect(await settled(createReleaseCheck({ fetch: answer(body) }), clock.now())).toBeNull();
+    // A stable install never compares a nightly it somehow runs.
+    expect(await tile({ APP_VERSION: '1.2.0-nightly.3' }, check)).toMatchObject({ status: 'not_configured', details: null });
+  });
+  it('says when the list holds no release or nightly prerelease of the running major', async () => {
+    const previous = setLogSink(() => undefined);
+    try {
+      const empty = createReleaseCheck({ fetch: answer([release('v2.0.0'), release('v1.3.0-nightly.1', { draft: true, prerelease: true })]), channel: 'nightly', major: 1 });
+      await settled(empty, clock.now());
+      expect(empty.failure?.()).toBe('not_found');
+      expect(await tile(nightlyEnv, empty)).toMatchObject({ status: 'unavailable', details: null,
+        message: expect.stringContaining("No release or nightly prerelease of this install's major version") });
+      const unusable = createReleaseCheck({ fetch: answer(release('v1.2.0-nightly.3', { prerelease: true })), channel: 'nightly', major: 1 });
+      await settled(unusable, clock.now());
+      expect(unusable.failure?.()).toBe('failed');
+    } finally { setLogSink(previous); }
+  });
+});
 describe('update_available tile', () => {
   it('warns for a newer minor or major and names both versions and the changelog', async () => {
     expect(await tile({})).toMatchObject({ status: 'warning', details: { currentVersion: '1.2.0', latestVersion: '1.3.0', available: true,

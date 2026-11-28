@@ -159,8 +159,13 @@ case "$url" in
     page=${url##*=}
     [ "${FAIL_AT:-}" != "releases_page_$page" ] || exit 22
     cp "$FIXTURES/releases-$page.json" "$output" ;;
-  https://github.com/example/app/releases/download/*/release-manifest.txt) [ "${FAIL_AT:-}" != manifest ] || exit 22; cp "$FIXTURES/manifest" "$output" ;;
-  https://github.com/example/app/releases/download/*/release-manifest.txt.sig) cp "$FIXTURES/manifest.sig" "$output" ;;
+  # A version with its own manifest (TAG.manifest, as tag_manifest writes) gets it; any other gets the shared one.
+  https://github.com/example/app/releases/download/*/release-manifest.txt) [ "${FAIL_AT:-}" != manifest ] || exit 22
+    tag=${url#https://github.com/example/app/releases/download/}; tag=${tag%%/*}
+    if [ -f "$FIXTURES/$tag.manifest" ]; then cp "$FIXTURES/$tag.manifest" "$output"; else cp "$FIXTURES/manifest" "$output"; fi ;;
+  https://github.com/example/app/releases/download/*/release-manifest.txt.sig)
+    tag=${url#https://github.com/example/app/releases/download/}; tag=${tag%%/*}
+    if [ -f "$FIXTURES/$tag.manifest" ]; then cp "$FIXTURES/$tag.manifest.sig" "$output"; else cp "$FIXTURES/manifest.sig" "$output"; fi ;;
   https://github.com/example/app/releases/download/*/plaingym-deploy-*.tar.gz) [ "${FAIL_AT:-}" != archive ] || exit 22; cp "$FIXTURES/host.tar.gz" "$output" ;;
   *) exit 22 ;;
 esac
@@ -1507,4 +1512,112 @@ grep -qxF 'compose.yaml names its own image for postgres, so it stays as it is.'
 if grep -qF 'decides its image' "$temporary/output"; then echo 'A notice for an image of the install'\''s own' >&2; exit 1; fi
 override_text caddy | cmp -s - "$case_dir/infrastructure-images.yaml"
 
-echo 'PASS: patch selection, signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line.'
+# --- The nightly channel (UPDATE_CHANNEL=nightly) ---------------------------------------------------------------
+# Each version gets its own manifest: a nightly signed with the prerelease key and channel=prerelease, a release with
+# the release key. MIGRATIONS is the digest's repeated character: c is every fixture image's.
+openssl genpkey -algorithm ed25519 -out "$temporary/release/prerelease.pem" 2>/dev/null
+openssl pkey -in "$temporary/release/prerelease.pem" -pubout -out "$temporary/release/prerelease-public.pem"
+tag_manifest() { # TAG MIGRATIONS
+  case "$1" in
+    *-nightly.*) tag_key="$temporary/release/prerelease.pem"; tag_floor=v1.2.0-nightly.1; tag_channel='channel=prerelease\n' ;;
+    *) tag_key="$temporary/release/key.pem"; tag_floor=v1.1.0; tag_channel= ;;
+  esac
+  # shellcheck disable=SC2059 # tag_channel is a fixed format fragment.
+  printf "format=plaingym-release-manifest/2\nversion=%s\nimage=ghcr.io/example/app\ndigest=%s\nrollback_floor=%s\n${tag_channel}revision=%s\nmigrations=sha256:%s\n" \
+    "$1" "$digest" "$tag_floor" "$(printf '1%.0s' $(seq 40))" "$(printf "$2"'%.0s' $(seq 64))" > "$FIXTURES/$1.manifest"
+  openssl pkeyutl -sign -inkey "$tag_key" -rawin -in "$FIXTURES/$1.manifest" -out "$FIXTURES/$1.manifest.sig"
+}
+releases() { # TAG:FLAG...: GitHub's list, newest first, each release with its draft and prerelease flags
+  releases_list=
+  for releases_entry in "$@"; do
+    releases_list="$releases_list${releases_list:+, }{\"tag_name\": \"${releases_entry%%:*}\", \"draft\": false, \"prerelease\": ${releases_entry#*:}}"
+  done
+  printf '[%s]\n' "$releases_list" > "$FIXTURES/releases.json"
+}
+nightly_install() { # NAME: an install on the nightly channel, which has both keys
+  make_install "$1"
+  printf 'UPDATE_CHANNEL=nightly\n' >> "$case_dir/.env"
+  cp "$temporary/release/prerelease-public.pem" "$case_dir/prerelease-signing.pem"
+}
+keys_kept() {
+  cmp -s "$temporary/release/public.pem" "$case_dir/release-signing.pem" && cmp -s "$temporary/release/prerelease-public.pem" "$case_dir/prerelease-signing.pem"
+}
+nightly_pin() { printf 'ghcr.io/example/app:%s@%s' "$1" "$digest"; }
+tag_manifest v1.2.0-nightly.1 c
+tag_manifest v1.2.0-nightly.2 c
+tag_manifest v1.1.5 c
+# On v1.2.0-nightly.1 with .2 published and the same migrations, the night installs .2, never the older v1.1.5.
+nightly_install nightly-next
+releases v1.2.0-nightly.2:true v1.2.0-nightly.1:true v1.1.5:false v1.1.4:false
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+never 'releases/download/v1.1.5/'
+keys_kept
+# With .3 published, whose migrations differ, it stays on .2 and the owner's update.sh IMAGE installs .3.
+tag_manifest v1.2.0-nightly.3 e
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true v1.1.5:false
+: > "$CALLS"
+expect_status 0 DISTINCT_IDS=1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+recorded '--result skipped --reason migrations_changed --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+never ' pull app'; never ' stop app'
+# v1.2.0 ships with .2's migrations: the night installs it, signed with the release key, above every nightly of v1.2.
+tag_manifest v1.2.0 c
+releases v1.2.0:false v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true v1.1.5:false
+: > "$CALLS"
+expect_status 0 DISTINCT_IDS=1 --patch --now
+pinned "$(nightly_pin v1.2.0)"
+recorded '--result updated --from v1.2.0-nightly.2 --to v1.2.0'
+keys_kept
+# A newer nightly whose manifest the updater can't use (here signed with the release key) is passed over for an older
+# one that installs; once none is left, the night is skipped for the one passed over, which is a problem.
+nightly_install nightly-pass-over
+tag_manifest v1.2.0-nightly.3 c
+openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/v1.2.0-nightly.3.manifest" -out "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+grep -qx 'Passing over v1.2.0-nightly.3: signature_invalid.' "$temporary/output"
+expect_status 1 DISTINCT_IDS=1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+recorded '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+# Nothing newer of the running major is up to date: never a lower version, nor another major.
+nightly_install nightly-lower
+releases v2.0.0-nightly.1:true v1.2.0-nightly.1:true v1.1.5:false
+tag_manifest v2.0.0-nightly.1 c
+expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+recorded '--result up_to_date --from v1.2.0-nightly.1'
+never 'releases/download/'; never ' pull app'
+# A nightly not marked prerelease, a release marked so and a draft are no candidates.
+nightly_install nightly-flags
+printf '[{"tag_name": "v1.2.0-nightly.2", "draft": false, "prerelease": false}, {"prerelease": true, "draft": false, "tag_name": "v1.2.1"},\n {"tag_name": "v1.2.0", "draft": true, "prerelease": false}]\n' > "$FIXTURES/releases.json"
+expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+recorded '--result up_to_date --from v1.2.0-nightly.1'
+# Without the prerelease key the nightly channel skips, never trying the release key instead.
+nightly_install nightly-no-key
+rm "$case_dir/prerelease-signing.pem"
+expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+recorded '--result skipped --reason no_prerelease_key --from v1.2.0-nightly.1'
+never 'releases'
+# A stable install with the same releases takes none of the nightlies, and reads none of their manifests.
+make_install stable-channel-list
+releases v1.2.0:false v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.1.5:false
+expect_status 0 CURRENT_LABEL=v1.1.4 DISTINCT_IDS=1 --patch --now
+pinned "$(nightly_pin v1.1.5)"
+recorded '--result updated --from v1.1.4 --to v1.1.5'
+never 'nightly'
+[ ! -e "$case_dir/prerelease-signing.pem" ]
+# A channel the updater doesn't know changes nothing.
+make_install invalid-channel
+printf 'UPDATE_CHANNEL=weekly\n' >> "$case_dir/.env"
+env_before=$(sha256sum "$case_dir/.env")
+expect_status 1 --patch --now
+recorded '--result skipped --reason invalid_update_channel --from v1.2.3'
+[ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+never 'releases'; never ' pull app'
+rm -f "$FIXTURES/"*.manifest "$FIXTURES/"*.manifest.sig
+printf '[{"tag_name": "v2.0.0"}, {"tag_name":"v1.3.0"},\n {"tag_name": "v1.2.5"}, {"tag_name": "v1.2.4"}, {"tag_name": "v1.2.3"}]\n' > "$FIXTURES/releases.json"
+
+echo 'PASS: patch selection, signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel.'

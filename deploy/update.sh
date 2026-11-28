@@ -4,7 +4,9 @@
 # ./update.sh --unsigned IMAGE The same for an image with no release version label, which has no signature to check.
 # ./update.sh --patch [--now] The nightly timer's run: install the newest signed patch release of the running minor
 #                             version, once a night in the three hours from the start hour the owner picks in
-#                             Settings → Updates (default 02:00–05:00), in the gym's timezone (--now: at once).
+#                             Settings → Updates (default 02:00–05:00), in the gym's timezone (--now: at once). With
+#                             UPDATE_CHANNEL=nightly: the newest newer release or nightly prerelease of the running
+#                             major whose migrations are the running image's.
 # The exit trap calls cleanup and what it uses, which shellcheck reads as unreachable.
 # shellcheck disable=SC2317,SC2329
 set -eu
@@ -77,6 +79,14 @@ case "$#:${1:-}:${2:-}" in
   *) fail "$usage" ;;
 esac
 current=$(read_env APP_IMAGE)
+# The install's update channel (lib.sh, update_channel). An invalid one stops an update or a nightly run before it
+# changes anything; recovering an interrupted run and --rollback still work. On the nightly channel, the versions this
+# updater installs and records include nightly prereleases; the state it wrote itself (a recovery, an interrupted run,
+# a recorded floor) reads back on either channel, so an install can leave the nightly channel and update by hand.
+channel=$(update_channel) || channel=invalid
+published=valid_version
+[ "$channel" != nightly ] || published=valid_published_version
+nightly_refusal='Nightly prereleases need UPDATE_CHANNEL=nightly. See docs/update-reference.md#nightly-prereleases. Nothing was changed.'
 STATE="$ROOT/auto-update.state"
 PENDING="$ROOT/auto-update.result"
 NOTICES="$ROOT/auto-update.notices"
@@ -311,7 +321,7 @@ swap_image() { # TARGET
   snapshot=$(printf '%s\n' "$snapshot_output" | sed -n 's/^Snapshot: \([a-f0-9-]\{36\}\)$/\1/p' | tail -n 1)
   [ -n "$snapshot" ] || snapshot=-
   target_id=$(docker image inspect "$1" --format '{{.Id}}')
-  if valid_version "$to_version" && valid_version "$target_floor" && [ "$requested_rollback" = false ]; then
+  if "$published" "$to_version" && "$published" "$target_floor" && [ "$requested_rollback" = false ]; then
     effective_floor=$(schema_floor)
     if [ -z "$effective_floor" ] || version_at_least "$target_floor" "$effective_floor"; then effective_floor=$target_floor; fi
     # Record every manual upgrade, including attempts within the compatibility window. Automatic patches already
@@ -327,7 +337,11 @@ swap_image() { # TARGET
     fi
     schema_snapshot=$snapshot
     [ ! -f "$RECOVERY" ] || schema_snapshot=$(cut -f6 "$RECOVERY")
-    write_schema_guard "$effective_floor" "$to_version" "$schema_snapshot"
+    # On the nightly channel the floor and release may be nightly prereleases (lib.sh, write_schema_guard). So may the
+    # floor alone after the install left that channel: a nightly's floor this updater recorded, which the release
+    # (checked above for the channel) still runs on.
+    if [ "$channel" = nightly ] || nightly_version "$effective_floor"; then write_schema_guard "$effective_floor" "$to_version" "$schema_snapshot" prerelease
+    else write_schema_guard "$effective_floor" "$to_version" "$schema_snapshot"; fi
   fi
   history_record "$to_version" "$target_id" starting "$target_floor" "$snapshot"
   history_started=true
@@ -406,7 +420,8 @@ infrastructure_plan() { # MANIFEST
   infra_caddy=
   [ -n "$(manifest_value "$1" postgres_image)" ] || return 0
   [ -z "$recovery_version" ] || return 0
-  valid_version "$from_version" && valid_version "$to_version" || return 0
+  # The running version may be a nightly an install that left the nightly channel still runs.
+  valid_published_version "$from_version" && "$published" "$to_version" || return 0
   [ "$to_version" != "$from_version" ] && version_at_least "$to_version" "$from_version" || return 0
   if own_compose_files; then
     echo 'This install has its own Compose files, so its PostgreSQL and Caddy images stay as they are. See docs/update-reference.md.'
@@ -476,6 +491,13 @@ infrastructure_caddy_settle() { # Caddy keeps running on its new image: the same
   sleep "${UPDATE_INFRA_SETTLE_SECONDS:-10}"
   [ "$(compose ps -q caddy)" = "$infra_container" ] || return 1
   [ "$(docker inspect "$infra_container" --format '{{.State.Status}} {{.RestartCount}}')" = 'running 0' ]
+}
+# A nightly's deploy archive carries the prerelease key in release-signing.pem's place (host_download checked it is
+# the key that verified the manifest). The installed release key goes back in that place, so an update never replaces
+# either key; prerelease-signing.pem is no host file at all.
+keep_release_key() {
+  [ -n "$host_source" ] && nightly_version "$to_version" || return 0
+  cp "$ROOT/release-signing.pem" "$host_source/release-signing.pem"
 }
 infrastructure_prune() { # NEW_IMAGE BEFORE_ID: after a successful update, the image a service ran before goes.
   [ -n "$1" ] && [ -n "$2" ] || return 0
@@ -690,7 +712,7 @@ failure_count() { # VERSION: the failed attempts so far, or 0
   case "$count" in ''|*[!0-9]*|0*) echo 0 ;; ????*) echo 999 ;; *) echo "$count" ;; esac
 }
 count_failure() { # to_version failed once more: count it, and send the count with the report.
-  valid_version "$to_version" || return 0
+  "$published" "$to_version" || return 0
   report_failures=$(($(failure_count "$to_version") + 1))
   [ "$report_failures" -le 999 ] || report_failures=999
   state_set "failures.$to_version" "$report_failures"
@@ -884,7 +906,7 @@ fi
 
 if [ -f "$RECOVERY" ] && [ "$patch" = false ]; then
   recovery_version=$(cut -f3 "$RECOVERY")
-  valid_version "$recovery_version" || fail 'Invalid schema recovery state. Restore the pre-upgrade snapshot; see docs/restoring.md.'
+  valid_published_version "$recovery_version" || fail 'Invalid schema recovery state. Restore the pre-upgrade snapshot; see docs/restoring.md.'
 fi
 
 if [ -f "$INFLIGHT" ]; then
@@ -894,8 +916,8 @@ if [ -f "$INFLIGHT" ]; then
   work=$(mktemp -d)
   send_pending || true
   read -r from_version to_version down_at left_by < "$INFLIGHT" || true
-  valid_version "$from_version" || from_version=-
-  valid_version "$to_version" || to_version=-
+  valid_published_version "$from_version" || from_version=-
+  valid_published_version "$to_version" || to_version=-
   printf '%s\n' "${down_at:-}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || down_at=-
   [ "${left_by:-}" = rollback_failed ] || left_by=-
   if [ "$left_by" = rollback_failed ]; then echo 'The previous automatic update and its rollback failed; starting the pinned image again.' >&2
@@ -991,7 +1013,17 @@ if [ "$requested_rollback" = true ]; then
 fi
 
 if [ "$patch" = false ]; then
+  [ "$channel" != invalid ] || fail 'UPDATE_CHANNEL in .env is neither stable nor nightly (invalid_update_channel). Set it to one of them, or remove the line to follow stable releases. Nothing was changed.'
   target=$request
+  # A registry tag can be moved to another image: a release tag in the request must be the image's own version. A
+  # tag with a suffix (v1.2.3-rc.1) or a request by digest alone names no release. A release-shaped tag that isn't
+  # canonical (v01.10.0) never matches a label, so it is refused too. A nightly prerelease's tag needs its channel.
+  requested_tag=${request%@sha256:*}
+  case "${requested_tag##*/}" in
+    *:*) requested_tag=${requested_tag##*:}; requested_tag=v${requested_tag#v} ;;
+    *) requested_tag= ;;
+  esac
+  if nightly_version "$requested_tag" && [ "$channel" != nightly ]; then fail "$nightly_refusal"; fi
   if [ -z "$recovery_version" ]; then
     [ "$target" != "$current" ] || { echo 'Already on the requested image.'; exit 0; }
   fi
@@ -1007,26 +1039,24 @@ if [ "$patch" = false ]; then
   history_install
   if [ -n "$recovery_version" ]; then from_version=$(cut -f2 "$RECOVERY"); else from_version=$(image_version "$current"); fi
   to_version=$(image_version "$target")
-  # A registry tag can be moved to another image: a release tag in the request must be the image's own version. A
-  # tag with a suffix (v1.2.3-rc.1) or a request by digest alone names no release. A release-shaped tag that isn't
-  # canonical (v01.10.0) never matches a label, so it is refused too.
-  requested_tag=${request%@sha256:*}
-  case "${requested_tag##*/}" in
-    *:*) requested_tag=${requested_tag##*:}; requested_tag=v${requested_tag#v} ;;
-    *) requested_tag= ;;
-  esac
-  if printf '%s\n' "$requested_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' && [ "$to_version" != "$requested_tag" ]; then
+  # An image labelled as a nightly prerelease is one, however the request names it.
+  if nightly_version "$to_version" && [ "$channel" != nightly ]; then fail "$nightly_refusal"; fi
+  if { printf '%s\n' "$requested_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || nightly_version "$requested_tag"; } && [ "$to_version" != "$requested_tag" ]; then
     fail "The image's version doesn't match the requested tag. Nothing was changed."
   fi
-  if valid_version "$to_version"; then
+  if "$published" "$to_version"; then
     work=$(mktemp -d)
     repository=$(read_env RELEASE_REPOSITORY); [ -n "$repository" ] || repository=plaingym/plaingym
     valid_repository "$repository" || fail 'Invalid release repository.'
     [ -f "$ROOT/release-signing.pem" ] || fail 'Install the release signing public key before updating a release. For forks, set RELEASE_REPOSITORY to the repository publishing its signed releases; see docs/update-reference.md#the-release-signing-key. Nothing was changed.'
+    # A nightly's manifest verifies only with the prerelease key, a release's only with the release key.
+    signing_key=$(release_key_for "$to_version")
+    [ -f "$signing_key" ] || fail 'Install the prerelease signing public key (prerelease-signing.pem) before updating to a nightly prerelease; see docs/update-reference.md#nightly-prereleases. Nothing was changed.'
     { download "https://github.com/$repository/releases/download/$to_version/release-manifest.txt" "$work/manifest" \
       && download "https://github.com/$repository/releases/download/$to_version/release-manifest.txt.sig" "$work/manifest.sig"; } \
       || fail "Could not download the signed release manifest and signature for $to_version from $repository. Check network access and that the release exists; for forks set RELEASE_REPOSITORY to their release repository (docs/update-reference.md#the-release-signing-key), then retry. Nothing was changed."
-    if ! manifest_verify "$ROOT/release-signing.pem" "$work/manifest" "$work/manifest.sig" || ! manifest_check "$work/manifest" "$to_version"; then fail 'Invalid signed release manifest.'; fi
+    if ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig" || ! manifest_check "$work/manifest" "$to_version" \
+      || ! manifest_channel_check "$work/manifest" "$to_version"; then fail 'Invalid signed release manifest.'; fi
     manifest_image=$(manifest_value "$work/manifest" image); manifest_digest=$(manifest_value "$work/manifest" digest)
     docker image inspect "$target" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$manifest_image@$manifest_digest" || fail 'The requested image does not match its signed release digest.'
     # One pin form on every path: the signed name, the release tag and the signed digest.
@@ -1043,18 +1073,19 @@ if [ "$patch" = false ]; then
       echo "$to_version has rollback floor $target_floor. Once it migrates the database, $from_version can't run on it: --rollback will refuse, and the way back is the pre-upgrade snapshot (docs/restoring.md)."
     fi
     host_status=0
-    host_download "$work/manifest" "https://github.com/$repository/releases/download/$to_version" "$work" || host_status=$?
+    host_download "$work/manifest" "https://github.com/$repository/releases/download/$to_version" "$work" "$signing_key" || host_status=$?
     [ "$host_status" -ne 2 ] || fail "Could not download the deployment files of $to_version. Nothing was installed."
     [ "$host_status" -eq 0 ] || fail 'Invalid signed host files or release signing key change. Nothing was installed.'
+    keep_release_key || fail 'Could not prepare the signed host files. Nothing was installed.'
     infra_status=0
     infrastructure_plan "$work/manifest" || infra_status=$?
     [ "$infra_status" -ne 2 ] || fail "Could not pull the PostgreSQL or Caddy image of $to_version. Nothing was changed."
     [ "$infra_status" -eq 0 ] || fail "The PostgreSQL or Caddy image of $to_version failed its check. Nothing was changed."
   fi
-  if [ -n "$recovery_version" ] && ! valid_version "$to_version"; then
+  if [ -n "$recovery_version" ] && ! "$published" "$to_version"; then
     fail "Recovery requires $recovery_version or a newer compatible signed release. Nothing was changed."
   fi
-  if ! valid_version "$to_version" && [ "$unsigned" = false ]; then
+  if ! "$published" "$to_version" && [ "$unsigned" = false ]; then
     fail "This image has no release version label, so its signature can't be checked. To install it anyway, run ./update.sh --unsigned IMAGE. Nothing was changed."
   fi
   [ -n "$work" ] || work=$(mktemp -d)
@@ -1126,10 +1157,12 @@ state_set night_at "$(date -u +%s)"
 state_set night_start "$window_start"
 
 version=$(image_version "$current")
-if valid_version "$version"; then from_version=$version; fi
+if "$published" "$version"; then from_version=$version; fi
+[ "$channel" != invalid ] || finish skipped invalid_update_channel 1
 [ "$(value_of "$work/check" enabled)" = true ] || finish skipped disabled
 [ "$(value_of "$work/check" backups)" = true ] || finish skipped backups_not_configured
 [ -f "$ROOT/release-signing.pem" ] || finish skipped no_signing_key
+[ "$channel" != nightly ] || [ -f "$ROOT/prerelease-signing.pem" ] || finish skipped no_prerelease_key
 [ "$from_version" != - ] || finish skipped version_unknown 1
 [ "$from_version" != v0.0.0 ] || finish skipped version_unknown 1
 
@@ -1144,24 +1177,65 @@ while :; do
   address="https://api.github.com/repos/$repository/releases?per_page=100"
   [ "$page" -eq 1 ] || address="$address&page=$page"
   download "$address" "$work/releases.json" 5000000 || finish skipped release_list_unavailable 1
-  page_tags=$(grep -Eo '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "$work/releases.json" | grep -Eo 'v[0-9]+\.[0-9]+\.[0-9]+' || true)
+  if [ "$channel" = nightly ]; then page_tags=$(release_choices "$work/releases.json") || finish skipped release_list_unavailable 1
+  else page_tags=$(grep -Eo '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "$work/releases.json" | grep -Eo 'v[0-9]+\.[0-9]+\.[0-9]+' || true); fi
   tags=$(printf '%s\n%s' "$tags" "$page_tags")
   if [ "$(grep -o '"tag_name"' "$work/releases.json" | wc -l)" -lt 100 ] || [ "$page" -ge 10 ]; then break; fi
   page=$((page + 1))
 done
-tag=$(newest_patch "$from_version" "$tags")
-[ -n "$tag" ] || finish up_to_date -
-to_version=$tag
-# The owner went back from this release or a newer patch: only a newer one installs by itself.
-if declined_patch "$tag"; then finish skipped rolled_back_version; fi
-# A release that failed twice waits for a newer patch; the owner's run with --now tries it again.
-failures=$(failure_count "$tag")
-if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; finish skipped repeated_failure; fi
-{ download "https://github.com/$repository/releases/download/$tag/release-manifest.txt" "$work/manifest" \
-  && download "https://github.com/$repository/releases/download/$tag/release-manifest.txt.sig" "$work/manifest.sig"; } \
-  || finish skipped manifest_unavailable 1
-manifest_verify "$ROOT/release-signing.pem" "$work/manifest" "$work/manifest.sig" || finish skipped signature_invalid 1
-manifest_check "$work/manifest" "$tag" || finish skipped manifest_invalid 1
+fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails with the reason in problem
+  problem=
+  if ! { download "https://github.com/$repository/releases/download/$1/release-manifest.txt" "$work/manifest" \
+    && download "https://github.com/$repository/releases/download/$1/release-manifest.txt.sig" "$work/manifest.sig"; }; then
+    problem=manifest_unavailable
+  elif ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig"; then problem=signature_invalid
+  elif ! manifest_check "$work/manifest" "$1" || ! manifest_channel_check "$work/manifest" "$1"; then problem=manifest_invalid; fi
+  [ -z "$problem" ]
+}
+held_back() { # TAG
+  # The owner went back from this release or a newer patch: only a newer one installs by itself.
+  if declined_patch "$1"; then finish skipped rolled_back_version; fi
+  # A release that failed twice waits for a newer patch; the owner's run with --now tries it again.
+  failures=$(failure_count "$1")
+  if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; finish skipped repeated_failure; fi
+}
+hash='^[a-f0-9]{64}$'
+old=
+if [ "$channel" = nightly ]; then
+  # The nightly channel takes the newest newer release of the running major, nightly prerelease or release alike,
+  # whose signed migrations are the running image's: an automatic update never changes the database, and never goes to
+  # a lower version. A newer one that changes them waits for update.sh IMAGE, as a new minor release does. One whose
+  # manifest can't be used is passed over for an older one; when none installs, the newest passed over says why.
+  old=$(migrations_of "$current") || old=
+  printf '%s\n' "$old" | grep -Eq "$hash" || finish skipped image_check_failed 1
+  tag=
+  passed=
+  for candidate in $(newer_in_major "$from_version" "$tags"); do
+    signing_key=$(release_key_for "$candidate")
+    if fetch_manifest "$candidate"; then
+      if [ "$(manifest_value "$work/manifest" migrations)" = "sha256:$old" ]; then tag=$candidate; break; fi
+      problem=migrations_changed
+    fi
+    echo "Passing over $candidate: $problem."
+    [ -n "$passed" ] || { passed=$candidate; passed_problem=$problem; }
+  done
+  if [ -z "$tag" ]; then
+    [ -n "$passed" ] || finish up_to_date -
+    to_version=$passed
+    # A newer version that changes the database is expected; one the updater couldn't use is a problem.
+    [ "$passed_problem" = migrations_changed ] || finish skipped "$passed_problem" 1
+    finish skipped migrations_changed
+  fi
+  to_version=$tag
+  held_back "$tag"
+else
+  tag=$(newest_patch "$from_version" "$tags")
+  [ -n "$tag" ] || finish up_to_date -
+  to_version=$tag
+  held_back "$tag"
+  signing_key=$ROOT/release-signing.pem
+  fetch_manifest "$tag" || finish skipped "$problem" 1
+fi
 target_floor=$(manifest_value "$work/manifest" rollback_floor)
 [ -n "$target_floor" ] || target_floor=$(default_rollback_floor "$tag")
 version_at_least "$from_version" "$target_floor" || finish skipped manifest_invalid 1
@@ -1180,17 +1254,18 @@ APP_IMAGE="$target" compose pull app || finish skipped pull_failed 1
 remember_image "$(docker image inspect "$target" --format '{{.Id}}' 2>/dev/null || true)" "$image:$tag@$digest" "$tag"
 if ! docker image inspect "$target" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$image@$digest" \
   || [ "$(image_version "$target")" != "$tag" ]; then finish skipped digest_mismatch 1; fi
-# Patch releases never change the database: the release workflow refuses them, and so does this check.
-hash='^[a-f0-9]{64}$'
-old=$(migrations_of "$current") || old=
+# Patch releases never change the database: the release workflow refuses them, and so does this check. The nightly
+# channel's choice above already read the running image's migrations.
+[ -n "$old" ] || old=$(migrations_of "$current") || old=
 new=$(migrations_of "$target") || new=
 if ! printf '%s\n' "$old" | grep -Eq "$hash" || ! printf '%s\n' "$new" | grep -Eq "$hash"; then finish skipped image_check_failed 1; fi
 [ "$old" = "$new" ] || finish skipped migration_in_patch 1
 [ "sha256:$new" = "$(manifest_value "$work/manifest" migrations)" ] || finish skipped manifest_invalid 1
 host_status=0
-host_download "$work/manifest" "https://github.com/$repository/releases/download/$tag" "$work" || host_status=$?
+host_download "$work/manifest" "https://github.com/$repository/releases/download/$tag" "$work" "$signing_key" || host_status=$?
 [ "$host_status" -ne 2 ] || finish skipped manifest_unavailable 1
 [ "$host_status" -eq 0 ] || finish skipped manifest_invalid 1
+keep_release_key || finish skipped manifest_invalid 1
 infra_status=0
 infrastructure_plan "$work/manifest" || infra_status=$?
 [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1

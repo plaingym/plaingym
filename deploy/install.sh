@@ -11,22 +11,43 @@ email=
 repository=plaingym/plaingym
 local_image=false
 image_archive=
+channel=stable
 ROOT=/opt/plaingym
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --hostname|--image|--email|--directory|--image-archive|--repository)
+    --hostname|--image|--email|--directory|--image-archive|--repository|--channel)
       [ "$#" -ge 2 ] || fail "Missing value for $1"
       case "$1" in
         --hostname) hostname=$2 ;; --image) image=$2 ;;
         --email) email=$2 ;; --directory) ROOT=$2 ;;
         --repository) repository=$2 ;;
         --image-archive) image_archive=$2; local_image=true ;;
+        --channel) channel=$2 ;;
       esac
       shift 2 ;;
     --local-image) local_image=true; shift ;;
-    *) fail 'Usage: install.sh --hostname DNS_NAME --email EMAIL --image IMAGE [--repository OWNER/REPO] [--local-image | --image-archive FILE] [--directory /opt/plaingym]' ;;
+    *) fail 'Usage: install.sh --hostname DNS_NAME --email EMAIL --image IMAGE [--repository OWNER/REPO] [--channel stable|nightly] [--local-image | --image-archive FILE] [--directory /opt/plaingym]' ;;
   esac
 done
+# The update channel (deploy/README.md, "Prereleases"): stable releases, or with --channel nightly also the nightly
+# prereleases, which install.sh records as UPDATE_CHANNEL=nightly beside the prerelease signing key. Checked from the
+# arguments and the deployment files alone, before anything else.
+case "$channel" in stable|nightly) ;; *) fail 'Use --channel stable or --channel nightly. Nothing was changed.' ;; esac
+image_tag=${image%@sha256:*}
+case "${image_tag##*/}" in *:*) image_tag=${image_tag##*:}; image_tag=v${image_tag#v} ;; *) image_tag= ;; esac
+nightly_refusal='Nightly prereleases need --channel nightly (UPDATE_CHANNEL=nightly). Nothing was changed.'
+if nightly_version "$image_tag" && [ "$channel" != nightly ]; then fail "$nightly_refusal"; fi
+if [ "$channel" = nightly ]; then
+  [ -f "$SOURCE/prerelease-signing.pem" ] || fail 'The deployment files lack prerelease-signing.pem, which checks nightly prereleases. Nothing was changed.'
+fi
+# A nightly prerelease's own deployment files carry the prerelease key in release-signing.pem's place (it is the key
+# that signed them), and no release key, which is never installed from them.
+key_body() { sed '/^-----/d' "$1" | tr -d '\r\n'; }
+nightly_files=false
+if [ -f "$SOURCE/release-signing.pem" ] && [ -f "$SOURCE/prerelease-signing.pem" ] && [ -n "$(key_body "$SOURCE/release-signing.pem")" ] \
+  && [ "$(key_body "$SOURCE/release-signing.pem")" = "$(key_body "$SOURCE/prerelease-signing.pem")" ]; then
+  nightly_files=true
+fi
 [ "$(id -u)" -eq 0 ] || fail 'Run install.sh as root.'
 if [ -z "$hostname" ] || [ "${#hostname}" -gt 253 ]; then fail 'A DNS hostname is required.'; fi
 printf '%s\n' "$hostname" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$' || fail 'Use a lowercase public DNS hostname, without a URL or port.'
@@ -64,6 +85,15 @@ if [ -e "$ROOT/.env" ]; then
   saved_repository=$(read_env RELEASE_REPOSITORY)
   [ "${saved_repository:-plaingym/plaingym}" = "$repository" ] \
     || fail "This installation uses a different release repository (${saved_repository:-plaingym/plaingym}); re-run with --repository ${saved_repository:-plaingym/plaingym}. Nothing was changed."
+  # A re-run keeps the channel; switching an install is a step of its own (docs/update-reference.md#nightly-prereleases).
+  saved_channel=$(update_channel) || fail 'UPDATE_CHANNEL in .env is neither stable nor nightly; set it to one of them. Nothing was changed.'
+  if [ "$saved_channel" != "$channel" ]; then
+    [ "$saved_channel" = stable ] || fail 'This installation follows nightly prereleases (UPDATE_CHANNEL=nightly); re-run with --channel nightly. Nothing was changed.'
+    fail 'This installation follows stable releases. To follow nightly prereleases, set UPDATE_CHANNEL=nightly in .env and copy prerelease-signing.pem beside update.sh (docs/update-reference.md#nightly-prereleases). Nothing was changed.'
+  fi
+fi
+if [ "$nightly_files" = true ] && [ ! -f "$ROOT/release-signing.pem" ]; then
+  fail "These deployment files are a nightly prerelease's, which carry no release signing key. Run install.sh --channel nightly from a checkout of the nightly's tag or a release's deployment files, with --image naming the nightly. Nothing was changed."
 fi
 check_dns "$hostname"
 # A proxied re-run needs this install's own files to carry the Cloudflare support: the app reads TRUST_CLOUDFLARE
@@ -104,6 +134,7 @@ if [ "$existing" = false ]; then
   {
     printf 'COMPOSE_PROJECT_NAME=plaingym\nAPP_IMAGE=%s\nGYM_HOSTNAME=%s\nACME_EMAIL=%s\nPOSTGRES_DB=plaingym\n' "$image" "$hostname" "$email"
     printf 'RELEASE_REPOSITORY=%s\n' "$repository"
+    if [ "$channel" = nightly ]; then printf 'UPDATE_CHANNEL=nightly\n'; fi
     printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"
     printf 'APP_PASSWORD=%s\n' "$(openssl rand -hex 32)"
     printf 'MAINTENANCE_PASSWORD=%s\n' "$(openssl rand -hex 32)"
@@ -130,8 +161,17 @@ else
 fi
 # The public key update.sh --patch checks release manifests with. A bundle without one leaves automatic updates
 # skipping each night with "no release signing key" until the deployment files are updated.
-if [ -f "$SOURCE/release-signing.pem" ] && [ ! -f "$ROOT/release-signing.pem" ]; then
+if [ -f "$SOURCE/release-signing.pem" ] && [ ! -f "$ROOT/release-signing.pem" ] && [ "$nightly_files" = false ]; then
   install -m 0644 "$SOURCE/release-signing.pem" "$ROOT/release-signing.pem"
+fi
+# On the nightly channel, the key nightly prereleases' manifests are checked with, beside it and never in its place.
+if [ "$channel" = nightly ] && [ ! -f "$ROOT/prerelease-signing.pem" ]; then
+  install -m 0644 "$SOURCE/prerelease-signing.pem" "$ROOT/prerelease-signing.pem"
+fi
+# An image labelled as a nightly prerelease is one, however --image names it (a digest alone, say). Only a new install
+# can find out here, once the image is on the server and before anything starts.
+if [ "$existing" = false ] && [ "$channel" != nightly ] && nightly_version "$(installed_version "$image" || true)"; then
+  fail "$image is a nightly prerelease, which needs --channel nightly (UPDATE_CHANNEL=nightly). Nothing was started: remove $ROOT, then run install.sh again with --channel nightly."
 fi
 compose up -d --pull missing --wait --wait-timeout 180
 compose exec -T app /app/deploy/database.sh migrate
@@ -178,7 +218,11 @@ until health=$(public_get /healthz | tail -n 1) && [ "$health" = 200 ]; do
   sleep 5
 done
 printf 'PlainGym is running: https://%s/healthz\nInstallation: %s\n' "$hostname" "$ROOT"
-printf 'Patch releases install automatically each night (plaingym-update.timer); owners can turn this off in Settings → Updates.\n'
+if [ "$channel" = nightly ]; then
+  printf 'This install follows nightly prereleases (UPDATE_CHANNEL=nightly), which are not for a gym'"'"'s live data. Each night it installs a newer one that leaves the database as it is (plaingym-update.timer); owners can turn this off in Settings → Updates.\n'
+else
+  printf 'Patch releases install automatically each night (plaingym-update.timer); owners can turn this off in Settings → Updates.\n'
+fi
 # First-boot setup endpoints close (404) once the gym is set up.
 if [ "$(public_get /api/setup | tail -n 1)" = 404 ]; then
   printf 'Setup is complete. Sign in at https://%s/login\n' "$hostname"

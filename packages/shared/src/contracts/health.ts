@@ -69,9 +69,14 @@ export const automaticUpdatesHealthDetailsSchema = z.strictObject({
   result: z.enum(['never_run', 'up_to_date', 'updated', 'rolled_back', 'failed', 'skipped']),
   fromVersion: z.string().min(1).nullable(), toVersion: z.string().min(1).nullable(),
 });
+/**
+ * What a self-hosted install follows (`UPDATE_CHANNEL`): `stable` releases, or `nightly`, which also takes the nightly
+ * prereleases. A response without it comes from an app that predates the setting, which follows stable releases.
+ */
+export const updateChannelSchema = z.enum(['stable', 'nightly']);
 export const updateAvailableHealthDetailsSchema = z.strictObject({
   currentVersion: z.string().min(1), latestVersion: z.string().min(1), available: z.boolean(),
-  releaseUrl: z.url({ protocol: /^https?$/ }).nullable(),
+  releaseUrl: z.url({ protocol: /^https?$/ }).nullable(), channel: updateChannelSchema.optional(),
 });
 /**
  * Google sign-in: on when the install's configuration or (single-gym) the gym's stored client sets it. An `error` tile
@@ -148,7 +153,7 @@ export const dismissChargeFailuresResponseSchema = z.strictObject({ data: z.stri
  */
 const autoUpdateWindowStartSchema = z.int().min(0).max(21);
 export const autoUpdateSettingsSchema = z.strictObject({ enabled: z.boolean(), available: z.boolean(), revision: revisionSchema,
-  windowStart: autoUpdateWindowStartSchema });
+  windowStart: autoUpdateWindowStartSchema, channel: updateChannelSchema.optional() });
 export const autoUpdateSettingsResponseSchema = z.strictObject({ data: autoUpdateSettingsSchema });
 /** An omitted `windowStart` keeps the stored one. */
 export const updateAutoUpdateSettingsRequestSchema = z.strictObject({ enabled: z.boolean(), revision: revisionSchema,
@@ -223,5 +228,6 @@ export type ChargeFailureReport = z.infer<typeof chargeFailureReportSchema>;
 export type ChargeRunHealthDetails = z.infer<typeof chargeRunHealthDetailsSchema>;
 export type AutomaticUpdatesHealthDetails = z.infer<typeof automaticUpdatesHealthDetailsSchema>;
 export type UpdateAvailableHealthDetails = z.infer<typeof updateAvailableHealthDetailsSchema>;
+export type UpdateChannel = z.infer<typeof updateChannelSchema>;
 export type AutoUpdateSettings = z.infer<typeof autoUpdateSettingsSchema>;
 export type UpdateAutoUpdateSettingsRequest = z.infer<typeof updateAutoUpdateSettingsRequestSchema>;

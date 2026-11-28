@@ -74,6 +74,8 @@ cat > "$temporary/bin/docker" <<'MOCK'
 printf 'docker %s\n' "$*" >> "$CALLS"
 case "$*" in
   'compose version') exit 0 ;;
+  # IMAGE_LABEL: the loaded image's version label.
+  'image inspect '*'org.opencontainers.image.version'*) [ -f "$STATE/loaded" ] && echo "${IMAGE_LABEL:-}" ;;
   'image inspect '*) [ -f "$STATE/loaded" ] ;;
   'load -i '*) : > "$STATE/loaded" ;;
   *' exec -T app gym-app setup-link') echo 'https://gym.localhost/setup#token=fixture' ;;
@@ -555,4 +557,97 @@ sed -e 's/version=VERSION/version=v1.2.3/' -e 's/HOSTNAME/gym.localhost/g' \
 sh "$temporary/cloud-init.sh" > "$temporary/output" 2>&1
 grep -qx "APP_IMAGE=ghcr.io/release-test/app:v1.2.3@$digest" "$temporary/cloud-init/.env"
 grep -qx 'RELEASE_REPOSITORY=release-test/plaingym' "$temporary/cloud-init/.env"
-echo 'PASS: input and DNS checks before host changes, convergent re-runs, refused mismatches, Cloudflare proxy detection and the origin check, verified bundles, and verified releases.'
+
+# --- Update channels (--channel) ---------------------------------------------------------------------------------
+# The fixture's random values are all one value, so a whole .env can be compared. Without --channel it is the .env
+# installs have always had; --channel nightly adds UPDATE_CHANNEL=nightly and installs the prerelease key beside the
+# release key.
+fixed=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+expected_env() { # IMAGE [CHANNEL]
+  printf 'COMPOSE_PROJECT_NAME=plaingym\nAPP_IMAGE=%s\nGYM_HOSTNAME=gym.localhost\nACME_EMAIL=owner@example.org\nPOSTGRES_DB=plaingym\nRELEASE_REPOSITORY=plaingym/plaingym\n' "$1"
+  [ -z "${2:-}" ] || printf 'UPDATE_CHANNEL=%s\n' "$2"
+  for key in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN PLAINGYM_ORIGIN_NONCE; do printf '%s=%s\n' "$key" "$fixed"; done
+}
+channel_install() { # DIRECTORY ARGS...: a fresh install from this checkout's deployment files
+  directory=$1; shift
+  rm -f "$STATE/loaded"
+  sh "$source_dir/install.sh" --directory "$directory" --image-archive "$temporary/image.tar" --hostname gym.localhost --email owner@example.org "$@" > "$temporary/output" 2>&1
+}
+channel_refusal() { # MESSAGE DIRECTORY ARGS...: refused before any host change
+  message=$1; shift
+  : > "$CALLS"
+  if channel_install "$@"; then echo "Expected a refusal: $*" >&2; exit 1; fi
+  grep -qF "$message" "$temporary/output" || { echo "Expected \"$message\" for: $*" >&2; exit 1; }
+  grep -q 'Nothing was changed' "$temporary/output"
+  if grep -Eq '^(apt-get|ufw|systemctl|docker load)' "$CALLS"; then echo "Host changed before refusing: $*" >&2; exit 1; fi
+}
+stable_dir="$temporary/channel-stable" nightly_dir="$temporary/channel-nightly"
+channel_install "$stable_dir" --image plaingym:v1.2.3
+expected_env plaingym:v1.2.3 | cmp - "$stable_dir/.env"
+cmp "$source_dir/release-signing.pem" "$stable_dir/release-signing.pem"
+[ ! -e "$stable_dir/prerelease-signing.pem" ]
+grep -q 'Patch releases install automatically each night' "$temporary/output"
+channel_install "$stable_dir" --image plaingym:v1.2.3 --channel stable
+expected_env plaingym:v1.2.3 | cmp - "$stable_dir/.env"
+channel_install "$nightly_dir" --image plaingym:v1.2.0-nightly.1 --channel nightly
+expected_env plaingym:v1.2.0-nightly.1 nightly | cmp - "$nightly_dir/.env"
+cmp "$source_dir/release-signing.pem" "$nightly_dir/release-signing.pem"
+cmp "$source_dir/prerelease-signing.pem" "$nightly_dir/prerelease-signing.pem"
+[ "$(stat -c %a "$nightly_dir/prerelease-signing.pem")" = 644 ]
+grep -q 'This install follows nightly prereleases (UPDATE_CHANNEL=nightly), which are not for a gym' "$temporary/output"
+# A re-run converges on the same channel and refuses another one; switching is the owner's own step.
+nightly_files() { sha256sum "$nightly_dir/.env" "$nightly_dir/release-signing.pem" "$nightly_dir/prerelease-signing.pem"; }
+nightly_before=$(nightly_files)
+channel_install "$nightly_dir" --image plaingym:v1.2.0-nightly.1 --channel nightly
+[ "$nightly_before" = "$(nightly_files)" ]
+release_dir="$temporary/channel-nightly-release"
+channel_install "$release_dir" --image plaingym:v1.2.3 --channel nightly
+expected_env plaingym:v1.2.3 nightly | cmp - "$release_dir/.env"
+channel_refusal 'This installation follows nightly prereleases (UPDATE_CHANNEL=nightly); re-run with --channel nightly.' "$release_dir" --image plaingym:v1.2.3
+channel_refusal 'To follow nightly prereleases, set UPDATE_CHANNEL=nightly in .env' "$stable_dir" --image plaingym:v1.2.3 --channel nightly
+expected_env plaingym:v1.2.3 nightly | cmp - "$release_dir/.env"
+expected_env plaingym:v1.2.3 | cmp - "$stable_dir/.env"
+[ ! -e "$stable_dir/prerelease-signing.pem" ]
+# Another channel, a nightly's tag without --channel nightly, and an image labelled as one are refused.
+channel_refusal 'Use --channel stable or --channel nightly.' "$temporary/channel-weekly" --image plaingym:v1.2.3 --channel weekly
+[ ! -e "$temporary/channel-weekly" ]
+channel_refusal 'Nightly prereleases need --channel nightly' "$temporary/channel-tag" --image plaingym:v1.2.0-nightly.1
+[ ! -e "$temporary/channel-tag" ]
+: > "$CALLS"
+export IMAGE_LABEL=1.2.0-nightly.1
+if channel_install "$temporary/channel-label" --image "plaingym@sha256:$(printf '%064d' 5)"; then
+  echo 'Installed a nightly-labelled image on the stable channel.' >&2; exit 1
+fi
+unset IMAGE_LABEL
+grep -qF 'is a nightly prerelease, which needs --channel nightly' "$temporary/output"
+if grep -q ' up -d' "$CALLS"; then echo 'Started a nightly-labelled image on the stable channel.' >&2; exit 1; fi
+# A nightly prerelease's own deployment files carry the prerelease key in release-signing.pem's place and no release
+# key, so they never install one. A dry run's nightly archive, signed with a throwaway key, installs on the channel.
+nightly_assets() { # PUBLIC_KEY DIRECTORY: a nightly's deploy archive from this commit, extracted
+  sh "$source_dir/release/deploy-assets.sh" --revision "$revision" --version v1.3.0-nightly.1 --repository release-test/plaingym --public-key "$1" --out "$2/assets"
+  mkdir -p "$2/files"; tar -xzf "$2/assets/plaingym-deploy-v1.3.0-nightly.1.tar.gz" -C "$2/files"
+}
+nightly_assets "$source_dir/prerelease-signing.pem" "$temporary/nightly-files"
+: > "$CALLS"
+if sh "$temporary/nightly-files/files/deploy/install.sh" --directory "$temporary/channel-own-files" --image-archive "$temporary/image.tar" \
+  --hostname gym.localhost --email owner@example.org --image plaingym:v1.3.0-nightly.1 --channel nightly > "$temporary/output" 2>&1; then
+  echo "Installed from a nightly's own deployment files without a release key." >&2; exit 1
+fi
+grep -qF 'carry no release signing key' "$temporary/output" && grep -q 'Nothing was changed' "$temporary/output"
+[ ! -e "$temporary/channel-own-files" ] && ! grep -Eq '^(apt-get|ufw|systemctl|docker load)' "$CALLS"
+nightly_assets "$temporary/release-public.pem" "$temporary/nightly-dry"
+rm -f "$STATE/loaded"
+sh "$temporary/nightly-dry/files/deploy/install.sh" --directory "$temporary/channel-dry" --image-archive "$temporary/image.tar" \
+  --hostname gym.localhost --email owner@example.org --image plaingym:v1.3.0-nightly.1 --channel nightly > "$temporary/output" 2>&1
+grep -qx UPDATE_CHANNEL=nightly "$temporary/channel-dry/.env"
+cmp "$temporary/nightly-dry/files/deploy/prerelease-signing.pem" "$temporary/channel-dry/prerelease-signing.pem"
+# The release bootstrap passes --channel nightly on: the release installs on the channel, with both keys.
+bootstrap_release "$release/bootstrap.sh" "$temporary/released-nightly" --channel nightly
+grep -qx "APP_IMAGE=ghcr.io/release-test/app:v1.2.3@$digest" "$temporary/released-nightly/.env"
+grep -qx UPDATE_CHANNEL=nightly "$temporary/released-nightly/.env"
+cmp -s "$temporary/release-public.pem" "$temporary/released-nightly/release-signing.pem"
+tar -xzOf "$archive" deploy/prerelease-signing.pem | cmp - "$temporary/released-nightly/prerelease-signing.pem"
+if grep -q UPDATE_CHANNEL "$temporary/released/.env"; then echo 'A release bootstrap without --channel wrote a channel.' >&2; exit 1; fi
+[ ! -e "$temporary/released/prerelease-signing.pem" ]
+expect_bootstrap_refusal 'Use --channel stable or --channel nightly.' "$release/bootstrap.sh" --channel weekly
+echo 'PASS: input and DNS checks before host changes, convergent re-runs, refused mismatches, Cloudflare proxy detection and the origin check, verified bundles, verified releases, and update channels.'

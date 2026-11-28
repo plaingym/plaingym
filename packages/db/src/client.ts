@@ -43,10 +43,16 @@ export function isConnectionError(error: unknown): boolean {
 /** The updater passes the verified, highest rollback floor alongside this database's Compose configuration. */
 export function assertSchemaCompatibility(env: NodeJS.ProcessEnv = process.env): void {
   if (!env.SCHEMA_ROLLBACK_FLOOR) return;
-  const parse = (value: string | undefined) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[A-Za-z0-9.-]+)?$/.exec(value ?? '')?.slice(1, 4).map(Number);
+  // A release X.Y.Z, or on an install following nightly prereleases X.Y.0-nightly.N, which the updater sorts above every
+  // X.(Y-1).Z release and below X.Y.0: as (X, Y, Z, 1, 0) and (X, Y, 0, 0, N).
+  const parse = (value: string | undefined) => {
+    const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.([1-9]\d*))?(?:\+[A-Za-z0-9.-]+)?$/.exec(value ?? '');
+    if (!match || (match[4] !== undefined && match[3] !== '0')) return undefined;
+    return [...match.slice(1, 4).map(Number), match[4] === undefined ? 1 : 0, Number(match[4] ?? 0)];
+  };
   const current = parse(env.APP_VERSION), floor = parse(env.SCHEMA_ROLLBACK_FLOOR);
   if (!current || !floor || ![...current, ...floor].every(Number.isSafeInteger)) throw new SchemaCompatibilityError('Invalid or missing application/schema version; keep schema-compatibility.yaml with the database');
-  const comparison = (current[0]! - floor[0]!) || (current[1]! - floor[1]!) || (current[2]! - floor[2]!);
+  const comparison = current.reduce((order, part, index) => order || part - floor[index]!, 0);
   if (comparison < 0) {
     const migratedBy = parse(env.SCHEMA_RELEASE)?.every(Number.isSafeInteger) ? env.SCHEMA_RELEASE : env.SCHEMA_ROLLBACK_FLOOR;
     const snapshot = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(env.SCHEMA_SNAPSHOT ?? '') ? env.SCHEMA_SNAPSHOT : '(see version-history.tsv)';

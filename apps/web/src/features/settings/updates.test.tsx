@@ -12,7 +12,7 @@ import { registration } from './updates.registrations.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn() }));
 vi.mock('../../lib/api.js', () => ({ api: client }));
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
-let stored = { enabled: true, available: true, revision: 1, windowStart: 2 };
+let stored: { enabled: boolean; available: boolean; revision: number; windowStart: number; channel?: 'stable' | 'nightly' } = { enabled: true, available: true, revision: 1, windowStart: 2 };
 /** The server's rule: the revision sent must be the current one, and each save moves it on. */
 beforeEach(() => {
   stored = { enabled: true, available: true, revision: 1, windowStart: 2 };
@@ -39,6 +39,13 @@ describe('Settings → Updates', () => {
     expect((await toggle()).checked).toBe(true);
     expect(screen.getByText(/takes a backup, installs it, checks that the app is healthy/)).toBeDefined();
     expect(client.GET).toHaveBeenCalledWith('/api/health/auto-update', expect.objectContaining({ cache: 'no-store' }));
+  });
+  it.each([[undefined, 'Stable releases'], ['stable', 'Stable releases'], ['nightly', 'Nightly prereleases']] as const)('names the channel %s as %s', async (channel, name) => {
+    stored = { ...stored, ...channel ? { channel } : {} };
+    section();
+    expect(await screen.findByText('Update channel: ' + name)).toBeDefined();
+    if (channel === 'nightly') expect(screen.getByText(/not for a gym's live data/).textContent).toContain('UPDATE_CHANNEL=stable');
+    else expect(screen.getByText('This server follows stable releases.')).toBeDefined();
   });
   it('turns automatic updates off and on with the current revision', async () => {
     const user = userEvent.setup();

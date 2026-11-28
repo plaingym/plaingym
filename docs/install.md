@@ -85,7 +85,9 @@ both lines at once. The installer checks that the release is genuine (it verifie
 project's signature), checks that your name points at this server, installs Docker and
 the firewall, starts the gym and waits for the certificate. This takes a few minutes. It
 also turns on the nightly update timer, which installs fixes by itself
-([what happens each night](updating.md)).
+([what happens each night](updating.md)). (A test server can also follow the nightly
+prereleases of what is coming next with `--channel nightly`; they are not for a gym's live
+data. See [the install reference](install-reference.md#nightly-prereleases).)
 
 It ends by printing a line like this:
 

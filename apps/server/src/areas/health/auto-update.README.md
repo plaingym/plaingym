@@ -72,3 +72,18 @@ The app never holds the Docker socket. This area reports update status and sends
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct
   transient skips. A good check resets that sequence. The banner uses an attempt's target when it is newer
   than the cached release, and warns when `RELEASE_REPOSITORY` is invalid, including dot-only path segments.
+* **The update channel.** `UPDATE_CHANNEL` (Compose passes it from `.env`, default `stable`; `updates.ts`,
+  `updateChannel`) is what the install follows; `nightly` also takes the nightly prereleases `vX.Y.0-nightly.N`
+  (`deploy/README.md`, "Following nightly prereleases"), and a value the app doesn't know reads as `stable` (the
+  host's updater refuses it and reports `invalid_update_channel`). Nightlies are not for a gym's live data. On
+  `stable` the check reads the latest release (`releases/latest`), as before, and never offers a nightly. On
+  `nightly` it reads `GET /repos/OWNER/REPO/releases?per_page=100` instead and offers the newest release or nightly
+  of the running major that isn't a draft: a nightly only when GitHub marks it prerelease, a release only when it
+  doesn't. Versions order as the host's updater orders them (`compareVersions`: `v1.0.9 < v1.1.0-nightly.1 <
+  v1.1.0-nightly.10 < v1.1.0`). There the updater takes every newer version of the major by itself unless it
+  changes the database, so the banner shows only one it held back, such as a `migrations_changed` skip, which
+  waits for `update.sh IMAGE` as a new minor release does; `no_prerelease_key` is a nightly install without
+  `prerelease-signing.pem`. The update details and `GET /api/health/auto-update` carry `channel`; the Health
+  page's tile, the banner and Settings → Updates name it ("Nightly prereleases" or "Stable releases", and a
+  response without it as stable). Leaving the channel (`UPDATE_CHANNEL=stable`) waits for the next stable minor
+  release, since the schema may be newer.

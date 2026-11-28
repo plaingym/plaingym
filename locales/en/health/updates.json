@@ -12,8 +12,17 @@
   "noRelease": "No stable release has been published yet, so there is nothing to compare this install with. The check tries again each hour.",
   "noReleaseCustom": "No stable release was found for the release repository this install follows (RELEASE_REPOSITORY). Check that it names a public repository with a published release. The check tries again each hour.",
   "badRepository": "RELEASE_REPOSITORY is not in the form owner/name, so releases cannot be read.",
+  "nightly.update": "Version {latest} is newer. It installs automatically unless it changes the database; this install runs {current}.",
+  "nightly.held": "Version {latest} has not installed by itself. {why} This install runs {current}.",
+  "nightly.current": "This install runs {current}, the newest nightly prerelease or release of its major version.",
+  "nightly.ahead": "This install runs {current}, newer than any published nightly prerelease or release of its major version, the newest being {latest}.",
+  "nightly.noRelease": "No release or nightly prerelease of this install's major version is published, so there is nothing to compare it with. The check tries again each hour.",
+  "channel.stable": "Stable releases",
+  "channel.nightly": "Nightly prereleases",
   "banner.title": "Update available",
   "banner.titlePatchHeld": "Patch release not installed",
+  "banner.titleNightlyHeld": "Update not installed",
   "banner.titleBlocked": "Updates can't install",
+  "banner.channel": "Update channel: {channel}",
   "banner.changelog": "Changelog"
 }

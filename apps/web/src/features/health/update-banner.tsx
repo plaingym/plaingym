@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parseResponse } from '../../lib/response.js';
 import { useQuery } from '@tanstack/react-query';
-import { healthContracts, updateAvailableResponseSchema } from '@plaingym/shared/contracts';
+import { healthContracts, updateAvailableResponseSchema, type UpdateChannel } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('health/updates:banner.' + key, values);
+/** The releases the install follows, as the update details name them; an app that names none follows stable releases. */
+export const channelLabel = (channel: UpdateChannel | undefined) => t('health/updates:channel.' + (channel ?? 'stable'));
 /**
  * The heading says what the banner is about. A release the check couldn't read has no changelog link (an invalid
  * `RELEASE_REPOSITORY`); a newer patch that shows at all is one that didn't install by itself; anything else is a newer
- * minor or major release.
+ * minor or major release. An install on the nightly channel takes every newer version by itself, so one that shows didn't.
  */
-export function bannerTitle(details: { currentVersion: string; latestVersion: string; releaseUrl: string | null }) {
+export function bannerTitle(details: { currentVersion: string; latestVersion: string; releaseUrl: string | null; channel?: UpdateChannel | undefined }) {
   if (details.releaseUrl === null) return label('titleBlocked');
+  if (details.channel === 'nightly') return label('titleNightlyHeld');
   const series = (version: string) => version.split('.').slice(0, 2).join('.');
   return label(series(details.currentVersion) === series(details.latestVersion) ? 'titlePatchHeld' : 'title');
 }
@@ -39,6 +42,7 @@ export function UpdateBanner({ gymId }: { gymId: string }) {
       <span className="font-semibold">{bannerTitle(details)}</span>
       <span aria-hidden="true"> — </span>
       {query.data.message}
+      <span className="block text-muted-foreground">{label('channel', { channel: channelLabel(details.channel) })}</span>
     </p>
     {details.releaseUrl && <a href={details.releaseUrl} target="_blank" rel="noreferrer"
       className="inline-flex min-h-11 items-center font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label('changelog')}</a>}

@@ -6,7 +6,8 @@
 # Release mode (docs/install-reference.md): the bootstrap.sh asset of a GitHub release carries that release's version,
 # repository and signing public key. It downloads the release manifest and its signature, verifies them with that
 # key, downloads the deploy archive the manifest lists and checks its SHA-256, then runs the archive's install.sh
-# with the manifest's image digest. Options other than its own go to install.sh.
+# with the manifest's image digest. Options other than its own go to install.sh, such as --channel nightly, which also
+# follows the nightly prereleases from this release on (deploy/README.md, "Prereleases").
 #
 #   curl -fsSL https://github.com/OWNER/REPO/releases/download/vX.Y.Z/bootstrap.sh | sudo sh -s -- --hostname DNS_NAME --email EMAIL
 #

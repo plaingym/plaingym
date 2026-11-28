@@ -7,7 +7,8 @@
 # release against a throwaway registry on this machine: two small single-file images (amd64 and arm64, no
 # emulation needed), a multi-arch index, and a manifest signed with a throwaway key, which update.sh's own
 # checks then accept, listing the deploy archive (built from this repository's HEAD) with its SHA-256; then a
-# dry nightly prerelease, whose signed manifest says channel=prerelease, and a dry run with the build-metadata version a
+# dry nightly prerelease, whose signed manifest says channel=prerelease and whose installer takes it only with
+# --channel nightly, and a dry run with the build-metadata version a
 # tagged commit gets. Needs git, Node.js, GNU tar, OpenSSL 3 and
 # Docker; it removes the registry, keys and images it made.
 set -eu
@@ -313,6 +314,20 @@ manifest_check "$prerelease_manifest" v1.1.0-nightly.1
 sed '/^channel=/d' "$prerelease_manifest" > "$temporary/no-channel.txt"
 if manifest_check "$temporary/no-channel.txt" v1.1.0-nightly.1; then echo 'A nightly manifest without channel=prerelease passed.' >&2; exit 1; fi
 if manifest_verify "$source_dir/release-signing.pem" "$prerelease_manifest" "$prerelease_manifest.sig"; then echo 'The release key verified a prerelease.' >&2; exit 1; fi
+# Its deploy archive's installer takes the nightly only with --channel nightly. Both runs stop before the host checks:
+# this test isn't root (an id fixture says so even under sudo), so the accepted one reaches only the root check.
+mkdir -p "$temporary/prerelease-files" "$temporary/not-root"
+tar -xzf "$temporary/prerelease/plaingym-deploy-v1.1.0-nightly.1.tar.gz" -C "$temporary/prerelease-files"
+printf '#!/bin/sh\necho 1000\n' > "$temporary/not-root/id"
+chmod 0700 "$temporary/not-root/id"
+nightly_image="$registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)"
+prerelease_install() { PATH="$temporary/not-root:$PATH" sh "$temporary/prerelease-files/deploy/install.sh" --hostname gym.example.org \
+  --email owner@example.org --directory "$temporary/prerelease-install" --image "$nightly_image" "$@" > "$temporary/output" 2>&1; }
+if prerelease_install; then echo 'The nightly installed without --channel nightly.' >&2; exit 1; fi
+grep -qx 'Nightly prereleases need --channel nightly (UPDATE_CHANNEL=nightly). Nothing was changed.' "$temporary/output"
+if prerelease_install --channel nightly; then echo 'The installer ran without root.' >&2; exit 1; fi
+grep -qx 'Run install.sh as root.' "$temporary/output"
+[ ! -e "$temporary/prerelease-install" ]
 
 # A dry run on a commit that already carries its tag publishes with the build-metadata version from above.
 for arch in amd64 arm64; do
@@ -326,4 +341,4 @@ sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registr
   --repository release-test/plaingym --out "$temporary/dry" > "$temporary/output" 2>&1
 [ "$(manifest_value "$temporary/dry/release-manifest.txt" version)" = "$dry_version" ]
 [ -f "$temporary/dry/plaingym-deploy-$dry_version.tar.gz" ]
-echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive in the signed manifest.'
+echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive in the signed manifest and the nightly installer only on its channel.'

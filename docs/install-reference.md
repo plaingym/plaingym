@@ -209,3 +209,29 @@ sudo systemctl enable --now plaingym-update.timer
   `install.sh --repository OWNER/REPO`, which a release bootstrap does for you) to the
   GitHub repository publishing its signed releases, and installs that repository's release
   signing public key.
+
+## Nightly prereleases
+
+A server can also follow the nightly prereleases (`vX.Y.0-nightly.N`) of what is coming next.
+They are for trying new work, not for a gym's live data: use a server of its own. Add
+`--channel nightly` to the install command, to the one-command install or to `install.sh`:
+
+```sh
+curl -fsSL https://github.com/plaingym/plaingym/releases/latest/download/bootstrap.sh \
+  | sudo sh -s -- --hostname gym.example.org --email owner@example.org --channel nightly
+```
+
+This installs the latest stable release, writes `UPDATE_CHANNEL=nightly` to `/opt/plaingym/.env`
+and installs the deployment files' `prerelease-signing.pem` beside `release-signing.pem`. From
+then on the nightly updater also takes nightlies that keep the database as it is, and waits for
+you on one that changes it ([updating reference](update-reference.md#nightly-prereleases)).
+Without `--channel`, nothing of this is written and the server follows stable releases.
+
+To start on a nightly itself, run `install.sh --channel nightly --image
+ghcr.io/plaingym/app:vX.Y.0-nightly.N` from a checkout of that tag (or a release's deployment
+files). A nightly's own deploy archive holds the prerelease key in `release-signing.pem`'s
+place and no release key, so the installer refuses it on a new server. A nightly's tag without
+`--channel nightly` is refused, `--channel` takes only `stable` or `nightly`, and a re-run
+keeps the channel the server was installed with: switching an existing install is the two
+steps in the [updating reference](update-reference.md#nightly-prereleases). Only the last 14
+nightlies are kept.

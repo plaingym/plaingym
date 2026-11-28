@@ -31,6 +31,23 @@ describe('update banner', () => {
     expect(link.getAttribute('rel')).toContain('noreferrer');
     expect(GET).toHaveBeenCalledWith('/api/health/update', expect.objectContaining({ cache: 'no-store' }));
   });
+  it('names the channel: stable releases, also from an app that names none, or nightly prereleases', async () => {
+    for (const channel of [undefined, 'stable'] as const) {
+      serve(tile(channel ? { details: { ...tile({}).details, channel } } : {}));
+      const view = start();
+      expect((await screen.findByTestId('update-banner')).textContent).toContain('Update channel: Stable releases');
+      view.unmount(); GET.mockReset();
+    }
+    const message = 'Version 1.2.0-nightly.3 has not installed by itself. It changes the database, so it doesn\'t install by itself. This install runs 1.1.0.';
+    serve(tile({ message, details: { currentVersion: '1.1.0', latestVersion: '1.2.0-nightly.3', available: true, channel: 'nightly',
+      releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3' } }));
+    start();
+    const banner = await screen.findByTestId('update-banner');
+    expect(banner.textContent).toContain('Update not installed');
+    expect(banner.textContent).toContain('Update channel: Nightly prereleases');
+    expect(banner.textContent).not.toContain('Stable releases');
+    expect(screen.getByRole('link', { name: 'Changelog' }).getAttribute('href')).toBe('https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3');
+  });
   it('shows nothing when current, for a patch release, when unavailable or when the request fails', async () => {
     const quiet = [
       tile({ status: 'healthy', details: { currentVersion: '1.2.0', latestVersion: '1.2.4', available: false, releaseUrl: null } }),

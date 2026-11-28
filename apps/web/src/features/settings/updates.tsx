@@ -10,6 +10,7 @@ import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select } from '../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
 import { clientVersion } from '../../app/version.js';
+import { channelLabel } from '../health/update-banner.js';
 
 const text = (key: string, values?: Record<string, string>) => t('health/auto-update:' + key, values);
 export const autoUpdateKey = ['settings', 'auto-update'] as const;
@@ -59,6 +60,10 @@ export function AutoUpdateSettings() {
       : query.isError ? <ErrorState message={text('section.loadFailed')} onRetry={() => void query.refetch()}/>
         : <>
           {!query.data.available && <Alert>{text('section.unavailable')}</Alert>}
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">{text('section.channel', { channel: channelLabel(query.data.channel) })}</p>
+            <p className="text-muted-foreground">{text(query.data.channel === 'nightly' ? 'section.channelNightly' : 'section.channelStable')}</p>
+          </div>
           <CheckboxField label={text('section.label')} checked={query.data.enabled}
             disabled={notice === 'saving' || query.isFetching || !query.data.available}
             onChange={(event) => void save(query.data, { enabled: event.target.checked })}/>

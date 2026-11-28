@@ -509,7 +509,8 @@ After a recorded update migrated across a floor and failed, a manual update to
 that same release or a newer compatible signed release also accepts a stopped or
 restarting app. It pulls the target image and compares it with the running one: the
 same image, by any tag or digest, prints "Already on the requested image." and changes
-nothing. A request with a `vX.Y.Z` tag must get an image whose
+nothing. A request with a `vX.Y.Z` tag (or, on the nightly channel, a `vX.Y.0-nightly.N`
+one; [Following nightly prereleases](#following-nightly-prereleases)) must get an image whose
 `org.opencontainers.image.version` label is that version, since a registry tag can be
 moved to another image; otherwise it stops with "The image's version doesn't match the
 requested tag. Nothing was changed." An image labelled with a release version is always
@@ -712,6 +713,54 @@ was killed, that is reported once as `failed rollback_failed` and each hourly ru
 tries again. Once `.env` names a PostgreSQL or Caddy image, an edited image line
 in `compose.yaml` does nothing, and the update says so. Its log is in the
 journal: `journalctl -u plaingym-update`.
+
+### Following nightly prereleases
+
+An install can follow the nightly prereleases of `next` (**Prereleases**, below) as well
+as the stable releases. Nightlies are for trying what comes next, not for a gym's live
+data. `UPDATE_CHANNEL` in `.env` picks the channel: absent, empty or `stable` (the
+default) follows stable releases only; `nightly` also takes nightlies. Any other value
+makes every update and nightly run refuse with `invalid_update_channel` and change
+nothing (`--rollback` and the recovery of an interrupted run still work).
+
+* **Opting in.** `install.sh --channel nightly` (or a release's `bootstrap.sh` with
+  `--channel nightly`, which passes it on) writes `UPDATE_CHANNEL=nightly` and installs
+  `prerelease-signing.pem` beside `release-signing.pem`; without the flag neither is
+  written. A nightly's tag needs the flag (`--image ghcr.io/plaingym/app:vX.Y.0-nightly.N
+  --channel nightly`). Install it from a checkout of its tag or a release's deployment
+  files: a nightly's own deploy archive carries no release key, so the installer refuses
+  it on a new install. A re-run keeps the channel and refuses another one. An existing
+  install switches by setting `UPDATE_CHANNEL=nightly` in `.env` and copying
+  `prerelease-signing.pem` from its deployment files beside `update.sh`; the Compose
+  file passes `UPDATE_CHANNEL` (default `stable`) to the app for its update check.
+* **Keys.** A nightly's manifest (`channel=prerelease`) verifies only with
+  `prerelease-signing.pem` and a release's (no channel) only with `release-signing.pem`;
+  the keys are never tried in turn. A stable install refuses a nightly by its tag or its
+  version label before reading its manifest ("Nightly prereleases need
+  UPDATE_CHANNEL=nightly."), and a release manifest that names a channel. An update never
+  replaces either installed key: a nightly's deploy archive carries the prerelease key in
+  `release-signing.pem`'s place, which must be the key that verified the manifest, and
+  the installed release key stays.
+* **Each night** (`update.sh --patch`), the candidates are the newer releases of the
+  running major in GitHub's list that aren't drafts: nightlies marked prerelease and
+  stable releases not marked so. It takes the newest whose signed `migrations` digest is
+  the running image's, so it takes `vX.(Y+1).0` when that ships and never moves to a
+  lower version or an older stable line; a newer one that changes the database is
+  skipped as `migrations_changed` and waits for `update.sh IMAGE`, as a new minor
+  release does. One whose manifest can't be downloaded or fails a check is passed over
+  for an older one, and reported (`signature_invalid`, say) once none newer installs.
+  A missing `prerelease-signing.pem` skips the night as
+  `no_prerelease_key`. The other checks, the rollback and the rollback stack are a patch
+  update's.
+* **By hand**, `update.sh ghcr.io/plaingym/app:vX.Y.0-nightly.N` checks the nightly as
+  any release, with its manifest's rollback floor and the schema guard, whose floor may
+  then be a nightly.
+* **The last 14 nightlies are kept** (**Prereleases**, below): a nightly older than that
+  can no longer be pulled by its tag.
+* **Leaving the channel.** Set `UPDATE_CHANNEL=stable` (or remove the line), and keep or
+  remove `prerelease-signing.pem`. The schema may be newer than any stable release, so
+  the install waits for the next stable minor release: install it with `update.sh
+  IMAGE` when it ships; until then the nightly run skips it as `version_unknown`.
 
 ### Rotating the encryption key
 
@@ -1042,14 +1091,14 @@ changes, not for a gym's live data.
   prerelease key for a release, and writes `channel=prerelease` into the signed manifest;
   the installs' manifest check accepts a nightly version or rollback floor only with that
   channel. `RELEASE_SIGNING_KEY` stays in the `release` environment, which only release
-  tags can use. Installs trust only `release-signing.pem`, so they refuse a prerelease's
-  manifest; `update.sh` takes only `vX.Y.Z` versions as signed releases, and the updater
-  and the admin's update check skip prereleases in GitHub's list of releases. The
-  prerelease's deploy archive carries the prerelease public key as its
-  `release-signing.pem`, so a server installed from it trusts prerelease manifests only,
-  never a release's, and its updater doesn't move to a later nightly by itself or by
-  name. The job that holds the key runs only `main`'s publishing scripts, the promoted
-  code, on `next`'s commit.
+  tags can use. A stable install trusts only `release-signing.pem` and refuses every
+  nightly; an install on the nightly channel
+  ([Following nightly prereleases](#following-nightly-prereleases)) also has
+  `prerelease-signing.pem` and checks a nightly's manifest only with it. The prerelease's
+  deploy archive carries the prerelease public key as its `release-signing.pem`; an update
+  checks that it is the key that verified the manifest and keeps the installed release
+  key, and the installer installs no release key from it. The job that holds the key runs
+  only `main`'s publishing scripts, the promoted code, on `next`'s commit.
 * **Rollback floor.** The build runs the previous nightly's image (the newest nightly
   merged into `next`), with its own smoke test, on the database the new image migrated
   (`release/previous-minor.mjs --prerelease`). When it passes, the previous nightly is the

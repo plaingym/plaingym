@@ -24,13 +24,15 @@ const changeResults: readonly string[] = ['updated', 'rolled_back', 'failed'];
 /**
  * Why an attempt installed nothing (`skipped`), went back to the previous version (`rolled_back`) or left a problem (`failed`).
  * `rolled_back` with `rollback_failed` is the recovery from a failed rollback: a later run started the previous version again.
- * `repeated_failure` skips a release that failed twice, until a newer patch is out or the owner retries it.
+ * `repeated_failure` skips a release that failed twice, until a newer patch is out or the owner retries it. On an install
+ * following nightly prereleases (`UPDATE_CHANNEL=nightly`), `migrations_changed` skips a newer version that changes the
+ * database, which waits for the owner's update; `invalid_update_channel` is an `UPDATE_CHANNEL` the updater doesn't know.
  */
 export const autoUpdateReasons = {
   skipped: ['disabled', 'check_failed', 'backups_not_configured', 'restore_in_progress', 'no_signing_key', 'version_unknown',
     'release_list_unavailable', 'manifest_unavailable', 'manifest_invalid', 'signature_invalid', 'pull_failed', 'digest_mismatch',
     'image_check_failed', 'infrastructure_check_failed', 'migration_in_patch', 'snapshot_failed', 'rolled_back_version',
-    'repeated_failure', 'own_app_image'],
+    'repeated_failure', 'own_app_image', 'invalid_update_channel', 'no_prerelease_key', 'migrations_changed'],
   rolled_back: ['startup_failed', 'health_check_failed', 'infrastructure_failed', 'interrupted', 'rollback_failed'],
   failed: ['rollback_failed'],
 } as const;

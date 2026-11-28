@@ -14,3 +14,16 @@ it('allows the previous minor within the checked floor and refuses older images 
   expect(() => assertSchemaCompatibility({ ...schema, APP_VERSION: 'dev' })).toThrow(/Invalid or missing/);
   expect(() => assertSchemaCompatibility({ APP_VERSION: '1.0.0', SCHEMA_ROLLBACK_FLOOR: 'garbage' })).toThrow(/Invalid or missing/);
 });
+it("orders nightly prereleases as the updater does, as images and as the guard's floor", () => {
+  const guard = (floor: string, release = floor) => ({ SCHEMA_ROLLBACK_FLOOR: floor, SCHEMA_RELEASE: release, SCHEMA_SNAPSHOT: '00000000-0000-4000-8000-000000000001' });
+  // v1.1.9 < v1.2.0-nightly.2 < v1.2.0-nightly.10 < v1.2.0, a dry run's build metadata aside.
+  for (const version of ['1.2.0-nightly.2', '1.2.0-nightly.10', '1.2.0', '1.2.0-nightly.2+0.gabc1234'])
+    expect(() => assertSchemaCompatibility({ ...guard('v1.2.0-nightly.2'), APP_VERSION: version }), version).not.toThrow();
+  for (const version of ['1.2.0-nightly.1', '1.1.9'])
+    expect(() => assertSchemaCompatibility({ ...guard('v1.2.0-nightly.2', 'v1.2.0-nightly.3'), APP_VERSION: version }), version)
+      .toThrow(/the database was upgraded by v1\.2\.0-nightly\.3 and requires at least v1\.2\.0-nightly\.2/);
+  expect(() => assertSchemaCompatibility({ ...guard('v1.1.0'), APP_VERSION: '1.2.0-nightly.1' })).not.toThrow();
+  expect(() => assertSchemaCompatibility({ ...guard('v1.2.0'), APP_VERSION: '1.2.0-nightly.9' })).toThrow(/requires at least v1\.2\.0/);
+  for (const version of ['1.2.1-nightly.1', '1.2.0-nightly.0', '1.2.0-rc.1'])
+    expect(() => assertSchemaCompatibility({ ...guard('v1.1.0'), APP_VERSION: version }), version).toThrow(/Invalid or missing/);
+});
