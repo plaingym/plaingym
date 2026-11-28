@@ -810,7 +810,11 @@ Old versions and documents referenced by signatures remain retained after retire
   queue's recovery API after 1, 2, 4 and 8 days from each final failure, with at most
   four durable reset audits per marker. Exhausted jobs at the cap are audited as
   abandoned, logged as an error with identifiers only, and excluded from later
-  sweeps, as are completed clears.
+  sweeps, as are completed clears. The same sweep resets exhausted customer
+  redactions it queued (`redact-earlier:<erasure>`) after 1, 2, 4 and 8 days, at
+  most four times per marker, then audits and logs them as abandoned with
+  identifiers only, never the customer ID in the log; a marker whose customer was
+  redacted after it is never reset.
   Erasure and deletion unlink staff profiles and advance their revisions, so stale
   staff forms cannot restore the member link. After commit the auth store revokes
   the member's pending portal invitations; with the household's last member it

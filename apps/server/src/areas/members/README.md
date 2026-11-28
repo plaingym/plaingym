@@ -294,7 +294,11 @@ customer a redaction succeeded for afterwards (`members.erasure.customer_redacte
 none, so the check queues an erasure whose own job ran out of attempts or never redacted. It reads only the gym's own
 audits (row-level security), selects and limits in SQL (`erasure-redaction.query.ts`, at most 200 erasures per run; the
 next run continues), and needs no start-up wiring. It skips a customer that a household of the gym links today (the gym
-reused it). `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
+reused it). The same daily run resets an exhausted `redact-earlier:<erasure>` job through the queue's recovery API after
+1, 2, 4 and 8 days from its final failure, at most four times per `redaction_queued` marker, each reset audited as
+`members.erasure.customer_redaction_reset` on the marker; the next exhausted failure after the fourth is audited as
+`members.erasure.customer_redaction_abandoned` and logged as an error with identifiers only (never the customer ID), and
+that marker is never selected again, nor one whose customer was redacted after it. `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
 redaction runs, skipping and logging (`members.erasure.redaction_skipped_linked`) a customer a household links by
 then, and audits a redaction that succeeds. It also checks after the provider call and logs an error,
 `members.erasure.redaction_relinked`, if a household linked the customer during that call; the external call and a local link cannot be atomic.

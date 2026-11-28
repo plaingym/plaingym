@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, households, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- Fail and inspect the sweep's durable redaction job to prove its recovery.
+import { auditEvents, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createMembersService } from './members.js';
 import { createErasureJobs, redactCustomerJob } from './members.routes.js';
-import { customerRedactedAction, guardRedaction, queueEarlierRedactions, redactEarlierJob, redactionQueuedAction } from './erasure-redaction.js';
+import { billingEmailMaxResets, billingEmailResetDelayMs, customerRedactedAction, guardRedaction, queueEarlierRedactions, redactEarlierJob, redactionQueuedAction } from './erasure-redaction.js';
+import { customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionsToRetry } from './erasure-redaction.query.js';
 import { FakePayments } from '../../infra/payments/index.js';
-import { FakeJobs } from '../../infra/jobs/index.js';
+import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 
@@ -195,5 +197,73 @@ describe('redaction of customers erased earlier', () => {
     expect(jobs.jobs.every(job => /^cus_[A-Za-z0-9_]+$/.test((job.payload as { customerId: string }).customerId))).toBe(true);
     // Every marker written is for a job queued; the malformed ID got neither.
     expect((await database.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, redactionQueuedAction)))).length - before.length).toBe(jobs.jobs.length);
+  });
+});
+
+describe('recovery of exhausted customer redactions', () => {
+  async function queued() {
+    const gymId = uuidv7(), otherGym = uuidv7(), customerId = customer('exhausted');
+    await factory('gyms', gymId); await factory('gyms', otherGym);
+    const home = await erased(gymId, customerId);
+    const recoveryClock = new TestClock(clock.now()), jobs = new PostgresJobs({ database, clock: recoveryClock });
+    const sweep = (gym = gymId) => queueEarlierRedactions({ gymId: gym, timezone: 'UTC', jobs, clock: recoveryClock, scope: database.forGym });
+    expect(await sweep()).toBe(1);
+    const [marker] = await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, redactionQueuedAction)));
+    // The gym's one queue row: the sweep's `redact-earlier:<erasure>` job (the queue stores its key hashed).
+    const [job, ...others] = await database.forGym(gymId, tx => tx.select().from(jobRows).where(eq(jobRows.name, redactCustomerJob)));
+    expect(others).toEqual([]);
+    const fail = () => database.forGym(gymId, tx => tx.update(jobRows).set({ status: 'failed', attempts: 12, runAt: recoveryClock.now() })
+      .where(eq(jobRows.id, job!.id)));
+    const row = async () => (await database.forGym(gymId, tx => tx.select().from(jobRows).where(eq(jobRows.id, job!.id))))[0]!;
+    const audits = (action: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
+    return { gymId, otherGym, customerId, home, marker: marker!, recoveryClock, sweep, fail, row, audits };
+  }
+
+  it('resets an exhausted job after each backoff, at most four times, then abandons it with identifiers only', async () => {
+    const f = await queued();
+    for (let reset = 0; reset < billingEmailMaxResets; reset++) {
+      await f.fail();
+      f.recoveryClock.advance(billingEmailResetDelayMs * 2 ** reset - 1);
+      expect(await f.sweep()).toBe(0);
+      expect(await f.row()).toMatchObject({ status: 'failed' });
+      // Another gym's sweep resets nothing of this gym's.
+      f.recoveryClock.advance(1);
+      expect(await f.sweep(f.otherGym)).toBe(0);
+      expect(await f.row()).toMatchObject({ status: 'failed' });
+      expect(await f.sweep()).toBe(1);
+      expect(await f.row()).toMatchObject({ status: 'pending', attempts: 0, runAt: f.recoveryClock.now() });
+    }
+    const resets = await f.audits(customerRedactionResetAction);
+    expect(resets).toHaveLength(billingEmailMaxResets);
+    expect(resets.every(event => event.targetType === 'audit_event' && event.targetId === f.marker.id)).toBe(true);
+    expect(resets.map(event => (event.after as { delayMs: number }).delayMs)).toEqual([1, 2, 4, 8].map(days => days * billingEmailResetDelayMs));
+    expect(JSON.stringify(resets.map(event => event.after))).not.toContain(f.customerId);
+    await f.fail();
+    const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+    try { expect(await f.sweep()).toBe(0); } finally { setLogSink(previous); }
+    const abandoned = await f.audits(customerRedactionAbandonedAction);
+    expect(abandoned).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: f.marker.id,
+      after: { erasure: (f.marker.after as { erasure: string }).erasure, jobId: (await f.row()).id } })]);
+    expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ level: 'error',
+      event: 'members.erasure.customer_redaction_abandoned', gymId: f.gymId, householdId: f.home.id,
+      erasureId: (f.marker.after as { erasure: string }).erasure, jobId: (await f.row()).id }));
+    expect(lines.join('')).not.toContain(f.customerId);
+    // An abandoned marker is never selected again.
+    expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).not.toContain(f.marker.id);
+    f.recoveryClock.advance(100 * billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(0);
+    expect(await f.audits(customerRedactionAbandonedAction)).toHaveLength(1);
+    expect(await f.audits(customerRedactionResetAction)).toHaveLength(billingEmailMaxResets);
+  });
+  it('never resets a marker whose customer was redacted after it', async () => {
+    const f = await queued();
+    await f.fail();
+    await database.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: customerRedactedAction, targetType: 'gym',
+      targetId: f.gymId, after: { stripeCustomerId: f.customerId }, occurredAt: f.recoveryClock.now() }));
+    f.recoveryClock.advance(100 * billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(0);
+    expect(await f.row()).toMatchObject({ status: 'failed' });
+    expect(await f.audits(customerRedactionResetAction)).toEqual([]);
+    expect(await f.audits(customerRedactionAbandonedAction)).toEqual([]);
   });
 });

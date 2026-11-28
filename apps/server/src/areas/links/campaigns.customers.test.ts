@@ -84,3 +84,62 @@ describe('campaign customer matching by email', () => {
       audits: ['billing.customer.creation_released', 'billing.customer.creation_reserved'] });
   });
 });
+
+describe('two customers naming one household', () => {
+  const ambiguous = (f: Awaited<ReturnType<typeof fixture>>) => db.forGym(f.gymId, tx => tx.select().from(auditEvents)
+    .where(eq(auditEvents.action, 'link_campaign.customer_match_ambiguous')));
+  const seedTwo = (f: Awaited<ReturnType<typeof fixture>>) => {
+    f.provider.seedCustomer({ id: 'cus_own_one', email: address, householdId: f.household.id });
+    f.provider.seedCustomer({ id: 'cus_own_two', email: address, householdId: f.household.id });
+  };
+  const reserve = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    const customers = createCustomersService({ scope: db.forGym, clock: f.clock, paymentsFor: f.paymentsFor });
+    vi.spyOn(f.provider, 'createCustomer').mockRejectedValueOnce(new Error('Stripe unavailable'));
+    await expect(customers.ensureCustomer(f.gymId, f.household.id)).rejects.toThrow();
+    const [reservation] = await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
+      .where(eq(auditEvents.action, 'billing.customer.creation_reserved')));
+    return reservation!.id;
+  };
+
+  it('links nothing, audits the ambiguity once with identifiers only, and skips the lookup while it stands', async () => {
+    const f = await fixture();
+    seedTwo(f);
+    const lookup = vi.spyOn(f.provider, 'findCustomerByEmail');
+    await f.match();
+    expect(await f.read()).toMatchObject({ customer: null, matched: [], audits: ['link_campaign.customer_match_ambiguous'] });
+    const [audit, ...more] = await ambiguous(f);
+    expect(more).toEqual([]);
+    expect(audit).toMatchObject({ targetType: 'household', targetId: f.household.id, actorKind: 'system', after: { reservation: null } });
+    expect(JSON.stringify(audit!.after)).not.toMatch(/cus_|@/);
+    await f.match();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(await ambiguous(f)).toHaveLength(1);
+  });
+  it('writes no release audit for an expired lease, and names the reservation', async () => {
+    const f = await fixture(), reservation = await reserve(f);
+    seedTwo(f);
+    f.clock.advance(minutes(15)); await f.match();
+    expect(await f.read()).toMatchObject({ customer: null,
+      audits: ['billing.customer.creation_reserved', 'link_campaign.customer_match_ambiguous'] });
+    expect((await ambiguous(f)).map(event => event.after)).toEqual([{ reservation }]);
+  });
+  it('looks the customers up again after a new creation reservation, and links the one naming the household', async () => {
+    const f = await fixture();
+    seedTwo(f);
+    await f.match();
+    await reserve(f);
+    f.clock.advance(minutes(15));
+    const lookup = vi.spyOn(f.provider, 'findCustomerByEmail')
+      .mockResolvedValueOnce([{ id: 'cus_own_one', email: address, householdId: f.household.id }]);
+    await f.match();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(await f.read()).toMatchObject({ customer: 'cus_own_one', matched: [{ matched: true, customerId: 'cus_own_one', tagged: true }] });
+  });
+  it('writes one ambiguity audit for concurrent matches', async () => {
+    const f = await fixture();
+    seedTwo(f);
+    await Promise.all([f.match(), f.match()]);
+    expect(await ambiguous(f)).toHaveLength(1);
+    expect(await f.read()).toMatchObject({ customer: null, matched: [] });
+  });
+});

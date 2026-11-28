@@ -38,6 +38,34 @@ type CreationLease = ReturnType<typeof creationLease>;
 const matchHeld = (lease: CreationLease): lease is Exclude<CreationLease, { state: 'none' }> =>
   lease.state !== 'none' && lease.state !== 'active' && !lease.matchesRequest;
 
+/** Audited (target: the household, `after.reservation`: the creation reservation's ID or null) when two or more customers name it. */
+export const ambiguousMatchAction = 'link_campaign.customer_match_ambiguous';
+type AuditOrder = Pick<typeof auditEvents.$inferSelect, 'createdAt' | 'id'>;
+const newer = (a: AuditOrder, b: AuditOrder) => a.createdAt.getTime() > b.createdAt.getTime()
+  || (a.createdAt.getTime() === b.createdAt.getTime() && a.id > b.id);
+
+/**
+ * Whether an ambiguous-match hold stands, from the household's newest ambiguous and unlink audits: the ambiguous one names
+ * the current creation reservation (null with none) and is newer than the last unlink, so linking a customer ends it, and
+ * so does a later creation's new reservation.
+ */
+function ambiguityHolds(events: (typeof auditEvents.$inferSelect)[], lease: CreationLease) {
+  const ambiguous = events.find(event => event.action === ambiguousMatchAction);
+  if (!ambiguous) return false;
+  const unlinked = events.find(event => event.action === customerUnlinkedAction);
+  if (unlinked && !newer(ambiguous, unlinked)) return false;
+  return ((ambiguous.after as { reservation?: string | null } | null)?.reservation ?? null) === (lease.state === 'none' ? null : lease.reservation);
+}
+
+/** One read of the household's newest ambiguous-match and unlink audits (at most two rows). */
+async function ambiguousMatchHold(tx: Transaction, household: typeof households.$inferSelect, lease: CreationLease) {
+  const events = await tx.selectDistinctOn([auditEvents.action]).from(auditEvents).where(and(
+    eq(auditEvents.gymId, household.gymId), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, household.id),
+    inArray(auditEvents.action, [ambiguousMatchAction, customerUnlinkedAction])))
+    .orderBy(asc(auditEvents.action), desc(auditEvents.createdAt), desc(auditEvents.id));
+  return ambiguityHolds(events, lease);
+}
+
 /** Two bounded reads for a recipient page; no per-household queries or provider calls. */
 export async function campaignCustomerHolds(tx: Transaction, householdIds: string[], now: Date) {
   const held = new Set<string>();
@@ -47,10 +75,11 @@ export async function campaignCustomerHolds(tx: Transaction, householdIds: strin
   const events = await tx.selectDistinctOn([auditEvents.targetId, auditEvents.action]).from(auditEvents).where(and(
     eq(auditEvents.gymId, candidates[0]!.gymId), eq(auditEvents.targetType, 'household'),
     inArray(auditEvents.targetId, candidates.map(household => household.id)),
-    inArray(auditEvents.action, [customerUnlinkedAction, reservationAction, creationRetriedAction, creationReleasedAction])))
+    inArray(auditEvents.action, [customerUnlinkedAction, reservationAction, creationRetriedAction, creationReleasedAction, ambiguousMatchAction])))
     .orderBy(asc(auditEvents.targetId), asc(auditEvents.action), desc(auditEvents.createdAt), desc(auditEvents.id));
   for (const household of candidates) {
-    if (matchHeld(creationLease(events.filter(event => event.targetId === household.id), household, now))) held.add(household.id);
+    const own = events.filter(event => event.targetId === household.id), lease = creationLease(own, household, now);
+    if (matchHeld(lease) || ambiguityHolds(own, lease)) held.add(household.id);
   }
   return held;
 }
@@ -74,6 +103,10 @@ async function recordMatchHold(tx: Transaction, household: typeof households.$in
  * matches and customers already linked elsewhere are left alone, and a customer naming another household is never a
  * candidate. Staff link an existing customer by its ID through the people import.
  *
+ * When two or more customers name the household, nothing is linked or released: one `link_campaign.customer_match_ambiguous`
+ * audit is written per creation reservation (or one with none), and while it stands no lookup runs and staff see the
+ * recipient's hold. Linking a customer, or a later creation's new reservation, ends it.
+ *
  * A customer creation in progress holds off matching for its lease. After the lease, the lookup above is the check for the
  * customer the creation may have made: if none names the household, the reservation is released (audited, unless a
  * changed-details hold is in force) and nothing is linked; a later creation still replays the reservation's own key.
@@ -87,7 +120,7 @@ export async function matchCampaignCustomer(options: {
     if (!household || household.stripeCustomerId) return undefined;
     const lease = await campaignCreationLease(tx, household, clock.now());
     await recordMatchHold(tx, household, lease, clock.now());
-    if (!household.email?.trim()) return undefined;
+    if (!household.email?.trim() || await ambiguousMatchHold(tx, household, lease)) return undefined;
     return { email: household.email, lease };
   });
   if (!before || before.lease.state === 'active') return;
@@ -104,6 +137,13 @@ export async function matchCampaignCustomer(options: {
       const lease = await campaignCreationLease(tx, current, clock.now());
       const held = await recordMatchHold(tx, current, lease, clock.now());
       if (current.email !== before.email || lease.state === 'active') return;
+      if (own.length > 1) {
+        // Under the household lock, so concurrent passes write one audit per reservation. Identifiers only.
+        if (!await ambiguousMatchHold(tx, current, lease)) await writeAudit(tx, { gymId, actorKind: 'system', action: ambiguousMatchAction,
+          targetType: 'household', targetId: householdId, after: { reservation: lease.state === 'none' ? null : lease.reservation },
+          occurredAt: clock.now() });
+        return;
+      }
       // A hold keeps the reservation in place: only a customer naming this household is linked through it.
       if (held && !match) return;
       if (lease.state === 'expired' && !own.length) await writeAudit(tx, { gymId, actorKind: 'system', action: creationReleasedAction,

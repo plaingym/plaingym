@@ -16,6 +16,9 @@ export const billingEmailNoMatchAction = 'members.erasure.billing_email_no_match
 export const billingEmailMissingAction = 'members.erasure.billing_email_job_missing';
 export const billingEmailResetAction = 'members.erasure.billing_email_reset';
 export const billingEmailAbandonedAction = 'members.erasure.billing_email_abandoned';
+/** Audited (target: the `redaction_queued` marker) when the daily check reset its exhausted customer redaction, or gave it up. */
+export const customerRedactionResetAction = 'members.erasure.customer_redaction_reset';
+export const customerRedactionAbandonedAction = 'members.erasure.customer_redaction_abandoned';
 
 /**
  * Waits for, then holds until `tx` ends, the lock on one erasure's billing email outcome: the skip and the provider
@@ -27,10 +30,29 @@ export async function lockBillingEmailErasure(tx: Transaction, gymId: string, er
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'members.erasure.billing_email:' + gymId + ':' + erasureId}, 0))`);
 }
 
-/** A small durable reset history per queued marker, bounded by the recovery cap. */
-export function billingEmailResets(tx: Transaction, gymId: string, markerId: string, limit: number) {
+/** A small durable reset history per queued marker, bounded by the recovery cap (email clears' resets by default). */
+export function billingEmailResets(tx: Transaction, gymId: string, markerId: string, limit: number, action: string = billingEmailResetAction) {
   return tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, billingEmailResetAction), eq(auditEvents.targetId, markerId))).limit(limit);
+    eq(auditEvents.action, action), eq(auditEvents.targetId, markerId))).limit(limit);
+}
+
+/**
+ * The gym's `redaction_queued` markers naming an erasure whose customer redaction may still need a reset: no
+ * `customer_redacted` audit for the marker's customer at or after the marker, and not abandoned. In ID order, after `afterId`.
+ */
+export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {
+  const erasure = sql<string>`${auditEvents.after}->>'erasure'`;
+  return tx.select({ id: auditEvents.id, erasureId: erasure, householdId: auditEvents.targetId }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, redactionQueuedAction),
+    afterId ? gt(auditEvents.id, afterId) : undefined,
+    sql`${erasure} ~ '^[a-f0-9-]{36}$'`,
+    sql`not exists (select 1 from audit_events redacted where redacted.gym_id = ${gymId}
+      and redacted.action = ${customerRedactedAction}
+      and redacted.after->>'stripeCustomerId' = ${auditEvents.after}->>'stripeCustomerId'
+      and redacted.created_at >= ${auditEvents.createdAt})`,
+    sql`not exists (select 1 from audit_events abandoned where abandoned.gym_id = ${gymId}
+      and abandoned.action = ${customerRedactionAbandonedAction} and abandoned.target_id = ${auditEvents.id})`))
+    .orderBy(asc(auditEvents.id)).limit(limit);
 }
 
 export function billingEmailErasuresToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {

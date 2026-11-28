@@ -8,7 +8,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { billingEmailKeyId, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { logError, logInfo } from '../../core/log.js';
-import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, erasuresToRedact, lockBillingEmailErasure, redactionQueuedAction } from './erasure-redaction.query.js';
+import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionsToRetry, erasuresToRedact, lockBillingEmailErasure, redactionQueuedAction } from './erasure-redaction.query.js';
 
 /** The sole ledger update: erase free text while preserving the append-only credit history. */
 export async function eraseCreditReasons(tx: Transaction, memberId: string) {
@@ -155,7 +155,7 @@ export async function releaseErasedFiles(payload: unknown, gymId: string, upload
 /** Daily check that every erased household's provider customer has a redaction queued (see `queueEarlierRedactions`). */
 export const redactEarlierJob = 'members.erasure.redact_earlier';
 export { billingEmailClearedAction, billingEmailQueuedAction, customerRedactedAction, redactionQueuedAction };
-/** Each run queues at most this many customer redactions and retries this many exhausted email clears. */
+/** Each run queues at most this many customer redactions, and resets at most this many exhausted email clears and as many exhausted customer redactions. */
 export const redactEarlierBatch = 200;
 /** At most four extra sets of queue attempts, after exponentially increasing delays from the final failure. */
 export const billingEmailMaxResets = 4;
@@ -172,8 +172,11 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * none. The redaction itself is idempotent, so a crash between the job and its marker only repeats it. A customer that a
  * household of the gym links today is skipped (and not marked): the gym has since reused it, and redacting it would erase
  * a live customer (`guardRedaction` checks again when the job runs). The selection and the batch limit run in SQL
- * (`erasuresToRedact`). Also resets exhausted billing email clears through JobRecovery, with a durable cap and backoff.
- * Returns the number of customer redactions queued plus email clears reset (each capped at `batch`).
+ * (`erasuresToRedact`). Also resets, through JobRecovery with a durable cap and backoff, exhausted billing email clears
+ * and exhausted `redact-earlier:<erasure>` customer redactions (a marker whose customer was redacted after it needs none).
+ * Each is reset after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
+ * only) as abandoned and never selected again. Returns the number of customer redactions queued plus email clears and
+ * customer redactions reset (each capped at `batch`).
  */
 export async function queueEarlierRedactions(options: { gymId: string; timezone: string; jobs: Pick<Jobs, 'enqueue'> & Partial<JobRecovery>; clock: Clock; scope?: typeof forGym; batch?: number }): Promise<number> {
   const { gymId, timezone, jobs, clock, scope = forGym, batch = redactEarlierBatch } = options;
@@ -184,43 +187,63 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
       targetId: householdId, after: { stripeCustomerId: customerId, erasure: id }, occurredAt: clock.now() }));
   }
-  let retried = 0;
-  if (jobs.failedJobs && jobs.retryFailed) {
-    let afterId: string | undefined;
-    for (;;) {
-      const emails = await scope(gymId, tx => billingEmailErasuresToRetry(tx, gymId, batch, afterId));
-      const markers = new Map(emails.map(row => [`clear-billing-email:${row.erasureId}`, row]));
-      const keys = [...markers.keys()];
-      if (jobs.existingJobs) {
-        const existing = new Set(await jobs.existingJobs(clearBillingEmailJob, keys, { gymId }));
-        for (const [key, marker] of markers) if (!existing.has(key)) await scope(gymId, tx => writeAudit(tx, {
-          gymId, actorKind: 'system', action: billingEmailMissingAction, targetType: 'household', targetId: marker.householdId,
-          after: { erasure: marker.erasureId }, occurredAt: clock.now() }));
+  if (!jobs.failedJobs || !jobs.retryFailed) return pending.length;
+  const recovery = { gymId, jobs: { failedJobs: jobs.failedJobs.bind(jobs), retryFailed: jobs.retryFailed.bind(jobs) }, clock, scope, batch };
+  const emails = await resetExhausted(recovery, {
+    job: clearBillingEmailJob, keyPrefix: 'clear-billing-email:', resetAction: billingEmailResetAction, abandonedAction: billingEmailAbandonedAction,
+    page: afterId => scope(gymId, tx => billingEmailErasuresToRetry(tx, gymId, batch, afterId)),
+    async beforeReset(markers) {
+      if (!jobs.existingJobs) return;
+      const existing = new Set(await jobs.existingJobs(clearBillingEmailJob, [...markers.keys()], { gymId }));
+      for (const [key, marker] of markers) if (!existing.has(key)) await scope(gymId, tx => writeAudit(tx, {
+        gymId, actorKind: 'system', action: billingEmailMissingAction, targetType: 'household', targetId: marker.householdId,
+        after: { erasure: marker.erasureId }, occurredAt: clock.now() }));
+    },
+  });
+  const customers = await resetExhausted(recovery, {
+    job: redactCustomerJob, keyPrefix: 'redact-earlier:', resetAction: customerRedactionResetAction, abandonedAction: customerRedactionAbandonedAction,
+    page: afterId => scope(gymId, tx => customerRedactionsToRetry(tx, gymId, batch, afterId)),
+  });
+  return pending.length + emails + customers;
+}
+
+interface RetryMarker { id: string; erasureId: string; householdId: string }
+/**
+ * Pages through one kind of recovery marker (by marker ID) and resets its exhausted job once the backoff from the final
+ * failure has passed; after `billingEmailMaxResets` resets, the next exhausted failure is audited and logged as abandoned.
+ * Audits target the marker and carry identifiers only. Returns the resets, at most `batch`.
+ */
+async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 'failedJobs' | 'retryFailed'>; clock: Clock; scope: typeof forGym; batch: number },
+  kind: { job: string; keyPrefix: string; resetAction: string; abandonedAction: string; page(afterId?: string): Promise<RetryMarker[]>;
+    beforeReset?(markers: ReadonlyMap<string, RetryMarker>): Promise<void> }): Promise<number> {
+  const { gymId, jobs, clock, scope, batch } = options;
+  let retried = 0, afterId: string | undefined;
+  for (;;) {
+    const rows = await kind.page(afterId);
+    const markers = new Map(rows.map(row => [kind.keyPrefix + row.erasureId, row]));
+    await kind.beforeReset?.(markers);
+    const failed = await jobs.failedJobs(kind.job, [...markers.keys()], { gymId });
+    for (const job of failed) {
+      const marker = markers.get(job.idempotencyKey)!;
+      const history = await scope(gymId, tx => billingEmailResets(tx, gymId, marker.id, billingEmailMaxResets, kind.resetAction));
+      const now = clock.now(), delay = billingEmailResetDelayMs * 2 ** history.length;
+      if (history.length >= billingEmailMaxResets) {
+        await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: kind.abandonedAction,
+          targetType: 'audit_event', targetId: marker.id, after: { erasure: marker.erasureId, jobId: job.jobId }, occurredAt: now }));
+        // The erased data may still be at the provider, and nothing retries it again: tell the operator.
+        logError(kind.abandonedAction, { gymId, householdId: marker.householdId, erasureId: marker.erasureId, jobId: job.jobId });
+        continue;
       }
-      const failed = await jobs.failedJobs(clearBillingEmailJob, keys, { gymId });
-      for (const job of failed) {
-        const marker = markers.get(job.idempotencyKey)!;
-        const history = await scope(gymId, tx => billingEmailResets(tx, gymId, marker.id, billingEmailMaxResets));
-        const now = clock.now(), delay = billingEmailResetDelayMs * 2 ** history.length;
-        if (history.length >= billingEmailMaxResets) {
-          await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: billingEmailAbandonedAction,
-            targetType: 'audit_event', targetId: marker.id, after: { erasure: marker.erasureId, jobId: job.jobId }, occurredAt: now }));
-          // The erased address may still be at the provider, and nothing retries it again: tell the operator.
-          logError(billingEmailAbandonedAction, { gymId, householdId: marker.householdId, erasureId: marker.erasureId, jobId: job.jobId });
-          continue;
-        }
-        if (now.getTime() - job.failedAt.getTime() < delay) continue;
-        if (!await jobs.retryFailed(job.jobId, { gymId, runAt: now })) continue;
-        await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: billingEmailResetAction,
-          targetType: 'audit_event', targetId: marker.id, after: { erasure: marker.erasureId, jobId: job.jobId, delayMs: delay }, occurredAt: now }));
-        if (++retried >= batch) break;
-      }
-      // Pending or deliberately skipped jobs must not hide exhausted jobs on a later page.
-      if (emails.length < batch || retried >= batch) break;
-      afterId = emails.at(-1)!.id;
+      if (now.getTime() - job.failedAt.getTime() < delay) continue;
+      if (!await jobs.retryFailed(job.jobId, { gymId, runAt: now })) continue;
+      await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: kind.resetAction,
+        targetType: 'audit_event', targetId: marker.id, after: { erasure: marker.erasureId, jobId: job.jobId, delayMs: delay }, occurredAt: now }));
+      if (++retried >= batch) break;
     }
+    // Pending or deliberately skipped jobs must not hide exhausted jobs on a later page.
+    if (rows.length < batch || retried >= batch) return retried;
+    afterId = rows.at(-1)!.id;
   }
-  return pending.length + retried;
 }
 
 /**

@@ -42,7 +42,7 @@
   "dayLimit": "Each reminder day must be {reminderDay} or less.",
   "expiryLimit": "Choose an expiry within {expiryDays} days of now, including the end of that day in the gym timezone.",
   "limits": "Check the campaign limits: a name up to {name} characters, up to {recipients} households, up to {reminders} increasing reminder days from 1 to {reminderDay}, and a future expiry within {expiryDays} days.",
-  "customerMatchHeld": "Customer matching is on hold because household details changed after a customer creation attempt. Review the household's payment setup before asking them to update their card.",
+  "customerMatchHeld": "Customer matching is on hold: household details changed after a customer creation attempt, or more than one Stripe customer names this household. Review the household's payment setup, and link the right customer by its ID through the people import, before asking them to update their card.",
   "invalid": "Enter a name, expiry date, increasing positive reminder days, and at least one recipient.",
   "saveError": "The request failed. Refresh the campaign list before trying again.",
   "pending": "Pending",

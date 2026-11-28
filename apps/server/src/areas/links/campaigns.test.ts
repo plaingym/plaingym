@@ -850,6 +850,21 @@ describe('campaign matching after a customer creation reservation', () => {
     await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_reconciled' }).where(eq(households.id, f.household.id)));
     expect((await f.service.recipients(f.gymId, c.campaign.id)).data[0]!.customerMatchHeld).toBe(false);
   });
+  it('shows the hold two customers naming the household make on card recipients only, and only to the owning gym', async () => {
+    const f = await reserved('failed'), c = await f.campaign();
+    const member = await factory('members', f.gymId, { householdId: f.household.id });
+    const waiver = await f.service.create(f.context, { ...f.input(), purpose: 'sign_waiver',
+      recipients: [{ householdId: f.household.id, memberId: member.id }] });
+    f.provider.seedCustomer({ id: 'cus_named_one', email: 'payer@example.test', householdId: f.household.id });
+    f.provider.seedCustomer({ id: 'cus_named_two', email: 'payer@example.test', householdId: f.household.id });
+    f.clock.advance(minutes(16)); await f.match();
+    expect((await f.read()).audits).toEqual(['billing.customer.creation_reserved', 'link_campaign.customer_match_ambiguous']);
+    const held = async (id: string) => (await f.service.recipients(f.gymId, id)).data[0]!.customerMatchHeld;
+    expect(await held(c.campaign.id)).toBe(true);
+    expect(await held(waiver.campaign.id)).toBe(false);
+    const other = await fixture();
+    expect(await db.forGym(other.gymId, tx => campaignCustomerHolds(tx, [f.household.id], f.clock.now()))).toEqual(new Set());
+  });
   it('releases a failed creation reservation once the lease ends and links no email-only match', async () => {
     const f = await reserved('failed');
     f.provider.seedCustomer({ id: 'cus_dashboard', email: 'payer@example.test' });
