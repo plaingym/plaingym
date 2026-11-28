@@ -51,7 +51,8 @@ sudo /opt/plaingym/update.sh --patch --now
 ## Where to see the result
 
 The admin's **System health** page has an **Automatic updates** tile. It shows the last
-night's result (up to date, updated, rolled back, or skipped and why) and, after later
+night's result (up to date, updated, rolled back, or skipped and why), or an update by hand
+to a release once it finishes, and, after later
 checks, the last update or the last attempt that failed, with its date and time in the
 gym's timezone. An error that is no longer new keeps its cause and adds the time of the last
 check. After a [restore](restoring.md) it shows only this server's checks, not the old
@@ -64,7 +65,8 @@ server's.
 | The list of releases, the manifest or the image couldn't be downloaded, or the backup before the update failed | Nothing was changed; the next nightly check tries again. Check the server's network, or the bucket under **Settings → Integrations**. |
 | The signature didn't verify, the image doesn't match the manifest, or the patch changes the database | Nothing was installed, on purpose. Update by hand once a fixed release is out. Don't install that release yourself. |
 | One of the server's own Compose files names an image for the app | On the server, remove the `image:` line for `app` from your own Compose file (`compose.override.yaml`, or a file `COMPOSE_FILE` lists). `APP_IMAGE` in `.env` names the app's image. The next nightly check installs the release. |
-| Version X was rolled back | The new version didn't start or failed its health check, and the previous one runs again. On the server, `cd /opt/plaingym` and `sudo docker compose logs app` show why. |
+| The new release's PostgreSQL or Caddy image failed its check, or the server's image settings couldn't be written | Nothing was installed; the next nightly check tries again. If it keeps happening, check the server's free disk space and the updater's log, `journalctl -u plaingym-update`. |
+| Version X was rolled back | The new version didn't start or failed its health check, or PostgreSQL or Caddy didn't run on the release's new image, and the previous version and images run again. On the server, `cd /opt/plaingym` and `sudo docker compose logs app` (or `postgres`, `caddy`, as the tile says) show why. |
 | The update failed and starting the previous version failed too | `sudo docker compose ps` shows the containers. The updater tries to start the previous version again each hour until it runs. |
 | The update and its rollback failed, so the site was down from … until … | The hourly check started the previous version again. `sudo docker compose logs app` says why the new version and the restart failed. |
 | Version X failed twice, so automatic updates will wait for a newer patch release | Read `sudo docker compose logs app`. To try that release again, run `sudo /opt/plaingym/update.sh --patch --now`. A newer patch installs by itself. |

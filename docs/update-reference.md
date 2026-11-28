@@ -98,12 +98,15 @@ upgrade notes.
 
 Before anything stops, the updater pulls both new images and checks them: PostgreSQL must
 report version 18 and Caddy version 2. A failed pull or check skips the update (`pull_failed`
-or `image_check_failed`) and changes nothing. PostgreSQL is recreated on its new image after
-the pre-upgrade snapshot, while the app is stopped; the updater then checks that the server is
-major 18 and that the database's recorded collation version matches the new image's. Caddy is
-recreated once the new app is healthy, and must keep running for ten seconds without a
-restart. Any failure, of these or of the app, puts both services back on their previous
-images, then starts the previous app. After a successful update the image each service ran
+or `infrastructure_check_failed`, which also covers a failed write of
+`infrastructure-images.yaml` or its `COMPOSE_FILE` entry) and changes nothing. PostgreSQL is
+recreated on its new image after the pre-upgrade snapshot, while the app is stopped; the
+updater then checks that the server is major 18 and that the database's recorded collation
+version matches the new image's. Caddy is recreated once the new app is healthy, and must keep
+running for ten seconds without a restart. Any failure, of these or of the app, puts both
+services back on their previous images, then starts the previous app. A PostgreSQL or Caddy
+failure after the snapshot reports `infrastructure_failed`, and counts toward the release's
+two failed attempts as an app failure does. After a successful update the image each service ran
 before is removed, never forced. Each image an update pulls is listed in
 `infrastructure-pulled.txt` in the install directory, so one that never ran (its update failed,
 and a later release names others) is removed the same way after the next successful update,

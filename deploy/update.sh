@@ -113,12 +113,14 @@ previous_id=
 swap_pin=
 attempt_end=failed
 # The PostgreSQL and Caddy images this update moves to (infrastructure_plan), the IDs of the images they replace, and
-# whether either service was started on its new image.
+# whether either service was started on its new image. infra_step names the service being started and checked on its
+# new image (postgres or caddy), and is empty otherwise, so a failure there reports infrastructure_failed.
 infra_postgres=
 infra_caddy=
 infra_postgres_before=
 infra_caddy_before=
 infra_started=false
+infra_step=
 recovery_notice() {
   failed_version=$(cut -f3 "$RECOVERY")
   restore_snapshot=$(cut -f6 "$RECOVERY")
@@ -218,7 +220,9 @@ cleanup() {
       history_outcome=update
       [ "$requested_rollback" = false ] || history_outcome=rollback
       history_record "$to_version" "$target_id" "$history_outcome" "$target_floor" "$snapshot"
-      if [ "$requested_rollback" = true ]; then report updated -; fi
+      # An update by hand to a release shows on System health at once, as a rollback does.
+      if [ "$requested_rollback" = true ]; then report updated -
+      elif [ "$patch" = false ] && valid_version "$from_version" && valid_version "$to_version"; then report updated -; fi
       # After the update's own row, so its image tops the rollback stack.
       if [ "$requested_rollback" = false ]; then
         prune_images || true; prune_host_history || true
@@ -334,8 +338,10 @@ swap_image() { # TARGET
   if [ -n "$infra_postgres" ]; then
     : > "$INFRA"
     infra_started=true
+    infra_step=postgres
     POSTGRES_IMAGE="$infra_postgres" compose up -d --no-deps --pull never --wait --wait-timeout 120 postgres
     infrastructure_database_check || fail "PostgreSQL on $infra_postgres is not major 18 or its collation version differs from the database's; restoring the previous images."
+    infra_step=
   fi
   APP_IMAGE="$1" compose up -d --no-deps --pull never --wait --wait-timeout 90 app
   stage=health
@@ -344,8 +350,10 @@ swap_image() { # TARGET
   if [ -n "$infra_caddy" ]; then
     : > "$INFRA"
     infra_started=true
+    infra_step=caddy
     CADDY_IMAGE="$infra_caddy" compose up -d --no-deps --pull never --wait --wait-timeout 60 caddy
     infrastructure_caddy_settle || fail "Caddy on $infra_caddy did not keep running; restoring the previous images."
+    infra_step=
   fi
   if [ -n "$host_source" ]; then host_apply "$host_source" "$1" "$previous_id" || fail 'Could not install the signed host files; restoring the previous copies.'; fi
   # Startup completes migrations before reporting healthy. Publish the pin only afterwards, in one rename with the
@@ -576,16 +584,31 @@ pending_args() { # COMMAND: the current checked queue line, shared by result rec
   [ "$1" != record ] || set -- "$@" --notice deferred
   compose exec -T app gym-app auto-update "$@" >/dev/null
 }
+older_reason() { # REASON: the reason an app older than REASON knows in its place, or nothing
+  case "$1" in
+    infrastructure_check_failed) echo image_check_failed ;;
+    infrastructure_failed) echo startup_failed ;;
+    *) return 1 ;;
+  esac
+}
 send_pending() { # Oldest first; each result leaves the file once the app took it, and a later one never replaces it.
   [ -f "$PENDING" ] || return 0
   while [ -s "$PENDING" ]; do
     # Written by report below from checked values only: instants, fixed words, release versions and a count.
     read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down < "$PENDING" || return 1
     app_running || return 1
+    queued_reason=$pending_reason
     record_status=0
     pending_args record || record_status=$?
+    # An app older than the reason (after a rollback, say) refused it and recorded nothing: send the reason it replaced.
+    if [ "$record_status" -eq 2 ] && older=$(older_reason "$pending_reason"); then
+      echo "The app doesn't know the reason \"$pending_reason\"; sent it as \"$older\"." >&2
+      pending_reason=$older
+      record_status=0
+      pending_args record || record_status=$?
+    fi
     # Exit 2 is the app refusing the result itself, which no retry changes: say so, and go on with the next.
-    if [ "$record_status" -eq 2 ]; then echo "The app refused the recorded result \"$pending_result $pending_reason\" from $pending_at; it was dropped." >&2
+    if [ "$record_status" -eq 2 ]; then echo "The app refused the recorded result \"$pending_result $queued_reason\" from $pending_at; it was dropped." >&2
     elif [ "$record_status" -ne 0 ]; then return 1
     else
       case "$pending_result" in rolled_back|failed)
@@ -616,12 +639,20 @@ send_notices() {
   : > "$NOTICES.retry" || return 1
   # Try each notice once: a refused mailbox cannot starve any later notice.
   while read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down; do
+    queued_reason=$pending_reason
     notice_status=0
     pending_args notice </dev/null || notice_status=$?
+    if [ "$notice_status" -eq 2 ] && older=$(older_reason "$pending_reason"); then
+      echo "The app doesn't know the reason \"$pending_reason\"; sent it as \"$older\"." >&2
+      pending_reason=$older
+      notice_status=0
+      pending_args notice </dev/null || notice_status=$?
+    fi
     case "$notice_status" in
       0) ;;
       2) echo 'The app refused an automatic update notice; it was dropped.' >&2 ;;
-      *) printf '%s %s %s %s %s %s %s\n' "$pending_at" "$pending_result" "$pending_reason" "$pending_from" "$pending_to" "${pending_failures:--}" "${pending_down:--}" >> "$NOTICES.retry" || return 1 ;;
+      # The retry keeps the queue's own line.
+      *) printf '%s %s %s %s %s %s %s\n' "$pending_at" "$pending_result" "$queued_reason" "$pending_from" "$pending_to" "${pending_failures:--}" "${pending_down:--}" >> "$NOTICES.retry" || return 1 ;;
     esac
   done < "$NOTICES"
   mv "$NOTICES.retry" "$NOTICES" || return 1
@@ -641,6 +672,8 @@ report() { # RESULT REASON: keep the result after any still unsent, say it on th
   printf '%s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$from_version" "$to_version" "$report_failures" "$report_down_at" >> "$PENDING"
   if [ "$requested_rollback" = true ]; then
     printf 'Rollback: %s%s (from %s to %s).\n' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version"
+  elif [ "$patch" = false ]; then
+    printf 'Update by hand: %s.\n' "$(summary "$1" "$2")"
   else
     printf 'Automatic patch update: %s.\n' "$(summary "$1" "$2")"
   fi
@@ -676,12 +709,14 @@ inflight_mark() { # REASON: why the marker stays. After rollback_failed the next
 patch_finish() { # From the exit handler, once a swap started.
   # The pinned image may not be running after a failed rollback: keep the marker, so the next run starts it again.
   [ "$outcome" = rollback_failed ] || rm -f "$INFLIGHT"
-  case "$stage:$outcome:$interrupted" in
+  case "$stage:$outcome:$interrupted:${infra_step:--}" in
     finished:*) clear_failures; report updated - ;;
     *:rollback_failed:*) count_failure; inflight_mark rollback_failed; report failed rollback_failed ;;
     # Stopped before the new version started, even by a signal: nothing was installed.
     snapshot:*) report skipped snapshot_failed ;;
-    *:true) count_failure; report rolled_back interrupted ;;
+    *:true:*) count_failure; report rolled_back interrupted ;;
+    # PostgreSQL or Caddy didn't run on the release's signed image: the release failed, as when its app doesn't start.
+    *:rolled_back:false:postgres|*:rolled_back:false:caddy) count_failure; report rolled_back infrastructure_failed ;;
     startup:rolled_back:*) count_failure; report rolled_back startup_failed ;;
     *:rolled_back:*) count_failure; report rolled_back health_check_failed ;;
     *) count_failure; report failed rollback_failed ;;
@@ -1159,7 +1194,7 @@ host_download "$work/manifest" "https://github.com/$repository/releases/download
 infra_status=0
 infrastructure_plan "$work/manifest" || infra_status=$?
 [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1
-[ "$infra_status" -eq 0 ] || finish skipped image_check_failed 1
+[ "$infra_status" -eq 0 ] || finish skipped infrastructure_check_failed 1
 
 history_install
 swap_image "$target"

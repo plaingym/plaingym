@@ -63,8 +63,17 @@ describe('automatic update attempts', () => {
       { ...recovery, downAt: at('2026-11-03T17:00:00Z') }, { ...recovery, failures: 0 }, { result: 'skipped', reason: 'snapshot_failed', failures: 1 }];
     for (const fields of invalid) expect(autoUpdateAttemptSchema.safeParse(attempt(fields)).success, JSON.stringify(fields)).toBe(false);
   });
+  it('takes PostgreSQL and Caddy failures under their own reasons', () => {
+    const valid: Partial<AutoUpdateAttempt>[] = [{ result: 'skipped', reason: 'infrastructure_check_failed', toVersion: 'v1.2.4' },
+      { result: 'rolled_back', reason: 'infrastructure_failed', toVersion: 'v1.2.4', failures: 1 }];
+    for (const fields of valid) expect(autoUpdateAttemptSchema.safeParse(attempt(fields)).success, JSON.stringify(fields)).toBe(true);
+    const invalid: Partial<AutoUpdateAttempt>[] = [{ result: 'failed', reason: 'infrastructure_failed', toVersion: 'v1.2.4' },
+      { result: 'skipped', reason: 'infrastructure_failed', toVersion: 'v1.2.4' }];
+    for (const fields of invalid) expect(autoUpdateAttemptSchema.safeParse(attempt(fields)).success, JSON.stringify(fields)).toBe(false);
+  });
   it('words every reason the updater can report', () => {
     for (const reason of Object.values(autoUpdateReasons).flat()) expect(messages, reason).toHaveProperty(['reason.' + reason]);
+    expect(Object.values(autoUpdateReasons).flat()).toEqual(expect.arrayContaining(['infrastructure_check_failed', 'infrastructure_failed']));
   });
   it('records attempts and reads the latest one', async () => {
     const f = await fixture();

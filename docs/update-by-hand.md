@@ -61,7 +61,8 @@ skips the checks of a labelled image. A forked install sets `RELEASE_REPOSITORY`
 ## After the update
 
 * Open **System health** and check the running version, the last backup and that nothing is
-  failing.
+  failing. When automatic updates are on and you installed a release, **Automatic updates**
+  shows this update as the last one.
 * Sign in as staff and as a member to confirm the admin and the portal load.
 * Keep the previous image while you may need to roll back.
 

@@ -29,7 +29,9 @@ The app never holds the Docker socket. This area reports update status and sends
   report (an instant already among the latest attempts) stores nothing new. Concurrent reports for one gym
   serialize on a per-gym transaction advisory lock (`gymAdvisoryLocks.autoUpdateRecords`), taken before the replay read; it locks
   no row, so the gym's other writes don't wait on it. Exit 2 means the input is invalid,
-  which the host drops rather than retries.
+  which the host drops rather than retries. One exception: an app older than the reason (after a rollback)
+  refuses `infrastructure_check_failed` and `infrastructure_failed`, so the host sends that result or notice
+  once more with the reason it replaced (`image_check_failed`, `startup_failed`).
   `autoUpdateAttemptSchema` accepts each result only with the facts it can know: `up_to_date` the running
   version, `updated`, `rolled_back` and `failed` both versions and (for the last two) a reason, `skipped` a reason.
   `failures` (rolled back, failed, or a `repeated_failure` skip, which needs at least 2) is how many automatic
@@ -51,7 +53,8 @@ The app never holds the Docker socket. This area reports update status and sends
   `memberEmailsEnabled`, as classified in the go-live inventory. No SMTP means no email. Times in a notice,
   including a recovery's outage, use the gym's timezone.
 * **The tile.** `createAutoUpdateHealthProvider` reads the switch, the latest attempt and the last change. Off, or no attempt yet:
-  not set up. Up to date or updated: healthy. Rolled back: warning. Failed (the rollback failed too): error.
+  not set up. Up to date or updated: healthy; an update by hand to a release records `updated` once it finishes
+  (as `--rollback` does), so the tile shows it at once. Rolled back: warning. Failed (the rollback failed too): error.
   A recovery from a failed rollback (warning) says the site was down from `downAt` until the attempt's time. A
   rolled-back or failed attempt with `failures` 1 says the next night tries the release again; from 2, that
   automatic updates wait for a newer patch (`--patch --now` retries it), and the later `repeated_failure` skips

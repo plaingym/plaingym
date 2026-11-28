@@ -54,6 +54,8 @@ grep -qx FAKE_SECRET=private-test-value "$case_dir/.env"
 [ "$(grep -n ' stop app' "$CALLS" | cut -d: -f1)" -lt "$(grep -n ' snapshot pre-upgrade' "$CALLS" | cut -d: -f1)" ]
 [ "$(grep -n ' snapshot pre-upgrade' "$CALLS" | cut -d: -f1)" -lt "$(grep -n ' up -d ' "$CALLS" | cut -d: -f1)" ]
 if grep -q 'up -d .* IMAGE=sha256:previous' "$CALLS"; then exit 1; fi
+# An image with no release version is no update System health can name, so nothing is recorded.
+if grep -q 'gym-app auto-update record' "$CALLS"; then echo 'Recorded an update to an image with no release version.' >&2; exit 1; fi
 # The running image asked for again, by its own pin or by another name for it (here its digest): resolved, then left alone.
 repeat=0
 for request in example:v1.0.0 "example@sha256:$(printf 'a%.0s' $(seq 64))"; do

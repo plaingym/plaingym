@@ -89,11 +89,14 @@ case "$*" in
   *' exec -T app gym-app auto-update record '*)
     [ "${FAIL_AT:-}" != record ] || exit 1
     case "$*" in *' --reason refused'*) exit 2 ;; esac
+    # OLD_APP: an app older than the PostgreSQL and Caddy reasons refuses them.
+    case "${OLD_APP:-}:$*" in 1:*' --reason infrastructure_failed '*|1:*' --reason infrastructure_check_failed '*) exit 2 ;; esac
     case "$*" in *' --notice deferred') ;; *) echo 'Host must defer notices until results are stored' >&2; exit 1 ;; esac
     printf '%s\n' "$*" | sed 's/.* auto-update record //; s/ --notice deferred$//' >> "$RECORDS" ;;
   *' exec -T app gym-app auto-update notice '*)
     [ "${FAIL_AT:-}" != notice ] || exit 3
     case "${FAIL_AT:-}:$*" in notice_one:*' --to v1.2.4 '*) exit 3 ;; esac
+    case "${OLD_APP:-}:$*" in 1:*' --reason infrastructure_failed '*) exit 2 ;; esac
     printf '%s\n' "$*" | sed 's/.* auto-update notice //' >> "$NOTIFIED" ;;
   "image inspect "*" --format {{.Id}}") [ "${FAIL_AT:-}" != previous ] || exit 1
     # GONE_REF: a reference removed outside the updater (docker image prune -a, say).
@@ -1193,7 +1196,7 @@ never ' stop app'
 make_install infra-check
 with_images "$P1" "$C1"
 expect_status 1 FAIL_AT=postgres_check --patch --now
-recorded "--result skipped --reason image_check_failed --from v1.2.3 --to v1.2.5"
+recorded "--result skipped --reason infrastructure_check_failed --from v1.2.3 --to v1.2.5"
 never ' stop app'
 [ ! -e "$case_dir/infrastructure-images.yaml" ]
 
@@ -1205,7 +1208,7 @@ for failure in FAIL_AT=postgres_up 'PG_CHECK=18|f' 'PG_CHECK=17|t'; do
   make_install "infra-startup-$attempt"
   with_images "$P1" "$C1"
   expect_status 1 "$failure" --patch --now
-  recorded "--result rolled_back --reason startup_failed --from v1.2.3 --to v1.2.5 --failures 1"
+  recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
   [ "$(line_of '120 postgres IMAGE')" -lt "$(line_of "$restored")" ]
   [ "$(line_of "$restored")" -lt "$(line_of " 90 app IMAGE=$PREVIOUS_ID")" ]
   never " 90 app IMAGE=$target"
@@ -1231,12 +1234,63 @@ for failure in caddy_up caddy_settle; do
   with_images "$P1" "$C1"
   cp "$case_dir/.env" "$temporary/env-before"
   expect_status 1 FAIL_AT=$failure --patch --now
-  recorded "--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1"
+  recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
   [ "$(line_of '60 caddy IMAGE')" -lt "$(line_of "$restored")" ]
   [ "$(line_of "$restored")" -lt "$(line_of " 90 app IMAGE=$PREVIOUS_ID")" ]
   grep -v '^COMPOSE_FILE=' "$case_dir/.env" | cmp -s - "$temporary/env-before"
   [ ! -e "$case_dir/.infrastructure-update" ]
 done
+
+# A release whose PostgreSQL or Caddy failed twice waits, as one whose app failed twice does.
+make_install infra-retries
+with_images "$P1" "$C1"
+expect_status 1 FAIL_AT=postgres_up --patch --now
+recorded '--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1'
+expect_status 1 FAIL_AT=caddy_up FAKE_DAY=2026-11-04 --patch
+recorded '--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 2'
+: > "$CALLS"
+expect_status 0 FAKE_DAY=2026-11-05 --patch
+recorded '--result skipped --reason repeated_failure --from v1.2.3 --to v1.2.5 --failures 2'
+never ' stop app'
+
+# An app older than these reasons refuses them: each is sent once more with the reason it replaced, the owner's
+# notice too, and nothing stays queued.
+make_install infra-old-app-startup
+with_images "$P1" "$C1"
+expect_status 1 OLD_APP=1 FAIL_AT=postgres_up --patch --now
+recorded '--result rolled_back --reason startup_failed --from v1.2.3 --to v1.2.5 --failures 1'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+grep -qF 'The app doesn'\''t know the reason "infrastructure_failed"; sent it as "startup_failed".' "$temporary/output"
+[ "$(wc -l < "$NOTIFIED")" -eq 1 ] && grep -q -- '--result rolled_back --reason startup_failed ' "$NOTIFIED"
+[ ! -e "$case_dir/auto-update.result" ] && [ ! -e "$case_dir/auto-update.notices" ]
+make_install infra-old-app-check
+with_images "$P1" "$C1"
+expect_status 1 OLD_APP=1 FAIL_AT=postgres_check --patch --now
+recorded '--result skipped --reason image_check_failed --from v1.2.3 --to v1.2.5'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+grep -qF 'The app doesn'\''t know the reason "infrastructure_check_failed"; sent it as "image_check_failed".' "$temporary/output"
+[ ! -e "$case_dir/auto-update.result" ]
+# A reason with no older one is still dropped.
+make_install old-app-refused
+printf '2026-11-02T09:00:00Z skipped refused v1.2.3 - - -\n' > "$case_dir/auto-update.result"
+expect_status 0 OLD_APP=1 --patch --now
+grep -q 'refused the recorded result "skipped refused"' "$temporary/output"
+if grep -q "doesn't know the reason" "$temporary/output"; then echo 'Sent a refused reason again.' >&2; exit 1; fi
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+
+# An update by hand to a release shows on System health at once; one that fails records nothing.
+make_install manual-report
+expect_status 0 "$target"
+pinned "$target"
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+grep -qx 'Update by hand: updated from v1.2.3 to v1.2.5.' "$temporary/output"
+[ ! -e "$case_dir/auto-update.result" ]
+make_install manual-report-failed
+expect_status 1 FAIL_AT=health "$target"
+pinned ghcr.io/example/app:v1.2.3
+[ ! -s "$RECORDS" ] && [ ! -e "$case_dir/auto-update.result" ]
 
 # The restore itself fails: the rollback failed, and the marker stays. The next run starts with the same restore
 # before anything else, and the marker goes once it works.

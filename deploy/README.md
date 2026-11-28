@@ -613,12 +613,15 @@ The app never holds the Docker socket. The updater asks the app, through
 progress, whether automatic updates are on (the owner's switch in **Settings →
 Updates**, on by default), whether backups are set up, and the gym's timezone;
 until the setup wizard has created the gym, it stops there without a result. It
-reports each night's result back through `gym-app auto-update record --notice deferred`, which
+reports each night's result (and that of a finished update by hand or rollback to a release)
+back through `gym-app auto-update record --notice deferred`, which
 the **Automatic updates** tile on the Health page shows. Results the app can't
 take yet (it is down or restoring) wait in `auto-update.result`, one line each in
 order, and are sent first on the next run; a later result never replaces an
 unsent one, and a result the app refuses as invalid is dropped with a line in the
-journal. `auto-update.state` holds the timezone and start hour, the night of the
+journal. An older app (after a rollback) refuses `infrastructure_check_failed` and
+`infrastructure_failed`, so those are sent once more as `image_check_failed` and
+`startup_failed`. `auto-update.state` holds the timezone and start hour, the night of the
 last check (its date, zone, start hour and time), and the failed attempts per release.
 Concurrent reports are serialized per gym before checking for a recent replay,
 so a replay of one of the gym's five latest attempts records nothing new.
