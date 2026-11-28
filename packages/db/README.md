@@ -265,8 +265,14 @@ or a count of later migrations. Appending a migration requires no helper changes
 
 Before opening either the application or migration connection,
 `assertSchemaCompatibility` checks the updater's `SCHEMA_ROLLBACK_FLOOR` against
-`APP_VERSION`. `SCHEMA_RELEASE` and `SCHEMA_SNAPSHOT` identify recovery steps when
-older code is refused. This metadata is supplied by the checked installation file
+`APP_VERSION`; with no floor set there is no check. It reads releases (`X.Y.Z`) and
+nightly prereleases (`X.Y.0-nightly.N`, `N` a positive integer without leading zeros),
+each with an optional leading `v`, and compares them in release order: a nightly of
+`X.Y` sorts above every release below `X.Y.0` (every `X.(Y-1).*` release included)
+and below `X.Y.0`, and nightlies of one minor sort by `N`. Build metadata (`+…`) is
+ignored. A floor or `APP_VERSION` in any other form refuses to start. `SCHEMA_RELEASE` and
+`SCHEMA_SNAPSHOT` identify recovery steps when older code is refused; an unreadable
+`SCHEMA_RELEASE` is reported as the floor. This metadata is supplied by the checked installation file
 `schema-compatibility.yaml`; it adds no database table or migration. Keep that file
 with the database. See [rollback](../../docs/update-by-hand.md#roll-back-to-the-previous-version).
 

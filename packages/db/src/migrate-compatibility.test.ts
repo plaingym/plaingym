@@ -27,3 +27,21 @@ it("orders nightly prereleases as the updater does, as images and as the guard's
   for (const version of ['1.2.1-nightly.1', '1.2.0-nightly.0', '1.2.0-rc.1'])
     expect(() => assertSchemaCompatibility({ ...guard('v1.1.0'), APP_VERSION: version }), version).toThrow(/Invalid or missing/);
 });
+it('starts an image at or above a nightly floor and refuses one below it, by release order', () => {
+  const guard = (floor: string, release = floor) => ({ SCHEMA_ROLLBACK_FLOOR: floor, SCHEMA_RELEASE: release, SCHEMA_SNAPSHOT: '00000000-0000-4000-8000-000000000001' });
+  for (const version of ['1.2.0-nightly.3', '1.2.0-nightly.10', '1.2.0', '1.2.0-nightly.4+0.gabc1234'])
+    expect(() => assertSchemaCompatibility({ ...guard('1.2.0-nightly.3'), APP_VERSION: version }), version).not.toThrow();
+  for (const version of ['1.2.0-nightly.2', '1.1.9'])
+    expect(() => assertSchemaCompatibility({ ...guard('1.2.0-nightly.3'), APP_VERSION: version }), version).toThrow(/Cannot start/);
+  expect(() => assertSchemaCompatibility({ ...guard('1.2.0'), APP_VERSION: '1.2.0-nightly.9' })).toThrow(/Cannot start/);
+  expect(() => assertSchemaCompatibility({ ...guard('1.2.0'), APP_VERSION: '1.2.1' })).not.toThrow();
+  expect(() => assertSchemaCompatibility({ ...guard('1.1.0'), APP_VERSION: '1.2.0-nightly.1' })).not.toThrow();
+  for (const version of ['1.2.0-rc.1', '1.2.1-nightly.1', '1.2.0-nightly.01'])
+    expect(() => assertSchemaCompatibility({ ...guard('1.2.0-nightly.3'), APP_VERSION: version }), version).toThrow(/Invalid or missing/);
+  // A floor in a form the updater never writes refuses every image, as an unreadable floor always has.
+  for (const floor of ['1.2.1-nightly.1', '1.2.0-nightly.01', '1.2.0-rc.1'])
+    expect(() => assertSchemaCompatibility({ ...guard(floor), APP_VERSION: '1.3.0' }), floor).toThrow(/Invalid or missing/);
+  // An unreadable release names the floor as the version that upgraded the database.
+  expect(() => assertSchemaCompatibility({ ...guard('1.2.0-nightly.3', '1.2.0-rc.1'), APP_VERSION: '1.1.9' }))
+    .toThrow(/upgraded by 1\.2\.0-nightly\.3 and requires at least 1\.2\.0-nightly\.3/);
+});

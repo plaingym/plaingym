@@ -296,6 +296,13 @@ grep -qx "APP_IMAGE=ghcr.io/example/app:v1.2.0@$DIGEST" "$case_dir/.env"
 cmp -s "$FIXTURES/release-public.pem" "$case_dir/release-signing.pem"
 cmp -s "$FIXTURES/prerelease-public.pem" "$case_dir/prerelease-signing.pem"
 grep -qx "      SCHEMA_ROLLBACK_FLOOR: 'v1.2.0-nightly.1'" "$case_dir/schema-compatibility.yaml"
+# A nightly whose signed floor is a release still writes the guard: the channel, not the floor, lets its release be a
+# nightly, and the app reads both in release order.
+publish_release v1.2.0-nightly.2 prerelease prerelease v1.1.0
+channel_install nightly-release-floor nightly
+installs "ghcr.io/example/app:v1.2.0-nightly.2@$DIGEST"
+grep -qx "      SCHEMA_ROLLBACK_FLOOR: 'v1.1.0'" "$case_dir/schema-compatibility.yaml"
+grep -qx "      SCHEMA_RELEASE: 'v1.2.0-nightly.2'" "$case_dir/schema-compatibility.yaml"
 channel_install nightly-takes-release nightly
 installs "$release"
 publish_release v1.2.0-nightly.1 release prerelease
