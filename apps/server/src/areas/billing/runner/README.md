@@ -193,11 +193,20 @@ failed adoption audit, or billing being disabled, immediately marks the unstarte
 attempt `failed` with `create_abandoned`.
 Once create starts, an unknown result stays pending for reconciliation. The one
 exception is `PaymentMethodUnusable`: the provider no longer has the saved method
-for the customer, so no intent exists and none ever could. The runner applies it
-through the transitions' `cardFailed` with outcome `method_unusable` and no intent
-ID and answers `failed`: the attempt fails once with that code, the saved method is
-revoked, and the invoice moves as for a decline (a cycle invoice goes past due and
-into dunning; a staff-charged one-off stays open with one notice). That attempt
+for the customer, so no intent exists and none ever could. The runner first rechecks
+the invoice, household, saved method and `billingEnabled`, as it does before
+confirming: when any changed during the read, it marks the attempt `failed` with
+`create_abandoned` (with its audit), leaves the method and the invoice as they are,
+and answers `billing_disabled` (billing turned off wins) or `collection_changed`.
+Otherwise it applies the failure through the transitions' `cardFailed` with outcome
+`method_unusable` and no intent ID and answers `failed`: the attempt fails once with
+that code, the saved method is revoked, and the invoice moves as for a decline (a
+cycle invoice goes past due and into dunning; a staff-charged one-off stays open
+with one notice). When `cardFailed` doesn't apply the failure, the runner answers
+`reservation_lost`: either a reconciler had already abandoned the attempt, which
+then keeps its code and revokes nothing, or the invoice was paid or voided (or
+another attempt or intent took over) after the recheck, which still records the
+attempt `method_unusable` and revokes the method but leaves the invoice. That attempt
 counts as attempted, so the next daily run answers `already_attempted`, and a
 retry finds the household's next active card or answers `no_saved_card`. Every
 other create or confirm error is still abandoned by reconciliation and tried again.

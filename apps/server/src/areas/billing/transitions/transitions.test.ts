@@ -300,6 +300,45 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(rows.audits.filter(a => a.action === effectCreated && (a.after as TransitionEffect).kind === 'dunning')).toHaveLength(1);
       expect((await methods())[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
     });
+    const states = {
+      void: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'void' }).where(eq(invoices.id, f.invoice.id))),
+      paid: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'paid', paidAt: f.clock.now() }).where(eq(invoices.id, f.invoice.id))),
+      superseded: async (f: Fixture) => {
+        await factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, attemptNumber: 2, savedPaymentMethod: 'pm_second',
+          status: 'failed', resolvedAt: f.clock.now() });
+      },
+    } as const;
+    it.each(Object.keys(states) as (keyof typeof states)[])('revokes the method on a %s attempt without moving its invoice', async state => {
+      const { f, methods, request } = await unusable();
+      await factory('paymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_second', isDefault: false });
+      await states[state](f);
+      const before = (await f.read()).invoice;
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'ignored' });
+      const rows = await f.read();
+      expect(rows.attempts.find(a => a.id === f.attempt.id)).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
+      expect(rows.invoice).toEqual(before);
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toHaveLength(1);
+      expect(rows.audits.filter(a => a.action === effectCreated)).toEqual([]);
+      const saved = await methods();
+      expect(saved.find(m => m.processorId === 'pm_test')).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
+      expect(saved.find(m => m.processorId === 'pm_second')).toMatchObject({ revokedAt: null, isDefault: true });
+    });
+    it('writes no unsaved bank debit audit when the method row is gone', async () => {
+      const { f, request } = await unusable();
+      await db.forGym(f.gymId, tx => tx.delete(paymentMethods));
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'applied' });
+      const rows = await f.read();
+      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'method_unusable' });
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.unsaved_revoked')).toEqual([]);
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toEqual([]);
+    });
+    it('still records one unsaved bank debit revocation for a bank code with no saved row', async () => {
+      const f = await fixture();
+      expect(await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'payment_method_unusable' })).toMatchObject({ outcome: 'applied' });
+      const rows = await f.read();
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.unsaved_revoked'))
+        .toMatchObject([{ targetType: 'household', targetId: f.household.id, after: { invoiceId: f.invoice.id, paymentMethodId: 'pm_test' } }]);
+    });
   });
   describe('a declined staff charge of a one-off', () => {
     const notices = (f: Fixture) => f.email.messages.filter(m => /needed for invoice/.test(m.subject));

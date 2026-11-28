@@ -3,7 +3,7 @@ import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
-import { allocateInvoiceNumber, households, paymentMethods, uuidv7 } from '@plaingym/db';
+import { allocateInvoiceNumber, households, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { replayTransport, recordingTransport } from '../../../infra/payments/transport.js';
 import { FixtureRecorder, type Tape } from '../../../infra/payments/recording.js';
@@ -362,6 +362,44 @@ describe('charge runner with PostgreSQL', () => {
           paymentIntentId: attempt.paymentIntentId!, outcome: 'insufficient_funds' });
       }
       expect(actions(await f.read(), 'billing.invoice.retries_stopped')).toHaveLength(1);
+    });
+    // A change that commits during the method read, before the provider answers that it no longer has the method.
+    const changes = {
+      billing_disabled: (f: Fixture) => f.enable(false),
+      needs_review: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true })),
+      checkout: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: 'cs_test_opened' })),
+      card_revoked: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ revokedAt: f.clock.now(), isDefault: false })),
+    } as const;
+    it.each(Object.keys(changes) as (keyof typeof changes)[])('only closes the attempt when %s during the read', async change => {
+      const f = await fixture(), bill = await invoice(f);
+      await detached(f);
+      const create = f.provider.createCharge.bind(f.provider);
+      vi.spyOn(f.provider, 'createCharge').mockImplementationOnce(async request => { await changes[change](f); return create(request); });
+      expect(await f.runner.charge(f.gymId, bill.id))
+        .toEqual({ status: 'skipped', reason: change === 'billing_disabled' ? 'billing_disabled' : 'collection_changed' });
+      const rows = await f.read();
+      expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'create_abandoned', paymentIntentId: null, resolvedAt: f.clock.now() }]);
+      expect(actions(rows, 'billing.runner.create_abandoned')).toHaveLength(1);
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
+      expect(actions(rows, 'billing.transition.effect.created')).toEqual([]);
+      expect(actions(rows, 'billing.invoice.payment_failed')).toEqual([]);
+      expect(actions(rows, 'billing.payment_method.revoked')).toEqual([]);
+      if (change !== 'card_revoked') expect((await methods(f))[0]).toMatchObject({ revokedAt: null, isDefault: true });
+    });
+    it('answers a lost reservation when a reconciler closed the attempt during the read', async () => {
+      const f = await fixture(), bill = await invoice(f);
+      await detached(f);
+      const create = f.provider.createCharge.bind(f.provider);
+      vi.spyOn(f.provider, 'createCharge').mockImplementationOnce(async request => {
+        await db.forGym(f.gymId, tx => tx.update(paymentAttempts).set({ status: 'failed', declineCode: 'create_abandoned', resolvedAt: f.clock.now() }));
+        return create(request);
+      });
+      expect(await f.runner.charge(f.gymId, bill.id)).toEqual({ status: 'skipped', reason: 'reservation_lost' });
+      const rows = await f.read();
+      expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'create_abandoned' }]);
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
+      expect((await methods(f))[0]).toMatchObject({ revokedAt: null, isDefault: true });
+      expect(actions(rows, 'billing.transition.effect.created')).toEqual([]);
     });
     it('leaves a create that fails for another reason pending, with nothing revoked or queued', async () => {
       const f = await fixture(), bill = await invoice(f);

@@ -248,16 +248,16 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (row.status === status && row.declineCode === declineCode) return result('ignored', invoice);
         const alreadyResolved = row.status === status;
         await resolveAttempt(tx, context, row, status, declineCode);
+        // The processor no longer has the method, whatever its type: revoke it now, also when the invoice can't move
+        // below (terminal, a later attempt, another intent processing), so the next charge doesn't meet it again.
+        if (unusable) await revokeBankMethod(tx, context, clock, invoice, row.savedPaymentMethod, true);
         const latest = (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id))
           .orderBy(desc(paymentAttempts.attemptNumber)).limit(1))[0]!;
         if (terminal(invoice) || row.attemptNumber < latest.attemptNumber || alreadyResolved) return result('ignored', invoice);
         if (invoice.status === 'processing' && row.status !== 'processing' && (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId)
           return result('ignored', invoice);
-        if (unusable) {
-          // The processor no longer has the method, whatever its type: revoke it, then move the invoice as a decline.
-          await revokeBankMethod(tx, context, clock, invoice, row.savedPaymentMethod, true);
-          return failedInvoice(tx, context, invoice, row.id, undefined, undefined, false);
-        }
+        // The method was revoked above: move the invoice as a decline.
+        if (unusable) return failedInvoice(tx, context, invoice, row.id, undefined, undefined, false);
         return failedInvoice(tx, context, invoice, row.id, bankCode, row.savedPaymentMethod,
           request.outcome !== 'canceled' ? false : row.status === 'requires_action' ? 'action_needed' : 'other');
       });

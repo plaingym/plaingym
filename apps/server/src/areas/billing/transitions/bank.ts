@@ -44,7 +44,8 @@ export async function revokeBankMethod(tx: Transaction, context: MutationContext
     // A saved row may have already been revoked.
     const [saved] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
       eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, processorId)));
-    if (saved) return;
+    // A missing row has nothing to revoke. The unsaved-debit audit names a bank debit, so only the bank codes write it.
+    if (saved || anyType) return;
     const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
       eq(auditEvents.action, unsavedBankRevoked), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, invoice.householdId)));
     if (!revocations.some(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === processorId))

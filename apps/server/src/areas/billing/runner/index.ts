@@ -129,6 +129,22 @@ export function createChargeRunner(options: RunnerOptions) {
         return resolvedAgain ? skipped('collection_changed') : charge(gymId, invoiceId, request, true);
       if (reservation.status === 'skipped') return reservation;
       const { attempt } = reservation;
+      // Closes an attempt that never got an intent, unless a reconciler resolved it first.
+      const abandon = () => scope(gymId, async tx => {
+        const changed = await tx.update(paymentAttempts).set({ status: 'failed', declineCode: createAbandoned, resolvedAt: clock.now() })
+          .where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, 'pending'),
+            isNull(paymentAttempts.paymentIntentId), isNull(paymentAttempts.resolvedAt))).returning();
+        if (changed.length) await audit(tx, context, clock, 'billing.runner.create_abandoned', 'payment_attempt', attempt.id, { invoiceId });
+      });
+      // The invoice still collects with this household's customer and an active saved method.
+      const eligible = () => scope(gymId, async tx => {
+        const row = (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)))[0];
+        if (!row || !['open', 'past_due'].includes(row.status) || row.checkoutSessionId || row.needsReview) return false;
+        const home = (await tx.select().from(households).where(eq(households.id, row.householdId)))[0];
+        const card = (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
+          eq(paymentMethods.householdId, row.householdId), eq(paymentMethods.processorId, attempt.savedPaymentMethod), isNull(paymentMethods.revokedAt))))[0];
+        return home?.stripeCustomerId === attempt.stripeCustomerId && !!card;
+      });
       let createStarted = false;
       try {
         // Adoption is idempotent and refuses a stored customer belonging to another gym.
@@ -139,12 +155,7 @@ export function createChargeRunner(options: RunnerOptions) {
         if (!(await options.settings.get(gymId)).billingEnabled) return skipped('billing_disabled');
         createStarted = true;
       } finally {
-        if (!createStarted) await scope(gymId, async tx => {
-          const changed = await tx.update(paymentAttempts).set({ status: 'failed', declineCode: createAbandoned, resolvedAt: clock.now() })
-            .where(and(eq(paymentAttempts.id, attempt.id), eq(paymentAttempts.status, 'pending'),
-              isNull(paymentAttempts.paymentIntentId), isNull(paymentAttempts.resolvedAt))).returning();
-          if (changed.length) await audit(tx, context, clock, 'billing.runner.create_abandoned', 'payment_attempt', attempt.id, { invoiceId });
-        });
+        if (!createStarted) await abandon();
       }
       const key = `${invoiceId}:${attempt.attemptNumber}`;
       let intent: { id: string };
@@ -157,8 +168,16 @@ export function createChargeRunner(options: RunnerOptions) {
         // The provider no longer has the saved method for this customer: charging it again can never work, so the
         // attempt fails once (no intent exists) and the invoice moves as for a decline. Other errors stay pending.
         if (!(error instanceof PaymentMethodUnusable)) throw error;
-        await options.transitions.cardFailed(context, { invoiceId, attemptId: attempt.id, paymentIntentId: null, outcome: 'method_unusable' });
-        return { status: 'failed' };
+        // Collection may have changed during the read, as before confirming: then the attempt only closes, and the
+        // method stays for the next eligible charge to meet.
+        const ok = await eligible(), enabled = (await options.settings.get(gymId)).billingEnabled;
+        if (!ok || !enabled) {
+          await abandon();
+          return skipped(enabled ? 'collection_changed' : 'billing_disabled');
+        }
+        const failed = await options.transitions.cardFailed(context, { invoiceId, attemptId: attempt.id, paymentIntentId: null, outcome: 'method_unusable' });
+        // A reconciler that abandoned the attempt first leaves nothing changed.
+        return failed.outcome === 'applied' ? { status: 'failed' } : skipped('reservation_lost');
       }
       const saved = await scope(gymId, async tx => {
         const changed = await tx.update(paymentAttempts).set({ paymentIntentId: intent.id }).where(and(
@@ -174,14 +193,7 @@ export function createChargeRunner(options: RunnerOptions) {
         if (current?.paymentIntentId !== intent.id) await provider.cancelCharge(intent.id);
         return skipped('reservation_lost');
       }
-      const stillEligible = await scope(gymId, async tx => {
-        const row = (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)))[0];
-        if (!row || !['open', 'past_due'].includes(row.status) || row.checkoutSessionId || row.needsReview) return false;
-        const home = (await tx.select().from(households).where(eq(households.id, row.householdId)))[0];
-        const card = (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
-          eq(paymentMethods.householdId, row.householdId), eq(paymentMethods.processorId, attempt.savedPaymentMethod), isNull(paymentMethods.revokedAt))))[0];
-        return home?.stripeCustomerId === attempt.stripeCustomerId && !!card;
-      });
+      const stillEligible = await eligible();
       const enabled = (await options.settings.get(gymId)).billingEnabled;
       if (!stillEligible || !enabled) {
         await reconciliation.apply(gymId, await provider.cancelCharge(intent.id), context);

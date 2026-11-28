@@ -19,6 +19,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -98,6 +99,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -511,7 +513,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -615,7 +618,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -666,7 +670,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -718,7 +723,8 @@
             ],
             "status": "expired",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -769,7 +775,8 @@
             ],
             "status": "expired",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -820,7 +827,8 @@
             ],
             "status": "expired",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         }
       ]
@@ -838,6 +846,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": "cus_fixture",
             "card": {
@@ -984,7 +993,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -1094,7 +1104,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         },
         {
@@ -1214,7 +1225,8 @@
             ],
             "status": "complete",
             "url": null,
-            "payment_intent": "pi_2"
+            "payment_intent": "pi_2",
+            "payment_status": "paid"
           }
         },
         {
@@ -1374,7 +1386,8 @@
             },
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -1467,7 +1480,8 @@
             },
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -1570,7 +1584,8 @@
             },
             "status": "complete",
             "url": null,
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -1808,7 +1823,8 @@
             },
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_2"
+            "setup_intent": "seti_2",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -1872,6 +1888,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": "cus_fixture",
             "card": {
@@ -1910,6 +1927,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -1932,6 +1950,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -1966,6 +1985,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -2117,6 +2137,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": "cus_fixture",
             "card": {
@@ -2155,6 +2176,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -2177,6 +2199,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -2199,6 +2222,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": null,
             "card": {
@@ -2447,6 +2471,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -2659,6 +2684,7 @@
           "output": {
             "id": "pm_0341",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -2856,6 +2882,7 @@
           "output": {
             "id": "pm_3155",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -3068,6 +3095,7 @@
           "output": {
             "id": "pm_3184",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -3265,6 +3293,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -3344,6 +3373,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -3411,6 +3441,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -3591,6 +3622,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -4068,6 +4100,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -4718,7 +4751,8 @@
             },
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -4771,7 +4805,8 @@
             },
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -4825,7 +4860,8 @@
             },
             "status": "expired",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -4858,7 +4894,8 @@
             },
             "status": "expired",
             "url": "https://checkout.invalid/fixture",
-            "setup_intent": "seti_1"
+            "setup_intent": "seti_1",
+            "payment_status": "no_payment_required"
           }
         },
         {
@@ -4913,6 +4950,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -5073,6 +5111,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -5796,6 +5835,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",
@@ -6141,7 +6181,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         }
       ]
@@ -6247,7 +6288,8 @@
             ],
             "status": "open",
             "url": "https://checkout.invalid/fixture",
-            "payment_intent": null
+            "payment_intent": null,
+            "payment_status": "unpaid"
           }
         }
       ]
@@ -6270,6 +6312,7 @@
           "output": {
             "id": "pm_4242",
             "object": "payment_method",
+            "type": "card",
             "created": 1792756800,
             "customer": {
               "id": "cus_fixture",

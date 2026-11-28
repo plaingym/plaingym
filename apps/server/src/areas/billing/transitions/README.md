@@ -171,9 +171,12 @@ cancelled intent can later record a success or another outcome. `method_unusable
 intent exists) is the only outcome that takes a `null` intent ID; any other outcome
 with one is refused. It takes the gym settings lock before the invoice, ends only an
 attempt still `pending` (one already resolved or abandoned answers `ignored` and keeps
-its code), records `failed` with `method_unusable`, revokes the saved method whatever
-its type with `revokeBankMethod` (the household's next active card becomes the
-default), and moves the invoice as a card decline, with the existing failed-payment
+its code), records `failed` with `method_unusable`, and at once revokes the saved
+method whatever its type with `revokeBankMethod` (the household's next active card
+becomes the default), also when the invoice is terminal, a later attempt supersedes
+this one, or another intent is processing, none of which moves the invoice. A missing
+saved row has nothing to revoke and writes no audit (the bank codes' unsaved-debit
+audit stays theirs). Otherwise it moves the invoice as a card decline, with the existing failed-payment
 notice; it doesn't stop retries as the bank codes do, and a bank attempt it fails
 isn't one of the three failed debits that stop bank collection. `applyChargeOutcome`
 records a cancelled intent that carries a processor Charge (`latestChargeId`) as a
