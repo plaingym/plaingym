@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { and, eq, like } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- One test probes pg_stat_activity to see both calls wait on the login's lock.
+import { and, eq, like, sql } from 'drizzle-orm';
 import { authAccount, authSession, authUser, authVerification, auditEvents, uuidv7 } from '@plaingym/db';
+// A test-only system-context pool with room for a lock holder and two calls at once (the test database's has one connection).
+// eslint-disable-next-line database/system-tables
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createTranslator } from '@plaingym/shared';
@@ -289,6 +293,95 @@ describe('proving the login before an email change', () => {
     expect(email.messages[1]!.html).not.toContain('<a');
     expect(email.messages[1]!.text).not.toMatch(/https?:\/\//);
     expect((await emailOf(member.userId)).email).toBe(memberEmail);
+  });
+
+  it('keeps the current address\'s link when the gym\'s mail can\'t be prepared, and the link works once it can', async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = mailer(), changes = service();
+    await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'later@example.test', clock, mail });
+    const proof = tokenOf(email.messages[0]!), before = await changeRows(f.gymId);
+    const broken: EmailChangeMail = async () => { throw new Error('mail settings unreadable'); };
+    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail: broken })).rejects.toMatchObject({ code: 'unavailable' });
+    // Nothing was used or written: the proof row is as it was, and the login isn't recorded as proved.
+    expect(await changeRows(f.gymId)).toEqual(before);
+    expect((await audits(f.gymId)).filter(row => row.action === 'auth.email_change_proved')).toEqual([]);
+    expect(email.messages).toHaveLength(1);
+    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail })).resolves.toEqual({ status: 'sent', to: 'later@example.test' });
+    expect(await changes.summary(f.gymId, f.userId, clock)).toMatchObject({ pendingEmail: { email: 'later@example.test', awaiting: 'new_address' } });
+    expect(email.messages.map(message => message.to)).toEqual([f.email, 'later@example.test']);
+  });
+
+  it('refuses a link whose row was replaced or changed after it was first read', async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = mailer(), changes = service();
+    const other = mailer(), proved = async () => (await audits(f.gymId)).filter(row => row.action === 'auth.email_change_proved');
+    await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'first@example.test', clock, mail });
+    // The gym's mail is prepared between the unlocked read and the transaction: a request made then replaces the row.
+    const replacing: EmailChangeMail = async (gymId) => {
+      await ask(changes, { gymId, userId: f.userId, sessionId: null, newEmail: 'replacing@example.test', clock, mail: other.mail });
+      return mail(gymId);
+    };
+    await expect(changes.confirm({ gymId: f.gymId, token: tokenOf(email.messages[0]!), sessionUserId: null, clock, mail: replacing }))
+      .rejects.toMatchObject({ code: 'not_found' });
+    expect((await changeRows(f.gymId)).map(row => JSON.parse(row.value))).toEqual([expect.objectContaining({ to: 'replacing@example.test', stage: 'current' })]);
+    expect(await proved()).toEqual([]);
+
+    // The same row, its binding rewritten in between, is refused too.
+    const token = tokenOf(other.email.messages[0]!);
+    const rewriting: EmailChangeMail = async (gymId) => {
+      const [row] = await changeRows(f.gymId);
+      await db.system.db.update(authVerification).set({ value: row!.value.replace('replacing@example.test', 'rewritten@example.test') })
+        .where(eq(authVerification.identifier, row!.identifier));
+      return mail(gymId);
+    };
+    await expect(changes.confirm({ gymId: f.gymId, token, sessionUserId: null, clock, mail: rewriting })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await proved()).toEqual([]);
+    expect(email.messages.map(message => message.to)).toEqual([f.email]);
+  });
+
+  it('opens the current address\'s link and asks for another change at the same moment without either failing', async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = mailer();
+    // The test database's system pool has one connection; these calls need their own so they really run together.
+    const pool = openConnection(db.appUrl, 4, 'system'), { forGym: scope } = scopedDatabase(pool.db);
+    const changes = createEmailChangeService({ config: { tenancy: 'single' }, database: () => pool.db, limit: { window: 3600, max: 100 } });
+    // A second waiter on the login's row waits behind the first (which holds the row's tuple lock), not the holder, so
+    // this counts every backend of this database that waits on a lock.
+    // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+    const blocked = async () => (await db.system.db.execute<{ n: number }>(
+      sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`))[0]!.n;
+    try {
+      for (let round = 0; round < 20; round++) {
+        const pending = `pending-${round}@example.test`, next = `asked-${round}@example.test`;
+        await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: pending, clock, mail });
+        const proof = tokenOf(email.messages.at(-1)!);
+        // A holder locks the login until both calls wait, the request first in even rounds and the link first in odd ones.
+        // Then each takes its locks right after the other: with the link locking its row before the login, a request let
+        // through first would wait on that row while the link waits on the login.
+        const locked = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+        const holder = scope(f.gymId, async tx => {
+          await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, f.userId)).for('update');
+          locked.resolve();
+          await release.promise;
+        });
+        await locked.promise;
+        const calls = [() => changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail }),
+          () => ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: next, clock, mail })] as const;
+        const started: Promise<unknown>[] = [];
+        try {
+          for (const call of round % 2 ? calls : [calls[1], calls[0]]) {
+            started.push(call());
+            await expect.poll(() => blocked(),{ timeout: 5000, interval: 10 }).toBe(started.length);
+          }
+        } finally { release.resolve(); }
+        await holder;
+        const [opened, asked] = await Promise.allSettled(round % 2 ? started : [started[1]!, started[0]!]);
+        // Both take the login first, so neither waits on the other: the request always succeeds. The link opened first sends
+        // the new address its link; opened after the request, it finds its row replaced. Neither is a deadlock or a 500.
+        expect(asked).toMatchObject({ status: 'fulfilled', value: { email: next, awaiting: 'current_address' } });
+        if (round % 2) expect(opened).toEqual({ status: 'fulfilled', value: { status: 'sent', to: pending } });
+        else expect(opened).toMatchObject({ status: 'rejected', reason: { code: 'not_found' } });
+        // Either way the new request's row is the only one left: it replaced the proof or the stage `new` row the link wrote.
+        expect((await changeRows(f.gymId)).map(row => JSON.parse(row.value))).toEqual([expect.objectContaining({ to: next, stage: 'current' })]);
+      }
+    } finally { await pool.close(); }
   });
 
   describe('a login with a password, where password sign-in is on', () => {

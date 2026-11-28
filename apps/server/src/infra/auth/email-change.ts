@@ -213,21 +213,35 @@ export function createEmailChangeService(options: EmailChangeOptions) {
      * Opens the link the token names, in the gym that issued it. The current address's link changes nothing: it replaces
      * itself with a link to the new address (or the in-use notice) and returns `sent`. The new address's link applies the
      * change and returns `changed`. A request carrying another login's session is refused, so one household's login can't
-     * complete a change for another's. The session that asked for the change stays signed in.
+     * complete a change for another's. The session that asked for the change stays signed in. The row is read first without a
+     * lock; the transaction then locks the login and the row again, and refuses a row that changed in between.
      */
     async confirm(input: { gymId: string; token: string; sessionUserId: string | null; clock: Clock; mail?: EmailChangeMail }): Promise<ConfirmedEmailChange> {
       assertNoTransaction('auth.confirmEmailChange');
       single();
       if (!emailChangeTokenSchema.safeParse(input.token).success) throw invalid();
       const key = identifier(input.gymId, input.token);
+      const row = (tx: Transaction) => tx.select({ value: authVerification.value, expiresAt: authVerification.expiresAt }).from(authVerification)
+        .where(eq(authVerification.identifier, key));
+      const [found] = await forGym(input.gymId, tx => row(tx));
+      if (!found || found.expiresAt <= input.clock.now()) throw invalid();
+      const binding = bindingSchema.parse(JSON.parse(found.value));
+      if (input.sessionUserId && input.sessionUserId !== binding.userId) throw new AppError('forbidden', 'Another login is signed in');
+      // The current address's link prepares the gym's mail before it uses the proof, so a gym that can't send keeps it.
+      let mail: PreparedMail | undefined;
+      if (binding.stage === 'current') {
+        if (!input.mail) throw notSent();
+        try { mail = await input.mail(input.gymId); } catch (error) {
+          logError('auth.email_change_link_failed', { gymId: input.gymId }, error);
+          throw notSent();
+        }
+      }
       const opened = await forGym(input.gymId, async (tx) => {
-        const [row] = await tx.select().from(authVerification).where(eq(authVerification.identifier, key)).for('update');
-        if (!row || row.expiresAt <= input.clock.now()) throw invalid();
-        const binding = bindingSchema.parse(JSON.parse(row.value));
-        if (input.sessionUserId && input.sessionUserId !== binding.userId) throw new AppError('forbidden', 'Another login is signed in');
+        // The login first, then its change row: the order `request` takes them in, so the two never wait on each other.
+        const [user] = await tx.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, binding.userId)).for('update');
+        const [locked] = await row(tx).for('update');
+        if (!locked || locked.expiresAt <= input.clock.now() || locked.value !== found.value) throw invalid();
         if (binding.stage === 'current') {
-          if (!input.mail) throw notSent();
-          const [user] = await tx.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, binding.userId)).for('update');
           if (!user || user.email !== binding.from) throw invalid();
           // The proof is used once: its row goes, and the new address's link takes its place.
           await tx.delete(authVerification).where(pendingOf(input.gymId, binding.userId));
@@ -244,8 +258,8 @@ export function createEmailChangeService(options: EmailChangeOptions) {
           keepSessionId: binding.sessionId, actorUserId: binding.userId, clock: input.clock }) };
       });
       if (opened.stage === 'current') {
-        const mail = input.mail!;
-        await sendNewAddressLink(input.gymId, opened.token, opened.to, opened.taken, () => mail(input.gymId));
+        const prepared = mail!;
+        await sendNewAddressLink(input.gymId, opened.token, opened.to, opened.taken, async () => prepared);
         return { status: 'sent', to: opened.to };
       }
       await notify(input.gymId, opened.applied, input.mail);

@@ -296,5 +296,31 @@ describe('your account routes', () => {
     // The current address's link answers `sent`: the page then says the new address got its link.
     expect(html).toContain('<p id="sent" role="status" hidden="">Thanks. We sent a confirmation link to the new address.');
     expect(html).toContain('status===\'sent\'');
+    // One title for both links: the page can't tell before it posts which address the link went to.
+    expect(html).toContain('<title>Confirm a sign-in email change</title>');
+    expect(html).toContain('<h1>Confirm a sign-in email change</h1>');
+    expect(html).toContain('<p id="notSent" role="alert" hidden="">We couldn&#39;t send the link to your new address. Try again later, or ask for a new change on your account page.</p>');
+  });
+
+  it('says on the confirmation page that the next link wasn\'t sent for a 503, and could not confirm for other failures', async () => {
+    const f = await fixture(), html = await (await routeApp(f).request(f.origins[f.gymId] + '/account-email')).text();
+    const script = /<script nonce="[^"]*">([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const ids = ['error', 'notSent', 'expired', 'other', 'taken', 'sent', 'success', 'address'];
+    const elements = new Map(ids.map(id => [id, { hidden: true, textContent: '' }]));
+    let press: () => Promise<void> = async () => undefined;
+    const button = { hidden: false, disabled: false, addEventListener: (_: string, listener: () => Promise<void>) => { press = listener; } };
+    const document = { getElementById: (id: string) => id === 'confirm' ? button : elements.get(id) };
+    const answers: number[] = [];
+    const fetch = vi.fn(async () => ({ ok: false, status: answers.shift()!, json: async () => ({}) }));
+    new Function('location', 'history', 'document', 'fetch', script)({ hash: '#' + 'a'.repeat(64), pathname: '/account-email' }, { replaceState: () => undefined }, document, fetch);
+    const shown = () => ids.filter(id => !elements.get(id)!.hidden);
+    for (const [status, id] of [[503, 'notSent'], [500, 'error'], [404, 'expired'], [503, 'notSent']] as const) {
+      answers.push(status);
+      await press();
+      // Each press hides the previous message, so only this answer's shows.
+      expect(shown()).toEqual([id]);
+      expect(button).toMatchObject({ hidden: false, disabled: false });
+    }
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });
