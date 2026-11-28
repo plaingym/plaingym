@@ -208,7 +208,13 @@ export REAL_AWK
 cat > "$temporary/bin/awk" <<'MOCK'
 #!/bin/sh
 # While short_env exists, a rewrite of .env keeps only its first line, as a write cut short by a full disk would, and
-# exits with the status short_env holds (0 when it is empty). Every other awk program runs as it is.
+# exits with the status short_env holds (0 when it is empty). While short_recovery exists, the schema recovery
+# record's rewrite keeps only its first 20 bytes and exits 0. Every other awk program runs as it is.
+if [ -e "$FIXTURES/short_recovery" ]; then
+  for argument do
+    case "$argument" in *'$6=snapshot'*) "$REAL_AWK" "$@" | head -c 20; exit 0 ;; esac
+  done
+fi
 if [ -e "$FIXTURES/short_env" ]; then
   for argument do
     case "$argument" in
@@ -264,7 +270,7 @@ make_install() {
   : > "$case_dir/compose.yaml"
   printf 'APP_IMAGE=ghcr.io/example/app:v1.9.0\nRELEASE_REPOSITORY=example/app\n' > "$case_dir/.env"
   printf '20|1000\n' > "$FIXTURES/schema"
-  rm -f "$FIXTURES/short_env"
+  rm -f "$FIXTURES/short_env" "$FIXTURES/short_recovery"
   : > "$CALLS"
   TARGET=$2 INITIAL_TARGET=$2 DIGEST=$digest
   export TARGET INITIAL_TARGET DIGEST
@@ -522,6 +528,26 @@ grep -q "SCHEMA_ROLLBACK_FLOOR: 'v2.0.0'" "$case_dir/schema-compatibility.yaml"
 outcomes 'install starting failed '
 [ "$(floor)" = v2.0.0 ]
 
+# A recovery record rewrite cut short (a full disk) keeps the old record and the attempt, and a later run settles it.
+make_install recovery_short v1.11.0 v1.10.0
+update 1 FAIL_AT=after_migrating
+[ -e "$case_dir/.schema-recovery" ] && [ ! -e "$case_dir/.schema-attempt" ]
+cp "$case_dir/.schema-recovery" "$temporary/recovery_before"
+write_release v1.12.0 v1.11.0 "sha256:$(printf 'e%.0s' $(seq 64))"
+: > "$FIXTURES/short_recovery"
+update 1 FAIL_AT=after_migrating MIGRATED_STATE='22|3000'
+said 'Could not write the schema recovery record (is the disk full?), so v1.9.0 stays stopped. Free some space and run update.sh again.'
+cmp "$case_dir/.schema-recovery" "$temporary/recovery_before"
+[ -e "$case_dir/.schema-attempt" ] && [ ! -e "$case_dir/.schema-recovery.next" ]
+[ "$(cut -f3 "$case_dir/.schema-attempt")" = v1.12.0 ]
+if [ "$(cut -f6 "$case_dir/.schema-attempt")" = "$snapshot" ]; then echo 'The attempt took the recovery snapshot.' >&2; exit 1; fi
+rm "$FIXTURES/short_recovery"
+update 1
+said 'changed the database'
+[ ! -e "$case_dir/.schema-attempt" ]
+[ "$(cut -f3 "$case_dir/.schema-recovery")" = v1.12.0 ]
+[ "$(cut -f6 "$case_dir/.schema-recovery")" = "$snapshot" ]
+
 # A guard from an earlier release comes back as it was, with an owner's own Compose list.
 make_install earlier_guard v2.0.0 v2.0.0
 installed write_schema_guard v1.8.0 v1.9.0 00000000-0000-4000-8000-000000000008
@@ -563,6 +589,20 @@ make_install override_both v2.0.0 v2.0.0
 installed write_schema_guard v1.8.0 v1.9.0 00000000-0000-4000-8000-000000000008
 # With both, Compose loads only compose.override.yml, so the guard lists that one.
 guarded_env 'COMPOSE_FILE=compose.yaml:compose.override.yml:schema-compatibility.yaml'
+# Compose's older names load too, after the two compose.override names.
+make_install override_docker_yml v2.0.0 v2.0.0
+: > "$case_dir/docker-compose.override.yml"
+installed write_schema_guard v1.8.0 v1.9.0 00000000-0000-4000-8000-000000000008
+guarded_env 'COMPOSE_FILE=compose.yaml:docker-compose.override.yml:schema-compatibility.yaml'
+make_install override_docker_yaml v2.0.0 v2.0.0
+: > "$case_dir/docker-compose.override.yaml"
+installed write_schema_guard v1.8.0 v1.9.0 00000000-0000-4000-8000-000000000008
+guarded_env 'COMPOSE_FILE=compose.yaml:docker-compose.override.yaml:schema-compatibility.yaml'
+make_install override_docker_and_yaml v2.0.0 v2.0.0
+: > "$case_dir/docker-compose.override.yml"
+: > "$case_dir/compose.override.yaml"
+installed write_schema_guard v1.8.0 v1.9.0 00000000-0000-4000-8000-000000000008
+guarded_env 'COMPOSE_FILE=compose.yaml:compose.override.yaml:schema-compatibility.yaml'
 # An owner's own list stays as it is, with the guard after it.
 make_install override_own_list v2.0.0 v2.0.0
 printf 'COMPOSE_FILE=compose.yaml:mine.yaml\n' >> "$case_dir/.env"

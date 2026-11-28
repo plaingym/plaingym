@@ -31,8 +31,10 @@ reads the Compose and Caddy variables at the end of this page. Empty values for
 below. Compose passes these values through without choosing a second default.
 `PACKS_DIR` must name a directory inside the container; using custom packs requires
 mounting that directory with a Compose override: `compose.override.yaml` in the install
-directory. Compose loads that file by default only while `.env` has no `COMPOSE_FILE` line.
-The first `COMPOSE_FILE` line the updater writes lists the file when it exists. Once the line
+directory. Compose loads an override file by default only while `.env` has no `COMPOSE_FILE`
+line: the first that exists of `compose.override.yml`, `compose.override.yaml`,
+`docker-compose.override.yml` and `docker-compose.override.yaml`, and only that one. The
+first `COMPOSE_FILE` line the updater writes lists that file when there is one. Once the line
 exists, add a Compose file you create later to it by hand, before `schema-compatibility.yaml`
 (for example `COMPOSE_FILE=compose.yaml:compose.override.yaml:schema-compatibility.yaml`), and
 remove its entry if you remove the file. Updates and rollbacks load the same files, so the
@@ -269,7 +271,7 @@ image updates preserve their local Compose configuration.
 | `APP_IMAGE` | none | The exact image to run: a version tag or a `sha256` digest, never `latest`. `update.sh` changes it. |
 | `POSTGRES_IMAGE` | `compose.yaml`'s pin | The PostgreSQL image to run, set by `update.sh` when a release moves it ([PostgreSQL and Caddy images](update-reference.md#postgresql-and-caddy-images)). Read through `infrastructure-images.yaml`. |
 | `CADDY_IMAGE` | `compose.yaml`'s pin | The Caddy image to run, set by `update.sh` the same way. |
-| `COMPOSE_FILE` | `compose.yaml` | The updater appends `schema-compatibility.yaml` so ordinary Compose commands preserve the startup rollback guard, and `infrastructure-images.yaml` once a release first moves PostgreSQL or Caddy, so they run the images `.env` names. When the updater first writes the line, it lists an existing `compose.override.yaml` or `compose.override.yml` after `compose.yaml` (with both, the `.yml` one, which is the one Compose loads); once the line exists, Compose loads only the files it lists, so add your own files to it by hand, before `schema-compatibility.yaml`. The updater's own Compose commands load the same files of yours. |
+| `COMPOSE_FILE` | `compose.yaml` | The updater appends `schema-compatibility.yaml` so ordinary Compose commands preserve the startup rollback guard, and `infrastructure-images.yaml` once a release first moves PostgreSQL or Caddy, so they run the images `.env` names. When the updater first writes the line, it lists the override file Compose loads by default after `compose.yaml`: the first that exists of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`; once the line exists, Compose loads only the files it lists, so add your own files to it by hand, before `schema-compatibility.yaml`. The updater's own Compose commands load the same files of yours. |
 | `ACME_EMAIL` | none | The email Caddy gives the certificate authority. |
 | `COMPOSE_PROJECT_NAME` | `plaingym` | The Compose project name (container and volume prefix). |
 | `HTTP_PORT` | `80` | The host port Caddy publishes for HTTP (certificate challenges and redirects). |

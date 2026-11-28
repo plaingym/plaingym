@@ -272,7 +272,8 @@ expect_refusal --hostname gym.localhost --email owner@example.org --repository .
 grep -qF 'Use --repository OWNER/REPO' "$temporary/output"
 before=$(hashes)
 
-# A re-run waits for an update or key rotation holding the update lock, and gives up without changing anything.
+# A re-run waits for an update, key rotation or installer run holding the update lock, and gives up without changing
+# anything.
 files() { find "$root" -type f ! -name .update.lock -exec sha256sum {} + | sort; }
 files_before=$(files)
 : > "$CALLS"
@@ -280,8 +281,29 @@ if flock "$root/.update.lock" env INSTALL_LOCK_WAIT=1 sh "$source_dir/install.sh
   --image-archive "$temporary/image.tar" --hostname gym.localhost --email owner@example.org > "$temporary/output" 2>&1; then
   echo 'A re-run went ahead while an update held the lock.' >&2; exit 1
 fi
-grep -qx 'An update is running. Try again in a few minutes. Nothing was changed.' "$temporary/output"
+grep -qx 'An update, key rotation or installer run is running. Try again in a few minutes. Nothing was changed.' "$temporary/output"
 if grep -Eq '^(docker|apt-get|ufw|systemctl)' "$CALLS"; then echo 'A re-run changed the host while an update held the lock.' >&2; exit 1; fi
+[ "$files_before" = "$(files)" ]
+# The re-run checks the install only once it holds the lock: an update that changes the pin while the re-run waits
+# makes it stop as for a different image.
+cp "$root/.env" "$temporary/env_saved"
+rm -f "$temporary/lock_held"
+: > "$CALLS"
+# shellcheck disable=SC2016
+flock "$root/.update.lock" sh -c ': > "$2"; /usr/bin/sleep 2
+  grep -v "^APP_IMAGE=" "$1/.env" > "$1/.env.holder"; printf "APP_IMAGE=plaingym:v0.0.1-local\n" >> "$1/.env.holder"; mv "$1/.env.holder" "$1/.env"' \
+  sh "$root" "$temporary/lock_held" &
+holder=$!
+waited=0
+while [ ! -e "$temporary/lock_held" ]; do
+  waited=$((waited + 1)); [ "$waited" -le 100 ] || { echo 'The lock holder never took the lock.' >&2; exit 1; }
+  /usr/bin/sleep 0.1
+done
+if install_gym --hostname gym.localhost --email owner@example.org; then echo 'A re-run went on with checks against the old pin.' >&2; exit 1; fi
+wait "$holder"
+grep -qx 'This installation runs plaingym:v0.0.1-local; use update.sh to change the image. Nothing was changed.' "$temporary/output"
+if grep -Eq '^(docker|apt-get|ufw|systemctl)' "$CALLS"; then echo 'A re-run changed the host after the pin moved.' >&2; exit 1; fi
+cp "$temporary/env_saved" "$root/.env"
 [ "$files_before" = "$(files)" ]
 
 : > "$CALLS"
@@ -366,6 +388,30 @@ mv "$proxied/Caddyfile.current" "$proxied/Caddyfile"
 # An install from before the origin value gains it, and only it, on a re-run.
 grep -v '^PLAINGYM_ORIGIN_NONCE=' "$root/.env" > "$root/.env.next"; mv "$root/.env.next" "$root/.env"; chmod 0600 "$root/.env"
 env_before=$(cat "$root/.env")
+# A rewrite cut short (a full disk; this awk keeps only the first line and exits 0) never replaces .env.
+cp "$root/.env" "$temporary/env_saved"
+real_awk=$(command -v awk)
+# shellcheck disable=SC2016
+stub awk 'for argument do case "$argument" in "{ print } END { print line }") '"'$real_awk'"' "$@" | head -n 1; exit 0 ;; esac; done; exec '"'$real_awk'"' "$@"'
+if install_gym --hostname gym.localhost --email owner@example.org; then echo 'Installed a .env cut short.' >&2; exit 1; fi
+rm "$temporary/bin/awk"
+grep -qx 'Could not rewrite .env (is the disk full?). Free some space and run install.sh again.' "$temporary/output"
+cmp "$root/.env" "$temporary/env_saved"
+[ ! -e "$root/.env.next" ]
+# Nor does one cut short in the added line (every other line kept), or an awk that reports its failed write.
+# shellcheck disable=SC2016
+stub awk 'for argument do case "$argument" in "{ print } END { print line }") '"'$real_awk'"' "$@" | head -c -5; exit 0 ;; esac; done; exec '"'$real_awk'"' "$@"'
+if install_gym --hostname gym.localhost --email owner@example.org; then echo 'Installed a cut-short added line.' >&2; exit 1; fi
+grep -qx 'Could not rewrite .env (is the disk full?). Free some space and run install.sh again.' "$temporary/output"
+cmp "$root/.env" "$temporary/env_saved"
+[ ! -e "$root/.env.next" ]
+# shellcheck disable=SC2016
+stub awk 'for argument do case "$argument" in "{ print } END { print line }") '"'$real_awk'"' "$@"; exit 2 ;; esac; done; exec '"'$real_awk'"' "$@"'
+if install_gym --hostname gym.localhost --email owner@example.org; then echo 'Installed after awk failed.' >&2; exit 1; fi
+rm "$temporary/bin/awk"
+grep -qx 'Could not rewrite .env (is the disk full?). Free some space and run install.sh again.' "$temporary/output"
+cmp "$root/.env" "$temporary/env_saved"
+[ ! -e "$root/.env.next" ]
 install_gym --hostname gym.localhost --email owner@example.org
 [ "$(grep -v '^PLAINGYM_ORIGIN_NONCE=' "$root/.env")" = "$env_before" ]
 grep -q '^PLAINGYM_ORIGIN_NONCE=.' "$root/.env"

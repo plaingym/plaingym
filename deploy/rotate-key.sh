@@ -13,7 +13,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ "$(id -u)" -eq 0 ] || { echo 'Run rotate-key.sh as root.' >&2; exit 1; }
 [ -f "$ROOT/.env" ] || { echo 'Missing installation .env.' >&2; exit 1; }
 exec 9>"$ROOT/.update.lock"
-flock -n 9 || { echo 'An update or key rotation is running; run this again once it finishes. Nothing was changed.' >&2; exit 1; }
+flock -n 9 || { echo 'An update, key rotation or installer run is running; run this again once it finishes. Nothing was changed.' >&2; exit 1; }
 bootstrap_recover() {
   [ -d "$ROOT/.host-update" ] || return 0
   [ -s "$ROOT/.host-update/target" ] && [ -d "$ROOT/.host-update/before/files" ] || return 1
@@ -160,10 +160,12 @@ if [ "$current" = "$old" ]; then
     fi
     fail 'The key rotation failed (reason above); rerun with the same keys in .rotate-key.inflight.'
   fi
-  # Every stored secret now opens with the new key: only then does .env name it.
-  awk -v key="$new" 'BEGIN { found=0 } /^APP_ENCRYPTION_KEY=/ { print "APP_ENCRYPTION_KEY=" key; found=1; next } { print } END { if (!found) print "APP_ENCRYPTION_KEY=" key }' "$ROOT/.env" > "$ROOT/.env.next"
-  chmod 0600 "$ROOT/.env.next"
-  mv "$ROOT/.env.next" "$ROOT/.env"
+  # Every stored secret now opens with the new key: only then does .env name it. env_install checks every other line,
+  # and the new file must name the whole new key, so a write cut short in the key's own line never replaces .env.
+  { awk -v key="$new" 'BEGIN { found=0 } /^APP_ENCRYPTION_KEY=/ { print "APP_ENCRYPTION_KEY=" key; found=1; next } { print } END { if (!found) print "APP_ENCRYPTION_KEY=" key }' "$ROOT/.env" > "$ROOT/.env.next" \
+    && [ "$(read_env APP_ENCRYPTION_KEY "$ROOT/.env.next")" = "$new" ] \
+    && env_install "$ROOT/.env.next" APP_ENCRYPTION_KEY; } \
+    || { rm -f "$ROOT/.env.next"; fail 'Could not write the new key to .env (is the disk full?); rerun with the same keys in .rotate-key.inflight.'; }
   sync
   switched=true
 fi

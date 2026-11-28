@@ -72,16 +72,23 @@ compose() (
   # The exec replaces only this subshell, so the calling script can continue.
   compose_exec "$@"
 )
+# The override file Compose loads by default while COMPOSE_FILE is unset: the first of its four names that exists, in
+# Compose's order, as a bare name. Prints nothing when none exists. Compose loads only that one.
+default_override_file() {
+  for override_name in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+    if [ -e "$ROOT/$override_name" ]; then printf '%s\n' "$override_name"; return 0; fi
+  done
+}
 # The install's own Compose files that exist, one per line in their COMPOSE_FILE order: the entries other than
 # compose.yaml and the two files update.sh manages, or, with no COMPOSE_FILE value, the override file Compose loads by
-# default (compose.override.yml when both exist). Unlike `docker compose`, a listed file that is gone is left out, so a
-# stale entry can't stop an update or its rollback. OWN_COMPOSE_FILES=off lists none: a rollback's last try.
+# default (default_override_file). Unlike `docker compose`, a listed file that is gone is left out, so a stale entry
+# can't stop an update or its rollback. OWN_COMPOSE_FILES=off lists none: a rollback's last try.
 owner_compose_files() {
   [ "${OWN_COMPOSE_FILES:-on}" != off ] || return 0
   owner_listed=$(read_env COMPOSE_FILE)
   if [ -z "$owner_listed" ]; then
-    if [ -e "$ROOT/compose.override.yml" ]; then printf '%s\n' "$ROOT/compose.override.yml"
-    elif [ -e "$ROOT/compose.override.yaml" ]; then printf '%s\n' "$ROOT/compose.override.yaml"; fi
+    owner_default=$(default_override_file)
+    [ -z "$owner_default" ] || printf '%s\n' "$ROOT/$owner_default"
     return 0
   fi
   printf '%s\n' "$owner_listed" | awk -F: -v root="$ROOT" '{
@@ -263,12 +270,12 @@ write_schema_guard() { # FLOOR RELEASE SNAPSHOT [CHANNEL]; only verified values 
   case ":$composition:" in
     *:schema-compatibility.yaml:*) ;;
     *)
-      # Compose loads an override file by default only while COMPOSE_FILE is unset, so the first list names it.
-      # With both present, Compose loads only compose.override.yml.
+      # Compose loads an override file by default only while COMPOSE_FILE is unset, so the first list names it: the
+      # one Compose would load (default_override_file).
       if [ -z "$composition" ]; then
         composition=compose.yaml
-        if [ -e "$ROOT/compose.override.yml" ]; then composition="$composition:compose.override.yml"
-        elif [ -e "$ROOT/compose.override.yaml" ]; then composition="$composition:compose.override.yaml"; fi
+        guard_override=$(default_override_file)
+        [ -z "$guard_override" ] || composition="$composition:$guard_override"
       fi
       composition="$composition:schema-compatibility.yaml"
       { awk '!/^COMPOSE_FILE=/' "$ROOT/.env" > "$ROOT/.env.guard-next" \

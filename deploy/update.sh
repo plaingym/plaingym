@@ -15,7 +15,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ "$(id -u)" -eq 0 ] || { echo 'Run update.sh as root.' >&2; exit 1; }
 [ -f "$ROOT/.env" ] || { echo 'Missing installation .env.' >&2; exit 1; }
 exec 9>"$ROOT/.update.lock"
-flock -n 9 || { [ "${1:-}" = --patch ] && { echo 'Another update is running; this run does nothing.'; exit 0; }; echo 'An update or key rotation is running.' >&2; exit 1; }
+flock -n 9 || { [ "${1:-}" = --patch ] && { echo 'Another update is running; this run does nothing.'; exit 0; }; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
 bootstrap_recover() {
   [ -d "$ROOT/.host-update" ] || return 0
   [ -s "$ROOT/.host-update/target" ] && [ -d "$ROOT/.host-update/before/files" ] || return 1
@@ -139,9 +139,17 @@ settle_attempt() {
     if [ -f "$RECOVERY" ]; then
       # A later migration changes the recovery release, but its snapshot is already past the original boundary.
       restore_snapshot=$(cut -f6 "$RECOVERY")
-      awk -F '\t' -v snapshot="$restore_snapshot" 'BEGIN { OFS="\t" } { $6=snapshot; print }' "$ATTEMPT" > "$RECOVERY.next"
-      mv "$RECOVERY.next" "$RECOVERY"
-      rm -f "$ATTEMPT"
+      # Checked here, where set -e is off inside rollback: a write cut short (empty, or missing the snapshot that ends
+      # the line) never replaces the record.
+      if awk -F '\t' -v snapshot="$restore_snapshot" 'BEGIN { OFS="\t" } { $6=snapshot; print }' "$ATTEMPT" > "$RECOVERY.next" \
+        && [ -s "$RECOVERY.next" ] && [ "$(cut -f6 "$RECOVERY.next")" = "$restore_snapshot" ] \
+        && mv "$RECOVERY.next" "$RECOVERY"; then
+        rm -f "$ATTEMPT"
+      else
+        rm -f "$RECOVERY.next"
+        echo "Could not write the schema recovery record (is the disk full?), so $from_version stays stopped. Free some space and run update.sh again." >&2
+        return 1
+      fi
     else
       mv "$ATTEMPT" "$RECOVERY"
     fi

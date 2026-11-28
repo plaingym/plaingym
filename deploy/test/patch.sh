@@ -861,6 +861,11 @@ grep -qx night_start=2 "$case_dir/auto-update.state"
 # Another update holds the lock: this run does nothing.
 make_install locked
 if ! flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --patch --now > "$temporary/output" 2>&1; then exit 1; fi
+grep -qxF 'Another update is running; this run does nothing.' "$temporary/output"
+[ ! -s "$CALLS" ]
+# Any other run refuses, naming every command that takes the lock.
+if flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --rollback > "$temporary/output" 2>&1; then exit 1; fi
+grep -qxF 'An update, key rotation or installer run is running.' "$temporary/output"
 [ ! -s "$CALLS" ]
 for arguments in '--patch extra' '--now' '--patch --later'; do
   # shellcheck disable=SC2086
@@ -1266,11 +1271,13 @@ owns() {
     echo "A Compose call without $1." >&2; exit 1
   fi
 }
-for own in override list rollback; do
+for own in override docker list rollback; do
   make_install "infra-own-$own"
   with_images "$P1" "$C1"
   case "$own" in
     list) owner_file=mine.yaml; printf 'COMPOSE_FILE=compose.yaml:mine.yaml\n' >> "$case_dir/.env" ;;
+    # Compose's older default name counts too.
+    docker) owner_file=docker-compose.override.yaml ;;
     *) owner_file=compose.override.yaml ;;
   esac
   : > "$case_dir/$owner_file"

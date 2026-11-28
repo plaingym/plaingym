@@ -65,8 +65,9 @@ host-file digest before stopping the app. Once the app is healthy, it replaces e
 atomic rename and reloads systemd. The running updater finishes from the file it opened; the
 next run uses the new one. The updater never rewrites `compose.yaml`, the `Caddyfile` or
 `postgres/01-roles.sh`, and changes `.env` only for the image pins and `COMPOSE_FILE`; the
-first `COMPOSE_FILE` line it writes lists an existing `compose.override.yaml` or
-`compose.override.yml`. A
+first `COMPOSE_FILE` line it writes lists the override file Compose would load by default
+(the first that exists of `compose.override.yml`, `compose.override.yaml`,
+`docker-compose.override.yml` and `docker-compose.override.yaml`). A
 release changing those configuration files still names the required manual steps in its
 upgrade notes. The PostgreSQL and Caddy images themselves do move with releases; see
 [PostgreSQL and Caddy images](#postgresql-and-caddy-images). Signed releases without
@@ -124,12 +125,14 @@ update's marker is there, that failure is reported once, as `failed rollback_fai
 hourly run tries again.
 
 Two kinds of install keep their images, and each update says so in its output. One with
-Compose files of its own (`compose.override.yaml` in the install directory, or a
+Compose files of its own (an override file in the install directory, or a
 `COMPOSE_FILE` entry other than `compose.yaml`, `schema-compatibility.yaml` and
 `infrastructure-images.yaml`) keeps both, because the updater's image file is loaded after
 those files and would replace an image they name. The updater's Compose commands load your
-own files: the `COMPOSE_FILE` entries in order or, without that line, `compose.override.yml`
-or `compose.override.yaml`. Unlike `docker compose`, which refuses a listed file that is gone,
+own files: the `COMPOSE_FILE` entries in order or, without that line, the override file
+Compose loads by default, the first that exists of `compose.override.yml`,
+`compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`.
+Unlike `docker compose`, which refuses a listed file that is gone,
 the updater leaves it out. Your files come after `compose.yaml` and before the two files the
 updater manages, so an update or a rollback keeps their settings, such as a custom packs
 mount. If the previous version won't start with them during a rollback, the updater starts it

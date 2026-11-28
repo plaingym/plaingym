@@ -52,6 +52,12 @@ case "$(dpkg --print-architecture)" in amd64|arm64) ;; *) fail 'Use amd64 or arm
 existing=false
 if [ -e "$ROOT/.env" ]; then
   existing=true
+  # A re-run waits for a running update, key rotation or other installer run, as they take the same lock, and holds
+  # it until it exits, so it checks the install as that run left it and never recreates the app from the old pin in
+  # the middle of an update.
+  exec 9>"$ROOT/.update.lock"
+  flock -w "${INSTALL_LOCK_WAIT:-60}" 9 \
+    || fail 'An update, key rotation or installer run is running. Try again in a few minutes. Nothing was changed.'
   [ "$(read_env GYM_HOSTNAME)" = "$hostname" ] || fail "This server is installed for $(read_env GYM_HOSTNAME). Nothing was changed."
   [ "$(read_env ACME_EMAIL)" = "$email" ] || fail 'This installation uses a different ACME email. Nothing was changed.'
   [ "$(read_env APP_IMAGE)" = "$image" ] || fail "This installation runs $(read_env APP_IMAGE); use update.sh to change the image. Nothing was changed."
@@ -67,19 +73,15 @@ if [ "$existing" = true ] && [ "$dns_proxied" = true ]; then
     fail "$hostname is behind Cloudflare's proxy, but this install's compose.yaml and Caddyfile predate support for it. Copy both from the current deployment files into $ROOT, then re-run. Nothing was changed."
   fi
 fi
-# add_env KEY VALUE: add a line to .env, rewriting it so a missing final newline can't merge two lines.
+# add_env KEY VALUE: add a line to .env, rewriting it so a missing final newline can't merge two lines. env_install
+# takes the new file only when it kept every other line, and the added line, which comes last, must be whole.
 add_env() {
-  awk -v line="$1=$2" '{ print } END { print line }' "$ROOT/.env" > "$ROOT/.env.next"
-  chmod 0600 "$ROOT/.env.next"
-  mv "$ROOT/.env.next" "$ROOT/.env"
+  { awk -v line="$1=$2" '{ print } END { print line }' "$ROOT/.env" > "$ROOT/.env.next" \
+    && [ "$(read_env "$1" "$ROOT/.env.next")" = "$2" ] \
+    && env_install "$ROOT/.env.next" "$1"; } \
+    || { rm -f "$ROOT/.env.next"; fail 'Could not rewrite .env (is the disk full?). Free some space and run install.sh again.'; }
 }
 
-# A re-run waits for a running update or key rotation, as they take the same lock, and holds it until it exits, so it
-# never recreates the app from the old pin in the middle of an update.
-if [ "$existing" = true ]; then
-  exec 9>"$ROOT/.update.lock"
-  flock -w "${INSTALL_LOCK_WAIT:-60}" 9 || fail 'An update is running. Try again in a few minutes. Nothing was changed.'
-fi
 sh "$SOURCE/host.sh"
 # A re-run keeps the loaded image even if a newer bundle reuses its tag;
 # changing the running image is update.sh's job.

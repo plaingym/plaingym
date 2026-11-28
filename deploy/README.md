@@ -354,9 +354,10 @@ public bootstrap/configuration files are readable by their containers.
 Re-running the same command is safe: it keeps `.env` and its secrets, leaves
 the installed files and the running image alone, starts anything that stopped,
 and prints the setup link again (or the sign-in address once setup is done). A
-re-run takes the updater's lock before it changes anything, so it never runs beside
-`update.sh` or `rotate-key.sh`: it waits up to 60 seconds for a running one, then
-stops with "An update is running. Try again in a few minutes. Nothing was changed."
+re-run takes the updater's lock before it checks or changes anything, so it never runs
+beside `update.sh`, `rotate-key.sh` or another re-run: it waits up to 60 seconds for a
+running one, then stops with "An update, key rotation or installer run is running. Try
+again in a few minutes. Nothing was changed."
 A re-run with a different hostname, email, or image stops without changes; change
 the image with `update.sh`.
 Containers have rotating logs. Only Caddy publishes ports. The app runs as

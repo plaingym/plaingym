@@ -42,7 +42,29 @@ case "$*" in
   *' node /app/deploy/healthcheck.mjs') [ "${FAIL_AT:-}" != health ] ;;
 esac
 MOCK
-chmod 0700 "$temporary/bin/docker"
+REAL_AWK=$(command -v awk)
+export REAL_AWK SHORT_ENV="$temporary/short_env"
+cat > "$temporary/bin/awk" <<'MOCK'
+#!/bin/sh
+# While short_env exists, the rewrite that names the new key keeps only the first line of .env and exits 0, as a write
+# cut short by a full disk can; when short_env says key, it keeps every line but cuts the key's own line short. Every
+# other awk program runs as it is.
+if [ -e "$SHORT_ENV" ]; then
+  for argument do
+    case "$argument" in
+      *'"APP_ENCRYPTION_KEY=" key; found=1'*)
+        if [ "$(cat "$SHORT_ENV")" = key ]; then
+          "$REAL_AWK" "$@" | "$REAL_AWK" '/^APP_ENCRYPTION_KEY=/ { print substr($0, 1, 30); next } { print }'
+        else
+          "$REAL_AWK" "$@" | head -n 1
+        fi
+        exit 0 ;;
+    esac
+  done
+fi
+exec "$REAL_AWK" "$@"
+MOCK
+chmod 0700 "$temporary/bin/docker" "$temporary/bin/awk"
 [ "$(id -u)" -eq 0 ] || { echo 'Run this test as root in a disposable environment.' >&2; exit 1; }
 original=$(printf 'a%.0s' $(seq 64))
 make_install() {
@@ -229,6 +251,44 @@ APP_DOWN=true sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
 [ "$(key_of)" = "$new" ]
 [ ! -e "$case_dir/.rotate-key.inflight" ]
 no_leaks "$original" "$new"
+# A rewrite of .env cut short never replaces it: .env keeps the old key and every line, the inflight file stays, and
+# the next run finishes the same rotation.
+make_install short-env
+cp "$case_dir/.env" "$temporary/environment"
+: > "$SHORT_ENV"
+if sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then echo 'Expected the short .env write to fail' >&2; exit 1; fi
+rm "$SHORT_ENV"
+grep -qF 'Could not write the new key to .env (is the disk full?); rerun with the same keys in .rotate-key.inflight.' "$temporary/output"
+new=$(cat "$RECEIVED")
+cmp "$case_dir/.env" "$temporary/environment"
+[ ! -e "$case_dir/.env.next" ]
+grep -qx "new=$new" "$case_dir/.rotate-key.inflight"
+if grep -q ' up -d ' "$CALLS"; then echo 'Started the app with the old key' >&2; exit 1; fi
+: > "$CALLS"
+APP_DOWN=true sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+[ "$(cat "$RECEIVED")" = "$new" ]
+[ "$(key_of)" = "$new" ]
+grep -qx 'APP_IMAGE=example:v1.0.0' "$case_dir/.env"
+grep -qx 'FAKE_SECRET=private-test-value' "$case_dir/.env"
+[ ! -e "$case_dir/.rotate-key.inflight" ]
+no_leaks "$original" "$new"
+# A write cut short in the key's own line, every other line kept, is refused too.
+make_install short-key
+cp "$case_dir/.env" "$temporary/environment"
+printf 'key\n' > "$SHORT_ENV"
+if sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then echo 'Expected the cut-short key line to fail' >&2; exit 1; fi
+rm "$SHORT_ENV"
+grep -qF 'Could not write the new key to .env (is the disk full?); rerun with the same keys in .rotate-key.inflight.' "$temporary/output"
+new=$(cat "$RECEIVED")
+cmp "$case_dir/.env" "$temporary/environment"
+[ ! -e "$case_dir/.env.next" ]
+grep -qx "new=$new" "$case_dir/.rotate-key.inflight"
+if grep -q ' up -d ' "$CALLS"; then echo 'Started the app with a cut-short key' >&2; exit 1; fi
+: > "$CALLS"
+APP_DOWN=true sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+[ "$(key_of)" = "$new" ]
+[ ! -e "$case_dir/.rotate-key.inflight" ]
+no_leaks "$original" "$new"
 
 # The app doesn't start after .env changed: nothing is undone, and the next run only starts it.
 make_install startup
@@ -252,6 +312,7 @@ grep -q 'Nothing was changed' "$temporary/output"
 if grep -q -e ' stop app' -e ' rotate-key' "$CALLS"; then exit 1; fi
 make_install locked
 if flock "$case_dir/.update.lock" sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then exit 1; fi
+grep -qxF 'An update, key rotation or installer run is running; run this again once it finishes. Nothing was changed.' "$temporary/output"
 [ ! -s "$CALLS" ]
 if sh "$case_dir/rotate-key.sh" --now > "$temporary/output" 2>&1; then exit 1; fi
 [ ! -s "$CALLS" ]
