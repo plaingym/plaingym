@@ -1570,6 +1570,18 @@ expect_status 0 DISTINCT_IDS=1 --patch --now
 pinned "$(nightly_pin v1.2.0)"
 recorded '--result updated --from v1.2.0-nightly.2 --to v1.2.0'
 keys_kept
+# An update by hand to a nightly shows on System health at once, as one to a release does.
+nightly_install nightly-manual
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 "$(nightly_pin v1.2.0-nightly.2)"
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+# A nightly update killed while PostgreSQL or Caddy changed, whose restore then fails, reports its nightly versions.
+nightly_install nightly-infra-restore
+: > "$case_dir/.infrastructure-update"
+printf 'v1.2.0-nightly.1 v1.2.0-nightly.2 2026-11-20T03:00:00Z -\n' > "$case_dir/.auto-update.inflight"
+expect_status 1 FAIL_AT=infra_restore --patch
+recorded '--result failed --reason rollback_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2 --failures 1'
 # A newer nightly whose manifest the updater can't use (here signed with the release key) is passed over for an older
 # one that installs; once none is left, the night is skipped for the one passed over, which is a problem.
 nightly_install nightly-pass-over

@@ -232,7 +232,7 @@ cleanup() {
       history_record "$to_version" "$target_id" "$history_outcome" "$target_floor" "$snapshot"
       # An update by hand to a release shows on System health at once, as a rollback does.
       if [ "$requested_rollback" = true ]; then report updated -
-      elif [ "$patch" = false ] && valid_version "$from_version" && valid_version "$to_version"; then report updated -; fi
+      elif [ "$patch" = false ] && valid_published_version "$from_version" && "$published" "$to_version"; then report updated -; fi
       # After the update's own row, so its image tops the rollback stack.
       if [ "$requested_rollback" = false ]; then
         prune_images || true; prune_host_history || true
@@ -564,8 +564,8 @@ infrastructure_restore_failed() {
   infra_message='PostgreSQL or Caddy did not start on the images .env names. Fix the error above and run update.sh again.'
   [ -f "$INFLIGHT" ] || fail "$infra_message"
   read -r from_version to_version down_at left_by < "$INFLIGHT" || true
-  valid_version "$from_version" || from_version=-
-  valid_version "$to_version" || to_version=-
+  valid_published_version "$from_version" || from_version=-
+  valid_published_version "$to_version" || to_version=-
   [ "${left_by:-}" != rollback_failed ] || fail "$infra_message"
   patch=true
   requested_rollback=false

@@ -754,7 +754,8 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   update's.
 * **By hand**, `update.sh ghcr.io/plaingym/app:vX.Y.0-nightly.N` checks the nightly as
   any release, with its manifest's rollback floor and the schema guard, whose floor may
-  then be a nightly.
+  then be a nightly. Once finished it records `updated` for **Automatic updates**, as an
+  update by hand to a release does.
 * **The last 14 nightlies are kept** (**Prereleases**, below): a nightly older than that
   can no longer be pulled by its tag.
 * **Leaving the channel.** Set `UPDATE_CHANNEL=stable` (or remove the line), and keep or
