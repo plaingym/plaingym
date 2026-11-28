@@ -61,29 +61,46 @@ jobs:
                 return ['admin', 'maintain'].includes(await permissions.get(user.id));
               };
 
+              // GitHub lists at most 250 commits. An exempt opener's long pull request lists none:
+              // the maintainer submits them.
+              const commitsOf = async (opener, number, count) => {
+                if (count > 250) {
+                  if (await isExempt(opener)) return [];
+                  throw new Error(number === issueNumber ? 'Too many commits to check the contributor agreement'
+                    : `Pull request #${number} has the same head commit and too many commits to check the contributor agreement`);
+                }
+                return github.paginate(api.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
+              };
               // Signers: the opener, then every commit's linked GitHub user account by ID. A commit
               // with no linked account, or by a bot, is covered by the opener's signature.
-              if (pr.commits > 250) throw new Error('Too many commits to check the contributor agreement');
-              const commits = await github.paginate(api.pulls.listCommits, { owner, repo, pull_number: issueNumber, per_page: 100 });
-              const commitAuthors = new Map();
-              for (const { author } of commits) {
-                if (author && author.type === 'User' && author.id !== pr.user.id) commitAuthors.set(author.id, author);
-              }
-              const signers = [];
-              for (const user of [pr.user, ...[...commitAuthors.values()].sort((a, b) => a.id - b.id)]) {
-                if (!await isExempt(user)) signers.push({ id: user.id, login: user.login });
-              }
+              const signersOf = async (opener, commitList) => {
+                const commitAuthors = new Map();
+                for (const { author } of commitList) {
+                  if (author && author.type === 'User' && author.id !== opener.id) commitAuthors.set(author.id, author);
+                }
+                const accounts = [];
+                for (const user of [opener, ...[...commitAuthors.values()].sort((a, b) => a.id - b.id)]) {
+                  if (!await isExempt(user)) accounts.push({ id: user.id, login: user.login });
+                }
+                return accounts;
+              };
+              const signers = await signersOf(pr.user, await commitsOf(pr.user, issueNumber, pr.commits));
               // The status belongs to the head commit, which other open pull requests may share.
-              const listOtherOpeners = async () => {
+              // Each one's opener and commit authors must be covered too. List them once per run.
+              let otherPullsWithSigners;
+              const otherPulls = () => otherPullsWithSigners ??= (async () => {
                 const pulls = await github.paginate(api.pulls.list, { owner, repo, state: 'open', per_page: 100 });
                 const others = [];
                 for (const other of pulls) {
                   if (other.number === issueNumber || other.head?.sha !== pr.head.sha || other.base?.repo?.full_name !== `${owner}/${repo}`) continue;
-                  if (!await isExempt(other.user)) others.push(other);
+                  // The list omits the commit count; read the pull request for it.
+                  const count = other.commits ?? (await api.pulls.get({ owner, repo, pull_number: other.number })).data.commits;
+                  const otherSigners = await signersOf(other.user, await commitsOf(other.user, other.number, count));
+                  if (otherSigners.length > 0) others.push({ number: other.number, user: other.user, signers: otherSigners });
                 }
                 return others;
-              };
-              if (signers.length === 0 && (await listOtherOpeners()).length === 0) {
+              })();
+              if (signers.length === 0 && (await otherPulls()).length === 0) {
                 await status('success', 'Maintainer or approved dependency bot');
                 return;
               }
@@ -102,6 +119,12 @@ jobs:
                 && comment.user?.type === 'Bot' && comment.body?.startsWith('<!-- plaingym-cla:');
               // The earliest trusted prompt is the one every run keeps and signs against.
               const listTrustedPromptsById = async () => (await listComments()).filter(isOurPrompt).sort((a, b) => a.id - b.id);
+              // When the prompt last showed its agreement; a mention-only refresh keeps it. A value
+              // that doesn't parse counts as absent.
+              const promptSince = (prompt) => {
+                const since = /<!-- plaingym-cla-since:([0-9TZ:.-]+) -->\s*$/.exec(prompt.body)?.[1];
+                return Number.isNaN(Date.parse(since)) ? undefined : since;
+              };
               const deletePrompt = async (commentId) => {
                 try {
                   await api.issues.deleteComment({ owner, repo, comment_id: commentId });
@@ -156,7 +179,8 @@ jobs:
                     && comment.body.trim() === phrase
                     && comment.issue_url === `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`;
                   const [prompt] = isCandidate ? await listTrustedPromptsById() : [];
-                  if (prompt?.body.startsWith(marker) && Date.parse(comment.updated_at) >= Date.parse(prompt.updated_at)) {
+                  // A reply counts from when the prompt showed this agreement, not its latest mention change.
+                  if (prompt?.body.startsWith(marker) && Date.parse(comment.updated_at) >= Date.parse(promptSince(prompt) ?? prompt.updated_at)) {
                     const signature = {
                       userId: comment.user.id, login: comment.user.login, commentId: comment.id,
                       signedAt: comment.updated_at, claVersion: version, claSha256: hash, claBlobSha: agreement.sha,
@@ -222,7 +246,11 @@ jobs:
                       if (!await isAgreementCurrent()) continue;
                     }
                     if (needsRefresh) {
-                      await api.issues.updateComment({ owner, repo, comment_id: prompt.id, body });
+                      // A mention-only change keeps the time the prompt last showed this agreement.
+                      const refreshed = prompt.body.startsWith(agreementMarkers)
+                        ? `${body}\n<!-- plaingym-cla-since:${promptSince(prompt) ?? prompt.updated_at} -->`
+                        : body;
+                      await api.issues.updateComment({ owner, repo, comment_id: prompt.id, body: refreshed });
                       if (!await isAgreementCurrent()) continue;
                     }
                     for (const duplicate of duplicates) await deletePrompt(duplicate.id);
@@ -240,19 +268,23 @@ jobs:
                 }
                 if (unsigned.length === 0) {
                   if (!await isAgreementCurrent()) continue;
-                  // Another open pull request with this head commit is covered only when its opener is exempt or signed.
+                  // Another open pull request with this head commit is covered only when its opener and
+                  // its commit authors are exempt or signed.
                   const uncoveredPulls = async () => {
-                    const others = await listOtherOpeners();
+                    const others = await otherPulls();
                     if (others.length === 0) return [];
                     const { ledger } = await readLedger();
-                    return others.filter((other) => !isSigned(ledger, other.user));
+                    return others.map((other) => ({ ...other, unsigned: other.signers.filter((signer) => !isSigned(ledger, signer)) }))
+                      .filter((other) => other.unsigned.length > 0);
                   };
                   let [uncovered] = await uncoveredPulls();
                   if (uncovered) {
                     await status('failure', 'Another pull request on this commit needs a CLA signature');
-                    // Repair the same way when the other opener signed meanwhile.
+                    // Repair the same way when the other pull request's signers signed meanwhile.
                     [uncovered] = await uncoveredPulls();
-                    if (uncovered) core.setFailed(`Pull request #${uncovered.number} has the same head commit and its author has not signed CLA.md`);
+                    if (uncovered?.unsigned.some((signer) => signer.id !== uncovered.user.id)) {
+                      core.setFailed(`Pull request #${uncovered.number} has the same head commit and not every contributor to it has signed CLA.md`);
+                    } else if (uncovered) core.setFailed(`Pull request #${uncovered.number} has the same head commit and its author has not signed CLA.md`);
                     else if (!await isAgreementCurrent()) continue;
                   }
                   if (!uncovered) await status('success', signers.length > 0 ? 'Contributor agreement signed' : 'Maintainer or approved dependency bot');

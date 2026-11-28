@@ -210,6 +210,15 @@ function claFixture(options = {}) {
     base: { repo: { full_name: 'plaingym/plaingym' } }, ...options.pr,
   };
   const otherPulls = options.otherPulls ?? [];
+  // Each other pull request has one commit by its opener unless it lists its own.
+  const commitsOfOther = (other) => other.commitList ?? [{ sha: other.head.sha, author: other.user }];
+  // What GitHub returns for another pull request carries no fixture commit list.
+  const asListed = (other) => {
+    const listed = structuredClone(other);
+    delete listed.commitList;
+    return listed;
+  };
+  const pullGets = [];
   const permissions = { [author.login]: options.permission ?? 'none', ...options.permissions };
   const permissionCalls = [];
   const paginated = [];
@@ -225,7 +234,15 @@ function claFixture(options = {}) {
   const file = (content, sha = `blob-${sha256(content)}`) => ({ type: 'file', sha, encoding: 'base64', content: Buffer.from(content).toString('base64') });
   const notFound = () => { throw Object.assign(new Error('Not found'), { status: 404 }); };
   const api = {
-    pulls: { get: async () => ({ data: pr }), listCommits: async () => {}, list: async () => {} },
+    pulls: {
+      get: async (value) => {
+        pullGets.push(value.pull_number);
+        const other = value.pull_number !== pr.number && otherPulls.find((pull) => pull.number === value.pull_number);
+        if (!other) return { data: pr };
+        return { data: { ...asListed(other), commits: commitsOfOther(other).length } };
+      },
+      listCommits: async () => {}, list: async () => {},
+    },
     repos: {
       createCommitStatus: async (value) => statuses.push(value),
       getCollaboratorPermissionLevel: async (value) => {
@@ -303,7 +320,7 @@ function claFixture(options = {}) {
     },
   };
   return {
-    text, hash, statuses, failures, writes, comments, commentCalls, agreementReads, context, permissionCalls, paginated,
+    text, hash, statuses, failures, writes, comments, commentCalls, agreementReads, context, permissionCalls, paginated, pullGets,
     ledger: () => ledger,
     setComment: (comment) => { signingComment = comment; },
     setAgreement: (sha, content) => {
@@ -358,15 +375,17 @@ function claFixture(options = {}) {
         },
         paginate: captureAssertion(async (method, params) => {
           if (method === api.pulls.listCommits) {
-            // The commits of the pull request the event names.
-            assert.deepEqual(params, { owner: 'plaingym', repo: 'plaingym', pull_number: runNumber, per_page: 100 });
-            paginated.push('listCommits');
-            return structuredClone(commits);
+            // The commits of the pull request the event names, or of another one on its head commit.
+            const other = params.pull_number !== runNumber && otherPulls.find((pull) => pull.number === params.pull_number);
+            assert.deepEqual(params, { owner: 'plaingym', repo: 'plaingym', pull_number: other ? other.number : runNumber, per_page: 100 });
+            paginated.push(other ? `listCommits #${other.number}` : 'listCommits');
+            return structuredClone(other ? commitsOfOther(other) : commits);
           }
           if (method === api.pulls.list) {
             assert.deepEqual(params, { owner: 'plaingym', repo: 'plaingym', state: 'open', per_page: 100 });
             paginated.push('list');
-            return structuredClone([{ number: pr.number, user: pr.user, head: pr.head, base: pr.base }, ...otherPulls]);
+            // The list omits each pull request's commit count.
+            return structuredClone([{ number: pr.number, user: pr.user, head: pr.head, base: pr.base }, ...otherPulls.map(asListed)]);
           }
           assert.equal(method, api.issues.listComments);
           paginated.push('listComments');
@@ -1025,6 +1044,168 @@ test('a pull request with more than 250 commits needs a maintainer', async () =>
   assert.equal(fixture.statuses.at(-1).description, 'CLA check needs maintainer attention');
   assert.deepEqual(fixture.failures, ['Too many commits to check the contributor agreement']);
   assert.equal(fixture.paginated.includes('listCommits'), false);
+});
+
+test('an exempt opener with more than 250 commits passes without listing them; anyone else still needs a maintainer', async () => {
+  const exempt = claFixture({ permission: 'admin', pr: { commits: 300 } });
+  await exempt.run();
+  assert.deepEqual(exempt.statuses.map((status) => [status.state, status.description]), [
+    ['pending', 'Checking contributor agreement'], ['success', 'Maintainer or approved dependency bot'],
+  ]);
+  assert.equal(exempt.paginated.some((call) => call.startsWith('listCommits')), false);
+  assert.equal(exempt.comments.length, 0);
+
+  const outside = claFixture({ pr: { commits: 300 } });
+  await outside.run();
+  assert.equal(outside.statuses.at(-1).description, 'CLA check needs maintainer attention');
+  assert.deepEqual(outside.failures, ['Too many commits to check the contributor agreement']);
+  assert.equal(outside.paginated.some((call) => call.startsWith('listCommits')), false);
+
+  // Another pull request on the head commit follows the same rule.
+  const exemptOther = claFixture({ ledger: signedOpener(), permissions: { 'other-opener': 'admin' }, otherPulls: [otherPull({ commits: 300 })] });
+  await exemptOther.run();
+  assert.equal(exemptOther.statuses.at(-1).state, 'success');
+  assert.equal(exemptOther.paginated.includes('listCommits #2'), false);
+  const outsideOther = claFixture({ ledger: signedOpener(), otherPulls: [otherPull({ commits: 300 })] });
+  await outsideOther.run();
+  assert.equal(outsideOther.statuses.at(-1).description, 'CLA check needs maintainer attention');
+  assert.deepEqual(outsideOther.failures, ['Pull request #2 has the same head commit and too many commits to check the contributor agreement']);
+});
+
+test('another pull request on the head commit needs its own commit authors covered', async () => {
+  const text = 'Version 1.0\nPublic fixture contributor agreement.\n';
+  const outsideAuthor = { id: 88, login: 'outside-author', type: 'User' };
+  const other = otherPull({ commitList: [{ sha: 'other-commit', author: otherPull().user }, { sha: 'current-head', author: outsideAuthor }] });
+  const signed = (...ids) => ({ schemaVersion: 1, signatures: ids.map((userId) => ({ userId, claSha256: sha256(text) })) });
+
+  const fixture = claFixture({ ledger: signed(42, 55), otherPulls: [other] });
+  await fixture.run();
+  assert.equal(fixture.statuses.at(-1).state, 'failure');
+  assert.equal(fixture.statuses.at(-1).description, 'Another pull request on this commit needs a CLA signature');
+  assert.equal(fixture.statuses.some((status) => status.state === 'success'), false);
+  assert.deepEqual(fixture.failures, ['Pull request #2 has the same head commit and not every contributor to it has signed CLA.md']);
+  // Its commit count comes from reading it, and its commits are listed once.
+  assert.deepEqual(fixture.pullGets, [1, 2]);
+  assert.deepEqual(fixture.paginated.filter((call) => call !== 'listCommits'), ['list', 'listCommits #2']);
+  assert.equal(fixture.comments.length, 0);
+
+  const covered = claFixture({ ledger: signed(42, 55, 88), otherPulls: [other] });
+  await covered.run();
+  assert.equal(covered.statuses.at(-1).state, 'success');
+  assert.equal(covered.statuses.at(-1).description, 'Contributor agreement signed');
+  assert.deepEqual(covered.failures, []);
+});
+
+test('open pull requests are listed once per run, the recheck before success included', async () => {
+  const text = 'Version 1.0\nPublic fixture contributor agreement.\n';
+  const fixture = claFixture({ permission: 'admin', otherPulls: [otherPull()], ledger: { schemaVersion: 1, signatures: [{ userId: 55, claSha256: sha256(text) }] } });
+  await fixture.run();
+  assert.equal(fixture.statuses.at(-1).state, 'success');
+  assert.equal(fixture.statuses.at(-1).description, 'Maintainer or approved dependency bot');
+  assert.equal(fixture.paginated.filter((call) => call === 'list').length, 1);
+  assert.equal(fixture.paginated.filter((call) => call === 'listCommits #2').length, 1);
+});
+
+const sinceLine = (time) => `\n<!-- plaingym-cla-since:${time} -->`;
+
+test('a reply in flight still counts after a mention-only refresh, which keeps when the prompt showed its agreement', async () => {
+  const fixture = claFixture({ commits: [coAuthorCommit, openerCommit] });
+  await fixture.run();
+  const [prompt] = fixture.comments;
+  const shownAt = prompt.updated_at;
+  assert.doesNotMatch(prompt.body, /plaingym-cla-since/);
+
+  // The opener signs first; the run's refresh mentions only the co-author.
+  fixture.context.eventName = 'issue_comment';
+  await fixture.run();
+  assert.deepEqual(fixture.ledger().signatures.map((entry) => entry.userId), [42]);
+  assert.match(prompt.body, /-->\n@co-author, please read /);
+  assert.ok(prompt.body.endsWith(sinceLine(shownAt)));
+  assert.ok(Date.parse(prompt.updated_at) > Date.parse('2026-01-02T00:00:05Z'));
+
+  // The co-author replied before that refresh.
+  fixture.setComment(signingComment(coAuthor, '2026-01-02T00:00:05Z'));
+  await fixture.run();
+  assert.deepEqual(fixture.ledger().signatures.map((entry) => entry.userId), [42, 77]);
+  assert.equal(fixture.statuses.at(-1).state, 'success');
+  assert.equal(fixture.statuses.at(-1).description, 'Contributor agreement signed');
+});
+
+test('a reply made before the prompt showed its agreement writes nothing, with or without a since line', async () => {
+  const fixture = claFixture({ commits: [coAuthorCommit, openerCommit] });
+  await fixture.run();
+  const [prompt] = fixture.comments;
+  fixture.context.eventName = 'issue_comment';
+  await fixture.run();
+  assert.ok(prompt.body.endsWith(sinceLine('2026-01-01T00:00:00Z')));
+
+  fixture.setComment(signingComment(coAuthor, '2025-12-31T23:59:59Z'));
+  await fixture.run();
+  assert.equal(fixture.writes.length, 1);
+  assert.equal(fixture.statuses.at(-1).state, 'failure');
+
+  // A new agreement rewrites the prompt with its own markers and no since line.
+  fixture.setAgreement('revised-sha', revisedAgreement);
+  await fixture.run({ context: { eventName: 'pull_request_target' } });
+  assert.ok(prompt.body.startsWith(`<!-- plaingym-cla:${sha256(revisedAgreement)} -->`));
+  assert.doesNotMatch(prompt.body, /plaingym-cla-since/);
+  const editedAt = Date.parse(prompt.updated_at);
+
+  fixture.setComment(signingComment(coAuthor, new Date(editedAt - 1000).toISOString()));
+  await fixture.run();
+  assert.equal(fixture.writes.length, 1);
+  assert.equal(fixture.statuses.at(-1).state, 'failure');
+
+  fixture.setComment(signingComment(coAuthor, new Date(editedAt).toISOString()));
+  await fixture.run();
+  assert.equal(fixture.writes.length, 2);
+  assert.deepEqual(fixture.ledger().signatures.at(-1), {
+    userId: 77, login: 'co-author', commentId: 87, signedAt: new Date(editedAt).toISOString(),
+    claVersion: '2.0', claSha256: sha256(revisedAgreement), claBlobSha: `blob-${sha256(revisedAgreement)}`,
+  });
+});
+
+test('a second mention-only refresh keeps the first since value', async () => {
+  const third = { id: 79, login: 'third-author', type: 'User' };
+  const fixture = claFixture({ commits: [openerCommit, coAuthorCommit, { sha: 'third-commit', author: third }] });
+  await fixture.run();
+  const [prompt] = fixture.comments;
+  fixture.context.eventName = 'issue_comment';
+  await fixture.run();
+  assert.ok(prompt.body.endsWith(sinceLine('2026-01-01T00:00:00Z')));
+  const firstRefresh = prompt.updated_at;
+
+  fixture.setComment(signingComment(coAuthor));
+  await fixture.run();
+  assert.deepEqual(fixture.ledger().signatures.map((entry) => entry.userId), [42, 77]);
+  assert.ok(Date.parse(prompt.updated_at) > Date.parse(firstRefresh));
+  assert.match(prompt.body, /-->\n@third-author, please read /);
+  assert.ok(prompt.body.endsWith(sinceLine('2026-01-01T00:00:00Z')));
+  assert.equal([...prompt.body.matchAll(/plaingym-cla-since:/g)].length, 1);
+
+  // A reply made after the prompt showed this agreement still counts.
+  fixture.setComment(signingComment(third));
+  await fixture.run();
+  assert.deepEqual(fixture.ledger().signatures.map((entry) => entry.userId), [42, 77, 79]);
+  assert.equal(fixture.statuses.at(-1).state, 'success');
+});
+
+test('a since line that does not parse counts as absent', async () => {
+  const fixture = claFixture({ commits: [coAuthorCommit, openerCommit] });
+  await fixture.run();
+  const [prompt] = fixture.comments;
+  fixture.context.eventName = 'issue_comment';
+  await fixture.run();
+  prompt.body = prompt.body.replace(/plaingym-cla-since:[^ ]+/, 'plaingym-cla-since:9999-99-99T99:99:99Z');
+
+  fixture.setComment(signingComment(coAuthor));
+  await fixture.run();
+  assert.equal(fixture.writes.length, 1);
+  assert.equal(fixture.statuses.at(-1).state, 'failure');
+  fixture.setComment(signingComment(coAuthor, prompt.updated_at));
+  await fixture.run();
+  assert.equal(fixture.writes.length, 2);
+  assert.equal(fixture.statuses.at(-1).state, 'success');
 });
 
 test('two signers signing at once both stay in the ledger', async () => {

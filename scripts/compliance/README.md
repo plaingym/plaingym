@@ -77,14 +77,19 @@ authored each of its commits. A commit whose author email has no linked GitHub
 account, or whose author is a bot, is covered by the pull request author's
 signature; committers and `Co-authored-by` lines are not checked. Each person
 who must sign does so by replying with the signing phrase on the pull request;
-the signing comment mentions everyone still unsigned. A pull request with more
-than 250 commits needs a maintainer.
+the signing comment mentions everyone still unsigned. GitHub lists at most 250
+commits: a pull request with more than 250 passes when its author is exempt (the
+maintainer submits those commits), and otherwise needs a maintainer.
 
 The `CLA` status is written on the pull request's head commit, which other open
-pull requests can share. It is green only when every open pull request in this
-repository with that head commit is covered too: its author is exempt or has
-signed the current agreement. After the other pull request closes or its author
-signs, a comment on this pull request (or a new push) checks it again.
+pull requests can share. It is green only when every open pull request into this
+repository with that head commit is covered too: its author and the GitHub user
+account behind each of its own commits are exempt or have signed the current
+agreement, by the same rules as above. After the other pull request closes or
+its people sign, a comment on this pull request (or a new push) checks it again.
+Anyone can open a pull request with a copy of another's head commit; when its
+author doesn't sign, a maintainer closes it. Each run lists the open pull
+requests once and reuses that list.
 
 Exempt accounts never sign, as a pull request author or as a commit author:
 repository collaborators with admin/maintain permission and the exact
@@ -95,8 +100,12 @@ repository variable.
 The signing comment is a prompt containing the agreement version, immutable
 link and SHA-256. Each unsigned person it mentions replies with the exact signing
 phrase from `CLA.md`. A signature can only follow a prompt for that agreement
-hash, and must be posted or edited after the prompt's latest revision; the prompt
-is revised when the agreement or the list of people still unsigned changes.
+hash, and must be posted or edited after the prompt last showed a new agreement.
+The prompt is revised when the agreement or the list of people still unsigned
+changes. A revision that only changes who it mentions ends with a
+`<!-- plaingym-cla-since:<time> -->` line keeping the time the prompt last showed
+the agreement, so a reply already in flight still counts; a revision for a new
+agreement drops that line, and replies count from that revision.
 Records contain
 the GitHub user ID/login, signing comment ID, timestamp, agreement version, SHA-256
 and blob SHA. They are saved at `signatures/cla.json` on `cla-signatures`;
