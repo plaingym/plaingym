@@ -52,8 +52,8 @@ jobs:
     with:
       prerelease: true
   prune:
-    # Keep the last 14 nightly prereleases: delete older nightly releases, their tags and their images, never a stable
-    # release, a draft or an earlier v0.Y.Z prerelease. Runs whether or not tonight's nightly published.
+    # Keep the last 14 nightly prereleases: delete older nightly releases and their images (their tags stay), never a
+    # stable release, a draft or an earlier v0.Y.Z prerelease. Runs whether or not tonight's nightly published.
     needs: [prerelease]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04

@@ -1114,12 +1114,12 @@ changes, not for a gym's live data.
 * **The last 14 kept.** After each run on `main`, whether or not it published, the
   workflow's `prune` job (`scripts/release/prune-nightlies.mjs`) keeps the 14 highest
   nightlies (published releases GitHub marks as prereleases, with a
-  `vX.Y.0-nightly.N` tag) and deletes each older one's GitHub release and tag, and each
-  `ghcr.io/OWNER/app` package version whose tags all belong to those deleted nightlies
-  (`TAG`, `TAG-amd64`, `TAG-arm64`). It never deletes a stable release, tag or image, a
+  `vX.Y.0-nightly.N` tag) and deletes each older one's GitHub release, and each
+  `ghcr.io/OWNER/app` package version whose tags all belong to those nightlies (`TAG`,
+  `TAG-amd64`, `TAG-arm64`). It keeps each older nightly's tag, so an install still on
+  one keeps its source-code link. It never deletes a tag, a stable release or image, a
   draft, or a `v0.Y.Z` prerelease. A failed delete doesn't stop the others; the job then
-  fails. Deleting needs the repository's tag rulesets to leave `refs/tags/v*-nightly.*`
-  to the workflow, and the `app` package to give this repository's Actions the Admin
+  fails. Deleting needs the `app` package to give this repository's Actions the Admin
   role.
 * **A night that stops after pushing images.** If a run pushes
   `ghcr.io/OWNER/app:vX.Y.0-nightly.N` but fails before creating the release, later runs

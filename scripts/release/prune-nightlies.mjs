@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Keeps the last 14 nightly prereleases (deploy/README.md, "Prereleases"). The Prerelease workflow's run on main
-// deletes every older nightly's GitHub release with its tag, and the ghcr.io/OWNER/app versions tagged only for those
-// nightlies. Stable releases, drafts, earlier v0.Y.Z prereleases and their images are never touched.
+// deletes every older nightly's GitHub release and the ghcr.io/OWNER/app versions tagged only for those nightlies. Their
+// tags stay, so the source-code link of an install still on one keeps working. Stable releases, drafts, earlier v0.Y.Z
+// prereleases and their images are never touched.
 //
 //   prune-nightlies.mjs OWNER/REPO
 import { pathToFileURL } from 'node:url';
@@ -55,7 +56,7 @@ export function pruneNightlies({ repo, gh = (args) => defaultGh(args, process.cw
     try { gh(args); log(`Deleted ${what}.`); }
     catch (error) { failed += 1; log(`::error::Could not delete ${what}: ${reason(error)}`); }
   };
-  for (const tag of plan.releases) attempt(`the ${tag} release and its tag`, ['release', 'delete', tag, '-R', repo, '--cleanup-tag', '--yes']);
+  for (const tag of plan.releases) attempt(`the ${tag} release`, ['release', 'delete', tag, '-R', repo, '--yes']);
   for (const { id, tags } of plan.versions)
     attempt(`package version ${id} (${tags.join(', ')})`, ['api', '-X', 'DELETE', `/orgs/${owner}/packages/container/app/versions/${id}`]);
   log(`::notice::Kept ${plan.kept.length} nightlies${plan.kept.length ? ` (${plan.kept.at(-1)} to ${plan.kept[0]})` : ''}; `

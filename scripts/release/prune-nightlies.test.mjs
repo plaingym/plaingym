@@ -71,9 +71,11 @@ test('package versions from every page are deleted only when all their tags belo
   assert.deepEqual(result.versions.map(({ id }) => id), [1, 2, 7]);
   const deletes = calls.filter((args) => args.includes('delete') || args.includes('DELETE'));
   assert.deepEqual(deletes, [
-    ...range(1, 1, 6).map((tag) => ['release', 'delete', tag, '-R', 'example/App', '--cleanup-tag', '--yes']),
+    ...range(1, 1, 6).map((tag) => ['release', 'delete', tag, '-R', 'example/App', '--yes']),
     ...[1, 2, 7].map((id) => ['api', '-X', 'DELETE', `/orgs/example/packages/container/app/versions/${id}`]),
   ]);
+  // The old nightlies' tags stay: no call deletes a tag with its release or pushes one away.
+  assert.ok(calls.every((args) => !args.includes('--cleanup-tag') && !args.includes('push')));
   assert.match(lines.at(-1), /^::notice::Kept 14 nightlies \(v1\.1\.0-nightly\.7 to v1\.2\.0-nightly\.8\); 6 older releases and 3 package versions to delete, 0 failed\.$/);
 });
 
@@ -84,8 +86,8 @@ test('one failing delete leaves the others tried and fails the run', () => {
   const result = pruneNightlies({ repo: 'example/app', gh, log: (line) => lines.push(line) });
   assert.equal(result.failed, 1);
   assert.equal(calls.filter((args) => args[1] === 'delete' || args[1] === '-X').length, 8);
-  assert.ok(lines.includes('::error::Could not delete the v1.1.0-nightly.2 release and its tag: HTTP 403: Resource not accessible by integration'));
-  assert.ok(lines.includes('Deleted the v1.1.0-nightly.3 release and its tag.'));
+  assert.ok(lines.includes('::error::Could not delete the v1.1.0-nightly.2 release: HTTP 403: Resource not accessible by integration'));
+  assert.ok(lines.includes('Deleted the v1.1.0-nightly.3 release.'));
   assert.ok(lines.includes('Deleted package version 2 (v1.1.0-nightly.2-arm64).'));
 });
 
