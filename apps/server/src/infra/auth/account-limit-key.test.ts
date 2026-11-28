@@ -38,6 +38,28 @@ describe('the sign-in account limit key', () => {
     expect(() => accountDigest('member@example.test')).toThrow('Sign-in limit key is not configured');
   });
 
+  it('is configured from the environment by a secret of at least 32 characters, and not by a short or missing one', async () => {
+    const { configureAccountLimitKeyFromEnv } = await import('./config.js');
+    const { accountDigest } = await import('./account-limit-key.js');
+    expect(configureAccountLimitKeyFromEnv({ AUTH_SECRET: 'a'.repeat(31) })).toBe(false);
+    expect(configureAccountLimitKeyFromEnv({})).toBe(false);
+    expect(() => accountDigest('a@example.test')).toThrow('Sign-in limit key is not configured');
+    expect(configureAccountLimitKeyFromEnv({ AUTH_SECRET: 'a'.repeat(32) })).toBe(true);
+    expect(accountDigest('a@example.test').startsWith('k1:')).toBe(true);
+    const reference = await fresh();
+    reference.configureAccountLimitKey('a'.repeat(32));
+    expect(accountDigest('a@example.test')).toBe(reference.accountDigest('a@example.test'));
+  });
+
+  it('keeps an earlier key when the environment has no usable secret', async () => {
+    const { configureAccountLimitKeyFromEnv } = await import('./config.js');
+    const { accountDigest } = await import('./account-limit-key.js');
+    expect(configureAccountLimitKeyFromEnv({ AUTH_SECRET: secret })).toBe(true);
+    const digest = accountDigest('a@example.test');
+    expect(configureAccountLimitKeyFromEnv({ AUTH_SECRET: 'too-short' })).toBe(false);
+    expect(accountDigest('a@example.test')).toBe(digest);
+  });
+
   it('is configured by authConfig once the secret passes its check, and not by a short secret', async () => {
     const { authConfig } = await import('./config.js');
     const { accountDigest } = await import('./account-limit-key.js');

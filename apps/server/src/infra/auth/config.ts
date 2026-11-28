@@ -15,6 +15,16 @@ export function passwordLogin(config: AuthConfig, smtpConfigured: boolean): bool
   if (!config.passwordMode) return config.passwordEnabled;
   return config.passwordMode === 'on' || (config.passwordMode === 'auto' && !smtpConfigured);
 }
+/**
+ * Configures the sign-in limit key from `AUTH_SECRET` for a process that builds auth services without `authConfig`:
+ * with a secret of at least 32 characters it answers true; otherwise it changes nothing and answers false.
+ */
+export function configureAccountLimitKeyFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  const secret = env.AUTH_SECRET;
+  if (!secret || secret.length < 32) return false;
+  configureAccountLimitKey(secret);
+  return true;
+}
 export function authConfig(env: NodeJS.ProcessEnv = process.env, smtpConfigured = Boolean(env.SMTP_HOST)): AuthConfig {
   const secret = env.AUTH_SECRET;
   if (!secret || secret.length < 32) throw new Error('AUTH_SECRET must contain at least 32 characters');

@@ -14,7 +14,7 @@ import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
-import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
+import { configureAccountLimitKeyFromEnv, passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 
 export interface AccountRouteOptions {
   readonly service: EmailChangeService;
@@ -70,7 +70,12 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
   const scope = () => dependencies()?.scope ?? forGym;
   let fallback: EmailChangeService | undefined;
   // Unwired, the account still shows; the install's tenancy decides whether a change could apply (demo mode is `multi`).
-  const service = () => dependencies()?.service ?? (fallback ??= createEmailChangeService({ config: { tenancy: process.env.TENANCY === 'multi' ? 'multi' : 'single' } }));
+  // It also sets the sign-in limit key from `AUTH_SECRET`, which a process that never ran `authConfig` lacks.
+  const unwired = () => {
+    configureAccountLimitKeyFromEnv();
+    return createEmailChangeService({ config: { tenancy: process.env.TENANCY === 'multi' ? 'multi' : 'single' } });
+  };
+  const service = () => dependencies()?.service ?? (fallback ??= unwired());
   /** Whether password sign-in is on for the gym, as the password change tests it: then a login with a password proves an email change with it. */
   const passwordOn = async (gymId: string) => {
     const deps = dependencies();

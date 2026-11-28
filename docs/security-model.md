@@ -495,7 +495,8 @@ the person's own.
   refuses an address in use. With the password proof, at request time the old
   address gets a notice naming the new address only masked, even if delivery to the
   new address fails. Failed notices to the old address are logged. A login may ask
-  five times an hour.
+  five times an hour; like the sign-in windows, its open windows start again once
+  when an install upgrades to the release that keyed them or changes `AUTH_SECRET`.
   Applying the change marks the new address
   verified, ends the login's other sessions (the session that asked stays signed
   in), writes an audit event without either address, and sends the old address a

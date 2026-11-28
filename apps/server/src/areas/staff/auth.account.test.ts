@@ -323,4 +323,36 @@ describe('your account routes', () => {
     }
     expect(fetch).toHaveBeenCalledTimes(4);
   });
+
+  it('sets the sign-in limit key from AUTH_SECRET for the unwired fallback, in a process that never ran authConfig', async () => {
+    const f = await fixture();
+    vi.stubEnv('AUTH_SECRET', 'b'.repeat(32));
+    // A fresh module graph: nothing in it ran authConfig, so the limit key is unset.
+    vi.resetModules();
+    const client = await import('@plaingym/db/client');
+    const separate = client.initializeDatabase !== initializeDatabase;
+    if (separate) await client.initializeDatabase(database.appUrl);
+    try {
+      const { accountDigest } = await import('../../infra/auth/account-limit-key.js');
+      const shared = await import('@plaingym/shared');
+      const { authorize: freshAuthorize } = await import('./auth.permissions.js');
+      const { createAccountRoutes: unwiredRoutes } = await import('./auth.account.js');
+      expect(() => accountDigest('a@example.test')).toThrow('Sign-in limit key is not configured');
+      const app = new OpenAPIHono<RequestEnvironment>();
+      app.onError((error, context) => context.json(shared.errorResponse(error, 'test'), error instanceof shared.AppError ? error.status : 500));
+      app.use('*', async (context, next) => {
+        context.set('context', { requestId: 'test', gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set() }, principal: { kind: 'anonymous' }, clock });
+        await next();
+      });
+      for (const route of unwiredRoutes()) route.mount(app, freshAuthorize);
+      // Opening a link reaches the fallback service: an unknown token is a 404, never a 500.
+      const response = await app.request(f.origins[f.gymId] + '/api/account/email/confirm', { method: 'POST',
+        headers: { origin: f.origins[f.gymId]!, 'content-type': 'application/json' }, body: JSON.stringify({ token: 'a'.repeat(64) }) });
+      expect(response.status).toBe(404);
+      expect(accountDigest('a@example.test').startsWith('k1:')).toBe(true);
+    } finally {
+      if (separate) await client.closeDatabase();
+      vi.stubEnv('AUTH_SECRET', secret);
+    }
+  });
 });

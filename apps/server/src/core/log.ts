@@ -15,8 +15,10 @@ export function logInfo(event: string, fields: LogFields): void {
   sink(JSON.stringify({ time: new Date().toISOString(), level: 'info', event, ...fields }));
 }
 
-export function logWarn(event: string, fields: LogFields): void {
-  sink(JSON.stringify({ time: new Date().toISOString(), level: 'warn', event, ...fields }));
+/** With `error`, describes it as `logError` does; without one the line has no `error` field. */
+export function logWarn(event: string, fields: LogFields, error?: unknown): void {
+  sink(JSON.stringify({ time: new Date().toISOString(), level: 'warn', event, ...fields,
+    ...(error === undefined ? {} : { error: describeError(error) }) }));
 }
 
 export function logError(event: string, fields: LogFields, error?: unknown): void {
