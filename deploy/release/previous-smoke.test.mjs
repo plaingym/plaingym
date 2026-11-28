@@ -96,6 +96,15 @@ compose(['up']);`, {
   assert.ok(calls[1].includes(join('/old/deploy', 'compose.yaml')));
   assert.ok(calls.every(args => args.includes('unique-project')));
   assert.ok(adapted.includes("new URL('../', import.meta.url)"), 'assertion fixtures stay beside the older harness');
+  // Operator settings stay as the harness ships them, so each Compose file runs with its own defaults.
+  const shipped = "  GYM_HOSTNAME: 'gym.localhost', ACME_EMAIL: 'test@example.org',\n";
+  assert.ok(original.includes(shipped));
+  for (const deployment of ['/old/deploy', '/current/deploy']) {
+    const settings = adaptPreviousSmoke(original, deployment, '/current/deploy', 'unique-project');
+    assert.ok(settings.includes(shipped), deployment);
+    for (const name of ['AUTH_PASSWORD_LOGIN', 'RATE_LIMIT_PER_MINUTE', 'DATABASE_POOL_MAX', 'PUBLIC_ORIGIN', 'PACKS_DIR'])
+      assert.equal(settings.split(name).length, original.split(name).length, `${deployment}: ${name} is not added`);
+  }
   assert.throws(() => adaptPreviousSmoke('unknown harness', '/old', '/new', 'project'), /no supported/);
 });
 
@@ -204,8 +213,6 @@ test('a killed compatibility smoke is cleaned before its error is returned', asy
 test('current deployment keeps health, migration, CLI and source assertions while allowing shape changes', () => {
   const original = readFileSync(new URL('../test/smoke.mjs', import.meta.url), 'utf8');
   const adapted = adaptPreviousSmoke(original, '/current', '/current', 'project');
-  assert.ok(adapted.includes("PUBLIC_ORIGIN: 'https://gym.localhost'"));
-  assert.ok(adapted.includes("AUTH_PASSWORD_LOGIN: 'on'"));
   for (const assertion of ["assert.equal(health.status, 'ok')", "'/app/deploy/database.sh', 'migrate'",
     "assert.equal(cli.status, 2)", 'assert.equal(source.headers.location,', 'assert.equal(sql(',
     "assert.equal(compose(['exec', '-T', 'app', 'gym-app', 'setup-link'])"])

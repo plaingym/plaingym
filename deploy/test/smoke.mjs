@@ -89,6 +89,28 @@ try {
   ].join('\n')]);
   assert.throws(() => compose(['exec', '-T', 'app', 'touch', '/app/should-fail']));
   compose(['exec', '-T', 'app', '/app/deploy/database.sh', 'migrate']);
+  // The image's own pg_dump and pg_restore (and the libpq they load) dump this database with the app's backup
+  // arguments and restore it. The dump recreates the public schema, so the scratch database starts without one.
+  sql('CREATE DATABASE smoke_restore OWNER maintenance');
+  compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'smoke_restore', '-v', 'ON_ERROR_STOP=1',
+    '-qc', 'DROP SCHEMA public']);
+  compose(['exec', '-T', 'app', 'sh', '-ec', [
+    'dump=/var/lib/plaingym/staging/smoke.dump',
+    'pg_dump --format=custom --compress=gzip:6 --no-owner --schema=public --schema=drizzle --file="$dump" --dbname="$MAINTENANCE_DATABASE_URL"',
+    'pg_restore --list "$dump" | grep -F " TABLE DATA public gyms "',
+    'pg_restore --no-owner --exit-on-error --dbname="${MAINTENANCE_DATABASE_URL%/*}/smoke_restore" "$dump"',
+    'rm "$dump"',
+  ].join('\n')]);
+  const restoredValue = (database, query) => compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', database,
+    '-v', 'ON_ERROR_STOP=1', '-qtAc', query]).trim();
+  const gyms = 'select count(*) from public.gyms';
+  assert.equal(restoredValue('smoke_restore', gyms), restoredValue('plaingym', gyms), 'the restored database keeps every gym');
+  // The install has no gym yet, so the applied migrations are the rows the restore must carry.
+  const migrations = "select count(*) || ':' || md5(string_agg(hash || ':' || created_at, ',' order by id)) from drizzle.__drizzle_migrations";
+  const applied = restoredValue('plaingym', migrations);
+  assert.match(applied, /^[1-9]\d*:[0-9a-f]{32}$/, 'the dumped database has applied migrations');
+  assert.equal(restoredValue('smoke_restore', migrations), applied, 'the restored database keeps every applied migration');
+  sql('DROP DATABASE smoke_restore');
   const tableCount = Number(sql("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").trim());
   const expectedTables = 74;
   // Newer migrations may add tables while the previous image still runs on that schema.

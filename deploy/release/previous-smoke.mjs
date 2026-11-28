@@ -221,11 +221,6 @@ export function adaptPreviousSmoke(source, deployment, currentDeployment, projec
   replace(/^const prefix = .*;$/m, `const deploymentRoot = ${JSON.stringify(deployment)};
 const prefix = ['compose', '--project-directory', deploymentRoot, '--env-file', envFile, '-p', project, '-f', join(deploymentRoot, 'compose.yaml')];`);
   replace(/^const project = .*;$/m, `const project = ${JSON.stringify(project)};`);
-  // Older parsers reject an empty operator setting. Supply explicit smoke inputs so the
-  // current Compose file can delegate defaults to the new app without breaking the old harness.
-  replace(/^ {2}GYM_HOSTNAME: .*$/m, `  GYM_HOSTNAME: 'gym.localhost', ACME_EMAIL: 'test@example.org',
-  AUTH_PASSWORD_LOGIN: 'on', RATE_LIMIT_PER_MINUTE: '20000', DATABASE_POOL_MAX: '4',
-  PUBLIC_ORIGIN: 'https://gym.localhost', PACKS_DIR: '/app/packs',`);
   replace(/^const compose = .*;$/m, `const migrationRoot = ${JSON.stringify(currentDeployment)};
 const migrationPrefix = ['compose', '--project-directory', migrationRoot, '--env-file', envFile, '-p', project, '-f', join(migrationRoot, 'compose.yaml')];
 const compose = (args, options) => {

@@ -165,6 +165,9 @@ points apt at that snapshot of `bookworm`, `bookworm-updates` and
 suite `bookworm-pgdg-archive`), which keeps every version it has published. A
 build therefore installs the pinned packages on any day and both architectures;
 newer Debian or PGDG releases never break it, and none arrive unannounced.
+`libpq5` follows PGDG's newest major for every client version, so the image
+smoke test (`deploy/test/smoke.mjs`) dumps and restores a database with the
+image's own `pg_dump` and `pg_restore`, which exercises a refresh that moves it.
 
 Security updates are an explicit base digest and pin change. First inspect the
 current Node tag (keep its version aligned with `.nvmrc`):
@@ -1041,7 +1044,9 @@ released=2026-11-03T12:00:00Z
   Image checks runs the same test on any commit that changes the migrations. That smoke
   test also runs the jobs in `newerReleaseJobs` (`release/previous-smoke.mjs`), queued as
   this release writes them with fields the older release doesn't know; a change to the
-  payload of a job a bare install runs adds it there. Older code
+  payload of a job a bare install runs adds it there. Both compatibility runs, on the
+  previous release's deployment files and on this release's, use each Compose file
+  and the smoke settings as shipped. Older code
   accepts a newer release's table only with the security shape every table has
   ([versioning guide](../docs/versioning.md#compatibility-from-10)).
 * The current reader also accepts format 1 and manifests without host digests.
