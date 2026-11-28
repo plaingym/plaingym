@@ -7,7 +7,7 @@ import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import type { GymSettings } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { readBookingRules } from '../settings/settings.js';
-import { lacksClassEligibility } from '../billing/packs/index.js';
+import { isPackHolder, lacksClassEligibility, usableLots } from '../billing/packs/index.js';
 
 export type BookingRow = typeof classBookings.$inferSelect;
 export type SessionRow = typeof classSessions.$inferSelect;
@@ -35,10 +35,23 @@ export function cutoffPassed(session: Pick<SessionRow, 'startsAt'>, settings: Pi
 export function openPlaces(capacity: number, active: readonly Pick<BookingRow, 'status'>[], promotable: number) {
   return Math.max(0, capacity - active.filter(row => row.status === 'booked').length - promotable);
 }
+/** The statuses the kiosk lets check in; only these, or a prospect holding a usable class credit, may take a new place or waitlist entry through the portal. */
+const portalBookableStatuses = new Set(['active', 'trial', 'visitor']);
+/** The portal's status rule, shared by booking and promotion: a bookable status, or a prospect holding an unspent,
+ * unexpired class credit. A pack refunded in full counts for nothing, even before its credits are reversed. */
+export async function portalMayBook(tx: Transaction, member: { id: string; status: string }, now: Date): Promise<boolean> {
+  if (portalBookableStatuses.has(member.status)) return true;
+  return member.status === 'prospect' && (await usableLots(tx, member.id, now)).length > 0 && await isPackHolder(tx, member.id);
+}
 type PromotionCandidate = Pick<BookingRow, 'memberId' | 'bookedByKind' | 'status'>;
+/** An erased member is never promoted. An entry the member made in the portal is promoted only while a new portal
+ * booking would be accepted, for their status and for credits; a staff-made entry is promoted whatever the status. */
 async function canPromote(tx: Transaction, waiting: PromotionCandidate, now: Date) {
-  const [member] = await tx.select({ id: members.id }).from(members).where(and(eq(members.id, waiting.memberId), isNull(members.anonymizedAt)));
-  return !!member && (waiting.bookedByKind !== 'member' || !await lacksClassEligibility(tx, waiting.memberId, now));
+  const [member] = await tx.select({ id: members.id, status: members.status }).from(members)
+    .where(and(eq(members.id, waiting.memberId), isNull(members.anonymizedAt)));
+  if (!member) return false;
+  if (waiting.bookedByKind !== 'member') return true;
+  return await portalMayBook(tx, member, now) && !await lacksClassEligibility(tx, waiting.memberId, now);
 }
 /** Read-only counterpart of reconciliation, including the same cutoff and credit checks. */
 export async function bookablePlaces(tx: Transaction, session: Pick<SessionRow, 'status' | 'startsAt' | 'capacity'>, active: PromotionCandidate[], settings: Pick<GymSettings, 'cancellationCutoffMinutes'>, now: Date) {
@@ -83,9 +96,8 @@ export async function reconcileSessionBookings(tx: Transaction, session: Session
   for (const waiting of active.filter(row => row.status === 'waitlisted')) {
     if (available <= 0) break;
     // Erasure also locks sessions. Never confirm an already-erased member's place.
-    // A member who joined the waitlist in the portal with pack credits and no membership must still have a usable credit
-    // when a place opens, as a new portal booking would. Otherwise they keep their place in the queue and the next
-    // member is promoted.
+    // A member who joined the waitlist in the portal must still be able to book there when a place opens, for their
+    // status and for credits. Otherwise they keep their place in the queue and the next member is promoted.
     if (!await canPromote(tx, waiting, now)) continue;
     const [row] = await tx.update(classBookings).set({ status: 'booked', waitlistPosition: null })
       .where(eq(classBookings.id, waiting.id)).returning();

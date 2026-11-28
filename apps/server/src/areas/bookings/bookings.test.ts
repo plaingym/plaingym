@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
-import { auditEvents, classBookings, classSessions, members as memberRows, uuidv7 } from '@plaingym/db';
+import { auditEvents, classBookings, classSessions, invoices, members as memberRows, uuidv7 } from '@plaingym/db';
 import { bookingRosterQuerySchema } from '@plaingym/shared/contracts';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -453,5 +453,74 @@ describe('booking transactions', () => {
     expect(await schedule.getSession(f.gymId, f.session.id)).toMatchObject({ revision: 2 });
     expect(await db.forGym(f.gymId, tx => tx.$count(auditEvents, eq(auditEvents.action, 'schedule.session.cancel')))).toBe(1);
     expect((await other.service.list(other.gymId, page)).data[0]).toMatchObject({ status: 'booked' });
+  });
+});
+
+describe('waitlist promotion and the portal status rule', () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  let invoiceNumber = 700;
+  /** A payer login on the member's own household, booking through the portal. */
+  async function portalBook(f: Fixture, memberId: string, sessionId = f.session.id) {
+    const [member] = await db.forGym(f.gymId, tx => tx.select().from(memberRows).where(eq(memberRows.id, memberId)));
+    const user = await factory('authUser', f.gymId);
+    await factory('householdUsers', f.gymId, { householdId: member!.householdId, userId: user.id, memberId, scope: 'payer' });
+    const portal = { gymId: f.gymId, householdId: member!.householdId, userId: user.id };
+    return (await f.service.book({ gymId: f.gymId, actor: { kind: 'user', userId: user.id }, portal },
+      { sessionId, memberId, allowWaitlist: true })).booking;
+  }
+  /** A prospect holding a pack sold on a paid invoice, with its usable credits. */
+  async function packProspect(f: Fixture) {
+    const prospect = await factory('members', f.gymId, { status: 'prospect' }), pack = await factory('classPacks', f.gymId);
+    const invoice = await factory('invoices', f.gymId, { householdId: prospect.householdId, status: 'paid', number: ++invoiceNumber });
+    const sale = await factory('classPackSales', f.gymId, { invoiceId: invoice.id, householdId: prospect.householdId, memberId: prospect.id, packId: pack.id });
+    await factory('classCreditEntries', f.gymId, { memberId: prospect.id, kind: 'grant', credits: 10, saleId: sale.id, adjustmentId: null, reason: null });
+    return { prospect, invoice };
+  }
+  const setStatus = (f: Fixture, memberId: string, status: string) =>
+    db.forGym(f.gymId, tx => tx.update(memberRows).set({ status }).where(eq(memberRows.id, memberId)));
+  const rowOf = async (f: Fixture, id: string) =>
+    (await db.forGym(f.gymId, tx => tx.select().from(classBookings).where(eq(classBookings.id, id))))[0]!;
+
+  it('skips a portal entry whose pack was refunded in full, keeps its place and promotes the next member', async () => {
+    const f = await fixture(), booked = await f.book(), { prospect, invoice } = await packProspect(f);
+    const waiting = await portalBook(f, prospect.id);
+    const next = await portalBook(f, (await factory('members', f.gymId, { status: 'active' })).id);
+    expect([waiting.status, next.status]).toEqual(['waitlisted', 'waitlisted']);
+    const position = (await rowOf(f, waiting.id)).waitlistPosition;
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'refunded' }).where(eq(invoices.id, invoice.id)));
+    await f.service.cancel(f.actor, booked.id);
+    expect((await promoteWaitlist(f.gymId, f.session.id, f.options)).map(row => row.id)).toEqual([next.id]);
+    expect(await rowOf(f, waiting.id)).toMatchObject({ status: 'waitlisted', waitlistPosition: position });
+    expect(await rowOf(f, next.id)).toMatchObject({ status: 'booked' });
+  });
+
+  it('skips portal entries of members since frozen or cancelled, and counts them as holding no place', async () => {
+    const f = await fixture(), booked = await f.book(), entries: string[] = [];
+    for (const status of ['frozen', 'cancelled']) {
+      const member = await factory('members', f.gymId, { status: 'active' });
+      entries.push((await portalBook(f, member.id)).id);
+      await setStatus(f, member.id, status);
+    }
+    await f.service.cancel(f.actor, booked.id);
+    expect((await f.service.openPlaces(f.gymId, [f.session.id])).get(f.session.id)).toBe(1);
+    expect(await promoteWaitlist(f.gymId, f.session.id, f.options)).toEqual([]);
+    for (const id of entries) expect(await rowOf(f, id)).toMatchObject({ status: 'waitlisted' });
+    expect((await f.service.openPlaces(f.gymId, [f.session.id])).get(f.session.id)).toBe(1);
+  });
+
+  it('promotes a frozen member whose entry staff made', async () => {
+    const f = await fixture(), booked = await f.book(), member = await factory('members', f.gymId, { status: 'frozen' });
+    const waiting = await f.book(member.id);
+    expect(waiting).toMatchObject({ status: 'waitlisted', bookedByKind: 'staff' });
+    await f.service.cancel(f.actor, booked.id);
+    expect((await f.service.openPlaces(f.gymId, [f.session.id])).get(f.session.id)).toBe(0);
+    expect((await promoteWaitlist(f.gymId, f.session.id, f.options)).map(row => row.id)).toEqual([waiting.id]);
+  });
+
+  it('still books a prospect holding a usable credit from a pack and refuses a frozen member', async () => {
+    const f = await fixture(2), { prospect } = await packProspect(f);
+    expect(await portalBook(f, prospect.id)).toMatchObject({ status: 'booked', bookedByKind: 'member' });
+    const frozen = await factory('members', f.gymId, { status: 'frozen' });
+    await expect(portalBook(f, frozen.id)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['inactiveMember'] } });
   });
 });

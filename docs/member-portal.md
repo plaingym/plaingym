@@ -133,7 +133,10 @@ an eligible bank account when the gym has enabled bank payments.
 * Booking a full class puts the member on the **waitlist** at a numbered position.
   A new booking first promotes eligible waiting members, so it never takes a place they can fill.
 * When a place opens (a cancellation, or you raise the capacity), waitlisted members
-  are promoted in order and told by email, if member emails are on. Promotion stops
+  are promoted in order and told by email, if member emails are on. A place a member
+  waitlisted for in the portal is skipped while the portal would refuse them a new
+  booking (say they were since frozen, or their class credits ran out); they keep
+  their place in line and the next member is promoted. Promotion stops
   at the cancellation cutoff, so the waitlist is frozen near class time and a freed place
   can be booked by staff or through the portal. The portal and staff booking forms
   stop offering the waitlist after the cutoff; the server also refuses joining it.

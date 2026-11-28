@@ -58,10 +58,13 @@ session never promotes. `promoteWaitlist(gymId, sessionId, options)` acquires th
 lock itself and is safe for after-commit callers, including member erasure.
 
 Promotion skips a waitlist entry the member made in the portal (`booked_by_kind`
-`member`) while they hold a class pack, have no active membership and have no
-usable credit, as a new portal booking would be refused; the entry keeps its place
-in the queue and the next member is promoted. A staff-made entry is promoted as
-before. Promotion stops at the cancellation cutoff, so every promoted place can
+`member`) while a new portal booking would be refused, whether for their status
+(not `active`, `trial` or `visitor`, and not a prospect with a usable credit from a
+pack not refunded in full) or for credits (they hold a class pack, have no active
+membership and have no usable credit); booking and promotion share one rule,
+`portalMayBook`. The skipped entry keeps its place in the queue, holds no free
+place, and the next member is promoted. A staff-made entry is promoted whatever
+the member's status, unless the member was erased. Promotion stops at the cancellation cutoff, so every promoted place can
 still be cancelled. `reconcileSessionBookings` reads the gym's current cutoff
 under the session lock and applies the same comparison as cancellation:
 promotion at the exact cutoff is allowed, and after it the waitlist is frozen.
