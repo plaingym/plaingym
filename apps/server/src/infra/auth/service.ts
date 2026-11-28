@@ -19,7 +19,6 @@ import type { Auth, Session } from './index.js';
 import { passwordLogin, type AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
 import { emailRecipientRefusal, emailServiceFailure } from '../email/failure.js';
-import { deliveryAcceptance } from '../email/index.js';
 import { logError, logWarn } from '../../core/log.js';
 import { accountLimitedPaths, reserveAccountAttempt, releaseAccountAttempt, gymAddressStorage, signInLimits, loginLinkCeiling, reserveLoginLinkCeiling,
   type AccountReservation, type SignInRule } from './account-limit.js';
@@ -354,15 +353,16 @@ export function createAuthService(options: AuthServiceOptions) {
               recordSend(gym.gymId, elapsed() - started, null);
             } catch (error) {
               const duration = elapsed() - started;
-              // A send that provably sent nothing gives its ceiling slot back (only to the window it came from); one
-              // whose outcome is unknown keeps it.
-              if (ceiling && deliveryAcceptance(error) === 'not_accepted') await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
+              const failure = emailServiceFailure(error);
+              // Only a send the gym's sending service failed (it provably sent nothing) gives its ceiling slot back, and
+              // only to the window it came from. A refused recipient or message still opened a session the server
+              // refused, and a send whose outcome is unknown may have gone out, so both keep it.
+              if (ceiling && failure !== null) await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
               // The gym's sending service failed, whoever asked: Better Auth sends for every address, so this answer says
               // nothing about whether the address has an account, and a send the ceiling dropped above imitates it while
               // it is the gym's latest. The original error stays the (unsent) cause. A recipient or message refusal
               // proves the service worked, so it ends the remembered failure as a success does. Its duration isn't
-              // recorded: a refusal costs no ceiling slot, so fast refusals could otherwise shorten the dropped wait.
-              const failure = emailServiceFailure(error);
+              // recorded, so fast refusals can't shorten the dropped wait.
               if (failure === null) {
                 const record = recentSends.get(gym.gymId);
                 if (record && emailRecipientRefusal(error)) record.failedAt = null;

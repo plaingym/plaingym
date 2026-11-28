@@ -55,8 +55,10 @@ Real sends record the gym's email state (`email-status.ts`): every config from
 `createSmtpResolver().config(gymId)`, the gym's own or the install's, carries a `report`
 that writes a system `email.delivery_failed` audit row (`after: { failure, source }`: the
 class and whose settings were used, `gym` or `install`, nothing else) when a send fails through the sending service (`emailServiceFailure`:
-connection, TLS, authentication, or a refused sender address, never an unknown
-outcome, a failure that never reached SMTP, or a refused recipient: a recipient
+connection, TLS, authentication, a refused sender address, or a message refused at
+`DATA` with a security or policy status (`X.7.Y`, the gym's account refused), never
+an unknown outcome, a failure that never reached SMTP, or a refused recipient or
+message: a recipient
 refused at `RCPT TO` with 550 or 554 counts only as the recipient's, while 530 at
 any command reads as a login requirement) and that class isn't already shown, and
 `email.delivery_recovered` when a send works after a recorded failure. Rows are

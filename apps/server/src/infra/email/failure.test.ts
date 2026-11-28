@@ -81,3 +81,20 @@ describe('a recipient or message refusal', () => {
     expect(emailRecipientRefusal(refused({ code: 'EMESSAGE', command: 'MAIL FROM' }))).toBe(false);
   });
 });
+
+describe('a message refused at DATA', () => {
+  const atData = (responseCode: number, status: string) => refused({ code: 'EMESSAGE', command: 'DATA', responseCode,
+    response: `${responseCode} ${status} Message refused` });
+  it('is the sending service\'s failure for a security or policy status, not a recipient refusal', () => {
+    for (const [code, status] of [[554, '5.7.1'], [451, '4.7.1'], [550, '5.7.606']] as const) {
+      expect(emailServiceFailure(atData(code, status))).toBe('sender_refused');
+      expect(emailRecipientRefusal(atData(code, status))).toBe(false);
+    }
+  });
+  it('is the message\'s refusal for any other status', () => {
+    for (const [code, status] of [[550, '5.6.0'], [552, '5.3.4']] as const) {
+      expect(emailServiceFailure(atData(code, status))).toBeNull();
+      expect(emailRecipientRefusal(atData(code, status))).toBe(true);
+    }
+  });
+});

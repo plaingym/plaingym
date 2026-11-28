@@ -7,6 +7,7 @@ type SmtpSecurity = 'starttls' | 'tls' | 'plain';
 
 const certificateErrorCodes = new Set(['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN']);
 const enhancedStatus = /^\d{3}[ -]([245]\.\d{1,3}\.\d{1,3})\b/;
+const senderPolicyStatus = /^[45]\.7\.\d{1,3}$/;
 
 interface ErrorFacts {
   codes: Set<string>;
@@ -74,7 +75,8 @@ function classifyFacts(facts: ErrorFacts, settings?: { port: number; security: S
 
 /**
  * A failed send that is the gym's sending service's fault, not the recipient's or the message's: no connection,
- * no secure connection, a refused login, or a refused sender address. Null for anything else, including a send
+ * no secure connection, a refused login, a refused sender address, or a message refused at `DATA` with a security or
+ * policy status (`X.7.Y`), which refuses the gym's account rather than the message. Null for anything else, including a send
  * whose outcome is unknown and an error the SMTP transport did not make, so a caller never blames the service for a
  * message that may have gone out or for a failure that never reached SMTP.
  */
@@ -91,7 +93,11 @@ export function emailServiceFailure(error: unknown, settings?: { port: number; s
   }
   if (failure === 'connection' || failure === 'tls') return failure;
   if (failure === 'sender_refused') {
-    if (facts.codes.has('EMESSAGE') && !facts.codes.has('EENVELOPE')) return null;
+    if (facts.codes.has('EMESSAGE') && !facts.codes.has('EENVELOPE')) {
+      // A security or policy status (X.7.Y) at DATA refuses the gym's own account (sending paused, over quota, an
+      // unverified sender), not the message; other refusals at DATA are the message's.
+      return facts.commands.has('DATA') && [...facts.enhancedStatuses].some((status) => senderPolicyStatus.test(status)) ? failure : null;
+    }
     if (facts.commands.has('MAIL FROM')) return failure;
     // Postfix's default smtpd_delay_reject=yes defers sender-address policy checks to RCPT TO (553 5.7.1).
     if (facts.codes.has('EENVELOPE') && facts.commands.has('RCPT TO')

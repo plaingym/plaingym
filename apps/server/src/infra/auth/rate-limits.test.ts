@@ -566,7 +566,7 @@ describe('per-gym login-link ceiling', () => {
     // A rendering failure never reached the sending service; a recipient refusal only ends a remembered failure (below).
     sender.next(900, new Error('render'));
     expect((await f.askLink(address(), email)).status).toBe(500);
-    // Fast refusals cost no ceiling slot, so their durations never shorten the dropped request's wait.
+    // A refusal's duration is never recorded, so fast refusals never shorten the dropped request's wait.
     for (let refusal = 0; refusal < 3; refusal++) {
       sender.next(5, recipientRefused());
       expect((await f.askLink(address(), email)).status).toBe(500);
@@ -631,16 +631,38 @@ describe('per-gym login-link ceiling', () => {
     expect((await ceilingRow(f.gymId))?.count).toBe(1);
   });
 
-  it('gives the slot back for a refused recipient, and keeps it for a send whose outcome is unknown', async () => {
-    const { sender, f } = await scriptedCeiling();
+  const refusedAtData = (responseCode: number, status: string) => new SmtpDeliveryError('not_accepted', 'SMTP server refused the message',
+    { cause: { code: 'EMESSAGE', command: 'DATA', responseCode, response: `${responseCode} ${status} Message refused` } });
+
+  it('keeps the slot for a refused recipient, a refused message and an unknown outcome', async () => {
+    const sender = scripted();
+    const f = await fixture({ ...limits, loginLinkCeiling: { window: 3600, max: 3 }, ...sender.options });
     sender.next(50, recipientRefused());
     expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(500);
+    expect((await ceilingRow(f.gymId))?.count).toBe(1);
+    sender.next(50, refusedAtData(550, '5.6.0'));
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(500);
+    expect((await ceilingRow(f.gymId))?.count).toBe(2);
+    sender.next(50, new SmtpDeliveryError('unknown', 'lost'));
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(500);
+    expect((await ceilingRow(f.gymId))?.count).toBe(3);
+    sender.next(50);
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(200);
+    expect(sender.sent).toHaveLength(3);
+  });
+
+  it('gives the slot back for a policy refusal of the message, answers 503 and remembers it', async () => {
+    const { sender, f } = await scriptedCeiling();
+    sender.next(50, refusedAtData(554, '5.7.1'));
+    const response = await f.askLink(address(), unlinked(f.gymId));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual(expect.objectContaining({ code: 'EMAIL_UNAVAILABLE' }));
     expect((await ceilingRow(f.gymId))?.count).toBe(0);
+    // A send whose outcome is unknown spends the slot and leaves the remembered failure, so the next request is dropped.
     sender.next(50, new SmtpDeliveryError('unknown', 'lost'));
     expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(500);
     expect((await ceilingRow(f.gymId))?.count).toBe(1);
-    sender.next(50);
-    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(200);
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(503);
     expect(sender.sent).toHaveLength(2);
   });
 
