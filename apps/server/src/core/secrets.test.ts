@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { encryptedFields, uuidv7 } from '@plaingym/db';
-import { decryptSecret, encryptSecret, openSecret, parseEncryptionKey, reencryptSecret, type SecretClass } from './secrets.js';
+import { configureSecrets, decryptSecret, encryptSecret, openSecret, parseEncryptionKey, reencryptSecret, type SecretClass } from './secrets.js';
 import { legacySecret } from './secrets.test-helper.js';
 
 const key = parseEncryptionKey('11'.repeat(32)), otherKey = parseEncryptionKey('22'.repeat(32));
@@ -63,6 +63,33 @@ describe('secret envelopes', () => {
     const wrong = parseEncryptionKey('33'.repeat(32));
     expect(() => reencryptSecret(wrong, otherKey, context, current)).toThrow(/^Unable to decrypt secret$/);
     expect(() => reencryptSecret(key, otherKey, { ...context, owner: gymB }, current)).toThrow(/^Unable to decrypt secret$/);
+  });
+  describe('when v1 values are refused, as in multi-gym installs', () => {
+    afterEach(() => configureSecrets({ acceptV1: true }));
+    it('reads only v2 envelopes', () => {
+      const context = { secretClass: 'smtp_config', owner: gymA } as const;
+      const legacy = legacySecret(key, 'smtp_config', 'legacy value'), current = encryptSecret(key, context, 'current value');
+      expect(decryptSecret(key, context, legacy)).toBe('legacy value');
+      configureSecrets({ acceptV1: false });
+      expect(() => decryptSecret(key, context, legacy)).toThrow(/^Unable to decrypt secret$/);
+      // A v1 value made for gym A and put into gym B's row no longer opens there.
+      expect(() => decryptSecret(key, { ...context, owner: gymB }, legacy)).toThrow(/^Unable to decrypt secret$/);
+      expect(decryptSecret(key, context, current)).toBe('current value');
+      expect(() => decryptSecret(key, { ...context, owner: gymB }, current)).toThrow(/^Unable to decrypt secret$/);
+      configureSecrets({ acceptV1: true });
+      expect(decryptSecret(key, context, legacy)).toBe('legacy value');
+    });
+    it('still rewrites a v1 value as v2', () => {
+      configureSecrets({ acceptV1: false });
+      const context = { secretClass: 'stripe_config', owner: gymA } as const;
+      const legacy = legacySecret(key, 'stripe_config', 'stripe value');
+      const rewritten = reencryptSecret(key, key, context, legacy)!;
+      expect(rewritten).toMatch(/^v2\./);
+      expect(decryptSecret(key, context, rewritten)).toBe('stripe value');
+      expect(reencryptSecret(key, key, context, rewritten)).toBeNull();
+      // A rotation reads the v1 value under the old key too.
+      expect(decryptSecret(otherKey, context, reencryptSecret(key, otherKey, context, legacy)!)).toBe('stripe value');
+    });
   });
   it('rejects malformed envelopes and owners without including input in errors', () => {
     const context = { secretClass: 'qr_key', owner: gymA } as const;

@@ -420,7 +420,8 @@ it for `snapshot` and `snapshot-check`.
   Its entrypoint checks the roles, resumes an interrupted restore and migrates
   before the server starts, and the server takes backups in-process. After the
   migrations, the same step rewrites any stored secret still in a `v1` envelope
-  as `v2` with `APP_ENCRYPTION_KEY` (`docs/security-model.md`).
+  as `v2` with `APP_ENCRYPTION_KEY`, as key rotation and restore do; the app
+  still reads a `v1` value for compatibility (`docs/security-model.md`).
 * **Multi-gym installs** (`TENANCY=multi`, such as the [demo](demo/README.md)):
   the app container never holds the role, so a compromised app process can't
   reach every gym. A one-shot `migrate` service from the same image runs
@@ -435,8 +436,9 @@ it for `snapshot` and `snapshot-check`.
   wizard's restore answers that it isn't configured and no restore gate
   pauses requests, and the daily upload sweep runs without the backup lock.
   The `migrate` service holds `APP_ENCRYPTION_KEY` and runs the same `v1` to
-  `v2` rewrite after migrations. `v1` values still read for compatibility
-  (`docs/security-model.md`).
+  `v2` rewrite after migrations, and the app and `gym-app` commands refuse to
+  read a `v1` value, so one moved into another gym's row doesn't open there
+  until that rewrite next runs (`docs/security-model.md`).
 
 ### Monitoring extensions
 

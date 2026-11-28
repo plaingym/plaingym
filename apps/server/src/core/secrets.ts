@@ -51,17 +51,29 @@ export function openSecret(key: Buffer, context: SecretContext, envelope: string
     return { version, plaintext: Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8') };
   } catch { throw new Error('Unable to decrypt secret'); }
 }
+let settings: { acceptV1: boolean } = { acceptV1: true };
+/**
+ * Whether the app's readers accept `v1` envelopes. Multi-gym installs turn it off at start-up, so a `v1` value moved
+ * into another gym's row no longer opens there; single-gym installs keep reading them. `reencryptSecret` ignores it.
+ */
+export function configureSecrets(next: { acceptV1: boolean }): void {
+  settings = { acceptV1: next.acceptV1 };
+}
+/** The plaintext of a stored value; a `v1` envelope only while `configureSecrets` accepts them. */
 export function decryptSecret(key: Buffer, context: SecretContext, envelope: string): string {
-  return openSecret(key, context, envelope).plaintext;
+  const opened = openSecret(key, context, envelope);
+  if (opened.version === 'v1' && !settings.acceptV1) throw new Error('Unable to decrypt secret');
+  return opened.plaintext;
 }
 /**
  * The stored value as a `v2` envelope under `to`, or null when it already is one (it opens as `v2` with `to`): what
  * restore's re-key, the one-time `v1` rewrite and a key rotation store. Anything else must open with `from`, as `v1` or
- * `v2`; otherwise this throws the fixed decrypt error. `from` and `to` may be the same key.
+ * `v2`, whatever `configureSecrets` says; otherwise this throws the fixed decrypt error. `from` and `to` may be the same
+ * key.
  */
 export function reencryptSecret(from: Buffer, to: Buffer, context: SecretContext, envelope: string): string | null {
   let current: ReturnType<typeof openSecret> | null;
   try { current = openSecret(to, context, envelope); } catch { current = null; }
   if (current?.version === 'v2') return null;
-  return encryptSecret(to, context, current ? current.plaintext : decryptSecret(from, context, envelope));
+  return encryptSecret(to, context, current ? current.plaintext : openSecret(from, context, envelope).plaintext);
 }

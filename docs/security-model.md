@@ -699,12 +699,17 @@ Old versions and documents referenced by signatures remain retained after retire
   write to the database but doesn't have the key can't move one gym's Stripe or
   email settings into another gym's row, or a value into another column: it no
   longer decrypts there. Values stored before `v2` (`v1`, bound only to their
-  class) still read for compatibility until a later release refuses them. The
-  step after migrations at each start, including the multi-gym one-shot migrate
-  service, receives the app key and rewrites every value it can open as `v2`,
-  bound to the row it is in then. This rewrite does not reject a saved `v1`
-  value put back into the database afterwards. Every save, restore and key
-  rotation writes `v2`.
+  class) could open in any row of their class. In multi-gym mode
+  (`TENANCY=multi`) the server and `gym-app` commands refuse `v1` values when
+  they read them, so a saved `v1` value put into another gym's row doesn't open
+  there. Single-gym installs still read them for compatibility (one gym, so no
+  value can cross gyms). The step after migrations at each start, including the
+  multi-gym one-shot migrate service, receives the app key and rewrites every
+  value it can open as `v2`, bound to the row it is in then; key rotation and
+  restore's re-key also turn `v1` values into `v2` in every mode. That rewrite
+  still opens a saved `v1` value put back into the database afterwards, so in
+  multi-gym mode the refusal holds only until the next start. Every save,
+  restore and key rotation writes `v2`.
 * **Key rotation.** `deploy/rotate-key.sh` replaces `APP_ENCRYPTION_KEY` with the
   app stopped: the `maintenance` role re-encrypts every registered value from the
   old key to the new one, gym by gym in short transactions under the backup lock,

@@ -14,7 +14,7 @@ import { clientIp } from './rate-limit.js';
 import { registerIntakeRateLimits } from './rate-limit-store.js';
 import { areaContributions } from './registry-areas.js';
 import { createServerRegistry, type ModuleDefinition } from './registry.js';
-import { parseEncryptionKey } from './secrets.js';
+import { configureSecrets, parseEncryptionKey } from './secrets.js';
 import { createTenantResolver, defaultHostname, listGyms, normalizeHostname, reportHostnameSnapshot, singleGymId, tenancyMode } from './tenancy.js';
 import { authConfig, passwordLogin } from '../infra/auth/config.js';
 import { createAuthService } from '../infra/auth/service.js';
@@ -181,6 +181,9 @@ async function prepare(env: NodeJS.ProcessEnv) {
   const demo = demoBootCheck(env);
   const key = parseEncryptionKey(required(env, 'APP_ENCRYPTION_KEY'));
   const mode = tenancyMode(env.TENANCY ?? 'single');
+  // Multi-gym installs read only row-bound `v2` secrets, in the server and in `gym-app` commands alike; the rewrite
+  // after migrations already turned every `v1` one.
+  configureSecrets({ acceptV1: mode !== 'multi' });
   const config = demo.enabled ? authConfig({ ...env, AUTH_PASSWORD_LOGIN: 'off' }, true) : authConfig(env);
   const install = publicOrigin(env) ?? (demo.enabled ? `https://${demo.domain}` : undefined);
   if (mode === 'single' && !install) throw new Error('Set GYM_HOSTNAME or PUBLIC_ORIGIN');
