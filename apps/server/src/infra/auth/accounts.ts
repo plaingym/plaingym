@@ -36,14 +36,16 @@ export async function hasCredential(tx: Transaction, userId: string): Promise<bo
 }
 /**
  * Outside password mode nobody proved a login's password, so a staff role never keeps one: removes the login's password
- * and ends its sessions in the gym, in the caller's transaction. Returns whether there was a password to remove.
+ * and ends its sessions in the gym, in the caller's transaction. Returns whether there was a password to remove. A
+ * `null` actor is the system (a scheduled cleanup), audited without an actor user.
  */
-export async function removeUnprovenPassword(tx: Transaction, input: { gymId: string; userId: string; actorUserId: string; clock: Clock }): Promise<boolean> {
+export async function removeUnprovenPassword(tx: Transaction, input: { gymId: string; userId: string; actorUserId: string | null; clock: Clock }): Promise<boolean> {
   const removed = await tx.delete(authAccount).where(and(eq(authAccount.userId, input.userId), eq(authAccount.providerId, 'credential')))
     .returning({ id: authAccount.id });
   if (removed.length === 0) return false;
   await tx.delete(authSession).where(and(eq(authSession.gymId, input.gymId), eq(authSession.userId, input.userId)));
-  await writeAudit(tx, { gymId: input.gymId, actorKind: 'user', actorUserId: input.actorUserId,
+  const actor = input.actorUserId === null ? { actorKind: 'system' } as const : { actorKind: 'user', actorUserId: input.actorUserId } as const;
+  await writeAudit(tx, { gymId: input.gymId, ...actor,
     action: 'auth.password_removed', targetType: 'user', targetId: input.userId, occurredAt: input.clock.now() });
   return true;
 }

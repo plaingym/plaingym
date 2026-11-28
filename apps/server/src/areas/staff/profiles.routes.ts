@@ -35,6 +35,10 @@ export function configureStaffProfiles(options: { invitations: StaffInvitationSe
   });
   configured = { service, invitations: options.invitations, photos: createStaffPhotoService(options.uploadsFor), origin: options.origin, tenancy: options.tenancy };
 }
+/** The invitation service `configureStaffProfiles` was given, or `undefined` before it runs. */
+export function configuredStaffInvitations(): StaffInvitationService | undefined {
+  return configured?.invitations;
+}
 export function createStaffProfileRoutes(service?: ReturnType<typeof createStaffProfileService>, directory = createStaffDirectory(undefined, () => configured?.tenancy ?? tenancyMode())) {
   const current = () => service ?? configuration().service;
   const contracts = staffContracts;

@@ -555,7 +555,7 @@ describe('signed-link pages through production registrations', () => {
       const completed = await f.request(f.path + '/complete', 'POST', {}, current);
       expect(await completed.json()).toEqual({ data: { completed: true } });
       const expired = completed.headers.getSetCookie().filter(cookie => /Max-Age=0/i.test(cookie)).map(cookie => cookie.slice(0, cookie.indexOf('=')));
-      expect(expired.sort()).toEqual(['__Host-plaingym_link_checkout', 'plaingym_link_checkout']);
+      expect(expired).toEqual(['__Host-plaingym_link_checkout']);
     } finally { configureCookies({ hostPrefix: false }); }
   });
   it('over HTTPS reads no receipt from a cookie under the unprefixed name alone', async () => {
@@ -604,7 +604,9 @@ describe('signed-link pages through production registrations', () => {
     expect(body).toContain('data-state="paid"'); expect(body).toContain('<h1 class="text-2xl font-bold">You&#39;re all set</h1>');
     expect(body).toContain('<p>Your payment has been confirmed. Thank you.</p>');
     expect(body).toContain('href="/portal">Member portal</a></section><p id="feedback"'); expect(body).not.toContain('Already done');
-    expect(page.headers.getSetCookie().some(cookie => cookie.startsWith(receiptCookie + '=') && /Max-Age=0/i.test(cookie))).toBe(true);
+    // Without the host prefix the receipt is expired under its plain name only.
+    expect(page.headers.getSetCookie().filter(cookie => /Max-Age=0/i.test(cookie)).map(cookie => cookie.slice(0, cookie.indexOf('='))))
+      .toEqual([receiptCookie]);
     // The used link's generic page stays everywhere else: opened without returning from Checkout, on a front-desk tablet
     // (whose page clears itself), with no receipt, with another link's receipt, or with a receipt for a Checkout session
     // this browser started but didn't pay with.

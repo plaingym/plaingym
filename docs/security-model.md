@@ -359,7 +359,16 @@ invitation or a role grant to a login that has a password removes that password
 and ends the login's sessions in the gym, in the same transaction as the role
 (audited as `auth.password_removed`), so a password nobody proved never signs in
 as staff if the gym later turns password sign-in on; the person signs in by login
-link, or sets a password by accepting an invitation in password mode. In password
+link, or sets a password by accepting an invitation in password mode. Installs
+that ran a release before this rule get the same removal once, at the first daily
+run of `staff.leftover_passwords` after the upgrade: while the gym signs in by
+login link, it removes the password of every admin, coach and front-desk login
+whose role was made before that run and signs those staff out of the gym once
+(audited as `auth.password_removed` by the system); the owner's password is never
+touched. The run is recorded (`auth.leftover_staff_passwords_checked`) whatever it
+removed, so it never runs again; in password mode, or in `multi` mode, it removes
+nothing. A staff member whose password it removed signs in by login link, or a
+staff member with a higher role resets the password. In password
 mode a role granted to an existing account from the staff screen trusts that
 account's password, so an owner should grant a role only to a login they know is
 the person's own.
@@ -529,8 +538,8 @@ the person's own.
   domain can't set one that this gym's site then receives (cookie tossing). In
   production no cookie is read under any other name, in either tenancy mode:
   `__Secure-better-auth.session_token`, `plaingym_link_checkout` and `plaingym_join`
-  are ignored there. Clearing the Checkout receipt expires both its prefixed and its
-  unprefixed name. Development over plain HTTP keeps the unprefixed names.
+  are ignored there. Clearing the Checkout receipt expires its `__Host-` name.
+  Development over plain HTTP keeps the unprefixed names.
 
 Details: `apps/server/src/infra/auth/README.md`.
 

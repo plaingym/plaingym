@@ -43,9 +43,12 @@ export function readAppCookie(c: Context, name: string): string | undefined {
   return getCookie(c, name, settings.hostPrefix ? 'host' : undefined);
 }
 
-/** Expires a cookie set at `Path=/`; with the host prefix, under both its current and its old unprefixed name. */
+/**
+ * Expires a cookie set at `Path=/` under the one name the app reads: with the host prefix only the `__Host-` name (a
+ * stale unprefixed copy is never read and expires by itself), without it the plain name.
+ */
 export function deleteAppCookie(c: Context, name: string): void {
   const attributes = { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: 0 } as const;
   if (settings.hostPrefix) setCookie(c, name, '', { ...attributes, prefix: 'host' });
-  setCookie(c, name, '', attributes);
+  else setCookie(c, name, '', attributes);
 }

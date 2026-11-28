@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { eq } from 'drizzle-orm';
-import { forGym, staffRoles, staffProfiles, writeAudit } from '@plaingym/db';
+import { and, asc, eq, inArray, lt } from 'drizzle-orm';
+import { auditEvents, forGym, staffRoles, staffProfiles, writeAudit } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -28,6 +28,8 @@ export function smtpMailer(smtp: SmtpResolver) {
     return config ? new SmtpEmail(config) : null;
   };
 }
+/** The gym audit that records the once-only leftover staff password cleanup. */
+const leftoverPasswordsChecked = 'auth.leftover_staff_passwords_checked';
 export function createStaffInvitationService(options: StaffInvitationOptions) {
   const accounts = createAccountService(options.config, options.database), store = createInvitationStore(options.database);
   const scope = options.scope ?? forGym, deliveries = createEmailDeliveries({ scope });
@@ -95,6 +97,34 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
       const sent = await deliveries.attempt(result.reservation!, mailer!, () => ({ to: email, ...renderStaffInvitation(url.toString(), t) }));
       if (sent.status !== 'sent') throw new AppError('unavailable', 'Staff invitation was not delivered');
       return { data: { delivery: 'email', staffRole: result.staffRole } };
+    },
+    /**
+     * Once per gym: roles made before invitations and grants removed a leftover password keep the login's old one. On a
+     * single-gym install outside password mode, removes the password of every non-owner staff login whose role predates
+     * this run and ends its sessions in the gym; in password mode, or in `multi` mode, removes nothing. Either way it
+     * records the run with a gym audit, so a later run removes nothing. Returns how many passwords it removed.
+     */
+    async removeLeftoverStaffPasswords(gymId: string, clock: Clock): Promise<number> {
+      assertNoTransaction('staff.removeLeftoverStaffPasswords');
+      // Read before the transaction: the mode may read the gym's SMTP settings.
+      const removing = await removesLeftoverPassword(gymId);
+      return accounts.forGym(gymId, async tx => {
+        const now = clock.now();
+        // A login holds one role per gym (`staff_roles_gym_user_key`), so an owner is never among these. Locking the roles
+        // first makes a concurrent run wait here and then see the first run's marker.
+        const roles = await tx.select({ userId: staffRoles.userId }).from(staffRoles)
+          .where(and(inArray(staffRoles.role, ['admin', 'coach', 'front_desk']), lt(staffRoles.createdAt, now)))
+          .orderBy(asc(staffRoles.id)).for('update');
+        const [marker] = await tx.select({ id: auditEvents.id }).from(auditEvents)
+          .where(and(eq(auditEvents.action, leftoverPasswordsChecked), eq(auditEvents.targetId, gymId))).limit(1);
+        if (marker) return 0;
+        let removed = 0;
+        if (removing) for (const userId of new Set(roles.map(row => row.userId)))
+          if (await removeUnprovenPassword(tx, { gymId, userId, actorUserId: null, clock })) removed++;
+        await writeAudit(tx, { gymId, actorKind: 'system', action: leftoverPasswordsChecked, targetType: 'gym', targetId: gymId,
+          after: { removed }, occurredAt: now });
+        return removed;
+      });
     },
     async acceptInvitation(gymId: string, raw: AcceptStaffInvitationRequest, clock: Clock) {
       const input = acceptStaffInvitationRequestSchema.parse(raw);

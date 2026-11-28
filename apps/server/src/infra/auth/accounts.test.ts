@@ -57,6 +57,17 @@ describe('removeUnprovenPassword', () => {
     expect(await db.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'auth.password_removed')))).toHaveLength(1);
     expect(await db.system.db.select({ id: authSession.id }).from(authSession).where(eq(authSession.userId, other.id))).toHaveLength(1);
   });
+  it('audits a removal with no actor user as the system', async () => {
+    const gymId = uuidv7();
+    await factory('gyms', gymId);
+    const user = await factory('authUser', gymId);
+    await factory('authAccount', gymId, { userId: user.id, accountId: user.id, password: await passwordAdapter.hash('leftover-password-2') });
+    await factory('authSession', gymId, { userId: user.id });
+    expect(await accounts.forGym(gymId, tx => removeUnprovenPassword(tx, { gymId, userId: user.id, actorUserId: null, clock }))).toBe(true);
+    expect(await db.system.db.select({ id: authSession.id }).from(authSession).where(eq(authSession.userId, user.id))).toEqual([]);
+    const audits = await db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'auth.password_removed')));
+    expect(audits).toMatchObject([{ actorKind: 'system', actorUserId: null, targetType: 'user', targetId: user.id, before: null, after: null }]);
+  });
 });
 
 describe('changeOwnPassword', () => {
