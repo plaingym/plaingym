@@ -212,11 +212,14 @@ describe('Better Auth HTTP containment', () => {
     });
     it('refuses a cross-origin, other-gym or malformed switch and leaves the token usable', async () => {
       const { f, other, link, post, form, open, sessionOf } = await switching(), { url, token } = await link();
-      expect((await post(form({ token }), { origin: 'https://evil.example' })).status).toBe(403);
-      expect((await post(form({ token }), { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
-      expect((await post(form({ token: `${f.otherGymId}.${token.split('.')[1]}` }))).status).toBe(403);
-      expect((await post(JSON.stringify({ token }), { 'content-type': 'application/json' })).status).toBe(400);
-      expect((await post(form({ callbackURL: f.origin + '/admin' }))).status).toBe(400);
+      for (const refused of [await post(form({ token }), { origin: 'https://evil.example' }), await post(form({ token }), { 'sec-fetch-site': 'cross-site' }),
+        await post(form({ token: `${f.otherGymId}.${token.split('.')[1]}` })), await post(form({ callbackURL: f.origin + '/admin' }))]) {
+        expect(refused.status).toBe(303); expect(refused.headers.get('location')).toBe(f.origin + '/login?error=switch_refused');
+        expect(refused.headers.get('cache-control')).toBe('no-store'); expect(refused.headers.get('set-cookie')).toBeNull();
+        expect(await refused.text()).toBe('');
+      }
+      const json = await post(JSON.stringify({ token }), { 'content-type': 'application/json' });
+      expect(json.status).toBe(400); expect(await json.json()).toEqual({ error: 'invalid_request' });
       const signedIn = await open(url, '');
       expect(signedIn.status).toBe(302); expect(await sessionOf(cookies(signedIn))).toBe(other.id);
     });
@@ -226,6 +229,32 @@ describe('Better Auth HTTP containment', () => {
       expect(first.status).toBe(302); expect(await sessionOf(cookies(first))).toBe(other.id);
       const own = await open((await link()).url, cookies(first));
       expect(own.status).toBe(302); expect(cookies(own)).not.toBe(''); expect(await sessionOf(cookies(own))).toBe(other.id);
+    });
+    it('ignores a caller\'s own switch header', async () => {
+      const { f, other, link, sessionOf } = await switching(), header = { 'x-plaingym-login-switch': 'any-value' };
+      const first = await f.a.handler(new Request((await link()).url, { headers: header }));
+      expect(first.status).toBe(302); expect(await sessionOf(cookies(first))).toBe(other.id);
+      const own = await f.a.handler(new Request((await link()).url, { headers: { ...header, cookie: cookies(first) } }));
+      expect(own.status).toBe(302); expect(cookies(own)).not.toBe(''); expect(await sessionOf(cookies(own))).toBe(other.id);
+    });
+    it('counts the page against the address limit on verification and says when to retry', async () => {
+      const { f, cookie, link, open, row, sessionOf } = await switching(), { url, token } = await link();
+      for (let i = 0; i < 20; i++) {
+        const page = await open(url);
+        expect(page.status).toBe(200); expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      }
+      const refused = await open(url);
+      expect(refused.status).toBe(429); expect(cookies(refused)).toBe('');
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(refused.headers.get('retry-after')).toBe(refused.headers.get('x-retry-after'));
+      expect(await row(token)).toBeDefined(); expect(await sessionOf(cookie)).toBe(f.user.id);
+    });
+    it('refuses the page once other verifications used up the address limit', async () => {
+      const { f, link, open } = await switching(), { url } = await link();
+      const invalid = new URL('/api/auth/magic-link/verify', f.origin);
+      invalid.searchParams.set('token', `${f.gymId}.invalid`);
+      for (let i = 0; i < 20; i++) expect((await f.a.handler(new Request(invalid))).status).toBe(302);
+      expect((await open(url)).status).toBe(429);
     });
     it('carries a valid portal claim callback through the page, and only that one', async () => {
       const { f, other, link, open, post, form } = await switching(), code = 'a'.repeat(16) + '.' + 'b'.repeat(43), claim = `${f.origin}/portal/claim?claim=${code}`;

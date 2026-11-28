@@ -177,6 +177,12 @@ export interface BoundSession extends Session {
 }
 /** Internal header naming one HTTP call's account attempt for the account-limit plugin; stripped from callers' requests. */
 const accountAttemptHeader = 'x-plaingym-account-attempt';
+/** Internal header naming one login-link verify's possible switch for the switch-page plugin; stripped from callers' requests. */
+const loginSwitchHeader = 'x-plaingym-login-switch';
+/** Body types a browser's form posts; a refused switch from one goes back to the login page instead of a JSON answer. */
+const formContentTypes = ['application/x-www-form-urlencoded', 'multipart/form-data'];
+/** A signed-in browser's login-link verify: the session's login, and the link the switch page would name. */
+interface LoginSwitch { readonly userId: string; readonly email: string; readonly token: string; readonly callbackURL: string | null }
 /** One password or login-link call's account, and the reservation the plugin made for it. */
 interface AccountAttempt { readonly email: string; readonly path: string; reservation: AccountReservation | null }
 /** Better Auth's cookie names start with this: `__Host-better-auth` over HTTPS (production), `better-auth` otherwise. */
@@ -221,6 +227,9 @@ export function createAuthService(options: AuthServiceOptions) {
       // Each HTTP password or login-link call through this binding, under the random ID `handler` sends in the internal
       // attempt header. Its own entry holds its own reservation, so concurrent calls never release each other's.
       const attempts = new Map<string, AccountAttempt>();
+      // Each login-link verify from a signed-in browser, under the random ID `handler` sends in the internal switch header:
+      // the session's login and the link, for the switch-page plugin. Its entry ends with its call.
+      const switches = new Map<string, LoginSwitch>();
       /**
        * Whether an identity with this address has a staff role or a household login in this gym. A staff address is
        * answered after one query, any other after two.
@@ -247,6 +256,18 @@ export function createAuthService(options: AuthServiceOptions) {
           const result = await reserveAccountAttempt(database(), attempt.path, attempt.email, accountRule, now(), config.tenancy === 'multi' ? gym.gymId : undefined);
           attempt.reservation = result.reservation;
           if (result.retryAfter !== null) return { response: tooManyRequests(result.retryAfter) };
+        },
+      };
+      // A browser signed in as another login keeps its session until it confirms; the page leaves the token unused. It runs
+      // after the address check too, so showing the page counts against the verify's address limit as a sign-in does.
+      const loginSwitch: BetterAuthPlugin = {
+        id: 'login-switch-page',
+        async onRequest(request) {
+          const id = request.headers.get(loginSwitchHeader);
+          const entry = id === null ? undefined : switches.get(id);
+          if (!entry) return;
+          const next = await linkLogin(entry.token);
+          if (next && next.id !== entry.userId) return { response: loginSwitchResponse({ current: entry.email, next: next.email, token: entry.token, callbackURL: entry.callbackURL }) };
         },
       };
       // One instance serves every call but Google's, which builds its own with the gym's current provider.
@@ -353,13 +374,13 @@ export function createAuthService(options: AuthServiceOptions) {
               throw new APIError('SERVICE_UNAVAILABLE', { code: emailUnavailableCode, message: 'Email unavailable', cause: error });
             }
           },
-        }), accountLimit, ...(google ? options.google?.plugins?.(gym) ?? [] : [])],
+        }), accountLimit, loginSwitch, ...(google ? options.google?.plugins?.(gym) ?? [] : [])],
       });
       const auth = build(null);
       function headers(request: Request) {
         const result = new Headers(request.headers);
-        // Callers never supply the client address or an attempt ID: both are set here or by `handler`.
-        for (const key of [...result.keys()]) if (/^(?:forwarded$|x-forwarded-|x-real-ip$|cf-connecting-ip$|x-plaingym-client-ip$|x-plaingym-account-attempt$|host$)/i.test(key)) result.delete(key);
+        // Callers never supply the client address, an attempt ID or a switch ID: each is set here or by `handler`.
+        for (const key of [...result.keys()]) if (/^(?:forwarded$|x-forwarded-|x-real-ip$|cf-connecting-ip$|x-plaingym-client-ip$|x-plaingym-account-attempt$|x-plaingym-login-switch$|host$)/i.test(key)) result.delete(key);
         result.set('x-plaingym-client-ip', gym.clientIp);
         return result;
       }
@@ -389,17 +410,24 @@ export function createAuthService(options: AuthServiceOptions) {
         for (const name of ['callbackURL', 'newUserCallbackURL', 'errorCallbackURL']) result.searchParams.set(name, name === 'errorCallbackURL' ? new URL('/login', origin).href : claim ?? new URL('/admin', origin).href);
         return result;
       }
-      /** Completes a login link from the confirmation page's form, as the token's own login; never one the form names. */
+      /**
+       * Completes a login link from the confirmation page's form, as the token's own login; never one the form names.
+       * A refused form post goes back to the login page, which says the link didn't work; any other body is answered in JSON.
+       */
       async function switchLogin(request: Request): Promise<Response> {
         if (!magicLinkEnabled) return new Response(null, { status: 404 });
+        const contentType = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+        const refuse = (error: string, status: 400 | 403) => formContentTypes.includes(contentType)
+          ? new Response(null, { status: 303, headers: { location: new URL('/login?error=switch_refused', origin).href, 'cache-control': 'no-store' } })
+          : Response.json({ error }, { status });
         const session = await readSession(request);
-        if (session && session.session.gymId !== gym.gymId) return Response.json({ error: 'session_gym_mismatch' }, { status: 403 });
-        if (request.headers.get('origin') !== origin.origin || request.headers.get('sec-fetch-site') === 'cross-site') return Response.json({ error: 'invalid_origin' }, { status: 403 });
+        if (session && session.session.gymId !== gym.gymId) return refuse('session_gym_mismatch', 403);
+        if (request.headers.get('origin') !== origin.origin || request.headers.get('sec-fetch-site') === 'cross-site') return refuse('invalid_origin', 403);
         let form: FormData;
-        try { form = await request.formData(); } catch { return Response.json({ error: 'invalid_request' }, { status: 400 }); }
+        try { form = await request.formData(); } catch { return refuse('invalid_request', 400); }
         const token = form.get('token'), callback = form.get('callbackURL');
-        if (typeof token !== 'string') return Response.json({ error: 'invalid_request' }, { status: 400 });
-        if (!token.startsWith(`${gym.gymId}.`)) return Response.json({ error: 'invalid_token_gym' }, { status: 403 });
+        if (typeof token !== 'string') return refuse('invalid_request', 400);
+        if (!token.startsWith(`${gym.gymId}.`)) return refuse('invalid_token_gym', 403);
         const forwarded = headers(request);
         forwarded.delete('content-type'); forwarded.delete('content-length');
         return forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
@@ -461,16 +489,15 @@ export function createAuthService(options: AuthServiceOptions) {
           if (googleEndpoint && !await options.google!.beforeRequest(request, gym)) return new Response(null, { status: 403 });
           // Reconstruct callbacks and origin from the resolved gym. Never propagate caller-supplied redirects.
           let safeUrl = new URL('/api/auth' + path, origin);
+          let loginSwitchEntry: LoginSwitch | undefined;
           if (path === '/magic-link/verify') {
             const token = url.searchParams.get('token');
             if (!token?.startsWith(`${gym.gymId}.`)) return Response.json({ error: 'invalid_token_gym' }, { status: 403 });
             // A portal claim callback is the only other allowed destination, rebuilt from its validated code.
             const claim = portalClaimCallback(url.searchParams.get('callbackURL'), origin);
-            // A browser signed in as another login keeps its session until it confirms; the page leaves the token unused.
-            if (session) {
-              const next = await linkLogin(token);
-              if (next && next.id !== session.user.id) return loginSwitchResponse({ current: session.user.email, next: next.email, token, callbackURL: claim });
-            }
+            // A signed-in browser's verify may answer the switch page instead: the switch-page plugin decides, after the
+            // address check, from this call's own entry.
+            if (session) loginSwitchEntry = { userId: session.user.id, email: session.user.email, token, callbackURL: claim };
             safeUrl = verifyUrl(token, claim);
           }
           let body: string | undefined;
@@ -488,15 +515,17 @@ export function createAuthService(options: AuthServiceOptions) {
             // The extension owns provider state and callback parameters after validating the gym binding.
             safeUrl.search = url.search;
           }
-          // This call's own entry for the account-limit plugin, found by a fresh ID only this call knows.
+          // This call's own entries for the account-limit and switch-page plugins, each found by a fresh ID only this call knows.
           const forwarded = headers(request);
           const attempt: AccountAttempt | undefined = accountEmail === undefined ? undefined : { email: accountEmail, path, reservation: null };
           const attemptId = attempt ? randomUUID() : undefined;
           if (attempt && attemptId) { attempts.set(attemptId, attempt); forwarded.set(accountAttemptHeader, attemptId); }
+          const switchId = loginSwitchEntry ? randomUUID() : undefined;
+          if (loginSwitchEntry && switchId) { switches.set(switchId, loginSwitchEntry); forwarded.set(loginSwitchHeader, switchId); }
           let response: Response;
           try {
             response = await routed(google ? build(google) : auth, new Request(safeUrl, { method: request.method, headers: forwarded, ...(body ? { body } : {}) }));
-          } finally { if (attemptId) attempts.delete(attemptId); }
+          } finally { if (attemptId) attempts.delete(attemptId); if (switchId) switches.delete(switchId); }
           // Best effort: the session already exists, so a failed release only leaves this success counted like a failure.
           if (path === '/sign-in/email' && response.status === 200 && attempt?.reservation) await releaseAccountAttempt(database(), attempt.reservation).catch(() => undefined);
           forwardedAnswer(response);

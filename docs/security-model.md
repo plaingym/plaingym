@@ -369,7 +369,9 @@ the person's own.
   works once. A browser already signed in as another login keeps its session: the
   link shows a page naming both addresses, with no script, and signs in only when
   its button posts the token (from the gym's own origin) to
-  `/api/auth/magic-link/switch`. Showing the page leaves the token unused.
+  `/api/auth/magic-link/switch`. Showing the page leaves the token unused, and
+  counts against the verification's per-address limit as a sign-in does. A
+  refused switch from the page's form goes back to `/login?error=switch_refused`.
 * **Passwords** are for self-hosted installs without email. `AUTH_PASSWORD_LOGIN`
   is `auto` (on only for a gym with no SMTP), `on` or `off`; multi-gym mode
   requires `off`. Hashes are Argon2id (19 MiB, two passes) with a random salt,

@@ -56,6 +56,7 @@ describe('a sign-in that came back with an error', () => {
     ['failed_to_create_user', "That sign-in link didn't work. Request a new one below."],
     ['failed_to_create_session', "That sign-in link didn't work. Request a new one below."],
     ['user_not_found', "That sign-in link didn't work. Request a new one below."],
+    ['switch_refused', "That sign-in link didn't work. Request a new one below."],
   ])('explains the email link code %s without mentioning Google', async (code, message) => {
     start('/login?error=' + code);
     expect((await screen.findByRole('alert')).textContent).toBe(message);

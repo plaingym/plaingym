@@ -23,6 +23,8 @@ const returnedErrors: Record<string, string> = {
   INVALID_TOKEN: 'shell/shell:linkUsed', EXPIRED_TOKEN: 'shell/shell:linkUsed', ATTEMPTS_EXCEEDED: 'shell/shell:linkUsed',
   new_user_signup_disabled: 'shell/shell:linkNoAccount',
   failed_to_create_user: 'shell/shell:linkFailed', failed_to_create_session: 'shell/shell:linkFailed', user_not_found: 'shell/shell:linkFailed',
+  // The server's own code for a refused switch from its sign-in switch page (`switchLogin` in the server's auth service).
+  switch_refused: 'shell/shell:linkFailed',
 };
 /**
  * Only the server's own email-unavailable answer (`emailUnavailableCode` in `apps/server/src/infra/auth/service.ts`)
