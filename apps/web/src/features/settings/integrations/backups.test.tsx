@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { confirmKeyLabels } from '../../setup/backup-key.js';
 import type { Integrations } from '@plaingym/shared/contracts';
 import { health, integrations, refusal, renderSection, reply, serve } from './fixtures.test-helper.js';
 import { destinationCheckTimeoutMs } from './backups.js';
-import { saveTimeoutMs } from '../gym-settings.js';
+import { gymSettingsKey, saveTimeoutMs } from '../gym-settings.js';
 import { holdTimeouts, stalledRequests } from '../save-timeout.test-helper.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../../lib/api.js', () => ({ api: client, createApiClient: () => client }));
@@ -18,6 +20,16 @@ const pending: Integrations = { ...configured, revision: 5, backups: { ...config
 let current: Integrations;
 beforeEach(() => { for (const fn of Object.values(client)) fn.mockReset(); current = integrations; serve(client.GET, () => current, health(null, '2026-11-02T11:00:00Z')); });
 afterEach(cleanup);
+const newCache = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The gym settings fail to read again under the section shown from `cache`; the returned function makes them readable. */
+async function failGymRead(cache: QueryClient) {
+  await vi.waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+  const served = client.GET.getMockImplementation()!;
+  client.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(500) : served(path));
+  await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+  expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+  return () => { client.GET.mockImplementation(served); };
+}
 
 describe('Settings → Backups', () => {
   it('enables Back up now immediately when a first backup key is confirmed', async () => {
@@ -317,6 +329,29 @@ describe('Settings → Backups', () => {
     await user.click(within(form).getByRole('button', { name: 'Generate backup key' }));
     expect(client.POST).toHaveBeenCalledWith('/api/settings/integrations/backups', { signal: expect.any(AbortSignal), body: { revision: 3, destination: {
       endpoint: 'https://account.r2.cloudflarestorage.com', region: 'auto', bucket: 'o1test', accessKeyId: 'access-id', secretAccessKey: 'access-secret' } } });
+  });
+  it('offers no backup change while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    const user = userEvent.setup();
+    /** Shows `value`, opens its form with `opener`, fails the gym read and returns the form's submit, disabled. */
+    const failedForm = async (value: Integrations, opener: string | null, submit: string) => {
+      current = value;
+      const cache = newCache(); renderSection(undefined, cache);
+      if (opener) await user.click(await screen.findByRole('button', { name: opener }));
+      const button = await screen.findByRole('button', { name: submit });
+      const readable = await failGymRead(cache);
+      await vi.waitFor(() => expect(button.matches(':disabled')).toBe(true));
+      return { button, readable };
+    };
+    const credentials = await failedForm(configured, 'Change storage credentials', 'Check and save credentials');
+    credentials.readable();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(credentials.button.matches(':disabled')).toBe(false));
+    cleanup();
+    (await failedForm(configured, 'Change destination or key', 'Generate backup key')).readable();
+    cleanup();
+    await failedForm(pending, null, confirmKeyLabels.submit());
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PUT).not.toHaveBeenCalled();
   });
   it('has no backups part in multi-gym mode, and only the SMS cap is editable in a sandbox', async () => {
     current = { ...integrations, backups: null }; renderSection();

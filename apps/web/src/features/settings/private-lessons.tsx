@@ -70,6 +70,9 @@ export function PrivateLessonSettings() {
   // ends it, and what to say about the save then.
   const [unread, setUnread] = useState<{ at: number; say: 'conflict' | 'conflictKept' | 'timeout' } | null>(null);
   const stale = query.isError && query.dataUpdatedAt === unread?.at;
+  // After a retry, nothing is typed until a rules read answers: its values may replace the input.
+  const [retried, setRetried] = useState<{ data: number; error: number } | null>(null);
+  const rereading = retried !== null && query.dataUpdatedAt === retried.data && query.errorUpdatedAt === retried.error;
   // The failure shows at the top of the section: bring it into view for a reader down at the Save button.
   const staleBox = useRevealed<HTMLDivElement>(stale);
   // A later read worked. Its values may have replaced the typed ones, so say what became of the save.
@@ -91,7 +94,11 @@ export function PrivateLessonSettings() {
     if (!form) return;
     setDraft({ form: { ...form, ...changes }, base, epoch: gym.epoch }); setMessage('');
   }
-  function reload() { setMessage(''); setDraft(null); setInvalid([]); gym.reload(); void query.refetch(); }
+  function reload() {
+    setMessage(''); setDraft(null); setInvalid([]);
+    setRetried({ data: query.dataUpdatedAt, error: query.errorUpdatedAt });
+    gym.reload(); void query.refetch();
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setMessage('');
     if (!saved || !form) return;
@@ -160,9 +167,9 @@ export function PrivateLessonSettings() {
       <ErrorState message={text(!stale ? 'error' : unread?.say === 'timeout' ? 'timeoutReloadFailed' : 'conflictReloadFailed')}
         onRetry={gym.failed ? reload : () => void query.refetch()}/>
     </div>}
-    {/* While the gym settings or the rules can't be read again, nothing is typed over values a retry will replace. */}
+    {/* While the gym settings or the rules can't be read again, or a retry still waits for the rules, nothing is typed over values it will replace. */}
     <form noValidate onSubmit={(event) => void save(event)} aria-label={text('title')}>
-      <fieldset disabled={busy || stale || gym.failed} className="grid min-w-0 gap-4">
+      <fieldset disabled={busy || stale || gym.failed || rereading} className="grid min-w-0 gap-4">
         <div className="min-w-0">
           <CheckboxField label={text('enabled')} checked={form.enabled} aria-describedby={form.enabled ? undefined : id + 'off'}
             onChange={(event) => change({ enabled: event.target.checked })}/>

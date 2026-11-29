@@ -98,7 +98,7 @@ export function SmsIntegrationSection({ sms, editable, state }: { sms: SmsIntegr
       <p className="text-sm text-muted-foreground">{label('hint')}</p>
       <div className="flex flex-col items-start gap-3 sm:flex-row">
         {!open && <Button variant="outline" onClick={() => { setOpen(true); setMessage(null); }}>{label(sms.configured ? 'change' : 'connect')}</Button>}
-        {(sms.configured || sms.unreadable) && <Button variant="outline" disabled={busy} onClick={() => { setMessage(null); setConfirming(true); }}>{label('remove')}</Button>}
+        {(sms.configured || sms.unreadable) && <Button variant="outline" disabled={busy || state.gymFailed} onClick={() => { setMessage(null); setConfirming(true); }}>{label('remove')}</Button>}
       </div>
       {confirming && <Dialog title={removal('sms.title')} closeLabel={removal('close')} onClose={() => setConfirming(false)}>
         <div className="space-y-4">
@@ -106,7 +106,7 @@ export function SmsIntegrationSection({ sms, editable, state }: { sms: SmsIntegr
           <p>{removal('sms.secret')}</p>
         </div>
         <DialogActions>
-          <Button variant="destructive" onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
+          <Button variant="destructive" disabled={state.gymFailed} onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
           <DialogCancel variant="outline">{removal('cancel')}</DialogCancel>
         </DialogActions>
       </Dialog>}
@@ -133,7 +133,7 @@ export function SmsIntegrationSection({ sms, editable, state }: { sms: SmsIntegr
           <p className="text-sm text-muted-foreground">{label('testHint')}</p>
           {testNumberHint && <p className="text-sm text-muted-foreground">{testNumberHint}</p>}
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Button type="submit">{label(busy ? 'saving' : 'save')}</Button>
+            <Button type="submit" disabled={state.gymFailed}>{label(busy ? 'saving' : 'save')}</Button>
             <Button variant="outline" onClick={() => setOpen(false)}>{label('cancel')}</Button>
           </div>
         </fieldset>

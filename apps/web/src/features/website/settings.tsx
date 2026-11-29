@@ -147,16 +147,16 @@ export function WebsiteSettings() {
     <p className="text-sm text-muted-foreground">{text('help')}</p>
     {gym.settings?.websiteEnabled === false && <p className="text-sm text-muted-foreground">{text('unpublished')}</p>}
     <FormMessage message={shown}/>
-    {failed && <ErrorState message={text('error')} onRetry={() => void load()} retryLabel={text('reload')}/>}
+    {(failed || gym.failed) && <ErrorState message={text('error')} onRetry={() => { if (gym.failed) gym.reload(); if (failed) void load(); }} retryLabel={text('reload')}/>}
     <section className="space-y-3" aria-label={text('logo')}>
       <h3 className="text-base font-semibold">{text('logo')}</h3>
       {data.logoVersion ? <img src={'/public/pages/logo/' + data.logoVersion} alt={text('logoPreview')} className="h-20 w-20 rounded-md border border-border bg-white object-contain p-1"/>
         : <p className="text-sm text-muted-foreground">{text('noLogo')}</p>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <Label className="grid min-w-0 flex-1 gap-2">{text(data.logo ? 'replaceLogo' : 'uploadLogo')}
-          <Input type="file" accept="image/png,image/jpeg,image/webp" className="py-2" disabled={busy}
+          <Input type="file" accept="image/png,image/jpeg,image/webp" className="py-2" disabled={busy || gym.failed}
             onChange={(event) => { const input = event.currentTarget; void upload(input.files?.[0], 'logo').finally(() => { input.value = ''; }); }}/></Label>
-        {data.logo && <Button type="button" variant="outline" disabled={busy}
+        {data.logo && <Button type="button" variant="outline" disabled={busy || gym.failed}
           onClick={() => void run((revision, signal) => api.DELETE('/api/website/logo', { body: { revision }, signal }), 'logoRemoved', 'logo')}>{text('removeLogo')}</Button>}
       </div>
     </section>
@@ -199,7 +199,7 @@ export function WebsiteSettings() {
     </form>
     <div className="space-y-3 border-t border-border pt-6">
       <Label className="grid min-w-0 gap-2">{text('addPhoto')}
-        <Input type="file" accept="image/png,image/jpeg,image/webp" className="py-2" disabled={busy || data.photos.length >= maxPhotos}
+        <Input type="file" accept="image/png,image/jpeg,image/webp" className="py-2" disabled={busy || gym.failed || data.photos.length >= maxPhotos}
           onChange={(event) => { const input = event.currentTarget; void upload(input.files?.[0], 'photo').finally(() => { input.value = ''; }); }}/></Label>
       <p className="text-sm text-muted-foreground">{text(data.photos.length >= maxPhotos ? 'photosFull' : 'addPhotoHelp')}</p>
     </div>

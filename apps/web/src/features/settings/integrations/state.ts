@@ -34,6 +34,7 @@ const reasonOf = (body: unknown) => {
  * The gym's email, SMS, payments and backups. Every change goes through the settings page's save queue with the page's one
  * gym revision, so it neither stales nor is staled by the other sections; its reply carries the new revision, which the
  * shared settings adopt, and the integrations it returns replace the ones shown. A 409 reloads both.
+ * `gymFailed`: the gym settings couldn't be read again, so a change would send nothing.
  */
 export function useIntegrations() {
   const cache = useQueryClient(), gym = useGymSettings();
@@ -50,7 +51,7 @@ export function useIntegrations() {
     if (saved.status === 409 || reason === 'operator_managed') await query.refetch();
     return { status: saved.status, reason, result: null, moved: saved.moved };
   }
-  return { integrations: query.data, gymId: gym.settings?.id, ready: Boolean(query.data && gym.settings), failed: query.isError || gym.failed, reload, change };
+  return { integrations: query.data, gymId: gym.settings?.id, ready: Boolean(query.data && gym.settings), failed: query.isError || gym.failed, gymFailed: gym.failed, reload, change };
 }
 /** Picks a reply whose data is the integrations themselves. */
 export const integrationsOf = (data: unknown) => ({ integrations: parseResponse(integrationsResponseSchema, data).data, result: null });

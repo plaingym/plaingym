@@ -73,6 +73,46 @@ describe('website settings', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save website' }).matches(':disabled')).toBe(false));
   });
 
+  const readableGym = () => client.GET.mockImplementation(async (path: string) => path === '/api/website' ? reply(200, { data: stored }) : reply(200, { data: { ...gym, revision: stored.revision } }));
+  async function failGymRead() {
+    await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+    client.GET.mockImplementation(async (path: string) => path === '/api/website' ? reply(200, { data: stored }) : reply(500));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+  }
+  it('says why while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    const failure = 'The website settings could not be loaded or saved. Try again.';
+    start();
+    await screen.findByRole('textbox', { name: 'Tagline' });
+    await failGymRead();
+    expect(await screen.findByText(failure)).toBeDefined();
+    readableGym();
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    await waitFor(() => expect(screen.queryByText(failure)).toBeNull());
+    // The error's own button reads the gym again.
+    await failGymRead();
+    await screen.findByText(failure);
+    readableGym();
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.queryByText(failure)).toBeNull());
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success');
+  });
+
+  it('offers no logo or photo change while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    stored = { ...website, logo: true, logoVersion: '123456abcdef' };
+    start();
+    await screen.findByRole('textbox', { name: 'Tagline' });
+    const controls = () => [screen.getByLabelText('Replace the logo (PNG, JPEG or WebP)'), screen.getByRole('button', { name: 'Remove logo' }),
+      screen.getByLabelText('Add a photo (PNG, JPEG or WebP)')];
+    await failGymRead();
+    await waitFor(() => expect(controls().map((control) => control.matches(':disabled'))).toEqual([true, true, true]));
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.DELETE).not.toHaveBeenCalled();
+    readableGym();
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    await waitFor(() => expect(controls().map((control) => control.matches(':disabled'))).toEqual([false, false, false]));
+  });
+
   it('saves text and photo order without sending a stored legacy accent or rereading the website', async () => {
     stored = { ...website, accentColor: '#abcdef' };
     const user = userEvent.setup();

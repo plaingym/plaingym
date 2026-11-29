@@ -10,6 +10,7 @@ import { Route as SettingsRoute } from '../../routes/admin/settings/index.js';
 import { createRegistries } from '../../lib/registries.js';
 import { PrivateLessonSettings, privateLessonSettingsKey } from './private-lessons.js';
 import { DropInSettings } from './drop-in.js';
+import { gymSettingsKey } from './gym-settings.js';
 import { holdTimeouts, stalledRequests } from './save-timeout.test-helper.js';
 const SettingsPage = SettingsRoute.options.component!;
 
@@ -397,6 +398,37 @@ describe('private lesson settings', () => {
       await user.click(screen.getByRole('button', { name: 'Try again' }));
       await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
       await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
+    } finally { timers.restore(); }
+  });
+  it('keeps the fields disabled after a retry until the rules are read again too', async () => {
+    const timers = holdTimeouts();
+    let failing = false;
+    client.GET.mockImplementation(async (url: string) => url !== path && failing ? reply(500)
+      : reply(200, { data: url === path ? stored.rules : stored.gym }));
+    try {
+      client.PATCH.mockImplementation(stalledRequests().answer);
+      const user = userEvent.setup(); start();
+      const days = await field('Booking window (days ahead)');
+      const before = timers.held();
+      await user.click(saveButton());
+      await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+      expect(timers.held()).toBeGreaterThan(before);
+      move({ windowDays: 90 }); failing = true;
+      timers.expire();
+      expect(await screen.findByText('The request failed. Please try again.')).toBeDefined();
+      expect(await screen.findByText(/took too long/)).toBeDefined();
+      expect(days.matches(':disabled')).toBe(true);
+      const rules = Promise.withResolvers<void>();
+      failing = false;
+      client.GET.mockImplementation(async (url: string) => url === path ? (await rules.promise, reply(200, { data: stored.rules }))
+        : reply(200, { data: stored.gym }));
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await vi.waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+      await act(() => new Promise<void>((resolve) => { setTimeout(resolve); }));
+      expect(days.matches(':disabled')).toBe(true);
+      rules.resolve();
+      await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
+      expect(days.value).toBe('90');
     } finally { timers.restore(); }
   });
   it('reads again when its first read answers after another section has saved', async () => {

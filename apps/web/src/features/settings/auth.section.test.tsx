@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { googleCallbackPath, type GoogleLogin } from '@plaingym/shared/contracts';
-import { GoogleLoginSettings } from './auth.js';
+import { GoogleLoginSettings, googleLoginKey } from './auth.js';
 import { registration } from './auth.registrations.js';
 import { gymSettingsKey } from './gym-settings.js';
 import { refusal, reply, settings } from './integrations/fixtures.test-helper.js';
@@ -301,6 +301,56 @@ describe('Settings → Google sign-in', () => {
     server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: settings }) : reply(200, { data: google }));
     await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
     await waitFor(() => expect(button.matches(':disabled')).toBe(false));
+  });
+  const readSettings = () => server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: settings }) : reply(200, { data: google }));
+  async function failGymRead() {
+    await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(500) : reply(200, { data: google }));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+  }
+  /** Lets the query cache's batched notifications reach the screen, before asserting what it doesn't show. */
+  const settle = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve); }));
+  it('says why while the gym settings can\'t be read again, with a retry, unless there is nothing to save', async () => {
+    const failure = 'That didn\'t work. Please try again.';
+    section();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await failGymRead();
+    expect(await screen.findByText(failure)).toBeDefined();
+    readSettings();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(failure)).toBeNull());
+    await waitFor(() => expect(save.matches(':disabled')).toBe(false));
+    cleanup();
+    google = { ...off, source: 'install', editable: false };
+    section();
+    await screen.findByRole('heading', { name: 'Google sign-in' });
+    await failGymRead();
+    await settle();
+    expect(screen.queryByText(failure)).toBeNull();
+  });
+  it('offers no turn-off from the open dialog while the gym settings can\'t be read again', async () => {
+    google = { ...off, source: 'gym', clientId: 'gym-client', clientSecretSet: true };
+    section();
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn off Google sign-in' }));
+    await failGymRead();
+    await waitFor(() => expect(within(removeDialog()).getByRole('button', { name: 'Turn off Google sign-in' }).matches(':disabled')).toBe(true));
+    await confirmRemove();
+    expect(server.DELETE).not.toHaveBeenCalled();
+  });
+  it('keeps the section when a later read of the Google settings fails, and says so only with nothing to show', async () => {
+    const failure = 'Google sign-in settings could not be loaded.';
+    section();
+    expect(await screen.findByLabelText('Client secret')).toBeDefined();
+    await act(() => cache.fetchQuery({ queryKey: googleLoginKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    await settle();
+    expect(cache.getQueryState(googleLoginKey)?.status).toBe('error');
+    expect(screen.getByLabelText('Client secret')).toBeDefined();
+    expect(screen.queryByText(failure)).toBeNull();
+    cleanup();
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: settings }) : reply(500));
+    section();
+    expect(await screen.findByText(failure)).toBeDefined();
   });
   it('aborts a save that times out', async () => {
     section();

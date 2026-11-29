@@ -119,7 +119,7 @@ export function BackupsIntegrationSection({ backups, lastSnapshot, state }: { ba
         <Field name="privateKey" type="password" text={confirmKeyLabels.field()}/>
         <CheckboxField required label={label('savedKey')}/>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button type="submit">{busy ? confirmKeyLabels.checking() : confirmKeyLabels.submit()}</Button>
+          <Button type="submit" disabled={state.gymFailed}>{busy ? confirmKeyLabels.checking() : confirmKeyLabels.submit()}</Button>
           <Button type="button" variant="outline" onClick={() => { setCreated(null); setCredentialsOpen(false); setBucketNote(null); setOpen(true); }}>{label('start')}</Button>
         </div>
       </fieldset>
@@ -137,7 +137,7 @@ export function BackupsIntegrationSection({ backups, lastSnapshot, state }: { ba
           { bucket: backups.destination.bucket })}</p>}
         <Field name="accessKeyId" idPrefix="integrations-backup-credentials-"/>
         <Field name="secretAccessKey" type="password" idPrefix="integrations-backup-credentials-"/>
-        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit">{label(busy ? 'checking' : 'replaceCredentials')}</Button></div>
+        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" disabled={state.gymFailed}>{label(busy ? 'checking' : 'replaceCredentials')}</Button></div>
       </fieldset>
     </form>}
     {open && <form onSubmit={generate} aria-label={label(backups.configured ? 'change' : 'setUp')}>
@@ -148,7 +148,7 @@ export function BackupsIntegrationSection({ backups, lastSnapshot, state }: { ba
         <Field name="bucket" value={backups.destination?.bucket} onChange={() => setBucketNote(null)}/>
         <Field name="accessKeyId"/>
         <Field name="secretAccessKey" type="password"/>
-        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit">{label(busy ? 'generating' : 'generate')}</Button></div>
+        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" disabled={state.gymFailed}>{label(busy ? 'generating' : 'generate')}</Button></div>
       </fieldset>
     </form>}
   </div>;

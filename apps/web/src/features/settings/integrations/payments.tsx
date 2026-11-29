@@ -128,7 +128,7 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
         <p className="text-sm text-muted-foreground">{label('switchFinal')}</p>
         <CheckboxField required label={label('switchConfirm')}/>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button type="submit">{label(busy ? 'switching' : 'switch')}</Button>
+          <Button type="submit" disabled={state.gymFailed}>{label(busy ? 'switching' : 'switch')}</Button>
           <Button type="button" variant="outline" onClick={() => { setSwitchKey(null); setMessage(null); }}>{label('switchCancel')}</Button>
         </div>
       </fieldset>
@@ -141,7 +141,7 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
           <Input id="integrations-stripe-key" name="restrictedKey" type="password" autoComplete="off" spellCheck={false} required
             value={key} onChange={(event) => setKey(event.target.value)}/>
         </div>
-        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit">{label(busy ? 'saving' : 'save')}</Button></div>
+        <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" disabled={state.gymFailed}>{label(busy ? 'saving' : 'save')}</Button></div>
       </fieldset>
     </form>}
   </div>;

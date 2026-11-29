@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { gymSettingsKey } from '../gym-settings.js';
 import type { Integrations } from '@plaingym/shared/contracts';
 import { createRegistries } from '../../../lib/registries.js';
 import { IntegrationsSettings } from './section.js';
@@ -31,6 +33,17 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await user.type(within(form).getByLabelText('Sender address'), 'desk@gym.test');
   await user.type(within(form).getByLabelText('Send the test email to'), 'owner@gym.test');
   return form;
+}
+
+const newCache = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The gym settings fail to read again under the section shown from `cache`; the returned function makes them readable. */
+async function failGymRead(cache: QueryClient) {
+  await vi.waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+  const served = client.GET.getMockImplementation()!;
+  client.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(500) : served(path));
+  await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+  expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+  return () => { client.GET.mockImplementation(served); };
 }
 
 async function confirmRemoval(user: ReturnType<typeof userEvent.setup>, name = noEmailRemoval) {
@@ -278,5 +291,28 @@ describe('Settings → Email', () => {
     client.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: { ...settings, revision: 4 } }) : read(path));
     await confirmRemoval(user);
     await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain('The latest saved settings are shown'));
+  });
+  it('offers no save or removal while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    current = gymEmail;
+    const user = userEvent.setup(), first = newCache(); renderSection(undefined, first);
+    await user.click(await screen.findByRole('button', { name: noEmailRemoval }));
+    const restore = await failGymRead(first);
+    await vi.waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: noEmailRemoval }).matches(':disabled')).toBe(true));
+    cleanup(); restore();
+
+    const cache = newCache(); renderSection(undefined, cache);
+    await user.click(await screen.findByRole('button', { name: 'Change SMTP settings' }));
+    const readable = await failGymRead(cache);
+    expect(await screen.findByText('The request failed. Please try again.')).toBeDefined();
+    const send = screen.getByRole('button', { name: 'Send test email and save' });
+    expect(send.matches(':disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: noEmailRemoval }).matches(':disabled')).toBe(true);
+    expect(screen.getByLabelText('SMTP username').matches(':disabled')).toBe(false);
+    expect(client.PUT).not.toHaveBeenCalled();
+    expect(client.DELETE).not.toHaveBeenCalled();
+    readable();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(send.matches(':disabled')).toBe(false));
+    expect(screen.queryByText('The request failed. Please try again.')).toBeNull();
   });
 });

@@ -92,7 +92,7 @@ export function GoogleLoginSettings() {
   const [busy, setBusy] = useState<'save' | 'remove' | null>(null), [message, setMessage] = useState<Message | null>(null), [open, setOpen] = useState(false);
   const [rejected, setRejected] = useState(false), [confirming, setConfirming] = useState(false);
   const removing = useRef(false);
-  if (query.isError) return <ErrorState message={label('loadError')} onRetry={() => void query.refetch()} retryLabel={label('reload')}/>;
+  if (query.isError && !query.data) return <ErrorState message={label('loadError')} onRetry={() => void query.refetch()} retryLabel={label('reload')}/>;
   const google = query.data;
   if (!google || !googleSectionListed(google)) return null;
 
@@ -149,6 +149,7 @@ export function GoogleLoginSettings() {
     {google.installProblem && <Alert variant={google.source === 'gym' ? 'info' : 'error'} role="note">{label('installProblem.' + google.installProblem.reason, { variable: google.installProblem.variable })}</Alert>}
     {google.unreadable && <p role="alert" className="text-sm">{label('unreadable')}</p>}
     <FormMessage message={message}/>
+    {gym.failed && google.editable && <ErrorState message={label('error')} onRetry={gym.reload}/>}
     <GoogleRedirect/>
     {(google.source === 'gym' || google.unreadable) && <div className="grid min-w-0 gap-2">
       {google.removeBlocked && <p className="text-sm text-muted-foreground">{label('onlySignIn')}</p>}
@@ -175,7 +176,7 @@ export function GoogleLoginSettings() {
         <p>{label('turnOffSecret')}</p>
       </div>
       <DialogActions>
-        <Button variant="destructive" onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
+        <Button variant="destructive" disabled={gym.failed} onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
         <DialogCancel variant="outline">{label('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}

@@ -90,7 +90,7 @@ export function EmailIntegrationSection({ email, editable, singleGym, state }: {
       {(email.source === 'gym' || email.unreadable) && <div className="grid min-w-0 gap-2">
         {email.removeBlocked ? <p className="text-sm text-muted-foreground">{label('onlySignIn')}</p>
           : removeChangesSignIn && <p className="text-sm">{text('email.signInChangesOnRemove', { methods: methods(email.signInAfterRemove!) })}</p>}
-        <div><Button type="button" variant="outline" disabled={busy !== null || email.removeBlocked} onClick={() => { setMessage(null); setConfirming(true); }}>
+        <div><Button type="button" variant="outline" disabled={busy !== null || email.removeBlocked || state.gymFailed} onClick={() => { setMessage(null); setConfirming(true); }}>
           {label(busy === 'remove' ? 'removing' : email.signInAfterRemove?.magicLink ? 'remove' : 'removeNone')}</Button></div>
       </div>}
       {confirming && !email.removeBlocked && <Dialog title={removal('email.title')} closeLabel={removal('close')} onClose={() => setConfirming(false)}>
@@ -100,7 +100,7 @@ export function EmailIntegrationSection({ email, editable, singleGym, state }: {
           <p>{removal('email.secret')}</p>
         </div>
         <DialogActions>
-          <Button variant="destructive" onClick={() => { setConfirming(false); void remove(); }}>
+          <Button variant="destructive" disabled={state.gymFailed} onClick={() => { setConfirming(false); void remove(); }}>
             {label(busy === 'remove' ? 'removing' : email.signInAfterRemove?.magicLink ? 'remove' : 'removeNone')}</Button>
           <DialogCancel variant="outline">{removal('cancel')}</DialogCancel>
         </DialogActions>
@@ -136,7 +136,7 @@ export function EmailIntegrationSection({ email, editable, singleGym, state }: {
             <CheckboxField required label={label('confirmSignIn')}/>
           </>}
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Button type="submit">{label(busy === 'save' ? 'saving' : 'save')}</Button>
+            <Button type="submit" disabled={state.gymFailed}>{label(busy === 'save' ? 'saving' : 'save')}</Button>
           </div>
         </fieldset>
       </form>}

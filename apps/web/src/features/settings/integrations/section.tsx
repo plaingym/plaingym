@@ -40,6 +40,7 @@ export function IntegrationsSettings() {
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
     <p className="text-sm text-muted-foreground">{text(sandbox ? 'sandbox' : integrationsEditable ? 'intro' : 'operatorManaged')}</p>
+    {state.failed && <ErrorState message={text('error')} onRetry={state.reload}/>}
     <div className="divide-y divide-border">
       {!sandbox && <div className="pb-6"><EmailIntegrationSection email={email} editable={integrationsEditable} singleGym={backups !== null} state={state}/></div>}
       <div className="py-6"><SmsIntegrationSection sms={sms} editable={!sandbox && integrationsEditable} state={state}/></div>

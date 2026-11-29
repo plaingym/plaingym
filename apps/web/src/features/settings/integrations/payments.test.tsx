@@ -2,7 +2,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
-import { focusManager } from '@tanstack/react-query';
+import { focusManager, QueryClient } from '@tanstack/react-query';
+import { gymSettingsKey } from '../gym-settings.js';
 import userEvent from '@testing-library/user-event';
 import type { Integrations } from '@plaingym/shared/contracts';
 import { health, integrations, refusal, renderSection, reply, serve, settings } from './fixtures.test-helper.js';
@@ -18,6 +19,16 @@ let current: Integrations;
 beforeEach(() => { for (const fn of Object.values(client)) fn.mockReset(); current = integrations; serve(client.GET, () => current, health('2026-11-02T11:00:00Z', null)); });
 afterEach(cleanup);
 const form = async () => screen.findByRole('form', { name: 'Payments' });
+const newCache = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The gym settings fail to read again under the section shown from `cache`; the returned function makes them readable. */
+async function failGymRead(cache: QueryClient) {
+  await vi.waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+  const served = client.GET.getMockImplementation()!;
+  client.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(500) : served(path));
+  await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+  expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+  return () => { client.GET.mockImplementation(served); };
+}
 async function submit(user: ReturnType<typeof userEvent.setup>, key: string) {
   const payments = await form();
   await user.type(within(payments).getByLabelText('Restricted Stripe key'), key);
@@ -276,5 +287,27 @@ describe('Settings → Payments', () => {
       expect(stalled.signals[0]!.aborted).toBe(true);
       expect((await screen.findByRole('alert')).textContent).toContain('may still have gone through');
     } finally { timers.restore(); }
+  });
+  it('offers no key check or live switch while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    current = connected;
+    const user = userEvent.setup(), first = newCache(); renderSection(undefined, first);
+    const payments = await form();
+    const readable = await failGymRead(first);
+    const check = within(payments).getByRole('button', { name: 'Check and save key' });
+    await vi.waitFor(() => expect(check.matches(':disabled')).toBe(true));
+    expect(within(payments).getByLabelText('Restricted Stripe key').matches(':disabled')).toBe(false);
+    readable();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(check.matches(':disabled')).toBe(false));
+    expect(client.PUT).not.toHaveBeenCalled();
+    cleanup();
+
+    const cache = newCache(); renderSection(undefined, cache);
+    client.PUT.mockResolvedValueOnce(refusal(409, 'restrictedKey', 'mode_locked'));
+    await submit(user, 'rk_live_abc123');
+    const confirm = await screen.findByRole('form', { name: 'Switch to live mode' });
+    await failGymRead(cache);
+    await vi.waitFor(() => expect(within(confirm).getByRole('button', { name: 'Clear test data and switch to live' }).matches(':disabled')).toBe(true));
+    expect(client.PUT).toHaveBeenCalledTimes(1);
   });
 });
