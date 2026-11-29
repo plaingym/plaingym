@@ -108,6 +108,32 @@ demo_auto_schedule() {
   demo_state_set night "$(TZ="$zone" date +%F)"
   demo_state_set night_at "$(date -u +%s)"
 }
+# A nightly built from a commit after a release's can still sort below that release, so an automatic update from a
+# nightly to a release takes it only when the two have the same signed migrations or the release's commit contains
+# the nightly's; otherwise the release's older code would run on a database the nightly's migrations changed.
+demo_check_release_not_older() {
+  local running="$work/running-$from_version" running_migrations compare_status
+  mkdir -p "$running"
+  [ -f "$ROOT/prerelease-signing.pem" ] || demo_auto_finish skipped no_prerelease_key
+  { download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt" "$running/manifest" \
+    && download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt.sig" "$running/manifest.sig"; } \
+    || demo_auto_finish skipped running_manifest_unavailable
+  # manifest_check sets globals (the floor among them), so it runs in a subshell.
+  { manifest_verify "$ROOT/prerelease-signing.pem" "$running/manifest" "$running/manifest.sig" \
+    && (manifest_check "$running/manifest" "$from_version") \
+    && [ "$(manifest_value "$running/manifest" channel)" = prerelease ]; } || demo_auto_finish skipped running_manifest_invalid
+  running_migrations=$(manifest_value "$running/manifest" migrations)
+  [ "$running_migrations" != "$(manifest_value "$release_work/manifest" migrations)" ] || return 0
+  # GitHub's compare of BASE...HEAD is "ahead" or "identical" exactly when BASE is an ancestor of HEAD.
+  download "https://api.github.com/repos/$repository/compare/$(manifest_value "$running/manifest" revision)...$(manifest_value "$release_work/manifest" revision)?per_page=1" \
+    "$running/compare.json" 20000000 || demo_auto_finish skipped release_compare_unavailable
+  compare_status=$(python3 -c 'import json,sys
+status=json.load(open(sys.argv[1])).get("status")
+if not isinstance(status,str): raise ValueError("Invalid comparison")
+print(status)' "$running/compare.json") || demo_auto_finish skipped release_compare_invalid
+  case "$compare_status" in ahead|identical) ;; *) demo_auto_finish skipped release_older_than_running ;; esac
+}
+
 demo_prepare_release() {
   release_work="$work/$tag"
   mkdir "$release_work"
@@ -129,6 +155,9 @@ demo_prepare_release() {
   [ -n "$floor" ] || floor=$(default_rollback_floor "$tag")
   if [ "$automatic" = true ]; then
     version_at_least "$from_version" "$floor" || demo_auto_finish skipped rollback_floor_above_running
+    if [[ "$from_version" =~ $nightly_version_pattern ]] && ! [[ "$tag" =~ $nightly_version_pattern ]]; then
+      demo_check_release_not_older
+    fi
   fi
   image=$(manifest_value "$release_work/manifest" image)
   digest=$(manifest_value "$release_work/manifest" digest)

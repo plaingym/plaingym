@@ -4,11 +4,12 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 
-from test_auto_update import DEPLOY, DIGEST, IMAGE, UpdateFixture
+from test_auto_update import DEPLOY, DIGEST, IMAGE, UpdateFixture, executable
 
 ORDER = ["v1.0.9", "v1.1.0-nightly.1", "v1.1.0-nightly.2", "v1.1.0-nightly.10", "v1.1.0", "v1.1.1", "v1.2.0-nightly.1"]
 
@@ -389,14 +390,46 @@ class NightlyTests(UpdateFixture):
     def setUp(self):
         super().setUp()
         self.original = self.initial
+        # GitHub's commit comparison answers from compare.json ({"BASE...HEAD": status}); other URLs reach the fixture.
+        (self.bin / "curl").rename(self.bin / "fixture-curl")
+        executable(self.bin / "curl", '''#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+import json,os,sys
+from pathlib import Path
+a=sys.argv[1:]; base=Path(os.environ['FIXTURE'])
+url=next(x for x in a if x.startswith('https://'))
+if '/compare/' not in url: os.execv(str(base/'bin/fixture-curl'), [str(base/'bin/fixture-curl'), *a])
+with (base/'calls').open('a') as log: log.write('curl '+url+'\\n')
+statuses=json.loads((base/'compare.json').read_text()) if (base/'compare.json').exists() else {}
+spec=url.split('/compare/')[1].split('?')[0]
+if spec not in statuses: sys.exit(22)
+Path(a[a.index('-o')+1]).write_text(json.dumps({'status':statuses[spec]}))
+''')
 
     def running(self, tag, channel="prerelease"):
         self.initial = self.original.replace("v1.2.3", tag).replace("DEMO_RELEASE_CHANNEL=stable\n", f"DEMO_RELEASE_CHANNEL={channel}\n")
         (self.root / ".env").write_text(self.initial)
 
-    def publish_kept(self, tag, prerelease=False, floor="v1.0.0"):
+    def publish_kept(self, tag, prerelease=False, floor="v1.0.0", revision=None, migrations=None):
         self.publish(tag, prerelease=prerelease, floor=floor)
+        if revision or migrations:
+            manifest = self.release / "release-manifest.txt"
+            manifest.write_text(manifest.read_text().replace(f"revision={'c' * 40}\n", f"revision={revision or 'c' * 40}\n")
+                                .replace(f"migrations=sha256:{'d' * 64}\n", f"migrations=sha256:{migrations or 'd' * 64}\n"))
+            self.sign("prerelease-private.pem" if prerelease else "private.pem")
         self.keep_release()
+
+    def compare(self, statuses):
+        (self.base / "compare.json").write_text(json.dumps(statuses))
+
+    # The release is tagged at an earlier commit than the running nightly's, which added a migration.
+    RELEASE, NIGHTLY = "a" * 40, "b" * 40
+
+    def nightly_then_release(self, migrations="e" * 64, channel="prerelease"):
+        self.running("v1.2.0-nightly.3", channel=channel)
+        self.publish_kept("v1.2.0-nightly.3", prerelease=True, floor="v1.1.0", revision=self.NIGHTLY, migrations=migrations)
+        self.publish_kept("v1.2.0", floor="v1.1.0", revision=self.RELEASE)
+        self.tags(["v1.2.0", {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
 
     def updated(self, result):
         return [line.split(" to=")[1].split()[0] for line in result.stdout.splitlines()
@@ -432,6 +465,7 @@ class NightlyTests(UpdateFixture):
 
     def test_a_nightly_waits_for_its_minor_and_never_takes_an_older_release(self):
         self.running("v1.2.0-nightly.2")
+        self.publish_kept("v1.2.0-nightly.2", prerelease=True, floor="v1.1.0")
         self.publish_kept("v1.1.2", floor="v1.1.0")
         self.tags(["v1.1.2", {"tag_name": "v1.2.0-nightly.2", "prerelease": True}, "v1.1.0"])
         result = self.run_update()
@@ -468,3 +502,63 @@ class NightlyTests(UpdateFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"APP_IMAGE={IMAGE}:v1.2.0-nightly.1@{DIGEST}", (self.root / ".env").read_text())
         self.assertIn("/releases/download/v1.2.0-nightly.1/release-manifest.txt", self.calls())
+
+    def test_a_release_behind_the_running_nightly_with_other_migrations_is_skipped(self):
+        for channel in ("prerelease", "stable"):
+            for status in ("behind", "diverged"):
+                with self.subTest(channel=channel, status=status):
+                    self.setUp()
+                    self.nightly_then_release(channel=channel)
+                    self.compare({f"{self.NIGHTLY}...{self.RELEASE}": status})
+                    for _ in range(2):
+                        result = self.run_update()
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("skipped; from=v1.2.0-nightly.3 to=v1.2.0 reason=release_older_than_running", self.status())
+                    self.assertEqual((self.root / ".env").read_text(), self.initial)
+                    self.assertIn("/releases/download/v1.2.0-nightly.3/release-manifest.txt.sig", self.calls())
+                    self.assertIn(f"/compare/{self.NIGHTLY}...{self.RELEASE}", self.calls())
+                    self.assertNotIn("docker pull", self.calls())
+                    self.assertNotIn("kill --signal", self.calls())
+                    # A skip, not a refusal: nothing is recorded against the release.
+                    self.assertNotIn("refused.", (self.root / "auto-update.state").read_text())
+                    # The operator's explicit update passes it.
+                    explicit = self.run_update(f"{IMAGE}:v1.2.0")
+                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    self.assertIn(f"APP_IMAGE={IMAGE}:v1.2.0@{DIGEST}", (self.root / ".env").read_text())
+
+    def test_a_release_behind_the_running_nightly_with_its_migrations_installs(self):
+        self.nightly_then_release(migrations="d" * 64)
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.2.0"])
+        self.assertIn(f"APP_IMAGE={IMAGE}:v1.2.0@{DIGEST}", (self.root / ".env").read_text())
+        self.assertNotIn("/compare/", self.calls())
+
+    def test_a_release_ahead_of_the_running_nightly_installs(self):
+        for status in ("ahead", "identical"):
+            with self.subTest(status=status):
+                self.setUp()
+                self.nightly_then_release()
+                self.compare({f"{self.NIGHTLY}...{self.RELEASE}": status})
+                result = self.run_update()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.updated(result), ["v1.2.0"])
+                self.assertIn(f"APP_IMAGE={IMAGE}:v1.2.0@{DIGEST}", (self.root / ".env").read_text())
+
+    def test_an_unknown_comparison_or_running_manifest_skips_the_release(self):
+        self.nightly_then_release()
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reason=release_compare_unavailable", self.status())
+        # The running nightly's manifest must be signed with the prerelease key.
+        manifest = self.release / "v1.2.0-nightly.3/release-manifest.txt"
+        manifest.write_text(manifest.read_text() + "tampered=1\n")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reason=running_manifest_invalid", self.status())
+        shutil.rmtree(self.release / "v1.2.0-nightly.3")
+        (self.release / "release-manifest.txt").unlink()
+        self.assertEqual(self.run_update().returncode, 0)
+        self.assertIn("reason=running_manifest_unavailable", self.status())
+        self.assertEqual((self.root / ".env").read_text(), self.initial)
+        self.assertNotIn("docker pull", self.calls())
