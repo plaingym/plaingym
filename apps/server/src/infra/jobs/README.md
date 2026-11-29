@@ -36,7 +36,12 @@ While a handler runs, its heartbeat renews the lease every third of the lease
 length (a tick), counted in real time from when the claim read its time, then
 from when the last renewal that worked got its database connection. Each job
 waits on at most one renewal at a time. A renewal gets a tick to get a
-connection; once it has one, its update and then its commit each get half a
+connection, and one started before the lease's last tenth of a tick waits no
+later than that, so the heartbeat's wait on a retry late in the lease that
+waits on a full pool ends while the lease still holds (the call stays in the
+pool's queue, and still renews the lease if it gets its connection in time; the
+run's `jobs.heartbeat_failed` was already logged by the failure that led to the
+retry). Once it has a connection, its update and then its commit each get half a
 tick, by a statement timeout, and the heartbeat's timer reports it late half a
 tick after it connected. A renewal that throws (a dropped connection, say) or
 runs out of time is logged once per job run as `jobs.heartbeat_failed` and
@@ -57,7 +62,8 @@ its update's limit. Only then, near the lease's end, can a second call start
 while the first may still be committing. With the default 30-second lease, a
 renewal that connects 10 seconds after the last one that worked is dropped at
 20.25 seconds and retried at about 21.25, with almost 9 seconds of the lease
-left; one that waits 9 seconds for its connection (connecting at 19 seconds) is
+left, and the heartbeat waits for that retry's connection until 29 seconds at
+most; one that waits 9 seconds for its connection (connecting at 19 seconds) is
 dropped at 24.25 seconds and retried at about 25, with 5 seconds left. A dropped
 call that answers later is still heard while the handler runs: a renewal moves
 the time the next tick counts from and ends the retries, and a lost lease stops
@@ -68,9 +74,12 @@ in flight and less than half a tick of the lease left, the acknowledgement waits
 up to half a tick for that renewal and logs what it saw as the heartbeat does
 (`jobs.lease_lost`, or `jobs.heartbeat_failed` once per run); otherwise, or once
 the lease has already run out, the renewal is abandoned at once. An abandoned
-renewal that commits later can extend the lease only while the row still has this worker's lock token. The handler itself gets no signal either
-way. A claim reads its time inside its own transaction, so its lease runs a full
-30 seconds (by default) from when the claim had its connection, and the
+renewal that commits later can extend the lease only while the row still has
+this worker's lock token, and no renewal ever shortens it: each sets the lease
+to the later of its current end and a full lease from the time the renewal
+read, so one whose update runs after a newer renewal's commit leaves the newer
+lease. The handler itself gets no signal either way. A claim reads its time
+inside its own transaction, so its lease runs a full 30 seconds (by default) from when the claim had its connection, and the
 heartbeat counts its first tick from the same moment, not from the commit.
 Retries start at one second, double per failure, and are capped at one day.
 Unregistered job names stay pending for a worker that has their handlers. A

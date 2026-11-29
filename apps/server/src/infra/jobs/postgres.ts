@@ -345,9 +345,12 @@ export class PostgresJobs implements Jobs, JobRecovery {
   async #renew(row: Row, connected?: () => void): Promise<boolean> {
     return this.#database.forSystem(async (tx) => {
       connected?.();
-      // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time.
-      const now = this.clock.now();
-      const renewed = await tx.update(jobs).set({ lockedUntil: new Date(now.getTime() + this.#leaseMs) }).where(and(
+      // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time. A call
+      // whose update runs only after a newer call's commit (an abandoned one, say) keeps the newer lease: the lease
+      // never moves back.
+      const now = this.clock.now(), until = new Date(now.getTime() + this.#leaseMs);
+      const renewed = await tx.update(jobs).set({
+        lockedUntil: sql`greatest(${jobs.lockedUntil}, ${until.toISOString()}::timestamptz)` }).where(and(
         eq(jobs.id, row.id), eq(jobs.lockToken, row.lockToken!), eq(jobs.status, 'running'), sql`${jobs.lockedUntil} > ${now.toISOString()}`))
         .returning({ id: jobs.id });
       return renewed.length > 0;
@@ -390,8 +393,10 @@ export class PostgresJobs implements Jobs, JobRecovery {
     return stranded && !stranded.settled ? Infinity : record.startedAt + this.#acquireLimit + this.#renewLimit;
   }
   /**
-   * Waits for a renewal call in real time: up to `#acquireLimit` from its start while it waits for a connection, up to
-   * `#renewLimit` once it has one, and, once that time has passed, until the call is abandoned (`#abandonAt`, from the
+   * Waits for a renewal call in real time: up to `#acquireLimit` from its start while it waits for a connection, but,
+   * for a call started before then, never past one `#retryWait` before the lease `renewedAt` began ends (so the wait
+   * on a retry started late in the lease ends inside the lease; the call itself stays queued), up to `#renewLimit` once
+   * it has one, and, once that time has passed, until the call is abandoned (`#abandonAt`, from the
    * lease `renewedAt` began; for a call kept while `stranded` is unsettled, until it connects or `woken` answers). A
    * deadline answers `late`, an abort `'aborted'`, and `woken` (the heartbeat's, once an abandoned call settles, the
    * only way `renewedAt` moves during the wait) `'woken'`; the call itself goes on either way, and the heartbeat waits
@@ -409,7 +414,11 @@ export class PostgresJobs implements Jobs, JobRecovery {
             clearTimeout(timer);
             if (done) return;
             const now = performance.now();
-            let at = record.connectedAt === null ? record.startedAt + this.#acquireLimit : record.connectedAt + this.#renewLimit;
+            // The lease's bound counts only for a call started before it; one started later keeps its own tick.
+            const leaseBound = renewedAt + this.#leaseMs - this.#retryWait;
+            let at = record.connectedAt === null
+              ? Math.min(record.startedAt + this.#acquireLimit, leaseBound > record.startedAt ? leaseBound : Infinity)
+              : record.connectedAt + this.#renewLimit;
             if (at <= now) at = this.#abandonAt(record, stranded, renewedAt);
             // A call kept while `stranded` is unsettled is waited for until it connects (`arm` runs again then), it
             // settles, or `stranded` settles (`woken` answers, and the heartbeat waits again with `stranded` settled).

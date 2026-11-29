@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, type SQL } from 'drizzle-orm';
 import { advisoryLockNamespace, advisoryLocks, jobs, jobScheduleCursors, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- regression fixtures suspend and delete gyms around real queue claims
 import { gyms } from '@plaingym/db';
@@ -601,6 +601,23 @@ describe('worker leases, caps, and lifecycle', () => {
     const since = (starts: readonly number[], from: number, to: number) => starts[to]! - starts[from]!;
     /** A transaction whose renewal update never returns: a call that got its connection, then hangs. */
     const hungTx = { update: () => ({ set: () => ({ where: () => ({ returning: never }) }) }) };
+    type SystemTx = Parameters<Parameters<typeof database.forSystem>[0]>[0];
+    /** `tx`, but its renewal update reaches the database only once `held` resolves, as if held up on its way there. */
+    const heldUpdate = (tx: SystemTx, held: Promise<void>) => ({ update: (table: typeof jobs) => ({
+      set: (values: { lockedUntil: SQL }) => ({ where: (where: SQL | undefined) => ({
+        returning: (fields: { id: typeof jobs.id }) => held.then(() => tx.update(table).set(values).where(where).returning(fields)),
+      }) }),
+    }) });
+    /** Records in real time when each timer set through the global `setTimeout` was armed and when it is due. */
+    function timers() {
+      const original = globalThis.setTimeout, armed: { at: number; due: number }[] = [];
+      const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, ms?: number, ...rest: unknown[]) => {
+        const at = performance.now();
+        armed.push({ at, due: at + (ms ?? 0) });
+        return original(handler, ms, ...rest);
+      }) as unknown as typeof setTimeout);
+      return { armed, restore: () => spy.mockRestore() };
+    }
 
     it('retries a renewal that fails slowly long before the lease ends', async () => {
       // A three-second lease: a tick of 1000 ms, a tick to get a connection, renewals limited to 500 ms once they
@@ -926,6 +943,97 @@ describe('worker leases, caps, and lifecycle', () => {
         await until(async () => (await row(jobId)).lockedUntil!.getTime() > Date.parse('2026-01-01T00:00:09Z'));
         expect((await row(jobId)).lockedUntil).toEqual(new Date(Date.parse('2026-01-01T00:00:09.100Z')));
       } finally { released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
+      expect(log.events('jobs.lease_lost')).toEqual([]);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
+    it('keeps the newer lease when an abandoned renewal updates the row after a newer renewal commits', async () => {
+      // A three-second lease. The first renewal gets its connection 1000 ms in and reads the time (the test clock at
+      // 1 s, so a lease to 4 s), then its update is held up until the retry that replaced it has renewed the lease
+      // from 2 s, to 5 s. The held update still matches (the lease is live and this worker's) and leaves 5 s.
+      const held = latch();
+      let first: Promise<unknown> | undefined;
+      const { q, started, released } = scriptedQueue(3000, (call, run, inside) => {
+        if (call === 1) {
+          const renewal = database.forSystem(async (tx) => { clock.advance(1000); return inside(heldUpdate(tx, held.promise)); });
+          first = renewal;
+          return renewal;
+        }
+        if (call === 2) clock.advance(1000);
+        return run();
+      });
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => (await row(jobId)).lockedUntil!.getTime() === Date.parse('2026-01-01T00:00:05Z'), 400);
+        held.resolve();
+        expect(await first).toBe(true);
+        expect((await row(jobId)).lockedUntil).toEqual(new Date('2026-01-01T00:00:05Z'));
+      } finally { held.resolve(); released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
+      expect(log.events('jobs.lease_lost')).toEqual([]);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
+    it('gives up on a retry waiting for a saturated pool before the lease ends, and loses the lease once served late', async () => {
+      // A three-second lease: a tick of 1000 ms, a tick to get a connection, 500 ms per statement once connected,
+      // retries after 100 ms. The first renewal connects 1000 ms in and hangs (logged at 1500 ms); it is abandoned at
+      // 2250 ms and retried at about 2350 ms, with 650 ms of the lease left. That retry meets a full pool, and its
+      // connection wait ends at 2900 ms, a tenth of a tick before the lease does, not a tick after it started. The pool
+      // frees only once the lease has run out, so the retry answers that the lease is lost.
+      const pool = latch();
+      const { q, state, started, released } = scriptedQueue(3000, (call, run, inside) =>
+        call === 1 ? inside(hungTx) : pool.promise.then(run));
+      const log = capture(), clockTimers = timers();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => state.starts.length >= 2, 400);
+        // The claim read its time a tick before the first renewal started, or a little more.
+        const giveUp = state.starts[0]! + 2000 - 100;
+        await delay(Math.max(0, giveUp + 250 - performance.now()));
+        expect(clockTimers.armed.some(({ at, due }) => at >= state.starts[1]! && due >= giveUp - 60 && due <= giveUp + 5)).toBe(true);
+        expect(clockTimers.armed.some(({ at, due }) => at >= state.starts[1]! && Math.abs(due - state.starts[1]! - 1000) < 30)).toBe(false);
+        expect(state.starts.length).toBe(2);
+        expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
+        expect(log.events('jobs.lease_lost')).toEqual([]);
+        clock.advance(3100); pool.resolve();
+        await until(async () => log.events('jobs.lease_lost').length > 0);
+      } finally { clockTimers.restore(); pool.resolve(); released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.lease_lost')).toEqual([expect.objectContaining({ jobId })]);
+      expect(log.events('jobs.heartbeat_failed')).toHaveLength(1);
+      // Left to the next worker, as any lost lease is.
+      expect(await row(jobId)).toMatchObject({ status: 'running', attempts: 1 });
+    });
+    it('renews the lease with a retry whose pool frees after its wait ended but before the lease does', async () => {
+      // A six-second lease: a tick of 2000 ms, 1000 ms per statement once connected, retries after 200 ms. The first
+      // renewal connects 2000 ms in and hangs; it is abandoned at 4250 ms and retried at about 4450 ms. That retry
+      // meets a full pool and its connection wait ends at 5800 ms, but it stays in the pool's queue: the pool frees at
+      // about 5840 ms (early in the 200 ms left, for slow runners) and it renews the lease. It moves the test clock to
+      // the real time since the claim, so it renews only if it reaches the database while the lease still holds.
+      const pool = latch();
+      let from = Infinity;
+      const { q, state, started, released } = scriptedQueue(6000, (call, run, inside) => {
+        if (call === 1) return inside(hungTx);
+        return pool.promise.then(() => { clock.advance(Math.ceil(performance.now() - from)); return run(); });
+      });
+      const log = capture(), clockTimers = timers();
+      const { jobId } = await q.enqueue('work', {}, options);
+      from = performance.now();
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => state.starts.length >= 2, 600);
+        const giveUp = state.starts[0]! + 4000 - 200;
+        await delay(Math.max(0, giveUp + 40 - performance.now()));
+        expect(clockTimers.armed.some(({ at, due }) => at >= state.starts[1]! && due >= giveUp - 60 && due <= giveUp + 5)).toBe(true);
+        expect(state.starts.length).toBe(2);
+        pool.resolve();
+        await until(async () => (await row(jobId)).lockedUntil!.getTime() > Date.parse('2026-01-01T00:00:06Z'));
+        expect(state.starts.length).toBe(2);
+      } finally { clockTimers.restore(); pool.resolve(); released.resolve(); await active; log.restore(); }
       expect(log.events('jobs.heartbeat_failed')).toEqual([expect.objectContaining({ jobId })]);
       expect(log.events('jobs.lease_lost')).toEqual([]);
       expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
