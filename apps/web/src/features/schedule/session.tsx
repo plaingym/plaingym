@@ -30,6 +30,15 @@ export async function readSession(id: string, signal?: AbortSignal): Promise<Cla
   return parseResponse(classSessionResponseSchema, result.data).data;
 }
 const coverSaved = { ask: 'coverRequested', take: 'coverTaken', withdraw: 'coverWithdrawn' } as const;
+/** Why a cover action was refused: the notice's text key, and whether the class changed and is read again. */
+const coverRefusals = {
+  cover_not_open: ['coverNotOpen', true],
+  cover_already_requested: ['coverAlreadyRequested', true],
+  session_cancelled: ['coverSessionCancelled', true],
+  no_coach: ['coverNoCoach', true],
+  own_request: ['coverOwnRequest', true],
+  no_staff_profile: ['coverNoStaffProfile', false],
+} as const;
 export function sessionTimes(session: ClassSession, timezone: string) {
   return `${timeLabel(session.startsAt, timezone)}–${timeLabel(session.endsAt, timezone)}`;
 }
@@ -195,12 +204,18 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       const error = result.error as { error?: { details?: { reason?: unknown } } } | undefined;
       const reasons = result.response.status === 409 ? error?.error?.details?.reason : undefined;
       if (Array.isArray(reasons) && reasons.includes('session_started')) {
-        setServerStartedAt(session.startsAt); setNotice(text('sessionStarted')); return;
+        setServerStartedAt(session.startsAt); setNotice(text('coverStarted')); return;
       }
-      if (Array.isArray(reasons) && reasons.includes('cover_not_open')) {
-        setNotice(text('coverNotOpen'));
-        onSaved(await readSession(session.id));
-        setChanged(value => value + 1); return;
+      const refusal = Array.isArray(reasons) ? reasons.find((reason): reason is keyof typeof coverRefusals =>
+        typeof reason === 'string' && Object.hasOwn(coverRefusals, reason)) : undefined;
+      if (refusal) {
+        const [key, reread] = coverRefusals[refusal];
+        setNotice(text(key));
+        if (reread) {
+          try { onSaved(await readSession(session.id)); setChanged(value => value + 1); }
+          catch { /* The refusal's sentence stays. */ }
+        }
+        return;
       }
       check(result.response); if (formElement) markSaved(formElement);
       onSaved(parseResponse(classSessionResponseSchema, result.data).data); setNotice(text(coverSaved[kind]));

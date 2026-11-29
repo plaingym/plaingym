@@ -131,6 +131,12 @@
   "coverTaken": "You're now coaching this class.",
   "coverWithdrawn": "Cover request withdrawn.",
   "coverNotOpen": "Another coach took this class, or the request was withdrawn.",
+  "coverStarted": "This class has started, so cover can no longer be asked for or taken.",
+  "coverAlreadyRequested": "Another coach already asked for cover on this class.",
+  "coverSessionCancelled": "This class was cancelled.",
+  "coverNoCoach": "This class has no coach to cover.",
+  "coverOwnRequest": "You asked for cover on this class, so you can't take it yourself.",
+  "coverNoStaffProfile": "You need a staff profile in this gym to cover a class.",
   "sessionNotFound": "That class wasn't found.",
   "coverTile.title": "Classes needing cover",
   "coverTile.help": "Classes whose coach asked for cover. Open one to take it."

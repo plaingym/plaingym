@@ -823,16 +823,65 @@ describe('class cover', () => {
     expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } } });
     expect(screen.queryByText('Needs cover')).toBeNull();
   });
+  it('says another coach already asked and shows their request', async () => {
+    refuses('cover_already_requested');
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: asked } } as Get);
+    const onSaved = open(upcoming, 'coach', coachId);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for cover' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(asked));
+    expect(screen.getByRole('status').textContent).toBe('Another coach already asked for cover on this class.');
+    expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } } });
+    expect(screen.getByText('Needs cover')).toBeDefined();
+    expect(screen.getByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeDefined();
+  });
+  it.each([
+    ['session_cancelled', upcoming, 'Ask for cover', coachId, { ...upcoming, status: 'cancelled' as const }, 'This class was cancelled.', []],
+    ['no_coach', upcoming, 'Ask for cover', coachId, { ...upcoming, coachId: null }, 'This class has no coach to cover.', []],
+    ['own_request', asked, 'Cover this class', otherId, { ...asked, coverRequest: { ...request, requestedBy: { id: otherId, name: 'Alex Coach' } } },
+      "You asked for cover on this class, so you can't take it yourself.", ['Withdraw request']],
+  ])('explains a %s refusal and reads the class again', async (reason, value, button, profileId, current, notice, after) => {
+    refuses(reason);
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: current } } as Get);
+    const onSaved = open(value, 'coach', profileId);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(current));
+    expect(screen.getByRole('status').textContent).toBe(notice);
+    expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } } });
+    expect(offered()).toEqual(after);
+  });
+  it.each([
+    ['cover_not_open', asked, 'Cover this class', otherId, 'Another coach took this class, or the request was withdrawn.'],
+    ['cover_already_requested', upcoming, 'Ask for cover', coachId, 'Another coach already asked for cover on this class.'],
+  ])('keeps the %s explanation when the class cannot be read again', async (reason, value, button, profileId, notice) => {
+    refuses(reason);
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(null, { status: 500 }) } as Get);
+    const onSaved = open(value, 'coach', profileId);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    // The button is enabled again once the refused action, its failed read included, has finished.
+    await waitFor(() => expect((screen.getByRole('button', { name: button }) as HTMLButtonElement).disabled).toBe(false));
+    expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } } });
+    expect(screen.getByRole('status').textContent).toBe(notice);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+  it('says covering needs a staff profile without reading the class again', async () => {
+    refuses('no_staff_profile');
+    const onSaved = open(asked, 'coach', otherId);
+    fireEvent.click(screen.getByRole('button', { name: 'Cover this class' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('You need a staff profile in this gym to cover a class.'));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Cover this class' }) as HTMLButtonElement).disabled).toBe(false));
+    expect((vi.mocked(api.GET).mock.calls as unknown as [string][]).map(([path]) => path)).not.toContain('/api/schedule/sessions/{id}');
+    expect(onSaved).not.toHaveBeenCalled();
+  });
   it.each([[upcoming, 'Ask for cover', coachId], [asked, 'Cover this class', otherId]])('hides asking and covering once the server says the class started (%#)', async (value, button, profileId) => {
     refuses('session_started');
     const onSaved = open(value, 'coach', profileId);
     fireEvent.click(screen.getByRole('button', { name: button }));
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('This session has started and cannot be cancelled.'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('This class has started, so cover can no longer be asked for or taken.'));
     expect(offered()).toEqual([]);
     expect(onSaved).not.toHaveBeenCalled();
   });
   it('shows the usual conflict message for any other refusal and keeps the typed note', async () => {
-    refuses('cover_already_requested');
+    refuses('other_reason');
     const onSaved = open(upcoming, 'coach', coachId);
     fireEvent.change(screen.getByLabelText('Note for the other coaches'), { target: { value: 'Draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask for cover' }));
@@ -871,8 +920,8 @@ describe('class cover', () => {
         : load(...args));
     }
     afterEach(() => window.history.replaceState(null, '', '/'));
-    it.each([`/admin/schedule?session=${id}`, `/admin/schedule#session-${id}`])('opens the class\'s week and dialog from %s, and forgets it on closing', async link => {
-      window.history.replaceState(null, '', link); serve(true);
+    it('opens the class\'s week and dialog from its link, and forgets it on closing', async () => {
+      window.history.replaceState(null, '', `/admin/schedule?session=${id}`); serve(true);
       render(<SchedulePage/>);
       expect(await screen.findByRole('dialog', { name: 'Later class' })).toBeDefined();
       expect(week()).toBe('2026-03-23');
@@ -899,6 +948,13 @@ describe('class cover', () => {
       await screen.findByRole('button', { name: /Evening class/ });
       expect((vi.mocked(api.GET).mock.calls as unknown as [string][]).map(([path]) => path)).not.toContain('/api/schedule/sessions/{id}');
       expect(week()).toBe('2026-03-02');
+    });
+    it('opens no class from a fragment', async () => {
+      window.history.replaceState(null, '', `/admin/schedule#session-${id}`); serve(true);
+      render(<SchedulePage/>);
+      await screen.findByRole('button', { name: /Evening class/ });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect((vi.mocked(api.GET).mock.calls as unknown as [string][]).map(([path]) => path)).not.toContain('/api/schedule/sessions/{id}');
     });
   });
 });

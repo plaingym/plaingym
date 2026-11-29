@@ -30,8 +30,9 @@ export const extensionDashboardWidgetSchema = z.strictObject({
   kind: z.literal('count'), count,
   // An optional shortlist under the count. A widget that lists items and has none left is not shown. Links stay under
   // `/admin`: no `.` or `..` segments and no percent-encoding in the path, which browsers would resolve outside it.
+  // A query string of letters, digits and `-._~=&%` may follow the path: it can't change the path a browser resolves.
   items: z.array(z.strictObject({ label: z.string().min(1).max(200),
-    href: z.string().regex(/^\/admin(?:\/(?!\.\.?(?:[/#]|$))[A-Za-z0-9\-._~]*)*(?:#[A-Za-z0-9\-._~%]+)?$/) })).max(20).optional(),
+    href: z.string().regex(/^\/admin(?:\/(?!\.\.?(?:[/#?]|$))[A-Za-z0-9\-._~]*)*(?:\?[A-Za-z0-9\-._~=&%]*)?(?:#[A-Za-z0-9\-._~%]+)?$/) })).max(20).optional(),
 });
 export const dashboardWidgetSchema = z.union([
   matDashboardWidgetSchema, billingDashboardWidgetSchema, extensionDashboardWidgetSchema,

@@ -21,7 +21,7 @@ The billing endpoint and panel use the same registry (see `billing.README.md`).
 `cover.ts` provides `schedule.cover-requests` for staff with `schedule.manage`: the
 count of open cover requests on scheduled classes that haven't started, with up to
 20 of them, soonest first, each labelled with the class's name and local start and
-linking to `/admin/schedule#session-<id>`, which opens the class (see
+linking to `/admin/schedule?session=<id>`, which opens the class (see
 `areas/schedule/README.md`).
 
 Mat widgets use area services and indexed last-visit reads. Active membership means member status

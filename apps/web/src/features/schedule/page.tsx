@@ -32,17 +32,15 @@ async function allPages<T>(load: (offset: number) => Promise<{ data: T[]; pagina
     if (offset + page.data.length >= page.pagination.total || !page.data.length) return rows;
   }
 }
-/** The session a link to this page names: `?session=<id>`, or the dashboard tile's `#session-<id>`. */
+/** The session a link to this page names: `?session=<id>`. */
 function linkedSessionId() {
-  // TODO(CCR): dashboard widget links can't carry a query string, so the cover tile links the fragment form.
-  return new URLSearchParams(window.location.search).get('session') || /^#session-(.+)$/.exec(window.location.hash)?.[1];
+  return new URLSearchParams(window.location.search).get('session') || undefined;
 }
 /** Drops the session link from the address, so a reload doesn't open the dialog again. */
 function dropSessionLink() {
   if (!linkedSessionId()) return;
   const url = new URL(window.location.href);
   url.searchParams.delete('session');
-  if (url.hash.startsWith('#session-')) url.hash = '';
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | undefined; roles: readonly StaffRole[]; enabledModules: readonly string[] }) {

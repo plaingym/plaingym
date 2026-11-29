@@ -38,8 +38,7 @@ DashboardWidgetProvider<z.infer<typeof extensionDashboardWidgetSchema>> {
       return { id: coverRequestsWidgetId, titleKey: 'schedule/schedule:coverTile.title', status: 'ready' as const, kind: 'count' as const,
         count, items: rows.map(row => ({
           label: `${row.name} · ${localDate(row.startsAt, timezone)} ${localTime.format(row.startsAt)}`.slice(0, 200),
-          // TODO(CCR): link `/admin/schedule?session=<id>` once the widget link contract accepts a query string.
-          href: `/admin/schedule#session-${row.sessionId}` })) };
+          href: `/admin/schedule?session=${row.sessionId}` })) };
     },
   };
 }

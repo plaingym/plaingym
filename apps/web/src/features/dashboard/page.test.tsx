@@ -68,7 +68,7 @@ describe('dashboard page', () => {
   });
   it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows %s the classes needing cover only with schedule management', async role => {
     bootstrap([role]);
-    const classHref = '/admin/schedule#session-' + memberId;
+    const classHref = '/admin/schedule?session=' + memberId;
     vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, widgets: [widgets[0]!,
       { id: 'schedule.cover-requests', titleKey: 'schedule/schedule:coverTile.title', status: 'ready', kind: 'count', count: 21,
         items: [{ label: 'Fundamentals · 2026-12-03 18:00', href: classHref }] },

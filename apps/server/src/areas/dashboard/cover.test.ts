@@ -31,7 +31,7 @@ async function requested({ gymId, coach }: Gym, startsAt: string,
   return id;
 }
 const read = (gymId: string, roles: readonly StaffRole[] = ['coach']) => provider().read({ gymId, roles, clock });
-const href = (sessionId: string) => `/admin/schedule#session-${sessionId}`;
+const href = (sessionId: string) => `/admin/schedule?session=${sessionId}`;
 
 describe('classes needing cover dashboard tile', () => {
   it('counts upcoming open requests, soonest first, with local dates and times', async () => {

@@ -184,11 +184,13 @@ offered on a scheduled class that has a coach, no request and hasn't started, to
 admin or an owner. **Cover this class** is offered on a request before the start to a viewer with
 `schedule.manage` and a staff profile other than the requester's. **Withdraw request** is offered on an
 open request before the start, to the requester, an admin or an owner. Front desk sees none of these buttons.
-Each success shows the answered session. A `cover_not_open` refusal says another coach took the
-class or the request was withdrawn and reads the session again, and a `session_started` one says the
-session has started and hides **Ask for cover** and **Cover this class**.
-`/admin/schedule?session=<id>`, or `/admin/schedule#session-<id>` (the form the dashboard tile
-links), opens that class's week and dialog; a class that can't be read leaves this week with "That
+Each success shows the answered session. Each refusal names its reason: `cover_not_open` (another
+coach took the class, or the request was withdrawn), `cover_already_requested`, `session_cancelled`,
+`no_coach` and `own_request` also read the session again (a failed read keeps the sentence),
+`no_staff_profile` doesn't, and `session_started` says the class has started and hides **Ask for
+cover** and **Cover this class**.
+`/admin/schedule?session=<id>` (the form the dashboard tile links) opens that class's week and
+dialog; a class that can't be read leaves this week with "That
 class wasn't found." Closing the dialog drops the link from the address.
 
 The area's route barrel loads `schedule.routes.ts`, and its job barrel loads

@@ -34,7 +34,7 @@ it('asks for cover on a class through the runtime: the tile lists it and the que
   expect(listed, 'the runtime passes the cover requests provider to configureDashboard').toBeDefined();
   expect(listed!.count).toBe(before + 1);
   expect(listed!.items).toEqual(expect.arrayContaining([
-    expect.objectContaining({ href: `/admin/schedule#session-${session.id}` })]));
+    expect.objectContaining({ href: `/admin/schedule?session=${session.id}` })]));
 
   const queued = await database.forGym(sandbox.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, 'schedule.cover.notice')));
   expect(queued).toHaveLength(1);
