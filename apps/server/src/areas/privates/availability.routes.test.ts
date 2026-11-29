@@ -51,8 +51,7 @@ function server(f: Fixture, principal: Principal) {
   createServerRegistry({ routes: createAvailabilityRoutes(f.service) }).mount(app, authorize, new Set());
   return app;
 }
-// The screen lists instructors from the general instructor list, so this area mounts no instructor list of its own.
-type Operation = Exclude<keyof typeof contracts, 'listInstructors'>;
+type Operation = keyof typeof contracts;
 type Target = { instructorId: string; windowId: string; timeOffId: string; windowRevision?: number };
 const targetOf = (instructor: Fixture['x']): Target =>
   ({ instructorId: instructor.id, windowId: instructor.window.id, timeOffId: instructor.timeOff.id });

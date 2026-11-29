@@ -5,7 +5,6 @@ import { AppError, createTranslator } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
-import { gymSettingsAccessor } from '../../settings/settings.js';
 import { lockGymCurrency } from '../../settings/gym-currency.js';
 import { catalogAudit, catalogMissing, catalogTaxLinks, checkCatalogCurrency, validateTaxes as validateCatalogTaxes, type CatalogOptions } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
@@ -17,12 +16,13 @@ const present = ({ gymId: _gymId, createdAt, ...row }: typeof classPacks.$inferS
 
 /** Catalog changes, tax links and audits commit together. No credits are issued here. */
 export function createPackCatalogService(options: CatalogOptions = {}) {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const taxIds = async (tx: Transaction, packId: string) => (await catalogTaxLinks(tx, 'pack', [packId])).map(row => row.taxRateId);
   const validateTaxes = (tx: Transaction, ids: readonly string[], existing?: () => Promise<readonly string[]>) =>
     validateCatalogTaxes(tx, ids, existing, { missing: t('billing/packs:taxNotFound'), inactive: t('billing/packs:taxInactive') });
-  async function currency(gymId: string, value: string) {
-    checkCatalogCurrency(value, (await settings.get(gymId)).currency, t('billing/packs:currencyMismatch'));
+  // Read under the gym row's share lock, before any pack row lock, so a currency change can't commit between this check and the write.
+  async function currency(tx: Transaction, gymId: string, value: string) {
+    checkCatalogCurrency(value, await lockGymCurrency(tx, gymId), t('billing/packs:currencyMismatch'));
   }
   return {
     async list(gymId: string, input: unknown) {
@@ -44,8 +44,7 @@ export function createPackCatalogService(options: CatalogOptions = {}) {
     async create(context: MutationContext, input: c.CreateClassPackRequest) {
       const { taxRateIds, ...data } = c.createClassPackRequestSchema.parse(input);
       return scope(context.gymId, async tx => {
-        // Read under the gym row's share lock, so a currency change can't commit between this check and the insert.
-        checkCatalogCurrency(data.currency, await lockGymCurrency(tx, context.gymId), t('billing/packs:currencyMismatch'));
+        await currency(tx, context.gymId, data.currency);
         await validateTaxes(tx, taxRateIds);
         const row = missing((await tx.insert(classPacks).values({ ...data, id: uuidv7(), gymId: context.gymId, createdAt: clock.now() }).returning())[0]);
         if (taxRateIds.length) await tx.insert(classPackTaxRates).values(taxRateIds.map(taxRateId =>
@@ -57,8 +56,8 @@ export function createPackCatalogService(options: CatalogOptions = {}) {
     },
     async update(context: MutationContext, id: string, input: c.UpdateClassPackRequest) {
       const { revision, taxRateIds, ...changes } = c.updateClassPackRequestSchema.parse(input);
-      if (changes.currency !== undefined) await currency(context.gymId, changes.currency);
       return scope(context.gymId, async tx => {
+        if (changes.currency !== undefined) await currency(tx, context.gymId, changes.currency);
         const before = missing((await tx.select().from(classPacks).where(eq(classPacks.id, id)).for('update'))[0]);
         // Re-parse with the stored currency to enforce its charge step on amount-only edits too.
         const price = c.updateClassPackRequestSchema.safeParse({ ...changes, revision, currency: changes.currency ?? before.currency });

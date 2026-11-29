@@ -13,8 +13,11 @@ GET/PATCH `/api/billing/class-packs/{packId}`. Reads require `billing.read`
 (owner, admin or front desk); changes require `plans.manage` (owner or admin).
 Every route returns `Cache-Control: no-store` and runs through gym RLS.
 An unknown or foreign gym resource is 404; stale edits are 409.
-The billing route barrel mounts these routes. The service defaults to the runtime
-gym scope, clock and settings accessor; tests can supply these options directly.
+The billing route barrel mounts these routes. The catalog service defaults to the
+runtime gym scope and clock (pack sales and credits also take the settings
+accessor); tests can supply these options directly. A create, and an edit that
+sets a currency, read the gym's currency under the gym row's share lock in their
+transaction, before the pack lock.
 
 Pack edits lock the pack and validate tax rates under sorted share locks before
 reading existing links. Inactive rates cannot be newly attached. Confirmed tax

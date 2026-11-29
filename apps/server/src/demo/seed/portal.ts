@@ -214,7 +214,7 @@ async function billing(scope: typeof forGym, clock: Clock, gymId: string, househ
     // A marker this step writes must record the switch it found, not the one it just turned on.
     const { anchor } = await billingSeedState(scope, clock, { ...gym, billingEnabled: initial.billingEnabled });
     const calendar = seedCalendar(anchor, gym.timezone), at = settableClock(anchor);
-    const plan = (await createCatalogService({ scope, clock: at, settings }).listPlans(gymId, page)).data.find(row => row.name === demoPlans[0].name);
+    const plan = (await createCatalogService({ scope, clock: at }).listPlans(gymId, page)).data.find(row => row.name === demoPlans[0].name);
     if (!plan) throw new Error('Run the billing seed before the portal seed');
     const customerId = await createCustomersService({ scope, clock, paymentsFor: async () => provider.payments }).ensureCustomer(gymId, householdId);
     await seedTestCard({ scope, clock, cards: createCardHandlers({ scope, clock: at }), provider }, gymId, householdId, customerId, false);

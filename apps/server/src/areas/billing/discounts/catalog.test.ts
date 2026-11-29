@@ -5,14 +5,13 @@ import { auditEvents, discounts, discountPlans, membershipDiscounts, RevisionCon
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
-import { createGymSettingsAccessor } from '../../settings/settings.js';
 import { createDiscountCatalogService } from './catalog.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-11-12T12:00:00Z');
 async function fixture(currency = 'USD') {
   const gymId = uuidv7(); await factory('gyms', gymId, { currency });
   const context = { gymId, actor: { kind: 'system' as const } };
-  const service = createDiscountCatalogService({ scope: db.forGym, clock, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+  const service = createDiscountCatalogService({ scope: db.forGym, clock });
   const plan = await factory('plans', gymId);
   const input = { name: 'Family', code: 'FAMILY', currency, percentBasisPoints: 1000, duration: 'forever' as const, planIds: [plan.id] };
   return { gymId, context, service, plan, input };

@@ -15,7 +15,7 @@ import { createWaiversService } from '../waivers/waivers.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { createPublicPagesService } from '../../public/pages/service.js';
 import { createPublicRoutes } from '../../public/pages/pages.routes.js';
-import { createSettingsService, createGymSettingsAccessor } from './settings.js';
+import { createSettingsService } from './settings.js';
 import { createSettingsRoutes } from './settings.routes.js';
 import { createGymDeleteService } from './gym-delete.js';
 import { createDropInFee } from './drop-in-fee.js';
@@ -33,7 +33,7 @@ async function fixture() {
   await factory('waiverTemplates', gymId, { name: 'Participation' });
   const userId = (await factory('authUser', gymId)).id, otherUser = (await factory('authUser', otherGym)).id;
   const options = { scope: database.forGym, clock }, service = createSettingsService(options);
-  const catalog = createCatalogService({ ...options, settings: createGymSettingsAccessor(options) });
+  const catalog = createCatalogService(options);
   const dropInFeeFor = createDropInFee({ scope: database.forGym });
   const uploads = new FakeUploads(gymId, clock);
   const pages = createPublicPagesService({ ...options, dropInFeeFor, notifyStaff: async () => {},

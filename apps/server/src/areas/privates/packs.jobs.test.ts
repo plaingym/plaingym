@@ -10,7 +10,7 @@ import { jobs } from './jobs.js';
 
 const database = useTestDatabase();
 const expire = (f: PacksFixture, at: string) => {
-  const clock = new TestClock(at), job = createPrivatePackJobs({ scope: database.forGym, settings: f.settings }).find(row => row.id === 'privates.credits.expire')!;
+  const clock = new TestClock(at), job = createPrivatePackJobs({ scope: database.forGym }).find(row => row.id === 'privates.credits.expire')!;
   return job.handler({}, { jobId: uuidv7(), gymId: f.gymId, timezone: 'America/New_York', clock, attempt: 1 });
 };
 const usable = (f: PacksFixture, at: string) => database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, f.type.id, new Date(at)))

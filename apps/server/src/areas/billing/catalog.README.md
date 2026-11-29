@@ -8,6 +8,9 @@ the existing schema. Catalog prices and tax links are revision checked. Retireme
 sets active=false; it never deletes a referenced plan or tax. New assignments and
 new tax links require active records; existing memberships keep their price,
 interval, currency, and original commitment when a catalog item is edited.
+A create, and an update that sets a currency, check it against the gym's currency read
+under the gym row's share lock (`lockGymCurrency`) inside their transaction, before any
+catalog row lock; the catalog services take no settings accessor.
 
 A price, sign-up fee or membership price override must be a whole step of its currency
 (`minorUnitStep`: 100 for ISK and UGX, 10 for the three-decimal currencies), as Stripe charges

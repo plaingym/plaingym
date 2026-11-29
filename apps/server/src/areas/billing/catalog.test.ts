@@ -41,7 +41,7 @@ async function pausedDetach(f: { gymId: string; tax: { id: string } }) {
 async function fixture() {
   const gymId = uuidv7(); await factory('gyms', gymId, { currency: 'CAD' });
   const clock = new TestClock('2026-10-23T12:00:00Z'), context = { gymId, actor: { kind: 'system' as const } };
-  const service = createCatalogService({ scope: db.forGym, clock, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+  const service = createCatalogService({ scope: db.forGym, clock });
   const tax = await service.createTaxRate(context, { name: 'Sales tax', rateMillionths: 99_750, inclusive: false });
   return { gymId, clock, context, service, tax };
 }

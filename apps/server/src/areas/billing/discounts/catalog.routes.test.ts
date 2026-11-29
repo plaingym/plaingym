@@ -11,7 +11,6 @@ import { createServerRegistry } from '../../../core/registry.js';
 import { errorHandler } from '../../../core/errors.js';
 import { TestClock } from '../../../core/clock.js';
 import { authorize } from '../../staff/auth.permissions.js';
-import { createGymSettingsAccessor } from '../../settings/settings.js';
 import { createDiscountCatalogService } from './catalog.js';
 import { createDiscountCatalogRoutes } from './catalog.routes.js';
 
@@ -20,7 +19,7 @@ const operations = ['listDiscounts', 'getDiscount', 'createDiscount', 'updateDis
 async function fixture() {
   const gymId = uuidv7(); await factory('gyms', gymId);
   const user = await factory('authUser', gymId), discount = await factory('discounts', gymId), plan = await factory('plans', gymId);
-  const service = createDiscountCatalogService({ scope: db.forGym, clock, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+  const service = createDiscountCatalogService({ scope: db.forGym, clock });
   return { gymId, user, discount, plan, service };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;

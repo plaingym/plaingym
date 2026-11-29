@@ -55,14 +55,6 @@ export const privateAvailabilityInstructorParamsSchema = z.strictObject({ instru
 export const privateWindowParamsSchema = z.strictObject({ windowId: idSchema });
 export const privateTimeOffParamsSchema = z.strictObject({ timeOffId: idSchema });
 
-/**
- * The instructors the caller may open: every instructor for staff who read anyone's, else only their own. `self` is the
- * caller's own instructor, or null when they don't teach private lessons; `canManage` says they may change anyone's.
- */
-export const privateAvailabilityInstructorsResponseSchema = z.strictObject({ data: z.strictObject({
-  self: idSchema.nullable(), canManage: z.boolean(), instructors: z.array(privateAvailabilityInstructorSchema),
-}) });
-export type PrivateAvailabilityInstructors = z.infer<typeof privateAvailabilityInstructorsResponseSchema>['data'];
 /** An instructor's windows (by weekday and start) and the time off that hasn't ended yet (by start). */
 export const privateAvailabilityResponseSchema = z.strictObject({ data: z.strictObject({
   instructor: privateAvailabilityInstructorSchema,
@@ -77,8 +69,6 @@ export const privateTimeOffResponseSchema = z.strictObject({ data: z.strictObjec
 export const privateAvailabilityDeletedResponseSchema = z.strictObject({ data: z.null() });
 
 export const privateAvailabilityContracts = {
-  listInstructors: { method: 'get', path: '/api/privates/availability/instructors', permission: teach,
-    response: privateAvailabilityInstructorsResponseSchema, successStatus: 200 },
   read: { method: 'get', path: '/api/privates/instructors/{instructorId}/availability', permission: teach,
     description: 'An instructor\'s weekly windows and the time off ending after now. Instructors read only their own; '
       + 'front desk, owners and admins read anyone\'s.',

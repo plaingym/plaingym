@@ -8,7 +8,6 @@ import { z } from 'zod';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { clock as defaultClock } from '../../core/clock.js';
-import { gymSettingsAccessor } from '../settings/settings.js';
 import { lockGymCurrency } from '../settings/gym-currency.js';
 import messages from '../../../../../locales/en/billing/catalog.json' with { type: 'json' };
 const text = createTranslator({ 'billing/catalog': messages });
@@ -44,7 +43,10 @@ const fields = <T extends Stored>({ gymId: _gymId, ...row }: T) => ({ ...row, cr
 const presentTax = (row: typeof taxRates.$inferSelect) => c.taxRateSchema.parse(fields(row));
 const presentPlan = (row: typeof plans.$inferSelect, taxRateIds: readonly string[]) => c.planSchema.parse({ ...fields(row), taxRateIds });
 const presentCharge = (row: typeof chargeTypes.$inferSelect, taxRateIds: readonly string[]) => c.chargeTypeSchema.parse({ ...fields(row), taxRateIds });
-export interface CatalogOptions { scope?: typeof forGym; clock?: Clock; settings?: GymSettingsAccessor }
+/** The catalog services read the gym's currency from the locked gym row, never from a settings accessor. */
+export interface CatalogOptions { scope?: typeof forGym; clock?: Clock }
+/** Pack sales and credits beside the catalog also read the gym's settings (its timezone and notices). */
+export interface CatalogSettingsOptions extends CatalogOptions { settings?: GymSettingsAccessor }
 export function checkCatalogCurrency(value: string, gymCurrency: string, message = 'Currency does not match the gym') {
   if (value !== gymCurrency) throw new AppError('conflict', message, { reason: ['currency_mismatch'] });
 }
@@ -69,11 +71,10 @@ export async function catalogTaxLinks(tx: Transaction, kind: 'plan' | 'charge_ty
 /** Links and catalog edits commit with their audit, under the catalog row lock. */
 export function createCatalogService(options: CatalogOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  const settings = options.settings ?? gymSettingsAccessor;
-  async function currency(gymId: string, value: string) {
-    checkCatalogCurrency(value, (await settings.get(gymId)).currency);
-  }
-  /** A create reads the currency under the gym row's share lock, so a currency change can't commit between this check and the insert. */
+  /**
+   * A create, and an update that sets a currency, read the gym's currency under the gym row's share lock, taken before
+   * any catalog row lock, so a currency change can't commit between this check and the write.
+   */
   async function lockedCurrency(tx: Transaction, gymId: string, value: string) {
     checkCatalogCurrency(value, await lockGymCurrency(tx, gymId));
   }
@@ -203,8 +204,8 @@ export function createCatalogService(options: CatalogOptions = {}) {
     },
     async updatePlan(context: MutationContext, id: string, input: c.UpdatePlanRequest) {
       const { revision, taxRateIds, ...changes } = c.updatePlanRequestSchema.parse(input);
-      if (changes.currency !== undefined) await currency(context.gymId, changes.currency);
       return scope(context.gymId, async tx => {
+        if (changes.currency !== undefined) await lockedCurrency(tx, context.gymId, changes.currency);
         const before = catalogMissing((await tx.select().from(plans).where(eq(plans.id, id)).for('update'))[0]);
         checkPriceStep(before, changes);
         const beforeTaxes = taxRateIds !== undefined ? await validateTaxes(tx, taxRateIds, () => planTaxIds(tx, id)) : await planTaxIds(tx, id);
@@ -247,8 +248,8 @@ export function createCatalogService(options: CatalogOptions = {}) {
     },
     async updateChargeType(context: MutationContext, id: string, input: c.UpdateChargeTypeRequest) {
       const { revision, taxRateIds, ...changes } = c.updateChargeTypeRequestSchema.parse(input);
-      if (changes.currency !== undefined) await currency(context.gymId, changes.currency);
       return scope(context.gymId, async tx => {
+        if (changes.currency !== undefined) await lockedCurrency(tx, context.gymId, changes.currency);
         const before = catalogMissing((await tx.select().from(chargeTypes).where(eq(chargeTypes.id, id)).for('update'))[0]);
         checkPriceStep(before, changes);
         const beforeTaxes = taxRateIds !== undefined ? await validateTaxes(tx, taxRateIds, () => chargeTaxIds(tx, id)) : await chargeTaxIds(tx, id);

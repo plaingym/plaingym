@@ -8,7 +8,7 @@ import { logError } from '../../../core/log.js';
 import { notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../../core/interfaces/invoice-transitions.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
-import { catalogAudit, type CatalogOptions } from '../catalog.js';
+import { catalogAudit, type CatalogSettingsOptions } from '../catalog.js';
 import { issueOneOff } from '../payments.js';
 import { paymentConflict } from '../payments.errors.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
@@ -16,7 +16,7 @@ import { memberWriteScope } from '../../members/member-write.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 
 const t = createTranslator({ 'billing/packs': messages });
-export interface PackSalesOptions extends CatalogOptions {
+export interface PackSalesOptions extends CatalogSettingsOptions {
   /** Supply the runtime's publishing transitions to enqueue zero-sale credit effects immediately. */
   transitions?: Pick<InvoiceTransitions, 'settleZero'>;
 }

@@ -11,8 +11,8 @@ the same transaction, because only settings code reads `gyms`.
 
 Every private lesson write takes its locks in this order, and skips the ones it doesn't need:
 
-1. the gym row (`FOR SHARE` through `lockGymCurrency`; only lesson type and private pack creates, which read
-   the gym's currency),
+1. the gym row (`FOR SHARE` through `lockGymCurrency`; only lesson type and private pack creates and private pack
+   edits that set a currency, which read the gym's currency),
 2. the invoice (`lockInvoice`),
 3. the household,
 4. the member (`lockMemberPrivateCredits`, `FOR NO KEY UPDATE` on the member row),

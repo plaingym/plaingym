@@ -4,7 +4,7 @@ import { classCreditEntries, classPackSales, forGym, uuidv7 } from '@plaingym/db
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
-import type { CatalogOptions } from '../catalog.js';
+import type { CatalogSettingsOptions } from '../catalog.js';
 import { audit, effect, hasCreditReversal, lockInvoice, recorded, systemContext as system } from '../transitions/store.js';
 import { markLeadWon } from '../../leads/stages.js';
 import { promoteWaitlistForMember } from '../../bookings/bookings.js';
@@ -14,7 +14,7 @@ import { insertCreditMovements, lockMemberCredits } from './ledger.js';
 export const creditsNotGranted = 'billing.credits.not_granted';
 
 /** Invoice first, member second: every credit mutation serializes with the member's other ledger writes. */
-export function createPackCredits(options: CatalogOptions = {}) {
+export function createPackCredits(options: CatalogSettingsOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
   return {
     async grant(gymId: string, invoiceId: string) {

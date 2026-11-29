@@ -41,7 +41,8 @@ also include the household. Only one application with no end timestamp may exist
 per membership; ended applications retain their reason and terms.
 
 `createDiscountCatalogService` accepts the existing `CatalogOptions` (database
-scope, clock and gym settings accessor). `createDiscountCatalogRoutes` accepts
+scope and clock). A create reads the gym's currency from the locked gym row; an
+update keeps the stored discount's currency and refuses any other. `createDiscountCatalogRoutes` accepts
 an optional service. Its production contribution is mounted by the billing
 routes barrel. The catalog edits terms; `apply.ts` applies them during membership
 assignment and supplies the runner with their snapshots.

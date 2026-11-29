@@ -10,14 +10,14 @@ import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
-import { catalogAudit, type CatalogOptions } from '../billing/catalog.js';
+import { catalogAudit, type CatalogSettingsOptions } from '../billing/catalog.js';
 import { issueOneOff, presentInvoice } from '../billing/payments.js';
 import { paymentConflict } from '../billing/payments.errors.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { memberWriteScope } from '../members/member-write.js';
 import { lockLessonType, packText as t } from './packs.js';
 
-export interface PrivatePackSalesOptions extends CatalogOptions {
+export interface PrivatePackSalesOptions extends CatalogSettingsOptions {
   /** The runtime's publishing transitions, so a zero-total sale's paid effect is queued at once. */
   transitions?: Pick<InvoiceTransitions, 'settleZero'>;
 }

@@ -49,7 +49,7 @@ export function billingSeed(options: {
     const seedState = await billingSeedState(scope, clock, gym);
     const { anchor } = seedState;
     const calendar = seedCalendar(anchor, gym.timezone), { today, billingDay, startsOn } = calendar;
-    const at = settableClock(anchor), catalog = createCatalogService({ scope, clock: at, settings });
+    const at = settableClock(anchor), catalog = createCatalogService({ scope, clock: at });
     const plans = new Map((await catalog.listPlans(gymId, page)).data.map(row => [row.name, row]));
     for (const plan of demoPlans) if (!plans.has(plan.name))
       plans.set(plan.name, await catalog.createPlan(actor, { ...plan, currency: gym.currency }));

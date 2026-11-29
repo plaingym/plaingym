@@ -7,7 +7,7 @@ import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
-import type { CatalogOptions } from '../billing/catalog.js';
+import type { CatalogSettingsOptions } from '../billing/catalog.js';
 import { audit, effect, lockInvoice, recorded, systemContext as system, type InvoiceRow } from '../billing/transitions/store.js';
 import { markLeadWon } from '../leads/stages.js';
 import { lockMemberPrivateCredits, privateCreditReturnWithheld, saleReversal, type PrivateCreditEntry } from './credits.js';
@@ -178,7 +178,7 @@ async function returnWithheldCredits(tx: Transaction, gymId: string, lotId: stri
  * a member's lots, and the staff read. Each takes the invoice lock before the member lock (the private lesson lock order),
  * and only `private_credit_entries` is written: class credits are never read or changed here.
  */
-export function createPrivatePackCredits(options: CatalogOptions = {}) {
+export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
   return {
     /**
