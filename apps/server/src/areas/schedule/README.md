@@ -161,10 +161,11 @@ of another session, or of another gym, is a 404. **Swap coach** and the full ses
 working on every session: a change of coach to a profile other than the requester's closes the open
 request as covered by the new coach (`schedule.cover.covered`, `by: 'swap'`), while a change to no
 coach, or back to the requester, leaves it open. Cancelling a session withdraws its open request
-(`reason: 'session_cancelled'`), and a restore doesn't reopen it. A restore of a class whose cover
-email hasn't gone (a cancellation before its job skips it) queues that email again (job key `schedule.cover.covered:<request
-ID>:restored:<round>`) while the covering coach still has the class; the email still goes at most
-once. Every session response, lists
+(`reason: 'session_cancelled'`), and a restore doesn't reopen it. A restore queues again the cover
+email of the newest request covered by the class's coach, when that email hasn't gone (a
+cancellation before its job skips it), under the job key `schedule.cover.covered:<request
+ID>:restored:<round>`; a later request the cancellation withdrew doesn't hide it, and the email
+still goes at most once. Every session response, lists
 included, carries `coverRequest`: the open request (its ID, the requesting profile's ID and display
 name, the note and when it was made) until the session starts, otherwise `null`; from its start a
 session answers `null`, and the nightly `schedule.materialize` run withdraws a started class's open
@@ -176,10 +177,12 @@ configures): a request emails the gym's owners, admins and coaches other than th
 coach's login, in one message to them all, with the class, its date and time in the gym's
 timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
 still open and the class scheduled and not started; a cover emails the requesting coach's login
-naming who covers it, but only while the class is still scheduled (one cancelled before the job
-runs sends nothing until a restore queues it again). Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
-ID>`), through the gym's own email settings, and writes `schedule.cover.notice_sent`; a gym with no
-email settings, or nobody to send to, sends nothing, and a withdrawal sends nothing.
+naming who covers it, but only while the class is still scheduled and its coach is still the one
+who covered it (one cancelled before the job runs sends nothing until a restore queues it again;
+one a swap gave to another coach sends nothing). Each email goes at most once per request (keyed
+`schedule.cover.<kind>:<request ID>`), through the gym's own email settings, and writes
+`schedule.cover.notice_sent`; a gym with no email settings, or nobody to send to, sends nothing,
+and a withdrawal sends nothing.
 
 In the session dialog a class with an open request shows, until it starts (a dialog open across the
 start drops it), a **Needs cover** badge beside its status,

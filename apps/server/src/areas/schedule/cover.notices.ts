@@ -115,6 +115,11 @@ export function createCoverNotice(options: CoverNoticeOptions) {
         logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'session_cancelled' });
         return;
       }
+      // A swap after the cover gave the class to another coach: the email would name the wrong one.
+      if (session.coachId !== request.coveredBy) {
+        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'coach_changed' });
+        return;
+      }
       to = requesterEmail ? distinct([requesterEmail]) : [];
     }
     if (!to.length) { logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'no_recipient' }); return; }

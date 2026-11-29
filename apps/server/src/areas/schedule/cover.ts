@@ -178,21 +178,24 @@ export function createCoverService(deps: CoverDependencies) {
       return closed;
     },
     /**
-     * A restore, under the session lock, queues again a cover email that hasn't gone (a cancellation skips it), only while
-     * the coach who covered still has the class.
+     * A restore, under the session lock, queues again the cover email of the newest request the restored class's coach
+     * covered, when that email hasn't gone (a cancellation skips it). A later request of another status, such as one the
+     * cancellation withdrew, doesn't hide it.
      */
     async afterRestore(transaction: JobTransaction, row: SessionRow) {
       const { tx } = transaction;
-      const [latest] = await tx.select().from(classCoverRequests).where(eq(classCoverRequests.sessionId, row.id))
+      if (row.coachId === null) return;
+      const [covered] = await tx.select().from(classCoverRequests).where(and(eq(classCoverRequests.sessionId, row.id),
+        eq(classCoverRequests.status, 'covered'), eq(classCoverRequests.coveredBy, row.coachId)))
         .orderBy(desc(classCoverRequests.createdAt), desc(classCoverRequests.id)).limit(1);
-      if (!latest || latest.status !== 'covered' || latest.coveredBy !== row.coachId) return;
+      if (!covered) return;
       const sent = await tx.select({ after: auditEvents.after }).from(auditEvents)
         .where(and(eq(auditEvents.gymId, transaction.gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, row.id)));
       if (sent.some(({ after }) => {
         const value = after as { requestId?: unknown; kind?: unknown } | null;
-        return value?.requestId === latest.id && value.kind === 'covered';
+        return value?.requestId === covered.id && value.kind === 'covered';
       })) return;
-      await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: latest.id, kind: 'covered' }, { round: row.restoreCount });
+      await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: covered.id, kind: 'covered' }, { round: row.restoreCount });
     },
   };
 }
