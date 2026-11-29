@@ -75,13 +75,14 @@ export function sameApplicant(home: typeof households.$inferSelect | undefined, 
     && m.firstName === input.member.firstName && m.lastName === input.member.lastName && m.dateOfBirth === input.member.dateOfBirth;
 }
 /**
- * The members earlier public requests with this request ID made, by their intake audits, latest first. There is more
- * than one only after staff erased or changed an earlier one, so a few are read.
+ * The members earlier public requests with this request ID made, by their intake audits, latest first, all of them:
+ * there is more than one only after staff erased or changed every earlier one, and an older one may still hold the
+ * request's details.
  */
 async function madeFor(tx: Transaction, action: string, requestId: string) {
   const rows = await tx.select({ id: auditEvents.targetId }).from(auditEvents)
     .where(and(eq(auditEvents.action, action), eq(auditEvents.targetType, 'member'), sql`${auditEvents.after}->>'requestId' = ${requestId}`))
-    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(10);
+    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id));
   return rows.flatMap(row => row.id ? [row.id] : []);
 }
 /**
@@ -118,8 +119,9 @@ export function createPublicPagesService(options: PublicPagesOptions) {
   /**
    * The member an earlier request with this request ID made, for exactly these details; null when there is none, or
    * when staff since erased or changed every earlier one (the caller makes a new prospect then). An earlier member still
-   * as its intake made it, with other details, is another request's: 409 `request_id_reused`. Callers check first that
-   * no booking of theirs holds the request ID.
+   * as its intake made it (it and its household at their first revision), with other details, is another request's:
+   * 409 `request_id_reused`; any update of either row (a staff edit, an SMS STOP reply) counts as a change, also one
+   * that keeps the details `sameApplicant` compares. Callers check first that no booking of theirs holds the request ID.
    */
   async function earlier(tx: Transaction, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, requestId: string) {
     const ids = await madeFor(tx, action, requestId);

@@ -207,10 +207,13 @@ booking only for the same details. The prospect's intake audit records the
 request ID, and requests sharing one take turns on a transaction lock, so two
 at once make one prospect and the second replays the first's booking; the
 ceiling's counter lives outside that transaction, so the second gives back the
-participant it reserved. A request ID whose earlier prospect staff since erased
-or changed (and that no booking holds) makes a new prospect; while the earlier
-one is as its intake made it, other details under its ID get 409
-`request_id_reused`. When the
+participant it reserved. A request ID whose earlier prospects staff since
+erased or changed (and that no booking holds) makes a new prospect; any update
+of a prospect's member or household row counts as a change, also one that keeps
+its details (a status or a PIN set by staff, an SMS STOP reply), while adding or
+removing a tag does not. While an earlier one is as its intake made it, details
+that no earlier prospect under its ID holds get 409 `request_id_reused`; every
+earlier prospect under the ID is read, however many there are. When the
 booking service then refuses (a time taken under the instructor's lock, a
 lesson type the instructor no longer teaches) or the Checkout can't start, the
 answer sets a signed visitor cookie (`plaingym_privates_visitor`, HttpOnly,

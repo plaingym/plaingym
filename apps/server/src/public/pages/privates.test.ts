@@ -80,7 +80,7 @@ async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { w
     .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === privatesVisitorCookie);
   const people = () => db.forGym(f.gymId, async tx => ({ members: await tx.select().from(members), homes: await tx.select().from(households),
     leads: await tx.select().from(leads), signatures: await tx.select().from(waiverSignatures), audits: await tx.select().from(auditEvents) }));
-  return { ...f, f, app, call, book, request, contact, student, signatures, cookieOf, visitorCookieOf, people, notices, modules, templates, service };
+  return { ...f, f, app, call, book, request, contact, student, signatures, cookieOf, visitorCookieOf, people, notices, modules, templates, service, pages };
 }
 type PublicFixture = Awaited<ReturnType<typeof publicFixture>>;
 const visitorsOf = (state: Awaited<ReturnType<PublicFixture['people']>>) => state.members.filter(m => m.firstName === 'Alex');
@@ -455,6 +455,47 @@ describe('one visitor record per visitor', () => {
       expect((await f.book(body)).status).toBe(200);
       expect((await f.people()).members.filter(m => m.lastName === 'Visitor' && !m.anonymizedAt)).toHaveLength(1);
     }
+  });
+
+  /** The public intake under one request ID (a visitor with the given last name), and a staff edit of a member. */
+  function underOneId(f: PublicFixture) {
+    const requestId = uuidv7();
+    const make = (lastName: string) => f.pages.prospect(f.gymId, { contact: f.contact, member: { ...f.student, lastName } }, f.timezone,
+      { action: publicPrivatesReceived, source: 'private_lesson', requestId });
+    const edit = (id: string, values: Partial<typeof members.$inferInsert>) =>
+      db.forGym(f.gymId, tx => tx.update(members).set(values).where(eq(members.id, id)));
+    return { make, edit };
+  }
+
+  it('finds an earlier prospect for its current details under a request ID, however many prospects the ID made since', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' }), { make, edit } = underOneId(f);
+    const first = await make('Visitor');
+    await edit(first, { lastName: 'Visiter', revision: 2 });
+    const made = [first];
+    for (let i = 0; i < 11; i++) {
+      f.clock.advance(1000);
+      const id = await make('Visitor');
+      expect(made).not.toContain(id);
+      made.push(id);
+      await edit(id, { lastName: `Changed${i}`, revision: 2 });
+    }
+    f.clock.advance(1000);
+    expect(await make('Visiter')).toBe(first);
+    const state = await f.people();
+    expect(state.members.filter(m => m.firstName === 'Alex')).toHaveLength(12);
+    expect(state.audits.filter(a => a.action === publicPrivatesReceived)).toHaveLength(12);
+  });
+
+  it('makes a new prospect for other details under a request ID once staff edited the earlier one, even keeping its details', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' }), { make, edit } = underOneId(f);
+    const first = await make('Visitor');
+    await expect(make('Other')).rejects.toMatchObject({ code: 'conflict', details: { reason: ['request_id_reused'] } });
+    // An edit that keeps every detail the request is compared on.
+    await edit(first, { revision: 2 });
+    const second = await make('Other');
+    expect(second).not.toBe(first);
+    expect(await make('Visitor')).toBe(first);
+    expect(await make('Other')).toBe(second);
   });
 });
 

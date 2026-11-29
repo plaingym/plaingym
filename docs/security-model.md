@@ -666,8 +666,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   participant of the per-gym intake ceiling (a drop-in admission already did). The page never
   looks up or changes a household by email: a known address gets the same status, body and headers
   and a new prospect household. A request ID replays only for the same visitor's details; a second
-  request under one ID gives back its participant, and one whose earlier prospect staff since erased
-  or changed (with no booking under the ID) makes a new prospect. Open times
+  request under one ID gives back its participant, and one whose earlier prospects staff since
+  erased or changed (any update of a prospect's member or household row; with no booking under
+  the ID) makes a new prospect. Open times
   name only the gym's instructors and prices, never a booking. The booking cookie (HttpOnly,
   `SameSite=Lax`, two hours, signed for the gym) names only the visitor's own booking, for its
   return page and for releasing its own hold; a `GET` never releases. The cancel link's token is an
