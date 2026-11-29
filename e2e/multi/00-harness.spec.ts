@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { test, expect, addressAllocator, type Program } from '../support.js';
+import { test, expect, addressAllocator, type Program, type Schema } from '../support.js';
 import { fakeStripe, stripeSecret } from '../portal.js';
 import { clearGymSteps, contextOf, createGym, gyms, stripeAs, stripeKeyOf } from './support.js';
-import { queryOf, type Route } from './probe.js';
+import { bodiesOf, pathFor, queryOf, type Route } from './probe.js';
 
 test('client address blocks are disjoint and never wrap', () => {
   const main = addressAllocator(), worker = addressAllocator('0');
@@ -29,6 +29,24 @@ test('a query built at a fixed instant carries that instant\'s dates', () => {
   expect(queryAt(now)).toEqual({ from: '2026-11-22T12:00:00.000Z', until: '2026-12-13T12:00:00.000Z', to: '2026-12-13T12:00:00.000Z',
     through: '2026-12-01', at: '2026-12-01T12:00:00.000Z' });
   expect(queryAt(now + 60_000)).toMatchObject({ from: '2026-11-22T12:01:00.000Z', at: '2026-12-01T12:01:00.000Z' });
+});
+
+test('the sweep aims the cover actions at the cover class and a coach at a staff profile', () => {
+  const target = { ids: { sessionId: 'main-class', coverSessionId: 'cover-class', coverRequestId: 'cover-request', staffProfileId: 'staff-profile', userId: 'staff-user' },
+    secrets: [], checkinCode: '' };
+  const route = (method: string, path: string, schema?: Schema): Route => ({ method, path, kind: 'staff',
+    operation: { permission: { kind: 'staff' }, ...(schema ? { requestBody: { content: { 'application/json': { schema } } } } : {}) } });
+  const uuid: Schema = { type: 'string', format: 'uuid' };
+  expect(pathFor(route('POST', '/api/schedule/sessions/{id}/cover'), target)).toBe('/api/schedule/sessions/cover-class/cover');
+  expect(pathFor(route('POST', '/api/schedule/sessions/{id}/cover-request/withdraw'), target)).toBe('/api/schedule/sessions/cover-class/cover-request/withdraw');
+  expect(pathFor(route('POST', '/api/schedule/sessions/{id}/cover-request'), target)).toBe('/api/schedule/sessions/main-class/cover-request');
+  expect(pathFor(route('POST', '/api/schedule/sessions/{id}/coach'), target)).toBe('/api/schedule/sessions/main-class/coach');
+  expect(bodiesOf(route('POST', '/api/schedule/sessions/{id}/coach', { type: 'object', required: ['coachId', 'revision'],
+    properties: { coachId: uuid, revision: { type: 'integer' } } }), { target, optionalIds: true })).toEqual([{ coachId: 'staff-profile', revision: 1 }]);
+  expect(bodiesOf(route('POST', '/api/schedule/sessions/{id}/cover', { type: 'object', required: ['requestId'], properties: { requestId: uuid } }),
+    { target, optionalIds: true })).toEqual([{ requestId: 'cover-request' }]);
+  expect(queryOf({ ...route('GET', '/api/schedule/templates'), operation: { permission: { kind: 'staff' },
+    parameters: [{ name: 'coachId', in: 'query', required: false, schema: uuid }] } }, { target, optionalIds: true })).toBe('?coachId=staff-profile');
 });
 
 test('the fake Stripe rejects unissued keys without creating an account', async () => {

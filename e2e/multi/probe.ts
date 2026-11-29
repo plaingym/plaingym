@@ -33,19 +33,19 @@ export function routesOf(document: Document) {
 export interface Target { ids: Record<string, string>; secrets: string[]; checkinCode: string }
 
 /** An open cover request on a class of its own, apart from the gym's class, which other specs and the sweep's controls use.
- * A later slice or run finds it again while the class is more than an hour ahead. */
-export async function coverRequestOf(gym: Context, coachId: string): Promise<string> {
+ * A later slice or run finds it again while the class is more than an hour ahead. It answers the class's ID and the request's. */
+export async function coverRequestOf(gym: Context, coachId: string): Promise<{ sessionId: string; requestId: string }> {
   const name = gym.name + ' cover class', now = Date.now();
-  const listed = await gym.owner.json<{ data: { name: string; startsAt: string; coverRequest: { id: string } | null }[] }>('/api/schedule/sessions?'
+  const listed = await gym.owner.json<{ data: { id: string; name: string; startsAt: string; coverRequest: { id: string } | null }[] }>('/api/schedule/sessions?'
     + new URLSearchParams({ from: new Date(now).toISOString(), until: new Date(now + 14 * 86_400_000).toISOString(), status: 'scheduled', limit: '100' }));
   const found = listed.data.find((row) => row.name === name && row.coverRequest !== null && Date.parse(row.startsAt) > now + 3_600_000);
-  if (found?.coverRequest) return found.coverRequest.id;
+  if (found?.coverRequest) return { sessionId: found.id, requestId: found.coverRequest.id };
   const session = await createClass(gym.owner, name, { programId: gym.program.id });
   // A request is for the class's coach, so the class needs one first.
   await gym.owner.json(`/api/schedule/sessions/${session.id}/coach`, 'POST', { coachId, revision: session.revision });
   const asked = (await gym.owner.json<{ data: { coverRequest: { id: string } | null } }>(`/api/schedule/sessions/${session.id}/cover-request`, 'POST', {})).data;
   expect(asked.coverRequest?.id, `${gym.slug} fixture holds a cover request`).toBeTruthy();
-  return asked.coverRequest!.id;
+  return { sessionId: session.id, requestId: asked.coverRequest!.id };
 }
 
 export async function targetOf(gym: Context): Promise<Target> {
@@ -56,7 +56,7 @@ export async function targetOf(gym: Context): Promise<Target> {
   const roles = (await owner.json<{ data: (RecordId & { userId: string })[] }>('/api/staff/roles?limit=100')).data;
   const profiles = (await owner.json<{ data: RecordId[] }>('/api/staff/profiles?limit=100')).data;
   const householdUsers = (await owner.json<{ data: RecordId[] }>(`/api/households/${gym.householdId}/users?limit=100`)).data;
-  const coverRequestId = await coverRequestOf(gym, profiles[0]?.id ?? missingId);
+  const cover = await coverRequestOf(gym, profiles[0]?.id ?? missingId);
   // An invitation nobody has accepted, so revoking one is aimed at a real record too.
   await owner.json(`/api/households/${gym.householdId}/portal-invitations`, 'POST', { email: `pending-${crypto.randomUUID()}@${gym.slug}.example.invalid`, delivery: 'print', scope: 'payer' });
   const invitations = (await owner.json<{ data: RecordId[] }>(`/api/households/${gym.householdId}/portal-invitations`)).data;
@@ -78,13 +78,17 @@ export async function targetOf(gym: Context): Promise<Target> {
     chargeTypeId: gym.chargeTypeId, packId: gym.classPackId, discountId: discount.id, taxRateId: gym.taxRateId, membershipId: gym.membershipId, paymentId: gym.paymentId, refundId: gym.refundId,
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
-    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId, coverRequestId };
+    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId,
+    coverSessionId: cover.sessionId, coverRequestId: cover.requestId };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,
     `@${gym.slug}.example.invalid`, gym.kioskToken, checkin.code, gym.stripeKey])];
   return { ids, secrets, checkinCode: checkin.code };
 }
+
+/** The routes whose body's `requestId` names the session's cover request; on other routes it is an idempotency key. */
+const coverActions = new Set(['POST /api/schedule/sessions/{id}/cover', 'POST /api/schedule/sessions/{id}/cover-request/withdraw']);
 
 /** The ID in `target` that a path parameter names. A bare `id` is the resource its route is about. */
 export function idFor(route: Route, name: string, target: Target) {
@@ -94,6 +98,8 @@ export function idFor(route: Route, name: string, target: Target) {
   if (name === 'id' && route.path.includes('/previews/')) return ids.previewId ?? missingId;
   // A private lesson route's booking is a private lesson, not a class booking.
   if (name === 'bookingId' && route.path.includes('/privates/bookings/')) return ids.privateBookingId ?? missingId;
+  // A cover action's request is on the cover class, and the route finds the request by both IDs.
+  if (name === 'id' && coverActions.has(routeKey(route))) return ids.coverSessionId ?? missingId;
   if (name !== 'id') return ids[name] ?? missingId;
   const kinds: [RegExp, string][] = [[/^\/api\/(portal\/)?bookings(\/|$)|\/bookings\/\{id\}/, 'bookingId'], [/^\/api\/attendance/, 'attendanceId'],[/^\/api\/programs/, 'programId'], [/^\/api\/rank-systems/, 'rankSystemId'],
     [/^\/api\/ranks/, 'rankId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
@@ -104,8 +110,8 @@ export function idFor(route: Route, name: string, target: Target) {
 export const pathFor = (route: Route, target: Target) => route.path.replace(/\{(\w+)\}/g, (_, name: string) => idFor(route, name, target));
 export const pathParams = (route: Route) => [...route.path.matchAll(/\{(\w+)\}/g)].map((match) => match[1]!);
 
-/** A record ID property's own kind, where its name doesn't say it. */
-const idAliases: Record<string, string> = { coachId: 'userId', dropInChargeTypeId: 'chargeTypeId', tagIds: 'classTagId', programIds: 'programId', taxRateIds: 'taxRateId',
+/** A record ID property's own kind, where its name doesn't say it (a coach is a staff profile). */
+const idAliases: Record<string, string> = { coachId: 'staffProfileId', dropInChargeTypeId: 'chargeTypeId', tagIds: 'classTagId', programIds: 'programId', taxRateIds: 'taxRateId',
   memberIds: 'memberId', householdIds: 'householdId' };
 const idNamed = (name: string, target: Target) => target.ids[idAliases[name] ?? name] ?? target.ids[name.replace(/Ids$/, 'Id')];
 
@@ -167,9 +173,6 @@ export function valueOf(schema: Schema, name: string, aim: Aim): unknown {
   }
 }
 
-/** The routes whose body's `requestId` names the session's cover request; on other routes it is an idempotency key. */
-const coverActions = new Set(['POST /api/schedule/sessions/{id}/cover', 'POST /api/schedule/sessions/{id}/cover-request/withdraw']);
-
 /** The JSON bodies a route takes, one per alternative the schema offers (a link request has one per purpose). */
 export function bodiesOf(route: Route, aim: Aim): unknown[] {
   const schema = route.operation.requestBody?.content['application/json']?.schema;
@@ -215,7 +218,8 @@ export function queryOf(route: Route, aim: Aim) {
 }
 
 /** Records a gym's lists hold, as ID and (for records staff edit) revision: what a request aimed at the gym must leave as it was.
- * Ranged lists are read over the range around `now`, so snapshots to be compared take the same one. */
+ * Ranged lists are read over the range around `now`, so snapshots to be compared take the same one.
+ * A class also records its open cover request, which a withdrawal or a cover changes. */
 export async function snapshot(gym: Context, target: Target, routes: Route[], now: number) {
   const stable = /^\/api\/(members|households|programs|ranks|rank-systems|schedule|member-tags|staff|kiosk\/devices|waivers\/templates|billing\/(plans|tax-rates|charge-types|class-packs|discounts)|privates\/(lesson-types|instructors|bookings))(\/|$)/;
   const own: Aim = { target, optionalIds: false, now };
@@ -224,8 +228,9 @@ export async function snapshot(gym: Context, target: Target, routes: Route[], no
   for (const route of lists) {
     const response = await gym.owner.request<{ data?: unknown }>(route.path + queryOf(route, own));
     if (response.status !== 200 || !Array.isArray(response.body?.data)) continue;
-    const list = (response.body.data as { id?: unknown; revision?: unknown }[]).filter((row) => typeof row?.id === 'string');
-    rows[route.path] = list.map((row) => stable.test(route.path) ? [row.id, row.revision] : [row.id]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    const list = (response.body.data as { id?: unknown; revision?: unknown; coverRequest?: { id?: unknown } | null }[]).filter((row) => typeof row?.id === 'string');
+    rows[route.path] = list.map((row) => route.path === '/api/schedule/sessions' ? [row.id, row.revision, row.coverRequest?.id ?? null]
+      : stable.test(route.path) ? [row.id, row.revision] : [row.id]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   }
   return rows;
 }

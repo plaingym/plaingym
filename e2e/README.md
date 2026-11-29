@@ -294,7 +294,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   weekly window and time off, a lesson type they teach, and one lesson of that type the owner booked for the
   student at an open time, paid at the gym and its invoice paid at the desk (a run against the same stack finds the
   booking it made before while that lesson is still ahead). Each gym also holds one open cover request, on a
-  class of its own, found again while that class is more than an hour ahead. Only
+  class of its own, found again while that class is more than an hour ahead. The two cover actions name that
+  class in their path. Only
   the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
@@ -302,8 +303,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   schedule template, class tag, tag, export, import, staff, portal login and invitation, private lesson instructor,
   lesson type, availability window, time off and booking, cover request), on gym A's hostname and on
   gym B's, must answer 4xx and never contain anything of gym B. Bodies and queries are built from each
-  operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (the sweep
-  fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no
+  operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (a coach is
+  a staff profile; the sweep fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no
   probe on a gym's own hostname may answer 400, 415 or 422.
   Routes with no ID in their path whose body or query names gym B's records are probed on gym A's hostname too; a
   kiosk check-in of gym B's member or QR code answers, as for any unknown member, with the front desk.
@@ -325,9 +326,10 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
 * A second pass aims a caller's own record in the path at gym B's IDs in the body (an own class or schedule
   template given gym B's programs, an own member given gym B's tag, an own household given gym B's member or
   login, a membership or plan given gym B's plan, a private lesson type given gym B's instructor and tax rate,
-  an own class given gym B's cover request):
+  an own cover class given gym B's cover request):
   every one must answer 404. The controls then send the class update,
-  schedule template update and member tag shapes with the caller's own IDs, and they are accepted. An explicit
+  schedule template update, member tag and cover withdrawal shapes with the caller's own IDs, and they are
+  accepted; the gym then asks for cover again on its cover class. An explicit
   `ownPathRoutes` list in `multi/isolation-sweep.ts`
   names the expected own-path operations independently of body generation. Each slice must probe exactly its share
   of those routes in each direction; inserting other operations cannot invalidate the guard by shifting slice counts.
@@ -340,7 +342,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   the fixture's student, who is a member and not a lead, and a private lesson pack, which the fixtures don't
   have (its path is given a class pack's ID). The plan switch preview answers 409, since the gym's
   only plan is the membership's own. The full, unfiltered lists of both gyms (IDs and revisions of the records
-  staff edit) are the same afterwards.
+  staff edit, and each class's open cover request) are the same afterwards, and each gym's first snapshot must
+  hold its cover class with its open request.
 
 Browser specs and their helpers import only e2e tooling and local test helpers.
 The End-to-end workflow installs this package independently of the application.
