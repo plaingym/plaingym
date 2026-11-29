@@ -70,6 +70,36 @@ If the settings changed since the page read them, the save is refused and the pa
 values. Each save is recorded in the audit log with the settings before and after it.
 
 <!-- section: lesson-types -->
+## Lesson types, instructors and prices
+
+Owners and admins set these up under **Settings → Private lesson types**, which appears while private
+lessons are on.
+
+* **Who teaches privates.** Mark any staff profile, whatever its role, as teaching privates. Unmarking
+  someone keeps their prices and the lessons already booked with them, but none of their times is
+  offered until they're marked again, and they can't be added to another lesson type meanwhile.
+* **Lesson types.** Each has a name, a length (15 minutes to 4 hours, in steps of 15 minutes), an
+  optional description, tax rates, and is active or archived. Its currency is the gym's. An archived
+  type offers no times; restoring it offers them again.
+* **Prices per instructor.** A lesson type lists the instructors who teach it, each with their own
+  price; there is no price for the type as a whole. A price must be a multiple of the smallest amount
+  its currency can be charged in. Removing an instructor from a type deletes their price for it.
+
+Archiving or editing a type, changing or removing a price, or unmarking an instructor never changes a
+lesson already booked: it keeps the price it was booked at. Every change is audited, and a change made
+from an outdated screen is refused so you can reload first. Coaches and front desk staff can see the
+lesson types, prices and instructors but not change them.
+
+| API | Who |
+| :--- | :--- |
+| `GET /api/privates/lesson-types`, `GET /api/privates/lesson-types/{lessonTypeId}` | every staff role (`privates.teach`) |
+| `POST /api/privates/lesson-types`, `PATCH /api/privates/lesson-types/{lessonTypeId}` | owner, admin (`privates.manage`) |
+| `GET /api/privates/instructors` | every staff role (`privates.teach`) |
+| `PUT /api/privates/instructors/{staffProfileId}` with `{ active, revision? }` | owner, admin (`privates.manage`); the first mark creates the instructor and sends no `revision` |
+
+A `PATCH` that gives `instructors` replaces the whole list. An inactive tax rate answers 409 with reason
+`tax_rate_inactive` (a rate already on the type may stay), an instructor who doesn't teach privates
+answers 409 with reason `instructor_inactive`, and a stale `revision` answers 409.
 
 <!-- section: availability -->
 

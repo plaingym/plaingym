@@ -130,7 +130,8 @@ The checks cover:
   validation or the handler; denied roles must fail before validation. Mutations
   use invalid payloads or missing IDs so the sweep preserves the fixtures. Routes this
   install has turned off answer as such: demo routes outside demo mode, the website
-  module while the gym has it off, and the Stripe webhook before payments are set up.
+  module while the gym has it off, private lesson routes while the gym has private lessons off,
+  and the Stripe webhook before payments are set up.
 * Household sessions denied staff access; foreign resource reads and writes,
   sessions, device tokens and forged family selections denied across two gyms.
 * People CSV preview, a dry run with no members written, commit and family links;
@@ -287,7 +288,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   settlement and Canadian mandate emails, is checked by hand.
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
-  without widening a list. Only the demo routes, the single-gym setup wizard and the install's own release state
+  without widening a list. Only the demo routes, the single-gym setup wizard, the install's own release state and
+  the private lesson routes (off on the sweep's gyms; their route tests cover cross-gym access)
   are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,

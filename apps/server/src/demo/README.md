@@ -348,7 +348,9 @@ Runtime and shared composition use these exports:
   runtime exposes it and the server runtime passes it to `configureJoin`, so the
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid>` script.
-  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website and SMS seeds.
+  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS and private lesson seeds.
+  The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type, taught by two
+  sample coaches at their own prices, with weekday availability (rows written directly, once).
   The SMS seed enables the sample gym's SMS switch, gives three active members
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending

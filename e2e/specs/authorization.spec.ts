@@ -30,6 +30,7 @@ const matrix: Record<string, Role[]> = {
   'go_live.manage': managers, 'integrations.manage': ['owner'], 'portal_access.manage': desk,
   'ownership.transfer': ['owner'], 'taxes.manage': managers, 'refunds.create': managers, 'links.send': desk,
   'payments.custom': managers, 'emergency_contacts.read': all,
+  'privates.manage': managers, 'privates.book': desk, 'privates.teach': all,
 };
 const key = (entry: Pick<Entry, 'method' | 'path'>) => `${entry.method} ${entry.path}`;
 // Each intake form and its API route share ten attempts per gym/IP per fifteen minutes, before validation.
@@ -54,6 +55,9 @@ const demoOnly = /^\/api\/demo(\/|$)/;
 // the portal; other specs may turn it on meanwhile, when they answer as the rest do.
 const websiteModule = (entry: Entry) => /^\/website(\/|$)|^\/(coaches|contact|plans|programs|schedule|robots\.txt|sitemap\.xml)$/.test(entry.path);
 const websiteHome = 'GET /';
+// Private lesson routes likewise don't exist while a gym has private lessons off (404 for everyone); route tests cover each
+// role's access while they're on.
+const privatesModule = (entry: Entry) => /^\/api\/privates(\/|$)/.test(entry.path);
 // The Stripe webhook inbox is unavailable until the gym sets up payments, whoever calls it.
 const paymentsUnconfigured = new Set(['POST /webhooks/stripe']);
 // Public portal routes that act for the signed-in user (choosing a household, completing a claim): anonymous callers get 401.
@@ -123,6 +127,7 @@ test('every route enforces all staff roles, anonymous access and device boundari
     else if (demoOnly.test(entry.path) && key(entry) !== 'GET /api/demo' && allowed && role !== 'device') expect.soft(response.status, detail).toBe(404);
     else if (key(entry) === websiteHome) expect.soft(role === 'device' ? [200, 302, 404] : [200, 302], detail).toContain(response.status);
     else if (websiteModule(entry) && response.status === 404) continue;
+    else if (privatesModule(entry) && response.status === 404) continue;
     else if (paymentsUnconfigured.has(key(entry)) && response.status === 503) continue;
     else if (redirects.has(key(entry))) expect.soft(response.status, detail).toBe(302);
     // A device token is accepted on check-in endpoints only: tenant routes, public ones included, answer it with

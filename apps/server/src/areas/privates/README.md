@@ -20,6 +20,9 @@ Every private lesson write takes its locks in this order, and skips the ones it 
 Every booking of an instructor locks the instructor row before it checks the time, so two bookings of one
 instructor never overlap.
 
+A lesson type edit share-locks the instructors it names (in ID order) before it locks the lesson type, as a
+booking does, then share-locks its tax rates in ID order before it reads or replaces their links.
+
 ## Parts
 
 * `open-times.ts`: `listOpenTimes(tx, { gymId, lessonTypeId, from, to, now, rules, instructorId?, skipNotice? })`
@@ -47,5 +50,18 @@ instructor never overlap.
 * `cancel-link.ts`: `createPrivateCancelLinks(key)` signs a booking for its gym (an HMAC-SHA-256 token in
   base64url, carrying the booking ID) and verifies it in constant time. A token doesn't expire; the
   booking's cutoff limits when it works. The key needs at least 32 bytes.
+* `catalog.ts`: `createPrivatesCatalogService` lists, reads, creates and updates lesson types. A type's
+  currency is the gym's; its instructors are exactly its `private_instructor_rates` rows, each price on the
+  currency's charge step (else 400). An update that gives `instructors` replaces the list: a removed
+  instructor's rate row is deleted, a changed price updated, a new one inserted; no booking is touched. An
+  inactive tax rate (409 `tax_rate_inactive`) or an inactive instructor (409 `instructor_inactive`) can't be
+  added, though one already on the type may stay. Each change checks `revision` and audits
+  `privates.lesson_type.created` or `.updated` with before and after.
+* `instructors.ts`: `createPrivateInstructorService` lists instructors and marks a staff profile as teaching
+  privates or not. The first mark (no `revision`) creates the row; later ones need its `revision` (409
+  otherwise, and for a first mark that races another). Unmarking keeps the row, its rates and bookings;
+  `listOpenTimes` skips inactive instructors. Audits `privates.instructor.created` or `.updated`.
+* `catalog.routes.ts`: the lesson type and instructor routes (`privates.teach` to read, `privates.manage` to
+  change), registered with `moduleId: 'privates'`.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.
