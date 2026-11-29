@@ -36,6 +36,7 @@ const sourceScanningTests = [
   'apps/web/src/lib/api.sources.test.ts',
   'apps/web/src/lib/response.test.ts',
   'apps/web/src/lib/theme.test.ts',
+  'apps/web/src/routes/route-files.test.ts',
   'apps/server/src/infra/pdf/coverage.test.ts',
   'apps/server/src/public/links/paths.test.ts',
   'apps/server/src/public/links/styles.build.test.ts',

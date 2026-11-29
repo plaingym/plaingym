@@ -27,7 +27,10 @@ the same identity. See [versioning](../../docs/versioning.md).
 `Route`. The router plugin moves a route's component into a chunk of its own only when the
 file doesn't export it, so a test renders `Route.options.component`. Test files there
 (`*.test.ts`, `*.test.tsx`) are left out of the route tree by `routeFileIgnorePattern` in
-`vite.config.ts` and `scripts/generate.mjs`.
+`vite.config.ts` and `scripts/generate.mjs`. `src/routes/route-files.test.ts` fails when a
+file there other than `__root.tsx` and the test files exports anything but its `Route`, or
+exports no `Route`, so a component exported again or a helper file put there (a
+`*.test-helper.tsx` is read as a route) is caught.
 
 ## UI conventions
 
