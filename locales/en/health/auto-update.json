@@ -48,6 +48,7 @@
   "reason.invalid_update_channel": "UPDATE_CHANNEL in the server's .env is neither stable nor nightly, so nothing was installed. Set it to one of them, or remove the line to follow stable releases.",
   "reason.no_prerelease_key": "The server has no prerelease signing key to check nightly prereleases with. Copy prerelease-signing.pem from the deployment files into the install directory, as the updating guide describes.",
   "reason.migrations_changed": "It changes the database, so it doesn't install by itself, as a new minor release doesn't. Install it by hand with update.sh, as the updating guide describes.",
+  "reason.waiting_for_stable": "Waiting for the next stable minor release: this install left the nightly channel while on a nightly.",
   "reason.startup_failed": "The new version didn't start.",
   "reason.health_check_failed": "The new version failed its health check.",
   "reason.infrastructure_failed": "PostgreSQL or Caddy didn't run on the new release's image, so the previous images and version were started again.",

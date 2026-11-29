@@ -449,8 +449,12 @@ infrastructure_plan() { # MANIFEST
     esac
   done
   [ -n "$infra_postgres$infra_caddy" ] || return 0
-  if [ -n "$infra_postgres" ]; then docker pull "$infra_postgres" || return 2; remember_infrastructure_image "$infra_postgres"; fi
-  if [ -n "$infra_caddy" ]; then docker pull "$infra_caddy" || return 2; remember_infrastructure_image "$infra_caddy"; fi
+  for infra_new in "$infra_postgres" "$infra_caddy"; do
+    [ -n "$infra_new" ] || continue
+    infra_had=$(docker image inspect "$infra_new" --format '{{.Id}}' 2>/dev/null) || infra_had=
+    docker pull "$infra_new" || return 2
+    remember_infrastructure_image "$infra_new" "$infra_had"
+  done
   if [ -n "$infra_postgres" ]; then
     docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pull never \
       --entrypoint postgres "$infra_postgres" --version | grep -Eq '^postgres \(PostgreSQL\) 18\.' || return 1
@@ -505,10 +509,13 @@ infrastructure_prune() { # NEW_IMAGE BEFORE_ID: after a successful update, the i
   remove_image "$2" || true
 }
 # Each PostgreSQL or Caddy image an update pulled is listed once in infrastructure-pulled.txt, so a later successful
-# update removes one that never ran (its update failed, and a later release names others). Recording never fails one.
-remember_infrastructure_image() { # IMAGE
+# update removes one that never ran (its update failed, and a later release names others). An image the host already
+# had before the pull (pulled by hand, or kept for something else) isn't listed, though one an earlier update listed
+# stays listed. Recording never fails one.
+remember_infrastructure_image() { # IMAGE ID_BEFORE_THE_PULL
   infra_pulled_id=$(docker image inspect "$1" --format '{{.Id}}' 2>/dev/null) || return 0
   printf '%s\n' "$infra_pulled_id" | grep -Eq '^sha256:[a-f0-9]{64}$' || return 0
+  [ "$infra_pulled_id" != "${2:-}" ] || return 0
   if [ -f "$ROOT/infrastructure-pulled.txt" ] && grep -qxF "$infra_pulled_id" "$ROOT/infrastructure-pulled.txt"; then return 0; fi
   { printf '%s\n' "$infra_pulled_id" >> "$ROOT/infrastructure-pulled.txt"; } 2>/dev/null \
     || echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
@@ -588,9 +595,11 @@ to_version=-
 report_failures=-
 report_down_at=-
 # On the nightly channel: the newest newer candidate refused on purpose (signature_invalid or manifest_invalid) while an
-# older one was chosen, and why.
+# older one was chosen, and why; and the newest newer one passed over because it changes the database.
 refused=
 refused_problem=
+held=
+held_problem=
 value_of() { # FILE KEY; nothing when the file doesn't exist yet
   [ -f "$1" ] || return 0
   read_env "$2" "$1"
@@ -614,11 +623,24 @@ older_reason() { # REASON: the reason an app older than REASON knows in its plac
   case "$1" in
     infrastructure_check_failed) echo image_check_failed ;;
     infrastructure_failed) echo startup_failed ;;
+    waiting_for_stable) echo version_unknown ;;
     *) return 1 ;;
   esac
 }
+app_single_gym() { # Whether the running app serves one gym, from its own environment (compose.yaml sets it, not .env).
+  # An app that can't be asked counts as single-gym, so its results wait as before.
+  # shellcheck disable=SC2016 # Expanded by the app container's shell.
+  app_tenancy=$(compose exec -T app sh -c 'printf "%s\n" "${TENANCY:-single}"' 2>/dev/null) || return 0
+  [ "$app_tenancy" = single ]
+}
 send_pending() { # Oldest first; each result leaves the file once the app took it, and a later one never replaces it.
   [ -f "$PENDING" ] || return 0
+  # A multi-gym app records no results (gym-app auto-update record refuses them), so none waits for one.
+  if [ -s "$PENDING" ] && app_running && ! app_single_gym; then
+    rm -f "$PENDING"
+    echo 'Automatic update results are kept only on a single-gym install (TENANCY=single); the queued results were dropped.'
+    return 0
+  fi
   while [ -s "$PENDING" ]; do
     # Written by report below from checked values only: instants, fixed words, release versions and a count.
     read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down < "$PENDING" || return 1
@@ -732,23 +754,38 @@ inflight_mark() { # REASON: why the marker stays. After rollback_failed the next
   printf '%s %s %s %s\n' "${mark_from:--}" "${mark_to:--}" "${mark_down:--}" "$1" > "$INFLIGHT.next"
   mv "$INFLIGHT.next" "$INFLIGHT"
 }
-refused_report() { # After a nightly update: the newer candidate refused on purpose, as its own later result.
+refused_report() { # RUNNING: after a nightly result, the newer candidate refused on purpose, as its own later result.
   [ -n "$refused" ] || return 0
+  # The exit handler's history rows still read the night's versions after this.
+  refused_from=$from_version
+  refused_to=$to_version
+  refused_failures=$report_failures
+  refused_down_at=$report_down_at
+  from_version=$1
+  # A skipped candidate's result carries no failure count or outage start.
+  report_failures=-
+  report_down_at=-
   # The app keeps one result per reported second; the tile shows the latest beside the update before it.
   sleep 1
-  # The exit handler's history rows still read the update's versions after this.
-  refused_from=$from_version
-  from_version=$to_version
   to_version=$refused
   report skipped "$refused_problem"
-  to_version=$from_version
+  # A newer candidate that changes the database comes last, so the tile names the newest version that waits for the
+  # owner and why, not an older refused one.
+  if [ -n "$held" ] && [ "$held" != "$refused" ]; then
+    sleep 1
+    to_version=$held
+    report skipped "$held_problem"
+  fi
+  to_version=$refused_to
   from_version=$refused_from
+  report_failures=$refused_failures
+  report_down_at=$refused_down_at
 }
 patch_finish() { # From the exit handler, once a swap started.
   # The pinned image may not be running after a failed rollback: keep the marker, so the next run starts it again.
   [ "$outcome" = rollback_failed ] || rm -f "$INFLIGHT"
   case "$stage:$outcome:$interrupted:${infra_step:--}" in
-    finished:*) clear_failures; report updated -; refused_report ;;
+    finished:*) clear_failures; report updated -; refused_report "$to_version" ;;
     *:rollback_failed:*) count_failure; inflight_mark rollback_failed; report failed rollback_failed ;;
     # Stopped before the new version started, even by a signal: nothing was installed.
     snapshot:*) report skipped snapshot_failed ;;
@@ -1179,6 +1216,13 @@ if "$published" "$version"; then from_version=$version; fi
 [ "$(value_of "$work/check" backups)" = true ] || finish skipped backups_not_configured
 [ -f "$ROOT/release-signing.pem" ] || finish skipped no_signing_key
 [ "$channel" != nightly ] || [ -f "$ROOT/prerelease-signing.pem" ] || finish skipped no_prerelease_key
+# An install that left the nightly channel while on a nightly waits, as expected, for the next stable minor release,
+# which the owner installs by hand.
+if [ "$from_version" = - ] && [ "$channel" = stable ] && nightly_version "$version"; then
+  # Only the checked version goes in the result, without any build metadata after it.
+  from_version=${version%%+*}
+  finish skipped waiting_for_stable
+fi
 [ "$from_version" != - ] || finish skipped version_unknown 1
 [ "$from_version" != v0.0.0 ] || finish skipped version_unknown 1
 
@@ -1210,10 +1254,15 @@ fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails wit
 }
 held_back() { # TAG
   # The owner went back from this release or a newer patch: only a newer one installs by itself.
-  if declined_patch "$1"; then finish skipped rolled_back_version; fi
+  if declined_patch "$1"; then held_finish rolled_back_version; fi
   # A release that failed twice waits for a newer patch; the owner's run with --now tries it again.
   failures=$(failure_count "$1")
-  if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; finish skipped repeated_failure; fi
+  if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; held_finish repeated_failure; fi
+}
+held_finish() { # REASON: the chosen release waits; on the nightly channel a newer one refused tonight is reported after it.
+  report skipped "$1"
+  refused_report "$from_version"
+  exit 0
 }
 hash='^[a-f0-9]{64}$'
 old=
@@ -1222,8 +1271,9 @@ if [ "$channel" = nightly ]; then
   # whose signed migrations are the running image's: an automatic update never changes the database, and never goes to
   # a lower version. A newer one that changes them waits for update.sh IMAGE, as a new minor release does. One whose
   # manifest can't be used, or whose signed rollback floor is above the running version, is passed over for an older
-  # one; when none installs, the newest passed over says why. When an older one installs, the newest refused on purpose
-  # is reported after the update (refused_report), so the tile names it.
+  # one; when none installs, the newest passed over says why. When an older one is chosen, the newest refused on purpose
+  # is reported after the night's result (refused_report), whether it installed or was held back, so the tile names it;
+  # and after it the newest that changes the database when that one is newer.
   old=$(migrations_of "$current") || old=
   printf '%s\n' "$old" | grep -Eq "$hash" || finish skipped image_check_failed 1
   tag=
@@ -1244,6 +1294,8 @@ if [ "$channel" = nightly ]; then
     else refusal=$problem; fi
     echo "Passing over $candidate: $problem$note."
     [ -n "$passed" ] || { passed=$candidate; passed_problem=$problem; }
+    # Only one that changes the database waits for the owner; one whose manifest couldn't be downloaded is tried again.
+    [ "$problem" != migrations_changed ] || [ -n "$held" ] || { held=$candidate; held_problem=$problem; }
     case "$refusal" in signature_invalid|manifest_invalid) [ -n "$refused" ] || { refused=$candidate; refused_problem=$refusal; } ;; esac
   done
   if [ -z "$tag" ]; then

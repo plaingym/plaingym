@@ -86,4 +86,5 @@ The app never holds the Docker socket. This area reports update status and sends
   `prerelease-signing.pem`. The update details and `GET /api/health/auto-update` carry `channel`; the Health
   page's tile, the banner and Settings → Updates name it ("Nightly prereleases" or "Stable releases", and a
   response without it as stable). Leaving the channel (`UPDATE_CHANNEL=stable`) waits for the next stable minor
-  release, since the schema may be newer.
+  release, since the schema may be newer: while the install still runs a nightly, each night records
+  `waiting_for_stable`.

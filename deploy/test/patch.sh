@@ -57,6 +57,8 @@ digest=sha256:$(printf 'd%.0s' $(seq 64))
 infra_digest() { printf 'sha256:%s' "$(printf '%064d' 0 | tr 0 "$1")"; }
 P0="postgres:18@$(infra_digest 3)" P1="postgres:18.2@$(infra_digest 4)" P2="postgres:18.3@$(infra_digest 5)"
 C0="caddy:2.11.7-alpine@$(infra_digest 6)" C1="caddy:2.11.8-alpine@$(infra_digest 7)"
+# The newer releases' images reach the host only by a pull (the file `pulled`), unless a case says otherwise.
+export INFRA_ABSENT="$P1 $P2 $C1"
 export DIGEST="$digest"
 PREVIOUS_ID="sha256:$(printf 'a%.0s' $(seq 64))"
 export PREVIOUS_ID
@@ -76,7 +78,7 @@ case "$*" in
   'inspect container-1 '*) if [ "${FAIL_AT:-}" = settle ]; then echo 'healthy 1'; else echo 'healthy 0'; fi ;;
   *' ps -q caddy') echo caddy-1 ;;
   'inspect caddy-1 '*) if [ "${FAIL_AT:-}" = caddy_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
-  'pull '*) [ "${FAIL_AT:-}" != infra_pull ] ;;
+  'pull '*) [ "${FAIL_AT:-}" != infra_pull ] || exit 1; printf '%s\n' "$2" >> "$FIXTURES/pulled" ;;
   *' --entrypoint postgres '*) if [ "${FAIL_AT:-}" = postgres_check ]; then echo 'postgres (PostgreSQL) 19.0'; else echo 'postgres (PostgreSQL) 18.2'; fi ;;
   *' --entrypoint caddy '*) echo 'v2.11.8 h1:fixture' ;;
   # The restore of both services after a failure, PostgreSQL alone on its new image, and Caddy alone.
@@ -85,12 +87,15 @@ case "$*" in
   *' up -d '*' caddy') [ "${FAIL_AT:-}" != caddy_up ] ;;
   *' exec -T postgres '*server_version_num*) echo "${PG_CHECK:-18|t}" ;;
   *' exec -T app gym-app auto-update check') cat "$FIXTURES/check" ;;
+  # APP_TENANCY: the app's own TENANCY, which compose.yaml sets (not .env).
+  *' exec -T app sh -c '*TENANCY*) echo "${APP_TENANCY:-single}" ;;
   *' exec -T postgres '*) echo '20|1000' ;;
   *' exec -T app gym-app auto-update record '*)
     [ "${FAIL_AT:-}" != record ] || exit 1
     case "$*" in *' --reason refused'*) exit 2 ;; esac
     # OLD_APP: an app older than the PostgreSQL and Caddy reasons refuses them.
     case "${OLD_APP:-}:$*" in 1:*' --reason infrastructure_failed '*|1:*' --reason infrastructure_check_failed '*) exit 2 ;; esac
+    case "${OLD_APP:-}:$*" in 1:*' --reason waiting_for_stable '*) exit 2 ;; esac
     case "$*" in *' --notice deferred') ;; *) echo 'Host must defer notices until results are stored' >&2; exit 1 ;; esac
     printf '%s\n' "$*" | sed 's/.* auto-update record //; s/ --notice deferred$//' >> "$RECORDS" ;;
   *' exec -T app gym-app auto-update notice '*)
@@ -103,7 +108,10 @@ case "$*" in
     [ "$3" != "${GONE_REF:-}" ] || exit 1
     case "$3" in
       sha256:*) echo "$3" ;;
-      postgres:*|caddy:*) echo "sha256:${3##*@sha256:}" ;;
+      # INFRA_ABSENT: images that aren't on the host until a pull brings them.
+      postgres:*|caddy:*)
+        case " ${INFRA_ABSENT:-} " in *" $3 "*) [ -f "$FIXTURES/pulled" ] && grep -qxF "$3" "$FIXTURES/pulled" || exit 1 ;; esac
+        echo "sha256:${3##*@sha256:}" ;;
       *:v1.2.1@*) echo "sha256:$(printf 'b%.0s' $(seq 64))" ;;
       *:v1.2.2@*) echo "sha256:$(printf 'e%.0s' $(seq 64))" ;;
       *@sha256:*) if [ -n "${DISTINCT_IDS:-}" ]; then id_in "$3"; else echo "$DIGEST"; fi ;;
@@ -160,8 +168,10 @@ case "$url" in
     [ "${FAIL_AT:-}" != "releases_page_$page" ] || exit 22
     cp "$FIXTURES/releases-$page.json" "$output" ;;
   # A version with its own manifest (TAG.manifest, as tag_manifest writes) gets it; any other gets the shared one.
+  # FAIL_MANIFEST_TAG fails only that version's download.
   https://github.com/example/app/releases/download/*/release-manifest.txt) [ "${FAIL_AT:-}" != manifest ] || exit 22
     tag=${url#https://github.com/example/app/releases/download/}; tag=${tag%%/*}
+    [ "${FAIL_MANIFEST_TAG:-}" != "$tag" ] || exit 22
     if [ -f "$FIXTURES/$tag.manifest" ]; then cp "$FIXTURES/$tag.manifest" "$output"; else cp "$FIXTURES/manifest" "$output"; fi ;;
   https://github.com/example/app/releases/download/*/release-manifest.txt.sig)
     tag=${url#https://github.com/example/app/releases/download/}; tag=${tag%%/*}
@@ -262,7 +272,7 @@ make_install() {
   cp "$FIXTURES/compose.yaml" "$case_dir/compose.yaml"
   printf 'APP_IMAGE=ghcr.io/example/app:v1.2.3\nRELEASE_REPOSITORY=example/app\nFAKE_SECRET=private-test-value\n' > "$case_dir/.env"
   : > "$CALLS"; : > "$RECORDS"; : > "$NOTIFIED"
-  rm -f "$FIXTURES/down" "$FIXTURES/removed"
+  rm -f "$FIXTURES/down" "$FIXTURES/removed" "$FIXTURES/pulled"
   rm -f "$FIXTURES/mv_failed" "$FIXTURES/reload_failed" "$FIXTURES/generations"
   SYSTEMD_UNIT_DIR="$case_dir/units"
   export SYSTEMD_UNIT_DIR
@@ -580,6 +590,22 @@ never 'curl '
 make_install unknown-version
 expect_status 1 CURRENT_LABEL=0.0.0-dev --patch --now
 recorded "--result skipped --reason version_unknown"
+# An install back on stable releases (the line set to stable, or removed) that still runs a nightly waits, as expected,
+# for the next stable minor release; an app older than that reason gets version_unknown in its place.
+for channel_line in 'UPDATE_CHANNEL=stable' ''; do
+  make_install "left-nightly${channel_line:+-stable}"
+  [ -z "$channel_line" ] || printf '%s\n' "$channel_line" >> "$case_dir/.env"
+  expect_status 0 CURRENT_LABEL=1.2.0-nightly.3 --patch --now
+  recorded "--result skipped --reason waiting_for_stable --from v1.2.0-nightly.3"
+  grep -qxF 'Automatic patch update: skipped, waiting_for_stable (running v1.2.0-nightly.3, newest -).' "$temporary/output"
+  never 'curl '
+done
+expect_status 0 CURRENT_LABEL=1.2.0-nightly.3 OLD_APP=1 --patch --now
+recorded "--result skipped --reason version_unknown --from v1.2.0-nightly.3"
+# A nightly label with build metadata records only the checked version.
+make_install left-nightly-metadata
+expect_status 0 CURRENT_LABEL=v1.2.0-nightly.3+local.1 --patch --now
+recorded "--result skipped --reason waiting_for_stable --from v1.2.0-nightly.3"
 make_install development-metadata
 expect_status 1 CURRENT_LABEL=1.2.0+14.gabc1234 --patch --now
 recorded "--result skipped --reason version_unknown"
@@ -630,6 +656,25 @@ make_install app-down
 expect_status 1 FAIL_AT=app_down --patch --now
 never 'auto-update check'
 grep -Eq '^[0-9T:Z-]+ skipped check_failed - - - -$' "$case_dir/auto-update.result"
+# A multi-gym app (its own TENANCY, from compose.yaml) records no results. One queued while it was down stays until it
+# runs; then every queued one is dropped with a journal line, after an update or a rollback too, and none is sent.
+make_install multi-gym
+expect_status 1 APP_TENANCY=multi FAIL_AT=app_down --patch --now
+[ "$(wc -l < "$case_dir/auto-update.result")" -eq 1 ]
+for arguments in '--patch --now' 'CURRENT_LABEL=v1.2.5 --rollback'; do
+  # shellcheck disable=SC2086 # Words without spaces.
+  expect_status 0 APP_TENANCY=multi $arguments
+  [ ! -s "$RECORDS" ] && [ ! -e "$case_dir/auto-update.result" ] && [ ! -e "$case_dir/auto-update.notices" ]
+  grep -qxF 'Automatic update results are kept only on a single-gym install (TENANCY=single); the queued results were dropped.' "$temporary/output"
+  if grep -qF 'The app could not record this result yet' "$temporary/output"; then exit 1; fi
+done
+grep -q '^Rollback: ' "$temporary/output"
+# .env's TENANCY never reaches the app (compose.yaml sets it), so a stray line there changes nothing.
+make_install env-tenancy-multi
+printf 'TENANCY=multi\n' >> "$case_dir/.env"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+if grep -qF 'kept only on a single-gym install' "$temporary/output"; then exit 1; fi
 
 # A result the app can't take yet (restoring, or down) waits and is recorded first on the next run.
 make_install notice-retry
@@ -1456,6 +1501,23 @@ recorded "--result updated --from v1.2.3 --to v1.2.5"
 grep -qxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output"
 [ -d "$case_dir/infrastructure-pulled.txt" ]
 
+# An image the host already had before the pull (pulled by hand, or kept for something else) is never listed, so a
+# later successful update never removes it; one an earlier failed update listed stays listed when pulled again.
+make_install infra-present-before
+with_images "$P1" "$C1"
+expect_status 1 INFRA_ABSENT="$C1" FAIL_AT=health --patch --now
+recorded "--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1"
+called "pull $P1"
+printf '%s\n' "$(infra_digest 7)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+write_manifest v1.2.5
+with_images "$P2" "$C1"
+: > "$CALLS"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+called "pull $C1"
+never "image rm $(infra_digest 4)"
+printf '%s\n' "$(infra_digest 7)" "$(infra_digest 5)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+
 # An automatic update killed outright while changing PostgreSQL or Caddy, whose restore then fails: its rollback failed,
 # reported once, and both markers stay. A later run whose restore works reports the recovery.
 make_install infra-marker-inflight
@@ -1608,6 +1670,37 @@ awk -F '\t' 'END { exit !($2 == "v1.2.0-nightly.2" && $4 == "update") }' "$case_
 expect_status 1 DISTINCT_IDS=1 --patch --now
 pinned "$(nightly_pin v1.2.0-nightly.2)"
 recorded '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+# With .4 changing the database, .3 refused and .2 installing, the refused .3 is reported and then .4, the newest
+# version waiting, so the tile names it and why.
+nightly_install nightly-refused-older
+tag_manifest v1.2.0-nightly.2 c
+tag_manifest v1.2.0-nightly.3 c
+tag_manifest v1.2.0-nightly.4 e
+openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/v1.2.0-nightly.3.manifest" -out "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
+releases v1.2.0-nightly.4:true v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3' \
+  '--result skipped --reason migrations_changed --from v1.2.0-nightly.2 --to v1.2.0-nightly.4'
+awk -F '\t' 'END { exit !($2 == "v1.2.0-nightly.2" && $4 == "update") }' "$case_dir/version-history.tsv"
+# A night whose chosen candidate is held back (it failed twice) reports the refusals found that night after it.
+nightly_install nightly-refused-held
+printf 'failures.v1.2.0-nightly.2=2\n' > "$case_dir/auto-update.state"
+expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 FAKE_HOUR=02 --patch
+never ' pull app'
+records_are '--result skipped --reason repeated_failure --from v1.2.0-nightly.1 --to v1.2.0-nightly.2 --failures 2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3' \
+  '--result skipped --reason migrations_changed --from v1.2.0-nightly.1 --to v1.2.0-nightly.4'
+# A newer one passed over only because its manifest couldn't be downloaded waits for no one, so it isn't reported after
+# the refusal: the refused .3 stays the night's latest result.
+nightly_install nightly-refused-unavailable
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_MANIFEST_TAG=v1.2.0-nightly.4 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+grep -qx 'Passing over v1.2.0-nightly.4: manifest_unavailable.' "$temporary/output"
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+rm "$FIXTURES/v1.2.0-nightly.4.manifest" "$FIXTURES/v1.2.0-nightly.4.manifest.sig"
 # A newer nightly whose signed rollback floor is above the running version is passed over for an older one, and the
 # night is an update with nothing refused: on the older one, the next night takes it. Alone, it is still refused.
 nightly_install nightly-floor

@@ -628,7 +628,10 @@ order, and are sent first on the next run; a later result never replaces an
 unsent one, and a result the app refuses as invalid is dropped with a line in the
 journal. An older app (after a rollback) refuses `infrastructure_check_failed` and
 `infrastructure_failed`, so those are sent once more as `image_check_failed` and
-`startup_failed`. `auto-update.state` holds the timezone and start hour, the night of the
+`startup_failed` (and `waiting_for_stable` as `version_unknown`). Only a single-gym app
+keeps results: before sending, `update.sh` asks the running app for its own `TENANCY`
+(which `compose.yaml` sets, not `.env`), and on a multi-gym app it drops every queued
+result and says so in the journal. `auto-update.state` holds the timezone and start hour, the night of the
 last check (its date, zone, start hour and time), and the failed attempts per release.
 Concurrent reports are serialized per gym before checking for a recent replay,
 so a replay of one of the gym's five latest attempts records nothing new.
@@ -724,7 +727,8 @@ An install can follow the nightly prereleases of `next` (**Prereleases**, below)
 as the stable releases. Nightlies are for trying what comes next, not for a gym's live
 data. `UPDATE_CHANNEL` in `.env` picks the channel: absent, empty or `stable` (the
 default) follows stable releases only; `nightly` also takes nightlies. The value is read
-as Compose reads it: a trailing CR, surrounding spaces and tabs, and one pair of
+as Compose reads it: a trailing CR, an inline comment after an unquoted value (a space,
+then `#` and the rest of the line; a tab before `#` doesn't start one), surrounding spaces and tabs, and one pair of
 surrounding quotes are left out. Any other value
 makes every update and nightly run refuse with `invalid_update_channel` and change
 nothing (`--rollback` and the recovery of an interrupted run still work).
@@ -757,8 +761,13 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   rollback floor is above the running version, is passed over for an older one, and
   reported (`signature_invalid`, say) when none installs. When an older one installs, the
   newest refused for `signature_invalid` or `manifest_invalid` is reported a second after
-  the update, as its own skipped result, so the Health page's tile names it; a floor
-  above the running version is no refusal, and a later night tries it again.
+  the update, as its own skipped result, so the Health page's tile names it; when the
+  newest one that changes the database (`migrations_changed`) is newer than that one, it
+  is reported a second later still, so the tile names the newest version that waits for
+  you (one whose manifest couldn't be downloaded isn't: a later night tries it again). A night whose chosen version is held back
+  (`rolled_back_version` or `repeated_failure`) reports them after its own result the
+  same way. A floor above the running version is no refusal, and a later night tries it
+  again.
   A missing `prerelease-signing.pem` skips the night as
   `no_prerelease_key`. The other checks, the rollback and the rollback stack are a patch
   update's.
@@ -771,7 +780,8 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
 * **Leaving the channel.** Set `UPDATE_CHANNEL=stable` (or remove the line), and keep or
   remove `prerelease-signing.pem`. The schema may be newer than any stable release, so
   the install waits for the next stable minor release: install it with `update.sh
-  IMAGE` when it ships; until then the nightly run skips it as `version_unknown`.
+  IMAGE` when it ships; until then the nightly run records `waiting_for_stable` and exits
+  0 (an app older than that reason gets `version_unknown` in its place).
 
 ### Rotating the encryption key
 

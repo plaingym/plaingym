@@ -176,8 +176,11 @@ are for trying what comes next, not for a gym's live data. An install follows th
 its `.env` says `UPDATE_CHANNEL=nightly`; without it (or with `UPDATE_CHANNEL=stable`) it
 follows stable releases, and any other value makes every update refuse with
 `invalid_update_channel` and change nothing. The value is read as Docker Compose passes it to
-the app: surrounding spaces, one pair of surrounding quotes and a Windows line ending are left
-out, so `UPDATE_CHANNEL="nightly"` is the nightly channel too. A stable install refuses a nightly with
+the app: surrounding spaces, one pair of surrounding quotes, a Windows line ending and, after an
+unquoted value, an inline comment (a space, then `#` and the rest of the line; a tab before `#`
+doesn't start one) are left
+out, so `UPDATE_CHANNEL="nightly"` and `UPDATE_CHANNEL=nightly # trying` are the nightly channel
+too; inside quotes, `#` is part of the value. A stable install refuses a nightly with
 "Nightly prereleases need UPDATE_CHANNEL=nightly." and never trusts the prerelease key.
 
 To opt in on a new server, install with `--channel nightly`
@@ -202,7 +205,9 @@ installs it with the usual checks and rollback floor.
 
 A newer one whose manifest is refused (`signature_invalid` or `manifest_invalid`) never
 installs: the night passes over it for the newest older one that can install, and after that
-update the Health page's automatic updates tile names the refused version and why. One whose
+update the Health page's automatic updates tile names the refused version and why; when a
+newer one changes the database and waits for you, the tile names that one last. A night whose chosen version is held back (you rolled back from it, or it failed twice)
+names the refused version after it the same way. One whose
 signed rollback floor is above the running version is passed over too, and a later night
 tries it again from the version it installed. A new major release isn't installed by
 the nightly run: the Health page and the update banner offer it as an update to run by hand,
@@ -210,8 +215,10 @@ as on the stable channel, once nothing holds back the running major's own update
 
 To leave the channel, set `UPDATE_CHANNEL=stable` (or remove the line) and restart the app.
 The database may already be newer than any stable release, so the server waits for the next
-stable minor release and you install that one by hand with `update.sh` when it ships; the
-nightly run skips until then.
+stable minor release and you install that one by hand with `update.sh` when it ships. Until
+then each night's run records `waiting_for_stable`, which the Health page shows as "Waiting
+for the next stable minor release: this install left the nightly channel while on a
+nightly."; the run itself succeeds, since waiting is expected.
 
 ## Key rotation and updates
 

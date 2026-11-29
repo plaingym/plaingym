@@ -74,6 +74,10 @@ describe('automatic update attempts', () => {
   it('words every reason the updater can report', () => {
     for (const reason of Object.values(autoUpdateReasons).flat()) expect(messages, reason).toHaveProperty(['reason.' + reason]);
     expect(Object.values(autoUpdateReasons).flat()).toEqual(expect.arrayContaining(['infrastructure_check_failed', 'infrastructure_failed']));
+    // An install back on stable releases that still runs a nightly waits for the next stable minor release.
+    expect(autoUpdateReasons.skipped).toContain('waiting_for_stable');
+    expect(messages['reason.waiting_for_stable']).toBe('Waiting for the next stable minor release: this install left the nightly channel while on a nightly.');
+    expect(autoUpdateAttemptSchema.safeParse(attempt({ result: 'skipped', reason: 'waiting_for_stable', fromVersion: 'v1.2.0-nightly.3' })).success).toBe(true);
   });
   it('records attempts and reads the latest one', async () => {
     const f = await fixture();
@@ -104,6 +108,8 @@ describe('why a newer patch would not install', () => {
     expect(hold({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'disabled' } })).toBeNull();
     expect(hold({ enabled: false, attempt: recent })).toContain('off');
     expect(hold({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'no_signing_key' } })).toContain('signing key');
+    expect(hold({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'waiting_for_stable', fromVersion: 'v1.2.0-nightly.3' } }))
+      .toBe('Waiting for the next stable minor release: this install left the nightly channel while on a nightly.');
     expect(hold({ enabled: true, attempt: { ...recent, result: 'rolled_back', reason: 'startup_failed', toVersion: 'v1.2.4' } })).toContain("didn't start");
     expect(hold({ enabled: true, attempt: { ...recent, result: 'failed', reason: 'rollback_failed', toVersion: 'v1.2.4' } })).toContain('docker compose ps');
     expect(hold({ enabled: true, attempt: { ...recent, attemptedAt: at('2026-11-02T04:00:00Z') } })).toContain('No nightly update check since');

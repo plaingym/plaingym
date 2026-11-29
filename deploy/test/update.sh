@@ -116,6 +116,7 @@ for arguments in '--unsigned example:v1.0.1-local' '--patch --now'; do
 done
 rm "$case_dir/.rotate-key.inflight"
 if flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --unsigned example:v1.0.1-local > "$temporary/output" 2>&1; then exit 1; fi
+grep -qxF 'An update, key rotation or installer run is running.' "$temporary/output"
 [ ! -s "$CALLS" ]
 if sh "$case_dir/update.sh" example:latest >/dev/null 2>&1; then exit 1; fi
 if sh "$case_dir/update.sh" --unsigned example:latest >/dev/null 2>&1; then exit 1; fi
@@ -316,9 +317,11 @@ publish_release v1.2.0-nightly.1 prerelease prerelease
 channel_install nightly-missing-key nightly
 rm "$case_dir/prerelease-signing.pem"
 refuses 'Install the prerelease signing public key' "$nightly"
-# The channel reads as Compose passes it to the app: a trailing space, surrounding quotes or a CRLF line is nightly.
+# The channel reads as Compose passes it to the app: a trailing space, surrounding quotes, a CRLF line or an inline
+# comment after an unquoted value is nightly.
 publish_release v1.2.0-nightly.1 prerelease prerelease
-for channel_value in 'nightly ' '"nightly"' "'nightly'" "$(printf ' nightly\t\r')"; do
+for channel_value in 'nightly ' '"nightly"' "'nightly'" "$(printf ' nightly\t\r')" 'nightly # trying' \
+  "$(printf 'nightly\t #x')"; do
   channel_install nightly-written nightly
   awk '!/^UPDATE_CHANNEL=/' "$case_dir/.env" > "$case_dir/.env.next"
   printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env.next"
@@ -330,7 +333,10 @@ done
 channel_install weekly weekly
 refuses invalid_update_channel "$release"
 [ ! -s "$CALLS" ]
-for channel_value in nightlyx '"nightly' 'night ly' "'nightly\""; do
+# A comment is part of a quoted value, and a # with no space just before it is part of an unquoted one (Compose passes
+# nightly<TAB>#x to the app whole, which then follows stable releases).
+for channel_value in nightlyx '"nightly' 'night ly' "'nightly\"" '"nightly # x"' "'nightly # x'" 'nightly#x' \
+  "$(printf 'nightly\t#x')"; do
   channel_install nightly-misspelt
   printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env"
   refuses invalid_update_channel "$release"
