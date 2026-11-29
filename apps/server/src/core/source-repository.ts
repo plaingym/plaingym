@@ -6,6 +6,13 @@ const releaseVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export const isRelease = (version: string): boolean => releaseVersionPattern.test(version);
 
+// A nightly prerelease (X.Y.0-nightly.N): `nightlyPattern` in scripts/release/prerelease.mjs without its `v` (a test keeps
+// them in step).
+const nightlyVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.0-nightly\.([1-9]\d*)$/;
+
+/** Whether a build version is published under its own `v` tag: a plain release or a nightly prerelease. */
+export const isTagged = (version: string): boolean => isRelease(version) || nightlyVersionPattern.test(version);
+
 function sourceRepository(source: string, releaseOnly: boolean): string | undefined {
   let url: URL;
   try { url = new URL(source); }

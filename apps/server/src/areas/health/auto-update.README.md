@@ -73,7 +73,8 @@ The app never holds the Docker socket. This area reports update status and sends
   (or held for a database change) as later `skipped` results from the same running version, seconds apart. The
   tile reads them as one run (`recentAttempts`, each within five minutes of the one before): it leads with the
   run's own result, its retry or held note included, names the refused versions after it, and takes the most
-  severe status. The update banner still explains the latest, the newer refused version. Refusals after an update
+  severe status. The tile's details (result, versions and time) describe that lead result too. The update banner
+  still explains the latest, the newer refused version. Refusals after an update
   name the new version as the running one, so they stand alone beside the "Last update" line.
   After 50 hours without a check, a warning names the timer; an existing error retains its status and cause
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the

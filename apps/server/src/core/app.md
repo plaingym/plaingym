@@ -161,7 +161,8 @@ that supports the release link.
 Every footer that shows the Source code link also shows the running version
 beside it. The SPA footer reads its own bundle's build; the server-rendered
 pages read `areas/health/version.ts` (what `/healthz` returns). A plain release
-(`0.5.0`) shows as `v0.5.0`. It links to `<repository>/releases/tag/v0.5.0` when
+(`0.5.0`) shows as `v0.5.0`, and a nightly prerelease (`1.2.0-nightly.3`) as
+`v1.2.0-nightly.3`. Each links to its tag's page, `<repository>/releases/tag/v0.5.0`, when
 the HTTP(S) source URL path is `<owner>/<repo>` or `<owner>/<repo>/tree/<ref>`.
 The demo product page uses its GitHub project repository when it can identify
 one, or links through `/source` for other matching repository paths. Other

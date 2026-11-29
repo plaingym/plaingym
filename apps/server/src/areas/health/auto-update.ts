@@ -312,9 +312,11 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
     if ((options.tenancy ?? tenancyMode()) === 'multi')
       return { id: 'automatic_updates', status: 'not_configured', checkedAt, details: null, message: message('tile.multi') };
     const state = await readState(context), { enabled, attempt } = state;
+    // The attempt the message leads with: a run's own result, not the refusals it reported a second later.
+    const lead = attempt ? sameRun(attempt, state)[0]! : null;
     const details: AutomaticUpdatesHealthDetails = automaticUpdatesHealthDetailsSchema.parse({ enabled,
-      lastAttemptAt: attempt?.attemptedAt ?? null, result: attempt?.result ?? 'never_run',
-      fromVersion: attempt?.fromVersion ?? null, toVersion: attempt?.toVersion ?? null });
+      lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
+      fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const described = describeAttempt(enabled, attempt, context.clock.now(), state);
     return { id: 'automatic_updates', checkedAt, details, ...described, message: join(described.message, lastChangeText(state)) };
   });

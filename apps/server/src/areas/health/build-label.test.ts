@@ -20,7 +20,13 @@ describe('buildLabel', () => {
     const t = createTranslator({ 'shell/shell': { version: 'Versión {version}', versionPrefix: 'Versión' } });
     expect(buildLabel('0.5.0', 'https://github.com/a/b', t)).toMatchObject({ label: 'Versión v0.5.0', prefix: 'Versión' });
   });
-  it.each(['0.4.0+0.g6e55ffe', '0.5.0-rc.1', 'dev'])('shows %s as it is, without a link', (version) => {
+  it("links a nightly to its tag's page, with its v", () => {
+    expect(buildLabel('1.2.0-nightly.3', 'https://github.com/plaingym/plaingym/tree/v1.2.0-nightly.3')).toEqual({
+      text: 'v1.2.0-nightly.3', label: 'Version v1.2.0-nightly.3', prefix: 'Version',
+      href: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3',
+    });
+  });
+  it.each(['0.4.0+0.g6e55ffe', '0.5.0-rc.1', '1.2.0-nightly.3+dry.1', '1.2.1-nightly.3', 'dev'])('shows %s as it is, without a link', (version) => {
     expect(buildLabel(version, 'https://github.com/plaingym/plaingym')).toEqual({ text: version, label: 'Version ' + version, prefix: 'Version' });
   });
   it('renders a visually hidden prefix before the visible version', () => {
