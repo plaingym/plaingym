@@ -28,7 +28,7 @@ import { createWebhookInboxRoutes } from '../billing/webhooks/inbox.routes.js';
 import { composeBillingWebhooks } from '../billing/webhooks/handlers/composition.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { usableLots } from '../billing/packs/index.js';
-import { createPortalBillingService } from './billing.js';
+import { createPortalBillingService, type PortalCheckout } from './billing.js';
 import { configurePortalBilling, createPortalBillingRoutes } from './billing.routes.js';
 import { adultPrincipal, answerFor, bothHouseholds, otherPayerPrincipal, outsidePrincipals, payerPrincipal, portalApp, portalFixture, send } from './household.fixture.js';
 
@@ -227,6 +227,61 @@ describe('portal billing routes', () => {
     const server = portalApp(db, f, payerPrincipal(f), createPortalBillingRoutes(service, () => receipts), f.clock);
     expect((await send(server, 'POST', '/api/portal/payment-methods/checkout')).status).toBe(503);
     expect((await portalLinks(f)).map(link => link.revokedAt === null)).toEqual([false]);
+  });
+  /** A billing service over the fixture's database whose Checkout is the given one. */
+  const withCheckout = (f: Fixture, checkout: PortalCheckout) => portalApp(db, f, payerPrincipal(f), createPortalBillingRoutes(
+    createPortalBillingService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock: f.clock,
+      links: createSignedLinksService({ scope: db.forGym, clock: f.clock }), checkout: () => checkout, uploadsFor: () => async () => f.uploads }),
+    () => receipts), f.clock);
+  it.each([['an invoice', 'pay_invoice'], ['the card', 'update_card']] as const)('answers 409 checkout_in_progress to the start whose link a simultaneous start for %s revoked', async (_label, purpose) => {
+    const f = await fixture(), gate = Promise.withResolvers<void>(), linkIds: string[] = [];
+    let calls = 0;
+    const server = withCheckout(f, { start: async (...args) => {
+      linkIds.push(args[1]);
+      if (++calls === 1) await gate.promise;
+      return f.checkout.start(...args);
+    } });
+    const path = purpose === 'pay_invoice' ? `/api/portal/invoices/${f.open.id}/checkout` : '/api/portal/payment-methods/checkout';
+    const first = send(server, 'POST', path);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const second = await send(server, 'POST', path);
+    expect(second.status).toBe(200);
+    gate.resolve();
+    const answer = await first;
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['checkout_in_progress'] } } });
+    const links = new Map((await portalLinks(f)).map(link => [link.id, link]));
+    expect(links.size).toBe(2);
+    expect(links.get(linkIds[0]!)!.revokedAt).not.toBeNull();
+    expect(links.get(linkIds[1]!)!.revokedAt).toBeNull();
+    if (purpose === 'pay_invoice') {
+      const cookie = /plaingym_link_checkout=([^;]+)/.exec(second.headers.get('set-cookie') ?? '')?.[1];
+      const receipt = receipts.open(cookie, f.clock.now(), { gymId: f.gymId, linkId: linkIds[1]! });
+      expect(receipt).not.toBeNull();
+      expect(await f.invoice(f.open.id)).toMatchObject({ checkoutSessionId: receipt!.sessionId });
+    }
+  });
+  it('still answers 404 when a missing link is not explained by a simultaneous start of this login', async () => {
+    const f = await fixture(), links = createSignedLinksService({ scope: db.forGym, clock: f.clock }), path = `/api/portal/invoices/${f.open.id}/checkout`;
+    const system = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    // The link is still usable: a not_found from elsewhere is not a conflict.
+    const missing = withCheckout(f, { start: async () => { throw new AppError('not_found', 'Signed link or resource not found'); } });
+    expect((await send(missing, 'POST', path)).status).toBe(404);
+    expect((await portalLinks(f)).map(link => link.revokedAt === null)).toEqual([false]);
+    // The link was revoked, but no other unrevoked link of this login explains it.
+    const revoking = withCheckout(f, { start: async (...args) => { await links.revoke(system, args[1]); return f.checkout.start(...args); } });
+    expect((await send(revoking, 'POST', path)).status).toBe(404);
+    // Another user's unrevoked link for the same invoice and household doesn't explain it either.
+    const staffLink = await links.create({ gymId: f.gymId, actor: { kind: 'user', userId: f.staffUser.id } },
+      { householdId: f.household.id, purpose: 'pay_invoice', invoiceId: f.open.id, expiresAt: new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString() });
+    expect((await send(revoking, 'POST', path)).status).toBe(404);
+    expect((await portalLinks(f)).every(link => link.revokedAt !== null)).toBe(true);
+    expect((await db.forGym(f.gymId, tx => tx.select().from(signedLinks).where(eq(signedLinks.id, staffLink.link.id))))[0]!.revokedAt).toBeNull();
+    // Nor does this login's used link for the invoice, which a revoke leaves unrevoked: no start of it is running.
+    const used = await links.create({ gymId: f.gymId, actor: { kind: 'user', userId: f.payerUser.id } },
+      { householdId: f.household.id, purpose: 'pay_invoice', invoiceId: f.open.id, expiresAt: new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString() });
+    await db.forGym(f.gymId, tx => tx.update(signedLinks).set({ usedAt: f.clock.now() }).where(eq(signedLinks.id, used.link.id)));
+    expect((await send(revoking, 'POST', path)).status).toBe(404);
   });
   it('reports receipts as unavailable when storage refuses them', async () => {
     const f = await fixture();

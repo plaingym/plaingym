@@ -98,6 +98,12 @@ it('tells the payer to ask the gym while the invoice of an earlier purchase is h
   expect((await screen.findByRole('alert')).textContent).toBe('Ask the gym to sell you a pack.');
 });
 
+it('asks the payer to try again when another purchase of the pack started at the same time', async () => {
+  mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Busy.', details: { reason: ['checkout_in_progress'] } }, requestId: 'r' }, { status: 409 }) });
+  fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('A payment for this pack was started at the same time, perhaps in another tab. Please try again.');
+});
+
 it('says a payment of the pack is still processing rather than starting another', async () => {
   mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Processing.', details: { reason: ['payment_processing'] } }, requestId: 'r' }, { status: 409 }) });
   fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));

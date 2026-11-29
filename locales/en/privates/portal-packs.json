@@ -31,5 +31,6 @@
   "payerOnly": "The household's payer buys packs.",
   "askGym": "Ask the gym to sell you a pack.",
   "unavailable": "Online payment isn't set up at this gym yet. Ask the gym to sell you a pack.",
-  "failed": "We couldn't start the payment. Please try again."
+  "failed": "We couldn't start the payment. Please try again.",
+  "checkoutInProgress": "A payment for this pack was started at the same time, perhaps in another tab. Please try again."
 }

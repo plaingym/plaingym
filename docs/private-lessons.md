@@ -443,7 +443,9 @@ the page leaves them out. A cancelled member's list still shows their credits bu
 lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for
 a price, or a total with tax, a card can't pay, `request_id_reused` for a request ID already used for
 another member or pack, `payment_processing` while a payment of the member's unpaid purchase of the
-pack is processing, and `invoice_held` while that purchase's invoice is held for the gym's review. Each
+pack is processing, `invoice_held` while that purchase's invoice is held for the gym's review, and
+`checkout_in_progress` when another purchase of the pack by the same login started its payment at the same
+moment (the page asks the payer to try again). Each
 listed pack carries `amountCents` (its price) and `totalCents` (what its invoice charges with its taxes;
 for the payer, a pack with an unpaid purchase for that member shows that invoice's amount). A refused purchase issues no invoice, including when staff move the member to
 another household or cancel them while it runs.

@@ -420,8 +420,9 @@ describe('portal private lesson pack routes', () => {
     expect(rows.invoices).toMatchObject([{ id: rows.sales[0]!.invoiceId, status: 'open' }]);
     for (const response of responses) {
       // Both then start a Checkout for that one invoice at once; the portal billing keeps only the newest link usable, so
-      // the start whose link the other revoked answers 404. Neither is a server error, and nothing is issued twice.
-      expect([200, 404, 409], await response.clone().text()).toContain(response.status);
+      // the start whose link the other revoked answers 409 checkout_in_progress. Neither is a server error or a 404, and
+      // nothing is issued twice.
+      expect([200, 409], await response.clone().text()).toContain(response.status);
       if (response.status === 200) expect((await bought(response)).data.invoiceId).toBe(rows.sales[0]!.invoiceId);
     }
   });

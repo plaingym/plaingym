@@ -9,6 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { portalContracts as contracts, type PortalInvoice } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { t } from '../../../lib/i18n.js';
+import { ApiError } from '../../../lib/api.js';
 import { Button } from '../../../components/ui/button.js';
 import { Pager } from '../../../components/ui/pager.js';
 import { Alert } from '../../../components/ui/alert.js';
@@ -24,6 +25,8 @@ const tones: Record<PortalInvoice['status'], 'default' | 'success' | 'warning' |
   open: 'default', processing: 'muted', past_due: 'destructive', paid: 'success', void: 'muted', partially_refunded: 'warning', refunded: 'muted',
 };
 const pageSize = 20;
+/** Another Checkout by this login (another tab, say) started at the same moment and took over. */
+const inProgress = (error: unknown) => error instanceof ApiError && error.reason.includes('checkout_in_progress');
 /** Leaves for Stripe-hosted Checkout; the page never collects card details itself. */
 export function leave(url: string) { location.assign(url); }
 
@@ -64,7 +67,7 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
       </StackedItem>)}</StackedList>}
     </PageSection>}
     {payer && <>
-    {failure && <Alert variant="error" focusOnReveal role="alert">{text(unavailable(failure) ? unavailableKey : 'failed')}</Alert>}
+    {failure && <Alert variant="error" focusOnReveal role="alert">{text(checkout.error && inProgress(checkout.error) ? 'checkoutInProgress' : unavailable(failure) ? unavailableKey : 'failed')}</Alert>}
     {checkout.isPending && <Alert role="status">{text('redirecting')}</Alert>}
     {receipt && <Alert role="status">{text('receiptReady')} <a className="inline-flex min-h-11 items-center font-medium underline" href={receipt} target="_blank" rel="noreferrer">{text('openReceipt')}</a></Alert>}
     <PageSection title={text('invoices')}>

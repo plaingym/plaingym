@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import type { PortalPaymentMethod } from '@plaingym/shared/contracts';
+import type { PortalInvoice, PortalPaymentMethod } from '@plaingym/shared/contracts';
 import { ShellServicesContext } from '../../../app/context.js';
 import type { ShellServices } from '../../../app/services.js';
 import { portalHouseholdsKey, portalLoginKey } from '../household/api.js';
@@ -17,9 +17,10 @@ const row = { memberId: id(4), firstName: 'Alex', lastName: 'Rivera', balance: 1
 const bank: PortalPaymentMethod = { id: id(5), type: 'acss_debit', bankName: null, brand: null, last4: '6789', expiryMonth: null, expiryYear: null, isDefault: true };
 const card: PortalPaymentMethod = { id: id(6), type: 'card', bankName: null, brand: 'visa', last4: '4242', expiryMonth: 8, expiryYear: 2030, isDefault: false };
 const bankNote = 'Automatic payments will use this card instead of your bank account.';
-function mount({ data = [row], methods = [], role = 'payer', answeredFor = householdId, fail = false, contextResponse }: {
+function mount({ data = [row], methods = [], invoices = [], checkout, role = 'payer', answeredFor = householdId, fail = false, contextResponse }: {
   data?: (typeof row | Omit<typeof row, 'soonestExpiry'> & { soonestExpiry: null })[];
   methods?: PortalPaymentMethod[];
+  invoices?: PortalInvoice[]; checkout?: () => Response;
   role?: 'payer' | 'member'; answeredFor?: string; fail?: boolean; contextResponse?: () => Promise<Response>;
 } = {}) {
   const cache = portalTestCache(gymId, userId, householdId, { defaultOptions: { queries: { retry: false } } });
@@ -28,7 +29,8 @@ function mount({ data = [row], methods = [], role = 'payer', answeredFor = house
     const path = String(input);
     if (path === '/api/portal/context') return contextResponse ? contextResponse() : Response.json({ data: { role, memberId: role === 'member' ? row.memberId : null }, householdId });
     if (path === '/api/portal/credits') return fail ? new Response(null, { status: 503 }) : Response.json({ data, householdId: answeredFor });
-    if (path.startsWith('/api/portal/invoices?')) return Response.json({ data: [], pagination: { limit: 20, offset: 0, total: 0 }, householdId });
+    if (path.startsWith('/api/portal/invoices?')) return Response.json({ data: invoices, pagination: { limit: 20, offset: 0, total: invoices.length }, householdId });
+    if (checkout && /^\/api\/portal\/invoices\/[^/]+\/checkout$/.test(path)) return checkout();
     if (path === '/api/portal/payment-methods') return Response.json({ data: methods, householdId });
     return new Response(null, { status: 503 });
   });
@@ -70,6 +72,17 @@ it.each([
   const button = await screen.findByRole('button', { name: 'Update card' });
   expect(button).toHaveProperty('disabled', false);
   expect(screen.queryByText(bankNote)).toBeNull();
+});
+
+it.each([
+  ['checkout_in_progress', 'A payment was started at the same time, perhaps in another tab. Please try again.'],
+  ['other_reason', "That didn't work. Please try again."],
+])('words a 409 Checkout refusal with reason %s', async (reason, alert) => {
+  const invoice: PortalInvoice = { id: id(7), number: 7, kind: 'one_off', status: 'open', dueOn: '2026-10-20', amountCents: 2500, currency: 'USD', paidAt: null };
+  mount({ data: [], invoices: [invoice],
+    checkout: () => Response.json({ error: { code: 'conflict', message: 'Busy.', details: { reason: [reason] } }, requestId: 'r' }, { status: 409 }) });
+  fireEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+  expect((await screen.findByRole('alert')).textContent).toBe(alert);
 });
 
 it('waits for the role before showing either billing layout, and retries a failed context alone', async () => {
