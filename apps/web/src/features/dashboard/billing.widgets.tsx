@@ -37,6 +37,13 @@ export function RefundsOwedCard({ owed }: { owed: BillingRefundsOwed }) {
       {owed.totals.map(total => <p key={total.currency} className="text-3xl font-semibold tabular-nums">{money(total.amountCents, total.currency)}</p>)}
       <p className="text-sm text-muted-foreground">{label('refundsOwedCount', { count: formatCount(owed.count) })}</p>
       <p className="text-sm text-muted-foreground">{label('help.refundsOwed')}</p>
+      <ul className="divide-y divide-border">
+        {owed.invoices.map(invoice => <li key={invoice.invoiceId + ':' + invoice.currency}>
+          <a className="flex min-h-11 items-center font-medium underline underline-offset-4"
+            href={'/admin/billing/invoices/' + encodeURIComponent(invoice.invoiceId)}>
+            {label('refundsOwedInvoice', { number: invoice.number ?? '', amount: money(invoice.amountCents, invoice.currency) })}</a>
+        </li>)}
+      </ul>
       <a className="flex min-h-11 items-center font-medium underline underline-offset-4" href="/admin/billing/invoices">{label('refundsOwedLink')}</a>
     </div>
   </Card>;

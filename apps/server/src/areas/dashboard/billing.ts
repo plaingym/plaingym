@@ -77,11 +77,14 @@ export function createBillingDashboardService(services: BillingDashboardServices
     const totals = await readBillingTotals(services.scope ?? forGym, context.gymId, gym.currency, from, through);
     const money = (amountCents: number) => ({ amountCents, currency: gym.currency });
     // Dues or relevant invoices in another currency make the gym-currency totals wrong, so those widgets show as
-    // unavailable (never an amount); the cash owed back totals by currency and still shows.
+    // unavailable (never an amount). Open disputes shows as unavailable too while one is open (its count holds no
+    // amount), so an open dispute never looks like none; the cash owed back totals by currency and still shows.
     const widgets: BillingDashboardWidget[] = totals.mismatch ? [
       { id: 'mrr', titleKey: 'dashboard/billing:mrr', status: 'unavailable', money: money(0) },
       { id: 'past_due', titleKey: 'dashboard/billing:past_due', status: 'unavailable', money: money(0), invoiceCount: 0 },
       { id: 'upcoming_charges', titleKey: 'dashboard/billing:upcoming_charges', status: 'unavailable', money: money(0), invoiceCount: 0, from, through },
+      ...(Number(totals.dispute_count) ? [{ id: 'disputes' as const, titleKey: 'dashboard/billing:disputes', status: 'unavailable' as const,
+        money: money(0), count: Number(totals.dispute_count) }] : []),
     ] : [
       { id: 'mrr', titleKey: 'dashboard/billing:mrr', status: 'ready', money: money(Number(totals.mrr)) },
       { id: 'past_due', titleKey: 'dashboard/billing:past_due', status: 'ready', money: money(Number(totals.past_due)), invoiceCount: Number(totals.past_due_count) },
@@ -96,7 +99,8 @@ export function createBillingDashboardService(services: BillingDashboardServices
     })));
     const owed = totals.refundsOwed;
     const refundsOwed = owed.length ? { count: owed.reduce((sum, row) => sum + row.count, 0),
-      totals: owed.map(row => ({ amountCents: row.amountCents, currency: row.currency })) } : undefined;
+      totals: owed.map(row => ({ amountCents: row.amountCents, currency: row.currency })),
+      invoices: totals.refundsOwedInvoices } : undefined;
     return billingDashboardResponseSchema.parse({ data: { generatedAt: now.toISOString(), currency: gym.currency,
       widgets: await registry.read(context), ...(refundsOwed ? { refundsOwed } : {}) } });
   } };

@@ -15,6 +15,10 @@ const widgets = [
   { id: 'upcoming_charges', titleKey: 'dashboard/billing:upcoming_charges', status: 'ready', money: { currency: 'CAD', amountCents: 10000 }, invoiceCount: 3600, from: '2026-10-26', through: '2026-11-01' },
   { id: 'disputes', titleKey: 'dashboard/billing:disputes', status: 'ready', money: { currency: 'CAD', amountCents: 2500 }, count: 2400 },
 ] as const;
+const owedInvoices = [
+  { invoiceId: '019a0000-0000-7000-8000-000000000012', number: 12, amountCents: 1400, currency: 'CAD' },
+  { invoiceId: '019a0000-0000-7000-8000-000000000015', number: 15, amountCents: 1000, currency: 'USD' },
+];
 function start(roles: readonly StaffRole[] = ['owner']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const renderPanel = (gymId: string, nextRoles = roles) => <QueryClientProvider client={client}><BillingDashboardPanel timezone="UTC" gymId={gymId} roles={nextRoles}/></QueryClientProvider>;
@@ -40,15 +44,30 @@ describe('billing dashboard panel', () => {
   });
   it('shows cash owed back for cancelled private lessons beside the other metrics, linking to the invoices', async () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
-      refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }] } } } } as Awaited<ReturnType<typeof api.GET>>);
+      refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices } } } } as Awaited<ReturnType<typeof api.GET>>);
     start();
     const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
     expect(card.textContent).toContain('24.00');
     expect(card.textContent).toContain('10.00');
     expect(card.textContent).toContain('Lessons: 3');
+    for (const invoice of owedInvoices) {
+      const link = screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') });
+      expect(link.getAttribute('href')).toBe('/admin/billing/invoices/' + invoice.invoiceId);
+      expect(link.textContent).toContain('owed back');
+    }
     expect(screen.getByRole('link', { name: 'Open invoices' }).getAttribute('href')).toBe('/admin/billing/invoices');
     expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
     expect(document.body.textContent).not.toContain('dashboard/billing:');
+  });
+  it('shows open disputes as temporarily unavailable beside the other metrics during a currency mismatch', async () => {
+    const unavailable = widgets.map(widget => ({ ...widget, status: 'unavailable', money: { currency: 'CAD', amountCents: 0 } }));
+    vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD',
+      widgets: unavailable } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    const card = (await screen.findByRole('heading', { name: 'Open disputes' })).closest('[aria-labelledby]')!;
+    expect(card.textContent).toContain('Temporarily unavailable');
+    expect(card.textContent).not.toContain('Disputes:');
+    expect(screen.getByRole('heading', { name: 'Monthly recurring revenue' })).toBeDefined();
   });
   it('leaves the card out while nothing is owed back', async () => {
     start();

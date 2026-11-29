@@ -24,11 +24,18 @@ describe('dashboard contracts', () => {
       money: { amountCents: 10.1, currency: 'CAD' } }] } }).success).toBe(false);
   });
   it('keeps the cash owed back to a positive count with one total per currency, in any currency', () => {
-    const owed = { count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] };
+    const invoice = { invoiceId: '019a0000-0000-7000-8000-000000000012', number: 12, amountCents: 8000, currency: 'USD' };
+    const owed = { count: 1, totals: [{ amountCents: 8000, currency: 'USD' }], invoices: [invoice] };
     expect(billingRefundsOwedSchema.parse(owed)).toEqual(owed);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 0 }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, totals: [] }).success).toBe(false);
-    expect(billingRefundsOwedSchema.safeParse({ count: 2, totals: [owed.totals[0], { amountCents: 100, currency: 'USD' }] }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 2, totals: [owed.totals[0], { amountCents: 100, currency: 'USD' }] }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ count: 1, totals: owed.totals }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [] }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 21, invoices: Array.from({ length: 21 }, (_, index) => ({ ...invoice,
+      invoiceId: `019a0000-0000-7000-8000-${String(index).padStart(12, '0')}`, number: index + 1 })) }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [{ ...invoice, amountCents: -1 }] }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [{ ...invoice, status: 'paid' }] }).success).toBe(false);
     const response = { data: { generatedAt, currency: 'CAD', widgets: [moneyWidget], refundsOwed: owed } };
     expect(billingDashboardResponseSchema.parse(response)).toEqual(response);
   });

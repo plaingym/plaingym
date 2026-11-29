@@ -247,6 +247,23 @@ describe('billing dashboard through production route composition and PostgreSQL'
       [['mrr', 'unavailable'], ['past_due', 'unavailable'], ['upcoming_charges', 'unavailable']]);
     expect(result.data).not.toHaveProperty('refundsOwed');
   });
+  it.each([
+    ['shows open disputes as unavailable on a currency mismatch while one is open', 'needs_response', true],
+    ['leaves open disputes out on a currency mismatch while none is open', 'won', false],
+  ] as const)('%s', async (_name, disputeStatus, shown) => {
+    const f = await fixture('CAD');
+    const staleSettings = { async get(gymId: string) { return { ...await settings.get(gymId), currency: 'USD' }; } };
+    const dashboard = createBillingDashboardService({ ...services, settings: staleSettings });
+    await f.membership();
+    await f.invoice({ status: 'paid', disputeId: 'dp_open', disputeStatus, amountCents: 900 });
+    const result = await dashboard.get({ gymId: f.gymId, clock, roles: ['owner'] as const });
+    expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
+    // The widget registry answers in id order, as it does without a mismatch; the panel lays them out itself.
+    expect(result.data.widgets.map(widget => [widget.id, widget.status])).toEqual([...(shown ? [['disputes', 'unavailable']] : []),
+      ['mrr', 'unavailable'], ['past_due', 'unavailable'], ['upcoming_charges', 'unavailable']]);
+    if (shown) expect(result.data.widgets.find(widget => widget.id === 'disputes'))
+      .toMatchObject({ count: 1, money: { amountCents: 0, currency: 'USD' } });
+  });
   for (const role of staffRoles) it(`enforces billing.read for ${role}`, async () => {
     const f = await fixture();
     expect((await app(f, [role]).request('/api/dashboard/billing')).status).toBe(role === 'coach' ? 403 : 200);

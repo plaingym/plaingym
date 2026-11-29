@@ -51,7 +51,9 @@ Definitions, also explained on each widget:
   something after the refunds staff recorded, failed and canceled refunds giving nothing back. It totals what is
   owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
-  the refund on the lesson's invoice removes the lesson; the panel links to the invoices.
+  the refund on the lesson's invoice removes the lesson. The answer names up to 20 of those invoices (`invoices`,
+  by invoice number), each with what it still owes back, and the panel links each one; Open invoices opens the full
+  list.
 
 After reading settings, the service calculates all four metrics and the cash owed back in one SQL
 statement inside a short gym-scoped transaction. Membership estimates are grouped
@@ -70,7 +72,7 @@ All metrics use the gym currency. A membership that is active or due by the
 window's end, or an invoice that is past due, open and overdue, due in the
 window or openly disputed, in another currency fails closed
 instead of displaying false zeroes: MRR, Past due and Upcoming charges come back with `status: 'unavailable'` and a placeholder amount of 0, which
-the panel never shows (it shows them as unavailable), and the
-Open disputes widget is left out, while the cash owed back, which totals per currency, still shows. The panel refreshes every five minutes,
+the panel never shows (it shows them as unavailable). Open disputes comes back the same way (with its count of open
+disputes in any currency) while one is open and is left out while none is, while the cash owed back, which totals per currency, still shows. The panel refreshes every five minutes,
 on focus, and through Refresh billing. Calendar dates are formatted in UTC to
 keep their calendar day unchanged in every browser timezone.

@@ -39,12 +39,14 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
   it('counts a cash-paid cancellation with its amount, and drops it once staff record its refund', async () => {
     const f = await cancelFixture(db);
     expect((await read(f)).refundsOwed).toBeUndefined();
-    const { payment } = await cashCancellation(f);
-    expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    const { row, payment } = await cashCancellation(f);
+    expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }],
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 8000, currency: 'USD' }] });
 
     // A part refund leaves the rest owed; the rest clears it.
     await f.payments.refund(f.context, payment.id, { amountCents: 3000, currency: 'USD', reason: null });
-    expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 5000, currency: 'USD' }] });
+    expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 5000, currency: 'USD' }],
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 5000, currency: 'USD' }] });
     await f.payments.refund(f.context, payment.id, { amountCents: 5000, currency: 'USD', reason: null });
     expect((await read(f)).refundsOwed).toBeUndefined();
     // The other widgets are unchanged by it.
@@ -53,8 +55,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
 
   it('sums several lessons and leaves out ones paid by card, kept, or still on the books', async () => {
     const f = await cancelFixture(db);
-    await cashCancellation(f);
-    await cashCancellation(f);
+    const first = await cashCancellation(f), second = await cashCancellation(f);
     // A card-paid lesson is refunded through the processor, so nothing is owed back in person.
     const card = await f.invoiceBooking('paid');
     await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: card.id, by: 'booker', actor: { kind: 'link' } });
@@ -62,16 +63,45 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     // A cash-paid lesson that wasn't cancelled owes nothing.
     const kept = await f.invoiceBooking('open');
     await pay(f, kept.invoiceId!);
-    expect((await read(f)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    const owed = (await read(f)).refundsOwed;
+    expect(owed).toMatchObject({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    // Each owed invoice is named once, in invoice number order.
+    const numbers = await Promise.all([first, second].map(({ row }) => f.read.invoice(row.invoiceId!).then(invoice => invoice.number)));
+    expect(numbers[0]).toBeLessThan(numbers[1]!);
+    expect(owed?.invoices).toEqual([first, second].map(({ row }, index) =>
+      ({ invoiceId: row.invoiceId, number: numbers[index], amountCents: 8000, currency: 'USD' })));
+  });
+
+  it('names the 20 lowest-numbered owed invoices while counting every owed lesson', async () => {
+    const f = await cancelFixture(db);
+    const owedInvoices: string[] = [];
+    for (let index = 0; index < 21; index++) {
+      const row = await f.invoiceBooking('open');
+      await pay(f, row.invoiceId!);
+      const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: { kind: 'link' } });
+      expect(result.outcome).toBe('refunded');
+      owedInvoices.push(row.invoiceId!);
+    }
+    await f.run(privateRefundJob);
+    const numbered = await Promise.all(owedInvoices.map(id => f.read.invoice(id)));
+    const lowest = numbered.sort((a, b) => a.number! - b.number!).slice(0, 20);
+    const result = await response(f);
+    expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
+    expect(result.data.refundsOwed).toMatchObject({ count: 21, totals: [{ amountCents: 21 * 8000, currency: 'USD' }] });
+    expect(result.data.refundsOwed?.invoices).toEqual(lowest.map(invoice =>
+      ({ invoiceId: invoice.id, number: invoice.number, amountCents: 8000, currency: 'USD' })));
   });
 
   it('shows a gym only its own', async () => {
     const a = await cancelFixture(db), b = await cancelFixture(db);
-    await cashCancellation(b); await cashCancellation(b);
+    const bOwed = [await cashCancellation(b), await cashCancellation(b)].map(({ row }) => row.invoiceId);
     expect((await read(a)).refundsOwed).toBeUndefined();
-    await cashCancellation(a);
-    expect((await read(a)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
-    expect((await read(b)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    const { row } = await cashCancellation(a);
+    const ownA = (await read(a)).refundsOwed, ownB = (await read(b)).refundsOwed;
+    expect(ownA).toMatchObject({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    expect(ownB).toMatchObject({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    expect(ownA?.invoices.map(invoice => invoice.invoiceId)).toEqual([row.invoiceId]);
+    expect(ownB?.invoices.map(invoice => invoice.invoiceId).sort()).toEqual([...bOwed].sort());
   });
 
   it('still shows the cash owed back while a currency mismatch makes the other widgets unavailable', async () => {
@@ -82,7 +112,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const result = await response(f, changed);
     expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
     expect(result.data.currency).toBe('CAD');
-    expect(result.data.refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    expect(result.data.refundsOwed).toMatchObject({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
     expect(result.data.widgets.map(widget => [widget.id, widget.status])).toEqual(
       [['mrr', 'unavailable'], ['past_due', 'unavailable'], ['upcoming_charges', 'unavailable']]);
   });
@@ -95,7 +125,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const [refund] = await db.forGym(f.gymId, tx => tx.select().from(refundRows).where(eq(refundRows.paymentId, payment.id)));
     for (const status of ['failed', 'canceled'] as const) {
       await settle(f, refund!.id, status);
-      expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+      expect((await read(f)).refundsOwed).toMatchObject({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
     }
   });
 
@@ -103,7 +133,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const f = await cancelFixture(db);
     await cashCancellation(f, 'check');
     await cashCancellation(f, 'other');
-    expect((await read(f)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    expect((await read(f)).refundsOwed).toMatchObject({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
   });
 
   it('leaves out a cancellation that kept the payment and one with no owed-back record', async () => {
@@ -136,6 +166,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const owed = await db.forGym(f.gymId, tx => manualPaymentsOwed(tx, row.invoiceId!));
     const dashboard = (await read(f)).refundsOwed;
     expect(owed.amountCents).toBe(7000);
-    expect(dashboard).toEqual({ count: 1, totals: [{ amountCents: owed.amountCents, currency: 'USD' }] });
+    expect(dashboard).toEqual({ count: 1, totals: [{ amountCents: owed.amountCents, currency: 'USD' }],
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: owed.amountCents, currency: 'USD' }] });
   });
 });
