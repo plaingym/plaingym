@@ -59,6 +59,20 @@ it('keeps the image smoke test in step with the schema and the app restore setti
   expect(app, 'Find restoreOverrides in apps/server/src/areas/health/backups.database.ts').toBeTruthy();
   expect(overrides(smoke), 'Copy restoreOverrides into deploy/test/smoke.mjs').toBe(app);
 });
+it('keeps the image smoke test dump and restore arguments in step with the app', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const smoke = read('../../../deploy/test/smoke.mjs');
+  const app = read('../../../apps/server/src/areas/health/backups.database.ts');
+  // Every quoted option in the list but the database, which differs; the smoke names its dump file outside its lists.
+  const options = (source: string, list: RegExp) => list.exec(source)?.[1]?.match(/'[^']*'/g)
+    ?.filter((option) => !option.startsWith("'--dbname="));
+  for (const [tool, list] of [['pg_dump', 'dumpArguments'], ['pg_restore', 'restoreArguments']] as const) {
+    const expected = options(app, new RegExp(`this\\.tool\\('${tool}', \\[([^\\]]*)\\]`));
+    expect(expected, `Find the ${tool} arguments in apps/server/src/areas/health/backups.database.ts`).toBeTruthy();
+    expect(options(smoke, new RegExp(`const ${list} = \\[([^\\]]*)\\]`)),
+      `Copy the ${tool} arguments into ${list} in deploy/test/smoke.mjs`).toEqual(expected);
+  }
+});
 it('detects policy, FORCE, unregistered table and privilege drift', async () => {
   const maintenance = openConnection(database.maintenanceUrl, 1);
   try {

@@ -89,23 +89,33 @@ try {
   ].join('\n')]);
   assert.throws(() => compose(['exec', '-T', 'app', 'touch', '/app/should-fail']));
   compose(['exec', '-T', 'app', '/app/deploy/database.sh', 'migrate']);
-  // The image's own pg_dump and pg_restore (and the libpq they load) dump this database with the app's backup
-  // arguments and restore it with the app's restore options and connection variables. The dump recreates the public
-  // schema, so the scratch database starts without one.
+  // The image's own pg_dump and pg_restore (and the libpq they load) dump this database and restore it as the app's
+  // backups do: the same arguments, restore options and connection variables, with the restore reading standard input.
+  // The dump recreates the public schema, so the scratch database starts without one.
+  // The previous-release compatibility run also runs older copies of this script against newer deployment files, so
+  // those files must keep what an older copy uses here: a database service named postgres, the app service's
+  // MAINTENANCE_PASSWORD (and its MAINTENANCE_DATABASE_URL, for a copy that dumps by URL), and its writable
+  // /var/lib/plaingym/staging.
   sql('CREATE DATABASE smoke_restore OWNER maintenance');
   compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'smoke_restore', '-v', 'ON_ERROR_STOP=1',
     '-qc', 'DROP SCHEMA public']);
-  // A copy of restoreOverrides in apps/server/src/areas/health/backups.database.ts, which this script can't import;
-  // packages/db/src/catalog.test.ts fails when the two differ.
+  // Copies of restoreOverrides and of the pg_dump and pg_restore arguments (apart from the database) in
+  // apps/server/src/areas/health/backups.database.ts, which this script can't import;
+  // packages/db/src/catalog.test.ts fails when they differ.
   const restoreOverrides = { default_transaction_read_only: 'off', statement_timeout: '0', lock_timeout: '0',
     idle_in_transaction_session_timeout: '0', transaction_timeout: '0' };
+  const dumpArguments = ['--format=custom', '--compress=gzip:6', '--no-owner', '--schema=public', '--schema=drizzle'];
+  const restoreArguments = ['--single-transaction', '--exit-on-error', '--no-owner'];
   const restoreOptions = Object.entries(restoreOverrides).map(([name, value]) => `-c ${name}=${value}`).join(' ');
-  // The container's shell expands the password into pg_restore's environment, never into its arguments.
-  const restore = `PGHOST=postgres PGUSER=maintenance PGPASSWORD="$MAINTENANCE_PASSWORD" PGOPTIONS='${restoreOptions}' `
-    + 'pg_restore --dbname=smoke_restore --single-transaction --exit-on-error --no-owner "$dump"';
+  // The container's shell expands the password into each tool's environment, never into its arguments.
+  const connection = 'PGHOST=postgres PGUSER=maintenance PGPASSWORD="$MAINTENANCE_PASSWORD" PGCONNECT_TIMEOUT=10';
+  const dumpCommand = `${connection} PGDATABASE=${env.POSTGRES_DB} pg_dump ${dumpArguments.join(' ')} --file="$dump"`;
+  // A pipe, as the app feeds pg_restore: it can't seek in the dump.
+  const restore = `cat "$dump" | ${connection} PGOPTIONS='${restoreOptions}' `
+    + `pg_restore --dbname=smoke_restore ${restoreArguments.join(' ')}`;
   compose(['exec', '-T', 'app', 'sh', '-ec', [
     'dump=/var/lib/plaingym/staging/smoke.dump',
-    'pg_dump --format=custom --compress=gzip:6 --no-owner --schema=public --schema=drizzle --file="$dump" --dbname="$MAINTENANCE_DATABASE_URL"',
+    dumpCommand,
     'pg_restore --list "$dump" | grep -F " TABLE DATA public gyms "',
     restore,
     'rm "$dump"',

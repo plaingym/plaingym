@@ -22,12 +22,16 @@ function block(lines, header) {
 
 const onBlock = (text) => block(text.split('\n'), 'on:');
 
-/** The push trigger's inline branch list, as written in the workflow. */
-function pushBranches(text) {
-  const line = block(onBlock(text), '  push:').find((entry) => entry.startsWith('    branches: ['));
-  assert.ok(line, 'push trigger has an inline branch list');
-  return line.slice('    branches: ['.length, line.lastIndexOf(']')).split(',').map((item) => item.trim().replace(/^'|'$/g, ''));
+/** The items of the push trigger's inline `key: [...]` list, as written in the workflow. */
+function pushList(text, key) {
+  const start = `    ${key}: [`;
+  const line = block(onBlock(text), '  push:').find((entry) => entry.startsWith(start));
+  assert.ok(line, `push trigger has an inline ${key} list`);
+  return line.slice(start.length, line.lastIndexOf(']')).split(',').map((item) => item.trim().replace(/^'|'$/g, ''));
 }
+
+/** The push trigger's inline branch list, as written in the workflow. */
+const pushBranches = (text) => pushList(text, 'branches');
 
 const reuseJob = (text) => block(text.split('\n'), '  reuse:');
 const reuseIf = "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')";
@@ -49,12 +53,32 @@ test('End-to-end reuses a push run, or a dispatch whose report job passed', () =
 });
 
 /**
- * Whether a workflow's push trigger lists next. Only the trigger counts: the text elsewhere may name next (the
- * Prerelease workflow plans next's head).
+ * Whether a push to next starts a workflow: its push trigger's branch filter lets next through, or it has none. Only the trigger
+ * counts: the text elsewhere may name next (the Prerelease workflow plans next's head).
  */
 function pushesOnNext(text) {
-  const push = block(onBlock(text), '  push:');
-  return push.some((entry) => entry.startsWith('    branches:')) && pushBranches(text).includes('next');
+  // The one-line forms, `on: push` and `on: [push, ...]`, have no filter.
+  const inline = /^on:[ \t]+([^#\s].*)$/m.exec(text)?.[1];
+  if (inline) return /\bpush\b/.test(inline.split('#')[0]);
+  const on = onBlock(text);
+  if (!on.some((entry) => entry.startsWith('  push:'))) return false;
+  const filters = block(on, '  push:');
+  if (filters.some((entry) => entry.startsWith('    branches:'))) return matchesNext(pushBranches(text));
+  if (filters.some((entry) => entry.startsWith('    branches-ignore:'))) return !matchesNext(pushList(text, 'branches-ignore'));
+  // A tag filter alone starts the workflow for tags only.
+  return !filters.some((entry) => /^ {4}tags(?:-ignore)?:/.test(entry));
+}
+
+/** Whether branch patterns match next, as GitHub reads them: `*` stops at a slash, `**` doesn't, and a later `!` excludes. */
+function matchesNext(patterns) {
+  let matched = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith('!');
+    const source = (negated ? pattern.slice(1) : pattern).replace(/[.^${}()|\\]/g, '\\$&')
+      .replace(/\*\*|\*/g, (stars) => (stars === '**' ? '.*' : '[^/]*'));
+    if (new RegExp(`^${source}$`).test('next')) matched = !negated;
+  }
+  return matched;
 }
 
 test('release and upgrade run on next; the other workflows keep their triggers', () => {
@@ -63,7 +87,15 @@ test('release and upgrade run on next; the other workflows keep their triggers',
   for (const file of ['prerelease.yml', 'advisories.yml', 'cla.yml']) assert.ok(!pushesOnNext(read(file)), file);
   const cla = read('cla.yml');
   assert.ok(!pushesOnNext(`# Checked again on the next run.\n${cla}`));
-  assert.ok(pushesOnNext(cla.replace('\non:\n', '\non:\n  push:\n    branches: [next]\n')));
+  const withPush = (trigger) => cla.replace('\non:\n', `\non:\n${trigger}`);
+  for (const trigger of ['  push:\n    branches: [next]\n', '  push:\n', "  push:\n    paths: ['deploy/**']\n",
+    '  push:\n    branches-ignore: [main]\n', "  push:\n    branches: ['**']\n", "  push:\n    branches: ['n*', '!main']\n"])
+    assert.ok(pushesOnNext(withPush(trigger)), trigger);
+  for (const trigger of ['  push:\n    branches: [main]\n', "  push:\n    tags: ['v*']\n", '  push:\n    branches-ignore: [next]\n',
+    "  push:\n    branches-ignore: ['n*']\n", "  push:\n    branches: ['**', '!next']\n", "  push:\n    branches: ['task/*']\n"])
+    assert.ok(!pushesOnNext(withPush(trigger)), trigger);
+  for (const line of ['on: push', 'on: [pull_request, push]']) assert.ok(pushesOnNext(`name: Example\n${line}\n`), line);
+  assert.ok(!pushesOnNext('name: Example\non: pull_request # not on push\n'));
 });
 
 test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, without an image build', () => {
