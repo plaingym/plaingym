@@ -118,7 +118,11 @@ before is removed, never forced. Each image an update pulls is listed in
 and a later release names others) is removed the same way after the next successful update,
 unless `.env` or `compose.yaml` names it. An image the server had before the pull isn't listed,
 but one an update started to pull without having it is named in `infrastructure-pulling.txt`
-first, so it is listed even when that update was cut off before recording it.
+first, so it is listed even when that update was cut off before recording it. Every run of
+`update.sh` that gets past its startup checks settles that file first: it lists each named
+image the server has and drops one it doesn't (a pull cut off before the image arrived), so
+the same image pulled by hand later is never listed. While Docker doesn't answer, the file
+stays for a later run.
 
 The images an install runs are in `.env`, as `POSTGRES_IMAGE` and `CADDY_IMAGE`, written in
 the same rename as `APP_IMAGE`: the app and both images change together or not at all.

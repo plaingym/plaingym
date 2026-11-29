@@ -3,12 +3,12 @@ import { createRootRoute, Outlet } from '@tanstack/react-router';
 import { Button } from '../components/ui/button.js';
 import { t } from '../lib/i18n.js';
 import { DemoShell } from '../features/demo/notice.js';
-import { checkOnNavigation, clientVersion, releaseVersionPattern, useSourceRepository, versionLabel } from '../app/version.js';
+import { checkOnNavigation, clientVersion, taggedVersion, useSourceRepository, versionLabel } from '../app/version.js';
 // `/source` redirects to the running install's SOURCE_URL, so a modified install can change it at runtime.
-// The version beside it is this bundle's build; a plain release links to its notes in the source repository.
+// The version beside it is this bundle's build; a plain release or a nightly links to its tag in the source repository.
 export function SourceFooter({ sourceUrl = '/source', version = clientVersion?.version, repository }:
 { sourceUrl?: string; version?: string; repository?: string }) {
-  const release = !!version && releaseVersionPattern.test(version);
+  const release = !!version && taggedVersion(version);
   const fetched = useSourceRepository(release && repository === undefined);
   const label = version ? versionLabel(version, repository ?? fetched) : undefined;
   const shown = label && <><span aria-hidden="true">{label.text}</span><span className="sr-only">{t('shell/shell:version', { version: label.text })}</span></>;

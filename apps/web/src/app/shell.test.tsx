@@ -828,6 +828,14 @@ describe('root fallbacks', () => {
     render(<SourceFooter version="0.5.0" repository="https://git.example.org/acme/gym" />);
     expect(screen.getByRole('link', { name: 'Version v0.5.0' }).getAttribute('href')).toBe('https://git.example.org/acme/gym/releases/tag/v0.5.0');
   });
+  it("links a nightly to its tag's page after asking for the running repository", async () => {
+    const request = vi.fn(() => Promise.resolve(Response.json({ data: { url: 'https://github.com/plaingym/plaingym/tree/v1.2.0-nightly.3' } })));
+    vi.stubGlobal('fetch', request);
+    render(<SourceFooter version="1.2.0-nightly.3" />);
+    expect((await screen.findByRole('link', { name: 'Version v1.2.0-nightly.3' })).getAttribute('href'))
+      .toBe('https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3');
+    expect(request).toHaveBeenCalledOnce();
+  });
   it('shows a development build as plain text', () => {
     render(<SourceFooter version="0.4.0+0.g6e55ffe" repository="https://github.com/plaingym/plaingym" />);
     expect(screen.getByText('0.4.0+0.g6e55ffe')).toBeDefined();

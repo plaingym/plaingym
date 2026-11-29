@@ -1517,7 +1517,8 @@ with_images "$P1" "$C1"
 mkdir "$case_dir/infrastructure-pulled.txt"
 expect_status 0 --patch --now
 recorded "--result updated --from v1.2.3 --to v1.2.5"
-grep -qxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output"
+# Said once, though the run could list neither image, nor list them again after the update.
+[ "$(grep -cxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output")" -eq 1 ]
 [ -d "$case_dir/infrastructure-pulled.txt" ]
 
 # An image the host already had before the pull (pulled by hand, or kept for something else) is never listed, so a
@@ -1557,7 +1558,7 @@ make_install infra-pull-started-unwritable
 with_images "$P1" "$C1"
 mkdir "$case_dir/infrastructure-pulled.txt"
 expect_status 1 FAIL_AT=health --patch --now
-grep -qxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output"
+[ "$(grep -cxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output")" -eq 1 ]
 printf '%s\n' "$P1" "$C1" | cmp -s - "$case_dir/infrastructure-pulling.txt"
 rmdir "$case_dir/infrastructure-pulled.txt"
 write_manifest v1.2.5
@@ -1569,6 +1570,42 @@ recorded "--result updated --from v1.2.3 --to v1.2.5"
 never "image rm $(infra_digest 7)"
 printf '%s\n' "$(infra_digest 7)" "$(infra_digest 5)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
 [ ! -e "$case_dir/infrastructure-pulling.txt" ]
+
+# A pull cut off before its image reached the host leaves that image pending. The next run settles it though it
+# changes neither image (here it is up to date) and drops it, since the host doesn't have it, so the same image pulled
+# by hand afterwards is never listed; another pending one that is on the host is listed, and one an invalid line
+# names is dropped.
+make_install infra-pull-absent
+cp "$FIXTURES/releases.json" "$temporary/releases.before"
+printf '[{"tag_name": "v1.3.0"}, {"tag_name": "v1.2.3"}]\n' > "$FIXTURES/releases.json"
+printf '%s\n' "$P1" not-an-image "$C1" > "$case_dir/infrastructure-pulling.txt"
+printf '%s\n' "$C1" >> "$FIXTURES/pulled"
+expect_status 0 --patch --now
+recorded "--result up_to_date --from v1.2.3"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
+printf '%s\n' "$(infra_digest 7)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+printf '%s\n' "$P1" >> "$FIXTURES/pulled"
+cp "$temporary/releases.before" "$FIXTURES/releases.json"
+with_images "$P1" "$C1"
+: > "$CALLS"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+never "image rm $(infra_digest 4)"
+grep -qx "POSTGRES_IMAGE=$P1" "$case_dir/.env"
+printf '%s\n' "$(infra_digest 7)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
+
+# While Docker can't list the host's images, a pending pull isn't settled at all: neither dropped nor listed.
+make_install infra-pull-daemon
+cp "$FIXTURES/releases.json" "$temporary/releases.before"
+printf '[{"tag_name": "v1.3.0"}, {"tag_name": "v1.2.3"}]\n' > "$FIXTURES/releases.json"
+printf '%s\n' "$P1" "$C1" > "$case_dir/infrastructure-pulling.txt"
+printf '%s\n' "$C1" >> "$FIXTURES/pulled"
+expect_status 0 FAIL_AT=image_list --patch --now
+recorded "--result up_to_date --from v1.2.3"
+cp "$temporary/releases.before" "$FIXTURES/releases.json"
+printf '%s\n' "$P1" "$C1" | cmp -s - "$case_dir/infrastructure-pulling.txt"
+[ ! -e "$case_dir/infrastructure-pulled.txt" ]
 
 # An automatic update killed outright while changing PostgreSQL or Caddy, whose restore then fails: its rollback failed,
 # reported once, and both markers stay. A later run whose restore works reports the recovery.

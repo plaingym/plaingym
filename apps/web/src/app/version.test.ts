@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { releasePattern } from '../../../../scripts/release/version.mjs';
+import { nightlyPattern } from '../../../../scripts/release/prerelease.mjs';
 import { releaseRepository as serverReleaseRepository } from '../../../server/src/core/source-repository.js';
-import { releaseRepository, releaseVersionPattern, versionLabel } from './version.js';
+import { nightlyVersionPattern, releaseRepository, releaseVersionPattern, versionLabel } from './version.js';
 
 describe('the footer version label', () => {
   it('uses the release script pattern', () => {
     expect(releaseVersionPattern.source).toBe(releasePattern.source);
+  });
+
+  it.each(['1.2.0-nightly.3', '0.10.0-nightly.12', '1.2.1-nightly.3', '1.2.0-nightly.0', '1.2.0-nightly.03', '01.2.0-nightly.3',
+    '1.2.0-nightly.3+dry.1', '1.2.0-rc.1', '1.2.0'])('reads %s as a nightly exactly when the prerelease script does', version => {
+    expect(nightlyVersionPattern.test(version)).toBe(nightlyPattern.test('v' + version));
+  });
+
+  it("links a nightly to its tag's page, which stays once its release notes are pruned", () => {
+    expect(versionLabel('1.2.0-nightly.3', 'https://github.com/plaingym/plaingym/tree/v1.2.0-nightly.3'))
+      .toEqual({ text: 'v1.2.0-nightly.3', href: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3' });
+    expect(versionLabel('1.2.0-nightly.3+dry.1', 'https://github.com/plaingym/plaingym')).toEqual({ text: '1.2.0-nightly.3+dry.1' });
   });
 
   it.each([

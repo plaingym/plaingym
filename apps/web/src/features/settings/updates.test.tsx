@@ -48,12 +48,28 @@ describe('Settings → Updates', () => {
     else expect(screen.getByText('This server follows stable releases.')).toBeDefined();
     // The switch, its summary and the window's help say what the channel installs by itself.
     const nightly = channel === 'nightly';
-    expect(screen.getByRole('checkbox', { name: nightly ? 'Install nightly prereleases automatically each night' : 'Install patch releases automatically each night' })).toBeDefined();
-    expect(screen.queryByText('Newer nightlies and minor releases of this major install by themselves; a new major waits for you.') !== null).toBe(nightly);
+    expect(screen.getByRole('checkbox', { name: nightly ? 'Install newer nightlies and releases automatically each night' : 'Install patch releases automatically each night' })).toBeDefined();
+    expect(screen.queryByText('A newer nightly or minor release of this major installs by itself unless it changes the database; a new major waits for you.') !== null).toBe(nightly);
     expect(screen.queryByText(/Minor and major releases always wait for you/) !== null).toBe(!nightly);
     expect(screen.getByText(nightly ? 'Nightly prereleases install in these three hours, in the gym\'s timezone.'
       : 'Patch releases install in these three hours, in the gym\'s timezone.')).toBeDefined();
     expect(screen.queryByText(nightly ? /^Patch releases install/ : /^Nightly prereleases install/)).toBeNull();
+  });
+  it('says neither channel\'s summary until the setting has loaded, nor after it fails to load', async () => {
+    const summaries = () => [screen.queryByText(/Minor and major releases always wait for you/), screen.queryByText(/installs by itself unless it changes the database/)];
+    let answer: (value: unknown) => void = () => undefined;
+    client.GET.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    stored = { ...stored, channel: 'nightly' };
+    section();
+    expect(await screen.findByText('Loading the update setting…')).toBeDefined();
+    expect(summaries()).toEqual([null, null]);
+    answer(reply(200, { data: stored }));
+    expect(await screen.findByText(/installs by itself unless it changes the database/)).toBeDefined();
+    cleanup();
+    client.GET.mockResolvedValueOnce(reply(500));
+    section();
+    expect(await screen.findByText('Unable to load the update setting. Refresh to try again.')).toBeDefined();
+    expect(summaries()).toEqual([null, null]);
   });
   it('turns automatic updates off and on with the current revision', async () => {
     const user = userEvent.setup();

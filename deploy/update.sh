@@ -522,20 +522,33 @@ remember_infrastructure_image() { # IMAGE ID_BEFORE_THE_PULL
   [ "$infra_pulled_id" != "${2:-}" ] || return 0
   if [ -f "$ROOT/infrastructure-pulled.txt" ] && grep -qxF "$infra_pulled_id" "$ROOT/infrastructure-pulled.txt"; then return 0; fi
   { printf '%s\n' "$infra_pulled_id" >> "$ROOT/infrastructure-pulled.txt"; } 2>/dev/null && return 0
-  echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
+  # Said once a run, however many images it could not list.
+  [ -n "${infra_record_warned:-}" ] || echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
+  infra_record_warned=true
   return 1
 }
-# infrastructure-pulling.txt names each image an update started to pull that the host didn't have. Once the pull is
-# over, or after a run cut off between the pull and its record, each one on the host is listed in
-# infrastructure-pulled.txt even though it is there before the next pull, and the file goes. It stays while the list
-# can't be written, so a later run lists them.
+# infrastructure-pulling.txt names each image an update started to pull that the host didn't have. Every run that
+# gets past its startup checks settles it first, and an update again once its pulls are over: each one on the host is
+# listed in infrastructure-pulled.txt even though it is there before the next pull (a run cut off between the pull and
+# its record), and one that isn't on the host is dropped, so an image the owner pulls by hand later is never listed.
+# The file keeps only the images the list couldn't take, so a later run lists them.
 settle_infrastructure_pulls() {
   [ -f "$ROOT/infrastructure-pulling.txt" ] || return 0
+  # A daemon failure is not evidence that a pending image is absent: the file stays for a later run.
+  docker image ls --quiet --no-trunc > /dev/null 2>&1 || return 0
+  { : > "$ROOT/infrastructure-pulling.txt.next"; } 2>/dev/null || return 0
   while IFS= read -r infra_pulling || [ -n "$infra_pulling" ]; do
     printf '%s\n' "$infra_pulling" | grep -Eq "$postgres_image_pattern|$caddy_image_pattern" || continue
-    remember_infrastructure_image "$infra_pulling" "" || return 0
+    docker image inspect "$infra_pulling" --format '{{.Id}}' > /dev/null 2>&1 || continue
+    remember_infrastructure_image "$infra_pulling" "" \
+      || { printf '%s\n' "$infra_pulling" >> "$ROOT/infrastructure-pulling.txt.next"; } 2>/dev/null || true
   done < "$ROOT/infrastructure-pulling.txt"
-  rm -f "$ROOT/infrastructure-pulling.txt"
+  if [ -s "$ROOT/infrastructure-pulling.txt.next" ]; then
+    mv -f "$ROOT/infrastructure-pulling.txt.next" "$ROOT/infrastructure-pulling.txt" \
+      || rm -f "$ROOT/infrastructure-pulling.txt.next"
+  else
+    rm -f "$ROOT/infrastructure-pulling.txt.next" "$ROOT/infrastructure-pulling.txt"
+  fi
 }
 # After a successful update, each listed image goes unless .env or compose.yaml names it; one Docker refuses to remove
 # (a container uses it) stays listed, so a later update tries again. Never forced.
@@ -961,6 +974,9 @@ rotation_check
 trap cleanup EXIT
 trap 'interrupted=true; exit 130' HUP INT TERM
 host_recover || fail 'Could not recover host files from an interrupted update.'
+# A pull an earlier run started is settled every run, whether or not this one changes PostgreSQL or Caddy. Settling
+# is best effort and never stops a run.
+settle_infrastructure_pulls || true
 
 # A run killed outright while PostgreSQL or Caddy may have run a new image: put both back on the images .env names
 # first. The blocks below then start the pinned app as before.

@@ -19,9 +19,17 @@ export function releaseRepository(source: string): string | undefined {
   return owner && repo ? `${url.origin}/${owner}/${repo}` : undefined;
 }
 
-/** The label beside the footer's source link; a plain release links to its notes on the source repository. */
+// A nightly prerelease (X.Y.0-nightly.N); keep in sync with nightlyPattern in scripts/release/prerelease.mjs.
+export const nightlyVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.0-nightly\.([1-9]\d*)$/;
+/** Whether a build version is published under its own tag: a plain release or a nightly prerelease. */
+export const taggedVersion = (version: string) => releaseVersionPattern.test(version) || nightlyVersionPattern.test(version);
+
+/**
+ * The label beside the footer's source link. A plain release or a nightly links to its tag's page on the source
+ * repository: a nightly's release notes go once newer nightlies replace it, but its tag stays.
+ */
 export function versionLabel(version: string, sourceUrl?: string): { text: string; href?: string } {
-  if (!releaseVersionPattern.test(version)) return { text: version };
+  if (!taggedVersion(version)) return { text: version };
   const text = 'v' + version;
   const repository = sourceUrl === undefined ? undefined : releaseRepository(sourceUrl);
   return repository ? { text, href: `${repository}/releases/tag/${text}` } : { text };
