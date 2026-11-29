@@ -129,7 +129,7 @@ export function GeneralSettingsForm() {
         <Field className="sm:col-span-2" {...errorOf('websiteEnabled')}>
           <CheckboxField name="websiteEnabled" defaultChecked={settings.websiteEnabled} label={text('website')} {...invalid('websiteEnabled')}/></Field>
         <Field label={text('existingSite')} className="sm:col-span-2" {...errorOf('existingSiteUrl')}><Input type="url" name="existingSiteUrl" defaultValue={settings.existingSiteUrl ?? ''} {...invalid('existingSiteUrl')}/></Field>
-        <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto">{text('save')}</Button></div>
+        <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto" disabled={gym.failed}>{text('save')}</Button></div>
       </fieldset>
     </form>
     <form key={'booking-' + gym.epoch + '-' + saves.booking} onSubmit={(event) => void save(event, 'booking')} className="space-y-4 border-t border-border pt-6" aria-label={text('booking')}>
@@ -139,13 +139,13 @@ export function GeneralSettingsForm() {
         <Field label={text('cancellationCutoff')}><Input type="number" min="0" step="1" required name="cancellationCutoffMinutes" defaultValue={settings.cancellationCutoffMinutes}/></Field>
         <div className="sm:col-span-2"><CheckboxField name="openMatCountsAsClass" defaultChecked={settings.openMatCountsAsClass} label={text('openMatCountsAsClass')}/>
           <p className="text-sm text-muted-foreground">{text('openMatHelp')}</p></div>
-        <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto">{text('save')}</Button></div>
+        <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto" disabled={gym.failed}>{text('save')}</Button></div>
       </fieldset>
     </form>
     <form key={'currency-' + gym.epoch + '-' + saves.currency} onSubmit={(event) => void save(event, 'currency')} className="space-y-4 border-t border-border pt-6" aria-label={text('currency')}>
       <fieldset disabled={busy} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <Field label={text('currency')} className="sm:w-48"><Input name="currency" required pattern="[A-Za-z]{3}" maxLength={3} defaultValue={settings.currency}/></Field>
-        <Button type="submit">{text('save')}</Button>
+        <Button type="submit" disabled={gym.failed}>{text('save')}</Button>
       </fieldset>
       <p className="text-sm text-muted-foreground">{text('currencyHelp')}</p>
     </form>

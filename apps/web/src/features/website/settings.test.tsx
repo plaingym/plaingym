@@ -59,6 +59,20 @@ describe('website settings', () => {
     expect(screen.getByLabelText('Tagline')).toBeDefined();
   });
 
+  it('offers no save while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    start();
+    await screen.findByRole('textbox', { name: 'Tagline' });
+    const save = screen.getByRole('button', { name: 'Save website' });
+    await waitFor(() => expect(save.matches(':disabled')).toBe(false));
+    client.GET.mockImplementation(async (path: string) => path === '/api/website' ? reply(200, { data: stored }) : reply(500));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+    await waitFor(() => expect(save.matches(':disabled')).toBe(true));
+    client.GET.mockImplementation(async (path: string) => path === '/api/website' ? reply(200, { data: stored }) : reply(200, { data: { ...gym, revision: stored.revision } }));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save website' }).matches(':disabled')).toBe(false));
+  });
+
   it('saves text and photo order without sending a stored legacy accent or rereading the website', async () => {
     stored = { ...website, accentColor: '#abcdef' };
     const user = userEvent.setup();

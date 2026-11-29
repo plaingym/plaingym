@@ -154,7 +154,7 @@ export function GoogleLoginSettings() {
       {google.removeBlocked && <p className="text-sm text-muted-foreground">{label('onlySignIn')}</p>}
       <div className="flex flex-col items-start gap-3 sm:flex-row">
         {!formOpen && <Button type="button" variant="outline" disabled={busy !== null} onClick={() => { setMessage(null); setRejected(false); setOpen(true); }}>{label('replace')}</Button>}
-        <Button type="button" variant="outline" disabled={busy !== null || google.removeBlocked}
+        <Button type="button" variant="outline" disabled={busy !== null || google.removeBlocked || gym.failed}
           onClick={() => { setMessage(null); setRejected(false); setConfirming(true); }}>{label(busy === 'remove' ? 'removing' : 'remove')}</Button>
       </div>
     </div>}
@@ -164,7 +164,7 @@ export function GoogleLoginSettings() {
         <GoogleClientFields idPrefix="settings-google" rejected={rejected} refusalHidden checks={false}
           onEdit={() => { if (rejected) { setRejected(false); setMessage(null); } }}/>
         <div className="flex flex-col items-start gap-3 sm:flex-row">
-          <Button type="submit">{label(busy === 'save' ? 'saving' : 'save')}</Button>
+          <Button type="submit" disabled={gym.failed}>{label(busy === 'save' ? 'saving' : 'save')}</Button>
           {google.source === 'gym' && <Button type="button" variant="outline" onClick={() => { setRejected(false); setOpen(false); }}>{label('cancel')}</Button>}
         </div>
       </fieldset>

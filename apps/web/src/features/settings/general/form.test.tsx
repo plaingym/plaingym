@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { GymSettings, ShellBootstrap } from '@plaingym/shared/contracts';
@@ -10,7 +10,7 @@ import { createShellServices } from '../../../app/services.js';
 import { createInvoiceClient } from '../../billing/invoices/api.js';
 import { OneOffEditor } from '../../billing/invoices/editor.js';
 import { GeneralSettingsForm } from './form.js';
-import { useGymSettings } from '../gym-settings.js';
+import { gymSettingsKey, useGymSettings } from '../gym-settings.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
 vi.mock('../../../lib/api.js', async (original) => ({ ...await original<typeof import('../../../lib/api.js')>(), api: client, createApiClient: () => client }));
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0');
@@ -30,6 +30,29 @@ const renderForm = (stored: GymSettings, companion?: ReactNode) => {
   return screen.findByRole('form', { name: 'Gym details' });
 };
 const refusedZone = { response: { ok: false, status: 400 }, error: { error: { code: 'invalid_request', message: 'The request is invalid.', details: { timezone: ['invalid_timezone'] } }, requestId: 'r' } };
+
+describe('general settings while the gym settings can\'t be read again', () => {
+  it('offers no save in any of its forms, until a retry succeeds', async () => {
+    client.PATCH.mockReset();
+    client.GET.mockResolvedValue(reply(200, { data: settings }));
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><ShellServicesContext.Provider value={createShellServices(vi.fn(async () => { throw new Error('not used'); }))}>
+      <GeneralSettingsForm/>
+    </ShellServicesContext.Provider></QueryClientProvider>);
+    await screen.findByRole('form', { name: 'Gym details' });
+    const buttons = screen.getAllByRole('button', { name: 'Save changes' });
+    expect(buttons).toHaveLength(3);
+    client.GET.mockResolvedValue(reply(500));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+    await vi.waitFor(() => expect(buttons.map((button) => button.matches(':disabled'))).toEqual([true, true, true]));
+    expect(screen.getByRole('form', { name: 'Gym details' })).toBeDefined();
+    client.GET.mockResolvedValue(reply(200, { data: settings }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    // A successful reload starts the forms over, so the buttons are queried again.
+    await vi.waitFor(() => expect(screen.getAllByRole('button', { name: 'Save changes' }).map((button) => button.matches(':disabled'))).toEqual([false, false, false]));
+  });
+});
 
 describe('general settings timezone', () => {
   it('omits the raw logo key input and preserves the uploaded logo when saving General', async () => {

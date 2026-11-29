@@ -81,7 +81,7 @@ export function DropInSettings() {
           {!charges.some((charge) => charge.active) && <p className="text-sm text-muted-foreground">{text('noCharges')}</p>}
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button type="submit">{text('save')}</Button>
+          <Button type="submit" disabled={gym.failed}>{text('save')}</Button>
           <Button type="button" variant="outline" onClick={reload}>{text('reload')}</Button>
         </div>
       </fieldset>

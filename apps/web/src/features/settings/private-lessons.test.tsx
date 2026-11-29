@@ -389,11 +389,12 @@ describe('private lesson settings', () => {
       expect(await screen.findByText('The request failed. Please try again.')).toBeDefined();
       expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
       expect(await screen.findByText(/took too long/)).toBeDefined();
-      await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
+      expect(days.matches(':disabled')).toBe(true);
       expect(saveButton().matches(':disabled')).toBe(true);
       expect(client.PATCH).toHaveBeenCalledTimes(1);
       failing = false;
       await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
       await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
     } finally { timers.restore(); }
   });

@@ -53,7 +53,7 @@ export function BillingSettings() {
         <p className="text-sm text-muted-foreground">{text('emailsHelp')}</p>
         {rules.success && <p className="text-sm text-muted-foreground">{t('settings/billing:emailCount', { count: formatCount(rules.data.retryDays.length + 1) })}</p>}
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button type="submit">{text('save')}</Button>
+          <Button type="submit" disabled={gym.failed}>{text('save')}</Button>
           <Button type="button" variant="outline" onClick={() => { setMessage(''); gym.reload(); }}>{text('reload')}</Button>
         </div>
       </fieldset>

@@ -193,7 +193,7 @@ export function WebsiteSettings() {
       </fieldset>
       <div className="flex flex-col gap-3 sm:flex-row">
         {/* Wait only for the refresh another section's save started; a read newer than the shared settings saves and answers 409. */}
-        <Button type="submit" disabled={busy || (gym.settings?.revision ?? data.revision) > data.revision}>{text('save')}</Button>
+        <Button type="submit" disabled={busy || gym.failed || (gym.settings?.revision ?? data.revision) > data.revision}>{text('save')}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => { setMessage(null); gym.reload(); }}>{text('reload')}</Button>
       </div>
     </form>

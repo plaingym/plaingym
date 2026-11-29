@@ -160,8 +160,9 @@ export function PrivateLessonSettings() {
       <ErrorState message={text(!stale ? 'error' : unread?.say === 'timeout' ? 'timeoutReloadFailed' : 'conflictReloadFailed')}
         onRetry={gym.failed ? reload : () => void query.refetch()}/>
     </div>}
+    {/* While the gym settings or the rules can't be read again, nothing is typed over values a retry will replace. */}
     <form noValidate onSubmit={(event) => void save(event)} aria-label={text('title')}>
-      <fieldset disabled={busy || stale} className="grid min-w-0 gap-4">
+      <fieldset disabled={busy || stale || gym.failed} className="grid min-w-0 gap-4">
         <div className="min-w-0">
           <CheckboxField label={text('enabled')} checked={form.enabled} aria-describedby={form.enabled ? undefined : id + 'off'}
             onChange={(event) => change({ enabled: event.target.checked })}/>

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChargeType, GymSettings } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../app/context.js';
 import { DropInSettings } from './drop-in.js';
+import { gymSettingsKey } from './gym-settings.js';
 import { createRegistries } from '../../lib/registries.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
 const billing = vi.hoisted(() => ({ charges: vi.fn() }));
@@ -124,6 +125,20 @@ describe('drop-in fee settings', () => {
     await user.click(screen.getByRole('button', { name: 'Save drop-in fee' }));
     expect((await screen.findByRole('alert')).textContent).toContain(message);
     expect(document.body.textContent).not.toContain('private SQL');
+  });
+  it('offers no save while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    const user = userEvent.setup(); start();
+    const select = await field();
+    const save = screen.getByRole('button', { name: 'Save drop-in fee' });
+    client.GET.mockResolvedValue(reply(500));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+    await vi.waitFor(() => expect(save.matches(':disabled')).toBe(true));
+    expect(screen.getByRole('form')).toBeDefined();
+    expect(select.matches(':disabled')).toBe(false);
+    client.GET.mockResolvedValue(reply(200, { data: settings }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(save.matches(':disabled')).toBe(false));
   });
   it('points to the catalog when there is no active charge type, and offers a retry on a failed load', async () => {
     billing.charges.mockRejectedValueOnce(new Error('private network detail')).mockResolvedValueOnce([archived]);

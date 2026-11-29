@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import type { GymSettings } from '@plaingym/shared/contracts';
 import { BillingSettings } from './billing.js';
+import { gymSettingsKey } from './gym-settings.js';
 import { createRegistries } from '../../lib/registries.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
 vi.mock('../../lib/api.js', async original => ({ ...await original<typeof import('../../lib/api.js')>(), api: client, createApiClient: () => client }));
@@ -78,6 +79,24 @@ describe('billing retry settings', () => {
     await user.click(await screen.findByRole('button', { name: 'Save retry schedule' }));
     expect((await screen.findByRole('alert')).textContent).toContain('whole days');
     expect(document.body.textContent).not.toContain('private SQL');
+  });
+  it('offers no save while the gym settings can\'t be read again, until a retry succeeds', async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={cache}><BillingSettings/></QueryClientProvider>);
+    const field = await screen.findByRole('textbox', { name: 'Retry days' });
+    const save = screen.getByRole('button', { name: 'Save retry schedule' });
+    client.GET.mockResolvedValue(reply(500));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+    await vi.waitFor(() => expect(save.matches(':disabled')).toBe(true));
+    expect(screen.getByRole('form')).toBeDefined();
+    expect(field.matches(':disabled')).toBe(false);
+    await user.click(save);
+    expect(client.PATCH).not.toHaveBeenCalled();
+    client.GET.mockResolvedValue(reply(200, { data: settings }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(save.matches(':disabled')).toBe(false));
   });
   it('offers a retry on a failed load and a safe message on a failed save', async () => {
     client.GET.mockRejectedValueOnce(new Error('private network detail'));

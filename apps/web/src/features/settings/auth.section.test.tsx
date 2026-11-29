@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { googleCallbackPath, type GoogleLogin } from '@plaingym/shared/contracts';
 import { GoogleLoginSettings } from './auth.js';
 import { registration } from './auth.registrations.js';
+import { gymSettingsKey } from './gym-settings.js';
 import { refusal, reply, settings } from './integrations/fixtures.test-helper.js';
 import { holdTimeouts, stalledRequests } from './save-timeout.test-helper.js';
 
@@ -284,6 +285,22 @@ describe('Settings → Google sign-in', () => {
     render(<QueryClientProvider client={cache}><SettingsHarness/></QueryClientProvider>);
     expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();
     expect(googleCalls()).toHaveLength(1);
+  });
+  it.each([
+    ['Save', off],
+    ['Turn off Google sign-in', { ...off, source: 'gym', clientId: 'gym-client', clientSecretSet: true } satisfies GoogleLogin],
+  ] as const)('offers no %s while the gym settings can\'t be read again, until a retry succeeds', async (name, state) => {
+    google = state;
+    section();
+    const button = await screen.findByRole('button', { name });
+    await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(500) : reply(200, { data: google }));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('error');
+    await waitFor(() => expect(button.matches(':disabled')).toBe(true));
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: settings }) : reply(200, { data: google }));
+    await act(() => cache.refetchQueries({ queryKey: gymSettingsKey }));
+    await waitFor(() => expect(button.matches(':disabled')).toBe(false));
   });
   it('aborts a save that times out', async () => {
     section();
