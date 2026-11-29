@@ -8,7 +8,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { billingEmailKeyId, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { logError, logInfo } from '../../core/log.js';
-import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionsToRetry, erasuresToRedact, lockBillingEmailErasure, redactionQueuedAction } from './erasure-redaction.query.js';
+import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry, erasuresToRedact, lockBillingEmailErasure, redactionQueuedAction } from './erasure-redaction.query.js';
 
 /** The sole ledger update: erase free text while preserving the append-only credit history. */
 export async function eraseCreditReasons(tx: Transaction, memberId: string) {
@@ -169,11 +169,13 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * `members.erasure.redaction_queued` audit naming the erasure, so a rerun queues nothing new even after the job queue has
  * pruned its finished rows, and a customer erased, reused and erased again is queued again for the second erasure. An
  * erasure whose customer was redacted after it (`members.erasure.customer_redacted`, written by `guardRedaction`) needs
- * none. The redaction itself is idempotent, so a crash between the job and its marker only repeats it. A customer that a
+ * none. Each job commits with its marker, so neither exists without the other. A customer that a
  * household of the gym links today is skipped (and not marked): the gym has since reused it, and redacting it would erase
  * a live customer (`guardRedaction` checks again when the job runs). The selection and the batch limit run in SQL
  * (`erasuresToRedact`). Also resets, through JobRecovery with a durable cap and backoff, exhausted billing email clears
- * and exhausted `redact-earlier:<erasure>` customer redactions (a marker whose customer was redacted after it needs none).
+ * and exhausted `redact-earlier:<erasure>` customer redactions. A marker whose customer was redacted after it needs none,
+ * nor does one whose customer a redaction skipped as linked after it (`members.erasure.customer_redaction_skipped`,
+ * `linked`) or whose job the queue no longer holds (the same audit on the marker, `missing_job`): neither can settle.
  * Each is reset after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. Returns the number of customer redactions queued plus email clears and
  * customer redactions reset (each capped at `batch`).
@@ -182,10 +184,12 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
   const { gymId, timezone, jobs, clock, scope = forGym, batch = redactEarlierBatch } = options;
   const pending = await scope(gymId, tx => erasuresToRedact(tx, gymId, batch));
   for (const { id, householdId, customerId } of pending) {
-    // The job first, then the marker: no network or queue call runs inside the audit's transaction.
-    await jobs.enqueue(redactCustomerJob, { customerId }, { gymId, timezone, idempotencyKey: `redact-earlier:${id}`, maxAttempts: 12 });
-    await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
-      targetId: householdId, after: { stripeCustomerId: customerId, erasure: id }, occurredAt: clock.now() }));
+    // The job and its marker commit together, so the job can't run (and record its redaction or skip) before the marker exists.
+    await withJobTransaction(scope, gymId, async transaction => {
+      await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
+        targetId: householdId, after: { stripeCustomerId: customerId, erasure: id }, occurredAt: clock.now() });
+      await jobs.enqueue(redactCustomerJob, { customerId }, { gymId, timezone, idempotencyKey: `redact-earlier:${id}`, maxAttempts: 12 }, transaction);
+    });
   }
   if (!jobs.failedJobs || !jobs.retryFailed) return pending.length;
   const recovery = { gymId, jobs: { failedJobs: jobs.failedJobs.bind(jobs), retryFailed: jobs.retryFailed.bind(jobs) }, clock, scope, batch };
@@ -203,6 +207,14 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
   const customers = await resetExhausted(recovery, {
     job: redactCustomerJob, keyPrefix: 'redact-earlier:', resetAction: customerRedactionResetAction, abandonedAction: customerRedactionAbandonedAction,
     page: afterId => scope(gymId, tx => customerRedactionsToRetry(tx, gymId, batch, afterId)),
+    // A marker whose job the queue no longer holds (retention pruned it) can never be reset: record it, so no later run reads it.
+    async beforeReset(markers) {
+      if (!jobs.existingJobs) return;
+      const existing = new Set(await jobs.existingJobs(redactCustomerJob, [...markers.keys()], { gymId }));
+      for (const [key, marker] of markers) if (!existing.has(key)) await scope(gymId, tx => writeAudit(tx, {
+        gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'audit_event', targetId: marker.id,
+        after: { erasure: marker.erasureId, reason: 'missing_job' }, occurredAt: clock.now() }));
+    },
   });
   return pending.length + emails + customers;
 }
@@ -250,13 +262,21 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
  * Wraps the provider's customer redaction for erasure (its inline attempt and the `members.erasure.redact_customer` job):
  * a customer that a household of the gym links when the redaction runs is skipped and logged, since the gym has reused it
  * since it was queued (an import, say, while Stripe was down and the job retried), and redacting it would erase a live
- * customer. A redaction that succeeds is audited (`members.erasure.customer_redacted`), so the daily check doesn't queue
- * that erasure again. The check and the call can't share a transaction (no network call runs in one).
+ * customer; the skip is audited (`members.erasure.customer_redaction_skipped`, `linked`, identifiers only), so the daily
+ * check stops resetting the markers it settles. A redaction that succeeds is audited (`members.erasure.customer_redacted`),
+ * so the daily check doesn't queue that erasure again. The check and the call can't share a transaction (no network call runs in one).
  */
 export function guardRedaction(redact: (gymId: string, customerId: string) => Promise<void>, options: { clock: Clock; scope?: typeof forGym }) {
   const scope = options.scope ?? forGym;
   return async (gymId: string, customerId: string): Promise<void> => {
-    const [linked] = await scope(gymId, tx => tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)).limit(1));
+    const linked = await scope(gymId, async tx => {
+      const [row] = await tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)).limit(1);
+      // Settles every marker for this customer written before the read: a reset of its job would only skip again. Written in
+      // the read's transaction, so its time is no later than the read and a marker committed after it stays unsettled.
+      if (row) await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'gym', targetId: gymId,
+        after: { stripeCustomerId: customerId, reason: 'linked' }, occurredAt: options.clock.now() });
+      return row;
+    });
     if (linked) { logInfo('members.erasure.redaction_skipped_linked', { gymId, householdId: linked.id }); return; }
     await redact(gymId, customerId);
     const [relinked] = await scope(gymId, tx => tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)).limit(1));

@@ -19,6 +19,12 @@ export const billingEmailAbandonedAction = 'members.erasure.billing_email_abando
 /** Audited (target: the `redaction_queued` marker) when the daily check reset its exhausted customer redaction, or gave it up. */
 export const customerRedactionResetAction = 'members.erasure.customer_redaction_reset';
 export const customerRedactionAbandonedAction = 'members.erasure.customer_redaction_abandoned';
+/**
+ * Audited when a customer redaction can no longer settle a marker: `reason: 'linked'` (target: the gym, with
+ * `after.stripeCustomerId`) when the redaction skipped a customer a household links, and `reason: 'missing_job'` (target:
+ * the `redaction_queued` marker) when the daily check found the marker's job gone from the queue.
+ */
+export const customerRedactionSkippedAction = 'members.erasure.customer_redaction_skipped';
 
 /**
  * Waits for, then holds until `tx` ends, the lock on one erasure's billing email outcome: the skip and the provider
@@ -38,7 +44,8 @@ export function billingEmailResets(tx: Transaction, gymId: string, markerId: str
 
 /**
  * The gym's `redaction_queued` markers naming an erasure whose customer redaction may still need a reset: no
- * `customer_redacted` audit for the marker's customer at or after the marker, and not abandoned. In ID order, after `afterId`.
+ * `customer_redacted` or linked `customer_redaction_skipped` audit for the marker's customer at or after the marker, and
+ * neither abandoned nor recorded with a missing job. In ID order, after `afterId`.
  */
 export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {
   const erasure = sql<string>`${auditEvents.after}->>'erasure'`;
@@ -46,12 +53,12 @@ export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit:
     eq(auditEvents.action, redactionQueuedAction),
     afterId ? gt(auditEvents.id, afterId) : undefined,
     sql`${erasure} ~ '^[a-f0-9-]{36}$'`,
-    sql`not exists (select 1 from audit_events redacted where redacted.gym_id = ${gymId}
-      and redacted.action = ${customerRedactedAction}
-      and redacted.after->>'stripeCustomerId' = ${auditEvents.after}->>'stripeCustomerId'
-      and redacted.created_at >= ${auditEvents.createdAt})`,
-    sql`not exists (select 1 from audit_events abandoned where abandoned.gym_id = ${gymId}
-      and abandoned.action = ${customerRedactionAbandonedAction} and abandoned.target_id = ${auditEvents.id})`))
+    sql`not exists (select 1 from audit_events settled where settled.gym_id = ${gymId}
+      and (settled.action = ${customerRedactedAction} or (settled.action = ${customerRedactionSkippedAction} and settled.after->>'reason' = 'linked'))
+      and settled.after->>'stripeCustomerId' = ${auditEvents.after}->>'stripeCustomerId'
+      and settled.created_at >= ${auditEvents.createdAt})`,
+    sql`not exists (select 1 from audit_events ended where ended.gym_id = ${gymId}
+      and ended.action in (${customerRedactionAbandonedAction}, ${customerRedactionSkippedAction}) and ended.target_id = ${auditEvents.id})`))
     .orderBy(asc(auditEvents.id)).limit(limit);
 }
 
