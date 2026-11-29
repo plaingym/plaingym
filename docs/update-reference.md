@@ -121,8 +121,11 @@ but one an update started to pull without having it is named in `infrastructure-
 first, so it is listed even when that update was cut off before recording it. Every run of
 `update.sh` that gets past its startup checks settles that file first: it lists each named
 image the server has and drops one it doesn't (a pull cut off before the image arrived), so
-the same image pulled by hand later is never listed. While Docker doesn't answer, the file
-stays for a later run.
+the same image pulled by hand after that run is never listed. Docker records no pull time, so
+an image pulled by hand between an update cut off during its pull and the next run of
+`update.sh` that settles the file is listed, and a later successful update removes it unless
+`.env` or `compose.yaml` names it, a container uses it or another name refers to it; Docker
+pulls it again when it is needed. While Docker doesn't answer, the file stays for a later run.
 
 The images an install runs are in `.env`, as `POSTGRES_IMAGE` and `CADDY_IMAGE`, written in
 the same rename as `APP_IMAGE`: the app and both images change together or not at all.

@@ -530,7 +530,10 @@ remember_infrastructure_image() { # IMAGE ID_BEFORE_THE_PULL
 # infrastructure-pulling.txt names each image an update started to pull that the host didn't have. Every run that
 # gets past its startup checks settles it first, and an update again once its pulls are over: each one on the host is
 # listed in infrastructure-pulled.txt even though it is there before the next pull (a run cut off between the pull and
-# its record), and one that isn't on the host is dropped, so an image the owner pulls by hand later is never listed.
+# its record), and one that isn't on the host is dropped, so an image the owner pulls by hand after that run is never
+# listed. One pulled by hand between a run cut off during its pull and the next run that settles the file is listed
+# (Docker records no pull time), and a later successful update removes it unless a container uses it, another name
+# refers to it, or .env or compose.yaml names it.
 # The file keeps only the images the list couldn't take, so a later run lists them.
 settle_infrastructure_pulls() {
   [ -f "$ROOT/infrastructure-pulling.txt" ] || return 0
