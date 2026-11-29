@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forSystem, intakeRateLimits } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Reviewed atomic counter expression; no dynamic table names or raw handles.
-import { inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import type { PostgresJobs } from '../infra/jobs/postgres.js';
 import type { Clock } from './clock.js';
 import { logError } from './log.js';
@@ -60,6 +60,17 @@ export function createIntakeRateLimitStore(scope: typeof forSystem = forSystem, 
         await failed(error, now);
         return { allowed: false, resetAt: now + 1000, failed: true };
       }
+    },
+    async release({ gymId, buckets }) {
+      // The same order as a reservation, so a release never deadlocks with one.
+      await scope(async tx => {
+        for (const bucket of [...buckets].sort((a, b) => a.routeKey.localeCompare(b.routeKey))) {
+          if (!Number.isSafeInteger(bucket.amount) || bucket.amount <= 0) continue;
+          await tx.update(intakeRateLimits).set({ count: sql`greatest(${intakeRateLimits.count} - ${bucket.amount}, 0)` })
+            .where(and(eq(intakeRateLimits.gymId, gymId), eq(intakeRateLimits.routeKey, bucket.routeKey), eq(intakeRateLimits.clientKey, '*'),
+              eq(intakeRateLimits.windowStart, new Date(bucket.start))));
+        }
+      });
     },
     async consume({ gymId, routeKey, clientKey, now, windowMs, limit }) {
       const start = Math.floor(now / windowMs) * windowMs, resetAt = start + windowMs;

@@ -4,6 +4,7 @@ import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { auditEvents, households, invoices, leads, members, privateAvailabilityWindows, privateBookings, uuidv7, waiverSignatures } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
+import { AppError } from '@plaingym/shared';
 import { createApp } from '../../app.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
 import { createWaiversService } from '../../areas/waivers/waivers.js';
@@ -16,6 +17,8 @@ import { createPublicPagesService } from './service.js';
 import { createPublicRoutes } from './pages.routes.js';
 import { createPublicPrivatesService, privatesContinuations, privatesVisitorCookie, privatesVisitors, publicPrivatesReceived } from './privates.js';
 import { createPublicPrivatesRoutes } from './privates.routes.js';
+import { createPublicIntakeCeiling } from '../../core/rate-limit-intake.js';
+import type { SharedRateLimitStore } from '../../core/rate-limit.js';
 
 const db = useTestDatabase(), png = demoSignaturePng();
 beforeEach(() => clearJobs(db));
@@ -29,7 +32,8 @@ const paths = ['GET /privates', 'GET /api/public/privates/options', 'GET /api/pu
  * The booking service's fixture (private lessons on, one type and instructor open all day, the synthetic Stripe transport)
  * with the public pages and `/privates` mounted as production does, the drop-in waiver review included.
  */
-async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { waivers?: boolean; templates?: number } = {}) {
+async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { waivers?: boolean; templates?: number;
+  reserveIntake?: ReturnType<typeof createPublicIntakeCeiling> } = {}) {
   const f = await bookingFixture(db, options);
   await f.setRules({ privateWaiversRequired: options.waivers ?? false });
   const templates: { id: string; version: number }[] = [];
@@ -40,7 +44,7 @@ async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { w
   const waivers = createWaiversService({ scope: db.forGym, clock: f.clock, uploadsFor, documentDelivery });
   const notices: { kind: string; memberId: string }[] = [];
   const pages = createPublicPagesService({ scope: db.forGym, clock: f.clock, waivers, uploadsFor,
-    notifyStaff: async (_gym, intake) => { notices.push(intake); } });
+    notifyStaff: async (_gym, intake) => { notices.push(intake); }, ...(options.reserveIntake ? { reserveIntake: options.reserveIntake } : {}) });
   const cancellation = createPrivateCancellation({ scope: db.forGym, clock: f.clock, jobs: () => f.queue, payments: () => f.paymentService });
   const service = createPublicPrivatesService({ scope: db.forGym, clock: f.clock, pages, bookings: f.booking, cancelLinks: f.cancelLinks,
     cancel: cancellation.cancel, paymentsConfigured: async () => options.provider ?? true });
@@ -355,12 +359,55 @@ describe('one visitor record per visitor', () => {
     expect(visitorsOf(await h.people())[0]!.id).not.toBe(first.id);
   });
 
-  it('makes one prospect for two requests sharing one request ID at once', async () => {
-    const f = await publicFixture({ paymentMode: 'gym' }), body = f.request({ pay: 'gym' });
+  it('makes one prospect and spends one intake participant for two requests sharing one request ID at once', async () => {
+    // Neither reservation answers until both are asked for, so both requests passed the lookup outside the lock.
+    let spent = 0, asked = 0, open = () => {};
+    const both = new Promise<void>(resolve => { open = resolve; setTimeout(resolve, 5000).unref(); });
+    const participants = (buckets: readonly { routeKey: string; amount: number }[]) =>
+      buckets.find(bucket => bucket.routeKey === 'public.intake.participants')?.amount ?? 0;
+    const store: SharedRateLimitStore = {
+      async consume() { return { allowed: true, resetAt: 0 }; },
+      async reserve({ now, buckets }) {
+        spent += participants(buckets);
+        if (++asked === 2) open();
+        await both;
+        return { allowed: true, resetAt: now + 1000 };
+      },
+      async release({ buckets }) { spent -= participants(buckets); },
+    };
+    const f = await publicFixture({ paymentMode: 'gym', reserveIntake: createPublicIntakeCeiling({ store }) }), body = f.request({ pay: 'gym' });
     const responses = await Promise.all([f.book(body), f.book(body)]);
     expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+    expect(asked).toBe(2);
+    expect(spent).toBe(1);
     await oneProspect(f);
     expect((await f.read()).bookings).toHaveLength(1);
+  });
+
+  it('makes a new prospect for a request ID whose earlier prospect staff erased or corrected, with no booking', async () => {
+    for (const change of ['erased', 'corrected'] as const) {
+      const f = await publicFixture({ paymentMode: 'gym' }), service = f.booking(), body = f.request({ pay: 'gym' });
+      vi.spyOn(service, 'book').mockRejectedValueOnce(new AppError('unavailable', 'Booking is down'));
+      expect((await f.book(body)).status).toBe(503);
+      const first = await oneProspect(f);
+      expect((await f.read()).bookings).toHaveLength(0);
+      // Untouched, the earlier prospect still refuses other details under its request ID.
+      const other = await f.book({ ...body, contact: { ...f.contact, name: 'Someone Else' } });
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ error: { details: { reason: ['request_id_reused'] } } });
+      await db.forGym(f.gymId, tx => tx.update(members).set(change === 'erased'
+        ? { anonymizedAt: f.clock.now(), firstName: 'Erased', revision: first.revision + 1 }
+        : { lastName: 'Visiter', revision: first.revision + 1 }).where(eq(members.id, first.id)));
+      const retried = await f.book(body);
+      expect(retried.status, `${change}: ${await retried.clone().text()}`).toBe(201);
+      const made = (await f.people()).members.filter(m => m.firstName === 'Alex' && m.lastName === 'Visitor' && !m.anonymizedAt);
+      expect(made).toHaveLength(1);
+      expect(made[0]!.id).not.toBe(first.id);
+      expect((await f.read()).bookings.map(row => row.memberId)).toEqual([made[0]!.id]);
+      // The booking now holds the request ID, so the same request replays it.
+      expect((await f.book(body)).status).toBe(200);
+      expect((await f.people()).members.filter(m => m.lastName === 'Visitor' && !m.anonymizedAt)).toHaveLength(1);
+    }
   });
 });
 

@@ -637,8 +637,10 @@ Details: `apps/server/src/infra/auth/README.md`.
   `Retry-After`, and log `public.intake.ceiling_reached` without personal data.
   Counter failures use the short busy-retry text and `Retry-After: 1`, rather than
   claiming the ceiling was reached; database outages follow normal error handling.
-  Failed work after reservation retains its allowance until each window ends;
-  a refused reservation leaves remaining space available to smaller requests.
+  Failed work after reservation retains its allowance until each window ends,
+  except a private lesson booking's prospect: a request that got an earlier
+  request's prospect, or was refused before making one, gives its participant
+  back. A refused reservation leaves remaining space available to smaller requests.
   Existing admissions can finish without spending this allowance. Drop-in and
   join cleanup share one durable claim/storage/marker helper, reusing a
   successful uploads lookup for the rest of the run (the next candidate retries
@@ -659,7 +661,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   413, names with control characters or line breaks are refused, and a new prospect spends one
   participant of the per-gym intake ceiling (a drop-in admission already did). The page never
   looks up or changes a household by email: a known address gets the same status, body and headers
-  and a new prospect household. A request ID replays only for the same visitor's details. Open times
+  and a new prospect household. A request ID replays only for the same visitor's details; a second
+  request under one ID gives back its participant, and one whose earlier prospect staff since erased
+  or changed (with no booking under the ID) makes a new prospect. Open times
   name only the gym's instructors and prices, never a booking. The booking cookie (HttpOnly,
   `SameSite=Lax`, two hours, signed for the gym) names only the visitor's own booking, for its
   return page and for releasing its own hold; a `GET` never releases. The cancel link's token is an

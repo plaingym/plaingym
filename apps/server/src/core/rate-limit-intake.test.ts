@@ -48,9 +48,47 @@ it.each(['database', 'local'] as const)('refuses just past the 1 GiB hourly ceil
   await reserve(input);
   await expect(reserve({ ...input, signatureBytes: 1 })).rejects.toMatchObject({ details: { reason: ['intake_ceiling'], resetAt: ['3600000'] } });
   // The byte refusal did not spend the last participant, which a trial can still use.
-  await expect(reserve({ ...input, signatureBytes: 0 })).resolves.toBeUndefined();
+  await expect(reserve({ ...input, signatureBytes: 0 })).resolves.toBeTypeOf('function');
   await expect(reserve({ ...input, signatureBytes: 0 })).rejects.toMatchObject({ code: 'rate_limited' });
-  await expect(reserve({ ...input, now: publicIntakeLimits.windowMs })).resolves.toBeUndefined();
+  await expect(reserve({ ...input, now: publicIntakeLimits.windowMs })).resolves.toBeTypeOf('function');
+});
+
+it.each(['database', 'local'] as const)('gives back an allowed reservation once, never below zero (%s)', async kind => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const reserve = createPublicIntakeCeiling({ ...(kind === 'database' ? { store: cacheRefusals(createIntakeRateLimitStore(db.forSystem)) } : {}),
+    participants: 2, signatureKiB: 2 });
+  const input = { gymId, timezone: 'UTC', now: 0, participants: 1, signatureBytes: 1024 };
+  const release = await reserve(input);
+  await reserve(input);
+  await expect(reserve(input)).rejects.toMatchObject({ code: 'rate_limited' });
+  await release();
+  await release();
+  // One participant and one KiB came back, not two.
+  const again = await reserve(input);
+  await expect(reserve(input)).rejects.toMatchObject({ code: 'rate_limited' });
+  if (kind === 'database') {
+    const rows = await db.forSystem(tx => tx.select({ routeKey: intakeRateLimits.routeKey, count: intakeRateLimits.count })
+      .from(intakeRateLimits).where(eq(intakeRateLimits.gymId, gymId)));
+    // Participants, the hourly KiB and the daily KiB.
+    expect(rows.map(row => row.count)).toEqual([2, 2, 2]);
+  }
+  await again(); await again(); await release();
+  await expect(reserve(input)).resolves.toBeTypeOf('function');
+});
+
+it('logs a failed give-back and leaves the reservation spent', async () => {
+  const gymId = uuidv7(), failure = new Error('counter table down');
+  const store: SharedRateLimitStore = {
+    async consume() { return { allowed: true, resetAt: 0 }; },
+    async reserve({ now }) { return { allowed: true, resetAt: now + 1000 }; },
+    async release() { throw failure; },
+  };
+  const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
+  try {
+    const release = await createPublicIntakeCeiling({ store })({ gymId, timezone: 'UTC', now: 0, participants: 1, signatureBytes: 0 });
+    await expect(release()).resolves.toBeUndefined();
+    expect(lines.map(line => JSON.parse(line))).toMatchObject([{ event: 'public.intake.release_failed', gymId }]);
+  } finally { setLogSink(previous); }
 });
 
 it.each([
@@ -68,7 +106,7 @@ it.each([
     code: 'rate_limited', details: { resetAt: [String(new Date(end).getTime())] },
   });
   await expect(second({ ...input, now: new Date(end).getTime() - 1, signatureBytes: 1 })).rejects.toMatchObject({ code: 'rate_limited' });
-  await expect(second({ ...input, now: new Date(end).getTime() })).resolves.toBeUndefined();
+  await expect(second({ ...input, now: new Date(end).getTime() })).resolves.toBeTypeOf('function');
 });
 
 it('resets the local daily fallback at midnight without resetting the containing UTC hour', async () => {
@@ -77,7 +115,7 @@ it('resets the local daily fallback at midnight without resetting the containing
   const input = { gymId: uuidv7(), timezone: 'Asia/Kolkata', now: midnight - 1, participants: 1, signatureBytes: 2048 };
   await reserve(input);
   await expect(reserve({ ...input, signatureBytes: 1 })).rejects.toMatchObject({ details: { resetAt: [String(midnight)] } });
-  await expect(reserve({ ...input, now: midnight })).resolves.toBeUndefined();
+  await expect(reserve({ ...input, now: midnight })).resolves.toBeTypeOf('function');
   // Both admissions fall in the same UTC hour: its independent byte allowance is now full.
   const endOfHour = new Date('2026-11-02T19:00:00Z').getTime();
   await expect(reserve({ ...input, now: midnight, signatureBytes: 1 })).rejects.toMatchObject({ details: { resetAt: [String(endOfHour)] } });
@@ -132,9 +170,9 @@ it('atomically caps participants across processes, isolates gyms and resets the 
   const replies = await Promise.allSettled(Array.from({ length: 24 }, (_, i) => (i % 2 ? first : second)(input)));
   expect(replies.filter(r => r.status === 'fulfilled')).toHaveLength(10);
   expect(replies.filter(r => r.status === 'rejected')).toHaveLength(14);
-  await expect(first({ ...input, gymId: otherGym })).resolves.toBeUndefined();
+  await expect(first({ ...input, gymId: otherGym })).resolves.toBeTypeOf('function');
   await expect(second({ ...input, now: publicIntakeLimits.windowMs - 1 })).rejects.toMatchObject({ code: 'rate_limited' });
-  await expect(second({ ...input, now: publicIntakeLimits.windowMs })).resolves.toBeUndefined();
+  await expect(second({ ...input, now: publicIntakeLimits.windowMs })).resolves.toBeTypeOf('function');
 });
 
 it('counts decoded bytes rounded up to KiB and a refused large reservation leaves room for a smaller one', async () => {
@@ -143,7 +181,7 @@ it('counts decoded bytes rounded up to KiB and a refused large reservation leave
   const input = { gymId, timezone: 'UTC', now: 0, participants: 1, signatureBytes: 1025 };
   await ceiling()(input); // Two KiB.
   await expect(ceiling()({ ...input, signatureBytes: 2049 })).rejects.toMatchObject({ code: 'rate_limited' });
-  await expect(ceiling()(input)).resolves.toBeUndefined(); // Exactly four KiB across independent stores.
+  await expect(ceiling()(input)).resolves.toBeTypeOf('function'); // Exactly four KiB across independent stores.
   await expect(ceiling()({ ...input, signatureBytes: 1 })).rejects.toMatchObject({ code: 'rate_limited' });
 });
 
@@ -155,7 +193,7 @@ it('does not cache a weighted refusal and logs the spent resource once per gym a
   try {
     await reserve(input);
     await expect(reserve(input)).rejects.toMatchObject({ code: 'rate_limited' });
-    await expect(reserve({ ...input, participants: 1 })).resolves.toBeUndefined();
+    await expect(reserve({ ...input, participants: 1 })).resolves.toBeTypeOf('function');
     await expect(reserve(input)).rejects.toMatchObject({ code: 'rate_limited' });
     expect(lines.map(line => JSON.parse(line))).toMatchObject([{ event: 'public.intake.ceiling_reached', gymId, resource: 'participants', limit: 3 }]);
     await reserve({ ...input, now: publicIntakeLimits.windowMs });

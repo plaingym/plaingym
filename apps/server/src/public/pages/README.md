@@ -156,7 +156,8 @@ Join and drop-in reserve only after applicant, plan/readiness, template and imag
 validation (and join's signer and code validation), before record creation and
 storage. One PostgreSQL transaction reserves participants and both byte windows;
 a refusal rolls every increment back, leaving room for smaller requests and
-trials. Failed work after reservation keeps its allowance until each window ends.
+trials. Failed work after reservation keeps its allowance until each window ends
+(a private lesson booking's prospect is the exception, below).
 All processes and restarts share these counters. A ceiling refusal returns 429,
 the page's busy-form text and `Retry-After` until the exhausted window ends, and
 logs `public.intake.ceiling_reached` once per gym/resource/window per process,
@@ -189,7 +190,12 @@ participant ceiling, 1 MiB requests (413 above), the applicant bounds,
 open before any record is made, and the same request ID returns the first
 booking only for the same details. The prospect's intake audit records the
 request ID, and requests sharing one take turns on a transaction lock, so two
-at once make one prospect and the second replays the first's booking. When the
+at once make one prospect and the second replays the first's booking; the
+ceiling's counter lives outside that transaction, so the second gives back the
+participant it reserved. A request ID whose earlier prospect staff since erased
+or changed (and that no booking holds) makes a new prospect; while the earlier
+one is as its intake made it, other details under its ID get 409
+`request_id_reused`. When the
 booking service then refuses (a time taken under the instructor's lock, a
 lesson type the instructor no longer teaches) or the Checkout can't start, the
 answer sets a signed visitor cookie (`plaingym_privates_visitor`, HttpOnly,

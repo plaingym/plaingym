@@ -279,6 +279,8 @@ export interface SharedRateLimitStore {
     Promise<{ allowed: boolean; resetAt: number; failed?: boolean }>;
   /** One all-or-nothing reservation across weighted counters, including calendar windows. */
   reserve(input: { gymId: string; now: number; buckets: readonly IntakeReservationBucket[] }): Promise<IntakeReservationResult>;
+  /** Gives back what an allowed reservation counted, in the same windows, never below zero. */
+  release?(input: { gymId: string; buckets: readonly Pick<IntakeReservationBucket, 'routeKey' | 'amount' | 'start'>[] }): Promise<void>;
 }
 
 /**
@@ -292,6 +294,7 @@ export function cacheRefusals(store: SharedRateLimitStore, maxEntries = 10_000, 
   return {
     // Weighted refusals cannot be cached: a smaller reservation may still fit.
     reserve: store.reserve.bind(store),
+    ...(store.release ? { release: store.release.bind(store) } : {}),
     async consume(input) {
       const key = `${input.gymId ?? ''}\u0000${input.routeKey}\u0000${input.clientKey}\u0000${input.windowMs}\u0000${input.limit}`;
       const known = refused.get(key);

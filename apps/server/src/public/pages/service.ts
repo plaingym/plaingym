@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // eslint-disable-next-line database/system-tables -- Reviewed SQL: a parameterized advisory lock key and one audit_events jsonb field read.
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { logoVersion } from '../short-hash.js';
 import { hasControlCharacter } from '../../lib/control-characters.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -29,6 +29,8 @@ export interface PublicPagesOptions {
   dropInFeeFor?: (gymId: string, tx: Transaction) => Promise<{ amountCents: number; currency: string; plusTax: boolean } | null>;
   /** Called after the intake commits, with identifiers only; the runtime queues the staff notice. */
   notifyStaff: (gymId: string, intake: { kind: 'trial' | 'drop-in'; memberId: string }) => Promise<void>;
+  /** The per-gym intake ceiling; the install's shared one by default. */
+  reserveIntake?: typeof reservePublicIntake;
 }
 const received = () => c.publicSubmissionResponseSchema.parse({ data: { status: 'received' } });
 const missing = (): never => { throw new AppError('not_found', 'Admission not found'); };
@@ -71,11 +73,15 @@ export function sameApplicant(home: typeof households.$inferSelect | undefined, 
     && home.phone === (input.contact.phone ?? null) && isDeepStrictEqual(c.readHouseholdAddress(home.address), input.contact.address ?? {})
     && m.firstName === input.member.firstName && m.lastName === input.member.lastName && m.dateOfBirth === input.member.dateOfBirth;
 }
-/** The member an earlier public request with this request ID made, by its intake audit. */
+/**
+ * The members earlier public requests with this request ID made, by their intake audits, latest first. There is more
+ * than one only after staff erased or changed an earlier one, so a few are read.
+ */
 async function madeFor(tx: Transaction, action: string, requestId: string) {
-  const [row] = await tx.select({ id: auditEvents.targetId }).from(auditEvents)
-    .where(and(eq(auditEvents.action, action), eq(auditEvents.targetType, 'member'), sql`${auditEvents.after}->>'requestId' = ${requestId}`)).limit(1);
-  return row?.id ?? null;
+  const rows = await tx.select({ id: auditEvents.targetId }).from(auditEvents)
+    .where(and(eq(auditEvents.action, action), eq(auditEvents.targetType, 'member'), sql`${auditEvents.after}->>'requestId' = ${requestId}`))
+    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(10);
+  return rows.flatMap(row => row.id ? [row.id] : []);
 }
 /**
  * Gives an admission's lead the source of the page that completes it. Only a lead still as its intake made it (the
@@ -88,7 +94,7 @@ async function relabelLead(tx: Transaction, gymId: string, memberId: string, sou
     before: { source: 'drop_in' }, after: { source }, occurredAt: now });
 }
 export function createPublicPagesService(options: PublicPagesOptions) {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, reserveIntake = options.reserveIntake ?? reservePublicIntake;
   const mutation = (gymId: string) => ({ gymId, actor: { kind: 'system' as const } });
   async function notifyStaff(gymId: string, intake: Parameters<PublicPagesOptions['notifyStaff']>[1], requestId?: string) {
     try { await options.notifyStaff(gymId, intake); }
@@ -109,30 +115,35 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     await writeAudit(tx, { gymId, actorKind: 'system', action, targetType: 'member', targetId: id, occurredAt: clock.now(), ...(after ? { after } : {}) });
   }
   /**
-   * The member an earlier request with this request ID made, only for exactly these details (else 409
-   * `request_id_reused`); null when there is none.
+   * The member an earlier request with this request ID made, for exactly these details; null when there is none, or
+   * when staff since erased or changed every earlier one (the caller makes a new prospect then). An earlier member still
+   * as its intake made it, with other details, is another request's: 409 `request_id_reused`. Callers check first that
+   * no booking of theirs holds the request ID.
    */
   async function earlier(tx: Transaction, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, requestId: string) {
-    const id = await madeFor(tx, action, requestId);
-    if (!id) return null;
-    const [m] = await tx.select().from(members).where(eq(members.id, id));
-    const [home] = m ? await tx.select().from(households).where(eq(households.id, m.householdId)) : [];
-    if (!m || m.anonymizedAt || !sameApplicant(home, m, input))
+    const ids = await madeFor(tx, action, requestId);
+    if (!ids.length) return null;
+    const live = (await tx.select({ m: members, home: households }).from(members)
+      .innerJoin(households, eq(households.id, members.householdId)).where(inArray(members.id, ids))).filter(row => !row.m.anonymizedAt);
+    // The latest matching one, in `madeFor`'s order.
+    const same = live.sort((a, b) => ids.indexOf(a.m.id) - ids.indexOf(b.m.id)).find(row => sameApplicant(row.home, row.m, input));
+    if (same) return same.m.id;
+    if (live.some(row => row.m.revision === 1 && row.home.revision === 1))
       throw new AppError('conflict', 'This request was already used for another booking', { reason: ['request_id_reused'] });
-    return id;
+    return null;
   }
   /**
    * Public callers never select an existing household, even when the address matches. With a request ID, requests
-   * that share it take turns on one lock, and a later one gets the member the first made.
+   * that share it take turns on one lock, and a later one gets the member the first made (`made` false).
    */
   async function intake(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, source: c.LeadSource,
-    requestId?: string) {
+    requestId?: string): Promise<{ id: string; made: boolean }> {
     return scope(gymId, async tx => {
       if (requestId) {
         // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and request ID bound as data.
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`public-intake:${gymId}:${action}:${requestId}`}, 0))`);
         const found = await earlier(tx, input, action, requestId);
-        if (found) return found;
+        if (found) return { id: found, made: false };
       }
       const now = clock.now(), householdId = uuidv7(now.getTime()), id = uuidv7(now.getTime());
       await tx.insert(households).values({ id: householdId, gymId, name: input.contact.name, email: input.contact.email,
@@ -141,7 +152,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'household.created', targetType: 'household', targetId: householdId, occurredAt: now });
       await audit(tx, gymId, action, id, requestId ? { requestId } : undefined);
       await recordLeadIntake(tx, { gymId, memberId: id, source, now });
-      return id;
+      return { id, made: true };
     });
   }
   async function templates(gymId: string, query: c.Pagination = { limit: 50, offset: 0 }) {
@@ -166,7 +177,8 @@ export function createPublicPagesService(options: PublicPagesOptions) {
   /**
    * A new prospect household, member and lead from a public request, after one participant of the intake ceiling. With
    * `requestId`, a request that repeats it gets the prospect the first made (after the first commits, when both run at
-   * once), for exactly the same details; a repeat after the first committed spends no more of the ceiling.
+   * once), for exactly the same details, and spends nothing of the ceiling: one that reserved while the first was still
+   * running gives its participant back. A request ID whose earlier prospects staff erased or changed makes a new one.
    */
   async function prospect(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, timezone: string,
     record: { action: string; source: c.LeadSource; requestId?: string }) {
@@ -174,8 +186,17 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     const { requestId } = record;
     const found = requestId ? await scope(gymId, tx => earlier(tx, input, record.action, requestId)) : null;
     if (found) return found;
-    await reservePublicIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
-    return intake(gymId, input, record.action, record.source, requestId);
+    // The ceiling's store is outside the gym's transaction, so the lock can't cover the reservation: give it back instead.
+    const release = await reserveIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
+    let result;
+    try { result = await intake(gymId, input, record.action, record.source, requestId); }
+    catch (error) {
+      // A refusal under the lock rolled back and made nothing.
+      if (error instanceof AppError) await release();
+      throw error;
+    }
+    if (!result.made) await release();
+    return result.id;
   }
   /**
    * Finishes a public admission from `POST /drop-in/signatures`: checks the applicant and signers, that every current
@@ -259,8 +280,8 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       await current(gymId, input.signatures);
       const images = input.signatures.map(s => Buffer.from(s.pngBase64, 'base64'));
       images.forEach(validateSignatureImage);
-      await reservePublicIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: images.reduce((total, image) => total + image.length, 0) });
-      const id = await intake(gymId, input, 'public.drop_in.admitted', 'drop_in');
+      await reserveIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: images.reduce((total, image) => total + image.length, 0) });
+      const { id } = await intake(gymId, input, 'public.drop_in.admitted', 'drop_in');
       const data = [];
       for (const [i, accepted] of input.signatures.entries()) {
         const image = await options.waivers.uploadSignature(mutation(gymId), id, images[i]!);
