@@ -96,6 +96,6 @@ export function CampaignPage() {
   if (bootstrap.isPending) return <LoadingState />;
   if (!allowed || !bootstrap.data) return <Alert variant="error">{text('noAccess')}</Alert>;
   if (options.isPending) return <LoadingState />;
-  if (options.isError) return <ErrorState onRetry={() => void options.refetch()} />;
+  if (!options.data) return <ErrorState onRetry={() => void options.refetch()} />;
   return <CampaignWorkspace key={bootstrap.data.gym.id} gymId={bootstrap.data.gym.id} timezone={options.data.timezone} />;
 }

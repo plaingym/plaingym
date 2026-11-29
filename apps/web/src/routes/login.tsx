@@ -94,7 +94,7 @@ function LoginPage() {
     onError: () => setPassword(''),
   });
   if (bootstrap.isPending) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
-  if (bootstrap.isError) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
+  if (!bootstrap.data) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
   const destination = bootstrap.data.session && sessionDestination(bootstrap.data.session);
   // A signed-in browser sent back here with a known code sees it, with a link on to its own page; with none it goes on.

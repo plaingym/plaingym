@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ShellServicesContext } from '../../app/context.js';
+import { bootstrapKey, ShellServicesContext } from '../../app/context.js';
 import { createShellServices, type ShellBootstrap, type ShellServices } from '../../app/services.js';
 import { instantLabel } from '../../lib/instant.js';
 import { useMenuCovers } from '../../app/menu-covers.js';
@@ -349,6 +349,22 @@ it.each(protectedDestinations)('signs in from %s as the seeded %s', async (name,
   const calls = fetcher.mock.calls.filter(([path]) => path === '/api/demo/login');
   expect(calls.map(([, init]) => init.method)).toEqual(['POST']);
   expect(calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([{ role }]);
+});
+it('keeps offering sign-in when a background summary read fails while a signed-out summary is held', async () => {
+  loadBootstrap.mockResolvedValue(signedOutBootstrap);
+  serve();
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  start(cache);
+  const menu = await openMenu();
+  await waitFor(() => expect((within(menu).getByRole('button', { name: 'Gym admin' }) as HTMLButtonElement).disabled).toBe(false));
+  // The held summary is still fresh, so this read asks for it again whatever its age.
+  await act(() => cache.fetchQuery({ queryKey: bootstrapKey, staleTime: 0, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  // The query cache tells the screen about the failure on the next timer turn.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(cache.getQueryState(bootstrapKey)?.status).toBe('error');
+  expect(cache.getQueryData(bootstrapKey)).toBeDefined();
+  expect(within(menu).getByRole('button', { name: 'Gym admin' })).toBeDefined();
+  expect(within(menu).queryByRole('link', { name: 'Gym admin' })).toBeNull();
 });
 it.each([
   ['Gym admin', '/admin'],

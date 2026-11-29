@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { focusManager } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { App } from '../app.js';
 import { createAppRouter } from '../app/router.js';
@@ -371,4 +372,22 @@ describe('the sign-in link in a demo sandbox', () => {
     expect(screen.queryByText(/demo outbox/)).toBeNull();
     expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/demo']);
   });
+});
+
+it('keeps the typed email when a background read of the gym fails', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const loadBootstrap = vi.fn<ShellServices['loadBootstrap']>().mockResolvedValueOnce(anonymous).mockRejectedValue(new Error('offline'));
+    render(<App services={{ ...services(), loadBootstrap }} router={createAppRouter(createMemoryHistory({ initialEntries: ['/login'] }))} />);
+    const field = await screen.findByLabelText('Email address') as HTMLInputElement;
+    await userEvent.type(field, 'owner@example.test');
+    // The held summary is old enough for the window's return to read it again.
+    vi.setSystemTime(Date.now() + 31_000);
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(loadBootstrap).toHaveBeenCalledTimes(2));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByLabelText('Email address')).toBe(field);
+    expect(field.value).toBe('owner@example.test');
+    expect(screen.queryByText('Unable to load your gym. Please try again.')).toBeNull();
+  } finally { focusManager.setFocused(undefined); vi.useRealTimers(); }
 });

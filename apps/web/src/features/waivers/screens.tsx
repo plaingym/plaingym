@@ -198,7 +198,7 @@ export function WaiversTab({ memberId }: ExtensionViewProps) {
     } });
   if (!bootstrap.data?.session || !memberId) return null;
   if (options.isPending) return <LoadingState />;
-  if (options.isError) return <ErrorState onRetry={() => void options.refetch()} />;
+  if (!options.data) return <ErrorState onRetry={() => void options.refetch()} />;
   return <MemberWaivers key={memberId} gymId={bootstrap.data.gym.id} memberId={memberId} timezone={options.data.timezone}
     locale={document.documentElement.lang || 'en'} manage={canStaff(bootstrap.data.session.roles, 'members.manage')} />;
 }

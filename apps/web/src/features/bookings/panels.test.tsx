@@ -12,13 +12,15 @@ import { memo, useState } from 'react';
 
 const client = vi.hoisted(() => ({ roster: vi.fn(), list: vi.fn(), members: vi.fn(), session: vi.fn(), sessions: vi.fn(), book: vi.fn(), cancel: vi.fn() }));
 vi.mock('./client.js', () => ({ bookingClient: client }));
-vi.mock('../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: { timezone: 'America/New_York' } }, isPending: false, isError: false }) }));
+const boot = vi.hoisted(() => ({ data: undefined as { gym: { timezone: string } } | undefined, isPending: false, isError: false }));
+vi.mock('../../app/context.js', () => ({ useBootstrap: () => boot }));
 const memberId = '00000000-0000-7000-8000-000000000001', sessionId = '00000000-0000-7000-8000-000000000002';
 const booking = { id: 'booking', memberId, sessionId, status: 'booked', waitlistPosition: null, queueRank: null };
 const member = { id: memberId, firstName: 'River', lastName: 'Lee' };
 const session = { id: sessionId, name: 'Fundamentals', startsAt: '2026-11-02T18:00:00Z', cancelBefore: '2026-11-02T17:00:00Z', capacity: 2 };
 beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-02T16:00:00Z'));
+  Object.assign(boot, { data: { gym: { timezone: 'America/New_York' } }, isPending: false, isError: false });
   for (const mock of Object.values(client)) mock.mockReset();
   client.roster.mockResolvedValue({ data: [{ displayName: 'River Lee', booking, attendance: { memberId } }], pagination: { total: 1 }, counts: { booked: 1, waitlisted: 0, checkedIn: 1 } });
   client.list.mockResolvedValue({ data: [booking], pagination: { total: 1 } });
@@ -82,6 +84,17 @@ describe('staff booking panels', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
     await act(async () => { fireEvent.submit(screen.getByRole('button', { name: 'Book a place' }).closest('form')!); });
     expect(client.book).toHaveBeenCalledWith({ memberId, sessionId, allowWaitlist: false });
+  });
+  it('shows no load error on the roster when a background summary read fails while the summary is held', async () => {
+    boot.isError = true;
+    render(<BookingRosterPanel sessionId={sessionId}/>);
+    expect(await screen.findByText('River Lee')).toBeDefined();
+    expect(screen.queryByText('Could not update bookings. Please try again.')).toBeNull();
+  });
+  it('shows the load error when the summary read fails with no summary held', async () => {
+    Object.assign(boot, { data: undefined, isError: true });
+    render(<BookingRosterPanel sessionId={sessionId}/>);
+    expect(await screen.findByText('Could not update bookings. Please try again.')).toBeDefined();
   });
   it('loads a 50-person roster page with one request and no member lookups', async () => {
     client.roster.mockResolvedValue({ data: Array.from({ length: 50 }, (_, i) => ({

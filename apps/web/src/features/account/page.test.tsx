@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AccountSummary } from '@plaingym/shared/contracts';
@@ -10,13 +10,13 @@ import { breaksAnywhere } from '../../components/ui/wrap.test-helper.js';
 import { onApiError } from '../../lib/api.js';
 import { AccountRequestError, createAccountClient, type AccountClient } from './client.js';
 import { instantLabel } from '../../lib/instant.js';
-import { AccountPage } from './page.js';
+import { AccountPage, accountKey } from './page.js';
 
 const userId = '019ab4f0-0000-7000-8000-000000000001';
 const base: AccountSummary = { email: 'owner@example.test', password: true, googleLinked: true, roles: ['owner'], households: [],
   pendingEmail: null, emailChange: 'available', emailChangeProof: 'current_address' };
 function start(account: Partial<AccountSummary> = {}, login: ShellBootstrap['login'] = { password: false, magicLink: true, google: true }, request?: AccountClient['requestEmailChange'],
-  changePassword: AccountClient['changePassword'] = async () => undefined) {
+  changePassword: AccountClient['changePassword'] = async () => undefined, cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   let current: AccountSummary = { ...base, ...account };
   const client: AccountClient = {
     summary: vi.fn(async () => current),
@@ -26,13 +26,38 @@ function start(account: Partial<AccountSummary> = {}, login: ShellBootstrap['log
     })),
     changePassword: vi.fn(changePassword),
   };
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  render(<QueryClientProvider client={cache}>
     <AccountPage login={login} userId={userId} client={client} /></QueryClientProvider>);
   return client;
 }
 afterEach(() => cleanup());
 
 describe('your account page', () => {
+  it('keeps a typed password when a background read of the account fails', async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    start({ emailChangeProof: 'password' }, undefined, undefined, undefined, cache);
+    const field = await screen.findByLabelText('Current password') as HTMLInputElement;
+    await userEvent.type(field, 'current-pass-1');
+    const queryKey = accountKey(userId);
+    await act(() => cache.fetchQuery({ queryKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(queryKey)?.status).toBe('error');
+    expect(cache.getQueryData(queryKey)).toBeDefined();
+    expect(screen.getByLabelText('Current password')).toBe(field);
+    expect(field.value).toBe('current-pass-1');
+    expect(screen.queryByText('Your account could not be loaded.')).toBeNull();
+  });
+
+  it('offers a retry when the first read of the account fails', async () => {
+    const client: AccountClient = { summary: vi.fn(async () => { throw new Error('offline'); }),
+      requestEmailChange: vi.fn(), changePassword: vi.fn() };
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AccountPage login={{ password: true, magicLink: false }} userId={userId} client={client} /></QueryClientProvider>);
+    expect(await screen.findByText('Your account could not be loaded.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows the sign-in email, methods and access', async () => {
     start({ households: [{ name: 'Rivera family', scope: 'payer' }] });
     expect(await screen.findByText('owner@example.test')).toBeTruthy();

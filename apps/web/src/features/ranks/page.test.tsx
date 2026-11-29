@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createWebRegistries } from '@plaingym/shared';
 import { rankReadSchema, type Member, type Rank, type RankSystem, type Program, type PromotionEligibility, type Promotion } from '@plaingym/shared/contracts';
@@ -199,5 +199,31 @@ describe('rank management', () => {
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Coach reviewed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
     await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId, rankSystemId: system.id, subRank: 1, notes: 'Coach reviewed' })));
+  });
+});
+
+describe('a background read that fails while the ranks are held', () => {
+  async function failRead(cache: QueryClient, queryKey: readonly unknown[]) {
+    await act(() => cache.fetchQuery({ queryKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(queryKey)?.status).toBe('error');
+    expect(cache.getQueryData(queryKey)).toBeDefined();
+  }
+  it('keeps the rank management screen', async () => {
+    const { cache } = start(<RanksWorkspace gymId={gymId} configure={false} promote={false} client={makeClient()}/>);
+    const picker = await screen.findByLabelText('Rank system');
+    await failRead(cache, ['ranks', gymId, 'systems']);
+    expect(screen.getByLabelText('Rank system')).toBe(picker);
+    expect(screen.queryByText("Ranks couldn't be loaded. Check your connection and try again.")).toBeNull();
+  });
+  it('keeps the member profile and its typed notes', async () => {
+    const { cache } = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={makeClient()}/>);
+    const heading = await screen.findByRole('heading', { name: 'Promotion history' });
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'Coach reviewed' } });
+    await failRead(cache, ['ranks', gymId, 'history', memberId]);
+    expect(screen.getByRole('heading', { name: 'Promotion history' })).toBe(heading);
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('Coach reviewed');
+    expect(screen.queryByText("Ranks couldn't be loaded. Check your connection and try again.")).toBeNull();
   });
 });

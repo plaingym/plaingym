@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Invoice, InvoiceDetail, MaskedPaymentMethod, ShellBootstrap } from '@plaingym/shared/contracts';
 import { ShellServicesContext } from '../../../app/context.js';
@@ -30,12 +30,26 @@ const fetcher = vi.fn(async (path: string | URL | Request) => {
 });
 const bootstrap: ShellBootstrap = { gym: { id: gymId, name: 'Gym', timezone: 'America/Vancouver', currency: 'USD', enabledModules: [] },
   session: { userId: id(10), displayName: 'Test User', roles: ['front_desk'], member: false }, login: { password: true, magicLink: false } };
-function start() {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+function start(cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  render(<QueryClientProvider client={cache}>
     <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={createInvoiceClient(fetcher)} access={{ record: true, refund: false, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
 }
+
+it('keeps the invoice on screen when a background read of it fails', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  start(cache);
+  const items = await screen.findByRole('heading', { name: 'Invoice items' });
+  const queryKey = ['billing', gymId, 'invoice', invoice.id];
+  await act(() => cache.fetchQuery({ queryKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  // The query cache tells the screen about the failure on the next timer turn.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(cache.getQueryState(queryKey)?.status).toBe('error');
+  expect(cache.getQueryData(queryKey)).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Invoice items' })).toBe(items);
+  expect(screen.queryByText('Something went wrong. Please try again.')).toBeNull();
+});
 
 it('hides the invoice sections while a card confirmation is open, and brings them back', async () => {
   start();

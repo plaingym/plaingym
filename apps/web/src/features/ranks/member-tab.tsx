@@ -47,7 +47,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   }
   const retry = () => void cache.invalidateQueries({ queryKey: key });
   if (history.isPending || catalog.isPending) return <LoadingState label={text('loading')}/>;
-  if (history.isError || catalog.isError) return <ErrorState message={text('loadFailed')} onRetry={retry}/>;
+  if (!history.data || !catalog.data) return <ErrorState message={text('loadFailed')} onRetry={retry}/>;
   return <section className="grid items-start gap-6 lg:grid-cols-2">
     <div className="min-w-0 space-y-4">
       <h2 className="text-lg font-semibold">{text('history')}</h2>

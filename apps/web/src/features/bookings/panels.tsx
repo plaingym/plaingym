@@ -113,7 +113,7 @@ function Bookings({ memberId, sessionId }: ExtensionViewProps) {
         booked: formatCount(counts.booked), waitlisted: formatCount(counts.waitlisted), checkedIn: formatCount(counts.checkedIn) })}</p>}</div>
       <Button variant="outline" disabled={busy || refreshing} onClick={() => { fullLoad.current = rows.length === 0 && counts === null; setActionError(''); setRefreshing(true); setReload(value => value + 1); }}>{text('refresh')}</Button></div>
     {!confirming && actionError && <Alert variant="error" focusOnReveal>{actionError}</Alert>}
-    {(loadError || bootstrap.isError) && <Alert variant="error">{loadError || text('error')}</Alert>}
+    {(loadError || (bootstrap.isError && !bootstrap.data)) && <Alert variant="error">{loadError || text('error')}</Alert>}
     {stale && <p role="status" className="text-sm text-muted-foreground">{text('stale')}</p>}
     {notice && <p role="status">{notice}</p>}
     {(loading || bootstrap.isPending) && <LoadingState label={text('loading')}/>}

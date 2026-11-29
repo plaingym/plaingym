@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import type { Membership, Plan, ShellBootstrap } from '@plaingym/shared/contracts';
-import { ShellServicesContext } from '../../../app/context.js';
+import { bootstrapKey, ShellServicesContext } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
 import { createShellServices } from '../../../app/services.js';
 import type { BillingClient } from '../catalog/api.js';
@@ -790,4 +790,16 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: open }));
   fireEvent.click(await screen.findByRole('button', { name: confirm }));
   await waitFor(() => expect(client.call).toHaveBeenNthCalledWith(2, operation, { revision: 4 }, { membershipId: row.id }));
+});
+it('keeps the assignment form with no load error when a background summary read fails', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  start('owner', { cache });
+  const assign = await screen.findByRole('button', { name: 'Assign a plan' });
+  await act(() => cache.fetchQuery({ queryKey: bootstrapKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  // The query cache tells the screen about the failure on the next timer turn.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(cache.getQueryState(bootstrapKey)?.status).toBe('error');
+  expect(cache.getQueryData(bootstrapKey)).toBeDefined();
+  expect(screen.queryByText(/Could not load memberships\. Please try again\./)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Assign a plan' })).toBe(assign);
 });

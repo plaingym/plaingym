@@ -130,7 +130,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
     } finally { setBusy(false); }
   }
   if (detail.isPending) return <LoadingState/>;
-  if (detail.isError) return <ErrorState onRetry={() => void detail.refetch()}/>;
+  if (!detail.data) return <ErrorState onRetry={() => void detail.refetch()}/>;
   const data = detail.data, invoice = data.invoice, collectible = ['open', 'past_due'].includes(invoice.status);
   // The method list shows a default the run can't charge, so the disabled Charge button says why.
   const unchargedReason = allCards.data === 'uncharged';

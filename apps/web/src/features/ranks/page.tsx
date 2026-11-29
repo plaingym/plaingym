@@ -83,7 +83,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
   }
   const header = <PageHeader title={text('title')} actions={<Button variant="outline" disabled={busy} onClick={refresh}>{text('refresh')}</Button>}/>;
   if (systems.isPending || programs.isPending) return <Page>{header}<LoadingState label={text('loading')}/></Page>;
-  if (systems.isError || programs.isError) return <Page>{header}<ErrorState message={text('loadFailed')} onRetry={refresh}/></Page>;
+  if (!systems.data || !programs.data) return <Page>{header}<ErrorState message={text('loadFailed')} onRetry={refresh}/></Page>;
   const eligibleRows = eligibility.data?.filter((row) => row.eligible) ?? [];
   return <Page>
     {header}

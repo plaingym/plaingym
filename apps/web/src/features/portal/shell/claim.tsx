@@ -37,7 +37,7 @@ export function PortalClaim() {
   const submit = (event: FormEvent) => { event.preventDefault(); if (!claim.isPending) claim.mutate(); };
   const signIn = <a className="inline-flex min-h-11 items-center underline" href="/login" onClick={() => void cache.invalidateQueries({ queryKey: bootstrapKey })}>{text('signIn')}</a>;
   return <main id="main-content" className="mx-auto w-full max-w-md space-y-6 px-4 py-8"><PageHeader title={text('claimTitle')} description={text(code ? 'completeDescription' : bootstrap.data?.login.password ? 'claimDescription' : 'claimEmailDescription')} />
-    {code ? <CompleteClaim code={code} /> : bootstrap.isPending ? <LoadingState /> : bootstrap.isError ? <ErrorState onRetry={() => void bootstrap.refetch()} />
+    {code ? <CompleteClaim code={code} /> : bootstrap.isPending ? <LoadingState /> : !bootstrap.data ? <ErrorState onRetry={() => void bootstrap.refetch()} />
       : claim.isSuccess ? claim.data.status === 'email_sent' ? <p role="status">{text('claimEmailSent')}</p> : <><p role="status">{text('claimed')}</p>{signIn}</> :
       <form className="space-y-4" onSubmit={submit}>{bootstrap.data.login.password && <div className="space-y-2"><Label htmlFor="claim-password">{text('password')}</Label><Input id="claim-password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} /></div>}
         {claim.isError && <Alert variant="error" focusOnReveal>{text('claimFailed')}</Alert>}<Button type="submit" className="w-full" disabled={claim.isPending || !token}>{text('claim')}</Button></form>}

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ShellServicesContext } from '../../../app/context.js';
+import { bootstrapKey, ShellServicesContext } from '../../../app/context.js';
 import { createShellServices } from '../../../app/services.js';
 import type { ShellBootstrap } from '@plaingym/shared/contracts';
 import { canStaff } from '@plaingym/shared';
@@ -115,8 +115,8 @@ it('offers one import control when opening an invoice from household billing', a
   expect(screen.getAllByRole('button', { name: 'Import cards from Stripe', hidden: true })).toHaveLength(1);
 });
 const bootstrap: ShellBootstrap = { gym: { id: gymId, name: 'Gym', timezone: settings.timezone, currency: 'USD', enabledModules: [] }, session: { userId: id(10), displayName: 'Test User', roles: ['front_desk'], member: false }, login: { password: true, magicLink: false } };
-function start(view: React.ReactNode) {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>{view}</ShellServicesContext.Provider></QueryClientProvider>);
+function start(view: React.ReactNode, cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  return render(<QueryClientProvider client={cache}><ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>{view}</ShellServicesContext.Provider></QueryClientProvider>);
 }
 afterEach(cleanup);
 it.each([false, true])('lists payer text recipients with reasons when billing phone consent is %s', async billingPhone => {
@@ -426,6 +426,19 @@ describe('invoice and household payment UI', () => {
     await waitFor(() => expect(f.fetcher.mock.calls.some(([path]) => String(path).endsWith('/one-off'))).toBe(true));
     const sent = f.fetcher.mock.calls.find(([path]) => String(path).endsWith('/one-off'));
     expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ source: 'charge_type', householdId: home, dueOn: expect.any(String), chargeTypeId: charge.id });
+  });
+  it('keeps the one-off form with no error when a background summary read fails', async () => {
+    const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={f.client} close={() => {}} created={() => {}}/>, cache);
+    const dialog = screen.getByRole('dialog');
+    const source = await within(dialog).findByLabelText('Charge source');
+    await act(() => cache.fetchQuery({ queryKey: bootstrapKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(bootstrapKey)?.status).toBe('error');
+    expect(cache.getQueryData(bootstrapKey)).toBeDefined();
+    expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
+    expect(within(dialog).getByLabelText('Charge source')).toBe(source);
   });
   it('lets an owner or admin create a one-off custom invoice from bootstrap without reading settings', async () => {
     expect(canStaff(['owner'], 'payments.custom') && canStaff(['admin'], 'payments.custom')).toBe(true);

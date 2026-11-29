@@ -140,7 +140,7 @@ function ChangePassword({ client }: { client: AccountClient }) {
 export function AccountPage({ login, userId, client = defaultClient }: { login: ShellBootstrap['login']; userId: string; client?: AccountClient }) {
   const account = useQuery({ queryKey: accountKey(userId), queryFn: () => client.summary() });
   if (account.isPending) return <Page><LoadingState label={text('loading')} /></Page>;
-  if (account.isError) return <Page><ErrorState message={text('loadError')} onRetry={() => void account.refetch()} /></Page>;
+  if (!account.data) return <Page><ErrorState message={text('loadError')} onRetry={() => void account.refetch()} /></Page>;
   const data = account.data;
   const roles = data.roles.map((role) => t('staff/profiles:' + role)).join(', ');
   const households = data.households.map((household) => text(household.scope === 'payer' ? 'householdPayer' : 'householdMember', { name: household.name })).join(', ');

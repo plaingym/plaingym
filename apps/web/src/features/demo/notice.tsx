@@ -244,11 +244,11 @@ function DemoMenu({ expires, onClose }: { expires: string | undefined; onClose: 
   const bootstrap = useBootstrap();
   const session = bootstrap.data?.session;
   const ownerSession = !!session && (session.roles.includes('owner') || session.roles.includes('admin'));
-  const signedOut = bootstrap.isSuccess && !session;
+  const signedOut = !!bootstrap.data && !session;
   // The portal needs member access; a staff session without it signs in as a student instead.
   const needsSignIn = (role: DemoRole) => bootstrap.isPending || signedOut
-    || (role === 'owner' && bootstrap.isSuccess && !ownerSession)
-    || (role === 'student' && bootstrap.isSuccess && session?.member === false);
+    || (role === 'owner' && !!bootstrap.data && !ownerSession)
+    || (role === 'student' && !!bootstrap.data && session?.member === false);
   const within = (path: string) => pathname === path || pathname.startsWith(path + '/');
   const destinations: [string, string, boolean, DemoRole?][] = [
     ['/demo', 'startPage', pathname === '/demo'], ['/admin', 'admin', within('/admin') && !within('/admin/outbox'), 'owner'],
