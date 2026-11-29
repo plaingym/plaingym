@@ -84,9 +84,15 @@ export const createClassSessionRequestSchema = sessionFieldsSchema.extend({ kind
 export const updateClassSessionRequestSchema = sessionFieldsSchema.extend({ revision: revisionSchema }).refine(orderedTimes, {
   path: ['endsAt'], message: 'Session must end after it starts',
 });
+/** A session's open cover request: its requesting coach (a staff profile) and their note. */
+export const classCoverRequestSchema = z.strictObject({
+  id: idSchema, requestedBy: z.strictObject({ id: idSchema, name: z.string() }), note: z.string().nullable(), createdAt: instantSchema,
+});
 export const classSessionSchema = sessionFieldsSchema.extend({
   id: idSchema, templateId: idSchema.nullable(), status: classSessionStatusSchema,
   cancelBefore: instantSchema,
+  /** The session's open cover request, or null; derived by the server for responses. */
+  coverRequest: classCoverRequestSchema.nullable().optional(),
   createdAt: instantSchema, revision: revisionSchema,
 }).refine(orderedTimes, { path: ['endsAt'], message: 'Session must end after it starts' });
 export const classSessionResponseSchema = z.strictObject({ data: classSessionSchema });
@@ -104,6 +110,10 @@ export const swapSessionCoachRequestSchema = z.strictObject({ coachId: idSchema.
 export const updateSessionNotesRequestSchema = z.strictObject({ notes: z.string().nullable(), revision: revisionSchema });
 /** Capacity changes use the same session lock as booking, cancellation and waitlist promotion. */
 export const updateSessionCapacityRequestSchema = z.strictObject({ capacity: z.int32().positive().nullable(), revision: revisionSchema });
+/** Asking for cover takes an optional note for the coaches who could take the class. */
+export const requestCoverRequestSchema = z.strictObject({ note: z.string().max(500).optional() });
+/** Withdrawing or taking a cover request names the request; the session's revision is read under its lock. */
+export const coverRequestActionSchema = z.strictObject({ requestId: idSchema });
 const removedResponseSchema = z.strictObject({ data: z.strictObject({ id: idSchema }) });
 
 /** Contract metadata only. Stale revisions use the shared conflict error (409). */
@@ -124,6 +134,9 @@ export const scheduleContracts = {
   cancelSession: { method: 'post', path: '/api/schedule/sessions/{id}/cancel', permission: manageSchedule, params: scheduleIdParamsSchema, body: cancelSessionRequestSchema, response: classSessionResponseSchema },
   restoreSession: { method: 'post', path: '/api/schedule/sessions/{id}/restore', permission: manageSchedule, params: scheduleIdParamsSchema, body: restoreSessionRequestSchema, response: restoreSessionResponseSchema },
   swapCoach: { method: 'post', path: '/api/schedule/sessions/{id}/coach', permission: manageSchedule, params: scheduleIdParamsSchema, body: swapSessionCoachRequestSchema, response: classSessionResponseSchema },
+  requestCover: { method: 'post', path: '/api/schedule/sessions/{id}/cover-request', permission: manageSchedule, params: scheduleIdParamsSchema, body: requestCoverRequestSchema, response: classSessionResponseSchema },
+  withdrawCover: { method: 'post', path: '/api/schedule/sessions/{id}/cover-request/withdraw', permission: manageSchedule, params: scheduleIdParamsSchema, body: coverRequestActionSchema, response: classSessionResponseSchema },
+  coverSession: { method: 'post', path: '/api/schedule/sessions/{id}/cover', permission: manageSchedule, params: scheduleIdParamsSchema, body: coverRequestActionSchema, response: classSessionResponseSchema },
   updateNotes: { method: 'patch', path: '/api/schedule/sessions/{id}/notes', permission: manageNotes, params: scheduleIdParamsSchema, body: updateSessionNotesRequestSchema, response: classSessionResponseSchema },
   updateCapacity: { method: 'patch', path: '/api/schedule/sessions/{id}/capacity', permission: manageSchedule, params: scheduleIdParamsSchema, body: updateSessionCapacityRequestSchema, response: classSessionResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
@@ -138,6 +151,9 @@ export type UpdateClassTemplateRequest = z.infer<typeof updateClassTemplateReque
 export type ClassTemplateListQuery = z.infer<typeof classTemplateListQuerySchema>;
 export type ClassKind = z.infer<typeof classKindSchema>;
 export type ClassSession = z.infer<typeof classSessionSchema>;
+export type ClassCoverRequest = z.infer<typeof classCoverRequestSchema>;
+export type RequestCoverRequest = z.infer<typeof requestCoverRequestSchema>;
+export type CoverRequestAction = z.infer<typeof coverRequestActionSchema>;
 export type CreateClassSessionRequest = z.infer<typeof createClassSessionRequestSchema>;
 export type UpdateClassSessionRequest = z.infer<typeof updateClassSessionRequestSchema>;
 export type ClassSessionListQuery = z.infer<typeof classSessionListQuerySchema>;

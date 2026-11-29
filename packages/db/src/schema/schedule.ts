@@ -49,6 +49,19 @@ export const classSessions = pgTable('class_sessions', {
   choice('class_sessions_status_check', t.status, ['scheduled', 'cancelled']),
   choice('class_sessions_kind_check', t.kind, ['class', 'open_mat']),
   check('class_sessions_restore_count_check', sql`${t.restoreCount} >= 0`)]).enableRLS();
+// A coach's request for someone to take a session: `requestedBy` and `coveredBy` are staff profiles; a session has at most one open request.
+export const classCoverRequests = pgTable('class_cover_requests', {
+  ...base(), sessionId: uuid('session_id').notNull(), requestedBy: uuid('requested_by').notNull(), note: text('note'),
+  status: text('status').notNull().default('open'), coveredBy: uuid('covered_by'), resolvedAt: instant('resolved_at'),
+}, (t) => [...scoped('class_cover_requests', t), ref('class_cover_requests_session_fk', t.gymId, t.sessionId, classSessions),
+  ref('class_cover_requests_requested_by_fk', t.gymId, t.requestedBy, staffProfiles),
+  ref('class_cover_requests_covered_by_fk', t.gymId, t.coveredBy, staffProfiles),
+  choice('class_cover_requests_status_check', t.status, ['open', 'covered', 'withdrawn']),
+  // A check passes when it evaluates to null; both sides of each equality are never null.
+  check('class_cover_requests_state_check', sql`(${t.status} = 'open') = (${t.resolvedAt} is null) and (${t.status} = 'covered') = (${t.coveredBy} is not null)`),
+  check('class_cover_requests_note_check', sql`char_length(${t.note}) <= 500`),
+  uniqueIndex('class_cover_requests_open_key').on(t.gymId, t.sessionId).where(sql`${t.status} = 'open'`),
+  index('class_cover_requests_gym_session_idx').on(t.gymId, t.sessionId)]).enableRLS();
 export const classSessionPrograms = pgTable('class_session_programs', {
   ...base(), sessionId: uuid('session_id').notNull(), programId: uuid('program_id').notNull(),
 }, (t) => [...scoped('class_session_programs', t), ref('class_session_programs_session_fk', t.gymId, t.sessionId, classSessions),

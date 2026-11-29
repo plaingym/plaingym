@@ -16,6 +16,8 @@ import { readCancellationRecipients } from '../bookings/bookings.recipients.js';
 import { cancellationNotice, type CancellationNotice } from '../announcements/cancellation.js';
 import { restoreNotice, type RestoreNotice } from '../announcements/restored.js';
 import { withJobTransaction } from '../../infra/jobs/index.js';
+import { createCoverService, openCoverRequest, openCoverRequests } from './cover.js';
+import type { ClassCoverRequest, CoverRequestAction, RequestCoverRequest } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/schedule/schedule.json' with { type: 'json' };
 
 const t = createTranslator({ 'schedule/schedule': messages });
@@ -33,16 +35,22 @@ async function templateView(tx: Transaction, row: TemplateRow): Promise<ClassTem
     revision: row.revision, createdAt: row.createdAt.toISOString(), programIds, tagIds });
 }
 // Project stored fields without modifying the response schema's session-wide refinements.
-const sessionSnapshotSchema = z.strictObject(classSessionSchema.shape).omit({ cancelBefore: true });
-async function sessionSnapshot(tx: Transaction, row: SessionRow): Promise<Omit<ClassSession, 'cancelBefore'>> {
+// The derived cutoff and cover request are left out, so no audit snapshot carries them.
+const sessionSnapshotSchema = z.strictObject(classSessionSchema.shape).omit({ cancelBefore: true, coverRequest: true });
+type SessionSnapshot = Omit<ClassSession, 'cancelBefore' | 'coverRequest'>;
+async function sessionSnapshot(tx: Transaction, row: SessionRow): Promise<SessionSnapshot> {
   const programIds = (await tx.select({ id: classSessionPrograms.programId }).from(classSessionPrograms).where(eq(classSessionPrograms.sessionId, row.id)).orderBy(asc(classSessionPrograms.programId))).map((value) => value.id);
   const tagIds = (await tx.select({ id: classSessionTags.tagId }).from(classSessionTags).where(eq(classSessionTags.sessionId, row.id)).orderBy(asc(classSessionTags.tagId))).map((value) => value.id);
   return sessionSnapshotSchema.parse({ id: row.id, name: row.name, templateId: row.templateId, status: row.status,
     coachId: row.coachId, capacity: row.capacity, notes: row.notes, kind: row.kind, revision: row.revision,
     createdAt: row.createdAt.toISOString(), startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), programIds, tagIds });
 }
-function sessionResponse(snapshot: Omit<ClassSession, 'cancelBefore'>, rules: Awaited<ReturnType<typeof readBookingRules>>): ClassSession {
-  return classSessionSchema.parse({ ...snapshot, cancelBefore: cancellationCutoffAt({ startsAt: new Date(snapshot.startsAt) }, rules).toISOString() });
+function sessionResponse(snapshot: SessionSnapshot, rules: Awaited<ReturnType<typeof readBookingRules>>, coverRequest: ClassCoverRequest | null): ClassSession {
+  return classSessionSchema.parse({ ...snapshot, cancelBefore: cancellationCutoffAt({ startsAt: new Date(snapshot.startsAt) }, rules).toISOString(), coverRequest });
+}
+/** A session's response with its open cover request. */
+async function sessionView(tx: Transaction, row: SessionRow, rules: Awaited<ReturnType<typeof readBookingRules>>): Promise<ClassSession> {
+  return sessionResponse(await sessionSnapshot(tx, row), rules, await openCoverRequest(tx, row.id));
 }
 async function relationships(tx: Transaction, input: { programIds: string[]; tagIds: string[]; coachId: string | null }) {
   // Resolve IDs before writing so forged references receive the same 404 as an absent resource.
@@ -105,6 +113,8 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
   const audit = async (tx: Transaction, context: MutationContext, action: string, id: string, before: unknown, after: unknown) => {
     await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}), action: 'schedule.' + action, targetType: 'schedule', targetId: id, before, after, occurredAt: clock.now() });
   };
+  const cover = createCoverService({ scope, clock, audit, snapshot: sessionSnapshot,
+    respond: async (tx, gymId, row) => sessionView(tx, row, await readBookingRules(tx, gymId)) });
   /**
    * Gives a template's upcoming scheduled and cancelled sessions that still hold its previous capacity the new one,
    * through the session capacity path: one row lock each (after the template's), booking reconciliation for scheduled
@@ -282,14 +292,16 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const where = and(...filters);
         const rows = await tx.select().from(classSessions).where(where).orderBy(asc(classSessions.startsAt), asc(classSessions.id)).limit(query.limit).offset(query.offset);
         const rules = await readBookingRules(tx, gymId);
-        const data = []; for (const row of rows) data.push(sessionResponse(await sessionSnapshot(tx, row), rules));
+        // One read for the whole page's open cover requests.
+        const covers = await openCoverRequests(tx, rows.map(row => row.id));
+        const data = []; for (const row of rows) data.push(sessionResponse(await sessionSnapshot(tx, row), rules, covers.get(row.id) ?? null));
         return { data, pagination: { limit: query.limit, offset: query.offset, total: await tx.$count(classSessions, where) } };
       });
     },
     async getSession(gymId: string, id: string) {
       return scope(gymId, async (tx) => {
         const [row] = await tx.select().from(classSessions).where(eq(classSessions.id, id));
-        return sessionResponse(await sessionSnapshot(tx, row ?? missing()), await readBookingRules(tx, gymId));
+        return sessionView(tx, row ?? missing(), await readBookingRules(tx, gymId));
       });
     },
     async createSession(context: MutationContext, input: CreateClassSessionRequest) {
@@ -298,7 +310,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         await relationships(tx, value);
         const [row] = await tx.insert(classSessions).values({ ...fields, startsAt: new Date(fields.startsAt), endsAt: new Date(fields.endsAt), gymId: context.gymId, createdAt: clock.now() }).returning();
         await mappings(tx, 'session', context.gymId, row!.id, { programIds, tagIds }, clock.now()); const after = await sessionSnapshot(tx, row!);
-        await audit(tx, context, 'session.created', after.id, null, after); return sessionResponse(after, await readBookingRules(tx, context.gymId));
+        await audit(tx, context, 'session.created', after.id, null, after); return sessionResponse(after, await readBookingRules(tx, context.gymId), null);
       }));
     },
     async updateSession(context: MutationContext, id: string, input: UpdateClassSessionRequest) {
@@ -314,7 +326,9 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const rules = await readBookingRules(tx, context.gymId);
         await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
         await mappings(tx, 'session', context.gymId, id, { programIds, tagIds }, clock.now()); const after = await sessionSnapshot(tx, afterRow);
-        await audit(tx, context, 'session.updated', id, before, after); return sessionResponse(after, rules);
+        await audit(tx, context, 'session.updated', id, before, after);
+        await cover.afterCoachChange(tx, context, row, afterRow);
+        return sessionResponse(after, rules, await openCoverRequest(tx, id));
       }));
     },
     async changeSession(context: MutationContext, id: string, kind: 'cancel' | 'coach' | 'notes' | 'capacity', input: CancelSessionRequest | SwapSessionCoachRequest | UpdateSessionNotesRequest | UpdateSessionCapacityRequest) {
@@ -351,7 +365,8 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
           }
           const after = await sessionSnapshot(tx, afterRow);
           await audit(tx, context, 'session.cancel', id, before, after);
-          return sessionResponse(after, await readBookingRules(tx, context.gymId));
+          await cover.afterCancel(tx, context, id);
+          return sessionResponse(after, await readBookingRules(tx, context.gymId), null);
         }));
       }
       const schema = kind === 'coach' ? swapSessionCoachRequestSchema : kind === 'notes' ? updateSessionNotesRequestSchema : updateSessionCapacityRequestSchema;
@@ -365,9 +380,16 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const afterRow = assertRevised(await tx.update(classSessions).set({ ...value, revision: guard.next }).where(and(eq(classSessions.id, id), guard.matches)).returning());
         const rules = await readBookingRules(tx, context.gymId);
         if (kind === 'capacity') await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
-        const after = await sessionSnapshot(tx, afterRow); await audit(tx, context, 'session.' + kind, id, before, after); return sessionResponse(after, rules);
+        const after = await sessionSnapshot(tx, afterRow); await audit(tx, context, 'session.' + kind, id, before, after);
+        if (kind === 'coach') await cover.afterCoachChange(tx, context, row, afterRow);
+        return sessionResponse(after, rules, await openCoverRequest(tx, id));
       }));
     },
+    /** Asks for cover on an upcoming session (its coach, an admin or an owner); see `cover.ts`. */
+    requestCover: (context: MutationContext, id: string, input: RequestCoverRequest) => cover.requestCover(context, id, input),
+    withdrawCover: (context: MutationContext, id: string, input: CoverRequestAction) => cover.withdrawCover(context, id, input),
+    /** Takes a session's open cover request: the caller's staff profile becomes its coach. */
+    coverSession: (context: MutationContext, id: string, input: CoverRequestAction) => cover.coverSession(context, id, input),
     /**
      * Brings a cancelled session that hasn't started back to scheduled, with the bookings its cancellation cancelled:
      * booked ones first up to the capacity, then the old waitlist in its order. Bookings cancelled before that stay
@@ -434,7 +456,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         }
         const after = await sessionSnapshot(tx, afterRow);
         await audit(tx, context, 'session.restored', id, before, after);
-        return { ...sessionResponse(after, rules), restoredBookings: restored.length };
+        return { ...sessionResponse(after, rules, await openCoverRequest(tx, id)), restoredBookings: restored.length };
       }));
     },
     async materialize(gymId: string, timezone: string, jobClock: Clock = clock) {

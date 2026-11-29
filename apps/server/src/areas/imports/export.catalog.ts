@@ -5,6 +5,7 @@ import { forGym, staffRoles, staffProfiles, households, members, householdUsers,
 import type { ExportDataset } from '@plaingym/shared/contracts';
 import { classPacks, classPackTaxRates, classPackSales, classCreditEntries } from '@plaingym/db';
 import { discounts, discountPlans, membershipDiscounts } from '@plaingym/db';
+import { classCoverRequests } from '@plaingym/db';
 import {
   privateAvailabilityWindows, privateBookingRefunds, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPackTaxRates, privateLessonPacks, privateLessonTypeTaxRates, privateLessonTypes, privateTimeOff,
@@ -60,6 +61,9 @@ export const exportCatalog = {
   class_session_tags: dataset(classSessionTags, { id: classSessionTags.id, gym_id: classSessionTags.gymId, created_at: classSessionTags.createdAt, session_id: classSessionTags.sessionId, tag_id: classSessionTags.tagId }),
   attendances: dataset(attendances, { id: attendances.id, gym_id: attendances.gymId, created_at: attendances.createdAt, member_id: attendances.memberId, session_id: attendances.sessionId, program_id: attendances.programId, occurred_at: attendances.occurredAt, source: attendances.source, source_key: attendances.sourceKey, kind: attendances.kind }),
   class_bookings: dataset(classBookings, { id: classBookings.id, gym_id: classBookings.gymId, created_at: classBookings.createdAt, member_id: classBookings.memberId, session_id: classBookings.sessionId, status: classBookings.status, waitlist_position: classBookings.waitlistPosition, booked_by: classBookings.bookedBy, booked_by_kind: classBookings.bookedByKind, cancelled_at: classBookings.cancelledAt, session_cancel_status: classBookings.sessionCancelStatus, session_cancel_position: classBookings.sessionCancelPosition }),
+  class_cover_requests: dataset(classCoverRequests, { id: classCoverRequests.id, gym_id: classCoverRequests.gymId, created_at: classCoverRequests.createdAt,
+    session_id: classCoverRequests.sessionId, requested_by: classCoverRequests.requestedBy, note: classCoverRequests.note, status: classCoverRequests.status,
+    covered_by: classCoverRequests.coveredBy, resolved_at: classCoverRequests.resolvedAt }),
   tax_rates: dataset(taxRates, { id: taxRates.id, gym_id: taxRates.gymId, created_at: taxRates.createdAt, name: taxRates.name, rate_millionths: taxRates.rateMillionths, inclusive: taxRates.inclusive, active: taxRates.active, revision: taxRates.revision }),
   plans: dataset(plans, { id: plans.id, gym_id: plans.gymId, created_at: plans.createdAt, name: plans.name, amount_cents: plans.amountCents, currency: plans.currency, interval: plans.interval, signup_fee_cents: plans.signupFeeCents, trial_days: plans.trialDays, commitment_months: plans.commitmentMonths, active: plans.active, revision: plans.revision }),
   plan_tax_rates: dataset(planTaxRates, { id: planTaxRates.id, gym_id: planTaxRates.gymId, created_at: planTaxRates.createdAt, plan_id: planTaxRates.planId, tax_rate_id: planTaxRates.taxRateId }),

@@ -77,6 +77,22 @@ describe('export schema coverage and secret exclusions', () => {
       expect(await exportCatalog[name].page(database.forGym, gymA, new Date(0))).toEqual([]);
     }
   });
+  it('exports class cover requests with every column, only for the requested gym and cutoff', async () => {
+    const gymA = uuidv7(), gymB = uuidv7(), resolvedAt = new Date('2026-11-10T12:00:00Z');
+    await factory('gyms', gymA); await factory('gyms', gymB);
+    const coveredBy = (await factory('staffProfiles', gymA)).id;
+    const own = await factory('classCoverRequests', gymA, { note: 'Away at a seminar', status: 'covered', coveredBy, resolvedAt });
+    await factory('classCoverRequests', gymB);
+    expect(exportDatasets).toContain('class_cover_requests');
+    const columns = exportCatalog.class_cover_requests.columns;
+    expect(Object.keys(columns).sort()).toEqual(Object.values(getTableColumns(exportCatalog.class_cover_requests.table)).map(c => c.name).sort());
+    expect(Object.keys(columns).sort()).toEqual(['covered_by', 'created_at', 'gym_id', 'id', 'note', 'requested_by', 'resolved_at', 'session_id', 'status']);
+    expect(await exportCatalog.class_cover_requests.page(database.forGym, gymA, new Date('2099-01-01T00:00:00Z'))).toEqual([{
+      id: own.id, gym_id: gymA, created_at: own.createdAt, session_id: own.sessionId, requested_by: own.requestedBy,
+      note: 'Away at a seminar', status: 'covered', covered_by: coveredBy, resolved_at: resolvedAt,
+    }]);
+    expect(await exportCatalog.class_cover_requests.page(database.forGym, gymA, new Date(0))).toEqual([]);
+  });
   it('exports announcement history and member consent only for the requested gym', async () => {
     const gymA = uuidv7(), gymB = uuidv7();
     await factory('gyms', gymA); await factory('gyms', gymB);

@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "requestForbidden": "Only the session's coach, an admin or an owner may ask for cover.",
+  "withdrawForbidden": "Only the coach who asked for cover, an admin or an owner may withdraw the request.",
+  "sessionCancelled": "This session is cancelled.",
+  "sessionStarted": "This session has started.",
+  "noCoach": "This session has no coach to cover.",
+  "alreadyRequested": "Cover has already been requested for this session.",
+  "notOpen": "This cover request is no longer open.",
+  "noStaffProfile": "You need a staff profile in this gym to cover a class.",
+  "ownRequest": "You asked for cover on this session, so you can't take it yourself."
+}

@@ -138,6 +138,34 @@ ticked)—and its panels reload. A `session_started` refusal says the session ca
 `not_cancelled` one says no notice was queued and refreshes the session. A started cancelled session
 shows no restore form; a user with `schedule.manage` sees that it has started and can't be restored.
 
+**Cover requests** (`cover.ts`, table `class_cover_requests`) let a coach who can't make a class ask
+for someone to take it. The three routes all need `schedule.manage` and answer the session.
+`POST /api/schedule/sessions/{id}/cover-request` takes an optional `note` (at most 500 characters;
+trimmed, and stored as none when empty). Only the session's coach (a stored `coach` role whose staff
+profile is the session's `coachId`), an admin or an owner may ask (otherwise 403); the request is
+always the session coach's (`requestedBy`). It is refused with a 409 `conflict` whose reason is
+`session_cancelled`, `session_started`, `no_coach`, or `cover_already_requested` when the session
+already has an open request (a session has at most one). The session row and its revision don't
+change, and a `schedule.cover.requested` audit is written. Any other staff member with a staff
+profile in the gym takes the request with `POST /api/schedule/sessions/{id}/cover` (`requestId`):
+their profile becomes the session's coach under the session lock, revision-checked against the
+locked row (the caller sends no revision), and the request is closed as covered by them, with a
+`schedule.session.coach` audit (both snapshots) and `schedule.cover.covered` (`by: 'cover'`). Of two
+covers at once, the first wins and the other is a 409 `cover_not_open`. A cover is also refused with
+`session_cancelled`, `session_started`, `no_staff_profile` (a system actor, or a login with no
+profile) or `own_request` (the requester). The requester, an admin or an owner may withdraw an open
+request with `POST /api/schedule/sessions/{id}/cover-request/withdraw` (`requestId`; others get
+403), also after the session has started, with a `schedule.cover.withdrawn` audit (`reason:
+'withdrawn'`); withdrawing or covering a request that isn't open is a 409 `cover_not_open`. A request
+of another session, or of another gym, is a 404. **Swap coach** and the full session update keep
+working on every session: a change of coach to a profile other than the requester's closes the open
+request as covered by the new coach (`schedule.cover.covered`, `by: 'swap'`), while a change to no
+coach, or back to the requester, leaves it open. Cancelling a session withdraws its open request
+(`reason: 'session_cancelled'`), and a restore doesn't reopen it. Every session response, lists
+included, carries `coverRequest`: the open request (its ID, the requesting profile's ID and display
+name, the note and when it was made) or `null`. A list reads its page's requests in one query, and
+audit snapshots never include it. Materialization never creates or copies requests.
+
 The existing area route/job barrels load `schedule.routes.ts` and
 `schedule.jobs.ts`. Notification delivery uses the announcements area's
 cancellation and restore notices, which the runtime configures (see its README); ordinary

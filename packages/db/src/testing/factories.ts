@@ -31,7 +31,7 @@ const defaults = {
   classTemplates: () => ({ name: 'Test Class', weekday: 1, localStartTime: '18:00', durationMinutes: 60 }),
   classTemplatePrograms: () => ({}), classTemplateTags: () => ({}),
   classSessions: () => ({ name: 'Test Class', startsAt: date, endsAt: new Date('2026-01-15T13:00:00Z') }),
-  classSessionPrograms: () => ({}), classSessionTags: () => ({}),
+  classSessionPrograms: () => ({}), classSessionTags: () => ({}), classCoverRequests: () => ({}),
   attendances: () => ({ occurredAt: date, source: 'coach' }),
   classBookings: () => ({ bookedByKind: 'staff' }),
   taxRates: () => ({ name: 'Test tax', rateMillionths: 50_000 }),

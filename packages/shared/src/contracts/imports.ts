@@ -65,7 +65,7 @@ export const exportDatasets = [
   'staff_roles', 'staff_profiles', 'households', 'members', 'household_users', 'member_tags', 'member_tag_links',
   'installed_packs', 'rank_systems', 'programs', 'ranks', 'member_ranks', 'class_tags', 'class_templates',
   'class_template_programs', 'class_template_tags', 'class_sessions', 'class_session_programs', 'class_session_tags',
-  'attendances', 'class_bookings', 'tax_rates', 'plans', 'plan_tax_rates', 'charge_types', 'charge_type_tax_rates',
+  'attendances', 'class_bookings', 'class_cover_requests', 'tax_rates', 'plans', 'plan_tax_rates', 'charge_types', 'charge_type_tax_rates',
   'class_packs', 'class_pack_tax_rates', 'class_pack_sales', 'class_credit_entries',
   'discounts', 'discount_plans', 'membership_discounts',
   'memberships', 'invoices', 'invoice_sequences', 'invoice_line_items', 'payment_methods', 'payment_attempts',

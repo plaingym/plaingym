@@ -743,6 +743,30 @@
     }
   },
   {
+    "method": "POST",
+    "path": "/api/schedule/sessions/{id}/cover",
+    "permission": {
+      "kind": "staff",
+      "capability": "schedule.manage"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/api/schedule/sessions/{id}/cover-request",
+    "permission": {
+      "kind": "staff",
+      "capability": "schedule.manage"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/api/schedule/sessions/{id}/cover-request/withdraw",
+    "permission": {
+      "kind": "staff",
+      "capability": "schedule.manage"
+    }
+  },
+  {
     "method": "PATCH",
     "path": "/api/schedule/sessions/{id}/notes",
     "permission": {

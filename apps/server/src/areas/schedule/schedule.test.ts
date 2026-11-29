@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { auditEvents, attendances, classBookings, classSessions, classTemplates, classSessionPrograms, classSessionTags, members, uuidv7, RevisionConflictError } from '@plaingym/db';
+import { auditEvents, attendances, classBookings, classCoverRequests, classSessions, classTemplates, classSessionPrograms, classSessionTags, members, staffRoles as storedRoles, uuidv7, RevisionConflictError } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -23,7 +23,7 @@ import type { RestoreNotice } from '../announcements/restored.js';
 const database = useTestDatabase(), factory = createFactories(database);
 const clock = new TestClock('2026-03-01T00:00:00Z'), service = createScheduleService({ scope: database.forGym, clock });
 const gymA = uuidv7(), gymB = uuidv7(), context = (gymId = gymA) => ({ gymId, actor: { kind: 'system' as const } });
-let programA: string, programB: string, coachA: string, coachB: string, userId: string;
+let programA: string, programB: string, coachA: string, coachB: string, userId: string, routeCoach: string;
 beforeAll(async () => {
   await factory('gyms', gymA, { timezone: 'America/New_York' }); await factory('gyms', gymB, { timezone: 'Asia/Tokyo' });
   programA = (await factory('programs', gymA, { name: 'A program' })).id;
@@ -31,6 +31,9 @@ beforeAll(async () => {
   coachA = (await factory('staffProfiles', gymA, { displayName: 'A coach' })).id;
   coachB = (await factory('staffProfiles', gymB, { displayName: 'B private coach' })).id;
   userId = (await factory('authUser', gymA)).id;
+  // The route tests' login: cover requests read its stored role and staff profile.
+  await factory('staffRoles', gymA, { userId, role: 'owner' });
+  routeCoach = (await factory('staffProfiles', gymA, { userId, displayName: 'Route coach' })).id;
 });
 function fields(gymId = gymA): CreateClassTemplateRequest {
   return { name: 'Evening class', weekday: 0, localStartTime: '18:00', durationMinutes: 60, coachId: gymId === gymA ? coachA : coachB,
@@ -100,11 +103,29 @@ async function resources(gymId = gymA) {
   return { tag: await service.createTag(context(gymId), { name: uuidv7() }),
     template: await service.createTemplate(context(gymId), fields(gymId)), session: await service.createSession(context(gymId), sessionFields(gymId)) };
 }
+/** Sessions for the cover routes: one to ask on (the login's own class in gym A), one the login asked on, one another coach asked on. */
+async function coverResources(gymId = gymA) {
+  const program = gymId === gymA ? programA : programB, own = gymId === gymA ? routeCoach : coachB, other = gymId === gymA ? coachA : coachB;
+  const make = async (coachId: string, asked: boolean) => {
+    const session = await factory('classSessions', gymId, { name: 'Cover class', coachId,
+      startsAt: new Date('2026-03-02T18:00:00Z'), endsAt: new Date('2026-03-02T19:00:00Z') });
+    await factory('classSessionPrograms', gymId, { sessionId: session.id, programId: program });
+    const request = asked ? await factory('classCoverRequests', gymId, { sessionId: session.id, requestedBy: coachId }) : undefined;
+    return { sessionId: session.id, requestId: request?.id ?? uuidv7() };
+  };
+  return { requestCover: await make(own, false), withdrawCover: await make(own, true), coverSession: await make(other, true) };
+}
 type RouteName = keyof typeof scheduleContracts;
-function input(name: RouteName, target: Awaited<ReturnType<typeof resources>>, gymId = gymA) {
-  const id = name.includes('Tag') ? target.tag.id : name.includes('Template') ? target.template.id : target.session.id;
+type Target = Awaited<ReturnType<typeof resources>> & { cover?: Awaited<ReturnType<typeof coverResources>> };
+const coverRoutes = ['requestCover', 'withdrawCover', 'coverSession'] as const;
+const isCoverRoute = (name: RouteName): name is typeof coverRoutes[number] => (coverRoutes as readonly string[]).includes(name);
+function input(name: RouteName, target: Target, gymId = gymA) {
+  const id = isCoverRoute(name) && target.cover ? target.cover[name].sessionId
+    : name.includes('Tag') ? target.tag.id : name.includes('Template') ? target.template.id : target.session.id;
   let body: unknown;
-  if (name === 'createTag' || name === 'updateTag') body = { name: uuidv7(), ...(name === 'updateTag' ? { revision: 1 } : {}) };
+  if (name === 'requestCover') body = { note: 'Away at a seminar' };
+  else if (name === 'withdrawCover' || name === 'coverSession') body = { requestId: target.cover?.[name].requestId ?? uuidv7() };
+  else if (name === 'createTag' || name === 'updateTag') body = { name: uuidv7(), ...(name === 'updateTag' ? { revision: 1 } : {}) };
   else if (name === 'createTemplate' || name === 'updateTemplate') body = { ...fields(gymId), ...(name === 'updateTemplate' ? { revision: 1 } : {}) };
   else if (name === 'createSession' || name === 'updateSession') body = { ...sessionFields(gymId), ...(name === 'updateSession' ? { revision: 1 } : {}) };
   else if (name === 'swapCoach') body = { revision: 1, coachId: gymId === gymA ? coachA : coachB };
@@ -131,13 +152,20 @@ describe('schedule routes and tenant isolation', () => {
   });
   it.each(staffRoles)('checks every endpoint with valid requests for %s', async (role) => {
     const app = server(role);
-    for (const name of Object.keys(scheduleContracts) as RouteName[]) {
-      const target = await resources(), contract = scheduleContracts[name], value = input(name, target);
-      if (name === 'restoreSession') await service.changeSession(context(), target.session.id, 'cancel', { revision: 1 });
-      const response = await request(app, contract.method, value.path, value.body);
-      const allowed = canStaff([role], contract.permission.capability);
-      expect(response.status, name).toBe(allowed ? 200 : 403);
-      if (allowed) expect(contract.response.safeParse(await response.json()).success, name).toBe(true);
+    // The login's stored role follows the tested one, and goes back to owner even when a check fails.
+    await database.forGym(gymA, tx => tx.update(storedRoles).set({ role }).where(eq(storedRoles.userId, userId)));
+    try {
+      for (const name of Object.keys(scheduleContracts) as RouteName[]) {
+        const target: Target = { ...await resources(), ...isCoverRoute(name) ? { cover: await coverResources() } : {} };
+        const contract = scheduleContracts[name], value = input(name, target);
+        if (name === 'restoreSession') await service.changeSession(context(), target.session.id, 'cancel', { revision: 1 });
+        const response = await request(app, contract.method, value.path, value.body);
+        const allowed = canStaff([role], contract.permission.capability);
+        expect(response.status, name).toBe(allowed ? 200 : 403);
+        if (allowed) expect(contract.response.safeParse(await response.json()).success, name).toBe(true);
+      }
+    } finally {
+      await database.forGym(gymA, tx => tx.update(storedRoles).set({ role: 'owner' }).where(eq(storedRoles.userId, userId)));
     }
     expect((await app.request('/api/schedule/options')).status).toBe(200);
   });
@@ -150,7 +178,7 @@ describe('schedule routes and tenant isolation', () => {
     expect((await app.request('/api/schedule/options')).status).toBe(role === 'anonymous' ? 401 : 403);
   });
   it('returns 404 on every foreign resource and rejects foreign relationship IDs on create', async () => {
-    const app = server(), foreign = await resources(gymB);
+    const app = server(), foreign: Target = { ...await resources(gymB), cover: await coverResources(gymB) };
     for (const name of Object.keys(scheduleContracts) as RouteName[]) {
       const contract = scheduleContracts[name];
       if (!contract.path.includes('{id}')) continue;
@@ -166,6 +194,12 @@ describe('schedule routes and tenant isolation', () => {
       ['foreign coach', '/api/schedule/sessions/' + local.session.id + '/coach', { revision: 1, coachId: coachB }],
       ['foreign tag', '/api/schedule/templates', { ...fields(), tagIds: [foreign.tag.id] }],
     ] as const) expect((await request(app, 'POST', path, body)).status, name).toBe(404);
+    // Gym B's request named on gym A's own session is not found either, and changes nothing.
+    const own = await coverResources();
+    for (const name of ['withdrawCover', 'coverSession'] as const)
+      expect((await request(app, 'POST', scheduleContracts[name].path.replace('{id}', own[name].sessionId), { requestId: foreign.cover![name].requestId })).status, name).toBe(404);
+    expect(await database.forGym(gymB, tx => tx.select({ status: classCoverRequests.status }).from(classCoverRequests)
+      .where(inArray(classCoverRequests.id, [foreign.cover!.withdrawCover.requestId, foreign.cover!.coverSession.requestId])))).toEqual([{ status: 'open' }, { status: 'open' }]);
     const options = await (await app.request('/api/schedule/options')).json();
     expect(JSON.stringify(options)).not.toMatch(/B private/);
     const tags = await service.listTags(gymA, { limit: 100, offset: 0 });

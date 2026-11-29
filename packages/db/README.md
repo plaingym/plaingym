@@ -243,6 +243,14 @@ Migration `0050_household_collection.sql` adds `households.collection` (not null
 the gym, so the billing run never charges it and staff record each payment. Existing households
 start as `automatic`, as they are billed today.
 
+Migration `0051_class_cover_requests.sql` adds the empty gym-owned `class_cover_requests` table
+(`src/schema/schedule.ts`): a coach's request for someone to take a class session. Each row names its
+session and the requesting coach's staff profile, an optional note of at most 500 characters, and a
+status of `open`, `covered` or `withdrawn`. `class_cover_requests_state_check` ties `resolved_at` to
+every status but `open` and `covered_by` (the covering coach's profile) to `covered`, and the partial
+unique index `class_cover_requests_open_key` allows one open request per session. It has forced gym
+RLS and composite references, is included in gym exports, and changes no existing row.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -563,6 +571,7 @@ guaranteed order either.
 | class_session_tags | Session tags, independent of later template edits |
 | attendances | Member check-ins, including session-less imported history |
 | class_bookings | Active bookings, cancellation history and waitlist positions |
+| class_cover_requests | A coach's requests for cover on a session: requesting coach, note, status, covering coach and when it closed |
 | tax_rates | Manual tax rates in millionths and inclusive/exclusive treatment |
 | plans | Recurring prices, intervals, trial lengths, signup fees and optional commitment months |
 | plan_tax_rates | Tax rates applied to a plan |

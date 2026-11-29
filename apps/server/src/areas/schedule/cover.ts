@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { and, eq, inArray } from 'drizzle-orm';
+import { forGym, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
+import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
+  type ClassCoverRequest, type ClassSession, type CoverRequestAction, type RequestCoverRequest } from '@plaingym/shared/contracts';
+import type { MutationContext } from '../../core/interfaces/common.js';
+import { withJobTransaction } from '../../infra/jobs/index.js';
+import messages from '../../../../../locales/en/schedule/cover.json' with { type: 'json' };
+
+const t = createTranslator({ 'schedule/cover': messages });
+type SessionRow = typeof classSessions.$inferSelect;
+type CoverRow = typeof classCoverRequests.$inferSelect;
+/** The schedule's audit helper: `schedule.<action>` on the session. */
+export type ScheduleAudit = (tx: Transaction, context: MutationContext, action: string, id: string, before: unknown, after: unknown) => Promise<void>;
+export interface CoverDependencies {
+  scope: typeof forGym; clock: Clock; audit: ScheduleAudit;
+  /** The session's stored fields, as every session audit records them. */
+  snapshot: (tx: Transaction, row: SessionRow) => Promise<unknown>;
+  /** The session's response, carrying its open cover request. */
+  respond: (tx: Transaction, gymId: string, row: SessionRow) => Promise<ClassSession>;
+}
+
+function missing(): never { throw new AppError('not_found', 'Schedule record not found'); }
+function refuse(key: keyof typeof messages, reason: string): never {
+  throw new AppError('conflict', t(`schedule/cover:${key}`), { reason: [reason] });
+}
+
+/** The open cover requests of these sessions, by session ID, read with one query. */
+export async function openCoverRequests(tx: Transaction, sessionIds: readonly string[]): Promise<Map<string, ClassCoverRequest>> {
+  if (!sessionIds.length) return new Map();
+  const rows = await tx.select({ id: classCoverRequests.id, sessionId: classCoverRequests.sessionId, note: classCoverRequests.note,
+    createdAt: classCoverRequests.createdAt, requestedBy: staffProfiles.id, name: staffProfiles.displayName })
+    .from(classCoverRequests).innerJoin(staffProfiles, eq(staffProfiles.id, classCoverRequests.requestedBy))
+    .where(and(inArray(classCoverRequests.sessionId, [...sessionIds]), eq(classCoverRequests.status, 'open')));
+  return new Map(rows.map(row => [row.sessionId, classCoverRequestSchema.parse({ id: row.id, note: row.note,
+    requestedBy: { id: row.requestedBy, name: row.name }, createdAt: row.createdAt.toISOString() })]));
+}
+export async function openCoverRequest(tx: Transaction, sessionId: string): Promise<ClassCoverRequest | null> {
+  return (await openCoverRequests(tx, [sessionId])).get(sessionId) ?? null;
+}
+
+/** The actor's stored roles in this gym and their staff profile; a system actor, or a login without a profile, has none. */
+async function actorOf(tx: Transaction, context: MutationContext) {
+  if (context.actor.kind !== 'user') return { manager: false, coach: false, profileId: null };
+  const { userId } = context.actor;
+  const roles = (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId))).map(row => row.role);
+  const [profile] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.userId, userId));
+  return { manager: roles.includes('owner') || roles.includes('admin'), coach: roles.includes('coach'), profileId: profile?.id ?? null };
+}
+
+/**
+ * Cover requests: a session's coach (or an owner or admin) asks for someone to take the class, and any other staff
+ * member with a profile takes it, becoming its coach. Every change locks the session row first, as bookings do.
+ */
+export function createCoverService(deps: CoverDependencies) {
+  const { scope, clock, audit } = deps;
+  const lockSession = async (tx: Transaction, id: string) => {
+    const [row] = await tx.select().from(classSessions).where(eq(classSessions.id, id)).for('update');
+    return row ?? missing();
+  };
+  const requestOf = async (tx: Transaction, sessionId: string, requestId: string) => {
+    const [request] = await tx.select().from(classCoverRequests)
+      .where(and(eq(classCoverRequests.id, requestId), eq(classCoverRequests.sessionId, sessionId)));
+    return request ?? missing();
+  };
+  const assertUpcoming = (row: SessionRow) => {
+    if (row.status === 'cancelled') refuse('sessionCancelled', 'session_cancelled');
+    if (row.startsAt <= clock.now()) refuse('sessionStarted', 'session_started');
+  };
+  /** Closes the request as covered by `coveredBy`, in the caller's transaction. */
+  const markCovered = async (tx: Transaction, context: MutationContext, request: Pick<CoverRow, 'id' | 'sessionId'>, coveredBy: string, by: 'cover' | 'swap') => {
+    await tx.update(classCoverRequests).set({ status: 'covered', coveredBy, resolvedAt: clock.now() })
+      .where(and(eq(classCoverRequests.id, request.id), eq(classCoverRequests.status, 'open')));
+    await audit(tx, context, 'cover.covered', request.sessionId, null, { requestId: request.id, coveredBy, by });
+  };
+  const openRow = async (tx: Transaction, sessionId: string) => {
+    const [request] = await tx.select().from(classCoverRequests)
+      .where(and(eq(classCoverRequests.sessionId, sessionId), eq(classCoverRequests.status, 'open')));
+    return request;
+  };
+  return {
+    async requestCover(context: MutationContext, sessionId: string, input: RequestCoverRequest) {
+      const value = requestCoverRequestSchema.parse(input), note = value.note?.trim() || null;
+      return withJobTransaction(scope, context.gymId, async ({ tx }) => {
+        const row = await lockSession(tx, sessionId), actor = await actorOf(tx, context);
+        if (!actor.manager && !(actor.coach && actor.profileId !== null && actor.profileId === row.coachId))
+          throw new AppError('forbidden', t('schedule/cover:requestForbidden'));
+        assertUpcoming(row);
+        if (row.coachId === null) refuse('noCoach', 'no_coach');
+        if (await openRow(tx, sessionId)) refuse('alreadyRequested', 'cover_already_requested');
+        const [request] = await tx.insert(classCoverRequests).values({ gymId: context.gymId, sessionId, requestedBy: row.coachId, note,
+          createdAt: clock.now() }).returning();
+        await audit(tx, context, 'cover.requested', sessionId, null, { requestId: request!.id, requestedBy: row.coachId, note });
+        return deps.respond(tx, context.gymId, row);
+      });
+    },
+    async withdrawCover(context: MutationContext, sessionId: string, input: CoverRequestAction) {
+      const { requestId } = coverRequestActionSchema.parse(input);
+      return scope(context.gymId, async tx => {
+        const row = await lockSession(tx, sessionId), request = await requestOf(tx, sessionId, requestId);
+        const actor = await actorOf(tx, context);
+        if (!actor.manager && actor.profileId !== request.requestedBy) throw new AppError('forbidden', t('schedule/cover:withdrawForbidden'));
+        if (request.status !== 'open') refuse('notOpen', 'cover_not_open');
+        await tx.update(classCoverRequests).set({ status: 'withdrawn', resolvedAt: clock.now() }).where(eq(classCoverRequests.id, requestId));
+        await audit(tx, context, 'cover.withdrawn', sessionId, null, { requestId, reason: 'withdrawn' });
+        return deps.respond(tx, context.gymId, row);
+      });
+    },
+    async coverSession(context: MutationContext, sessionId: string, input: CoverRequestAction) {
+      const { requestId } = coverRequestActionSchema.parse(input);
+      return withJobTransaction(scope, context.gymId, async ({ tx }) => {
+        const row = await lockSession(tx, sessionId), request = await requestOf(tx, sessionId, requestId);
+        if (request.status !== 'open') refuse('notOpen', 'cover_not_open');
+        assertUpcoming(row);
+        const { profileId } = await actorOf(tx, context);
+        if (profileId === null) refuse('noStaffProfile', 'no_staff_profile');
+        if (profileId === request.requestedBy) refuse('ownRequest', 'own_request');
+        // The locked row's own revision: a cover names the request, never a revision.
+        const guard = revisionGuard(classSessions.revision, row.revision);
+        const afterRow = assertRevised(await tx.update(classSessions).set({ coachId: profileId, revision: guard.next })
+          .where(and(eq(classSessions.id, sessionId), guard.matches)).returning());
+        await audit(tx, context, 'session.coach', sessionId, await deps.snapshot(tx, row), await deps.snapshot(tx, afterRow));
+        await markCovered(tx, context, request, profileId, 'cover');
+        return deps.respond(tx, context.gymId, afterRow);
+      });
+    },
+    /**
+     * After a swap or a full update under the session lock: a coach change to a profile other than the requesting
+     * coach's closes the open request as covered by the new coach. A change to no coach, or back to the requester, leaves it.
+     */
+    async afterCoachChange(tx: Transaction, context: MutationContext, before: SessionRow, after: SessionRow) {
+      if (after.coachId === null || after.coachId === before.coachId) return;
+      const request = await openRow(tx, after.id);
+      if (request && request.requestedBy !== after.coachId) await markCovered(tx, context, request, after.coachId, 'swap');
+    },
+    /** A cancellation, under the session lock, withdraws the session's open request; a restore doesn't reopen it. */
+    async afterCancel(tx: Transaction, context: MutationContext, sessionId: string) {
+      const request = await openRow(tx, sessionId);
+      if (!request) return;
+      await tx.update(classCoverRequests).set({ status: 'withdrawn', resolvedAt: clock.now() }).where(eq(classCoverRequests.id, request.id));
+      await audit(tx, context, 'cover.withdrawn', sessionId, null, { requestId: request.id, reason: 'session_cancelled' });
+    },
+  };
+}
