@@ -15,6 +15,7 @@
   "tile.updated": "Updated from {from} to {to}.",
   "tile.skipped": "No update was installed. {reason}",
   "tile.skippedTarget": "Version {to} was not installed. {reason}",
+  "tile.waitingForStable": "Waiting for the next stable minor release: this server left the nightly channel while running {from}. Install that release by hand with update.sh when it ships.",
   "tile.rolledBack": "Version {to} was rolled back and {from} is running again. {reason}",
   "tile.failed": "The update to {to} failed. {reason}",
   "tile.recovered": "The update to {to} and its rollback failed, so the site was down from {down} until {up}, when the hourly check started {from} again.",

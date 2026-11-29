@@ -28,7 +28,7 @@ const changeResults: readonly string[] = ['updated', 'rolled_back', 'failed'];
  * following nightly prereleases (`UPDATE_CHANNEL=nightly`), `migrations_changed` skips a newer version that changes the
  * database, which waits for the owner's update; `invalid_update_channel` is an `UPDATE_CHANNEL` the updater doesn't know.
  * `waiting_for_stable` is an install back on stable releases that still runs a nightly prerelease: it waits for the next
- * stable minor release, which the owner installs by hand.
+ * stable minor release, which the owner installs by hand. Waiting is expected, so the tile reads it as healthy.
  */
 export const autoUpdateReasons = {
   skipped: ['disabled', 'check_failed', 'backups_not_configured', 'restore_in_progress', 'no_signing_key', 'version_unknown',
@@ -145,9 +145,11 @@ type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
 /**
  * The owner's switch and the host updater's latest reported attempt: what decides whether a newer patch installs by itself.
  * `lastChange` is the latest attempt that updated, rolled back or failed, which the tile names beside a later check.
+ * `recentAttempts` are the latest few, newest first (`attempt` and `previousAttempt` lead them), so the tile can tell
+ * which of them one nightly run reported.
  */
-export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt | null;
-  previousAttempt?: AutoUpdateAttempt | null; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string }
+export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt | null; previousAttempt?: AutoUpdateAttempt | null;
+  recentAttempts?: AutoUpdateAttempt[]; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string }
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
@@ -168,26 +170,54 @@ function failureNote(attempt: AutoUpdateAttempt) {
   if (attempt.failures === 1) return message('retry.once');
   return message(attempt.failures === 2 ? 'held.twice' : 'held.times', { to: attempt.toVersion, count: String(attempt.failures) });
 }
+/** What a nightly run reports after its own result: the newer versions it refused or held back that night. */
+const followingReasons: readonly string[] = [...refusedReasons, 'migrations_changed'];
+/** How long after the run's own result those can arrive: the updater reports each a second after the one before. */
+const sameRunMs = 5 * 60_000;
+function follows(later: AutoUpdateAttempt, earlier: AutoUpdateAttempt) {
+  const gap = Date.parse(later.attemptedAt) - Date.parse(earlier.attemptedAt);
+  return later.result === 'skipped' && followingReasons.includes(later.reason ?? '') && earlier.result !== 'up_to_date'
+    && later.fromVersion === earlier.fromVersion && gap >= 0 && gap <= sameRunMs;
+}
+/**
+ * The latest attempt and the results the same nightly run reported just before it, oldest first. After a rollback or a
+ * failed later check, the run reports the newer versions it refused as their own results, so the tile leads with the
+ * run's own result and names the refusals after it. After an update the refusals name the new version as the running
+ * one, so they stand alone and the update shows as the last change.
+ */
+function sameRun(attempt: AutoUpdateAttempt, state: Omit<AutoUpdateState, 'enabled' | 'attempt'>): AutoUpdateAttempt[] {
+  const recent = state.recentAttempts ?? (state.previousAttempt ? [attempt, state.previousAttempt] : [attempt]);
+  const run = [attempt];
+  for (const earlier of recent.slice(recent[0]?.attemptedAt === attempt.attemptedAt ? 1 : 0)) {
+    // One run names each version once: the same version again is an earlier run, such as a --now rerun minutes later.
+    if (!follows(run[0]!, earlier) || run.some(one => one.toVersion === earlier.toVersion)) break;
+    run.unshift(earlier);
+  }
+  return run;
+}
+const severity: Record<Tile['status'], number> = { not_configured: 0, healthy: 0, unavailable: 1, warning: 1, error: 2 };
 /** The last update beside a later check, so an update stays visible after the next night's "up to date". */
 function lastChangeText(state: AutoUpdateState) {
   const change = state.lastChange;
-  if (!change || change.attemptedAt === state.attempt?.attemptedAt) return '';
+  if (!change || (state.attempt ? sameRun(state.attempt, state) : []).some(one => one.attemptedAt === change.attemptedAt)) return '';
   const values = { from: change.fromVersion ?? '', to: change.toVersion ?? '', time: formatAutoUpdateTime(change.attemptedAt, state.timezone) };
   return message(change.result === 'updated' ? 'tile.lastUpdated' : change.result === 'failed' ? 'tile.lastFailed' : 'tile.lastRolledBack', values);
 }
 /**
  * Where the nightly update stands, as one verdict that both the Automatic updates tile and the update banner read:
  * `off` (the owner's switch), `never_run`, `stale` (no attempt for {@link staleAfterHours}: the timer is missing or stopped),
- * `resumed` (turned back on after a night it was off: the next check simply hasn't run), `ok` (nothing newer, or installed),
- * or `problem` (the last attempt skipped, rolled back or failed).
+ * `resumed` (turned back on after a night it was off: the next check simply hasn't run), `ok` (nothing newer, installed,
+ * or waiting for the next stable minor release after leaving the nightly channel), or `problem` (the last attempt
+ * skipped, rolled back or failed).
  */
 export type AttemptVerdict = 'off' | 'never_run' | 'stale' | 'resumed' | 'ok' | 'problem';
+const waitingForStable = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && attempt.reason === 'waiting_for_stable';
 export function classifyAttempt(state: AutoUpdateState, now: Date): AttemptVerdict {
   const attempt = state.attempt;
   if (!state.enabled) return 'off';
   if (!attempt) return state.firstSeen && now.getTime() - Date.parse(state.firstSeen) > staleAfterHours * 3_600_000 ? 'stale' : 'never_run';
   if (now.getTime() - Date.parse(attempt.attemptedAt) > staleAfterHours * 3_600_000) return 'stale';
-  if (attempt.result === 'up_to_date' || attempt.result === 'updated') return 'ok';
+  if (attempt.result === 'up_to_date' || attempt.result === 'updated' || waitingForStable(attempt)) return 'ok';
   return attempt.result === 'skipped' && attempt.reason === 'disabled' ? 'resumed' : 'problem';
 }
 export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | null, now: Date, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'> = {}): Pick<Tile, 'status' | 'message'> {
@@ -202,8 +232,16 @@ export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | n
     return { status: 'warning', message: staleMessage(state) };
   }
   if (!attempt) return { status: 'not_configured', message: message('tile.neverRun') };
+  // A run that rolled back or failed a later check, then reported the newer versions it refused: its own result first.
+  const run = sameRun(attempt, metadata);
+  if (run.length > 1) return run.map(one => describeResult(one, verdict, metadata.timezone))
+    .reduce((first, next) => ({ status: severity[next.status] > severity[first.status] ? next.status : first.status, message: join(first.message, next.message) }));
+  return describeResult(attempt, verdict, metadata.timezone);
+}
+/** One attempt's own sentences and status, for a verdict that is neither `off` nor `stale`. */
+function describeResult(attempt: AutoUpdateAttempt, verdict: AttemptVerdict, timezone: string | undefined): Pick<Tile, 'status' | 'message'> {
   const versions = { from: attempt.fromVersion ?? '', to: attempt.toVersion ?? '' };
-  const reason = reasonText(attempt), time = (instant: string) => formatAutoUpdateTime(instant, metadata.timezone);
+  const reason = reasonText(attempt), time = (instant: string) => formatAutoUpdateTime(instant, timezone);
   switch (attempt.result) {
     case 'up_to_date': return { status: 'healthy', message: message('tile.upToDate', { version: versions.from }) };
     case 'updated': return { status: 'healthy', message: message('tile.updated', versions) };
@@ -216,6 +254,7 @@ export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | n
     case 'skipped':
       // Turned back on after a night it was off: nothing is wrong, the next check simply hasn't run.
       if (verdict === 'resumed') return { status: 'not_configured', message: message('tile.resumed') };
+      if (waitingForStable(attempt)) return { status: 'healthy', message: message('tile.waitingForStable', versions) };
       return { status: refusedReasons.includes(attempt.reason ?? '') ? 'error' : 'warning',
         message: message(attempt.toVersion ? 'tile.skippedTarget' : 'tile.skipped', { ...versions, reason }) };
   }
@@ -229,7 +268,8 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
     const { attempts, lastChange, restoredAt } = history;
     // A restore brings the old server's first observation along: the grace for this install's first check starts at the restore.
     const firstSeen = restoredAt && Date.parse(restoredAt) > Date.parse(recorded) ? restoredAt : recorded;
-    return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null, lastChange };
+    return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
+      recentAttempts: attempts, lastChange };
   };
 }
 /** The health service passes the same context to both tiles; a new request gets a fresh read. */
@@ -256,6 +296,8 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
     const refused = attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? '') && (!attempt.toVersion || !isOlder(attempt.toVersion));
     return staleMessage(state) + ' ' + (refused ? reasonText(attempt) + ' ' + message('hold.wait') : message('hold.byHand'));
   }
+  // Healthy on the tile, but no release installs by itself until the next stable minor one, which the owner installs.
+  if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt);
   if (verdict !== 'problem' || !attempt?.reason || (attempt.toVersion && isOlder(attempt.toVersion))) return null;
   if (transient(attempt) && !transient(state.previousAttempt)) return null;
   // A recovery from a failed rollback says what happened; the release itself is held like any other rollback.

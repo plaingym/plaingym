@@ -34,7 +34,9 @@ nothing, and tells you why, until backups are set up
 If a release fails (it is rolled back, or the update and its rollback both fail), the
 updater tries it once more the next night. If it fails again, automatic updates wait for a
 newer patch release instead of trying every night, and the tile and the owner notice say
-so. With email set up, each owner gets one notice for each rolled-back or failed attempt.
+so. With email set up, each owner gets one notice for each rolled-back or failed attempt,
+and one for each release refused because its manifest's signature or contents didn't check
+out, however many nights refuse it.
 
 A temporary database lookup failure or a definite email non-send is retried on the hourly
 check. Invalid local settings and rendering errors are logged without retrying the notice.

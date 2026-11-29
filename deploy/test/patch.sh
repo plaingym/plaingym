@@ -1697,7 +1697,9 @@ pinned "$(nightly_pin v1.2.0-nightly.2)"
 records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
   '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
 grep -qx 'Passing over v1.2.0-nightly.3: signature_invalid.' "$temporary/output"
-[ ! -s "$NOTIFIED" ]
+# The refusal also goes to the owners; the update itself sends no notice.
+[ "$(wc -l < "$NOTIFIED")" -eq 1 ]
+grep -q -- '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3' "$NOTIFIED"
 # The update's own history row keeps its versions.
 awk -F '\t' 'END { exit !($2 == "v1.2.0-nightly.2" && $4 == "update") }' "$case_dir/version-history.tsv"
 expect_status 1 DISTINCT_IDS=1 --patch --now
@@ -1734,6 +1736,32 @@ grep -qx 'Passing over v1.2.0-nightly.4: manifest_unavailable.' "$temporary/outp
 records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
   '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
 rm "$FIXTURES/v1.2.0-nightly.4.manifest" "$FIXTURES/v1.2.0-nightly.4.manifest.sig"
+# When the chosen .2 rolls back, the refused .3 is still reported that night, after the rollback, and both go to the
+# owners as notices.
+nightly_install nightly-refused-rollback
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 1 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=health --patch --now
+records_are '--result rolled_back --reason health_check_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2 --failures 1' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+[ "$(wc -l < "$NOTIFIED")" -eq 2 ]
+head -n 1 "$NOTIFIED" | grep -q -- '--result rolled_back --reason health_check_failed'
+tail -n 1 "$NOTIFIED" | grep -q -- '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+# A chosen .2 that fails a later check (its image can't be pulled) reports the refused .3 after that result too.
+nightly_install nightly-refused-pull
+expect_status 1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=pull --patch --now
+never ' stop app'
+records_are '--result skipped --reason pull_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+# A failed pull sends no notice; only the refusal reaches the owners.
+[ "$(wc -l < "$NOTIFIED")" -eq 1 ]
+grep -q -- '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3' "$NOTIFIED"
+# A backup that fails after the swap began (the exit handler's path) reports the refused .3 after it too.
+nightly_install nightly-refused-snapshot
+expect_status 1 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=snapshot --patch --now
+records_are '--result skipped --reason snapshot_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+[ "$(wc -l < "$NOTIFIED")" -eq 1 ]
+grep -q -- '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3' "$NOTIFIED"
 # With nothing refused, a newer one that changes the database is still reported after the night's update, so the tile
 # names the version that waits for an update by hand.
 nightly_install nightly-held

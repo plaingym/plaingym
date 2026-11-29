@@ -618,6 +618,8 @@ refused=
 refused_problem=
 held=
 held_problem=
+# Set once the nightly channel chose a candidate: from then on every result of the night is followed by those reports.
+refusals_follow=false
 value_of() { # FILE KEY; nothing when the file doesn't exist yet
   [ -f "$1" ] || return 0
   read_env "$2" "$1"
@@ -677,7 +679,8 @@ send_pending() { # Oldest first; each result leaves the file once the app took i
     if [ "$record_status" -eq 2 ]; then echo "The app refused the recorded result \"$pending_result $queued_reason\" from $pending_at; it was dropped." >&2
     elif [ "$record_status" -ne 0 ]; then return 1
     else
-      case "$pending_result" in rolled_back|failed)
+      # A refused release is a notice too; the app sends one per refused version, however many nights report it.
+      case "$pending_result:$pending_reason" in rolled_back:*|failed:*|skipped:signature_invalid|skipped:manifest_invalid)
         pending_line=$(head -n 1 "$PENDING")
         # Append before removing the result. A crash replays the stored result and its per-owner delivery key.
         if [ ! -f "$NOTICES" ] || ! grep -qxF "$pending_line" "$NOTICES"; then printf '%s\n' "$pending_line" >> "$NOTICES" || return 1; fi ;;
@@ -747,6 +750,8 @@ report() { # RESULT REASON: keep the result after any still unsent, say it on th
 }
 finish() { # RESULT REASON [STATUS]: report and stop. Expected situations exit 0; problems exit 1.
   report "$1" "$2"
+  # A chosen nightly that is held back or fails a later check still names the newer ones refused or held that night.
+  [ "$refusals_follow" = false ] || refused_report "$from_version"
   exit "${3:-0}"
 }
 # A release whose automatic attempts failed twice (rolled back or failed, an interrupted run too) waits for a newer patch
@@ -816,6 +821,8 @@ patch_finish() { # From the exit handler, once a swap started.
     *:rolled_back:*) count_failure; report rolled_back health_check_failed ;;
     *) count_failure; report failed rollback_failed ;;
   esac
+  # After a rollback or a failed backup, the night's own result comes first and the refusals follow, as after an update.
+  [ "$stage" = finished ] || refused_report "$from_version"
 }
 image_version() { installed_version "$1" || true; }
 registry_pin() { # IMAGE_ID TAG: NAME:TAG@DIGEST from the image's registry digests (the running image's name first), or nothing
@@ -1274,15 +1281,11 @@ fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails wit
 }
 held_back() { # TAG
   # The owner went back from this release or a newer patch: only a newer one installs by itself.
-  if declined_patch "$1"; then held_finish rolled_back_version; fi
+  # On the nightly channel, newer ones refused or held are reported after it (finish).
+  if declined_patch "$1"; then finish skipped rolled_back_version; fi
   # A release that failed twice waits for a newer patch; the owner's run with --now tries it again.
   failures=$(failure_count "$1")
-  if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; held_finish repeated_failure; fi
-}
-held_finish() { # REASON: the chosen release waits; on the nightly channel newer ones refused or held are reported after it.
-  report skipped "$1"
-  refused_report "$from_version"
-  exit 0
+  if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; finish skipped repeated_failure; fi
 }
 hash='^[a-f0-9]{64}$'
 old=
@@ -1292,8 +1295,9 @@ if [ "$channel" = nightly ]; then
   # a lower version. A newer one that changes them waits for update.sh IMAGE, as a new minor release does. One whose
   # manifest can't be used, or whose signed rollback floor is above the running version, is passed over for an older
   # one; when none installs, the newest passed over says why. When an older one is chosen, the newest refused on purpose
-  # is reported after the night's result (refused_report), whether it installed or was held back, so the tile names it;
-  # and after it the newest that changes the database, which is reported even when nothing was refused.
+  # is reported after the night's result (refused_report), whether it installed, was held back, failed a later check or
+  # rolled back, so the tile names it; and after it the newest that changes the database, which is reported even when
+  # nothing was refused.
   old=$(migrations_of "$current") || old=
   printf '%s\n' "$old" | grep -Eq "$hash" || finish skipped image_check_failed 1
   tag=
@@ -1326,6 +1330,7 @@ if [ "$channel" = nightly ]; then
     finish skipped migrations_changed
   fi
   to_version=$tag
+  refusals_follow=true
   held_back "$tag"
 else
   tag=$(newest_patch "$from_version" "$tags")

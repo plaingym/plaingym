@@ -35,11 +35,16 @@ export function retryableAutoUpdateNoticeError(error: unknown): boolean {
   if (error instanceof DeliveryError) return error.acceptance === 'not_accepted';
   return error instanceof TemporaryAutoUpdateNoticeLookupError;
 }
-/** Called by the host's record command. A replay uses the same durable per-attempt, per-owner delivery key. */
+/** A release the updater refused for its manifest: the host reports it again each night until a fixed one is out. */
+const refusal = (attempt: AutoUpdateAttempt) => attempt.result === 'skipped' && ['signature_invalid', 'manifest_invalid'].includes(attempt.reason ?? '');
+/**
+ * Called by the host's record command. A replay uses the same durable per-attempt, per-owner delivery key; a refused
+ * release's key names only the version, so each owner hears about it once, however many nights refuse it.
+ */
 export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
   const env = options.env ?? process.env, scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return async (gymId: string, attempt: AutoUpdateAttempt): Promise<void> => {
-    if (env.TENANCY === 'multi' || !['rolled_back', 'failed'].includes(attempt.result)) return;
+    if (env.TENANCY === 'multi' || (!['rolled_back', 'failed'].includes(attempt.result) && !refusal(attempt))) return;
     let smtp;
     try { smtp = createSmtpResolver({ key: parseEncryptionKey(env.APP_ENCRYPTION_KEY ?? ''), env, scope }); }
     catch (error) { throw new PermanentAutoUpdateNoticeError('Automatic update notice settings are invalid', { cause: error }); }
@@ -58,7 +63,8 @@ export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
     try {
       // Owners get separate messages; neither their addresses nor SMTP credentials reach an audit row.
       for (const to of new Set(recipients.map(address => address.trim().toLowerCase()))) {
-        const key = `auto-update:${new Date(attempt.attemptedAt).toISOString()}:${attempt.toVersion}:${recipientDigest(to)}`;
+        const key = refusal(attempt) && attempt.toVersion ? `auto-update:refused:${attempt.toVersion}:${recipientDigest(to)}`
+          : `auto-update:${new Date(attempt.attemptedAt).toISOString()}:${attempt.toVersion}:${recipientDigest(to)}`;
         // One owner's failed send must not keep the notice from the others.
         try { await deliveries.send(gymId, key, email, { ...rendered, to }); } catch (error) { errors.push(error); }
       }

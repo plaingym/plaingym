@@ -637,7 +637,9 @@ Concurrent reports are serialized per gym before checking for a recent replay,
 so a replay of one of the gym's five latest attempts records nothing new.
 
 When SMTP is configured, `gym-app auto-update notice` sends each owner one notice for a rolled-back
-or failed attempt, through the gym's SMTP settings (or the install fallback).
+or failed attempt, and one per release refused as `signature_invalid` or `manifest_invalid` (the host
+queues the refusal each night it is reported; the app sends it once per version), through the gym's SMTP
+settings (or the install fallback).
 While the app is down no email can go out, so an update whose rollback also
 failed is reported only once the app runs again. The host records both results, then replaces an unsent
 failure notice with the recovery notice, which says when the site went down and when it came back.
@@ -765,8 +767,9 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   one that changes the database (`migrations_changed`) is reported a second after that
   (after the update, on a night that refused none), so the tile names the newest version that waits for
   you (one whose manifest couldn't be downloaded isn't: a later night tries it again). A night whose chosen version is held back
-  (`rolled_back_version` or `repeated_failure`) reports them after its own result the
-  same way. A floor above the running version is no refusal, and a later night tries it
+  (`rolled_back_version` or `repeated_failure`), fails a later check (`pull_failed`, `digest_mismatch`,
+  `migration_in_patch`, `snapshot_failed`, `manifest_invalid` for its own floor, say) or rolls back reports them
+  after its own result the same way. A floor above the running version is no refusal, and a later night tries it
   again.
   A missing `prerelease-signing.pem` skips the night as
   `no_prerelease_key`. The other checks, the rollback and the rollback stack are a patch

@@ -23,7 +23,9 @@ newest.
 ## Notices
 
 With SMTP configured, each owner receives one notice per rolled-back or failed attempt;
-replaying a report doesn't send the same notice again. While the app is down no email can go
+replaying a report doesn't send the same notice again. A release refused for its manifest
+(`signature_invalid` or `manifest_invalid`) gets one notice per refused version, however many
+nights refuse it. While the app is down no email can go
 out: if an update and its rollback both fail, you hear about it once the app runs again, in
 a notice that says when the site went down and when the hourly check started the previous
 version again. An SMTP refusal doesn't delay later results on the health tile. The host keeps
@@ -211,8 +213,10 @@ A newer one whose manifest is refused (`signature_invalid` or `manifest_invalid`
 installs: the night passes over it for the newest older one that can install, and after that
 update the Health page's automatic updates tile names the refused version and why; when a
 newer one changes the database and waits for you, the tile names that one last, also on a
-night that refused none. A night whose chosen version is held back (you rolled back from it, or it failed twice)
-names those versions after it the same way. One whose
+night that refused none. A night whose chosen version is held back (you rolled back from it, or it failed twice),
+fails a later check (its image couldn't be downloaded, say) or rolls back names those versions after its own
+result the same way: the tile leads with that result, a rollback's retry note included, and names the refused
+versions after it. One whose
 signed rollback floor is above the running version is passed over too, and a later night
 tries it again from the version it installed. A new major release isn't installed by
 the nightly run: the Health page and the update banner offer it as an update to run by hand,
@@ -221,9 +225,9 @@ as on the stable channel, once nothing holds back the running major's own update
 To leave the channel, set `UPDATE_CHANNEL=stable` (or remove the line) and restart the app.
 The database may already be newer than any stable release, so the server waits for the next
 stable minor release and you install that one by hand with `update.sh` when it ships. Until
-then each night's run records `waiting_for_stable`, which the Health page shows as "Waiting
-for the next stable minor release: this install left the nightly channel while on a
-nightly."; the run itself succeeds, since waiting is expected.
+then each night's run records `waiting_for_stable`, which the Health page's automatic updates
+tile shows as healthy ("Waiting for the next stable minor release: this server left the nightly
+channel while running …"); the run itself succeeds, since waiting is expected.
 
 ## Key rotation and updates
 

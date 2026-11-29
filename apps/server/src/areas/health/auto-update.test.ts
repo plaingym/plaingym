@@ -134,6 +134,8 @@ describe('why a newer patch would not install', () => {
     expect(classifyAttempt({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'disabled' } }, now)).toBe('resumed');
     expect(classifyAttempt({ enabled: true, attempt: recent }, now)).toBe('ok');
     expect(classifyAttempt({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'pull_failed', toVersion: 'v1.2.4' } }, now)).toBe('problem');
+    // Waiting for the next stable minor release after leaving the nightly channel is expected, not a problem.
+    expect(classifyAttempt({ enabled: true, attempt: { ...recent, result: 'skipped', reason: 'waiting_for_stable', fromVersion: 'v1.2.0-nightly.3' } }, now)).toBe('ok');
   });
 });
 describe('automatic updates tile', () => {
@@ -207,6 +209,8 @@ describe('automatic updates tile', () => {
     [{ result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.4' }, 'error', 'signature didn\'t verify'],
     [{ result: 'skipped', reason: 'digest_mismatch', toVersion: 'v1.2.4' }, 'error', 'doesn\'t match the signed release manifest'],
     [{ result: 'skipped', reason: 'migration_in_patch', toVersion: 'v1.2.4' }, 'error', 'changes the database'],
+    [{ result: 'skipped', reason: 'waiting_for_stable', fromVersion: 'v1.2.0-nightly.3' }, 'healthy',
+      'Waiting for the next stable minor release: this server left the nightly channel while running v1.2.0-nightly.3. Install that release by hand with update.sh when it ships.'],
   ] as const)('shows %o as %s', async (fields, status, text) => {
     const f = await fixture(), recorded = attempt(fields as Partial<AutoUpdateAttempt>);
     await f.attempts.record(f.gymId, recorded);
@@ -252,6 +256,46 @@ describe('automatic updates tile', () => {
     expect(await f.tile()).toMatchObject({ status: 'warning', message: expect.stringContaining('Version v1.2.4 was not installed. It failed each of the 2 times it was tried') });
     expect(patchHoldReason(await read(f.gymId, f.clock), f.clock.now(), () => false)).toContain('wait for a newer patch release');
     expect(patchHoldReason(await read(f.gymId, f.clock), f.clock.now(), () => true)).toBeNull();
+  });
+  it('leads with a rollback when the same nightly run then reports a newer version it refused', async () => {
+    const f = await fixture(), read = createAutoUpdateStateReader({ scope: db.forGym });
+    const refusal = attempt({ attemptedAt: at('2026-11-03T16:05:01Z'), result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.5' });
+    const refused = 'Version v1.2.5 was not installed. The release manifest\'s signature didn\'t verify, so the release wasn\'t installed.';
+    await f.attempts.record(f.gymId, attempt({ result: 'rolled_back', reason: 'health_check_failed', toVersion: 'v1.2.4', failures: 1 }));
+    f.clock.advance(1_000);
+    await f.attempts.record(f.gymId, refusal);
+    expect(await f.tile()).toMatchObject({ status: 'error', details: { result: 'skipped', toVersion: 'v1.2.5' },
+      message: 'Version v1.2.4 was rolled back and v1.2.3 is running again. The new version failed its health check.'
+        + ' The next nightly check tries it once more, unless a newer patch release is out by then. ' + refused });
+    // The banner explains the newer release, which tonight's check would try.
+    expect(patchHoldReason(await read(f.gymId, f.clock), f.clock.now(), () => false)).toContain('Do not install this release by hand');
+    // The next night's refusal stands alone, and the rollback shows as the last change.
+    f.clock.advance(86_400_000);
+    await f.attempts.record(f.gymId, { ...refusal, attemptedAt: at('2026-11-04T16:05:00Z') });
+    expect((await f.tile()).message).toBe(refused + ' Last update attempt: v1.2.4 was rolled back on Nov 4, 2026, 3:05 AM.');
+  });
+  it('names a version once when a run by hand minutes later refuses it again', async () => {
+    const f = await fixture();
+    const refusal = attempt({ result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.5' });
+    await f.attempts.record(f.gymId, refusal);
+    f.clock.advance(180_000);
+    await f.attempts.record(f.gymId, { ...refusal, attemptedAt: at('2026-11-03T16:08:00Z') });
+    expect((await f.tile()).message).toBe('Version v1.2.5 was not installed. The release manifest\'s signature didn\'t verify, so the release wasn\'t installed.');
+  });
+  it('leads with a release held after repeated failures, and keeps an update apart from the refusals after it', async () => {
+    const f = await fixture();
+    await f.attempts.record(f.gymId, attempt({ result: 'skipped', reason: 'repeated_failure', toVersion: 'v1.2.4', failures: 2 }));
+    f.clock.advance(1_000);
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: at('2026-11-03T16:05:01Z'), result: 'skipped', reason: 'manifest_invalid', toVersion: 'v1.2.5' }));
+    expect(await f.tile()).toMatchObject({ status: 'error', message: 'Version v1.2.4 was not installed. It failed each of the 2 times it was tried, so automatic updates wait for a newer patch release.'
+      + ' To try it again, run sudo ./update.sh --patch --now in the install directory on the server. Version v1.2.5 was not installed. The release manifest isn\'t valid, so it wasn\'t used.' });
+    // After an update, the refusals name the new version as the running one: the update is the last change beside them.
+    f.clock.advance(86_400_000);
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: at('2026-11-04T16:05:00Z'), result: 'updated', toVersion: 'v1.2.4' }));
+    f.clock.advance(1_000);
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: at('2026-11-04T16:05:01Z'), result: 'skipped', reason: 'signature_invalid', fromVersion: 'v1.2.4', toVersion: 'v1.2.5' }));
+    expect((await f.tile()).message).toBe('Version v1.2.5 was not installed. The release manifest\'s signature didn\'t verify, so the release wasn\'t installed.'
+      + ' Last update: v1.2.3 → v1.2.4 on Nov 5, 2026, 3:05 AM.');
   });
   it('ignores the attempts of the server a restored backup came from', async () => {
     const f = await fixture();

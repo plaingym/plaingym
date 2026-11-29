@@ -38,9 +38,11 @@ The app never holds the Docker socket. This area reports update status and sends
   attempts at the target release have failed; `downAt` belongs only to `rolled_back` with `rollback_failed`, the
   recovery from a failed rollback, and is when the update stopped the app.
   Single-gym installs only. It is registered in `cli/index.ts`.
-* **Owner notices.** After recording a rolled-back or failed attempt, the command resolves the gym's SMTP
+* **Owner notices.** After recording a rolled-back or failed attempt, or a release skipped as `signature_invalid` or
+  `manifest_invalid`, the command resolves the gym's SMTP
   configuration through `createSmtpResolver` and sends each owner a separate notice outside transactions.
-  Durable per-attempt, per-recipient delivery keys prevent accepted or uncertain sends from repeating, and one
+  Durable per-attempt, per-recipient delivery keys prevent accepted or uncertain sends from repeating (a refusal's
+  key names the refused version instead of the attempt, so the host's nightly report of it emails once), and one
   owner's failed send doesn't stop the others; definite non-sends exit 3 and leave a separate host notice pending for retry. The host records with
   `--notice deferred`, drains results, then runs `gym-app auto-update notice` with the same attempt flags.
   Retrying a notice never writes an attempt or changes the tile. An unsent failed-rollback notice is
@@ -64,7 +66,14 @@ The app never holds the Docker socket. This area reports update status and sends
   restore. The web tile labels the versions for the result (running, previous and updated, or tried version) and
   hides a version the attempt has none of.
   Skipped: a warning, or an error when the release itself was refused (bad signature, digest or manifest, or a
-  patch that changes migrations); a night skipped while the switch was off reads as not set up once it is back on.
+  patch that changes migrations); a night skipped while the switch was off reads as not set up once it is back on,
+  and `waiting_for_stable` is healthy with its own text (the update banner still names it as what holds updates back).
+  A nightly run that rolled back, was held back or failed a later check reports the newer versions it refused
+  (or held for a database change) as later `skipped` results from the same running version, seconds apart. The
+  tile reads them as one run (`recentAttempts`, each within five minutes of the one before): it leads with the
+  run's own result, its retry or held note included, names the refused versions after it, and takes the most
+  severe status. The update banner still explains the latest, the newer refused version. Refusals after an update
+  name the new version as the running one, so they stand alone beside the "Last update" line.
   After 50 hours without a check, a warning names the timer; an existing error retains its status and cause
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the
   same warning 50 hours after its first observation. The message carries the reason
@@ -87,4 +96,4 @@ The app never holds the Docker socket. This area reports update status and sends
   page's tile, the banner and Settings → Updates name it ("Nightly prereleases" or "Stable releases", and a
   response without it as stable). Leaving the channel (`UPDATE_CHANNEL=stable`) waits for the next stable minor
   release, since the schema may be newer: while the install still runs a nightly, each night records
-  `waiting_for_stable`.
+  `waiting_for_stable`, which the tile shows as healthy.

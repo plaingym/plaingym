@@ -64,9 +64,26 @@ it('does not send without SMTP, for successful or skipped updates, or in multi m
   await missing.build()(missing.gymId, attempt);
   await f.build()(f.gymId, { ...attempt, result: 'updated', reason: null });
   await f.build()(f.gymId, { ...attempt, result: 'skipped', reason: 'pull_failed' });
+  await f.build()(f.gymId, { ...attempt, result: 'skipped', reason: 'migrations_changed' });
+  await f.build()(f.gymId, { ...attempt, result: 'skipped', reason: 'waiting_for_stable', toVersion: null });
   await createAutoUpdateNotices({ env: { ...env, TENANCY: 'multi' }, transport: () => { throw new Error('Must not create transport'); } })(f.gymId, attempt);
   expect(missing.email.messages).toHaveLength(0);
   expect(f.email.messages).toHaveLength(0);
+});
+it('tells owners once about each release refused for its manifest, however many nights refuse it', async () => {
+  const f = await fixture(), send = f.build();
+  const refused: AutoUpdateAttempt = { ...attempt, result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.5' };
+  await send(f.gymId, refused);
+  expect(f.email.messages.map(message => message.to).sort()).toEqual((await accounts.staffEmails(f.gymId, ['owner'])).sort());
+  for (const mail of f.email.messages) expect(mail.text).toContain("Version v1.2.5 was not installed. The release manifest's signature didn't verify");
+  // The next night reports the same refusal again: no second notice.
+  await send(f.gymId, { ...refused, attemptedAt: '2026-11-04T16:30:00Z' });
+  await send(f.gymId, { ...refused, attemptedAt: '2026-11-04T16:30:00Z', reason: 'manifest_invalid' });
+  expect(f.email.messages).toHaveLength(2);
+  // Another refused version is its own notice; the same version refused for another reason is not.
+  await send(f.gymId, { ...refused, attemptedAt: '2026-11-05T16:30:00Z', reason: 'manifest_invalid', toVersion: 'v1.2.6' });
+  expect(f.email.messages).toHaveLength(4);
+  expect(f.email.messages[2]!.text).toContain("Version v1.2.6 was not installed. The release manifest isn't valid");
 });
 it('retries a definite non-send but never repeats a possibly accepted notice', async () => {
   const f = await fixture(), send = f.build();
