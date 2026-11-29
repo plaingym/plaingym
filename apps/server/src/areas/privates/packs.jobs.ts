@@ -7,7 +7,7 @@ import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
-import type { CatalogOptions } from '../billing/catalog.js';
+import type { CatalogOptions, CatalogSettingsOptions } from '../billing/catalog.js';
 import { privateCreditReturnWithheld } from './credits.js';
 import { createPrivatePackCredits, privateCreditsReversed, type PrivatePackCredits } from './packs.credits.js';
 
@@ -132,7 +132,7 @@ async function sweep(gymId: string, pass: string, scope: typeof forGym, page: (t
  * stops the others or a later pass; the run then fails with the first error, so the job records it. Answers how many
  * sales it reversed.
  */
-export function createPrivatePackReversal(options: CatalogOptions = {}, credits: PrivatePackCredits = createPrivatePackCredits(options)) {
+export function createPrivatePackReversal(options: CatalogSettingsOptions = {}, credits: PrivatePackCredits = createPrivatePackCredits(options)) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return {
     async run(gymId: string) {
@@ -169,8 +169,8 @@ export function createPrivateCreditExpiry(options: CatalogOptions = {}) {
  * failed one still puts them back, and a lot still expires. The scheduler evaluates the cron in each gym's timezone and
  * supplies that gym's clock.
  */
-export function createPrivatePackJobs(options: CatalogOptions = {}): readonly JobRegistration[] {
-  const withClock = (clock: Clock): CatalogOptions => ({ ...options, clock: options.clock ?? clock });
+export function createPrivatePackJobs(options: CatalogSettingsOptions = {}): readonly JobRegistration[] {
+  const withClock = (clock: Clock): CatalogSettingsOptions => ({ ...options, clock: options.clock ?? clock });
   return [
     { id: 'privates.packs.reverse', cron: '*/15 * * * *', lane: 'batch', async handler(_payload, context) {
       await createPrivatePackReversal(withClock(context.clock)).run(context.gymId);
