@@ -130,8 +130,8 @@ The checks cover:
   validation or the handler; denied roles must fail before validation. Mutations
   use invalid payloads or missing IDs so the sweep preserves the fixtures. Routes this
   install has turned off answer as such: demo routes outside demo mode, the website
-  module while the gym has it off, private lesson routes while the gym has private lessons off,
-  and the Stripe webhook before payments are set up.
+  module while the gym has it off, the private lesson type and instructor routes while the gym has
+  private lessons off, and the Stripe webhook before payments are set up.
 * Household sessions denied staff access; foreign resource reads and writes,
   sessions, device tokens and forged family selections denied across two gyms.
 * People CSV preview, a dry run with no members written, commit and family links;
@@ -289,12 +289,13 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
   without widening a list. Only the demo routes, the single-gym setup wizard, the install's own release state and
-  the private lesson routes (off on the sweep's gyms; their route tests cover cross-gym access)
+  the private lesson type and instructor routes (off on the sweep's gyms; their route tests cover cross-gym access)
   are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
   payment, refund, card, plan, membership, charge type, tax rate, waiver template and signature, link, campaign,
-  schedule template, class tag, tag, export, import, staff, portal login and invitation), on gym A's hostname and on
+  schedule template, class tag, tag, export, import, staff, portal login and invitation, private lesson instructor,
+  availability window and time off), on gym A's hostname and on
   gym B's, must answer 4xx and never contain anything of gym B. Bodies and queries are built from each
   operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (the sweep
   fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no

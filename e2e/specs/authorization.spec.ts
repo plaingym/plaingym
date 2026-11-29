@@ -55,9 +55,9 @@ const demoOnly = /^\/api\/demo(\/|$)/;
 // the portal; other specs may turn it on meanwhile, when they answer as the rest do.
 const websiteModule = (entry: Entry) => /^\/website(\/|$)|^\/(coaches|contact|plans|programs|schedule|robots\.txt|sitemap\.xml)$/.test(entry.path);
 const websiteHome = 'GET /';
-// Private lesson routes likewise don't exist while a gym has private lessons off (404 for everyone); route tests cover each
-// role's access while they're on.
-const privatesModule = (entry: Entry) => /^\/api\/privates(\/|$)/.test(entry.path);
+// The private lesson type and instructor routes likewise don't exist while a gym has private lessons off (404 for everyone);
+// route tests cover each role's access while they're on. The availability routes exist either way.
+const privatesModule = (entry: Entry) => /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$)/.test(entry.path);
 // The Stripe webhook inbox is unavailable until the gym sets up payments, whoever calls it.
 const paymentsUnconfigured = new Set(['POST /webhooks/stripe']);
 // Public portal routes that act for the signed-in user (choosing a household, completing a claim): anonymous callers get 401.
