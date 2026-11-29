@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AppError, type Clock } from '@plaingym/shared';
+import { AppError, type Clock, type StaffRole } from '@plaingym/shared';
 import { reportRangeQuerySchema, type ReportBucket, type ReportRangeQuery } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight, nextMonth, startOfWeek } from '@plaingym/shared/time';
 
-export interface ReportContext { readonly gymId: string; readonly timezone: string; readonly clock: Clock }
+export interface ReportContext {
+  readonly gymId: string; readonly timezone: string; readonly clock: Clock;
+  /** The staff viewer, for reports whose answer depends on who reads them. */
+  readonly staff?: { readonly userId: string; readonly roles: readonly StaffRole[] };
+}
 const midnight = (date: string, timezone: string) => localMidnight(date, timezone).toISOString();
 
 /** Local calendar buckets converted to instants once; SQL compares instants only. */

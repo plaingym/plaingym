@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { attendanceReportQuerySchema, attendanceReportResponseSchema, reportRangeQuerySchema, reportsContracts } from './reports.js';
+import { attendanceReportQuerySchema, attendanceReportResponseSchema, coachingReportQuerySchema, coachingReportResponseSchema,
+  reportRangeQuerySchema, reportsContracts } from './reports.js';
 
 describe('reports contracts', () => {
   it.each([
@@ -27,5 +28,23 @@ describe('reports contracts', () => {
     expect(reportsContracts.revenue).toMatchObject({ method: 'get', path: '/api/reports/revenue',
       permission: { kind: 'staff', capability: 'reports.revenue' } });
     expect(attendanceReportResponseSchema.safeParse({ data: { ...range, granularity: 'month', timezone: 'UTC', buckets: [] } }).success).toBe(true);
+  });
+  it('serves the coaching report at reports.read with the month range and both scopes', () => {
+    const range = { from: '2026-10', to: '2026-11' }, id = '0190f5f0-0000-7000-8000-000000000001';
+    expect(reportsContracts.coaching).toMatchObject({ method: 'get', path: '/api/reports/coaching',
+      permission: { kind: 'staff', capability: 'reports.read' } });
+    expect(coachingReportQuerySchema.parse(range)).toEqual(range);
+    expect(coachingReportQuerySchema.safeParse({ ...range, granularity: 'week' }).success).toBe(false);
+    expect(coachingReportQuerySchema.safeParse({ from: '2024-11', to: '2026-11' }).success).toBe(false);
+    const bucket = { startDate: '2026-10-01', endDate: '2026-11-01', startsAt: '2026-10-01T04:00:00.000Z',
+      endsAt: '2026-11-01T04:00:00.000Z', partial: false, inProgress: false };
+    const answer = (scope: string, taught: number) => ({ data: { ...range, timezone: 'UTC', scope,
+      coaches: [{ staffProfileId: id, name: 'A' }],
+      buckets: [{ ...bucket, coaches: [{ staffProfileId: id, taught, covered: 0 }], totals: { taught, covered: 0 } }] } });
+    expect(coachingReportResponseSchema.safeParse(answer('all', 3)).success).toBe(true);
+    expect(coachingReportResponseSchema.safeParse(answer('own', 0)).success).toBe(true);
+    expect(coachingReportResponseSchema.safeParse(answer('team', 3)).success).toBe(false);
+    expect(coachingReportResponseSchema.safeParse(answer('all', -1)).success).toBe(false);
+    expect(coachingReportResponseSchema.safeParse(answer('all', 1.5)).success).toBe(false);
   });
 });

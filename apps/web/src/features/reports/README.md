@@ -2,7 +2,8 @@
 # Reports
 
 `/admin/reports` registers through `reports.read`. Owners and admins see
-attendance, member activity and revenue; coaches see attendance. Staff assigned
+attendance, coaching, member activity and revenue; coaches see attendance and
+coaching. Staff assigned
 both coach and front desk roles also see member activity (`reports.read` plus
 `billing.read`); revenue requires `reports.revenue`. Front desk alone and
 member-only sessions cannot open the page. The server enforces access on each
@@ -13,6 +14,14 @@ attendance program and granularity survive tab switches; applying a range or
 changing granularity resets the program filter to All programs.
 A refreshed answer that no longer contains the selected program also resets it
 to All programs, using the same selection for the control, table, chart and CSV.
+
+The **Coaching** tab, after Attendance, shows the classes each coach taught per
+month and how many were covers, with the same month range. Owners and admins get
+a table with a row per month and coach (Month, Coach, Classes taught, Covers) and
+a bar chart of each month's classes taught. A coach sees only their own counts
+under **Classes you taught** (Month, Classes taught, Covers); a login without a
+staff profile is told to ask an owner to add one in Staff. The Month column keeps
+`YYYY-MM` in the CSV and shows a readable month label on screen.
 
 The default range is twelve inclusive months through the gym's current month.
 Month ranges, table dates and chart labels use readable calendar labels without

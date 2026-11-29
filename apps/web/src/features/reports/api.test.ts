@@ -2,10 +2,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api.js';
 import { reportClient } from './api.js';
-import { attendanceFixture, membersFixture, revenueFixture } from './fixtures.js';
+import { attendanceFixture, coachingFixture, membersFixture, revenueFixture } from './fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
-it('validates all three queries, forwards cancellation and parses compatible answers through each contract', async () => {
+it('validates every query, forwards cancellation and parses compatible answers through each contract', async () => {
   const get = vi.spyOn(api, 'GET');
   const signal = new AbortController().signal;
   const range = { from: '2026-10', to: '2026-11' };
@@ -18,8 +18,11 @@ it('validates all three queries, forwards cancellation and parses compatible ans
   get.mockResolvedValueOnce({ response: new Response('{}'), data: { data: revenueFixture } } as never);
   expect(await reportClient.revenue(range, signal)).toEqual(revenueFixture);
   expect(get).toHaveBeenLastCalledWith('/api/reports/revenue', { params: { query: range }, signal });
+  get.mockResolvedValueOnce({ response: new Response('{}'), data: { data: coachingFixture } } as never);
+  expect(await reportClient.coaching(range, signal)).toEqual(coachingFixture);
+  expect(get).toHaveBeenLastCalledWith('/api/reports/coaching', { params: { query: range }, signal });
 });
-it.each(['attendance', 'members', 'revenue'] as const)('%s refuses invalid queries before transport and malformed successful answers', async report => {
+it.each(['attendance', 'coaching', 'members', 'revenue'] as const)('%s refuses invalid queries before transport and malformed successful answers', async report => {
   const get = vi.spyOn(api, 'GET').mockResolvedValue({ response: new Response('{}'), data: { data: {} } } as never);
   await expect(reportClient[report]({ from: '2026-11', to: '2026-10', granularity: 'month' })).rejects.toThrow();
   expect(get).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,11 +12,12 @@ import { createRegistries } from '../../lib/registries.js';
 import { ReportsPage, ReportsWorkspace, type ReportName } from './page.js';
 import { reportClient, type ReportClient } from './api.js';
 import * as csv from './csv.js';
-import { attendanceFixture, membersFixture, revenueFixture, fixtureId } from './fixtures.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, membersFixture, otherCoachId, revenueFixture, fixtureId } from './fixtures.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function client(): ReportClient {
-  return { attendance: vi.fn(async () => attendanceFixture), members: vi.fn(async () => membersFixture), revenue: vi.fn(async () => revenueFixture) };
+  return { attendance: vi.fn(async () => attendanceFixture), members: vi.fn(async () => membersFixture), revenue: vi.fn(async () => revenueFixture),
+    coaching: vi.fn(async () => coachingFixture) };
 }
 function provider(content: React.ReactNode) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{content}</QueryClientProvider>);
@@ -24,7 +25,7 @@ function provider(content: React.ReactNode) {
 function mount(service = client(), roles: readonly StaffRole[] = ['owner']) {
   return provider(<ReportsWorkspace gymId={fixtureId} userId={fixtureId} timezone="America/Los_Angeles" roles={roles} client={service} />);
 }
-const titles = { attendance: 'Attendance', members: 'Members', revenue: 'Revenue' };
+const titles = { attendance: 'Attendance', coaching: 'Coaching', members: 'Members', revenue: 'Revenue' };
 async function choose(name: ReportName) {
   await userEvent.click(screen.getByRole('tab', { name: titles[name] }));
   await screen.findAllByRole('table');
@@ -115,7 +116,7 @@ describe('report tables and CSV downloads', () => {
   it('shows members to combined coach and front desk roles while keeping revenue hidden', async () => {
     const service = client(); mount(service, ['coach', 'front_desk']);
     await screen.findByRole('table');
-    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Members']);
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching', 'Members']);
     await choose('members'); expect(service.members).toHaveBeenCalledTimes(1);
     expect(service.revenue).not.toHaveBeenCalled();
   });
@@ -137,11 +138,11 @@ describe('report tables and CSV downloads', () => {
   it('supports arrow, Home and End navigation between accessible tabs', async () => {
     mount(); await screen.findByRole('table');
     screen.getByRole('tab', { name: 'Attendance' }).focus();
-    await userEvent.keyboard('{ArrowRight}'); expect(document.activeElement?.textContent).toBe('Members');
+    await userEvent.keyboard('{ArrowRight}'); expect(document.activeElement?.textContent).toBe('Coaching');
     await userEvent.keyboard('{End}'); expect(document.activeElement?.textContent).toBe('Revenue');
     await userEvent.keyboard('{Home}'); expect(document.activeElement?.textContent).toBe('Attendance');
   });
-  it.each(['attendance', 'members', 'revenue'] as const)('shows %s error and retry without server details', async report => {
+  it.each(['attendance', 'coaching', 'members', 'revenue'] as const)('shows %s error and retry without server details', async report => {
     const service = client(); vi.mocked(service[report]).mockRejectedValueOnce(new Error('private database details'));
     mount(service); await userEvent.click(screen.getByRole('tab', { name: titles[report] }));
     const error = await screen.findByRole('alert'); expect(error.textContent).not.toContain('private');
@@ -149,13 +150,22 @@ describe('report tables and CSV downloads', () => {
     await userEvent.click(within(error).getByRole('button'));
     expect((await screen.findAllByRole('table')).length).toBeGreaterThan(0);
   });
-  it.each(['attendance', 'members', 'revenue'] as const)('shows an empty %s response', async report => {
+  it.each(['attendance', 'coaching', 'members', 'revenue'] as const)('shows an empty %s response', async report => {
     const service = client();
     service.attendance = vi.fn(async () => ({ ...attendanceFixture, buckets: [] }));
+    service.coaching = vi.fn(async () => ({ ...coachingFixture, buckets: [] }));
     service.members = vi.fn(async () => ({ ...membersFixture, buckets: [] }));
     service.revenue = vi.fn(async () => ({ ...revenueFixture, currencies: [] }));
     mount(service); await userEvent.click(screen.getByRole('tab', { name: titles[report] }));
     expect(await screen.findByText('No activity in this range')).toBeDefined();
+  });
+  it('shows an empty coaching answer, not zero help, when no coach taught a class in the range', async () => {
+    const service = client();
+    service.coaching = vi.fn(async () => ({ ...coachingFixture, coaches: [],
+      buckets: coachingFixture.buckets.map(bucket => ({ ...bucket, coaches: [], totals: { taught: 0, covered: 0 } })) }));
+    mount(service); await userEvent.click(screen.getByRole('tab', { name: 'Coaching' }));
+    expect(await screen.findByText('No activity in this range')).toBeDefined();
+    expect(screen.queryByText('All counts are zero for this selection. The chart and table include each period.')).toBeNull();
   });
 });
 
@@ -182,22 +192,79 @@ describe('report access through production composition', () => {
   });
   it.each([{ roles: ['front_desk'] }, { roles: [] }] satisfies { roles: StaffRole[] }[])('refuses direct access for roles $roles before loading any report', async ({ roles }) => {
     const attendance = vi.spyOn(reportClient, 'attendance'), members = vi.spyOn(reportClient, 'members'), revenue = vi.spyOn(reportClient, 'revenue');
+    const coaching = vi.spyOn(reportClient, 'coaching');
     const services = createShellServices(async () => ({ gym: { id: fixtureId, name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
       session: { userId: fixtureId, displayName: null, roles, member: true }, login: { password: true, magicLink: false } }));
     provider(<ShellServicesContext.Provider value={services}><ReportsPage /></ShellServicesContext.Provider>);
     expect(await screen.findByText('You do not have permission to view reports.')).toBeDefined();
     expect(attendance).not.toHaveBeenCalled(); expect(members).not.toHaveBeenCalled(); expect(revenue).not.toHaveBeenCalled();
+    expect(coaching).not.toHaveBeenCalled();
+    expect(screen.queryByRole('tab', { name: 'Coaching' })).toBeNull();
   });
   it.each(['owner', 'admin', 'coach'] as const)('loads the route page with the production client for %s and exposes only permitted tabs', async role => {
     const attendance = vi.spyOn(reportClient, 'attendance').mockResolvedValue(attendanceFixture);
     const members = vi.spyOn(reportClient, 'members').mockResolvedValue(membersFixture);
     const revenue = vi.spyOn(reportClient, 'revenue').mockResolvedValue(revenueFixture);
+    const coaching = vi.spyOn(reportClient, 'coaching').mockResolvedValue(role === 'coach' ? coachingOwnFixture : coachingFixture);
     const services = createShellServices(async () => ({ gym: { id: fixtureId, name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
       session: { userId: fixtureId, displayName: null, roles: [role], member: false }, login: { password: true, magicLink: false } }));
     provider(<ShellServicesContext.Provider value={services}><ReportsPage /></ShellServicesContext.Provider>);
     await screen.findByRole('table'); expect(attendance).toHaveBeenCalled();
-    expect(screen.getAllByRole('tab')).toHaveLength(role === 'coach' ? 1 : 3);
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent))
+      .toEqual(role === 'coach' ? ['Attendance', 'Coaching'] : ['Attendance', 'Coaching', 'Members', 'Revenue']);
+    await choose('coaching'); expect(coaching).toHaveBeenCalled();
     if (role === 'coach') { expect(members).not.toHaveBeenCalled(); expect(revenue).not.toHaveBeenCalled(); }
     else { await choose('members'); expect(members).toHaveBeenCalled(); await choose('revenue'); expect(revenue).toHaveBeenCalled(); }
+  });
+});
+
+describe.each([360, 1280])('coaching report at %i px', width => {
+  beforeEach(() => Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }));
+  afterEach(() => Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 }));
+  it('shows the owner every coach per month, with a CSV of the same columns and a bar chart of the totals', async () => {
+    const downloads: { value: string; filename: string }[] = [];
+    vi.spyOn(csv, 'downloadCsv').mockImplementation((table, filename) => { downloads.push({ value: csv.reportCsv(table), filename }); });
+    const service = client(); mount(service); await choose('coaching');
+    expect(service.coaching).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String), to: expect.any(String) }), expect.any(AbortSignal));
+    expect(screen.getByRole('heading', { name: 'Coaching' })).toBeDefined();
+    // The chart's caption and its SVG title.
+    expect(screen.getAllByText('Classes taught per month').length).toBeGreaterThan(0);
+    const table = screen.getByRole('table', { name: 'Coaching data' });
+    const rendered = renderedCells(table);
+    expect(rendered).toEqual([['Month', 'Coach', 'Classes taught', 'Covers'],
+      ['October 2026', 'Avery Coach', '3', '1'], ['October 2026', '=Blake, "Coach"', '2', '0'],
+      ['November 2026', 'Avery Coach', '0', '0'], ['November 2026', '=Blake, "Coach"', '1', '0']]);
+    // A phone scrolls the table inside its own region, never the page.
+    expect(screen.getByRole('region', { name: 'Coaching data' }).className).toContain('overflow-x-auto');
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV: Coaching data' }));
+    expect(downloads.at(-1)!.filename).toMatch(/^coaching-\d{4}-\d{2}-\d{4}-\d{2}\.csv$/);
+    expect(csvCells(downloads.at(-1)!.value, 4)).toEqual([['Month', 'Coach', 'Classes taught', 'Covers'],
+      ['2026-10', 'Avery Coach', '3', '1'], ['2026-10', '\'=Blake, "Coach"', '2', '0'],
+      ['2026-11', 'Avery Coach', '0', '0'], ['2026-11', '\'=Blake, "Coach"', '1', '0']]);
+  });
+  it('shows a coach only their own months under Classes you taught', async () => {
+    const service = client(); service.coaching = vi.fn(async () => coachingOwnFixture);
+    mount(service, ['coach']); await choose('coaching');
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching']);
+    expect(screen.getByRole('heading', { name: 'Classes you taught' })).toBeDefined();
+    const table = screen.getByRole('table', { name: 'Your coaching data' });
+    expect(renderedCells(table)).toEqual([['Month', 'Classes taught', 'Covers'], ['October 2026', '3', '1'], ['November 2026', '0', '0']]);
+    expect(document.body.textContent).not.toContain('Blake');
+    expect(document.body.textContent).not.toContain(otherCoachId);
+    expect(document.body.textContent).not.toContain(coachId);
+  });
+  it('tells a coach without a staff profile why there is nothing to count', async () => {
+    const service = client();
+    service.coaching = vi.fn(async () => ({ ...coachingOwnFixture, coaches: [],
+      buckets: coachingOwnFixture.buckets.map(bucket => ({ ...bucket, coaches: [], totals: { taught: 0, covered: 0 } })) }));
+    mount(service, ['coach']); await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('tab', { name: 'Coaching' }));
+    expect(await screen.findByText('Your login has no staff profile, so there are no classes to count. Ask an owner to add one in Staff.')).toBeDefined();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+  it('keeps front desk out of Reports', async () => {
+    const service = client(); mount(service, ['front_desk']);
+    expect(await screen.findByText('You do not have permission to view reports.')).toBeDefined();
+    expect(screen.queryByRole('tab')).toBeNull(); expect(service.coaching).not.toHaveBeenCalled();
   });
 });

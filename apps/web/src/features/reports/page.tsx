@@ -14,12 +14,12 @@ import { Select } from '../../components/ui/select.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
 import { reportClient, type ReportClient } from './api.js';
 import { allPrograms, defaultRange, text } from './data.js';
-import { AttendanceReport, MembersReport, RevenueReport } from './views.js';
+import { AttendanceReport, CoachingReport, MembersReport, RevenueReport } from './views.js';
 
-export type ReportName = 'attendance' | 'members' | 'revenue';
+export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue';
 export function allowedReports(roles: readonly StaffRole[]): ReportName[] {
   if (!canStaff(roles, 'reports.read')) return [];
-  return ['attendance', ...(canStaff(roles, 'billing.read') ? ['members' as const] : []),
+  return ['attendance', 'coaching', ...(canStaff(roles, 'billing.read') ? ['members' as const] : []),
     ...(canStaff(roles, 'reports.revenue') ? ['revenue' as const] : [])];
 }
 interface WorkspaceProps { gymId: string; userId: string; timezone: string; roles: readonly StaffRole[]; client?: ReportClient }
@@ -78,6 +78,7 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
         </div>
         <AttendanceReport {...view} granularity={granularity} selected={program} onSelect={setProgram} />
       </>}
+      {selected === 'coaching' && <CoachingReport {...view} />}
       {selected === 'members' && <MembersReport {...view} />}
       {selected === 'revenue' && <RevenueReport {...view} />}
     </div>

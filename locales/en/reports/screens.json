@@ -4,6 +4,7 @@
   "help": "Explore gym activity, membership and revenue. Each chart has a data table and CSV download.",
   "noAccess": "You do not have permission to view reports.",
   "attendance": "Attendance",
+  "coaching": "Coaching",
   "members": "Members",
   "revenue": "Revenue",
   "reportTabs": "Report selection",
@@ -72,5 +73,16 @@
   "attendanceHelp": "All programs shows totals followed by program rows. Unique members are counted separately in each row; do not add them across programs. Weekly boundary periods can be partial.",
   "membersHelp": "New and imported members are counted separately. Churn is the share of members active at the start of the month who cancel that month. N/A means nobody was active at the start. A member is counted as frozen only when all their current memberships are frozen. Counts for the current period can still change.",
   "revenueHelp": "Payments count in the month they were paid, and refunds in the month they succeeded. A reversed refund is subtracted in the month it was reversed. Tax appears separately and is included in totals. Discounts are negative. Amounts use the currency shown; different currencies are kept separate.",
-  "zeroHelp": "All counts are zero for this selection. The chart and table include each period."
+  "zeroHelp": "All counts are zero for this selection. The chart and table include each period.",
+  "monthColumn": "Month",
+  "coach": "Coach",
+  "taught": "Classes taught",
+  "covers": "Covers",
+  "coachingOwn": "Classes you taught",
+  "coachingChart": "Classes taught per month",
+  "coachingOwnChart": "Classes you taught per month",
+  "coachingTable": "Coaching data",
+  "coachingOwnTable": "Your coaching data",
+  "coachingHelp": "A class counts once it has started, unless it was cancelled; open mats are left out. Each class counts for its current coach. Covers are classes the coach took over while another coach's cover request was open.",
+  "noStaffProfile": "Your login has no staff profile, so there are no classes to count. Ask an owner to add one in Staff."
 }

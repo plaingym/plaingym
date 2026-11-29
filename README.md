@@ -104,7 +104,7 @@ through Checkout. Failed payments can be retried through a payment link.
 ### Leads and reports
 
 A leads board with sources and conversion, member activity, revenue by plan,
-attendance by program, and member emails.
+attendance by program, classes taught by each coach, and member emails.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/reports-light-2x-0dad518960293c14.webp">

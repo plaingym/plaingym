@@ -8,7 +8,7 @@ import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { PageSection } from '../../components/ui/page.js';
 import type { ReportClient } from './api.js';
-import { text, attendanceTable, membersTable, revenueTable, allPrograms, programKey } from './data.js';
+import { text, attendanceTable, coachingTable, membersTable, revenueTable, allPrograms, programKey } from './data.js';
 import { ReportChart } from './chart.js';
 import { DataTable } from './table.js';
 
@@ -69,6 +69,28 @@ export function MembersReport({ gymId, userId, range, client }: ReportViewProps)
     {data.buckets.length > 0 && <ReportChart title={text('membersChart')} monthly periods={model!.periods} series={model!.series} />}
     <DataTable title={text('membersTable')} table={model!.table} filename={filename('members', range)} />
   </PageSection>}</Result>;
+}
+export function CoachingReport({ gymId, userId, range, client }: ReportViewProps) {
+  const query = useQuery({ queryKey: ['reports', gymId, userId, 'coaching', range], staleTime, queryFn: ({ signal }) => client.coaching(range, signal) });
+  const model = useMemo(() => query.data && ({ table: coachingTable(query.data),
+    periods: query.data.buckets.map(bucket => bucket.startDate),
+    series: [{ label: text('taught'), values: query.data.buckets.map(bucket => bucket.totals.taught) }] }), [query.data]);
+  return <Result query={query}>{data => {
+    const own = data.scope === 'own';
+    if (own && data.coaches.length === 0) return <PageSection title={text('coachingOwn')}>
+      <p className="text-sm text-muted-foreground">{text('noStaffProfile')}</p>
+    </PageSection>;
+    // With no coach to list (no class taught in the range), the table has no rows, so it reads as empty, not as zeros.
+    const none = data.buckets.length === 0 || data.coaches.length === 0;
+    return <PageSection title={text(own ? 'coachingOwn' : 'coaching')}>
+      <p className="text-sm text-muted-foreground">{text('coachingHelp')}</p>
+      {none ? empty() : model!.series[0]!.values.every(value => value === 0)
+        && <p className="text-sm text-muted-foreground">{text('zeroHelp')}</p>}
+      {!none && <ReportChart title={text(own ? 'coachingOwnChart' : 'coachingChart')} monthly
+        periods={model!.periods} series={model!.series} />}
+      <DataTable title={text(own ? 'coachingOwnTable' : 'coachingTable')} table={model!.table} filename={filename('coaching', range)} />
+    </PageSection>;
+  }}</Result>;
 }
 export function RevenueReport({ gymId, userId, range, client }: ReportViewProps) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'revenue', range], staleTime, queryFn: ({ signal }) => client.revenue(range, signal) });

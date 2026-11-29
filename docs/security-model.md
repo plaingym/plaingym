@@ -262,7 +262,11 @@ revision, never the note. An erased member's contacts are deleted and their
 routes return 404. The dashboard's "Follow-ups due" tile also needs
 `leads.manage`, so a coach's dashboard runs none of its reads.
 
-`reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`.
+`reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`
+and `GET /api/reports/coaching`. The coaching answer depends on the viewer: owners
+and admins get every coach's counts, and anyone else only the staff profile linked
+to their own login (none without one), so a coach never sees another coach's ID,
+name or counts.
 `GET /api/reports/members` additionally requires `billing.read`, so only owners
 and admins, or staff assigned both coach and front desk roles, can read member activity and churn.
 Front desk staff alone and member sessions cannot read reports. Reports read only the

@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { attendanceFixture, membersFixture, revenueFixture, fixtureId } from './fixtures.ts';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture, revenueFixture, fixtureId } from './fixtures.ts';
 const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
 const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
 const { build, preview } = webRequire('vite');
@@ -29,7 +29,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     let role = 'owner', mode = 'normal';
     const requested = [];
-    const fixtures = { attendance: attendanceFixture, members: membersFixture, revenue: revenueFixture };
+    const fixtures = { attendance: attendanceFixture, coaching: coachingFixture, members: membersFixture, revenue: revenueFixture };
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: {
@@ -40,7 +40,8 @@ try {
       if (!(report in fixtures)) return route.fulfill({ status: 404 });
       requested.push(report);
       if (mode === 'error') return route.fulfill({ status: 500, json: { error: { message: 'private database detail' } } });
-      const data = structuredClone(fixtures[report]);
+      const data = structuredClone(report === 'coaching' && role === 'coach' ? coachingOwnFixture : fixtures[report]);
+      if (report === 'coaching' && role !== 'coach') data.coaches[1].name = '=Coach ' + 'x'.repeat(160);
       if (report === 'attendance') data.buckets[0].programs[0].programName = '=Program ' + 'x'.repeat(160);
       if (report === 'revenue') data.currencies[0].buckets[0].groups[0].name = '@Plan ' + 'x'.repeat(160);
       if (mode === 'empty') { if (report === 'revenue') data.currencies = []; else data.buckets = []; }
@@ -60,7 +61,7 @@ try {
     await page.getByLabel('Program', { exact: true }).selectOption(fixtureId); await check('attendance-filter');
     await page.getByLabel('Attendance period').selectOption('week');
     await expect(page.getByLabel('Program', { exact: true })).toHaveValue('all'); await check('attendance-week');
-    for (const name of ['Members', 'Revenue']) {
+    for (const name of ['Coaching', 'Members', 'Revenue']) {
       await page.getByRole('tab', { name, exact: true }).click();
       await page.getByRole('table').first().waitFor(); await check(name.toLowerCase());
     }
@@ -74,7 +75,7 @@ try {
     expect(bytes.toString('utf8')).toContain('"-10.00"');
     for (const state of ['error', 'empty']) {
       mode = state; await page.reload();
-      for (const name of ['Attendance', 'Members', 'Revenue']) {
+      for (const name of ['Attendance', 'Coaching', 'Members', 'Revenue']) {
         await page.getByRole('tab', { name, exact: true }).click();
         if (state === 'error') { await page.getByRole('alert').waitFor(); await expect(page.getByText('private database detail')).toHaveCount(0); }
         else await page.getByText('No activity in this range').waitFor();
@@ -82,13 +83,16 @@ try {
       }
     }
     role = 'coach'; mode = 'normal'; requested.length = 0; await page.reload();
-    await page.getByRole('table').waitFor(); expect(await page.getByRole('tab').count()).toBe(1);
+    await page.getByRole('table').waitFor(); expect(await page.getByRole('tab').count()).toBe(2);
     expect(requested).toEqual(['attendance']); await check('coach');
+    await page.getByRole('tab', { name: 'Coaching', exact: true }).click();
+    await page.getByRole('heading', { name: 'Classes you taught' }).waitFor(); await page.getByRole('table').first().waitFor();
+    await check('coach-coaching');
     role = 'front_desk'; requested.length = 0; await page.reload();
     await page.getByText('You do not have permission to view reports.').waitFor(); expect(requested).toEqual([]); await check('front-desk');
     await context.close();
   }
-  console.log('Reports passed at 360px and 1280px: all three views, program filtering, week selection, actual CSV download, empty and error states, coach/front-desk access, overflow, 44px targets and axe.');
+  console.log('Reports passed at 360px and 1280px: all four views, program filtering, week selection, actual CSV download, empty and error states, coach/front-desk access, overflow, 44px targets and axe.');
 } finally {
   clearTimeout(timeout);
   await browser?.close();

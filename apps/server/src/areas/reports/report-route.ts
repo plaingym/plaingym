@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { route } from '../../core/registry.js';
 import type { ReportContext } from './range.js';
 
-/** Shared staff scope and response policy for the three report endpoints. */
+/** Shared staff scope and response policy for the report endpoints; the service sees the staff viewer. */
 export function reportRoute<Q extends z.ZodObject>(
   contract: EndpointContract & { method: 'get'; query: Q }, description: string,
   service: { get(context: ReportContext, query: z.output<Q>): Promise<{ data: unknown }> },
@@ -19,6 +19,7 @@ export function reportRoute<Q extends z.ZodObject>(
     c.header('Cache-Control', 'no-store');
     // Hono cannot infer ComputeInput for an unresolved generic schema; route validation above establishes Q's output.
     const request = c.req as typeof c.req & { valid(target: 'query'): z.output<Q> };
-    return c.json(await service.get({ gymId: context.gym.gymId, timezone: context.gym.timezone, clock: context.clock }, request.valid('query')), 200);
+    return c.json(await service.get({ gymId: context.gym.gymId, timezone: context.gym.timezone, clock: context.clock,
+      staff: { userId: principal.userId, roles: principal.roles } }, request.valid('query')), 200);
   });
 }

@@ -6,8 +6,8 @@ returns attendance grouped by program and calendar period. `reports.read` grants
 access to owners, admins and coaches; front desk staff alone and members cannot read
 reports. Responses carry `Cache-Control: no-store`.
 
-`reportsContracts` in `@plaingym/shared/contracts` holds the route and response
-shape. `reportRangeQuerySchema` validates inclusive `YYYY-MM` months, in order,
+`reportsContracts` in `@plaingym/shared/contracts` holds each report's route and
+response shape. `reportRangeQuerySchema` validates inclusive `YYYY-MM` months, in order,
 with at most 24 months. `reportBuckets` also rejects an end month after the gym's
 current local month using the request clock. It returns monthly buckets by default
 or Monday-based weeks, with exclusive end dates and instants. The first and last
@@ -163,6 +163,35 @@ an `ARRAY` InitPlan supplies payment IDs for indexed refund-history lookups.
 No statement is added per invoice or month.
 The report only reads billing data and requires no extra runtime configuration.
 
+## Coaching
+
+`GET /api/reports/coaching?from=2026-10&to=2026-11` returns, for each gym-local
+month, the classes each coach taught and how many of them were covers. It
+requires `reports.read` (owners, admins and coaches) and sends
+`Cache-Control: no-store`. The range has the same 24-month rules and monthly
+buckets as the other reports; there is no week granularity.
+
+A class counts when its session is `scheduled` (not cancelled), its kind is
+`class` (open mats are left out), it has a coach, and it started in the month
+before the request clock. It counts for the session's coach at the time of the
+read, so swapping a past class's coach moves its count. A cover is a counted
+class with a `covered` cover request whose `covered_by` is that coach: one the
+coach took, or one a manager's coach swap resolved while the request was open.
+
+The answer depends on the viewer: `reportRoute` passes the staff login and roles
+as `ReportContext.staff`. Owners and admins get `scope: 'all'`, listing every
+coach with at least one counted class in the range, by display name and then ID.
+Anyone else gets `scope: 'own'`: only the staff profile linked to their own
+login, listed even with no classes, and never another coach's ID, name or
+counts. A login without a staff profile gets `coaches: []`. Every bucket lists
+each listed coach, zeros included, with `totals` summing its rows.
+
+`createCoachingReportService({ scope })` takes `forGym` (overridable in tests).
+`coaching.query.ts` runs one aggregate statement in one `forGym` call for any
+range: it finds the viewer's profile, filters the gym's sessions, assigns them to
+the sorted bucket starts with `width_bucket` (passed as one array literal, so the
+bind count stays fixed) and checks cover requests per session.
+
 ## Timing and indexes
 
 `timing.test.ts` loads two synthetic gyms through app-role bulk inserts. Each has
@@ -173,13 +202,15 @@ with a July resume, and December freezes. It schedules about three visits a week
 per active, unfrozen member. The gyms use USD and JPY respectively: the schema
 enforces one billing currency per gym.
 
-Each report runs over December alone, all twelve months of 2025, and January
-2024 through December 2025 (24 months, including an empty preceding year), with
-the equally sized second gym present. Tests assert 1 attendance, 1 members and
-4 revenue statements, plus BEGIN, gym context and COMMIT, and a generous **15 s**
-bound per service call. They compare each 24-month result before and after adding
-the second gym and check the underlying readers' rows, IDs and known totals.
-Every measured query and EXPLAIN uses the app role and forced RLS.
+The attendance, members and revenue reports each run over December alone, all
+twelve months of 2025, and January 2024 through December 2025 (24 months,
+including an empty preceding year), with the equally sized second gym present.
+Tests assert 1 attendance, 1 members and 4 revenue statements, plus BEGIN, gym
+context and COMMIT, and a generous **15 s** bound per service call. They compare
+each 24-month result before and after adding the second gym and check the
+underlying readers' rows, IDs and known totals. Every measured query and EXPLAIN
+uses the app role and forced RLS. The coaching report isn't in this fixture:
+`coaching.test.ts` checks its one statement over 24 months on a small gym.
 
 Earlier individual whole-service observations around migration `0028` ranged
 from 7 to 197 ms on a shared workstation (PostgreSQL 18.6, Node 24.22.1).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared fixtures for component tests and the standalone browser check.
-import type { AttendanceReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
+import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
 
 export const fixtureId = '01900000-0000-7000-8000-000000000001';
 const range = { from: '2026-10', to: '2026-11', timezone: 'America/Los_Angeles' };
@@ -17,6 +17,16 @@ export const membersFixture: MembersReportResponse['data'] = { ...range, buckets
   activeAtStart: index === 0 ? 10 : 0, new: 2, imported: 1, cancelled: 3, netChange: 0, activeAtEnd: 10, frozenAtEnd: 2,
   churn: index === 0 ? { numerator: 3, denominator: 10 } : null,
 })) };
+export const coachId = '01900000-0000-7000-8000-00000000000a', otherCoachId = '01900000-0000-7000-8000-00000000000b';
+export const coachingFixture: CoachingReportResponse['data'] = { ...range, scope: 'all',
+  coaches: [{ staffProfileId: coachId, name: 'Avery Coach' }, { staffProfileId: otherCoachId, name: '=Blake, "Coach"' }],
+  buckets: buckets.map((bucket, index) => ({ ...bucket,
+    coaches: [{ staffProfileId: coachId, taught: index === 0 ? 3 : 0, covered: index === 0 ? 1 : 0 },
+      { staffProfileId: otherCoachId, taught: index === 0 ? 2 : 1, covered: 0 }],
+    totals: { taught: index === 0 ? 5 : 1, covered: index === 0 ? 1 : 0 } })) };
+export const coachingOwnFixture: CoachingReportResponse['data'] = { ...coachingFixture, scope: 'own', coaches: [coachingFixture.coaches[0]!],
+  buckets: coachingFixture.buckets.map(bucket => ({ ...bucket, coaches: [bucket.coaches[0]!],
+    totals: { taught: bucket.coaches[0]!.taught, covered: bucket.coaches[0]!.covered } })) };
 export const revenueFixture: RevenueReportResponse['data'] = { ...range, currencies: ['USD', 'JPY', 'KWD'].map(currency => ({ currency,
   buckets: buckets.map((bucket, index) => ({ ...bucket,
     groups: [

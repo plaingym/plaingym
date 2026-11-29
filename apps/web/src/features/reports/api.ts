@@ -14,6 +14,11 @@ export const reportClient = {
     return parseResponse(reportsContracts.members.response,
       checked(await api.GET('/api/reports/members', { params: { query }, ...(signal ? { signal } : {}) }))).data;
   },
+  async coaching(input: ReportRangeQuery, signal?: AbortSignal) {
+    const query = reportsContracts.coaching.query.parse(input);
+    return parseResponse(reportsContracts.coaching.response,
+      checked(await api.GET('/api/reports/coaching', { params: { query }, ...(signal ? { signal } : {}) }))).data;
+  },
   async revenue(input: ReportRangeQuery, signal?: AbortSignal) {
     const query = reportsContracts.revenue.query.parse(input);
     return parseResponse(reportsContracts.revenue.response,

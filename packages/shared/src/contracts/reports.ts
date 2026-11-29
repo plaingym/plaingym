@@ -32,6 +32,17 @@ export const membersReportResponseSchema = z.strictObject({ data: z.strictObject
   buckets: z.array(reportBucketSchema.extend(membersReportCountsSchema.shape)),
 }) });
 export const revenueReportResponseSchema = createRevenueReportResponseSchema(reportRangeQuerySchema, reportBucketSchema);
+export const coachingReportQuerySchema = reportRangeQuerySchema;
+const coachingCounts = { taught: z.int().nonnegative(), covered: z.int().nonnegative() };
+/** `scope: 'own'` answers only for the viewer's own staff profile; owners and admins get `all`. */
+export const coachingReportResponseSchema = z.strictObject({ data: z.strictObject({
+  from: reportMonthSchema, to: reportMonthSchema, timezone: z.string(), scope: z.enum(['all', 'own']),
+  coaches: z.array(z.strictObject({ staffProfileId: idSchema, name: z.string() })),
+  buckets: z.array(reportBucketSchema.extend({
+    coaches: z.array(z.strictObject({ staffProfileId: idSchema, ...coachingCounts })),
+    totals: z.strictObject(coachingCounts),
+  })),
+}) });
 export const reportsContracts = {
   revenue: { method: 'get', path: '/api/reports/revenue',
     permission: { kind: 'staff', capability: 'reports.revenue' },
@@ -43,6 +54,9 @@ export const reportsContracts = {
     permission: { kind: 'staff', capability: 'reports.read' },
     additionalPermissions: [{ kind: 'staff', capability: 'billing.read' }],
     query: membersReportQuerySchema, response: membersReportResponseSchema },
+  coaching: { method: 'get', path: '/api/reports/coaching',
+    permission: { kind: 'staff', capability: 'reports.read' },
+    query: coachingReportQuerySchema, response: coachingReportResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 
 export type ReportRangeQuery = z.infer<typeof reportRangeQuerySchema>;
@@ -51,3 +65,5 @@ export type AttendanceReportQuery = z.infer<typeof attendanceReportQuerySchema>;
 export type AttendanceReportResponse = z.infer<typeof attendanceReportResponseSchema>;
 export type MembersReportQuery = z.infer<typeof membersReportQuerySchema>;
 export type MembersReportResponse = z.infer<typeof membersReportResponseSchema>;
+export type CoachingReportQuery = z.infer<typeof coachingReportQuerySchema>;
+export type CoachingReportResponse = z.infer<typeof coachingReportResponseSchema>;

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { minorUnitsToInput } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
-import type { AttendanceReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
+import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
 import { t } from '../../lib/i18n.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('reports/screens:' + key, values);
-export interface ReportTable { columns: string[]; rows: string[][]; textColumns?: number[]; countColumns?: number[]; dateColumns?: number[] }
+/** Date and month cells keep ISO text (`YYYY-MM-DD`, `YYYY-MM`) for CSV; the table shows readable labels. */
+export interface ReportTable { columns: string[]; rows: string[][]; textColumns?: number[]; countColumns?: number[]; dateColumns?: number[]; monthColumns?: number[] }
 export function defaultRange(timezone: string, now = new Date()): ReportRangeQuery {
   const to = localDate(now, timezone).slice(0, 7);
   const month = Number(to.slice(0, 4)) * 12 + Number(to.slice(5)) - 1 - 11;
@@ -50,6 +51,16 @@ export function attendanceTable(data: AttendanceReportResponse['data'], selected
       return [row(text('allPrograms'), bucket.totals),
         ...programs.map(program => row(program.programName ?? text('unassigned'), program))];
     }) };
+}
+/** Every coach: a row per month and coach. Own scope: a row per month, without the coach column. */
+export function coachingTable(data: CoachingReportResponse['data']): ReportTable {
+  const names = new Map(data.coaches.map(coach => [coach.staffProfileId, coach.name]));
+  const month = (bucket: ReportBucket) => bucket.startDate.slice(0, 7);
+  if (data.scope === 'own') return { monthColumns: [0], columns: [text('monthColumn'), text('taught'), text('covers')], countColumns: [1, 2],
+    rows: data.buckets.map(bucket => [month(bucket), String(bucket.totals.taught), String(bucket.totals.covered)]) };
+  return { monthColumns: [0], columns: [text('monthColumn'), text('coach'), text('taught'), text('covers')], textColumns: [1], countColumns: [2, 3],
+    rows: data.buckets.flatMap(bucket => bucket.coaches.map(row => [month(bucket), names.get(row.staffProfileId) ?? '',
+      String(row.taught), String(row.covered)])) };
 }
 export function revenueTable(data: RevenueReportResponse['data']['currencies'][number]): ReportTable {
   const current = currentPeriod(data.buckets);

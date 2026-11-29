@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { attendanceTable } from './data.js';
-import { attendanceFixture, fixtureId } from './fixtures.js';
+import { attendanceTable, coachingTable } from './data.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, fixtureId } from './fixtures.js';
 
 const second = '01900000-0000-7000-8000-000000000002';
 const data = { ...attendanceFixture, buckets: attendanceFixture.buckets.map((bucket, index) => index === 1 ? bucket : ({ ...bucket,
@@ -31,4 +31,13 @@ it('builds one row per period for a selected program, with zeros where it has no
     ['2026-10-01', '2026-11-01', 'No program', '2', '2'],
     ['2026-11-01', '2026-12-01', 'No program', '0', '0'],
   ]);
+});
+it('builds coaching rows per month and coach for every coach, and per month only for the viewer', () => {
+  const all = coachingTable(coachingFixture);
+  expect(all.rows).toEqual([['2026-10', 'Avery Coach', '3', '1'], ['2026-10', '=Blake, "Coach"', '2', '0'],
+    ['2026-11', 'Avery Coach', '0', '0'], ['2026-11', '=Blake, "Coach"', '1', '0']]);
+  expect(all).toMatchObject({ monthColumns: [0], textColumns: [1], countColumns: [2, 3] });
+  const own = coachingTable(coachingOwnFixture);
+  expect(own.columns).toEqual(['Month', 'Classes taught', 'Covers']);
+  expect(own.rows).toEqual([['2026-10', '3', '1'], ['2026-11', '0', '0']]);
 });
