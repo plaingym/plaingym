@@ -91,7 +91,7 @@ function Instant({ value, timezone }: { value: string; timezone: string }) {
 export function LeadPage({ memberId }: { memberId: string }) {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <LoadingState />;
-  if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
+  if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   if (!session) return <Alert variant="error">{text('noAccess')}</Alert>;
   return <LeadWorkspace key={gym.id + session.userId + memberId} memberId={memberId} timezone={gym.timezone} roles={session.roles} />;

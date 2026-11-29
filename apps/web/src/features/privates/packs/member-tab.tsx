@@ -125,7 +125,7 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
 export function PrivateCreditsTab({ memberId }: ExtensionViewProps) {
   const bootstrap = useBootstrap(), roles = bootstrap.data?.session?.roles ?? [];
   if (bootstrap.isPending) return <LoadingState/>;
-  if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()}/>;
+  if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()}/>;
   if (!memberId || !bootstrap.data || !canStaff(roles, 'billing.read')) return <Alert variant="error">{text('denied')}</Alert>;
   const gym = bootstrap.data.gym;
   return <PrivateCreditsPanel key={gym.id + memberId} gymId={gym.id} memberId={memberId} timezone={gym.timezone}

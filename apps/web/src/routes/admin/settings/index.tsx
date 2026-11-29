@@ -19,7 +19,7 @@ export function SettingsPage() {
   const bootstrap = useBootstrap();
   const roles = bootstrap.data?.session?.roles ?? [], modules = new Set(bootstrap.data?.gym.enabledModules ?? []);
   if (bootstrap.isPending) return <Page><LoadingState label={t('settings/settings:loading')}/></Page>;
-  if (bootstrap.isError) return <Page><ErrorState message={t('settings/settings:error')} onRetry={() => void bootstrap.refetch()}/></Page>;
+  if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState message={t('settings/settings:error')} onRetry={() => void bootstrap.refetch()}/></Page>;
   // Presentation only: each section's API enforces its own permission.
   const sections = orderSettingsSections(createRegistries().settingsSections.forModules(modules)
     .filter((entry) => entry.enabled && entry.permission.kind === 'staff' && canStaff(roles, entry.permission.capability)));

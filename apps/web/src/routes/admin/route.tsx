@@ -8,7 +8,7 @@ import { useBootstrap, useShellServices } from '../../app/context.js';
 import { AdminShell } from '../../app/admin-shell.js';
 import { UpdateBanner } from '../../features/health/update-banner.js';
 import { canStaff } from '@plaingym/shared';
-function AdminLayout() {
+export function AdminLayout() {
   const bootstrap = useBootstrap();
   const services = useShellServices();
   const queryClient = useQueryClient();
@@ -18,7 +18,8 @@ function AdminLayout() {
     window.location.assign('/login');
   } });
   if (bootstrap.isPending) return <main id="main-content" className="px-4 py-6 sm:px-6"><LoadingState /></main>;
-  if (bootstrap.isError) return <main id="main-content" className="px-4 py-6 sm:px-6"><ErrorState title={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
+  // A failed background read keeps the screen and its unsaved input; the error shows only while there is no summary.
+  if (bootstrap.isError && !bootstrap.data) return <main id="main-content" className="px-4 py-6 sm:px-6"><ErrorState title={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
   const { session } = bootstrap.data;
   if (!session) return <Navigate to="/login" replace />;
   if (session.roles.length === 0) return session.member ? <Navigate to="/portal" replace /> : <main id="main-content" className="px-4 py-6 sm:px-6"><Alert variant="error">{t('shell/shell:noAccess')}</Alert></main>;

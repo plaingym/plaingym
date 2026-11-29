@@ -128,7 +128,7 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
 export function HealthPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <p role="status" data-loading>{label('loading')}</p>;
-  if (bootstrap.isError) return <Alert variant="error">{label('loadFailed')}</Alert>;
+  if (bootstrap.isError && !bootstrap.data) return <Alert variant="error">{label('loadFailed')}</Alert>;
   if (!bootstrap.data.session || !canStaff(bootstrap.data.session.roles, 'settings.manage')) return <Alert variant="error">{label('noAccess')}</Alert>;
   return <HealthPanel gymId={bootstrap.data.gym.id} owner={canStaff(bootstrap.data.session.roles, 'integrations.manage')}
     timezone={bootstrap.data.gym.timezone}/>;

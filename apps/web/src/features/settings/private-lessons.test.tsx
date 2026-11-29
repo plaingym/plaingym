@@ -371,6 +371,32 @@ describe('private lesson settings', () => {
       expect(screen.queryByText(unread)).toBeNull();
     } finally { timers.restore(); }
   });
+  it('offers no save while the gym settings can\'t be read after a timed-out save, until a retry succeeds', async () => {
+    const timers = holdTimeouts();
+    let failing = false;
+    client.GET.mockImplementation(async (url: string) => url !== path && failing ? reply(500)
+      : reply(200, { data: url === path ? stored.rules : stored.gym }));
+    try {
+      client.PATCH.mockImplementation(stalledRequests().answer);
+      const user = userEvent.setup(); start();
+      const days = await field('Booking window (days ahead)');
+      const before = timers.held();
+      await user.click(saveButton());
+      await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+      expect(timers.held()).toBeGreaterThan(before);
+      move({ windowDays: 90 }); failing = true;
+      timers.expire();
+      expect(await screen.findByText('The request failed. Please try again.')).toBeDefined();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
+      expect(await screen.findByText(/took too long/)).toBeDefined();
+      await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
+      expect(saveButton().matches(':disabled')).toBe(true);
+      expect(client.PATCH).toHaveBeenCalledTimes(1);
+      failing = false;
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
+    } finally { timers.restore(); }
+  });
   it('reads again when its first read answers after another section has saved', async () => {
     const answered = Promise.withResolvers<void>(), old = stored.rules;
     let reads = 0;

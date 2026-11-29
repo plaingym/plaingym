@@ -272,7 +272,7 @@ export function AvailabilityWorkspace({ timezone, caller, client = availabilityC
 export function AvailabilityPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <LoadingState />;
-  if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
+  if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   return <AvailabilityWorkspace key={gym.id + (session?.userId ?? '')} timezone={gym.timezone}
     caller={{ staffProfileId: session?.staffProfileId ?? null, roles: session?.roles ?? [] }} />;

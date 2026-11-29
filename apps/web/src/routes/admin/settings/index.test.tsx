@@ -12,8 +12,10 @@ import { SettingsPage } from './index.js';
 const server = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../../lib/api.js', async (original) => ({ ...await original<typeof import('../../../lib/api.js')>(), api: server, createApiClient: () => server }));
 const session = vi.hoisted(() => ({ roles: ['owner'] as StaffRole[], general: true }));
+const boot = vi.hoisted(() => ({ isError: false, data: true }));
 vi.mock('../../../app/context.js', () => ({
-  useBootstrap: () => ({ isPending: false, isError: false, data: { gym: { enabledModules: [] }, session: { roles: session.roles } } }),
+  useBootstrap: () => ({ isPending: false, isError: boot.isError, refetch: vi.fn(),
+    data: boot.data ? { gym: { enabledModules: [] }, session: { roles: session.roles } } : undefined }),
   bootstrapKey: ['bootstrap'],
 }));
 // The page's other sections are not under test: the Google section beside one that always shows.
@@ -36,6 +38,7 @@ const emptyStateShown = () => {
 };
 beforeEach(() => {
   google = off; session.roles = ['owner']; session.general = true;
+  boot.isError = false; boot.data = true;
   server.GET.mockReset();
   server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: settings }) : reply(200, { data: google }));
 });
@@ -74,6 +77,17 @@ describe('the settings page and the Google sign-in section', () => {
     section.before(document.createElement('p'));
     await new Promise(resolve => window.requestAnimationFrame(resolve));
     expect(document.activeElement).toBe(link);
+  });
+  it('keeps its sections when a later read of the shell summary fails', async () => {
+    boot.isError = true;
+    page();
+    expect(await screen.findByText('General')).toBeDefined();
+    expect(screen.queryByText('Unable to save or load settings.')).toBeNull();
+  });
+  it('shows its load error while there is no shell summary', () => {
+    boot.isError = true; boot.data = false;
+    page();
+    expect(screen.getByText('Unable to save or load settings.')).toBeDefined();
   });
   it('is registered for owners', () => {
     expect(registration.settingsSections?.[0]).toMatchObject({ id: 'settingsSections.settings.auth', permission: { capability: 'integrations.manage' } });

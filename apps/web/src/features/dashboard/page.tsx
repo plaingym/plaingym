@@ -38,7 +38,7 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
 export function DashboardPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <Page><LoadingState label={label('loading')}/></Page>;
-  if (bootstrap.isError) return <Page><ErrorState message={label('loadFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
+  if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState message={label('loadFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
   if (!bootstrap.data.session || !canStaff(bootstrap.data.session.roles, 'members.read')) return <Page><Alert variant="error">{label('noAccess')}</Alert></Page>;
   return <DashboardPanel key={bootstrap.data.gym.id} gymId={bootstrap.data.gym.id} roles={bootstrap.data.session.roles}/>;
 }

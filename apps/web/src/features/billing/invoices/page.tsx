@@ -69,7 +69,7 @@ function useInvoiceAccess() {
 export function InvoicePage({ invoiceId }: { invoiceId?: string }) {
   const { bootstrap, access, custom, catalog, allowed } = useInvoiceAccess();
   if (bootstrap.isPending) return <Page><LoadingState/></Page>;
-  if (bootstrap.isError) return <Page><ErrorState onRetry={() => void bootstrap.refetch()}/></Page>;
+  if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState onRetry={() => void bootstrap.refetch()}/></Page>;
   if (!bootstrap.data || !allowed) return <Page><EmptyState title={text('denied')}/></Page>;
   return <Page><PageHeader title={text(invoiceId ? 'invoice' : 'title')}/>
     {invoiceId ? <InvoiceDetails key={invoiceId} gymId={bootstrap.data.gym.id} invoiceId={invoiceId} access={access}/>

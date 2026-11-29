@@ -55,7 +55,7 @@ function LeadsBoard({ timezone, client }: { timezone: string; client: LeadClient
 export function LeadsPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <LoadingState />;
-  if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
+  if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   if (!session) return <Alert variant="error">{text('noAccess')}</Alert>;
   return <LeadsWorkspace key={gym.id + session.userId} timezone={gym.timezone} roles={session.roles} />;

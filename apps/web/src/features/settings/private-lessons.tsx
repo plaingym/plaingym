@@ -197,7 +197,7 @@ export function PrivateLessonSettings() {
           </div>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button type="submit" disabled={query.isFetching || query.isError || saved.revision < gym.settings.revision}>{text('save')}</Button>
+          <Button type="submit" disabled={query.isFetching || query.isError || gym.failed || saved.revision < gym.settings.revision}>{text('save')}</Button>
           <Button type="button" variant="outline" onClick={reload}>{text('reload')}</Button>
         </div>
       </fieldset>

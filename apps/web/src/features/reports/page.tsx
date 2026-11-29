@@ -87,7 +87,7 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
 export function ReportsPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <LoadingState />;
-  if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
+  if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   if (!session) return <Alert variant="error">{text('noAccess')}</Alert>;
   return <ReportsWorkspace key={gym.id + session.userId} gymId={gym.id} userId={session.userId} timezone={gym.timezone} roles={session.roles} />;

@@ -183,7 +183,7 @@ function ExportPanel({ gymId }: { gymId: string }) {
 export function ImportsPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <Page><LoadingState label={label('loading')}/></Page>;
-  if (bootstrap.isError) return <Page><ErrorState message={label('requestFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
+  if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState message={label('requestFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
   const roles = bootstrap.data.session?.roles ?? [], gymId = bootstrap.data.gym.id;
   if (!canStaff(roles, 'data.export') && !canStaff(roles, 'settings.manage')) return <Page><Alert variant="error">{label('noAccess')}</Alert></Page>;
   return <Page className="max-w-4xl"><PageHeader title={label('title')}/>
