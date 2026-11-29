@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as c from '@plaingym/shared/contracts';
 import { Alert } from '../../components/ui/alert.js';
@@ -87,7 +87,9 @@ function DeleteHousehold({ household, onDeleted }: { household: c.Household; onD
     <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(() => memberRequest(c.membersContracts.deleteHousehold.response, `/api/households/${household.id}`, 'DELETE', { revision: household.revision }), onDeleted)}>{text('deleteHousehold')}</Button><ErrorMessage error={state.error}/>
   </div>;
 }
-/** How often the panel reads a lock again once this device's clock says it ended but the server still holds it. */
+/** How soon after a lock's end by this device's clock the panel reads it a second time. */
+const pinLockFirstRecheckMs = 2_000;
+/** The longest the panel otherwise waits between reads of a lock, before its end and after. */
 const pinLockRecheckMs = 30_000;
 function PinForm({ household, gymId }: { household: c.Household; gymId: string }) {
   const [pin, setPin] = useState(''), state = useMemberSave(), { instantLabel } = useGymTime();
@@ -98,19 +100,38 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
   const lock = useQuery({ queryKey: ['members', gymId, 'household-pin-lock', household.id], enabled: household.pinSet,
     queryFn: ({ signal }) => memberRequest(c.householdPinLockResponseSchema, `/api/households/${household.id}/pin-lock`, 'GET', undefined, signal) });
   const lockedUntil = household.pinSet ? lock.data?.data.lockedUntil ?? null : null;
-  // A lock ends on its own: at its end by this device's clock the notice goes and the lock is read again, so a
-  // profile left open never shows an ended lock. The server answers a lock only while it holds it, so a fresh answer
-  // with the same end shows the notice again (this device's clock runs ahead), and the lock is read again every
-  // `pinLockRecheckMs` until it answers no lock or another end.
+  // A lock ends on its own, and this device's clock may be off, so an open panel keeps reading it. Before the end by
+  // this clock it reads at least every `pinLockRecheckMs` (a clock behind the server's would otherwise show an ended
+  // lock until it caught up). At that end the notice goes until a read answers. The server answers a lock only while
+  // it holds it, so the same end shows the notice again (this clock runs ahead); the lock is then read after
+  // `pinLockFirstRecheckMs` and every `pinLockRecheckMs`. Those later reads, like the ones before the end, leave the
+  // notice as it is until one answers no lock or another end, also when one fails.
   const [ended, setEnded] = useState<{ until: string; at: number } | null>(null), refetchLock = lock.refetch;
-  const dataAt = lock.dataUpdatedAt, rechecking = lockedUntil !== null && ended?.until === lockedUntil;
+  const dataAt = lock.dataUpdatedAt, latestDataAt = useRef(dataAt);
+  useEffect(() => { latestDataAt.current = dataAt; }, [dataAt]);
   useEffect(() => {
     if (!lockedUntil) return;
-    const timer = setTimeout(() => { setEnded({ until: lockedUntil, at: dataAt }); void refetchLock(); },
-      rechecking ? pinLockRecheckMs : Math.min(Math.max(Date.parse(lockedUntil) - Date.now(), 0), 2 ** 31 - 1));
+    let timer: ReturnType<typeof setTimeout>;
+    // A read replaces one still in flight, so a read that never answers doesn't stop the later ones. Only the first
+    // after the end joins the read at the end instead, rather than restarting it so soon.
+    const afterEnd = (delay: number) => { timer = setTimeout(() => {
+      void refetchLock({ cancelRefetch: delay !== pinLockFirstRecheckMs });
+      afterEnd(pinLockRecheckMs);
+    }, delay); };
+    const beforeEnd = () => {
+      const remaining = Math.max(Date.parse(lockedUntil) - Date.now(), 0);
+      timer = setTimeout(() => {
+        if (remaining > pinLockRecheckMs) { void refetchLock(); beforeEnd(); return; }
+        setEnded({ until: lockedUntil, at: latestDataAt.current });
+        void refetchLock();
+        afterEnd(pinLockFirstRecheckMs);
+      }, Math.min(remaining, pinLockRecheckMs));
+    };
+    beforeEnd();
     return () => clearTimeout(timer);
-  }, [lockedUntil, refetchLock, rechecking, dataAt, ended]);
-  const locked = lockedUntil !== null && !(rechecking && dataAt <= ended.at);
+  }, [lockedUntil, refetchLock]);
+  // Only the answer held at the end is hidden. A later one shows, also when this clock stamps it earlier (set back).
+  const locked = lockedUntil !== null && !(ended?.until === lockedUntil && dataAt === ended.at);
   const submit = (clear: boolean) => { setSaved(null); setLockCleared(false); void state.save(async () => {
     const result = await memberRequest(c.setHouseholdPinResponseSchema, `/api/households/${household.id}/pin`, 'PUT', c.setHouseholdPinRequestSchema.parse({ revision: household.revision, pin: clear ? null : pin }));
     setSaved({ cleared: clear, shared: result.sharedPin });

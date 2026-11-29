@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { ShellBootstrap } from '../../app/services.js';
@@ -271,7 +271,7 @@ describe('member admin UI', () => {
       expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
       expect(screen.getByText('A PIN is set.')).toBeDefined();
     });
-    it('shows a lock again that the server still answers after this device\'s clock says it ended, and reads it every 30 seconds', async () => {
+    it('shows a lock again that the server still answers after this device\'s clock says it ended, and reads it after 2 seconds and then every 30 seconds', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         // The server's clock is behind this device's: every read answers the same end, one second ahead of when the panel opened.
@@ -291,9 +291,124 @@ describe('member admin UI', () => {
         expect(await screen.findByText(notice)).toBeDefined();
         expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
         expect(reads()).toBe(before + 1);
+        await vi.advanceTimersByTimeAsync(2_000);
+        await waitFor(() => expect(reads()).toBe(before + 2));
+        await vi.advanceTimersByTimeAsync(27_000);
+        expect(reads()).toBe(before + 2);
+        await vi.advanceTimersByTimeAsync(3_000);
+        await waitFor(() => expect(reads()).toBe(before + 3));
+        expect(screen.getByText(notice)).toBeDefined();
+      } finally { vi.useRealTimers(); }
+    });
+    it.each([['after', 1000], ['before', 90_000]])('keeps the notice and Clear lock shown through a recheck %s the lock\'s end, while it is in flight and when it fails', async (side, remaining) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const lockedUntil = new Date(Date.now() + remaining).toISOString();
+        let gate: Promise<void> = Promise.resolve();
+        answer(async () => { await gate; return { data: { lockedUntil } }; });
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        if (side === 'after') {
+          // The read at the end hides the notice until it answers; the rechecks start after that.
+          const first = reads();
+          await vi.advanceTimersByTimeAsync(remaining);
+          await waitFor(() => expect(reads()).toBe(first + 1));
+          expect(await screen.findByText(notice)).toBeDefined();
+        }
+        const delay = side === 'after' ? 2_000 : 30_000, before = reads();
+        let fail = () => {};
+        gate = new Promise((_, reject) => { fail = () => reject(new ApiError(500, 'internal')); });
+        await vi.advanceTimersByTimeAsync(delay);
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        expect(screen.getByText(notice)).toBeDefined();
+        expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
+        await act(async () => { fail(); await vi.advanceTimersByTimeAsync(100); });
+        expect(screen.getByText(notice)).toBeDefined();
+        expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
+        // A failed read doesn't stop the rechecks, and the next one is held and answered the same way.
+        let open = () => {};
+        gate = new Promise((resolve) => { open = resolve; });
         await vi.advanceTimersByTimeAsync(30_000);
         await waitFor(() => expect(reads()).toBe(before + 2));
+        expect(screen.getByText(notice)).toBeDefined();
+        await act(async () => { open(); await vi.advanceTimersByTimeAsync(100); });
+        expect(screen.getByText(notice)).toBeDefined();
+        expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
+      } finally { vi.useRealTimers(); }
+    });
+    // The read at this device's end is 1 second after opening, the next 2 seconds later and then 30 seconds after that.
+    it.each([[1.5, 3_000, 2], [10, 33_000, 3]])('drops the notice, with this device\'s clock %s seconds ahead, at the first read after the server lifts the lock', async (ahead, gone, rechecks) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        // The end is 1 second away by this device's clock; the server holds the lock for `ahead` seconds more.
+        const start = Date.now(), lockedUntil = new Date(start + 1000).toISOString();
+        answer(() => ({ data: { lockedUntil: Date.now() < start + 1000 + ahead * 1000 ? lockedUntil : null } }));
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
         expect(await screen.findByText(notice)).toBeDefined();
+        const before = reads();
+        await vi.advanceTimersByTimeAsync(start + gone - 500 - Date.now());
+        await waitFor(() => expect(reads()).toBe(before + rechecks - 1));
+        expect(await screen.findByText(notice)).toBeDefined();
+        await vi.advanceTimersByTimeAsync(start + gone + 500 - Date.now());
+        await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+        expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(reads()).toBe(before + rechecks);
+      } finally { vi.useRealTimers(); }
+    });
+    it('shows the notice on a read that lands after this device\'s clock is set back', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const lockedUntil = new Date(Date.now() + 1000).toISOString();
+        answer(() => ({ data: { lockedUntil } }));
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        const before = reads();
+        await vi.advanceTimersByTimeAsync(1000);
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        expect(await screen.findByText(notice)).toBeDefined();
+        vi.setSystemTime(Date.now() - 600_000);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+        expect(reads()).toBe(before + 2);
+        expect(screen.getByText(notice)).toBeDefined();
+        expect(screen.getByRole('button', { name: 'Clear lock' })).toBeDefined();
+      } finally { vi.useRealTimers(); }
+    });
+    it.each([['after', 1000, 2_000], ['before', 90_000, 30_000]])('replaces a read that never answers with the next recheck %s the lock\'s end', async (side, remaining, delay) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const lockedUntil = new Date(Date.now() + remaining).toISOString();
+        let current = (): Lock | Promise<Lock> => ({ data: { lockedUntil } });
+        answer(() => current());
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        if (side === 'after') {
+          const first = reads();
+          await vi.advanceTimersByTimeAsync(remaining);
+          await waitFor(() => expect(reads()).toBe(first + 1));
+          expect(await screen.findByText(notice)).toBeDefined();
+        }
+        const before = reads();
+        current = () => new Promise<Lock>(() => {});
+        await vi.advanceTimersByTimeAsync(delay);
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        current = () => ({ data: { lockedUntil: null } });
+        await vi.advanceTimersByTimeAsync(30_000);
+        await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+        expect(reads()).toBe(before + 2);
+      } finally { vi.useRealTimers(); }
+    });
+    it('drops the notice within 30 seconds of the lock\'s end with this device\'s clock 60 seconds behind', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        // The server lifts the lock in 5 seconds; this device's clock puts that end 65 seconds away.
+        const start = Date.now(), lockedUntil = new Date(start + 65_000).toISOString();
+        answer(() => ({ data: { lockedUntil: Date.now() < start + 5_000 ? lockedUntil : null } }));
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        await vi.advanceTimersByTimeAsync(start + 35_000 - Date.now());
+        await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+        expect(screen.queryByRole('button', { name: 'Clear lock' })).toBeNull();
       } finally { vi.useRealTimers(); }
     });
     it('shows no notice without a lock in force, and the PIN form works', async () => {
