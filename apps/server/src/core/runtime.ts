@@ -43,6 +43,8 @@ import { createNotSeenRead } from '../areas/dashboard/not-seen.js';
 import { configureBillingDashboard } from '../areas/dashboard/billing.routes.js';
 import { createSkippedCollectionsProvider } from '../areas/dashboard/billing.js';
 import { createFollowUpsDueProvider } from '../areas/dashboard/leads.js';
+import { createCoverRequestsProvider } from '../areas/dashboard/cover.js';
+import { configureCoverNotice, createCoverNotice } from '../areas/schedule/cover.notices.js';
 import { configureImportStep } from '../areas/setup/import-step.js';
 import { createSetupRoutes } from '../areas/setup/setup.routes.js';
 import { configureGoLive } from '../areas/settings/go-live.js';
@@ -348,6 +350,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // A cancelled private lesson emails the booker and the instructor from its own job; without SMTP neither is sent.
   configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, clock,
     prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) }));
+  // A class cover request emails the gym's other staff, and a cover emails the coach who asked; the cover change queues the
+  // job in its own transaction. Without SMTP neither is sent.
+  configureCoverNotice(createCoverNotice({ jobs: queue, accounts, clock,
+    prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) }));
   // The public drop-in page shows the price of the charge type the gym chose in settings. The private lesson page uses
   // the same admission and waivers.
   const publicPages = configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish,
@@ -499,7 +505,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     createDisputeAlertProvider(), createCheckoutDebitReviewProvider(), createPinLimitWidgetProvider(),
     createPortalConfirmationWidgetProvider(),
     createSkippedCollectionsProvider({ settings, paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) }),
-    createFollowUpsDueProvider({ settings })]);
+    createFollowUpsDueProvider({ settings }), createCoverRequestsProvider({ settings })]);
   configurePaymentDelivery({ notifications: billing.notifications, detachCard,
     adoptCustomer: async (gymId, customerId) => (await requirePayments(gymId)).adoptCustomer(customerId) });
   // Portal billing seals its Checkout return into the signed-link receipt cookie, so both share one key.
