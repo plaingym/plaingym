@@ -269,9 +269,101 @@ describe('households that pay at the gym, with PostgreSQL', () => {
   });
 });
 
+describe('two assignments to one household at once, with PostgreSQL', () => {
+  /** On 31 March, A starts 15 March and B 16 March: four one-off invoices, each due over seven days ago. */
+  async function two(f: Fixture) {
+    f.clock.set('2028-03-31T17:00:00Z');
+    const a = await assignPlan(f, '2028-03-15', '2028-04-15');
+    const ofA = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+    const b = await assignPlan(f, '2028-03-16', '2028-04-16');
+    const ofB = (await f.read()).invoices.filter(row => row.kind === 'one_off' && !ofA.some(bill => bill.id === row.id));
+    expect(ofA).toHaveLength(2); expect(ofB).toHaveLength(2);
+    return { a, b, ofA, ofB };
+  }
+  async function allPaid(f: Fixture, bills: readonly { id: string }[], create: { mock: { calls: unknown[] } }) {
+    const rows = await f.read();
+    for (const bill of bills) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid', needsReview: false });
+      expect(rows.attempts.filter(row => row.invoiceId === bill.id)).toHaveLength(1);
+    }
+    expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
+    expect(create.mock.calls).toHaveLength(bills.length);
+  }
+  it('each charges its own invoices when the later one collects first', async () => {
+    const f = await fixture({ dueOn: '2028-05-01' });
+    const { a, b, ofA, ofB } = await two(f);
+    const create = vi.spyOn(f.provider, 'createCharge');
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })).toEqual({ attempted: 2, errors: [] });
+    const rows = await f.read();
+    for (const bill of ofA) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open', needsReview: false });
+      expect(rows.attempts.some(row => row.invoiceId === bill.id)).toBe(false);
+    }
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: a.id })).toEqual({ attempted: 2, errors: [] });
+    await allPaid(f, [...ofA, ...ofB], create);
+  });
+  it('each charges its own invoices when both collect at the same time', async () => {
+    const f = await fixture({ dueOn: '2028-05-01' });
+    const { a, b, ofA, ofB } = await two(f);
+    const create = vi.spyOn(f.provider, 'createCharge');
+    expect(await Promise.all([f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: a.id }),
+      f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })]))
+      .toEqual([{ attempted: 2, errors: [] }, { attempted: 2, errors: [] }]);
+    await allPaid(f, [...ofA, ...ofB], create);
+  });
+  it('leaves another assignment\'s invoices alone for 15 minutes, and holds them after', async () => {
+    for (const [at, kept] of [['2028-03-31T17:15:00.000Z', true], ['2028-03-31T17:15:00.001Z', false]] as const) {
+      const f = await fixture({ dueOn: '2028-05-01' });
+      f.clock.set('2028-03-31T17:00:00Z');
+      await assignPlan(f, '2028-03-15', '2028-04-15');
+      const ofA = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+      expect(ofA).toHaveLength(2);
+      f.clock.set(at);
+      const b = await assignPlan(f, '2028-03-16', '2028-04-16');
+      expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })).toEqual({ attempted: 2, errors: [] });
+      const rows = await f.read();
+      for (const bill of ofA) {
+        expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open', needsReview: !kept });
+        expect(held(rows, bill.id)).toHaveLength(kept ? 0 : 1);
+        expect(rows.attempts.some(row => row.invoiceId === bill.id)).toBe(false);
+      }
+    }
+  });
+});
+
 describe('a gym with no Stripe key, with PostgreSQL', () => {
   const keyless = (f: Fixture) => createChargeRunner({ ...f.serviceOptions, transitions: f.transitions,
     async payments() { return f.provider; }, paymentsConfigured: async () => false });
+  it('charges no priced invoice when an assignment collects, named or not', async () => {
+    for (const named of [true, false]) {
+      const f = await fixture({ dueOn: '2028-04-01', now: '2028-03-31T17:00:00Z' });
+      const m = await assignPlan(f, '2028-03-31', '2028-04-30');
+      const create = vi.spyOn(f.provider, 'createCharge');
+      const runner = keyless(f);
+      expect(await (named ? runner.collectAssigned(f.gymId, f.home.id, { membershipId: m.id })
+        : runner.collectAssigned(f.gymId, f.home.id))).toEqual({ attempted: 0, errors: [] });
+      expect(create).not.toHaveBeenCalled();
+      const rows = await f.read();
+      const fresh = rows.invoices.filter(row => row.kind === 'one_off');
+      expect(fresh).toHaveLength(2);
+      expect(fresh.every(row => row.status === 'open' && !row.needsReview)).toBe(true);
+      expect(rows.attempts).toEqual([]);
+      expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
+    }
+  });
+  it('still settles an assignment\'s $0 invoice when it collects', async () => {
+    const f = await fixture({ dueOn: '2028-04-01', now: '2028-03-31T17:00:00Z' });
+    const m = await assignPlan(f, '2028-03-31', '2028-04-30');
+    const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+    expect(fresh).toHaveLength(2);
+    const [free, priced] = fresh;
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ amountCents: 0 }).where(eq(invoices.id, free!.id)));
+    expect(await keyless(f).collectAssigned(f.gymId, f.home.id, { membershipId: m.id })).toEqual({ attempted: 1, errors: [] });
+    const rows = await f.read();
+    expect(rows.invoices.find(row => row.id === free!.id)).toMatchObject({ status: 'paid' });
+    expect(rows.invoices.find(row => row.id === priced!.id)).toMatchObject({ status: 'open' });
+    expect(rows.attempts).toEqual([]);
+  });
   it('reads none of its households\' card invoices in the daily run', async () => {
     const f = await fixture();
     await addHouseholds(f, 200);

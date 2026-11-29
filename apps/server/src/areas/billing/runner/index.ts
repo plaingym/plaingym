@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNull, lt, lte, ne, notExists, or } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNull, lt, lte, ne, notExists, or } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoiceLineItems, invoices, memberships, paymentAttempts, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { addDays, localDate } from '@plaingym/shared/time';
@@ -38,6 +38,11 @@ export const retryJob = 'billing.runner.retry';
 const reserved = 'billing.runner.reserved', retryExtended = 'billing.runner.retry_extended';
 /** Consecutive provider outage errors that stop the daily collection, and how long its continuation waits. */
 const outageLimit = 3, continueAfterMs = 3_600_000;
+/**
+ * Another assignment's invoices created this recently are that assignment's collection's to charge or leave; the daily
+ * run holds what it leaves. As long as the runner's default `staleAfterMs`.
+ */
+const assignmentWindowMs = 15 * 60_000;
 
 export interface RunnerOptions {
   scope?: typeof forGym;
@@ -257,19 +262,24 @@ export function createChargeRunner(options: RunnerOptions) {
     or(eq(invoices.kind, 'cycle'), assignmentInvoiceCondition(tx)), payerCollects(tx),
     notExists(tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, invoices.gymId),
       eq(auditEvents.action, 'billing.invoice.review_released'), eq(auditEvents.targetId, invoices.id)))));
+  /** The lines of an invoice that belong to the assignment's membership. */
+  const membershipLines = (tx: Transaction, membershipId: string) => tx.select({ id: invoiceLineItems.id }).from(invoiceLineItems)
+    .where(and(eq(invoiceLineItems.gymId, invoices.gymId), eq(invoiceLineItems.invoiceId, invoices.id),
+      eq(invoiceLineItems.membershipId, membershipId)));
   /** Leaves out what an assignment issued: each invoice with a line of that membership, or that one invoice. */
   const notIssued = (tx: Transaction, issued: AssignmentIssued) => 'invoiceId' in issued ? ne(invoices.id, issued.invoiceId)
-    : notExists(tx.select({ id: invoiceLineItems.id }).from(invoiceLineItems).where(and(eq(invoiceLineItems.gymId, invoices.gymId),
-      eq(invoiceLineItems.invoiceId, invoices.id), eq(invoiceLineItems.membershipId, issued.membershipId))));
+    : notExists(membershipLines(tx, issued.membershipId));
+  /** What an assignment issued: each invoice with a line of that membership, or that one invoice. */
+  const issuedBy = (tx: Transaction, issued: AssignmentIssued) => 'invoiceId' in issued ? eq(invoices.id, issued.invoiceId)
+    : exists(membershipLines(tx, issued.membershipId));
   /**
    * Holds each invoice `needsOverdueReview` matches, one short transaction and one audit row each. With a household,
-   * only that household's invoices: all but those the assignment issued (`except`), or those issued before
-   * `issuedBefore`.
+   * only that household's invoices created before `issuedBefore`, but those the assignment issued (`except`).
    */
   async function holdOverdue(gymId: string, today: string,
-    household?: { id: string } & ({ except: AssignmentIssued } | { issuedBefore: Date })) {
+    household?: { id: string; issuedBefore: Date; except?: AssignmentIssued }) {
     const only = (tx: Transaction) => household ? and(needsOverdueReview(tx, today), eq(invoices.householdId, household.id),
-      'except' in household ? notIssued(tx, household.except) : lt(invoices.createdAt, household.issuedBefore))
+      lt(invoices.createdAt, household.issuedBefore), household.except ? notIssued(tx, household.except) : undefined)
       : needsOverdueReview(tx, today);
     const overdue = await scope(gymId, tx => tx.select({ id: invoices.id }).from(invoices).where(only(tx)));
     for (const bill of overdue) await scope(gymId, async tx => {
@@ -282,15 +292,20 @@ export function createChargeRunner(options: RunnerOptions) {
     // An assignment can reach a household whose earlier invoices nobody held, such as one that paid at the gym until
     // now: the run holds those first, as its daily run would, so only staff release one for charging. What this
     // assignment issued is never held, so a membership that starts in the past (its invoices fall due on its start
-    // date) is still charged when it is assigned. A caller that names nothing leaves out invoices issued in the last
-    // seven days instead, which waited no longer than the run's grace.
-    const gym = await options.settings.get(gymId), now = clock.now();
-    if (gym.billingEnabled && await paymentsConfigured(gymId)) await holdOverdue(gymId, localDate(now, gym.timezone),
-      issued ? { id: householdId, except: issued }
-        : { id: householdId, issuedBefore: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) });
+    // date) is still charged when it is assigned. An invoice it didn't issue that was created in the last 15 minutes,
+    // such as another assignment's, is neither held nor charged: that assignment's own collection runs right after its commit, and the daily run holds
+    // one it leaves open and overdue, so two assignments at once each charge their own invoices in either order. A
+    // caller that names nothing leaves out invoices issued in the last seven days instead, which waited no longer than
+    // the run's grace. With no Stripe key nothing is held and only $0 invoices are read, as in the daily run.
+    const gym = await options.settings.get(gymId), now = clock.now(), stripe = await paymentsConfigured(gymId);
+    const since = new Date(now.getTime() - (issued ? assignmentWindowMs : 7 * 24 * 60 * 60 * 1000));
+    if (gym.billingEnabled && stripe) await holdOverdue(gymId, localDate(now, gym.timezone),
+      { id: householdId, issuedBefore: since, ...(issued ? { except: issued } : {}) });
     const due = await scope(gymId, async tx => {
       const rows = await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.householdId, householdId),
-        eq(invoices.kind, 'one_off'), eq(invoices.status, 'open'), eq(invoices.needsReview, false)))
+        eq(invoices.kind, 'one_off'), eq(invoices.status, 'open'), eq(invoices.needsReview, false),
+        issued ? or(issuedBy(tx, issued), lt(invoices.createdAt, since)) : undefined,
+        stripe ? undefined : eq(invoices.amountCents, 0)))
         .orderBy(asc(invoices.dueOn), asc(invoices.id));
       const eligible = [];
       for (const row of rows) if (await isAssignmentInvoice(tx, row.id) && !(await tx.select({ id: paymentAttempts.id })
