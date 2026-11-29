@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { uuidv7 } from '@plaingym/db';
+import { invoices, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { staffRoles } from '@plaingym/shared';
@@ -135,6 +136,40 @@ describe('billing dashboard through production route composition and PostgreSQL'
         expect(await provider.read(context(f))).toMatchObject({ count: 1,
           items: [{ href: `/admin/billing/invoices/${small.id}`, label: expect.stringContaining('— below the card minimum.') }] });
     });
+    it('lists a held invoice of a household that pays at the gym as held for review, changing nothing', async () => {
+      const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
+      const held = { ...cycle, householdId: cash.id, needsReview: true };
+      const owed = await f.invoice({ ...held, amountCents: 8000 });
+      const small = await f.invoice({ ...held, amountCents: 30, dueOn: '2026-10-30' });
+      await f.invoice({ ...held, amountCents: 8000, dueOn: '2026-11-01' }); // Not due yet.
+      await f.invoice({ ...held, amountCents: 8000, status: 'paid', dueOn: '2026-10-29' });
+      await f.invoice({ ...held, amountCents: 0, dueOn: '2026-10-28' });
+      await f.invoice({ householdId: cash.id, needsReview: true, amountCents: 8000, dueOn: '2026-10-27' }); // A charge.
+      // Whole rows: status, hold, revision and every other column stay as they were.
+      const snapshot = () => database.forGym(f.gymId, tx => tx.select().from(invoices).orderBy(asc(invoices.id)));
+      const before = await snapshot();
+      const widget = await createSkippedCollectionsProvider(services).read(context(f));
+      expect(widget).toMatchObject({ count: 2, items: [
+        { href: `/admin/billing/invoices/${small.id}`, label: expect.stringContaining('— held for review.') },
+        { href: `/admin/billing/invoices/${owed.id}`, label: expect.stringContaining('— held for review.') }] });
+      expect(await snapshot()).toEqual(before);
+      // Released, it is listed for its household again.
+      await database.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: false }).where(eq(invoices.id, owed.id)));
+      const released = await snapshot();
+      const after = await createSkippedCollectionsProvider(services).read(context(f));
+      expect(after?.items?.find(item => item.href.endsWith(owed.id))?.label).toContain('— pays at the gym.');
+      expect(await snapshot()).toEqual(released);
+    });
+    it('leaves held invoices of a card household off while a Stripe key is saved, and lists them without one', async () => {
+      const f = await fixture('USD');
+      const held = await f.invoice({ ...cycle, amountCents: 8000, needsReview: true });
+      await f.invoice({ ...cycle, amountCents: 30, needsReview: true, dueOn: '2026-10-30' });
+      expect(await createSkippedCollectionsProvider(services).read(context(f))).toBeNull();
+      const all = await createSkippedCollectionsProvider(noKey).read(context(f));
+      expect(all?.count).toBe(2);
+      expect(all?.items?.find(item => item.href.endsWith(held.id))?.label).toContain('— held for review.');
+      expect(all?.items?.every(item => item.label.includes('— held for review.'))).toBe(true);
+    });
     it('caps the list at 20 while counting all 25, and hides it while billing is off', async () => {
       const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
       for (let day = 1; day <= 25; day++)
@@ -197,7 +232,7 @@ describe('billing dashboard through production route composition and PostgreSQL'
     const data = await read(f);
     expect(data.widgets.find(w => w.id === 'mrr')).toMatchObject({ money: { amountCents: 10000 } });
   });
-  it('fails closed on a relevant currency mismatch but does not inspect unrelated settled history', async () => {
+  it('shows the metrics as unavailable on a relevant currency mismatch but does not inspect unrelated settled history', async () => {
     const f = await fixture('CAD');
     // Model settings changing between their read and the aggregate, without bypassing the currency FK.
     const staleSettings = { async get(gymId: string) { return { ...await settings.get(gymId), currency: 'USD' }; } };
@@ -206,7 +241,11 @@ describe('billing dashboard through production route composition and PostgreSQL'
     await f.invoice({ status: 'paid', dueOn: '2020-01-01' });
     expect((await dashboard.get(context)).data.widgets.find(widget => widget.id === 'mrr')).toHaveProperty('money.amountCents', 0);
     await f.membership();
-    await expect(dashboard.get(context)).rejects.toMatchObject({ code: 'unavailable' });
+    const result = await dashboard.get(context);
+    expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
+    expect(result.data.widgets.map(widget => [widget.id, widget.status])).toEqual(
+      [['mrr', 'unavailable'], ['past_due', 'unavailable'], ['upcoming_charges', 'unavailable']]);
+    expect(result.data).not.toHaveProperty('refundsOwed');
   });
   for (const role of staffRoles) it(`enforces billing.read for ${role}`, async () => {
     const f = await fixture();

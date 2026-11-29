@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   matDashboardResponseSchema, billingDashboardResponseSchema, dashboardContracts,
-  extensionDashboardWidgetSchema,
+  extensionDashboardWidgetSchema, billingRefundsOwedSchema,
 } from './index.js';
 import { canStaff, staffRoles } from '../permissions.js';
 
@@ -22,6 +22,15 @@ describe('dashboard contracts', () => {
     expect(billingDashboardResponseSchema.safeParse({ data: { ...response.data, currency: 'USD' } }).success).toBe(false);
     expect(billingDashboardResponseSchema.safeParse({ data: { ...response.data, widgets: [{ ...moneyWidget,
       money: { amountCents: 10.1, currency: 'CAD' } }] } }).success).toBe(false);
+  });
+  it('keeps the cash owed back to a positive count with one total per currency, in any currency', () => {
+    const owed = { count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] };
+    expect(billingRefundsOwedSchema.parse(owed)).toEqual(owed);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 0 }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, totals: [] }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ count: 2, totals: [owed.totals[0], { amountCents: 100, currency: 'USD' }] }).success).toBe(false);
+    const response = { data: { generatedAt, currency: 'CAD', widgets: [moneyWidget], refundsOwed: owed } };
+    expect(billingDashboardResponseSchema.parse(response)).toEqual(response);
   });
   it('rejects backwards upcoming-charge ranges and duplicate widget identities', () => {
     const upcoming = { id: 'upcoming_charges', titleKey: 'dashboard.upcoming', status: 'ready',

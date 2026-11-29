@@ -44,15 +44,19 @@ DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>>
       const gym = await services.settings.get(context.gymId), today = localDate(context.clock.now(), gym.timezone);
       const stripe = gym.billingEnabled && await stripeSaved(context.gymId);
       const { rows, total } = gym.billingEnabled ? await (services.scope ?? forGym)(context.gymId, async tx => {
-        // Without a Stripe key every household pays at the gym, so every due invoice is listed.
+        const manualHousehold = () => exists(tx.select({ id: households.id }).from(households)
+          .where(and(eq(households.gymId, invoices.gymId), eq(households.id, invoices.householdId),
+            eq(households.collection, 'manual'))));
+        // Without a Stripe key every household pays at the gym, so every due invoice is listed, held or not. With one,
+        // an invoice held for review is listed only when its household pays at the gym: staff collect it in person.
         const filter = and(eq(invoices.gymId, context.gymId), eq(invoices.currency, gym.currency),
-          inArray(invoices.status, ['open', 'past_due']), gt(invoices.amountCents, 0), eq(invoices.needsReview, false),
+          inArray(invoices.status, ['open', 'past_due']), gt(invoices.amountCents, 0),
           lte(invoices.dueOn, today), or(eq(invoices.kind, 'cycle'), assignmentInvoiceCondition(tx)),
-          stripe ? or(skippedAmountCondition(gym.currency), exists(tx.select({ id: households.id }).from(households)
-            .where(and(eq(households.gymId, invoices.gymId), eq(households.id, invoices.householdId),
-              eq(households.collection, 'manual'))))) : undefined);
+          stripe ? or(and(eq(invoices.needsReview, false), or(skippedAmountCondition(gym.currency), manualHousehold())),
+            and(eq(invoices.needsReview, true), manualHousehold())) : undefined);
         const [result] = await tx.select({ total: count() }).from(invoices).where(filter);
-        const rows = await tx.select({ id: invoices.id, number: invoices.number, amountCents: invoices.amountCents, currency: invoices.currency })
+        const rows = await tx.select({ id: invoices.id, number: invoices.number, amountCents: invoices.amountCents,
+          currency: invoices.currency, needsReview: invoices.needsReview })
           .from(invoices).where(filter).orderBy(asc(invoices.dueOn), asc(invoices.id)).limit(20);
         return { rows, total: result!.total };
       }) : { rows: [], total: 0 };
@@ -60,7 +64,7 @@ DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>>
       return { id: 'billing.skipped-collections', titleKey: 'dashboard/billing:skippedCollections', status: 'ready', kind: 'count', count: total,
         items: rows.map(row => ({ href: `/admin/billing/invoices/${row.id}`,
           label: t('dashboard/billing:skippedCollection', { number: row.number ?? '', amount: formatMinorUnits(row.amountCents, row.currency),
-            reason: t('dashboard/billing:' + (cardChargeIssue(row.amountCents, row.currency) ?? 'manual')) }) })) };
+            reason: t('dashboard/billing:' + (row.needsReview ? 'held' : cardChargeIssue(row.amountCents, row.currency) ?? 'manual')) }) })) };
     },
   };
 }
@@ -71,10 +75,14 @@ export function createBillingDashboardService(services: BillingDashboardServices
     const now = context.clock.now(), gym = await services.settings.get(context.gymId);
     const from = localDate(now, gym.timezone), through = addDays(from, 6);
     const totals = await readBillingTotals(services.scope ?? forGym, context.gymId, gym.currency, from, through);
-    if (totals.mismatch)
-      throw new AppError('unavailable', 'Billing currency mismatch');
     const money = (amountCents: number) => ({ amountCents, currency: gym.currency });
-    const widgets: BillingDashboardWidget[] = [
+    // Dues or relevant invoices in another currency make the gym-currency totals wrong, so those widgets show as
+    // unavailable (never an amount); the cash owed back totals by currency and still shows.
+    const widgets: BillingDashboardWidget[] = totals.mismatch ? [
+      { id: 'mrr', titleKey: 'dashboard/billing:mrr', status: 'unavailable', money: money(0) },
+      { id: 'past_due', titleKey: 'dashboard/billing:past_due', status: 'unavailable', money: money(0), invoiceCount: 0 },
+      { id: 'upcoming_charges', titleKey: 'dashboard/billing:upcoming_charges', status: 'unavailable', money: money(0), invoiceCount: 0, from, through },
+    ] : [
       { id: 'mrr', titleKey: 'dashboard/billing:mrr', status: 'ready', money: money(Number(totals.mrr)) },
       { id: 'past_due', titleKey: 'dashboard/billing:past_due', status: 'ready', money: money(Number(totals.past_due)), invoiceCount: Number(totals.past_due_count) },
       { id: 'upcoming_charges', titleKey: 'dashboard/billing:upcoming_charges', status: 'ready', money: money(Number(totals.upcoming)), invoiceCount: Number(totals.upcoming_count), from, through },

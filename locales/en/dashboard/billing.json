@@ -5,6 +5,7 @@
   "below_minimum": "below the card minimum",
   "off_step": "amount is off the currency step",
   "manual": "pays at the gym",
+  "held": "held for review",
   "title": "Billing overview",
   "mrr": "Monthly recurring revenue",
   "past_due": "Past due",

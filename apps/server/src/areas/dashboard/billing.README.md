@@ -8,10 +8,12 @@ Register it with `configureDashboard` alongside the other alert providers. It re
 off the currency step, or of a household that pays at the gym (`households.collection = 'manual'`, reason
 "pays at the gym"), and links each to its invoice for a manual payment. While the optional
 `paymentsConfigured(gymId)` answers false (no Stripe key), every household pays at the gym, so every due invoice
-is listed; a resolver that throws, or none passed, counts as a key saved. An invoice with both reasons is listed
-once, with its amount reason. It counts
-all matches in SQL with a capped row query, excludes zero and review-required invoices, hides when empty or billing
-is disabled, and sends no email.
+is listed; a resolver that throws, or none passed, counts as a key saved. An invoice held for review
+(`needsReview`) is listed with the reason "held for review" when its household pays at the gym or the gym has no
+Stripe key, and left out otherwise; listing it releases nothing. An invoice with several reasons is listed once,
+with one reason: "held for review" if it is held, else its amount reason, else "pays at the gym". It counts
+all matches in SQL with a capped row query, excludes zero invoices, hides when empty or billing
+is disabled, writes nothing and sends no email.
 
 `configureBillingDashboard({ settings })` supplies the
 settings accessor. Metrics use an aggregate read through
@@ -67,6 +69,8 @@ short transaction, so a concurrent settings change may appear on the next refres
 All metrics use the gym currency. A membership that is active or due by the
 window's end, or an invoice that is past due, open and overdue, due in the
 window or openly disputed, in another currency fails closed
-instead of displaying false zeroes. The panel refreshes every five minutes,
+instead of displaying false zeroes: MRR, Past due and Upcoming charges come back with `status: 'unavailable'` and a placeholder amount of 0, which
+the panel never shows (it shows them as unavailable), and the
+Open disputes widget is left out, while the cash owed back, which totals per currency, still shows. The panel refreshes every five minutes,
 on focus, and through Refresh billing. Calendar dates are formatted in UTC to
 keep their calendar day unchanged in every browser timezone.

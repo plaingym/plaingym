@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { payments as paymentRows } from '@plaingym/db';
+import { payments as paymentRows, refunds as refundRows } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
+import { billingDashboardResponseSchema } from '@plaingym/shared/contracts';
+import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { privateRefundJob } from '../privates/cancel.js';
-import { cancelFixture, fixtureNow, type CancelFixture } from '../privates/cancel.test-helper.js';
+import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from '../privates/cancel.test-helper.js';
 import { createBillingDashboardService } from './billing.js';
 
 const db = useTestDatabase();
-const read = (f: CancelFixture) => createBillingDashboardService({ scope: db.forGym, settings: createGymSettingsAccessor({ scope: db.forGym }) })
-  .get({ gymId: f.gymId, roles: ['owner'], clock: f.clock }).then(response => response.data);
+const gymSettings = createGymSettingsAccessor({ scope: db.forGym });
+const response = (f: CancelFixture, settings: GymSettingsAccessor = gymSettings) => createBillingDashboardService({ scope: db.forGym, settings })
+  .get({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+const read = (f: CancelFixture) => response(f).then(result => result.data);
+type Method = 'cash' | 'check' | 'other';
+const pay = (f: CancelFixture, invoiceId: string, method: Method = 'cash') =>
+  f.payments.manualPayment(f.context, invoiceId, { amountCents: 8000, currency: 'USD', method, reference: null, paidAt: fixtureNow.toISOString() });
+/** Sets a refund's status in the database, as a settled failure or cancellation would leave it. */
+const settle = (f: CancelFixture, refundId: string, status: 'failed' | 'canceled') =>
+  db.forGym(f.gymId, tx => tx.update(refundRows).set({ status }).where(eq(refundRows.id, refundId)));
 
-/** A private lesson paid in cash, cancelled in time by its booker, so the gym owes the cash back. */
-async function cashCancellation(f: CancelFixture) {
+/** A private lesson paid in cash (or by check or another way), cancelled in time by its booker, so the gym owes it back. */
+async function cashCancellation(f: CancelFixture, method: Method = 'cash', beforeCancel?: (invoiceId: string) => Promise<void>) {
   const row = await f.invoiceBooking('open');
-  await f.payments.manualPayment(f.context, row.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'cash', reference: null, paidAt: fixtureNow.toISOString() });
+  await pay(f, row.invoiceId!, method);
+  await beforeCancel?.(row.invoiceId!);
   const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: { kind: 'link' } });
   expect(result.outcome).toBe('refunded');
   await f.run(privateRefundJob);
@@ -49,7 +61,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     await f.run(privateRefundJob);
     // A cash-paid lesson that wasn't cancelled owes nothing.
     const kept = await f.invoiceBooking('open');
-    await f.payments.manualPayment(f.context, kept.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'cash', reference: null, paidAt: fixtureNow.toISOString() });
+    await pay(f, kept.invoiceId!);
     expect((await read(f)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
   });
 
@@ -60,5 +72,70 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     await cashCancellation(a);
     expect((await read(a)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
     expect((await read(b)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+  });
+
+  it('still shows the cash owed back while a currency mismatch makes the other widgets unavailable', async () => {
+    const f = await cancelFixture(db);
+    await cashCancellation(f);
+    await f.invoiceBooking('open'); // An open USD invoice due today.
+    const changed: GymSettingsAccessor = { ...gymSettings, async get(gymId) { return { ...await gymSettings.get(gymId), currency: 'CAD' }; } };
+    const result = await response(f, changed);
+    expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
+    expect(result.data.currency).toBe('CAD');
+    expect(result.data.refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    expect(result.data.widgets.map(widget => [widget.id, widget.status])).toEqual(
+      [['mrr', 'unavailable'], ['past_due', 'unavailable'], ['upcoming_charges', 'unavailable']]);
+  });
+
+  it('owes the lesson again when its refund failed or was canceled', async () => {
+    const f = await cancelFixture(db);
+    const { payment } = await cashCancellation(f);
+    await f.payments.refund(f.context, payment.id, { amountCents: 3000, currency: 'USD', reason: null });
+    expect((await read(f)).refundsOwed?.totals).toEqual([{ amountCents: 5000, currency: 'USD' }]);
+    const [refund] = await db.forGym(f.gymId, tx => tx.select().from(refundRows).where(eq(refundRows.paymentId, payment.id)));
+    for (const status of ['failed', 'canceled'] as const) {
+      await settle(f, refund!.id, status);
+      expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    }
+  });
+
+  it('counts lessons paid by check and by another way', async () => {
+    const f = await cancelFixture(db);
+    await cashCancellation(f, 'check');
+    await cashCancellation(f, 'other');
+    expect((await read(f)).refundsOwed).toEqual({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+  });
+
+  it('leaves out a cancellation that kept the payment and one with no owed-back record', async () => {
+    const f = await cancelFixture(db);
+    // Cancelled by staff 10 hours before the lesson, past the 24-hour cutoff: the gym keeps the payment.
+    const late = await f.invoiceBooking('open');
+    await pay(f, late.invoiceId!);
+    f.clock.set(new Date(lessonStart.getTime() - hours(10)));
+    const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: late.id, by: 'staff', actor: { kind: 'staff', userId: f.staffUser.id } });
+    expect(result.outcome).toBe('kept');
+    // Cancelled and returned, paid in cash, but its cancellation never recorded the money as owed back.
+    const unrecorded = await f.invoiceBooking('open', { status: 'cancelled', cancelReturned: true, cancelledAt: fixtureNow, cancelledByKind: 'booker' });
+    await pay(f, unrecorded.invoiceId!);
+    expect((await read(f)).refundsOwed).toBeUndefined();
+  });
+
+  it('agrees with the owed-back alert on an invoice with several manual payments and refunds', async () => {
+    const f = await cancelFixture(db);
+    const { row } = await cashCancellation(f, 'cash', async invoiceId => {
+      // The lesson was paid 5000 in cash and 3000 by check.
+      await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ amountCents: 5000 }).where(eq(paymentRows.invoiceId, invoiceId)));
+      await f.factory('payments', f.gymId, { invoiceId, method: 'check', amountCents: 3000, currency: 'USD', paidAt: fixtureNow });
+    });
+    const byMethod = (method: Method) => db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.method, method))).then(rows => rows[0]!);
+    const cash = await byMethod('cash'), check = await byMethod('check');
+    await f.payments.refund(f.context, cash.id, { amountCents: 1000, currency: 'USD', reason: null });
+    await f.payments.refund(f.context, check.id, { amountCents: 2000, currency: 'USD', reason: null });
+    const [checkRefund] = await db.forGym(f.gymId, tx => tx.select().from(refundRows).where(eq(refundRows.paymentId, check.id)));
+    await settle(f, checkRefund!.id, 'failed');
+    const owed = await db.forGym(f.gymId, tx => manualPaymentsOwed(tx, row.invoiceId!));
+    const dashboard = (await read(f)).refundsOwed;
+    expect(owed.amountCents).toBe(7000);
+    expect(dashboard).toEqual({ count: 1, totals: [{ amountCents: owed.amountCents, currency: 'USD' }] });
   });
 });
