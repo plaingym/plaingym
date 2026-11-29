@@ -28,7 +28,10 @@ Each start keeps only the login's newest link for that invoice, or for the card,
 usable; a start whose link a simultaneous start revoked answers 409 with reason
 `checkout_in_progress`, and the page asks the payer to try again. When both
 starts got the same Checkout from Stripe, that start leaves it open, so the
-other tab's payment page still works.
+other tab's payment page still works. A start that took over an earlier
+Checkout and then finds that another tab's start stored its own also answers
+409 `checkout_in_progress`, and leaves that Checkout open. The card section
+words a `checkout_in_progress` answer as a card update, not a payment.
 Credit reads require no additional runtime wiring and offer no purchase or
 adjustment action.
 

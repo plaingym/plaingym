@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, count, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import {
   auditEvents, forGym, households, invoices, linkCampaigns, members, signedLinks, uuidv7, writeAudit,
   type Transaction,
@@ -240,6 +240,13 @@ export function createSignedLinksService(options: {
           .orderBy(desc(signedLinks.createdAt), desc(signedLinks.id)).limit(query.limit).offset(query.offset);
         return { data: rows.map(metadata), pagination: { limit: query.limit, offset: query.offset, total: total!.count } };
       });
+    },
+    /** This login's links of one purpose for a household (and invoice) that are neither used nor revoked, newest first. */
+    async unusedBy(gymId: string, input: { householdId: string; purpose: 'pay_invoice' | 'update_card'; createdBy: string; invoiceId?: string }) {
+      return scope(gymId, async tx => (await tx.select().from(signedLinks).where(and(eq(signedLinks.gymId, gymId),
+        eq(signedLinks.householdId, input.householdId), eq(signedLinks.purpose, input.purpose), eq(signedLinks.createdBy, input.createdBy),
+        isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), input.invoiceId ? eq(signedLinks.invoiceId, input.invoiceId) : undefined))
+        .orderBy(desc(signedLinks.createdAt), desc(signedLinks.id))).map(metadata));
     },
     async resolve(gymId: string, token: string, receipt?: { linkId: string; sessionId: string }): Promise<SignedLinkResolution> {
       // Avoid unbounded hashing and never reveal whether a malformed credential has a row.

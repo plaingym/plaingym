@@ -17,10 +17,10 @@ const row = { memberId: id(4), firstName: 'Alex', lastName: 'Rivera', balance: 1
 const bank: PortalPaymentMethod = { id: id(5), type: 'acss_debit', bankName: null, brand: null, last4: '6789', expiryMonth: null, expiryYear: null, isDefault: true };
 const card: PortalPaymentMethod = { id: id(6), type: 'card', bankName: null, brand: 'visa', last4: '4242', expiryMonth: 8, expiryYear: 2030, isDefault: false };
 const bankNote = 'Automatic payments will use this card instead of your bank account.';
-function mount({ data = [row], methods = [], invoices = [], checkout, role = 'payer', answeredFor = householdId, fail = false, contextResponse }: {
+function mount({ data = [row], methods = [], invoices = [], checkout, cardCheckout, role = 'payer', answeredFor = householdId, fail = false, contextResponse }: {
   data?: (typeof row | Omit<typeof row, 'soonestExpiry'> & { soonestExpiry: null })[];
   methods?: PortalPaymentMethod[];
-  invoices?: PortalInvoice[]; checkout?: () => Response;
+  invoices?: PortalInvoice[]; checkout?: () => Response; cardCheckout?: () => Response;
   role?: 'payer' | 'member'; answeredFor?: string; fail?: boolean; contextResponse?: () => Promise<Response>;
 } = {}) {
   const cache = portalTestCache(gymId, userId, householdId, { defaultOptions: { queries: { retry: false } } });
@@ -31,6 +31,7 @@ function mount({ data = [row], methods = [], invoices = [], checkout, role = 'pa
     if (path === '/api/portal/credits') return fail ? new Response(null, { status: 503 }) : Response.json({ data, householdId: answeredFor });
     if (path.startsWith('/api/portal/invoices?')) return Response.json({ data: invoices, pagination: { limit: 20, offset: 0, total: invoices.length }, householdId });
     if (checkout && /^\/api\/portal\/invoices\/[^/]+\/checkout$/.test(path)) return checkout();
+    if (cardCheckout && path === '/api/portal/payment-methods/checkout') return cardCheckout();
     if (path === '/api/portal/payment-methods') return Response.json({ data: methods, householdId });
     return new Response(null, { status: 503 });
   });
@@ -82,6 +83,18 @@ it.each([
   mount({ data: [], invoices: [invoice],
     checkout: () => Response.json({ error: { code: 'conflict', message: 'Busy.', details: { reason: [reason] } }, requestId: 'r' }, { status: 409 }) });
   fireEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+  expect((await screen.findByRole('alert')).textContent).toBe(alert);
+});
+
+it.each([
+  ['checkout_in_progress', 'A card update was started at the same time, perhaps in another tab. Please try again.'],
+  ['other_reason', "That didn't work. Please try again."],
+])('words a 409 card Checkout refusal with reason %s as a card update', async (reason, alert) => {
+  mount({ methods: [card],
+    cardCheckout: () => Response.json({ error: { code: 'conflict', message: 'Busy.', details: { reason: [reason] } }, requestId: 'r' }, { status: 409 }) });
+  const button = await screen.findByRole('button', { name: 'Update card' });
+  await waitFor(() => expect(button).toHaveProperty('disabled', false));
+  fireEvent.click(button);
   expect((await screen.findByRole('alert')).textContent).toBe(alert);
 });
 

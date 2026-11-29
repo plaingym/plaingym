@@ -34,6 +34,9 @@ lowercase, as PostgreSQL compares UUIDs. Links and their `signed_link.created` a
 per 500 requests, with IDs ascending in request order. Rows, audits, tokens and digests
 match one-by-one creation, except that every link and audit of a call shares one
 `createdAt` / `occurredAt`.
+`unusedBy(gymId, { householdId, purpose, createdBy, invoiceId? })` reads every link of
+one login and purpose for a household (and invoice) that is neither used nor revoked,
+newest first; the portal Checkout start uses it.
 
 `resolve(gymId, token)` returns `active` with a `SignedLinkPrincipal`, or `not_found`,
 `used`, `revoked`, or `expired`. When multiple conditions apply, used takes precedence,

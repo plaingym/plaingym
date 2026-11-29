@@ -283,6 +283,90 @@ describe('portal billing routes', () => {
     await db.forGym(f.gymId, tx => tx.update(signedLinks).set({ usedAt: f.clock.now() }).where(eq(signedLinks.id, used.link.id)));
     expect((await send(revoking, 'POST', path)).status).toBe(404);
   });
+  /** More card links for the household than one page of its links holds, all sent by staff and newer than the portal's. */
+  async function staffCardLinks(f: Fixture) {
+    const expiresAt = new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString();
+    const links = createSignedLinksService({ scope: db.forGym, clock: f.clock }), ids: string[] = [];
+    // One call refuses a household twice, so each link is its own.
+    for (let n = 0; n < 101; n++) {
+      ids.push((await links.create({ gymId: f.gymId, actor: { kind: 'user', userId: f.staffUser.id } },
+        { householdId: f.household.id, purpose: 'update_card', expiresAt })).link.id);
+    }
+    return async () => (await db.forGym(f.gymId, tx => tx.select().from(signedLinks).where(eq(signedLinks.createdBy, f.staffUser.id))))
+      .filter(link => ids.includes(link.id) && link.revokedAt !== null);
+  }
+  const linkOf = (f: Fixture, response: Response) => {
+    const cookie = /plaingym_link_checkout=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')?.[1];
+    return receipts.open(cookie, f.clock.now(), { gymId: f.gymId })!;
+  };
+  it('revokes this login’s earlier card link however many links staff sent the household since', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const first = await send(server, 'POST', '/api/portal/payment-methods/checkout');
+    expect(first.status).toBe(200);
+    const p1 = linkOf(f, first).linkId;
+    f.clock.advance(60_000);
+    const revokedStaffLinks = await staffCardLinks(f);
+    const second = await send(server, 'POST', '/api/portal/payment-methods/checkout');
+    expect(second.status).toBe(200);
+    const p2 = linkOf(f, second).linkId;
+    const links = new Map((await portalLinks(f)).map(link => [link.id, link]));
+    expect(links.get(p1)!.revokedAt).not.toBeNull();
+    expect(links.get(p2)!.revokedAt).toBeNull();
+    expect(await revokedStaffLinks()).toEqual([]);
+  });
+  it('answers 409 checkout_in_progress for the card however many links staff sent the household since', async () => {
+    const f = await fixture(), gate = Promise.withResolvers<void>();
+    let calls = 0;
+    const server = withCheckout(f, { start: async (...args) => {
+      if (++calls === 1) await gate.promise;
+      return f.checkout.start(...args);
+    } });
+    const path = '/api/portal/payment-methods/checkout';
+    const first = send(server, 'POST', path);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    expect((await send(server, 'POST', path)).status).toBe(200);
+    f.clock.advance(60_000);
+    await staffCardLinks(f);
+    gate.resolve();
+    const answer = await first;
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['checkout_in_progress'] } } });
+  });
+  it('answers 409 checkout_in_progress to a start whose takeover of an earlier Checkout the other start overtook', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), path = `/api/portal/invoices/${f.open.id}/checkout`;
+    expect((await send(server, 'POST', path)).status).toBe(200);
+    const gates = { firstExpire: Promise.withResolvers<void>(), secondExpire: Promise.withResolvers<void>(), firstCreate: Promise.withResolvers<void>() };
+    const signals = { firstExpire: Promise.withResolvers<void>(), secondExpire: Promise.withResolvers<void>(), firstCreate: Promise.withResolvers<void>() };
+    const expire = f.fake.expireCheckout.bind(f.fake), create = f.fake.createCheckout.bind(f.fake);
+    let expiries = 0, creates = 0;
+    vi.spyOn(f.fake, 'expireCheckout').mockImplementation(async id => {
+      const call = ++expiries;
+      if (call === 1) { signals.firstExpire.resolve(); await gates.firstExpire.promise; }
+      else if (call === 2) { signals.secondExpire.resolve(); await gates.secondExpire.promise; }
+      return expire(id);
+    });
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const session = await create(request);
+      if (++creates === 1) { signals.firstCreate.resolve(); await gates.firstCreate.promise; }
+      return session;
+    });
+    const one = send(server, 'POST', path);
+    await signals.firstExpire.promise;
+    const two = send(server, 'POST', path);
+    await signals.secondExpire.promise;
+    gates.firstExpire.resolve();
+    await signals.firstCreate.promise;
+    gates.secondExpire.resolve();
+    const lost = await two;
+    expect(lost.status).toBe(409);
+    expect(await lost.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['checkout_in_progress'] } } });
+    gates.firstCreate.resolve();
+    const won = await one;
+    expect(won.status).toBe(200);
+    const { sessionId } = linkOf(f, won);
+    expect(await f.invoice(f.open.id)).toMatchObject({ checkoutSessionId: sessionId });
+    expect(await f.fake.readPaymentObject({ kind: 'checkout', id: sessionId })).toMatchObject({ value: { object: { status: 'open' } } });
+  });
   it('reports receipts as unavailable when storage refuses them', async () => {
     const f = await fixture();
     const service = createPortalBillingService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock: f.clock,

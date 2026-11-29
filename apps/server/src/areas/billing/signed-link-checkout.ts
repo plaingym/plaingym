@@ -316,6 +316,10 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           // session, and the restarted call would replay the old link's reservation, so that case stays a conflict.
           if (invoice.checkoutSessionId === null && (!invoice.checkoutExpiresAt
             || invoice.checkoutExpiresAt.getTime() !== prepared.invoice!.checkoutExpiresAt?.getTime())) return payable(tx, invoice);
+          // Another start stored a new session after this one read the old.
+          if (invoice.checkoutSessionId !== null && invoice.checkoutSessionId !== session.id) {
+            throw new AppError('conflict', 'Invoice changed', { reason: ['checkout_in_progress'] });
+          }
           if (invoice.checkoutSessionId !== session.id) throw new AppError('conflict', 'Invoice changed');
           await payable(tx, invoice);
           const checkoutExpiresAt = new Date(Math.max(clock.now().getTime() + windowMs, (invoice.checkoutExpiresAt?.getTime() ?? 0) + 1));
@@ -341,6 +345,12 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       });
     }
     const sessionLinkId = prepared.invoice?.checkoutSessionId ? linkId : prepared.reservationLinkId ?? linkId;
+    // This start took over an earlier Checkout, and meanwhile another link's start stored its own: that is the other
+    // tab's payment page, so it stays open.
+    if (renewed && prepared.invoice.checkoutSessionId && session.status === 'open' && session.metadata.gymId === gymId
+      && session.metadata.invoiceId === prepared.invoice.id && session.metadata.linkId && session.metadata.linkId !== linkId) {
+      throw new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
+    }
     if (session.metadata.gymId !== gymId || (session.metadata.linkId && session.metadata.linkId !== sessionLinkId) || session.customerId !== customerId
       || session.mode !== 'payment' || session.savesCard !== prepared.savesCard || session.metadata.invoiceId !== prepared.invoice.id) unavailable();
     try {

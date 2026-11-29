@@ -206,6 +206,29 @@ describe('signed link creation and metadata', () => {
     expect((await service.list(gymA, { purpose: 'onboarding', campaignId: campaign.id })).data).toEqual([]);
     expect((await service.list(gymB, { campaignId: campaign.id })).data).toEqual([]);
   });
+  it('reads only one login\'s unused, unrevoked links of a purpose for a household and invoice, newest first', async () => {
+    const payer = (await factory('authUser', gymA)).id, staffUser = (await factory('authUser', gymA)).id;
+    const as = (id: string) => ({ gymId: gymA, actor: { kind: 'user', userId: id } } as const);
+    // Earlier than every other case's links, which later cases read by recency.
+    const initial = clock.now();
+    clock.set(new Date(initial.getTime() - 60 * 60_000));
+    try {
+      const made = async (by: string, input: CreateSignedLinkRequest) => { clock.advance(1000); return (await service.create(as(by), input)).link.id; };
+      const onA = { purpose: 'pay_invoice', householdId: householdA, invoiceId: invoiceA, expiresAt: '2026-10-23T12:00:00Z' } as const;
+      const onSibling = { ...onA, invoiceId: invoiceSibling };
+      const first = await made(payer, onA), used = await made(payer, onA);
+      await service.markUsed({ gymId: gymA, linkId: used });
+      const sibling = await made(payer, onSibling);
+      await made(staffUser, onA);
+      await made(payer, request('update_card'));
+      await service.revoke(as(payer), await made(payer, onA));
+      await made(payer, { ...onA, householdId: householdOther, invoiceId: invoiceOther });
+      const input = { householdId: householdA, purpose: 'pay_invoice', createdBy: payer } as const;
+      expect((await service.unusedBy(gymA, { ...input, invoiceId: invoiceA })).map(link => link.id)).toEqual([first]);
+      expect((await service.unusedBy(gymA, input)).map(link => link.id)).toEqual([sibling, first]);
+      expect(await service.unusedBy(gymB, input)).toEqual([]);
+    } finally { clock.set(initial); }
+  });
 });
 
 describe('token lifecycle', () => {

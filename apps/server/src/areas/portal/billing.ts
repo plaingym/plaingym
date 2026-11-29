@@ -31,7 +31,7 @@ export interface PortalCheckout {
 }
 export interface PortalBillingOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold; clock?: Clock;
-  links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'revoke' | 'list' | 'get'>;
+  links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'revoke' | 'get' | 'unusedBy'>;
   checkout: () => PortalCheckout;
   uploadsFor: () => (gymId: string) => Promise<Uploads>;
   render?: typeof renderPdf;
@@ -76,6 +76,8 @@ export function createPortalBillingService(options: PortalBillingOptions) {
     const created = await links.create({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } },
       { householdId: identity.householdId, expiresAt: new Date(clock.now().getTime() + checkoutLinkLifetimeMs).toISOString(), ...request });
     const system = { gymId: identity.gymId, actor: { kind: 'system' as const } };
+    const mine = () => links.unusedBy(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, createdBy: identity.userId,
+      ...(request.purpose === 'pay_invoice' ? { invoiceId: request.invoiceId } : {}) });
     let started: Awaited<ReturnType<PortalCheckout['start']>>;
     try { started = flow ? await options.checkout().start(identity.gymId, created.link.id, false, flow) : await options.checkout().start(identity.gymId, created.link.id); }
     catch (error) {
@@ -84,9 +86,8 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       if (error instanceof AppError && error.code === 'not_found') {
         const own = await links.get(identity.gymId, created.link.id).catch(() => null);
         if (own?.revokedAt) {
-          const others = await links.list(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, limit: 100, offset: 0 }).catch(() => null);
-          if (others?.data.some(link => link.id !== created.link.id && link.createdBy === identity.userId && !link.usedAt && link.revokedAt === null
-            && (request.purpose !== 'pay_invoice' || link.invoiceId === request.invoiceId))) {
+          const others = await mine().catch(() => null);
+          if (others?.some(link => link.id !== created.link.id)) {
             answer = new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
           }
         }
@@ -96,9 +97,7 @@ export function createPortalBillingService(options: PortalBillingOptions) {
     }
     // Only the newest attempt stays usable: earlier unused links from this login for the same purpose are revoked.
     // A payment or card from an older Checkout is still recorded by the webhook; only its link page closes.
-    const earlier = await links.list(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, limit: 100, offset: 0 });
-    for (const link of earlier.data) if (link.id !== created.link.id && link.createdBy === identity.userId && !link.usedAt && !link.revokedAt
-      && (request.purpose !== 'pay_invoice' || link.invoiceId === request.invoiceId)) await links.revoke(system, link.id).catch(() => undefined);
+    for (const link of await mine()) if (link.id !== created.link.id) await links.revoke(system, link.id).catch(() => undefined);
     return { ...started, linkId: created.link.id, token: created.token };
   }
   return {

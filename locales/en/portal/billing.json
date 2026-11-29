@@ -37,6 +37,7 @@
   "receiptUnavailable": "Receipts aren't available right now. Please contact your gym.",
   "failed": "That didn't work. Please try again.",
   "checkoutInProgress": "A payment was started at the same time, perhaps in another tab. Please try again.",
+  "cardInProgress": "A card update was started at the same time, perhaps in another tab. Please try again.",
   "previous": "Previous",
   "next": "Next",
   "card": "Card",

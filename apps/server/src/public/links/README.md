@@ -163,7 +163,9 @@ cannot overwrite a newer reservation. The old key is never reused. A stored
 session is replaced only after the provider confirms it expired. When another
 pay link opens an invoice's open, link-tagged session, the service expires it,
 re-reads it and renews under the invoice lock. If payment wins that race, starting
-returns a conflict. Untagged sessions remain shared. Network or revocation errors
+returns a conflict. When two links take over one invoice's session at once, the
+one that finds the other's new session stored answers 409 with reason
+`checkout_in_progress` and leaves that session open. Untagged sessions remain shared. Network or revocation errors
 never authorize a wider resource.
 
 Starting Checkout does not use the link. The browser receives an authenticated,

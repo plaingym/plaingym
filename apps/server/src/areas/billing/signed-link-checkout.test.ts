@@ -1135,7 +1135,9 @@ describe('a link restart racing the expired Checkout webhook', () => {
   });
   it('answers Invoice changed as before when reconciliation, not the webhook, cleared the session and left its reservation', async () => {
     const f = await raced('reconciled');
-    await expect(f.checkout.start(f.gymId, f.b.link.id)).rejects.toMatchObject({ code: 'conflict', message: 'Invoice changed' });
+    const refused = await f.checkout.start(f.gymId, f.b.link.id).then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'conflict', message: 'Invoice changed' });
+    expect((refused as AppError).details?.reason ?? []).not.toContain('checkout_in_progress');
     expect((await f.stored()).checkoutSessionId).toBeNull();
     expect(await f.audits('billing.checkout.started', f.linkId)).toHaveLength(1);
     // The member's retry renews link A's leftover reservation and opens B's own session.
@@ -1244,5 +1246,74 @@ describe('a start whose link a simultaneous start revoked', () => {
     await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
     expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
     expect(await status(f, won.session.id)).toBe('expired');
+  });
+});
+
+describe('two starts that both take over an earlier Checkout', () => {
+  /**
+   * An earlier link's open session is stored on the invoice. The provider's first and second expiries each signal and wait
+   * on their own gate, and its first new Checkout is created, then signals and waits on `firstCreate`.
+   */
+  async function overtaken() {
+    const f = await fixture('pay_invoice');
+    const link = () => f.links.create(f.context, { purpose: 'pay_invoice', householdId: f.household.id,
+      invoiceId: f.invoice.id, expiresAt: f.created.link.expiresAt });
+    const old = await link(), b = await link();
+    const earlier = await f.checkout.start(f.gymId, old.link.id);
+    const gates = { firstExpire: Promise.withResolvers<void>(), secondExpire: Promise.withResolvers<void>(), firstCreate: Promise.withResolvers<void>() };
+    const signals = { firstExpire: Promise.withResolvers<void>(), secondExpire: Promise.withResolvers<void>(), firstCreate: Promise.withResolvers<void>() };
+    const gated = { secondExpire: true };
+    const expire = f.fake.expireCheckout.bind(f.fake), create = f.fake.createCheckout.bind(f.fake);
+    let expiries = 0, creates = 0;
+    const expired = vi.spyOn(f.fake, 'expireCheckout').mockImplementation(async id => {
+      const call = ++expiries;
+      if (call === 1) { signals.firstExpire.resolve(); await gates.firstExpire.promise; }
+      else if (call === 2 && gated.secondExpire) { signals.secondExpire.resolve(); await gates.secondExpire.promise; }
+      return expire(id);
+    });
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const session = await create(request);
+      if (++creates === 1) { signals.firstCreate.resolve(); await gates.firstCreate.promise; }
+      return session;
+    });
+    const stored = async () => (await db.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, f.invoice.id))))[0]!;
+    const status = async (id: string) => {
+      const found = await f.fake.readPaymentObject({ kind: 'checkout', id });
+      return found.status === 'found' && found.value.kind === 'checkout' ? found.value.object.status : null;
+    };
+    return { f, b, earlier, gates, signals, gated, expired, stored, status };
+  }
+  it('answers checkout_in_progress to the start that finds the other start’s new session stored, leaving it open', async () => {
+    const { f, b, earlier, gates, signals, expired, stored, status } = await overtaken();
+    const one = f.checkout.start(f.gymId, f.linkId);
+    one.catch(() => undefined);
+    await signals.firstExpire.promise;
+    const two = f.checkout.start(f.gymId, b.link.id);
+    two.catch(() => undefined);
+    await signals.secondExpire.promise;
+    gates.firstExpire.resolve();
+    await signals.firstCreate.promise;
+    gates.secondExpire.resolve();
+    await expect(two).rejects.toMatchObject({ code: 'conflict', details: { reason: ['checkout_in_progress'] } });
+    gates.firstCreate.resolve();
+    const won = await one;
+    expect(won.session).toMatchObject({ status: 'open', metadata: { linkId: f.linkId } });
+    expect(await status(won.session.id)).toBe('open');
+    expect((await stored()).checkoutSessionId).toBe(won.session.id);
+    expect(expired).toHaveBeenCalledTimes(2);
+    expect(expired.mock.calls).toEqual([[earlier.session.id], [earlier.session.id]]);
+  });
+  it('answers checkout_in_progress to a takeover that finds another start’s new session stored', async () => {
+    const { f, b, gates, signals, gated, stored, status } = await overtaken();
+    gated.secondExpire = false;
+    gates.firstCreate.resolve();
+    const two = f.checkout.start(f.gymId, b.link.id);
+    two.catch(() => undefined);
+    await signals.firstExpire.promise;
+    const won = await f.checkout.start(f.gymId, f.linkId);
+    gates.firstExpire.resolve();
+    await expect(two).rejects.toMatchObject({ code: 'conflict', message: 'Invoice changed', details: { reason: ['checkout_in_progress'] } });
+    expect(await status(won.session.id)).toBe('open');
+    expect((await stored()).checkoutSessionId).toBe(won.session.id);
   });
 });
