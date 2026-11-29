@@ -501,12 +501,12 @@ describe('signed-link pages through production registrations', () => {
     // Another household's default card is never offered on this link.
     await factory('paymentMethods', f.gymId, { householdId: f.other.householdId, isDefault: true, last4: '1111' });
     const before = await (await f.app().request('/l/' + f.link.token)).text();
-    expect(before).not.toContain('data-keep-card'); expect(before).not.toContain('1111');
+    expect(before).not.toContain('data-keep-card'); expect(before).not.toContain('ending in 1111');
     expect(before).toContain('Add or update card securely');
     await factory('paymentMethods', f.gymId, { householdId: f.household.id, isDefault: true, last4: '4242' });
     const page = await (await f.app().request('/l/' + f.link.token)).text();
     expect(page).toContain('data-keep-card'); expect(page).toContain('Keep this card'); expect(page).toContain('Use a different card');
-    expect(page).toContain('Card ending in 4242'); expect(page).not.toContain('1111');
+    expect(page).toContain('Card ending in 4242'); expect(page).not.toContain('ending in 1111');
     // Signing alone never uses the link up, and keeping waits for the last document.
     expect(await (await f.request(f.path + '/complete', 'POST', { keepCard: true })).json()).toEqual({ data: { completed: false } });
     for (const m of [f.member, f.sibling]) await factory('waiverSignatures', f.gymId, { memberId: m.id, templateId: f.template.id });

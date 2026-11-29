@@ -106,6 +106,11 @@ describe('public response validation', () => {
     for (const signatures of [[], Array.from({ length: 9 }, () => signature)])
       expect(publicAdmissionSchema.safeParse({ ...input, signatures }).success).toBe(false);
     expect(publicAdmissionSchema.safeParse({ ...input, householdId: id }).success).toBe(false);
+    // Optional signers, one per signature.
+    const signer = { kind: 'self' as const, name: 'New Visitor' };
+    expect(publicAdmissionSchema.parse({ ...input, signers: [signer] })).toEqual({ ...input, signers: [signer] });
+    for (const signers of [[], [signer, signer]])
+      expect(publicAdmissionSchema.safeParse({ ...input, signers }).success).toBe(false);
     expect(publicAdmissionResponseSchema.parse({ data: [image] })).toEqual({ data: [image] });
   });
 

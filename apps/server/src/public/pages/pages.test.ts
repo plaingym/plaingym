@@ -591,6 +591,36 @@ describe('core public pages through the production registrations', () => {
       expect(valid.status).toBe(200); expect(await valid.text()).toContain('Request received');
     } finally { reset(); }
   });
+  it('refuses a browser drop-in admission whose signers are refused before admitting anything', async () => {
+    const f = await fixture(), store = createIntakeRateLimitStore(db.forSystem);
+    const self = (name: string) => ({ kind: 'self' as const, name });
+    // Leave room for exactly one more participant, so an admission the refusal left behind would block the valid retry.
+    const now = f.clock.now().getTime(), start = Math.floor(now / publicIntakeLimits.windowMs) * publicIntakeLimits.windowMs;
+    await store.reserve({ gymId: f.gymId, now, buckets: [{ routeKey: 'public.intake.participants', amount: publicIntakeLimits.participants - 1,
+      limit: publicIntakeLimits.participants, start, resetAt: start + publicIntakeLimits.windowMs }] });
+    const reset = configureSharedRateLimits(store), before = await f.rows();
+    try {
+      for (const signers of [[self('New‮Visitor'), self('New Visitor')], [self('New Visitor'), { kind: 'guardian' as const, name: 'Parent', relationship: 'Mo‮ther' }]]) {
+        const refused = await f.post('/drop-in/signatures', { ...f.admission(), signers });
+        expect(refused.status).toBe(400); expect(await refused.text()).toContain('Invalid signer');
+      }
+      // One signer for two signatures is refused by the contract.
+      expect((await f.post('/drop-in/signatures', { ...f.admission(), signers: [self('New Visitor')] })).status).toBe(400);
+      const after = await f.rows();
+      for (const table of ['members', 'homes', 'leads', 'signatures', 'audits'] as const) expect(after[table]).toHaveLength(before[table].length);
+      expect(await f.uploads.get(f.gymId)!.list(f.gymId + '/waivers/')).toEqual([]);
+      const signers = [self('New Visitor'), self('New Visitor')];
+      const valid = await f.post('/drop-in/signatures', { ...f.admission(), signers }); expect(valid.status).toBe(200);
+      const images = (await valid.json() as { data: { templateId: string; templateVersion: number; signatureImageKey: string; signatureImageHash: string }[] }).data;
+      const done = await f.post('/api/public/drop-in', { ...body(), waivers: images.map((image, i) => ({ ...image, signer: signers[i], consent: true })) });
+      expect(done.status).toBe(200); expect((await f.rows()).signatures).toHaveLength(2);
+    } finally { reset(); }
+  });
+  it('admits a browser drop-in without signers, as a page loaded before they were sent does', async () => {
+    const f = await fixture(), admitted = await f.admit();
+    expect((await f.post('/api/public/drop-in', admitted)).status).toBe(200);
+    expect((await f.rows()).signatures).toHaveLength(2);
+  });
   it.each(['/trial', '/drop-in'])('renders an HTML 400 for non-form, unparseable and invalid bodies on %s', async path => {
     const f = await fixture(), before = await f.rows();
     for (const [contentType, payload] of [['application/json', '{}'], ['text/plain', 'invalid'],

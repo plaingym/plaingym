@@ -83,9 +83,13 @@ export const publicSignatureUploadSchema = z.strictObject({
   pngBase64: z.string().min(1).max(350_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 });
 export const maxJoinMembers = 6, maxJoinDocuments = 8;
+// The optional signers, one per signature in the same order, let admission refuse a signer before anything is
+// written. A body without them is admitted as before; the drop-in submission checks its signers either way.
 export const publicAdmissionSchema = publicTrialRequestSchema.extend({
   signatures: z.array(publicSignatureUploadSchema).min(1).max(8),
-});
+  signers: z.array(waiverSignerSchema).min(1).max(8).optional(),
+}).refine(value => !value.signers || value.signers.length === value.signatures.length,
+  { path: ['signers'], message: 'One signer per signature' });
 export const publicAdmittedSignatureSchema = z.strictObject({
   templateId: idSchema, templateVersion: z.number(), signatureImageKey: z.string(), signatureImageHash: z.string(),
 });

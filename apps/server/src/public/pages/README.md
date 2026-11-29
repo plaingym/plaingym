@@ -100,8 +100,13 @@ a line or paragraph separator, or a bidirectional embedding, override or isolate
 (U+202A to U+202E, U+2066 to U+2069); right-to-left text without them is accepted.
 So are a join or drop-in waiver signer's name (over 200 characters is also refused)
 and a guardian's relationship (over 100), and the drop-in step checks them before
-it signs anything. The native `POST /drop-in` form checks its signers before it
-admits, so a refused signer leaves no admission behind. The staff notice
+it signs anything. Both drop-in forms check their signers before admitting, so
+a refused signer leaves no admission behind: the native `POST /drop-in` form
+checks them itself, and the browser form sends them to `POST /drop-in/signatures`
+as `signers` (one per signature, in order), which refuses a bad one with 400
+before it records or reserves anything. `signers` is optional: an admission
+without it (the private lesson page's, or a drop-in page loaded before the field
+existed) is admitted as before, and its signers are checked only when it is used. The staff notice
 collapses any run of whitespace in a stored value to one space, so each value
 stays on its own line.
 Staff reads show a stored household address that doesn't parse as empty rather

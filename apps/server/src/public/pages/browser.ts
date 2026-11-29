@@ -107,11 +107,15 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
           if (!pngBase64) throw new Error('signatureRequired');
           return { templateId: waiver.dataset.template, templateVersion: Number(waiver.dataset.version), pngBase64 };
         }));
-        const admission = { ...common, signatures }, key = JSON.stringify(admission);
-        if (cached?.key !== key) cached = { key, data: (await post('/drop-in/signatures', admission)).data };
+        const signers = waivers.map((_waiver, i) => value('waiver-' + i + '-kind') === 'guardian'
+          ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
+          : { kind: 'self', name: value('waiver-' + i + '-name') });
+        // The signers go with the admission so a refused one leaves nothing behind; the key leaves them out, so
+        // correcting only a signer reuses the admission already made.
+        const key = JSON.stringify({ ...common, signatures });
+        if (cached?.key !== key) cached = { key, data: (await post('/drop-in/signatures', { ...common, signatures, signers })).data };
         await post('/api/public/drop-in', { ...common, waivers: cached.data.map((image, i) => ({ ...image,
-          signer: value('waiver-' + i + '-kind') === 'guardian' ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
-            : { kind: 'self', name: value('waiver-' + i + '-name') }, consent: true })) });
+          signer: signers[i], consent: true })) });
       }
       window.location.assign('/' + form.dataset.publicForm + '/received');
     } catch (error) {
