@@ -23,8 +23,10 @@ const timezone = 'America/New_York';
 const at = (date: string, time = '18:00') => zonedInstant(date, time, timezone, { gap: 'shift' })!;
 const clock = new TestClock(at('2026-11-15', '12:00').toISOString());
 const service = createCoachingReportService({ scope: database.forGym });
-// Covers are taken before the class starts, so the schedule runs on an earlier clock.
-const schedule = createScheduleService({ scope: database.forGym, clock: new TestClock('2026-09-01T12:00:00Z') });
+// Covers are taken before the class starts, so the schedule runs on an earlier clock. The cover emails have their own
+// tests (`cover.notices.test.ts`).
+const schedule = createScheduleService({ scope: database.forGym, clock: new TestClock('2026-09-01T12:00:00Z'),
+  coverNotice: { enqueue: async () => {} } });
 const range: CoachingReportQuery = { from: '2026-10', to: '2026-11' };
 
 async function person(gymId: string, role: StaffRole, name: string | null) {
