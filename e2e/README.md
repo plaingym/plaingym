@@ -294,8 +294,10 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   weekly window and time off, a lesson type they teach, and one lesson of that type the owner booked for the
   student at an open time, paid at the gym and its invoice paid at the desk (a run against the same stack finds the
   booking it made before while that lesson is still ahead). Each gym also holds one open cover request, on a
-  class of its own, found again while that class is more than an hour ahead. The two cover actions name that
-  class in their path. Only
+  class of its own, found again while that class is more than an hour ahead. Before that, the open request of
+  each of its cover classes within the hour (an earlier run's, on the same stack) is withdrawn, so no class starts
+  with an open request between a slice's two snapshots, and the snapshots read up to 100 classes. The two cover
+  actions name that class in their path. Only
   the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,

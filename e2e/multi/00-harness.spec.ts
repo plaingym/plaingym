@@ -2,7 +2,7 @@
 import { test, expect, addressAllocator, type Program, type Schema } from '../support.js';
 import { fakeStripe, stripeSecret } from '../portal.js';
 import { clearGymSteps, contextOf, createGym, gyms, stripeAs, stripeKeyOf } from './support.js';
-import { bodiesOf, pathFor, queryOf, type Route } from './probe.js';
+import { bodiesOf, passedOverCoverRequests, pathFor, queryOf, snapshotQuery, type Route } from './probe.js';
 
 test('client address blocks are disjoint and never wrap', () => {
   const main = addressAllocator(), worker = addressAllocator('0');
@@ -47,6 +47,31 @@ test('the sweep aims the cover actions at the cover class and a coach at a staff
     { target, optionalIds: true })).toEqual([{ requestId: 'cover-request' }]);
   expect(queryOf({ ...route('GET', '/api/schedule/templates'), operation: { permission: { kind: 'staff' },
     parameters: [{ name: 'coachId', in: 'query', required: false, schema: uuid }] } }, { target, optionalIds: true })).toBe('?coachId=staff-profile');
+});
+
+test('the sweep withdraws the cover classes it passes over, and a snapshot reads up to 100 classes', () => {
+  const now = Date.parse('2026-11-29T12:00:00Z'), name = 'Gym A cover class', at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  const rows = [
+    { id: 'soon', name, startsAt: at(30), coverRequest: { id: 'soon-request' } },
+    { id: 'edge', name, startsAt: at(60), coverRequest: { id: 'edge-request' } },
+    { id: 'later', name, startsAt: at(61), coverRequest: { id: 'later-request' } },
+    { id: 'closed', name, startsAt: at(20), coverRequest: null },
+    { id: 'other', name: 'Gym A class', startsAt: at(10), coverRequest: { id: 'other-request' } },
+  ];
+  expect(passedOverCoverRequests(rows, name, now)).toEqual([{ sessionId: 'soon', requestId: 'soon-request' }, { sessionId: 'edge', requestId: 'edge-request' }]);
+  expect(passedOverCoverRequests([], name, now)).toEqual([]);
+
+  const parameter = (name: string, format: string, required = true) => ({ name, in: 'query', required, schema: { type: 'string', format } });
+  const target = { ids: {}, secrets: [], checkinCode: '' };
+  const route = (path: string): Route => ({ method: 'GET', path, kind: 'staff', operation: { permission: { kind: 'staff' }, parameters: [
+    parameter('from', 'date-time'), parameter('until', 'date-time'), { name: 'limit', in: 'query', required: false, schema: { type: 'integer' } },
+  ] } });
+  const queryAt = (path: string) => Object.fromEntries(new URLSearchParams(snapshotQuery(route(path), { target, optionalIds: false, now }).slice(1)));
+  const range = { from: '2026-11-22T12:00:00.000Z', until: '2026-12-13T12:00:00.000Z' };
+  expect(queryAt('/api/schedule/sessions')).toEqual({ ...range, limit: '100' });
+  expect(queryAt('/api/members')).toEqual(range);
+  expect(snapshotQuery({ method: 'GET', path: '/api/programs', kind: 'staff', operation: { permission: { kind: 'staff' } } },
+    { target, optionalIds: false, now })).toBe('');
 });
 
 test('the fake Stripe rejects unissued keys without creating an account', async () => {

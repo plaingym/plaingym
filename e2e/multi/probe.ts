@@ -32,12 +32,24 @@ export function routesOf(document: Document) {
 /** What one gym holds that no other gym may ever see: its resource IDs, names and addresses. */
 export interface Target { ids: Record<string, string>; secrets: string[]; checkinCode: string }
 
+/** The open requests of a gym's cover classes that start within the hour, which `coverRequestOf` passes over. Left open, one would
+ * change between a slice's two snapshots when its class starts, since a class shows its request only while it is ahead. */
+export function passedOverCoverRequests(rows: readonly { id: string; name: string; startsAt: string; coverRequest: { id: string } | null }[],
+  name: string, now: number) {
+  return rows.filter((row) => row.name === name && row.coverRequest !== null && Date.parse(row.startsAt) <= now + 3_600_000)
+    .map((row) => ({ sessionId: row.id, requestId: row.coverRequest!.id }));
+}
+
 /** An open cover request on a class of its own, apart from the gym's class, which other specs and the sweep's controls use.
- * A later slice or run finds it again while the class is more than an hour ahead. It answers the class's ID and the request's. */
+ * A later slice or run finds it again while the class is more than an hour ahead, after withdrawing the open request of each
+ * cover class within the hour (`passedOverCoverRequests`). It answers the class's ID and the request's. */
 export async function coverRequestOf(gym: Context, coachId: string): Promise<{ sessionId: string; requestId: string }> {
   const name = gym.name + ' cover class', now = Date.now();
   const listed = await gym.owner.json<{ data: { id: string; name: string; startsAt: string; coverRequest: { id: string } | null }[] }>('/api/schedule/sessions?'
     + new URLSearchParams({ from: new Date(now).toISOString(), until: new Date(now + 14 * 86_400_000).toISOString(), status: 'scheduled', limit: '100' }));
+  // An earlier run's cover class within the hour is passed over: withdraw its request, so no class starts with one open during a slice.
+  for (const passed of passedOverCoverRequests(listed.data, name, now))
+    await gym.owner.json(`/api/schedule/sessions/${passed.sessionId}/cover-request/withdraw`, 'POST', { requestId: passed.requestId });
   const found = listed.data.find((row) => row.name === name && row.coverRequest !== null && Date.parse(row.startsAt) > now + 3_600_000);
   if (found?.coverRequest) return { sessionId: found.id, requestId: found.coverRequest.id };
   const session = await createClass(gym.owner, name, { programId: gym.program.id });
@@ -217,6 +229,15 @@ export function queryOf(route: Route, aim: Aim) {
   return text ? '?' + text : '';
 }
 
+/** The query a snapshot reads a list with: `queryOf`'s, and for the class list its most rows (100; 50 by default), so a stack
+ * earlier runs left classes on still shows each gym's cover class. */
+export function snapshotQuery(route: Route, aim: Aim) {
+  const query = new URLSearchParams(queryOf(route, aim).slice(1));
+  if (route.path === '/api/schedule/sessions') query.set('limit', '100');
+  const text = query.toString();
+  return text ? '?' + text : '';
+}
+
 /** Records a gym's lists hold, as ID and (for records staff edit) revision: what a request aimed at the gym must leave as it was.
  * Ranged lists are read over the range around `now`, so snapshots to be compared take the same one.
  * A class also records its open cover request, which a withdrawal or a cover changes. */
@@ -226,7 +247,7 @@ export async function snapshot(gym: Context, target: Target, routes: Route[], no
   const lists = routes.filter((route) => route.method === 'GET' && route.kind === 'staff' && !route.path.includes('{') && !/^\/api\/(dashboard|health)/.test(route.path));
   const rows: Record<string, unknown> = {};
   for (const route of lists) {
-    const response = await gym.owner.request<{ data?: unknown }>(route.path + queryOf(route, own));
+    const response = await gym.owner.request<{ data?: unknown }>(route.path + snapshotQuery(route, own));
     if (response.status !== 200 || !Array.isArray(response.body?.data)) continue;
     const list = (response.body.data as { id?: unknown; revision?: unknown; coverRequest?: { id?: unknown } | null }[]).filter((row) => typeof row?.id === 'string');
     rows[route.path] = list.map((row) => route.path === '/api/schedule/sessions' ? [row.id, row.revision, row.coverRequest?.id ?? null]
