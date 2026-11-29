@@ -107,6 +107,15 @@ export function emailServiceFailure(error: unknown, settings?: { port: number; s
 }
 
 /**
+ * Where an error says the SMTP server refused a send and whether the refusal was temporary, read the same safe way as
+ * the classifiers above: `atData` when the server refused the message at `DATA`, `temporary` when a reply code is 4xx.
+ */
+export function refusalFacts(error: unknown): { atData: boolean; temporary: boolean } {
+  const { commands, responseCodes } = readErrorFacts(error);
+  return { atData: commands.has('DATA'), temporary: [...responseCodes].some((code) => code >= 400 && code < 500) };
+}
+
+/**
  * A send the SMTP server refused for its recipient (at `RCPT TO`) or for its message (at `DATA`), and that isn't the
  * sending service's failure (`emailServiceFailure`). Such a refusal proves the server accepted the connection, the
  * login and the sender, so the gym's sending service worked. False for anything else, including an unknown outcome.

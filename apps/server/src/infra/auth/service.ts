@@ -18,7 +18,7 @@ import { portalClaimCodeSchema } from '@plaingym/shared/contracts';
 import type { Auth, Session } from './index.js';
 import { passwordLogin, type AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
-import { emailRecipientRefusal, emailServiceFailure } from '../email/failure.js';
+import { emailRecipientRefusal, emailServiceFailure, refusalFacts } from '../email/failure.js';
 import { logError, logWarn } from '../../core/log.js';
 import { accountLimitedPaths, reserveAccountAttempt, releaseAccountAttempt, gymAddressStorage, signInLimits, loginLinkCeiling, reserveLoginLinkCeiling,
   type AccountReservation, type SignInRule } from './account-limit.js';
@@ -354,10 +354,13 @@ export function createAuthService(options: AuthServiceOptions) {
             } catch (error) {
               const duration = elapsed() - started;
               const failure = emailServiceFailure(error);
-              // Only a send the gym's sending service failed (it provably sent nothing) gives its ceiling slot back, and
-              // only to the window it came from. A refused recipient or message still opened a session the server
-              // refused, and a send whose outcome is unknown may have gone out, so both keep it.
-              if (ceiling && failure !== null) await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
+              // Only a send the gym's sending service failed before the message (no connection, no secure connection, a
+              // refused login or sender; it provably sent nothing) gives its ceiling slot back, and only to the window it
+              // came from. A refused recipient or message still opened a session the server refused; a refusal at
+              // `DATA` can be about one message; a temporary (4xx) refusal can be the provider throttling the gym, so
+              // more sends would prolong it; and a send whose outcome is unknown may have gone out. All of these keep it.
+              const refusal = failure === null ? null : refusalFacts(error);
+              if (ceiling && refusal && !refusal.atData && !refusal.temporary) await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
               // The gym's sending service failed, whoever asked: Better Auth sends for every address, so this answer says
               // nothing about whether the address has an account, and a send the ceiling dropped above imitates it while
               // it is the gym's latest. The original error stays the (unsent) cause. A recipient or message refusal
@@ -413,7 +416,9 @@ export function createAuthService(options: AuthServiceOptions) {
       /**
        * Completes a login link from the confirmation page's form, as the token's own login; never one the form names.
        * A refused form post goes back to the login page with `switch_refused` (the link stays usable), and one over the verify's
-       * address limit with `rate_limited` and its `Retry-After`; any other body is answered in JSON.
+       * address limit with `rate_limited` and its `Retry-After`; a form post whose verify answers any other refusal goes
+       * back with `switch_refused`, and one whose verify fails on the server with `failed_to_create_session`. Any other
+       * body is answered in JSON, or with the verify's own answer.
        */
       async function switchLogin(request: Request): Promise<Response> {
         if (!magicLinkEnabled) return new Response(null, { status: 404 });
@@ -433,10 +438,16 @@ export function createAuthService(options: AuthServiceOptions) {
         const forwarded = headers(request);
         forwarded.delete('content-type'); forwarded.delete('content-length');
         const answer = forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
-        // The page's own form gets a page for the verify's address limit too, with when to retry; the verify spent nothing.
-        if (answer.status !== 429 || !isForm) return answer;
-        const retryAfter = answer.headers.get('retry-after');
-        return toLogin('rate_limited', retryAfter ? { 'retry-after': retryAfter } : {});
+        // The page's own form always gets a page: for the verify's address limit, with when to retry (the verify spent
+        // nothing); for any other refusal (4xx), `switch_refused`; for a server error (5xx), `failed_to_create_session`.
+        if (!isForm) return answer;
+        if (answer.status === 429) {
+          const retryAfter = answer.headers.get('retry-after');
+          return toLogin('rate_limited', retryAfter ? { 'retry-after': retryAfter } : {});
+        }
+        if (answer.status >= 400 && answer.status < 500) return toLogin('switch_refused');
+        if (answer.status >= 500) return toLogin('failed_to_create_session');
+        return answer;
       }
       const adapter: Auth = {
         async getSession(request): Promise<Session | null> {

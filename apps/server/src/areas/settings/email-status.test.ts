@@ -11,6 +11,8 @@ import { DeliveryError } from '../../infra/email/index.js';
 import { SmtpDeliveryError } from '../../infra/email/smtp.js';
 import { createEmailStatusRecorder, emailStatusActions, readEmailSendFailure, type InstallSettingsOptions } from './email-status.js';
 import { createSmtpResolver, encryptSmtpConfig, installSmtpFingerprint } from './smtp.js';
+import healthMessages from '../../../../../locales/en/health/status.json' with { type: 'json' };
+import integrationMessages from '../../../../../locales/en/settings/integrations.json' with { type: 'json' };
 
 const database = useTestDatabase(), factory = createFactories(database);
 const clock = new TestClock('2026-11-21T09:00:00.000Z');
@@ -81,6 +83,25 @@ describe('the recorded email state', () => {
     expect(await shown(gymId)).toMatchObject({ failure: 'authentication' });
     expect(await shown(gymB)).toBeNull();
     expect(await rows(gymB)).toEqual([]);
+  });
+  const policyRefusal = failed({ code: 'EMESSAGE', command: 'DATA', responseCode: 554, response: '554 5.7.1 Message refused for desk@gym.example' });
+  it('shows a message refused at DATA with a policy status as a refused sender or message', async () => {
+    const gymId = await newGym();
+    await record(gymId, policyRefusal);
+    expect(await shown(gymId)).toMatchObject({ failure: 'sender_refused' });
+    expect(healthMessages['smtpLastFailed.sender_refused']).toBe('The last email failed: the mail server refused the sender or the message.');
+    expect(integrationMessages['email.lastFailed_sender_refused']).toBe('The last email, at {at}, failed: the mail server refused the sender or the message.');
+    expect(JSON.stringify(await rows(gymId))).not.toMatch(/5\.7\.1|desk@gym|Message refused/);
+  });
+  it('shows the latest state while such refusals alternate with successes', async () => {
+    const gymId = await newGym();
+    for (let round = 0; round < 2; round++) {
+      await record(gymId, policyRefusal);
+      expect(await shown(gymId)).toMatchObject({ failure: 'sender_refused' });
+      await record(gymId, sent);
+      expect(await shown(gymId)).toBeNull();
+    }
+    expect((await rows(gymId)).map((row) => row.action)).toEqual(['email.delivery_failed', 'email.delivery_recovered', 'email.delivery_failed', 'email.delivery_recovered']);
   });
   it('leaves at most two rows and one shown failure when two failures are recorded at once', async () => {
     const gymId = await newGym();

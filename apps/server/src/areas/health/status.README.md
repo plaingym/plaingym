@@ -197,7 +197,8 @@ saved.
 Real sends report too: while the gym's last email failed through its sending service
 (`readEmailSendFailure`, `areas/settings/email-status.ts`), the tile is a warning and its
 message adds the failure's class (`smtpLastFailed.<class>`: connection, secure connection,
-refused login, or refused sender). The wording follows the settings the failure went
+refused login, or a refused sender or message: the sender at `MAIL FROM`, or a message
+refused at `DATA` with a security or policy status). The wording follows the settings the failure went
 through (the row's `source`), not the ones in use now: a refused login through the
 install's `SMTP_*` settings names the server's `SMTP_USER` and `SMTP_PASS` and a restart
 on a single-gym install (`smtpLastFailed.authentication_install`), and whoever runs the

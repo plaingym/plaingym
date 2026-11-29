@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { betterAuth } from 'better-auth';
 import { magicLink } from 'better-auth/plugins';
+import { APIError } from 'better-auth/api';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The test raises Drizzle's query error; it builds no SQL and names no table.
@@ -286,6 +287,33 @@ describe('Better Auth HTTP containment', () => {
       // A JSON body is answered as before: it never reaches the verify.
       const json = await post(JSON.stringify({ token }), { 'content-type': 'application/json' });
       expect(json.status).toBe(400); expect(await json.json()).toEqual({ error: 'invalid_request' });
+    });
+    it('sends the form to the login page for any other refusal or a server error of the verify', async () => {
+      const { f, cookie, link, post, form, row, sessionOf } = await switching();
+      // The verify the switch forwards fails when it opens a transaction to spend the token: an API error is Better Auth's
+      // own refusal, any other error a server error.
+      const failingVerify = async (error: unknown, request: () => Promise<Response>) => {
+        const transaction = vi.spyOn(database.system.db, 'transaction').mockImplementation(() => { throw error; });
+        try { return await request(); } finally { transaction.mockRestore(); }
+      };
+      const previous = setLogSink(() => undefined);
+      try {
+        for (const [error, code] of [[new APIError('FORBIDDEN', { message: 'Refused' }), 'switch_refused'], [new Error('database down'), 'failed_to_create_session']] as const) {
+          const { token } = await link();
+          const answer = await failingVerify(error, () => post(form({ token })));
+          expect(answer.status).toBe(303); expect(answer.headers.get('location')).toBe(`${f.origin}/login?error=${code}`);
+          expect(answer.headers.get('cache-control')).toBe('no-store'); expect(answer.headers.get('set-cookie')).toBeNull();
+          expect(await answer.text()).toBe('');
+          expect(await sessionOf(cookie)).toBe(f.user.id);
+          expect(await row(token)).toBeDefined();
+        }
+        // A body that parses as a form without naming a form type (the last of its listed types) isn't the page's
+        // form, so it keeps the verify's own answer.
+        const { token } = await link();
+        const raw = await failingVerify(new Error('database down'), () => post(form({ token }), { 'content-type': 'application/json, application/x-www-form-urlencoded' }));
+        expect(raw.status).toBe(500); expect(raw.headers.get('location')).toBeNull();
+        expect(await sessionOf(cookie)).toBe(f.user.id);
+      } finally { setLogSink(previous); }
     });
     it('escapes the addresses it names', () => {
       const html = loginSwitchPage(createTranslator(locales.en ?? {}), { current: 'a<b>@example.test', next: 'c"d@example.test', token: 'x', callbackURL: null }).toString();

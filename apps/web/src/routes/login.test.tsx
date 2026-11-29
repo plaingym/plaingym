@@ -73,7 +73,12 @@ describe('a sign-in that came back with an error', () => {
     }
     it.each([
       ['switch_refused', "The switch couldn't be completed. You can open the link again while it's valid."],
-      ['INVALID_TOKEN', 'This sign-in link was already used or has expired. Request a new one below.'],
+      // A signed-in browser gets no form to request a link from, so the link codes read their own texts.
+      ['INVALID_TOKEN', "This sign-in link was already used or has expired. You're still signed in."],
+      ['EXPIRED_TOKEN', "This sign-in link was already used or has expired. You're still signed in."],
+      ['failed_to_create_session', "This sign-in link didn't work. You're still signed in."],
+      ['user_not_found', "This sign-in link didn't work. You're still signed in."],
+      ['new_user_signup_disabled', "This sign-in link isn't for an account at this gym. You're still signed in."],
     ])('shows the code %s with a link on to the staff page instead of the form, and stays', async (code, message) => {
       const router = signedIn(staff, '/login?error=' + code);
       expect((await screen.findByRole('alert')).textContent).toBe(message);

@@ -27,6 +27,11 @@ const returnedErrors: Record<string, string> = {
   // leaves the link unused, and a switch over the address limit says to wait.
   switch_refused: 'shell/shell:switchRefused', rate_limited: 'shell/shell:rateLimited',
 };
+/** A signed-in browser gets no form, so a message that sends it to one (or to an invitation) reads its own text instead. */
+const signedInErrors: Record<string, string> = {
+  'shell/shell:linkUsed': 'shell/shell:linkUsedSignedIn', 'shell/shell:linkFailed': 'shell/shell:linkFailedSignedIn',
+  'shell/shell:linkNoAccount': 'shell/shell:linkNoAccountSignedIn',
+};
 /**
  * Only the server's own email-unavailable answer (`emailUnavailableCode` in `apps/server/src/infra/auth/service.ts`)
  * to an email-link request blames the gym's email; any other 503 keeps the generic text.
@@ -96,7 +101,7 @@ function LoginPage() {
   if (destination && knownError) return <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
     <Card className="w-full min-w-0 max-w-md space-y-6 p-4 sm:p-6">
       <PageHeader title={t('shell/shell:title')} description={bootstrap.data.gym.name} />
-      <Alert variant="error" focusOnReveal>{t(knownError)}</Alert>
+      <Alert variant="error" focusOnReveal>{t(signedInErrors[knownError] ?? knownError)}</Alert>
       <Button asChild className="w-full"><Link to={destination} replace>{t('shell/shell:continueTo')}</Link></Button>
     </Card>
   </main>;
