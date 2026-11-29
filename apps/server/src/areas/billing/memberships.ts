@@ -58,6 +58,7 @@ async function frozenBeforeActive(tx: Transaction, row: Row): Promise<boolean> {
  * staff may be later than that, never earlier than the later of the moved date and `owedFrom`, so a resume never
  * bills a cycle dated before `owedFrom`. A date staff edited during the freeze is moved by the days frozen too. A freeze made when
  * a freeze still skipped a year moved the row's date on; such a freeze resumes from the date its audit shows before it.
+ * Also answers the days frozen, counted in the gym's time zone at the resume, which the resume's audit records.
  */
 async function annualResumeDue(tx: Transaction, before: Row, timezone: string, owedFrom: string, requested?: string) {
   const frozenOn = before.frozenAt ? localDate(before.frozenAt, timezone) : null;
@@ -81,7 +82,7 @@ async function annualResumeDue(tx: Transaction, before: Row, timezone: string, o
   const original = before.anniversaryOn;
   const anniversaryOn = requested !== undefined || due === before.nextDueOn ? editedAnniversary(before, due)
     : original?.slice(5) === due.slice(5) ? original : due;
-  return { due, anniversaryOn };
+  return { due, anniversaryOn, daysFrozen: days };
 }
 /** Explicit date changes set a new anniversary, except the normal short-year clamp. */
 function editedAnniversary(before: Row, nextDueOn?: string): string | null {
@@ -278,14 +279,14 @@ export function createMembershipService(options: MembershipOptions = {}) {
     return after;
   }
   async function edit(context: MutationContext, request: MembershipEdit, action: string,
-    change: (tx: Transaction, before: Row, previous: c.Membership) => Promise<Changes>) {
+    change: (tx: Transaction, before: Row, previous: c.Membership) => Promise<Changes>, describe?: (after: c.Membership) => unknown) {
     c.idSchema.parse(request.membershipId); c.revisionSchema.parse(request.revision);
     return scope(context.gymId, async tx => {
       // Serialize changes to sibling memberships before deriving their member's status.
       const { row: before } = await lockForSwitch(tx, request.membershipId);
       if (before.revision !== request.revision) refuseMembership('membership_changed');
       const previous = await present(tx, before);
-      const after = await saveEdit(tx, context, before, previous, await change(tx, before, previous), 'billing.membership.' + action);
+      const after = await saveEdit(tx, context, before, previous, await change(tx, before, previous), 'billing.membership.' + action, describe);
       return after;
     });
   }
@@ -363,6 +364,9 @@ export function createMembershipService(options: MembershipOptions = {}) {
     async activate(context: MutationContext, request: MembershipEdit & { nextDueOn?: string | undefined }) {
       const gym = await settings.get(context.gymId);
       let promote = false;
+      // An annual resume records the days frozen it moved the due date by, so a later switch reads them rather than
+      // counting them again in what may be a different time zone by then.
+      let daysFrozen: number | undefined;
       const after = await edit(context, request, 'activated', async (tx, before) => {
         if (!['pending', 'trial', 'frozen'].includes(before.status)) refuse('membership_status', 'Membership cannot be activated');
         // Take the member lock before lead work, matching attendance's member/lead lock order.
@@ -378,7 +382,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
         if (before.status === 'frozen' && before.interval === 'annual') {
           const today = localDate(clock.now(), gym.timezone);
           const owedFrom = before.resumesOn !== null && before.resumesOn < today ? before.resumesOn : today;
-          ({ due, anniversaryOn } = await annualResumeDue(tx, before, gym.timezone, owedFrom, request.nextDueOn));
+          ({ due, anniversaryOn, daysFrozen } = await annualResumeDue(tx, before, gym.timezone, owedFrom, request.nextDueOn));
           if (due < before.startsOn) refuse('billing_before_start', 'Billing cannot start before membership starts');
         } else if (before.status === 'frozen') {
           const home = catalogMissing((await tx.select().from(households).where(eq(households.id, before.householdId)))[0]);
@@ -395,7 +399,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
           await markLeadWon(tx, { ...context, memberId: before.memberId, now: clock.now(),
             ...(frozenTrial && member?.status === 'frozen' ? { memberStatus: 'trial' } : {}) });
         return { status: 'active', nextDueOn: due, anniversaryOn, frozenAt: null, resumesOn: null };
-      });
+      }, recorded => daysFrozen === undefined ? recorded : { ...recorded, daysFrozen });
       // Staff or a paid invoice activate a pending membership; staff or the scheduled resume resume a frozen one.
       // Promotion runs after commit, so a scope that joins a caller's open transaction leaves it to the recovery sweep.
       if (promote && !isInTransaction())

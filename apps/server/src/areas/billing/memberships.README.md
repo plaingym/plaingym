@@ -234,7 +234,10 @@ counts as billing it, and an upgrade prorates the days left of the moved period
 count, from the freeze's local day to the resume's (or to the scheduled resume date
 when the resume ran late): a later date staff chose on resume moves the period
 further than the bill covers, so an upgrade before the next billing date is
-refused (`period_not_billed`). A monthly freeze resumed
+refused (`period_not_billed`). The resume's audit records those days as the
+resume counted them, in the gym's time zone then, so a later time zone change
+doesn't move them; a resume whose audit has no such count is counted again in
+the gym's current time zone. A monthly freeze resumed
 early, a trial activated early, a first period left to the next billing date, an
 imported membership, a refunded period or a price edited mid-period leaves the days
 left unpaid at the current price: an upgrade now is refused rather than charged a

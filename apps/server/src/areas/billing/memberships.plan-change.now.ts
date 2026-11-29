@@ -33,7 +33,8 @@ const auditDate = (value: unknown) => {
 /**
  * The days an annual membership's resume moved its due date (and so its billed period) later, at most the calendar days
  * it was frozen: from the freeze's local day to the resume's (the scheduled resume date when the resume ran late). A
- * later date staff chose on resume moves the period further, but those extra days were never billed. Its latest
+ * later date staff chose on resume moves the period further, but those extra days were never billed. The resume's audit
+ * records the days frozen in the time zone the gym had then; an audit from before it did is counted in `timezone`. Its latest
  * activation must have resumed a freeze and set the row's current due date; a monthly membership, or a date edited
  * since, answers 0.
  */
@@ -46,6 +47,10 @@ export async function resumeShift(tx: Transaction, row: Row, timezone: string): 
   if (!resume || before?.status !== 'frozen') return 0;
   const from = auditDate(before), to = auditDate(resume.after);
   if (from === null || to === null || to !== row.nextDueOn) return 0;
+  // The resume records the days frozen as it counted them; an older resume's audit doesn't, so count them again here.
+  const recorded = (resume.after as { daysFrozen?: unknown } | null)?.daysFrozen;
+  if (typeof recorded === 'number' && Number.isSafeInteger(recorded) && recorded >= 0)
+    return Math.max(0, Math.min(calendarDaysBetween(from, to), recorded));
   const frozenAt = typeof before.frozenAt === 'string' ? new Date(before.frozenAt) : null;
   if (frozenAt === null || Number.isNaN(frozenAt.getTime())) return 0;
   const resumedOn = localDate(resume.occurredAt, timezone);

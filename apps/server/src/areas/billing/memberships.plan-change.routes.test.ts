@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { households, invoices, members, memberships, uuidv7 } from '@plaingym/db';
+import { auditEvents, households, invoices, members, memberships, uuidv7 } from '@plaingym/db';
 import type { StaffRole } from '@plaingym/shared';
 import { createApp } from '../../app.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
@@ -493,6 +493,36 @@ describe('switch now refusals', () => {
     expect(shift).toBe(7);
     expect((await f.preview(premium.id)).body.data).toMatchObject({ kind: 'upgrade', proration: { periodStartsOn: '2026-03-22',
       periodEndsOn: '2027-03-22' } });
+  });
+  it('keeps the days frozen the resume counted when the gym changes time zone before the switch', async () => {
+    // Frozen at noon on 1 March in Vancouver, already 2 March on Kiritimati (UTC+14): counted there, 6 days, not the 7 moved.
+    const later = 'Pacific/Kiritimati';
+    const recorded = await frozenAnnual('2027-03-10T20:00:00Z', '2027-03-08');
+    const older = await frozenAnnual('2027-03-10T20:00:00Z', '2027-03-08');
+    const resumeAudit = async (f: Setup) => (await f.read()).audits.filter(audit => audit.action === 'billing.membership.activated')
+      .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()).at(-1)!;
+    expect((await resumeAudit(recorded.f)).after).toMatchObject({ nextDueOn: '2027-03-22', daysFrozen: 7 });
+    // A resume recorded before the audit held the days frozen: audits are append-only, so the same resume again without them.
+    const audit = await resumeAudit(older.f);
+    const { daysFrozen, ...unrecorded } = audit.after as Record<string, unknown>;
+    expect(daysFrozen).toBe(7);
+    await db.forGym(older.f.gymId, tx => tx.insert(auditEvents).values({ ...audit, id: uuidv7(), after: unrecorded,
+      occurredAt: new Date(audit.occurredAt.getTime() + 1) }));
+    expect((await resumeAudit(older.f)).after).not.toHaveProperty('daysFrozen');
+    const shiftIn = async (f: Setup, timezone: string) => { const row = await f.row(); return db.forGym(f.gymId, tx => resumeShift(tx, row, timezone)); };
+    expect(older.shift).toBe(7);
+    expect(await shiftIn(older.f, 'America/Vancouver')).toBe(7);
+    expect((await older.f.preview(older.premium.id)).body.data).toMatchObject({ kind: 'upgrade', proration: { periodStartsOn: '2026-03-22' } });
+    for (const { f } of [recorded, older]) await f.settings.set({ ...await f.settings.get(f.gymId), timezone: later });
+    expect([await shiftIn(recorded.f, later), await shiftIn(older.f, later)]).toEqual([7, 6]);
+    const { f, premium } = recorded;
+    expect((await f.preview(premium.id)).body.data).toMatchObject({ kind: 'upgrade', proration: { periodStartsOn: '2026-03-22',
+      periodEndsOn: '2027-03-22' } });
+    const switched = await f.switchNow(premium.id);
+    expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+    expect(await f.switchInvoices()).toHaveLength(1);
+    // Counted again on Kiritimati, the older audit's shift misses the bill due 15 March 2026, as before.
+    refused(await older.f.preview(older.premium.id), 'period_not_billed');
   });
   it('blocks a downgrade before the commitment ends unless the request carries an override reason, which no response or audit holds', async () => {
     const f = await setup(), basic = await f.newPlan({ amountCents: 8_000 });
