@@ -41,6 +41,15 @@ export const mondayOf = (date: string) => addDays(date, -((weekday(date) + 6) % 
 /** The Monday that starts the schedule week holding an instant, as the zone sees it. */
 export const weekStartOf = (instant: Date | number, timeZone: string) => mondayOf(localDate(instant, timeZone));
 
+/**
+ * The range a ranged list is read over, as ISO instants around `now` (epoch milliseconds): from 7 days before it to
+ * 14 days after. `until` and `to` are the two names lists give the end. Reads that must be compared pass the same `now`.
+ */
+export function listRange(now: number): { from: string; until: string; to: string } {
+  const at = (days: number) => new Date(now + days * 86_400_000).toISOString();
+  return { from: at(-7), until: at(14), to: at(14) };
+}
+
 const minute = 60_000;
 
 export interface ClassStartOptions {

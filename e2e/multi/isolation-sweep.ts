@@ -254,7 +254,8 @@ export async function isolationSweep(direction: 'alpha-beta' | 'beta-alpha', par
   // Each caller's own signed links and signature images are made first, so the gyms' full lists are compared over the sweep alone.
   const sweep = direction === 'alpha-beta' ? new Sweep(alpha, beta, alphaTarget, betaTarget, document) : new Sweep(beta, alpha, betaTarget, alphaTarget, document);
   await sweep.prepare();
-  const snapshots = async () => [await snapshot(alpha, alphaTarget, allRoutes), await snapshot(beta, betaTarget, allRoutes)];
+  const listedAt = Date.now();
+  const snapshots = async () => [await snapshot(alpha, alphaTarget, allRoutes, listedAt), await snapshot(beta, betaTarget, allRoutes, listedAt)];
   const before = await snapshots();
   const results: string[] = [], statuses = new Map<number, number>(), secondPass: string[] = [];
   for (const route of swept) await sweep.aimAtTarget(route, results);

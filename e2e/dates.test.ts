@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { addDays, classStart, localDate, mondayOf, wall, weekStartOf, weekday } from './dates.js';
+import { addDays, classStart, listRange, localDate, mondayOf, wall, weekStartOf, weekday } from './dates.js';
 
 // Instants below are written with their UTC offset, which `Date` parses without `Intl`, so the expectations
 // don't rest on the code under test. The zones are the ones the specs use (the gym's UTC, the schedule spec's
@@ -30,6 +30,21 @@ describe('calendar dates', () => {
     expect(mondayOf('2025-12-31')).toBe('2025-12-29');
     expect(mondayOf('2027-01-01')).toBe('2026-12-28'); // Into the previous year.
     expect(mondayOf('2028-02-29')).toBe('2028-02-28'); // Leap day.
+  });
+});
+
+describe('the range a list is read over', () => {
+  const now = Date.parse('2026-11-29T12:00:00Z');
+
+  it('runs from 7 days before the instant to 14 days after it', () => {
+    expect(listRange(now)).toEqual({ from: '2026-11-22T12:00:00.000Z', until: '2026-12-13T12:00:00.000Z', to: '2026-12-13T12:00:00.000Z' });
+  });
+
+  it('keeps a booking at its start edge for as long as the instant stays the same', () => {
+    const start = '2026-11-22T12:00:30.000Z';
+    expect(listRange(now).from <= start).toBe(true);
+    // A range computed a minute later starts after the booking, so two reads compared with each other share one instant.
+    expect(listRange(Date.parse('2026-11-29T12:01:00Z')).from <= start).toBe(false);
   });
 });
 

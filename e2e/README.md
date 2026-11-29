@@ -315,6 +315,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   down the disposable stack (`docker compose down --volumes`).
   Each direction partitions the complete operation list into three disjoint groups by position, one file per group;
   public reads use the same three-way partition. Every file checks that all six files exist and each sweeps its own group. Each file snapshots both gyms across the full route inventory.
+  Both snapshots of a slice read the lists over the same date range, fixed before the first one, so a record an
+  earlier run left on the same stack can't leave a range between them.
   The sweep prepares four staff-issued signed-link purposes and a real announcement-issued unsubscribe token.
   Both unsubscribe operations receive that token on the other gym's hostname, in both directions. Every
   operation must have probe credentials and receive a foreign-host probe. Each slice has a 300-second timeout.
@@ -380,7 +382,7 @@ from `support.ts` with `createClass` and `showWeek`, keep to these rules:
 
 `dates.test.ts` runs with the repository's unit tests (`pnpm test:unit`, no stack needed) and
 covers Sunday 23:59, Monday 00:00, month ends and both daylight saving changes in UTC and the
-zones the specs use.
+zones the specs use, and the date range the sweep reads lists over (`listRange`).
 
 The specs meet the production limits as separate visitors would, with no test setting for
 sign-in. Each API client (`Client` in `support.ts`) sends its own address from

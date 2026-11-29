@@ -3,6 +3,7 @@
 // OpenAPI document, so a route added to the application is swept without anyone widening a list by hand.
 import { expect, missingId, type Document, type Operation, type RecordId, type Schema } from '../support.js';
 import { signaturePng } from '../portal.js';
+import { listRange } from '../dates.js';
 import type { Context } from './support.js';
 
 export interface Route { method: string; path: string; operation: Operation; kind: string; purpose?: string }
@@ -97,7 +98,7 @@ const patterns: [string, string][] = [['{2}$', 'US'], ['#[0-9a-fA-F]', '#aabbcc'
   ['[a-z][a-z0-9-]*', 'leaked'], ['{4,12}', '9999'], ['{4,8}', '9999'], ['utc|', 'UTC'], ['rk_', 'rk_test_leaked'], ['AGE-SECRET', 'AGE-SECRET-KEY-1LEAKED'],
   ['(0|[1-9][0-9]*)', '0'], ['A-Za-z0-9+/]', imageBase64()]]; // the last is the base64 patterns
 
-export interface Aim { target: Target; /** The revision a record's body must carry, by route; 1 when unknown. */ revision?: number; /** Also fill optional properties that name a record. */ optionalIds: boolean }
+export interface Aim { target: Target; /** The revision a record's body must carry, by route; 1 when unknown. */ revision?: number; /** Also fill optional properties that name a record. */ optionalIds: boolean; /** The instant a list's date range is computed from; the current time when left out. */ now?: number }
 
 function stringOf(schema: Schema, name: string, aim: Aim) {
   if (schema.format === 'uuid') return idNamed(name, aim.target) ?? missingId;
@@ -175,8 +176,7 @@ export function namesTarget(value: unknown, target: Target): boolean {
  * aimed at `aim.target`. Without them a list shows everything the gym holds. */
 export function queryOf(route: Route, aim: Aim) {
   const query = new URLSearchParams();
-  const known: Record<string, string> = { from: new Date(Date.now() - 7 * 86_400_000).toISOString(), until: new Date(Date.now() + 14 * 86_400_000).toISOString(),
-    to: new Date(Date.now() + 14 * 86_400_000).toISOString(), limit: '100', offset: '0' };
+  const known: Record<string, string> = { ...listRange(aim.now ?? Date.now()), limit: '100', offset: '0' };
   for (const parameter of route.operation.parameters ?? []) {
     if (parameter.in !== 'query') continue;
     // A `tagId` filter names a class tag, apart from the member list's, which names a member tag.
@@ -191,10 +191,11 @@ export function queryOf(route: Route, aim: Aim) {
   return text ? '?' + text : '';
 }
 
-/** Records a gym's lists hold, as ID and (for records staff edit) revision: what a request aimed at the gym must leave as it was. */
-export async function snapshot(gym: Context, target: Target, routes: Route[]) {
+/** Records a gym's lists hold, as ID and (for records staff edit) revision: what a request aimed at the gym must leave as it was.
+ * Ranged lists are read over the range around `now`, so snapshots to be compared take the same one. */
+export async function snapshot(gym: Context, target: Target, routes: Route[], now: number) {
   const stable = /^\/api\/(members|households|programs|ranks|rank-systems|schedule|member-tags|staff|kiosk\/devices|waivers\/templates|billing\/(plans|tax-rates|charge-types|class-packs|discounts)|privates\/(lesson-types|instructors|bookings))(\/|$)/;
-  const own: Aim = { target, optionalIds: false };
+  const own: Aim = { target, optionalIds: false, now };
   const lists = routes.filter((route) => route.method === 'GET' && route.kind === 'staff' && !route.path.includes('{') && !/^\/api\/(dashboard|health)/.test(route.path));
   const rows: Record<string, unknown> = {};
   for (const route of lists) {
