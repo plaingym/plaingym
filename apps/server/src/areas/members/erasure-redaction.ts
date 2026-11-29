@@ -191,10 +191,10 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     const key = released ? `redact-earlier:${id}:${released}` : `redact-earlier:${id}`;
     // The job and its marker commit together, so the job can't run (and record its redaction or skip) before the marker exists.
     await withJobTransaction(scope, gymId, async transaction => {
-      await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
+      const marker = await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
         targetId: householdId, after: { stripeCustomerId: customerId, erasure: id, ...released ? { key } : {} }, occurredAt: clock.now() });
-      // The payload names the erasure its key does, so a linked skip settles this job's marker only.
-      await jobs.enqueue(redactCustomerJob, { customerId, erasure: id }, { gymId, timezone, idempotencyKey: key, maxAttempts: 12 }, transaction);
+      // The payload names the erasure its key does and this job's marker, so a linked skip settles that marker only.
+      await jobs.enqueue(redactCustomerJob, { customerId, erasure: id, marker: marker.id }, { gymId, timezone, idempotencyKey: key, maxAttempts: 12 }, transaction);
     });
   }
   if (!jobs.failedJobs || !jobs.retryFailed) return pending.length;
@@ -270,22 +270,22 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
  * a customer that a household of the gym links when the redaction runs is skipped and logged, since the gym has reused it
  * since it was queued (an import, say, while Stripe was down and the job retried), and redacting it would erase a live
  * customer; the skip is audited (`members.erasure.customer_redaction_skipped`, `linked`, identifiers only), so the daily
- * check stops resetting what it settles: the marker of the daily check's job that skipped (`job.erasure`, the erasure its
- * key names), or, for a redaction with no marker (the erasure's own attempt and job, or a daily check job queued before
- * its payload named the erasure), every earlier marker for the customer. Either settles only while a household still
- * links the customer, so a household that lets it go without an erasure makes its redaction due again (the daily check
- * resets or queues it again). A job queued again names the same erasure, and its skip settles the erasure's newest
- * marker, its own. A redaction that succeeds is audited
+ * check stops resetting what it settles: the marker of the daily check's job that skipped (`job.marker`, which its
+ * payload names beside `job.erasure`, the erasure its key names; a job queued before payloads named their marker settles
+ * the erasure's newest marker), or, for a redaction with no marker (the erasure's own attempt and job, or a daily check
+ * job queued before its payload named the erasure), every earlier marker for the customer. Either settles only while a
+ * household still links the customer, so a household that lets it go without an erasure makes its redaction due again
+ * (the daily check resets or queues it again). A redaction that succeeds is audited
  * (`members.erasure.customer_redacted`), so the daily check doesn't queue that erasure again. The check and the call
  * can't share a transaction (no network call runs in one).
  */
 export function guardRedaction(redact: (gymId: string, customerId: string) => Promise<void>, options: { clock: Clock; scope?: typeof forGym }) {
   const scope = options.scope ?? forGym;
-  return async (gymId: string, customerId: string, job?: { erasure?: string | undefined }): Promise<void> => {
+  return async (gymId: string, customerId: string, job?: { erasure?: string | undefined; marker?: string | undefined }): Promise<void> => {
     const linked = await scope(gymId, async tx => {
       const [row] = await tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)).limit(1);
       if (!row) return row;
-      const erasure = job?.erasure, marker = erasure ? await redactionMarkerFor(tx, gymId, erasure) : undefined;
+      const erasure = job?.erasure, marker = erasure ? await redactionMarkerFor(tx, gymId, erasure, job?.marker) : undefined;
       // A daily check job settles only its own marker: another marker for the customer (say one whose job failed and
       // waits for a reset) stays open, so its reset redacts the customer once no household links it.
       if (erasure && marker) await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'audit_event', targetId: marker,

@@ -46,9 +46,9 @@ type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymI
   invitations?: Pick<ReturnType<typeof createPortalInvitationStore>, 'revokeFor'>;
   /**
    * Payments.redactCustomer for the gym (through `guardRedaction`): the erased household's provider customer keeps no name
-   * or email. The redaction job passes the erasure a daily check job names, so a linked skip settles that job's marker.
+   * or email. The redaction job passes the erasure and marker a daily check job names, so a linked skip settles that job's marker.
    */
-  redactCustomer?: (gymId: string, customerId: string, job?: { erasure?: string | undefined }) => Promise<void>;
+  redactCustomer?: (gymId: string, customerId: string, job?: { erasure?: string | undefined; marker?: string | undefined }) => Promise<void>;
   /** Gym-scoped Payments.clearCustomerEmail; the job checks the local household link before calling it. */
   clearBillingEmail?: ClearBillingEmail;
   /** Cancels the erased member's upcoming private lessons; the runtime's private lesson cancellation by default. */
@@ -56,8 +56,12 @@ type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymI
   /** Erasure commits its cleanup jobs with it: without a queue the erasure route refuses (`unavailable`) before erasing. */
   jobs?: Pick<Jobs, 'enqueue'> & Partial<JobRecovery> };
 export { redactCustomerJob, releaseErasedFilesJob };
-/** `erasure`: the erasure a daily check job's key (`redact-earlier:<erasure>`) names; absent on the erasure's own job. */
-const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional() });
+/**
+ * `erasure`: the erasure a daily check job's key (`redact-earlier:<erasure>`) names; `marker`: that job's
+ * `redaction_queued` marker. Both are absent on the erasure's own job, and `marker` on a daily check job queued before
+ * payloads named it.
+ */
+const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional(), marker: c.idSchema.optional() });
 /** StripePayments' refusal for a customer or method with no gym tag (a deleted customer is not untagged): a people CSV linked it untagged, and the detach job adopts it. */
 const untaggedRefusal = (error: unknown) =>
   [error, (error as { cause?: unknown } | null)?.cause].some(value => value instanceof PaymentObjectUntagged);
@@ -76,10 +80,10 @@ export function configureMembers(options: ErasureOptions & { pinSecret: Househol
  */
 export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs'> & { scope?: typeof forGym; uploadsFor?: MemberUploads }): readonly JobRegistration[] {
   return [{ id: redactCustomerJob, async handler(payload, ctx) {
-    const { customerId, erasure } = redactPayload.parse(payload);
+    const { customerId, erasure, marker } = redactPayload.parse(payload);
     const redact = (supplied ?? configured)?.redactCustomer;
     if (!redact) throw new Error('Customer redaction is not configured');
-    await redact(ctx.gymId, customerId, { erasure });
+    await redact(ctx.gymId, customerId, { erasure, marker });
   } },
   { id: clearBillingEmailJob, async handler(payload, ctx) {
     const { clearBillingEmail: clear, billingEmailSecret: secret, jobs } = (supplied ?? configured) ?? {};

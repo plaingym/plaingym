@@ -36,12 +36,14 @@ const stillLinked = (gymId: string, customer: SQL) => sql`exists (select 1 from 
   where linked.gym_id = ${gymId} and linked.stripe_customer_id = ${customer})`;
 
 /**
- * The newest `redaction_queued` marker naming one erasure, if any: the one its latest daily check job belongs to (the
+ * The `redaction_queued` marker a daily check job belongs to: `markerId`, the one its payload names, when it is a marker
+ * of this gym naming the erasure; for a job queued before payloads named their marker, the erasure's newest marker (the
  * check queues an erasure again only once every earlier marker's own linked skip no longer holds).
  */
-export async function redactionMarkerFor(tx: Transaction, gymId: string, erasureId: string): Promise<string | undefined> {
+export async function redactionMarkerFor(tx: Transaction, gymId: string, erasureId: string, markerId?: string): Promise<string | undefined> {
   const [row] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, redactionQueuedAction), sql`${auditEvents.after}->>'erasure' = ${erasureId}`)).orderBy(desc(auditEvents.id)).limit(1);
+    eq(auditEvents.action, redactionQueuedAction), sql`${auditEvents.after}->>'erasure' = ${erasureId}`,
+    markerId ? eq(auditEvents.id, markerId) : undefined)).orderBy(desc(auditEvents.id)).limit(1);
   return row?.id;
 }
 
@@ -112,24 +114,31 @@ export function billingEmailErasuresToRetry(tx: Transaction, gymId: string, limi
  * customer still needs a redaction queued, at most `limit`. An erasure is handled once the check queued it (a marker
  * naming the erasure, or, from before markers named one, a marker for its customer written after it) or once a
  * redaction of its customer succeeded after it. A customer a household of the gym links today is left out: the gym
- * reused it. So a marker whose own job skipped its customer as linked handles the erasure only while a household links
- * the customer: once none does, the erasure is due again, and `released` names the newest such skip, which the check
- * puts in the new job's key (`redact-earlier:<erasure>:<skip>`) since the first job's key stays taken. The isolated SQL
+ * reused it. So a marker whose own job skipped its customer as linked (a skip on the marker, or on the gym for the
+ * customer at or after the marker, as a job queued before its payload named the erasure writes) handles the erasure only
+ * while a household links the customer: once none does, the erasure is due again, and `released` names the newest such
+ * skip, which the check puts in the new job's key (`redact-earlier:<erasure>:<skip>`) since the first job's key stays
+ * taken. The isolated SQL
  * fragments extract the audit JSON's customer and erasure, and alias the marker audits apart from the erasure's own
  * row; the anti-joins and the limit run in the database, so a run reads only what it queues.
  */
 export function erasuresToRedact(tx: Transaction, gymId: string, limit: number) {
   const customer = sql<string>`${auditEvents.before}->>'stripeCustomerId'`;
+  // A linked skip (`own`) that releases a marker naming the erasure: one on the marker itself (its own job's), or one on
+  // the gym for the erasure's customer written at or after the marker (a daily check job queued before its payload named
+  // the erasure skips there, as do linked skips written before markers were named).
+  const releases = (erasureCustomer: SQL) => sql`own.gym_id = ${gymId} and own.action = ${customerRedactionSkippedAction} and own.after->>'reason' = 'linked'
+    and (own.target_id = marker.id or (own.target_type = 'gym' and own.after->>'stripeCustomerId' = ${erasureCustomer}
+      and own.created_at >= marker.created_at))`;
   const handled = sql`exists (select 1 from audit_events marker where marker.gym_id = ${gymId} and (
     (marker.action = ${redactionQueuedAction} and ((marker.after->>'erasure' = ${auditEvents.id}::text
-        and not exists (select 1 from audit_events own where own.gym_id = ${gymId} and own.action = ${customerRedactionSkippedAction}
-          and own.target_id = marker.id and own.after->>'reason' = 'linked'))
+        and not exists (select 1 from audit_events own where ${releases(customer)}))
       or (marker.after->>'erasure' is null and marker.after->>'stripeCustomerId' = ${customer} and marker.created_at >= ${auditEvents.createdAt})))
     or (marker.action = ${customerRedactedAction} and marker.after->>'stripeCustomerId' = ${customer} and marker.created_at >= ${auditEvents.createdAt})))`;
   // Drizzle leaves a select list's columns unqualified, so this one names the erasure's row (the unaliased table) itself.
-  const released = sql<string | null>`(select own.id::text from audit_events own join audit_events marker on marker.id = own.target_id
-    where own.gym_id = ${gymId} and own.action = ${customerRedactionSkippedAction} and own.after->>'reason' = 'linked'
-      and marker.gym_id = ${gymId} and marker.action = ${redactionQueuedAction} and marker.after->>'erasure' = audit_events.id::text
+  const released = sql<string | null>`(select own.id::text from audit_events own
+    where exists (select 1 from audit_events marker where marker.gym_id = ${gymId} and marker.action = ${redactionQueuedAction}
+      and marker.after->>'erasure' = audit_events.id::text and ${releases(sql`audit_events.before->>'stripeCustomerId'`)})
     order by own.id desc limit 1)`;
   return tx.select({ id: auditEvents.id, householdId: auditEvents.targetId, customerId: customer, released }).from(auditEvents)
     .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'household.anonymized'), sql`${customer} ~ '^cus_[A-Za-z0-9_]+$'`,
