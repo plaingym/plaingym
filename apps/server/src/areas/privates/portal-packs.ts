@@ -43,7 +43,7 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
   /** 404 unless the member is one this login may act for with the permission, and is still in the household. */
   async function member(identity: PortalIdentity, memberId: string, permission: MemberPermission) {
     await households.requireMember(identity, memberId, permission);
-    await read(identity, async queries => { if (!(await queries.member(memberId))[0]) notFound(); });
+    return read(identity, async queries => (await queries.member(memberId))[0] ?? notFound());
   }
   /** Active packs a card can pay, in the catalog's order. A free or too-cheap pack is sold only at the desk. */
   async function offered(gymId: string) {
@@ -70,15 +70,16 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
     },
     async buy(identity: PortalIdentity, packId: string, input: unknown, timezone: string) {
       const request = c.portalBuyPrivatePackRequestSchema.parse(input), id = c.idSchema.parse(packId);
-      await member(identity, request.memberId, 'billing.manage');
+      // The household's member list leaves cancelled members out, so buying for one answers as for no member.
+      if ((await member(identity, request.memberId, 'billing.manage')).status === 'cancelled') notFound();
       if (!(await settings.get(identity.gymId)).billingEnabled) paymentConflict('billing_not_live', t('privates/portal-packs:billingNotLive'));
       const pack = await catalog.get(identity.gymId, id);
       const issue = cardChargeIssue(pack.amountCents, pack.currency);
       if (issue) paymentConflict(issue, t('privates/portal-packs:notOnline'));
+      // The sale rechecks, with the member locked, that they are still this household's and not cancelled, and that the
+      // taxed total is card-payable; it refuses otherwise before anything commits.
       const invoice = await options.sales().sell({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } }, id,
-        { memberId: request.memberId, dueOn: localDate(clock.now(), timezone) }, { requestId: request.requestId });
-      // The sale bills the member's household as it is when the sale commits; one that moved meanwhile is not this login's.
-      if (invoice.householdId !== identity.householdId) notFound();
+        { memberId: request.memberId, dueOn: localDate(clock.now(), timezone) }, { requestId: request.requestId, householdId: identity.householdId });
       return { started: await options.billing().pay(identity, invoice.id), invoiceId: invoice.id };
     },
   };

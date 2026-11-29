@@ -7,6 +7,7 @@
   "taxInactive": "Tax rate is inactive",
   "currencyMismatch": "Currency does not match the gym",
   "requestReused": "This request ID was already used for a different sale",
+  "notOnline": "This pack's total with tax can't be paid by card. Ask the gym to sell it to you.",
   "catalogTitle": "Private lesson packs",
   "tabTitle": "Private lessons",
   "createPack": "Create private lesson pack",

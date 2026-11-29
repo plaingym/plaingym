@@ -4,6 +4,7 @@ import { databaseCode, forGym, households, invoices, members, privateLessonPackS
   uuidv7, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
+import { cardChargeIssue } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
@@ -20,8 +21,16 @@ export interface PrivatePackSalesOptions extends CatalogOptions {
   /** The runtime's publishing transitions, so a zero-total sale's paid effect is queued at once. */
   transitions?: Pick<InvoiceTransitions, 'settleZero'>;
 }
-/** A caller that may send the same sale twice (a retried request) names it; the second finds the first sale's invoice. */
-export interface PrivatePackSaleRequest { requestId?: string }
+export interface PrivatePackSaleRequest {
+  /** A caller that may send the same sale twice (a retried request) names it; the second finds the first sale's invoice. */
+  requestId?: string;
+  /**
+   * A household buying for one of its own members (the portal) names itself. The sale then answers 404, writing nothing,
+   * when the member isn't in that household or is cancelled as the sale locks them, and refuses (409, writing nothing) a
+   * taxed total a card can't pay, since that household pays by card. Staff sales leave it out.
+   */
+  householdId?: string;
+}
 
 /** The sale with this request ID, when it was made for the same member and pack; 409 `request_id_reused` otherwise. */
 async function replayed(tx: Transaction, requestId: string, memberId: string, packId: string) {
@@ -39,11 +48,13 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
   const scope = memberWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
   const settings = options.settings ?? gymSettingsAccessor;
   const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
-  async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest, requestId: string | undefined,
-    currency: string) {
+  async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest, sale: { requestId: string | undefined; householdId: string | undefined }, currency: string) {
+    const { requestId, householdId } = sale;
     return scope(context.gymId, async tx => {
       if (requestId) {
         const existing = await replayed(tx, requestId, request.memberId, packId);
+        // A household's retry answers as its first call did: another household's invoice is not its own.
+        if (existing && householdId && existing.householdId !== householdId) notFound();
         if (existing) return { invoice: existing, replay: true };
       }
       const recipient = (await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, request.memberId)))[0]
@@ -54,6 +65,8 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
       const member = (await tx.select().from(members).where(eq(members.id, request.memberId)).for('share'))[0];
       if (!member) throw new AppError('conflict', 'The member changed while waiting to save');
       if (member.anonymizedAt || member.householdId !== household.id) notFound();
+      // A household buys only for its own members as they are now, and not for a cancelled one (its list leaves them out).
+      if (householdId && (member.householdId !== householdId || member.status === 'cancelled')) notFound();
       const pack = (await tx.select().from(privateLessonPacks).where(eq(privateLessonPacks.id, packId)).for('share'))[0] ?? notFound();
       const type = await lockLessonType(tx, pack.lessonTypeId);
       if (!pack.active) paymentConflict('pack_inactive', t('privates/packs:inactive'));
@@ -63,6 +76,9 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
         .where(eq(privateLessonPackTaxRates.packId, pack.id))).map(row => row.id);
       const invoice = await issueOneOff(tx, context, clock, { householdId: member.householdId, currency: c.currencySchema.parse(pack.currency),
         dueOn: request.dueOn, description: pack.name, amountCents: pack.amountCents }, await links(), links);
+      // Taxes can make a card-payable price an unpayable total; refusing here rolls the invoice back with the sale.
+      const unpayable = householdId ? cardChargeIssue(invoice.amountCents, invoice.currency) : null;
+      if (unpayable) paymentConflict(unpayable, t('privates/packs:notOnline'));
       const now = clock.now();
       const [sale] = await tx.insert(privateLessonPackSales).values({ id: uuidv7(now.getTime()), gymId: context.gymId, invoiceId: invoice.id,
         householdId: invoice.householdId, memberId: member.id, packId: pack.id, lessonTypeId: pack.lessonTypeId, lessons: pack.lessons,
@@ -74,12 +90,13 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
   return {
     async sell(context: MutationContext, packId: string, input: unknown, sale: PrivatePackSaleRequest = {}) {
       const request = c.sellPrivatePackRequestSchema.parse(input), id = c.idSchema.parse(packId);
-      const requestId = sale.requestId === undefined ? undefined : c.idSchema.parse(sale.requestId);
+      const parsed = { requestId: sale.requestId === undefined ? undefined : c.idSchema.parse(sale.requestId),
+        householdId: sale.householdId === undefined ? undefined : c.idSchema.parse(sale.householdId) };
       const { currency } = await settings.get(context.gymId);
-      const issued = await issue(context, id, request, requestId, currency).catch(async (error: unknown) => {
+      const issued = await issue(context, id, request, parsed, currency).catch(async (error: unknown) => {
         // Two sends of one request at once: the one that lost the request key finds the other's sale.
-        if (!requestId || databaseCode(error) !== '23505') throw error;
-        return issue(context, id, request, requestId, currency);
+        if (!parsed.requestId || databaseCode(error) !== '23505') throw error;
+        return issue(context, id, request, parsed, currency);
       });
       // The sale commits before its paid effect can run; the hourly transitions sweep settles an interrupted zero-total sale.
       if (issued.invoice.amountCents === 0 && issued.invoice.status === 'open') {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { auditEvents, invoices, privateCreditEntries, privateLessonPackSales, privateLessonPacks, signedLinks, uuidv7 } from '@plaingym/db';
+import { eq, inArray } from 'drizzle-orm';
+import { auditEvents, invoices, members, privateCreditEntries, privateLessonPackSales, privateLessonPacks, signedLinks, taxRates,
+  uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
@@ -39,7 +40,7 @@ const db = useTestDatabase(), factory = createFactories(db), origin = 'https://g
 const receipts = checkoutReceipts(new Uint8Array(32).fill(7));
 
 /** A gym with private lessons on, a payer household (payer, child, adult member login) and a second household, one pack. */
-async function fixture(gym: { billingEnabled?: boolean } = {}) {
+async function fixture(gym: { billingEnabled?: boolean; currency?: string } = {}) {
   const f = await portalFixture(factory, { currency: 'USD', billingEnabled: true, memberEmailsEnabled: true, privateLessonsEnabled: true, ...gym });
   const clock = new TestClock('2027-03-01T17:00:00Z'), fake = new FakePayments(f.gymId, clock, secret), uploads = new FakeUploads(f.gymId, clock);
   fake.seedCustomer({ id: f.household.stripeCustomerId!, email: f.household.email! });
@@ -48,12 +49,15 @@ async function fixture(gym: { billingEnabled?: boolean } = {}) {
   const settings = createGymSettingsAccessor({ scope: db.forGym, clock }), base = { scope: db.forGym, clock, settings };
   const transitions = createInvoiceTransitions(base), credits = createPrivatePackCredits(base);
   const sales = createPrivatePackSalesService({ ...base, transitions }), paymentsFor = async () => fake;
+  /** Runs after the portal's own checks and before the sale, as staff changing the member meanwhile would. */
+  const hooks = { beforeSale: async (): Promise<unknown> => undefined };
+  const racedSales: typeof sales = { async sell(...args) { await hooks.beforeSale(); return sales.sell(...args); } };
   const checkout = createSignedLinkCheckout({ scope: db.forGym, clock, paymentsFor, originFor: async () => origin });
   const households = createMemberHouseholdContext(db.forGym);
   const billing = createPortalBillingService({ households, householdScope: db.forHousehold, clock, links: createSignedLinksService({ scope: db.forGym, clock }),
     checkout: () => checkout, uploadsFor: () => async () => uploads });
   const service = createPortalPrivatePacksService({ households, householdScope: db.forHousehold, clock, catalog: createPrivatePackCatalogService(base),
-    settings, sales: () => sales, billing: () => billing });
+    settings, sales: () => racedSales, billing: () => billing });
   const mounted = createPortalPrivatePackRoutes(service, () => receipts);
   // The shared webhook inbox records the Checkout's payment through the invoice transitions; their effects grant the credits.
   const jobs = new FakeJobs(clock), inbox = createWebhookInbox({ scope: db.forGym, system: db.forSystem, clock, jobs, gymSettings: settings, paymentsFor });
@@ -87,8 +91,9 @@ async function fixture(gym: { billingEnabled?: boolean } = {}) {
       authorize: createPortalAuthorization(households) }), principal);
   }
   const stored = () => db.forGym(f.gymId, async tx => ({ invoices: await tx.select().from(invoices), sales: await tx.select().from(privateLessonPackSales),
-    links: await tx.select().from(signedLinks), ledger: await tx.select().from(privateCreditEntries) }));
-  return { ...f, clock, fake, type, pack, app, webhook, stored, settings };
+    links: await tx.select().from(signedLinks), ledger: await tx.select().from(privateCreditEntries),
+    audits: (await tx.select().from(auditEvents).where(inArray(auditEvents.action, ['billing.invoice.issued', 'privates.pack.sold']))) }));
+  return { ...f, clock, fake, type, pack, app, webhook, stored, settings, hooks, sales };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const buy = (server: ReturnType<Fixture['app']>, packId: string, memberId: string, requestId = uuidv7()) =>
@@ -213,5 +218,65 @@ describe('portal private lesson pack routes', () => {
     const closed = f.app(payerPrincipal(f), new Set());
     expect((await list(closed)).status).toBe(404);
     expect((await buy(closed, f.pack.id, f.payer.id)).status).toBe(404);
+  });
+
+  it('issues nothing for a member moved to another household between the check and the sale, and a retry answers the same', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), requestId = uuidv7();
+    const move = (memberId: string, householdId: string) => db.forGym(f.gymId, tx => tx.update(members).set({ householdId }).where(eq(members.id, memberId)));
+    f.hooks.beforeSale = () => move(f.child.id, f.otherHousehold.id);
+    expect((await buy(server, f.pack.id, f.child.id, requestId)).status).toBe(404);
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [], audits: [] });
+    f.hooks.beforeSale = async () => {};
+    expect((await buy(server, f.pack.id, f.child.id, requestId)).status).toBe(404);
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [], audits: [] });
+    // A request ID the gym already used for the member in the other household replays nothing to this household.
+    const staff = { gymId: f.gymId, actor: { kind: 'system' as const } }, input = { memberId: f.child.id, dueOn: '2027-03-01' };
+    const sold = await f.sales.sell(staff, f.pack.id, input, { requestId });
+    expect(sold.householdId).toBe(f.otherHousehold.id);
+    await move(f.child.id, f.household.id);
+    await expect(f.sales.sell(staff, f.pack.id, input, { requestId, householdId: f.household.id })).rejects.toMatchObject({ code: 'not_found' });
+    expect((await f.sales.sell(staff, f.pack.id, input, { requestId, householdId: f.otherHousehold.id })).id).toBe(sold.id);
+    expect((await f.stored()).invoices.map(row => row.id)).toEqual([sold.id]);
+  });
+
+  it('refuses a pack linking an inactive tax rate and, before commit, a taxed total a card can\'t pay; staff still sell it', async () => {
+    const f = await fixture({ currency: 'ISK' }), server = f.app(payerPrincipal(f));
+    const rate = await factory('taxRates', f.gymId, { name: 'VAT', rateMillionths: 70_000 });
+    await factory('privateLessonPackTaxRates', f.gymId, { packId: f.pack.id, taxRateId: rate.id });
+    const price = (amountCents: number) => db.forGym(f.gymId, tx => tx.update(privateLessonPacks).set({ amountCents }).where(eq(privateLessonPacks.id, f.pack.id)));
+    await price(1500);
+    await db.forGym(f.gymId, tx => tx.update(taxRates).set({ active: false }).where(eq(taxRates.id, rate.id)));
+    const inactive = await buy(server, f.pack.id, f.payer.id);
+    expect(inactive.status).toBe(409);
+    expect(await inactive.json()).toMatchObject({ error: { details: { reason: ['tax_rate_inactive'] } } });
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [], audits: [] });
+    await db.forGym(f.gymId, tx => tx.update(taxRates).set({ active: true }).where(eq(taxRates.id, rate.id)));
+    // The sale's own check, with the pack locked: a stored price off ISK's step (the catalog refuses one) taxes to 1550 + 7%
+    // = 1659, which a card can't pay. The household's sale refuses it and writes nothing.
+    await price(1550);
+    const household = { gymId: f.gymId, actor: { kind: 'system' as const } }, input = { memberId: f.payer.id, dueOn: '2027-03-01' };
+    await expect(f.sales.sell(household, f.pack.id, input, { requestId: uuidv7(), householdId: f.household.id }))
+      .rejects.toMatchObject({ code: 'conflict', details: { reason: ['off_step'] } });
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [], audits: [] });
+    // The desk sells the same pack, taxed, for payment by other means.
+    expect(await f.sales.sell(household, f.pack.id, input)).toMatchObject({ householdId: f.household.id, amountCents: 1659, status: 'open' });
+    // Tax lands on the step, so an on-step price stays card-payable once taxed: 1500 + 7% is 1600, and the portal sells it.
+    await price(1500);
+    const started = await bought(await buy(server, f.pack.id, f.payer.id));
+    expect((await f.stored()).invoices.find(row => row.id === started.data.invoiceId)).toMatchObject({ amountCents: 1600, currency: 'ISK', status: 'open' });
+  });
+
+  it('refuses a cancelled member, and one cancelled between the check and the sale, issuing nothing', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const cancel = (memberId: string) => db.forGym(f.gymId, tx => tx.update(members).set({ status: 'cancelled' }).where(eq(members.id, memberId)));
+    await cancel(f.adult.id);
+    expect((await buy(server, f.pack.id, f.adult.id)).status).toBe(404);
+    f.hooks.beforeSale = () => cancel(f.child.id);
+    expect((await buy(server, f.pack.id, f.child.id)).status).toBe(404);
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [], audits: [] });
+    f.hooks.beforeSale = async () => {};
+    // A member still active buys as before.
+    const started = await bought(await buy(server, f.pack.id, f.payer.id));
+    expect((await f.stored()).invoices).toMatchObject([{ id: started.data.invoiceId, householdId: f.household.id, status: 'open', amountCents: 35000 }]);
   });
 });

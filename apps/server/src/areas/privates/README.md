@@ -60,6 +60,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   type, lessons and expiry; invoice, lines, sale and audits (`privates.pack.sold`) commit together. A zero total is
   settled through the given transitions' `settleZero` after commit (the hourly sweep recovers a failed one). A
   `requestId` makes a retry find the first sale's invoice (409 `request_id_reused` for another member or pack).
+  A household buying for its own member (the portal) also gives `householdId`: the sale then answers 404 when the
+  locked member is in another household or `cancelled` (and when a replayed sale billed another household), and
+  refuses an issued total, taxes included, that a card can't pay (409 `below_minimum` / `off_step`), all before
+  anything commits. Staff sales leave it out.
 * `packs.credits.ts`: `createPrivatePackCredits()` (`grantPrivatePackCredits(gymId, invoiceId)` with the defaults).
   `grant` runs after any invoice is paid and returns at once for one that isn't a pack sale's. It locks the
   invoice then the member, needs `paid` or `partially_refunded` and no reversal of the sale (its `reverse` entry or
@@ -80,10 +84,11 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   member through the household context (the login's own member with `bookings.self`, another with
   `bookings.household`) and a `forHousehold` read, then returns the active packs whose price a card can pay and the
   member's usable credits per lesson type (`privateCreditLots`). `buy(identity, packId, { requestId, memberId }, timezone)`
-  needs the payer and a member of the household (404 otherwise), refuses while billing is off (409 `billing_not_live`)
-  and a price a card can't pay (409 `below_minimum` / `off_step`) before issuing anything, sells through `sell` with the
-  request ID, due the gym's local date, and starts the portal billing's Checkout (`pay`) for the invoice. A sale that
-  billed another household (the member moved meanwhile) answers 404.
+  needs the payer and a member of the household who isn't `cancelled` (404 otherwise), refuses while billing is off
+  (409 `billing_not_live`) and a price a card can't pay (409 `below_minimum` / `off_step`) before issuing anything,
+  sells through `sell` with the request ID and the login's `householdId` (so a member moved or cancelled meanwhile, or
+  a taxed total a card can't pay, issues nothing), due the gym's local date, and starts the portal billing's Checkout
+  (`pay`) for the invoice.
 * `portal-packs.routes.ts`: the portal routes in `docs/private-lessons.md` (Buying a pack in the portal), registered
   with `moduleId: 'privates'` through the portal answer helper. A buy sets the same Checkout return cookie as the
   portal billing page (`setPortalCheckoutReturn`). `configurePortalPrivatePackSales(service)` selects the sale service.

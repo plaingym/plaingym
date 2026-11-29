@@ -369,7 +369,10 @@ credits per lesson type, with the earliest day some of them expire.
 | `POST /api/portal/privates/packs/{packId}/buy` with `{ requestId, memberId }` | the household's payer (`billing.manage`) |
 
 Both answer 404 while private lessons are off, for a member outside the login's household, for another
-gym's pack, and for a login without the permission. A purchase answers `{ checkoutUrl, expiresAt,
-invoiceId }`, or 409 with reason `billing_not_live` while billing is off, `pack_inactive` or
-`lesson_type_inactive` for an archived pack or lesson type, `below_minimum` or `off_step` for a price a card
-can't pay, and `request_id_reused` for a request ID already used for another member or pack.
+gym's pack, and for a login without the permission; a purchase also answers 404 for a cancelled member, as
+the page leaves them out. A purchase answers `{ checkoutUrl, expiresAt, invoiceId }`, or 409 with reason
+`billing_not_live` while billing is off, `pack_inactive` or `lesson_type_inactive` for an archived pack or
+lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for
+a price, or a total with tax, a card can't pay, and `request_id_reused` for a request ID already used for
+another member or pack. A refused purchase issues no invoice, including when staff move the member to
+another household or cancel them while it runs.
