@@ -395,9 +395,11 @@ the person's own.
   `/api/auth/magic-link/switch`. Showing the page leaves the token unused, and
   counts against the verification's per-address limit as a sign-in does. A
   refused switch from the page's form goes back to `/login?error=switch_refused`,
-  one over that limit to `/login?error=rate_limited`, and one the server failed
-  to complete to `/login?error=failed_to_create_session`. The login page shows
-  such a code to a signed-in browser too, in words that say it is still signed
+  one over that limit to `/login?error=rate_limited`, and one that failed after
+  the verification began goes by whether the link still works: to
+  `/login?error=switch_refused` while its token is unused and unexpired, and to
+  `/login?error=failed_to_create_session` once the verification spent it. The
+  login page shows such a code to a signed-in browser too, in words that say it is still signed
   in, with a link on to its own page, and never ends or changes its session.
 * **Passwords** are for self-hosted installs without email. `AUTH_PASSWORD_LOGIN`
   is `auto` (on only for a gym with no SMTP), `on` or `off`; multi-gym mode
@@ -462,10 +464,12 @@ the person's own.
     changing the count. A send the mail server provably never accepted because
     the gym's sending service failed before the message (the connection, TLS,
     the login, or a refused sender), with no temporary (4xx) reply, gives its
-    slot back. Every refusal of the message at `DATA` keeps it, even a policy
-    refusal (an `X.7.Y` status) that answers 503 as the service's failure; so
-    do a temporary failure, a refused recipient, a send whose outcome is
-    unknown, and one held back for a suppressed address, so refused addresses
+    slot back. A failed connection (refused, reset or timed out) gives it back
+    only as the gym's first service failure: within 5 minutes of the latest one
+    it keeps it, since a provider can throttle by dropping connections. Every
+    refusal of the message at `DATA` keeps it, even a policy refusal (an
+    `X.7.Y` status) that answers 503 as the service's failure; so do a
+    temporary failure, a refused recipient, a send whose outcome is unknown, and one held back for a suppressed address, so refused addresses
     can't open unbounded SMTP sessions that get the gym throttled by its
     provider, or keep a throttling provider busy. Past the ceiling nothing is sent,
     and the

@@ -699,6 +699,37 @@ describe('per-gym login-link ceiling', () => {
     expect(sender.sent).toHaveLength(3);
   });
 
+  it('keeps the slot for a failed connection while the gym\'s last service failure is remembered, and gives it back after', async () => {
+    const sender = scripted();
+    const f = await fixture({ ...limits, loginLinkCeiling: { window: 3600, max: 3 }, ...sender.options });
+    const dropped = (code: string) => new SmtpDeliveryError('not_accepted', 'SMTP connection failed', { cause: { code, command: 'CONN' } });
+    // The gym's first service failure gives its slot back.
+    sender.next(50, dropped('ECONNECTION'));
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(503);
+    expect((await ceilingRow(f.gymId))?.count).toBe(0);
+    // A provider throttling by resetting connections: within the five remembered minutes the slot stays spent.
+    f.advance(299);
+    sender.next(50, dropped('ECONNRESET'));
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(503);
+    expect((await ceilingRow(f.gymId))?.count).toBe(1);
+    // Five minutes after the latest failure it is the first again, and gives its slot back to the same window.
+    f.advance(300);
+    sender.next(50, dropped('ETIMEDOUT'));
+    expect((await f.askLink(address(), unlinked(f.gymId))).status).toBe(503);
+    expect((await ceilingRow(f.gymId))?.count).toBe(1);
+    expect(sender.sent).toHaveLength(3);
+  });
+
+  it('gives back only the first of failed connections that arrive together', async () => {
+    const sender = scripted();
+    const f = await fixture({ ...limits, loginLinkCeiling: { window: 3600, max: 6 }, ...sender.options });
+    sender.next(50, new SmtpDeliveryError('not_accepted', 'SMTP connection failed', { cause: { code: 'ECONNRESET', command: 'CONN' } }));
+    const responses = await Promise.all(Array.from({ length: 6 }, () => f.askLink(address(), unlinked(f.gymId))));
+    expect(statuses(responses)).toEqual(Array.from({ length: 6 }, () => 503));
+    expect(sender.sent).toHaveLength(6);
+    expect((await ceilingRow(f.gymId))?.count).toBe(5);
+  });
+
   it('ends the remembered failure with a later recipient refusal, but not with a failure that never reached the service', async () => {
     // A sent link spends the ceiling, the linked address's send fails with the service at T, and then at T+1 minute
     // `after` runs before a dropped request.

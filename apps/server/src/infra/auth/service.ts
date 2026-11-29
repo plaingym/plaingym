@@ -359,8 +359,13 @@ export function createAuthService(options: AuthServiceOptions) {
               // came from. A refused recipient or message still opened a session the server refused; a refusal at
               // `DATA` can be about one message; a temporary (4xx) refusal can be the provider throttling the gym, so
               // more sends would prolong it; and a send whose outcome is unknown may have gone out. All of these keep it.
+              // A failed connection gives it back only as the gym's first service failure: one while the gym's latest
+              // service failure is still remembered can be a provider throttling by dropping or resetting connections. The
+              // failure is recorded before the release is awaited, so concurrent failed connections see the first one.
               const refusal = failure === null ? null : refusalFacts(error);
-              if (ceiling && refusal && !refusal.atData && !refusal.temporary) await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
+              const previous = recentSends.get(gym.gymId)?.failedAt ?? null;
+              const throttled = failure === 'connection' && previous !== null && now() - previous < loginLinkFailureMemoryMs;
+              const release = refusal !== null && !refusal.atData && !refusal.temporary && !throttled;
               // The gym's sending service failed, whoever asked: Better Auth sends for every address, so this answer says
               // nothing about whether the address has an account, and a send the ceiling dropped above imitates it while
               // it is the gym's latest. The original error stays the (unsent) cause. A recipient or message refusal
@@ -372,6 +377,7 @@ export function createAuthService(options: AuthServiceOptions) {
                 throw error;
               }
               recordSend(gym.gymId, duration, now());
+              if (ceiling && release) await releaseAccountAttempt(database(), ceiling).catch(() => undefined);
               // Better Auth logs an APIError by its message alone; name the class (never the reply or the address) here.
               logWarn('auth.magic_link_email_unavailable', { gymId: gym.gymId, failure });
               throw new APIError('SERVICE_UNAVAILABLE', { code: emailUnavailableCode, message: 'Email unavailable', cause: error });
@@ -391,15 +397,20 @@ export function createAuthService(options: AuthServiceOptions) {
         assertNoTransaction('auth.getSession');
         return auth.api.getSession({ headers: headers(request), query: { disableCookieCache: true, disableRefresh: true } });
       }
+      /** A link token's row while it is unexpired, so the link still works; it only reads, outside any transaction. */
+      async function linkRow(token: string): Promise<{ value: string } | null> {
+        const [row] = await database().select({ value: authVerification.value, expiresAt: authVerification.expiresAt }).from(authVerification)
+          .where(eq(authVerification.identifier, 'magic-link:' + linkTokenHash(token))).limit(1);
+        // Better Auth compares expiry with the system clock too.
+        return row && row.expiresAt.getTime() > Date.now() ? row : null;
+      }
       /**
        * The login a link's token would sign in as, while its row is unexpired: the login with the row's address, if any.
        * It only reads, so the token stays usable once, by whichever request completes it first.
        */
       async function linkLogin(token: string): Promise<{ id: string; email: string } | null> {
-        const [row] = await database().select({ value: authVerification.value, expiresAt: authVerification.expiresAt }).from(authVerification)
-          .where(eq(authVerification.identifier, 'magic-link:' + linkTokenHash(token))).limit(1);
-        // Better Auth compares expiry with the system clock too.
-        if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+        const row = await linkRow(token);
+        if (!row) return null;
         let email: unknown;
         try { email = (JSON.parse(row.value) as { email?: unknown } | null)?.email; } catch { return null; }
         if (typeof email !== 'string') return null;
@@ -416,9 +427,9 @@ export function createAuthService(options: AuthServiceOptions) {
       /**
        * Completes a login link from the confirmation page's form, as the token's own login; never one the form names.
        * A refused form post goes back to the login page with `switch_refused` (the link stays usable), and one over the verify's
-       * address limit with `rate_limited` and its `Retry-After`; a form post whose verify answers any other refusal goes
-       * back with `switch_refused`, and one whose verify fails on the server with `failed_to_create_session`. Any other
-       * body is answered in JSON, or with the verify's own answer.
+       * address limit with `rate_limited` and its `Retry-After`; a form post whose verify answers any other error goes back
+       * with `switch_refused` while the link's token still works, and with `failed_to_create_session` once the verify spent
+       * it. Any other body is answered in JSON, or with the verify's own answer.
        */
       async function switchLogin(request: Request): Promise<Response> {
         if (!magicLinkEnabled) return new Response(null, { status: 404 });
@@ -439,14 +450,16 @@ export function createAuthService(options: AuthServiceOptions) {
         forwarded.delete('content-type'); forwarded.delete('content-length');
         const answer = forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
         // The page's own form always gets a page: for the verify's address limit, with when to retry (the verify spent
-        // nothing); for any other refusal (4xx), `switch_refused`; for a server error (5xx), `failed_to_create_session`.
+        // nothing). For any other error the page follows the token, not the status: the verify spends it before it looks
+        // up the login and creates the session, so an error can come before the spend or after it. While the token's row
+        // still works, `switch_refused` (the link can be opened again); once it's gone or the read fails,
+        // `failed_to_create_session`.
         if (!isForm) return answer;
         if (answer.status === 429) {
           const retryAfter = answer.headers.get('retry-after');
           return toLogin('rate_limited', retryAfter ? { 'retry-after': retryAfter } : {});
         }
-        if (answer.status >= 400 && answer.status < 500) return toLogin('switch_refused');
-        if (answer.status >= 500) return toLogin('failed_to_create_session');
+        if (answer.status >= 400) return toLogin(await linkRow(token).then((row) => row !== null, () => false) ? 'switch_refused' : 'failed_to_create_session');
         return answer;
       }
       const adapter: Auth = {
