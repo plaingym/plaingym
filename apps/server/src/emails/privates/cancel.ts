@@ -11,14 +11,17 @@ export const templates: readonly EmailTemplate[] = [];
 /**
  * What the cancellation did, as the booker's email says it. Beyond the effect: a credit kept before the cutoff (its pack
  * was refunded) is `kept_credit_used`, and a refund of a cash, check or other manual payment, which the gym hands back
- * itself, is `refunded_in_person` (all of it) or `refunded_partly_in_person` (beside a card or bank-debit refund).
+ * itself, is `refunded_in_person` (all of it) or `refunded_partly_in_person` (beside a card or bank-debit refund), and a
+ * refund with nothing left to hand back (staff had already refunded the whole payment) is `handed_back`. `cancelled`
+ * says only that the lesson is cancelled, for a student who can't read the lesson's invoice: no sentence on the payment.
  */
-export type PrivateCancelEmailResult = PrivateCancelEffect | 'kept_credit_used' | 'refunded_in_person' | 'refunded_partly_in_person';
-const resultKeys: Record<PrivateCancelEmailResult, string> = {
+export type PrivateCancelEmailResult = PrivateCancelEffect | 'kept_credit_used' | 'refunded_in_person' | 'refunded_partly_in_person'
+  | 'handed_back' | 'cancelled';
+const resultKeys: Record<Exclude<PrivateCancelEmailResult, 'cancelled'>, string> = {
   returned: 'privates/list:emailReturned', refunded: 'privates/list:emailRefunded', voided: 'privates/list:emailVoided',
   expired: 'privates/list:emailExpired', kept_credit: 'privates/list:emailKeptCredit', kept_owed: 'privates/list:emailKeptOwed', kept_paid: 'privates/list:emailKeptPaid',
   kept_credit_used: 'privates/list:emailKeptCreditUsed', refunded_in_person: 'privates/list:emailRefundedInPerson',
-  refunded_partly_in_person: 'privates/list:emailRefundedPartlyInPerson',
+  refunded_partly_in_person: 'privates/list:emailRefundedPartlyInPerson', handed_back: 'privates/list:emailHandedBack',
 };
 const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const when = (startsAt: Date, timezone: string) =>
@@ -37,7 +40,7 @@ export function renderPrivateCancellation(input: {
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: 'privates/list:emailSubject', values }),
       createElement(EmailText, { t, messageKey: input.by === 'gym' ? 'privates/list:emailBodyGym' : 'privates/list:emailBody', values }),
-      createElement(EmailText, { t, messageKey: resultKeys[input.result], values })),
+      input.result === 'cancelled' ? null : createElement(EmailText, { t, messageKey: resultKeys[input.result], values })),
   });
 }
 

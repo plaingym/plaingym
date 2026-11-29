@@ -23,7 +23,7 @@ function booking(n: number, extra: Partial<StaffPrivateBooking> = {}): StaffPriv
     lessonTypeId: id(300), lessonTypeName: 'One-to-one', startsAt, endsAt: new Date(Date.parse(startsAt) + hours(1)).toISOString(),
     status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null, holdExpiresAt: null,
     cutoffAt: new Date(Date.parse(startsAt) - hours(24)).toISOString(), cancelReturned: null, revision: 1, lateCancelKeeps: true,
-    invoiceStatus: null, cancelledAt: null, cancelledByKind: null, creditExpired: false, ...extra };
+    invoiceStatus: null, cancelledAt: null, cancelledByKind: null, creditExpired: false, creditExpiresAt: null, creditWithheld: false, ...extra };
 }
 const instructor = (n: number, displayName: string) => ({ id: id(n), staffProfileId: id(400 + n), displayName, active: true, revision: 1 });
 function fixture(rows: StaffPrivateBooking[], instructors = [instructor(200, 'Ana Coach')]) {
@@ -35,9 +35,9 @@ function fixture(rows: StaffPrivateBooking[], instructors = [instructor(200, 'An
   };
   return client as unknown as PrivateLessonsClient & typeof client;
 }
-function mount(client: PrivateLessonsClient, roles: readonly StaffRole[] = ['owner'], at = now) {
+function mount(client: PrivateLessonsClient, roles: readonly StaffRole[] = ['owner'], at = now, staffProfileId: string | null = null) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
-    <PrivateLessonsWorkspace timezone="UTC" roles={roles} client={client} now={() => at} />
+    <PrivateLessonsWorkspace timezone="UTC" roles={roles} staffProfileId={staffProfileId} client={client} now={() => at} />
   </QueryClientProvider>);
 }
 const item = (name: string) => screen.getByText('Student: ' + name).closest('li') as HTMLElement;
@@ -68,6 +68,18 @@ describe('private lessons list', () => {
     mount(off);
     await screen.findByText('Student: Robin Lee1');
     expect(within(screen.getByLabelText('Instructor')).getByRole('option', { name: 'Ana Coach' })).toBeDefined();
+  });
+  it('offers a coach without booking rights only their own instructor', async () => {
+    const instructors = [instructor(200, 'Ana Coach'), instructor(201, 'Sam Coach')];
+    mount(fixture([booking(1)], instructors), ['coach'], now, instructors[0]!.staffProfileId);
+    await screen.findByText('Student: Robin Lee1');
+    await waitFor(() => expect(within(screen.getByLabelText('Instructor')).getAllByRole('option').map(option => option.textContent))
+      .toEqual(['All instructors', 'Ana Coach']));
+    cleanup();
+    // With booking rights, every instructor is offered.
+    mount(fixture([booking(1)], instructors), ['front_desk'], now, instructors[0]!.staffProfileId);
+    await screen.findByText('Student: Robin Lee1');
+    await waitFor(() => expect(within(screen.getByLabelText('Instructor')).getByRole('option', { name: 'Sam Coach' })).toBeDefined());
   });
   it('reads at most ten pages and says when the server has more', async () => {
     const pages = (total: number) => vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -165,8 +177,25 @@ describe('private lessons list', () => {
     expect(screen.getByText('Cancelled by the gym')).toBeDefined();
     expect(screen.getByText('Any payment for it comes back.')).toBeDefined();
   });
+  it('previews an expired credit by the lot\'s expiry at the time of asking, and a refunded pack\'s credit as staying used', () => {
+    // The list loaded before the lot expired; the dialog asks later.
+    const expiring = booking(1, { creditExpiresAt: new Date(now.getTime() + hours(1)).toISOString() });
+    expect(cancelPreview(expiring, 'staff', now)).toBe('returned');
+    expect(cancelPreview(expiring, 'staff', new Date(now.getTime() + hours(1)))).toBe('expired');
+    // A refunded pack keeps the credit before its lot's expiry is looked at, as the server answers.
+    const refunded = booking(2, { creditWithheld: true, creditExpired: true, creditExpiresAt: new Date(now.getTime() - hours(1)).toISOString() });
+    expect(cancelPreview(refunded, 'staff', now)).toBe('withheld');
+    expect(cancelPreview(refunded, 'gym', now)).toBe('withheld');
+    expect(cancelPreview(refunded, 'staff', new Date(now.getTime() + hours(30)))).toBe('kept_credit');
+  });
+  it('shows a refunded pack\'s credit as staying used in the dialog', async () => {
+    mount(fixture([booking(1, { creditWithheld: true, creditExpired: true, creditExpiresAt: new Date(now.getTime() - hours(1)).toISOString() })]));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    expect(within(screen.getByRole('dialog')).getByText('The credit stays used: its pack was refunded.')).toBeDefined();
+    expect(within(screen.getByRole('dialog')).getByRole('status').textContent).not.toMatch(/expired/);
+  });
   it('previews an expired credit, and reads it as expired after a reload', async () => {
-    const expired = booking(1, { creditExpired: true });
+    const expired = booking(1, { creditExpired: true, creditExpiresAt: new Date(now.getTime() - hours(1)).toISOString() });
     expect(cancelPreview(expired, 'staff', now)).toBe('expired');
     expect(cancelPreview(expired, 'gym', now)).toBe('expired');
     // After the cutoff with a late cancellation keeping it, the credit stays used either way.

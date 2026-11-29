@@ -42,11 +42,18 @@ export const privateLessonsClient = {
 };
 export type PrivateLessonsClient = typeof privateLessonsClient;
 
-/** What cancelling now as `by` would do, as the dialog shows it before asking; null when the server would refuse. */
-export function cancelPreview(booking: c.StaffPrivateBooking, by: c.PrivateCancelledByKind, now: Date): c.PrivateCancelEffect | null {
+/** Whether the pack lot of the credit a booking spent has expired at `now`: unusable from its exact expiry instant. */
+export const creditExpiredAt = (creditExpiresAt: string | null, now: Date) => creditExpiresAt !== null && Date.parse(creditExpiresAt) <= now.getTime();
+/**
+ * What cancelling now as `by` would do, as the dialog shows it before asking; null when the server would refuse. A
+ * credit the cancellation would give back stays used while its pack stands refunded (`withheld`), as the server checks
+ * first, and doesn't come back once its lot has expired at `now`.
+ */
+export function cancelPreview(booking: c.StaffPrivateBooking, by: c.PrivateCancelledByKind, now: Date): c.PrivateCancelEffect | 'withheld' | null {
   const decision = c.privateCancelDecision({ status: booking.status, startsAt: new Date(booking.startsAt), endsAt: new Date(booking.endsAt),
     cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: booking.lateCancelKeeps }, by, now);
   if (decision.refused) return null;
-  return c.privateCancelEffect(c.privateCancelOutcomeFor(decision.returns, booking.payment, booking.invoiceStatus, booking.creditExpired),
-    booking.payment, booking.invoiceStatus);
+  if (decision.returns && booking.payment === 'credit' && booking.creditWithheld) return 'withheld';
+  return c.privateCancelEffect(c.privateCancelOutcomeFor(decision.returns, booking.payment, booking.invoiceStatus,
+    creditExpiredAt(booking.creditExpiresAt, now)), booking.payment, booking.invoiceStatus);
 }

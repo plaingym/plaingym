@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gte, isNull, lt, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, type SQL } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Self-join aliases of private_credit_entries (a booking's use row and its lot); no raw SQL.
 import { alias } from 'drizzle-orm/pg-core';
 import {
-  auditActor, forGym, forHousehold, invoices, members, privateBookings, privateCreditEntries, privateInstructors, privateLessonTypes,
+  auditActor, auditEvents, forGym, forHousehold, invoices, members, privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes,
   RevisionConflictError, staffProfiles, writeAudit, type Transaction,
 } from '@plaingym/db';
 import { AppError, canMember, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
 import {
   householdPrivateBookingSchema, portalPrivateBookingListQuerySchema, privateAttendanceRequestSchema, privateBookingListQuerySchema,
   staffPrivateBookingSchema, type HouseholdPrivateBooking, type PortalPrivateBookingListQuery, type PrivateAttendanceRequest,
-  type PortalPrivateCancelOutcome, type PrivateBookingListQuery, type StaffPrivateBooking,
+  type PortalPrivateCancelOutcome, type PrivateBookingListQuery, type PrivateCancelledByKind, type StaffPrivateBooking,
 } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound } from '../../core/interfaces/common.js';
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { householdReader, type HouseholdQueries } from '../portal/household.js';
-import { privateCutoffAt, runtimeCancellation, type PrivateCancellation } from './cancel.js';
+import { privateCancelTerms, privateCutoffAt, runtimeCancellation, type PrivateCancellation } from './cancel.js';
+import { privateCreditReturnWithheld } from './credits.js';
 
 export const privateBookingMarked = 'privates.booking.marked';
 /** A signed-in staff member. Without `privates.book` they reach only the bookings they teach. */
@@ -35,7 +36,7 @@ const creditUse = alias(privateCreditEntries, 'private_credit_use'), creditLot =
 function staffBookingQuery(tx: Transaction) {
   return tx.select({ booking: privateBookings, memberFirstName: members.firstName, memberLastName: members.lastName,
     instructorDisplayName: staffProfiles.displayName, lessonTypeName: privateLessonTypes.name, invoiceStatus: invoices.status,
-    creditExpiresAt: creditLot.expiresAt })
+    creditExpiresAt: creditLot.expiresAt, creditSaleId: creditLot.saleId })
     .from(privateBookings)
     .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
     .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
@@ -49,7 +50,50 @@ function staffBookingQuery(tx: Transaction) {
       eq(creditLot.id, creditUse.lotId), isNull(creditLot.lotId)));
 }
 type StaffRow = Awaited<ReturnType<ReturnType<typeof staffBookingQuery>['where']>>[number];
-function staffView(row: StaffRow, now: Date): StaffPrivateBooking {
+/**
+ * What the rows' spent credits can't show alone: the cancelled bookings whose credit was withheld because the lot's sale
+ * stood refunded (`privates.credits.return_withheld`), and the lot sales that stand refunded now (more `reverse` than
+ * `reinstate` entries, as `saleReversal` reads one, or an invoice refunded in full), so cancelling keeps the credit.
+ */
+async function creditFacts(tx: Transaction, rows: readonly StaffRow[]) {
+  const spent = rows.filter(row => row.booking.payment === 'credit' && row.creditSaleId !== null);
+  const kept = spent.filter(row => row.booking.status === 'cancelled' && row.booking.cancelReturned === false).map(row => row.booking.id);
+  const sales = [...new Set(spent.filter(row => row.booking.status !== 'cancelled').map(row => row.creditSaleId!))];
+  const withheld = new Set(kept.length ? (await tx.select({ bookingId: auditEvents.targetId }).from(auditEvents)
+    .where(and(eq(auditEvents.action, privateCreditReturnWithheld), inArray(auditEvents.targetId, kept)))).map(row => row.bookingId) : []);
+  const balance = new Map<string, number>();
+  if (sales.length) for (const entry of await tx.select({ saleId: privateCreditEntries.saleId, kind: privateCreditEntries.kind })
+    .from(privateCreditEntries).where(and(inArray(privateCreditEntries.saleId, sales), inArray(privateCreditEntries.kind, ['reverse', 'reinstate']))))
+    balance.set(entry.saleId!, (balance.get(entry.saleId!) ?? 0) + (entry.kind === 'reverse' ? 1 : -1));
+  // A sale whose invoice is refunded in full withholds the credit too, as returnPrivateCredit checks: a reversal that
+  // found nothing left wrote no entry.
+  const refundedSales = new Set(sales.length ? (await tx.select({ saleId: privateLessonPackSales.id }).from(privateLessonPackSales)
+    .innerJoin(invoices, and(eq(invoices.gymId, privateLessonPackSales.gymId), eq(invoices.id, privateLessonPackSales.invoiceId)))
+    .where(and(inArray(privateLessonPackSales.id, sales), eq(invoices.status, 'refunded')))).map(row => row.saleId) : []);
+  return { withheld: (bookingId: string) => withheld.has(bookingId),
+    refunded: (saleId: string | null) => saleId !== null && ((balance.get(saleId) ?? 0) > 0 || refundedSales.has(saleId)) };
+}
+type CreditFacts = Awaited<ReturnType<typeof creditFacts>>;
+/**
+ * Whether a cancelled booking's credit stayed spent because its lot had expired: its cancellation would have given it
+ * back (before the cutoff, or by the gym), the lot's sale didn't stand refunded then, and the lot had expired by then.
+ * A credit kept by a late cancellation or a refunded pack isn't expired, whatever its lot's expiry.
+ */
+function cancelledCreditExpired(booking: StaffRow['booking'], lotExpiresAt: Date | null, facts: CreditFacts) {
+  if (booking.payment !== 'credit' || booking.cancelReturned !== false || !booking.cancelledAt || !booking.cancelledByKind) return false;
+  if (facts.withheld(booking.id) || !privateCreditExpired(lotExpiresAt, booking.cancelledAt, booking.cancelledAt)) return false;
+  const terms = privateCancelTerms({ ...booking, status: 'confirmed' }, booking.cancelledByKind as PrivateCancelledByKind, booking.cancelledAt);
+  return !terms.refused && terms.returns;
+}
+/** A booking's credit fields at `now` (`staffPrivateBookingSchema`). */
+const creditView = (row: StaffRow, now: Date, facts: CreditFacts) => {
+  const { booking } = row, cancelled = booking.status === 'cancelled';
+  return { creditExpiresAt: booking.payment === 'credit' ? iso(row.creditExpiresAt) : null,
+    creditWithheld: booking.payment === 'credit' && !cancelled && facts.refunded(row.creditSaleId),
+    creditExpired: booking.payment !== 'credit' ? false : cancelled ? cancelledCreditExpired(booking, row.creditExpiresAt, facts)
+      : privateCreditExpired(row.creditExpiresAt, null, now) };
+};
+function staffView(row: StaffRow, now: Date, facts: CreditFacts): StaffPrivateBooking {
   const { booking } = row;
   return staffPrivateBookingSchema.parse({ id: booking.id, memberId: booking.memberId, memberFirstName: row.memberFirstName,
     memberLastName: row.memberLastName, instructorId: booking.instructorId, instructorDisplayName: row.instructorDisplayName,
@@ -58,12 +102,17 @@ function staffView(row: StaffRow, now: Date): StaffPrivateBooking {
     currency: booking.currency, invoiceId: booking.invoiceId, holdExpiresAt: iso(booking.holdExpiresAt),
     cutoffAt: privateCutoffAt(booking).toISOString(), cancelReturned: booking.cancelReturned, revision: booking.revision,
     lateCancelKeeps: booking.ruleLateCancelKeeps, invoiceStatus: row.invoiceStatus, cancelledAt: iso(booking.cancelledAt),
-    cancelledByKind: booking.cancelledByKind, creditExpired: privateCreditExpired(row.creditExpiresAt, booking.cancelledAt, now) });
+    cancelledByKind: booking.cancelledByKind, ...creditView(row, now, facts) });
+}
+/** Bookings as staff see them at `now`, inside the caller's transaction. */
+async function staffViews(tx: Transaction, rows: readonly StaffRow[], now: Date) {
+  const facts = await creditFacts(tx, rows);
+  return rows.map(row => staffView(row, now, facts));
 }
 /** One booking as staff see it at `now`, inside the caller's transaction. */
 export async function readStaffBooking(tx: Transaction, bookingId: string, now: Date): Promise<StaffPrivateBooking> {
   const [row] = await staffBookingQuery(tx).where(eq(privateBookings.id, bookingId));
-  return staffView(row ?? notFound(), now);
+  return (await staffViews(tx, [row ?? notFound()], now))[0]!;
 }
 /** The instructor row of the viewer's own staff profile, or null when they don't teach privates. */
 async function ownInstructor(tx: Transaction, viewer: PrivatesViewer) {
@@ -102,7 +151,7 @@ export function createPrivatesListService(options: PrivatesListOptions = {}) {
         const rows = await staffBookingQuery(tx).where(where).orderBy(asc(privateBookings.startsAt), asc(privateBookings.id))
           .limit(query.limit).offset(query.offset);
         const now = clock.now();
-        return { data: rows.map(row => staffView(row, now)), pagination: { ...page, total: await tx.$count(privateBookings, where) } };
+        return { data: await staffViews(tx, rows, now), pagination: { ...page, total: await tx.$count(privateBookings, where) } };
       });
     },
     async get(viewer: PrivatesViewer, bookingId: string) {
@@ -137,14 +186,18 @@ const bookingKeys = Object.keys(householdPrivateBookingSchema.shape);
 /** Only the fields a household sees. */
 const householdFields = (value: object) => Object.fromEntries(bookingKeys.map(key => [key, (value as Record<string, unknown>)[key]]));
 type HouseholdRow = Awaited<ReturnType<HouseholdQueries['privateBookingPage']>>['rows'][number];
+type CreditFields = Pick<StaffPrivateBooking, 'creditExpired' | 'creditExpiresAt' | 'creditWithheld'>;
+const noCredit: CreditFields = { creditExpired: false, creditExpiresAt: null, creditWithheld: false };
+const unknownCredit = { creditExpired: null, creditExpiresAt: null, creditWithheld: null };
 /**
- * A household's view of a booking as `privateBookingPage` reads it at `now`: the price and payment, and whether the
- * credit's pack has expired, only for the household that paid, and the invoice, the payer's, only for a payer login of
- * that household.
+ * A household's view of a booking as `privateBookingPage` reads it: the price and payment, the credit fields (`credit`,
+ * as staff read them; unknown when absent) and whether the cancellation gave it back, only for the household that paid,
+ * and the invoice, the payer's, only for a payer login of that household.
  */
-const householdView = (row: HouseholdRow, now: Date): HouseholdPrivateBooking => householdPrivateBookingSchema.parse(householdFields({ ...row,
+const householdView = (row: HouseholdRow, credit?: CreditFields): HouseholdPrivateBooking => householdPrivateBookingSchema.parse(householdFields({ ...row,
   startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString(),
-  creditExpired: row.paidHere ? privateCreditExpired(row.creditExpiresAt, row.cancelledAt, now) : null }));
+  cancelReturned: row.paidHere ? row.cancelReturned : null,
+  ...!row.paidHere ? unknownCredit : row.payment !== 'credit' ? noCredit : credit ?? unknownCredit }));
 
 export interface PortalPrivatesOptions {
   scope?: typeof forGym; households?: MemberHouseholdContext; householdScope?: typeof forHousehold;
@@ -154,7 +207,22 @@ export interface PortalPrivatesOptions {
 export function createPortalPrivatesService(options: PortalPrivatesOptions = {}) {
   const households = options.households ?? createMemberHouseholdContext(options.scope);
   const read = householdReader(options.householdScope ?? forHousehold);
-  const cancellation = options.cancellation ?? runtimeCancellation, clock = options.clock ?? defaultClock;
+  const cancellation = options.cancellation ?? runtimeCancellation, clock = options.clock ?? defaultClock, scope = options.scope ?? forGym;
+  /**
+   * The credit fields of the household's own credit-paid bookings in `rows` (those it paid for), read as staff read them:
+   * whether a cancellation withheld the credit and whether the pack stands refunded aren't in the household's read. Only
+   * the bookings the household scope just answered are read, and only while this household still paid for them.
+   */
+  async function paidCredits(identity: PortalIdentity, rows: readonly HouseholdRow[], now: Date) {
+    const ids = rows.filter(row => row.paidHere && row.payment === 'credit').map(row => row.id);
+    if (!ids.length) return new Map<string, CreditFields>();
+    return scope(identity.gymId, async tx => {
+      const found = await staffBookingQuery(tx)
+        .where(and(inArray(privateBookings.id, ids), eq(privateBookings.householdId, identity.householdId)));
+      return new Map((await staffViews(tx, found, now)).map(view =>
+        [view.id, { creditExpired: view.creditExpired, creditExpiresAt: view.creditExpiresAt, creditWithheld: view.creditWithheld }] as const));
+    });
+  }
   /** The members this login may see the privates of: their own, and every visible one when they may see the household's. */
   async function membersFor(identity: PortalIdentity, memberId?: string) {
     const context = await households.resolve(identity);
@@ -172,8 +240,8 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
       const query = portalPrivateBookingListQuerySchema.parse(input);
       const { memberIds } = await membersFor(identity, query.memberId);
       const { rows, total } = await read(identity, queries => queries.privateBookingPage({ memberIds }, query));
-      const now = clock.now();
-      return { data: rows.map(row => householdView(row, now)), pagination: { limit: query.limit, offset: query.offset, total } };
+      const credits = await paidCredits(identity, rows, clock.now());
+      return { data: rows.map(row => householdView(row, credits.get(row.id))), pagination: { limit: query.limit, offset: query.offset, total } };
     },
     /**
      * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the
@@ -185,9 +253,11 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
       const { context, memberIds } = await membersFor(identity);
       const found = await householdBooking(identity, memberIds, bookingId);
       const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId: found.id, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
-      // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows them.
+      // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows
+      // them, and the credit reads expired exactly when the cancellation answered so.
       const { status, cancelReturned, revision, holdExpiresAt, cancelledAt } = result.booking;
-      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt, cancelledAt }, clock.now()),
+      const credit = { creditExpired: result.outcome === 'expired', creditExpiresAt: iso(found.creditExpiresAt), creditWithheld: false };
+      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt, cancelledAt }, credit),
         outcome: found.paidHere && (found.payment === 'credit' || canMember(context.role, 'billing.manage')) ? result.outcome : 'cancelled' };
     },
   };

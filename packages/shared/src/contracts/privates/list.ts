@@ -47,9 +47,12 @@ export const privateBookingListQuerySchema = paginationSchema.extend({
 export type PrivateBookingListQuery = z.input<typeof privateBookingListQuerySchema>;
 /**
  * Staff see every booking's price and payment, whether a late cancellation keeps the payment, and the invoice's state,
- * so a cancel shows its outcome first. `creditExpired` says the pack lot of the credit the booking spent has expired: by
- * now for a booking not cancelled, by its cancellation for a cancelled one (so its credit couldn't come back). False
- * for a booking that spent no credit.
+ * so a cancel shows its outcome first. For a booking that spent a credit: `creditExpiresAt` is when the pack lot it came
+ * from expires (null for a lot that never expires), so a cancel's preview compares it with the time of asking;
+ * `creditWithheld` says the lot's sale stands refunded, so cancelling now keeps the credit (false once cancelled); and
+ * `creditExpired` says the lot has expired: by now for a booking not cancelled, and for a cancelled one only when that
+ * cancellation would have given the credit back (before its cutoff, or by the gym, with the pack not refunded) but the
+ * lot had expired by then. All three are null or false for a booking that spent no credit.
  */
 export const staffPrivateBookingSchema = privateBookingSchema.extend({
   payment: privatePaymentSchema,
@@ -60,12 +63,20 @@ export const staffPrivateBookingSchema = privateBookingSchema.extend({
   cancelledAt: instantSchema.nullable(),
   cancelledByKind: privateCancelledByKindSchema.nullable(),
   creditExpired: z.boolean(),
+  creditExpiresAt: instantSchema.nullable(),
+  creditWithheld: z.boolean(),
 });
 /**
- * A private lesson booking in the household's lists and cancel answer: `creditExpired` as staff read it, only for the
- * household that paid (null on a booking another household paid for, like its payment).
+ * A private lesson booking in the household's lists and cancel answer: the credit fields as staff read them, and
+ * `cancelReturned`, only for the household that paid (null on a booking another household paid for, like its payment,
+ * so its cancellation never hints how it was paid).
  */
-export const householdPrivateBookingSchema = privateBookingSchema.extend({ creditExpired: z.boolean().nullable() });
+export const householdPrivateBookingSchema = privateBookingSchema.extend({
+  cancelReturned: z.boolean().nullable(),
+  creditExpired: z.boolean().nullable(),
+  creditExpiresAt: instantSchema.nullable(),
+  creditWithheld: z.boolean().nullable(),
+});
 export type HouseholdPrivateBooking = z.infer<typeof householdPrivateBookingSchema>;
 export type StaffPrivateBooking = z.infer<typeof staffPrivateBookingSchema>;
 export const privateAttendanceRequestSchema = z.strictObject({ status: z.enum(['attended', 'no_show']), revision: revisionSchema });
@@ -81,8 +92,9 @@ export type PrivateCancelRequest = z.infer<typeof privateCancelRequestSchema>;
  * invoice was cancelled (`voided`), nothing came back (`kept`), or the credit's pack had expired, so it wasn't returned
  * (`expired`). `cancelled` is the household view of a lesson another household paid for, and what a login that can't
  * read invoices (an adult member who isn't the payer) reads for a lesson an invoice paid: it says that the lesson is
- * cancelled, never how it was paid or whether the invoice was paid (the booking's `cancelReturned` still says whether
- * the payment came back), so only the portal answers it.
+ * cancelled, never how it was paid or whether the invoice was paid (for the paying household's login, the booking's
+ * `cancelReturned` still says whether the payment came back; another household's reads null), so only the portal
+ * answers it.
  */
 export const privateCancelOutcomes = ['returned', 'refunded', 'voided', 'kept', 'expired', 'cancelled'] as const;
 /** What the cancellation did, as staff and the household that paid are told it: every outcome but `cancelled`. */

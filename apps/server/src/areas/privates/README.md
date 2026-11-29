@@ -218,17 +218,26 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   payment (a credit kept although the terms gave it back, because its pack was refunded, reads "The credit stays used."
   without naming the cutoff; a refund says the gym refunds in person what is still owed back on the invoice's manual
   payments (`manualPaymentsOwed`, so a cash refund staff recorded before the job ran isn't promised again), and that
-  the card or bank part is refunded when a processor payment has money left after the refunds made before the
-  cancellation), and the instructor's
+  what's left of the card or bank part is refunded when a processor payment has money left after the refunds made
+  before the cancellation; with neither left of a payment taken it says the payment was already refunded,
+  `handed_back`). A student since moved to another household, and a member-scope portal login of the paying household
+  for a lesson not paid with a credit, get the neutral `cancelled` result: the email says only that the lesson is
+  cancelled. The payer's and a student without a login's emails are
+  built from the outcome. And the instructor's
   staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
 * `list.ts` and `list.routes.ts`: the staff list (`from`, `to` at most 92 days apart, `instructorId?`, `status?`),
   detail and attendance (`attended` or `no_show`, from `confirmed` or the other mark, only after `starts_at`, else 409
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
-  `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). Each booking's
-  `creditExpired` is read from its `use` row's lot: `expires_at` at or before `cancelled_at` for a cancelled booking,
-  at or before the clock's now otherwise (the portal's only for the household that paid, null otherwise). These staff routes stay
+  `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). A credit booking's
+  `creditExpiresAt` is its `use` row's lot's `expires_at`; `creditWithheld` says the lot's sale stands refunded now
+  (more `reverse` than `reinstate` entries, or its invoice is `refunded`) for a booking not cancelled; `creditExpired` is the lot's `expires_at` at or
+  before the clock's now for a booking not cancelled, and for a cancelled one true only when its credit wasn't returned,
+  its terms at `cancelled_at` gave it back, no `privates.credits.return_withheld` audit names it, and the lot had expired
+  by `cancelled_at`. The portal shows these and `cancelReturned` only for the household that paid (null otherwise); its
+  list reads them for those bookings through `forGym`, limited to the IDs the household scope just answered and to
+  that household's own bookings, and its cancel answer reads `creditExpired` from the outcome. These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
   members) and cancel (`by: 'booker'`, after `privateBooking` through the household scope reads the one booking by its
   ID, 404 otherwise; the answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show

@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, members, uuidv7 } from '@plaingym/db';
+import { attendances, invoices, members, privateCreditEntries, privateLessonPackSales, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import { portalPrivatesListContracts, privatesListContracts } from '@plaingym/shared/contracts';
@@ -181,15 +181,56 @@ describe('a credit whose pack has expired', () => {
     expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), robin.id))
       .toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: true });
   });
-  it('doesn\'t say to a household that didn\'t pay whether the credit expired', async () => {
+  it('doesn\'t say to a household that didn\'t pay whether the credit expired or came back', async () => {
     // Booked and paid by the other household before Robin moved in.
     const f = await cancelFixture(db), moved = await f.creditBooking({ householdId: f.otherHome.id }, new Date(fixtureNow.getTime() + hours(1)));
     f.clock.set(new Date(fixtureNow.getTime() + hours(23)));
-    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), moved.id)).toMatchObject({ payment: null, creditExpired: null });
+    const blank = { payment: null, cancelReturned: null, creditExpired: null, creditExpiresAt: null, creditWithheld: null };
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), moved.id)).toMatchObject(blank);
     const body = await (await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${moved.id}/cancel`, undefined, f.home.id)).json();
-    expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { cancelReturned: false, creditExpired: null } } });
+    expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { status: 'cancelled', ...blank } } });
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), moved.id))
+      .toMatchObject({ status: 'cancelled', ...blank });
     expect(byId(await read(await server(f, staff(f, 'owner')).request(privatesListContracts.list.path + range)), moved.id))
       .toMatchObject({ cancelReturned: false, creditExpired: true });
+  });
+  it('reads a credit kept by a late cancellation or a refunded pack as staying used, not expired, whatever its lot\'s expiry', async () => {
+    const f = await cancelFixture(db), expiry = new Date(fixtureNow.getTime() + hours(1));
+    const late = await f.creditBooking({}, expiry);
+    const refunded = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id }, expiry);
+    const [use] = await f.read.credits(refunded.id);
+    const [lot] = await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, use!.lotId!)));
+    await f.factory('privateCreditEntries', f.gymId, { memberId: f.sibling.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1, lotId: lot!.id, saleId: lot!.saleId });
+    const owner = () => server(f, staff(f, 'owner'));
+    // Before the lot expires: the refunded pack's credit would stay used, which the preview reads; the lot's expiry is sent.
+    const before = await read(await owner().request(privatesListContracts.list.path + range));
+    expect(byId(before, refunded.id)).toMatchObject({ creditWithheld: true, creditExpired: false, creditExpiresAt: expiry.toISOString() });
+    expect(byId(before, late.id)).toMatchObject({ creditWithheld: false, creditExpired: false, creditExpiresAt: expiry.toISOString() });
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), refunded.id))
+      .toMatchObject({ creditWithheld: true, creditExpiresAt: expiry.toISOString() });
+    // Both lots have expired; the late cancellation comes after the cutoff, the refunded pack's by the gym.
+    f.clock.set(new Date(lessonStart.getTime() - hours(2)));
+    expect(await (await send(owner(), 'POST', `/api/privates/bookings/${late.id}/cancel`, { by: 'staff', revision: late.revision })).json())
+      .toMatchObject({ data: { outcome: 'kept', booking: { cancelReturned: false, creditExpired: false } } });
+    expect(await (await send(owner(), 'POST', `/api/privates/bookings/${refunded.id}/cancel`, { by: 'gym', revision: refunded.revision })).json())
+      .toMatchObject({ data: { outcome: 'kept', booking: { cancelReturned: false, creditExpired: false, creditWithheld: false } } });
+    const after = await read(await owner().request(privatesListContracts.list.path + range));
+    for (const id of [late.id, refunded.id]) expect(byId(after, id)).toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: false });
+    const portal = await read(await server(f, payer(f)).request('/api/portal/privates/bookings'));
+    for (const id of [late.id, refunded.id]) expect(byId(portal, id)).toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: false });
+  });
+  it('reads a credit as withheld while its pack sale\'s invoice is refunded in full, with no reversal entry', async () => {
+    const f = await cancelFixture(db), booking = await f.creditBooking();
+    const [use] = await f.read.credits(booking.id);
+    const [lot] = await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, use!.lotId!)));
+    await db.forGym(f.gymId, async tx => {
+      const [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.id, lot!.saleId!));
+      await tx.update(invoices).set({ status: 'refunded', number: 9001 }).where(eq(invoices.id, sale!.invoiceId));
+    });
+    expect(byId(await read(await server(f, staff(f, 'owner')).request(privatesListContracts.list.path + range)), booking.id))
+      .toMatchObject({ creditWithheld: true, creditExpired: false });
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), booking.id))
+      .toMatchObject({ creditWithheld: true });
   });
   it('doesn\'t read as expired for a credit returned before its pack expired', async () => {
     const f = await cancelFixture(db), robin = await f.creditBooking({}, new Date(fixtureNow.getTime() + hours(1)));

@@ -16,7 +16,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/sta
 import { Badge } from '../../../components/ui/table.js';
 import { usePortalScope, type PortalScope } from '../../portal/household/api.js';
 import { PortalRecovery } from '../../portal/household/recovery.js';
-import { listCap } from './api.js';
+import { creditExpiredAt, listCap } from './api.js';
 import { text } from './text.js';
 
 type ListAnswer = ReturnType<typeof portalPrivatesListContracts.list.response.parse>;
@@ -49,25 +49,29 @@ export const mayCancel = (booking: PrivateBooking, now: Date) => privateCancelDe
   endsAt: new Date(booking.endsAt), cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: true }, 'booker', now).refused === null;
 /**
  * What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as
- * one sentence. A lesson another household paid for shows no payment and its cancel answers only `cancelled`, so it
- * reads from what the booking recorded, never saying whether it was a credit or an invoice. A credit kept whose pack
- * had expired by the cancellation says so; any other credit kept may have come from a pack that was refunded, not a
- * late cancellation, so it doesn't name the cutoff. A payment coming back never says how: one paid at the gym is
- * handed back there.
+ * one sentence. A lesson another household paid for shows no payment, no `cancelReturned`, and its cancel answers only
+ * `cancelled`, so nothing is said beyond that it is cancelled (null). A credit kept reads expired only when the server
+ * says its lot had expired where the cancellation would have given it back; any other credit kept may have come from a
+ * pack that was refunded, not a late cancellation, so it doesn't name the cutoff. A payment coming back never says how:
+ * one paid at the gym is handed back there.
  */
 function outcomeText(outcome: PortalPrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
   const recorded = outcome === 'recorded' || outcome === 'cancelled';
   const kept = outcome === 'kept' || outcome === 'expired' || (recorded && booking.cancelReturned === false);
-  if (booking.payment === null) return text(kept ? 'portalOutcome.keptUnknown' : 'portalOutcome.returnedUnknown');
+  if (booking.payment === null) return null;
   if (outcome === 'expired' || (recorded && kept && booking.payment === 'credit' && booking.creditExpired)) return text('portalOutcome.expired');
   if (kept) return text(booking.payment === 'credit' ? 'portalOutcome.keptCredit' : 'portalOutcome.kept');
   if (outcome === 'returned') return text('portalOutcome.returned');
   if (outcome === 'refunded') return text('portalOutcome.refunded');
   return text(booking.payment === 'credit' ? 'portalOutcome.returned' : 'portalOutcome.returnedPayment');
 }
-/** The dialog only opens before the cutoff, when the credit or payment comes back, unless the credit's pack has expired. */
-const previewKey = (booking: PrivateBooking) => booking.payment === null ? 'portalPreview.unknown'
-  : booking.payment !== 'credit' ? 'portalPreview.payment' : booking.creditExpired ? 'portalPreview.expired' : 'portalPreview.credit';
+/**
+ * The dialog only opens before the cutoff, when the credit or payment comes back, unless the credit's pack stands
+ * refunded (checked first, as the server does) or its lot has expired at `now`.
+ */
+const previewKey = (booking: PrivateBooking, now: Date) => booking.payment === null ? 'portalPreview.unknown'
+  : booking.payment !== 'credit' ? 'portalPreview.payment' : booking.creditWithheld ? 'portalPreview.withheld'
+    : creditExpiredAt(booking.creditExpiresAt, now) ? 'portalPreview.expired' : 'portalPreview.credit';
 const upcomingStatuses = new Set(['held', 'confirmed']);
 
 export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => new Date() }: { client?: PortalPrivatesClient; now?: () => Date }) {
@@ -110,15 +114,19 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
       {past.length ? <ul className="space-y-3">{past.map(card)}</ul> : <EmptyState title={text('noPast')} />}
       {more && <Alert variant="warning">{text('portalMoreNotShown')}</Alert>}
     </PageSection>
-    {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} onClose={() => setCancelling(null)}
+    {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} now={now} onClose={() => setCancelling(null)}
       cancel={() => client.cancel(scope, cancelling.id)}
-      onDone={result => { setCancelling(null); setNotice(text('portalCancelled', { outcome: outcomeText(result.outcome, result.booking) })); void cache.invalidateQueries({ queryKey: key }); }} />}
+      onDone={result => {
+        const outcome = outcomeText(result.outcome, result.booking);
+        setCancelling(null); setNotice(outcome === null ? text('portalCancelledOnly') : text('portalCancelled', { outcome }));
+        void cache.invalidateQueries({ queryKey: key });
+      }} />}
   </PortalRecovery></Page>;
 }
 
 function KeepOpen({ busy }: { busy: boolean }) { useDialogOperation(busy); return null; }
-function PortalCancelDialog({ booking, timezone, cancel, onClose, onDone }: {
-  booking: PrivateBooking; timezone: string; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
+function PortalCancelDialog({ booking, timezone, now, cancel, onClose, onDone }: {
+  booking: PrivateBooking; timezone: string; now(): Date; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
 }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   async function submit() {
@@ -136,7 +144,7 @@ function PortalCancelDialog({ booking, timezone, cancel, onClose, onDone }: {
     <KeepOpen busy={saving} />
     <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
-      <p className="text-sm">{text(previewKey(booking))}</p>
+      <p className="text-sm">{text(previewKey(booking, now()))}</p>
       <DialogActions>
         <Button type="submit" variant="destructive" disabled={saving}>{saving ? text('cancelling') : text('confirmCancel')}</Button>
         <DialogCancel variant="outline" disabled={saving}>{text('keep')}</DialogCancel>

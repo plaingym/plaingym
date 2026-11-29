@@ -20,8 +20,11 @@ function booking(n: number, startsIn: number, extra: Partial<PrivateBooking> = {
   return { id: id(n), memberId: id(100), memberFirstName: 'Robin', memberLastName: 'Lee', instructorId: id(200), instructorDisplayName: 'Ana Coach',
     lessonTypeId: id(300), lessonTypeName: 'Lesson ' + n, startsAt: startsAt.toISOString(), endsAt: new Date(startsAt.getTime() + hours(1)).toISOString(),
     status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null, holdExpiresAt: null,
-    cutoffAt: new Date(startsAt.getTime() - hours(24)).toISOString(), cancelReturned: null, revision: 1, creditExpired: false, ...extra };
+    cutoffAt: new Date(startsAt.getTime() - hours(24)).toISOString(), cancelReturned: null, revision: 1, creditExpired: false,
+    creditExpiresAt: null, creditWithheld: false, ...extra };
 }
+/** A lesson another household paid for, as the server answers it: no payment, no credit fields, no `cancelReturned`. */
+const blank = { payment: null, amountCents: null, currency: null, cancelReturned: null, creditExpired: null, creditExpiresAt: null, creditWithheld: null };
 function mount(rows: PrivateBooking[], more = false) {
   const client = {
     list: vi.fn(async () => ({ rows, more })),
@@ -61,43 +64,46 @@ describe('portal private lessons', () => {
     expect(client.cancel).toHaveBeenLastCalledWith(expect.anything(), id(1));
     expect(await screen.findByText('Lesson cancelled. Your credit is back.')).toBeDefined();
   });
-  it('says when the credit had expired, and words a lesson another household paid for without its payment', async () => {
-    const blank = { payment: null, amountCents: null, currency: null, creditExpired: null };
-    const client = mount([booking(1, 48), booking(2, 30, blank), booking(3, -48, { status: 'cancelled', cancelReturned: true, ...blank }),
-      booking(4, -72, { status: 'cancelled', cancelReturned: false })]);
-    expect(within(await screen.findByText(/Lesson 3 with/).then(node => node.closest('li') as HTMLElement))
-      .getByText('The credit or payment for it was returned.')).toBeDefined();
+  it('says when the credit had expired, and that a credit kept otherwise wasn\'t returned', async () => {
+    const client = mount([booking(1, 48), booking(4, -72, { status: 'cancelled', cancelReturned: false }),
+      // The lot had expired too, but the server says this cancellation wouldn't have given it back (late, or a refunded pack).
+      booking(5, -96, { status: 'cancelled', cancelReturned: false, creditExpired: false, creditExpiresAt: new Date(now.getTime() - hours(200)).toISOString() })]);
     // A credit kept may have had an expired or refunded pack, so it doesn't blame the cutoff.
-    expect(within(card('Lesson 4')).getByText('The credit for it wasn\'t returned.')).toBeDefined();
-    await userEvent.click(within(card('Lesson 2')).getByRole('button', { name: /Cancel/ }));
-    expect(within(screen.getByRole('dialog')).getByText('The credit or payment for it will be returned.')).toBeDefined();
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep the lesson' }));
-    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48), status: 'cancelled', cancelReturned: false }, outcome: 'expired' } as never);
+    expect(within(await screen.findByText(/Lesson 4 with/).then(node => node.closest('li') as HTMLElement))
+      .getByText('The credit for it wasn\'t returned.')).toBeDefined();
+    expect(within(card('Lesson 5')).getByText('The credit for it wasn\'t returned.')).toBeDefined();
+    expect(within(card('Lesson 5')).queryByText(/expired/)).toBeNull();
+    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48), status: 'cancelled', cancelReturned: false, creditExpired: true }, outcome: 'expired' } as never);
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. The credit had expired, so it wasn\'t returned.')).toBeDefined();
-    // Another household's lesson: the answer says only `cancelled`, and the screen reads what the booking recorded.
-    client.cancel.mockResolvedValueOnce({ booking: { ...booking(2, 30, blank), status: 'cancelled', cancelReturned: true }, outcome: 'cancelled' } as never);
-    await userEvent.click(within(card('Lesson 2')).getByRole('button', { name: /Cancel/ }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
-    expect(await screen.findByText('Lesson cancelled. The credit or payment for it was returned.')).toBeDefined();
   });
-  it('words a kept or expired cancellation of another household\'s lesson without its payment', async () => {
-    const blank = { payment: null, amountCents: null, currency: null, creditExpired: null };
-    const client = mount([booking(1, 48, blank), booking(2, -72, { status: 'cancelled', cancelReturned: false, ...blank })]);
-    expect(within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement))
-      .getByText('The credit or payment for it wasn\'t returned.')).toBeDefined();
-    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48, blank), status: 'cancelled', cancelReturned: false }, outcome: 'cancelled' } as never);
+  it('says only that another household\'s lesson is cancelled', async () => {
+    const client = mount([booking(1, 48, blank), booking(2, -72, { status: 'cancelled', ...blank }), booking(3, -48, { status: 'cancelled', ...blank })]);
+    const past = await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement);
+    for (const item of [past, card('Lesson 3')]) {
+      expect(within(item).getByText('Cancelled')).toBeDefined();
+      expect(within(item).queryByText(/credit|payment|returned/)).toBeNull();
+    }
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
+    expect(within(screen.getByRole('dialog')).getByText('The credit or payment for it will be returned.')).toBeDefined();
+    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48, blank), status: 'cancelled' }, outcome: 'cancelled' } as never);
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
-    expect(await screen.findByText('Lesson cancelled. The credit or payment for it wasn\'t returned.')).toBeDefined();
+    expect((await screen.findByRole('status')).textContent).toBe('Lesson cancelled.');
   });
-  it('previews a credit whose pack has expired, and reads it as expired once cancelled', async () => {
-    mount([booking(1, 48, { creditExpired: true }), booking(2, -72, { status: 'cancelled', cancelReturned: false, creditExpired: true })]);
+  it('previews a credit whose pack has expired by the time of asking, and reads it as expired once cancelled', async () => {
+    mount([booking(1, 48, { creditExpired: false, creditExpiresAt: now.toISOString() }),
+      booking(2, -72, { status: 'cancelled', cancelReturned: false, creditExpired: true })]);
     expect(within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement))
       .getByText('The credit had expired, so it wasn\'t returned.')).toBeDefined();
+    // The lot expires at the exact instant of asking, though the list read it before.
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
     expect(within(screen.getByRole('dialog')).getByText('The credit\'s pack has expired, so the credit won\'t come back.')).toBeDefined();
+  });
+  it('previews a refunded pack\'s credit as not coming back, before looking at its expiry', async () => {
+    mount([booking(1, 48, { creditWithheld: true, creditExpired: true, creditExpiresAt: new Date(now.getTime() - hours(1)).toISOString() })]);
+    await userEvent.click(await within(await screen.findByText(/Lesson 1 with/).then(node => node.closest('li') as HTMLElement)).findByRole('button', { name: /Cancel/ }));
+    expect(within(screen.getByRole('dialog')).getByText('The credit\'s pack was refunded, so the credit won\'t come back.')).toBeDefined();
   });
   it('says a cash-paid lesson\'s payment comes back, not that it is refunded in full', async () => {
     const cash = booking(1, 48, { payment: 'invoice' });

@@ -23,7 +23,7 @@ const at = offset => new Date(now + offset).toISOString();
 const booking = (n, startsIn, extra = {}) => ({ id: id(n), memberId: id(100 + n), memberFirstName: n === 1 ? long : 'Robin', memberLastName: 'Lee',
   instructorId: id(200), instructorDisplayName: 'Ana Coach', lessonTypeId: id(300), lessonTypeName: n === 2 ? 'Private ' + long : 'One-to-one',
   startsAt: at(startsIn), endsAt: at(startsIn + hour), status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null,
-  holdExpiresAt: null, cutoffAt: at(startsIn - 24 * hour), cancelReturned: null, revision: 1, creditExpired: false, ...extra });
+  holdExpiresAt: null, cutoffAt: at(startsIn - 24 * hour), cancelReturned: null, revision: 1, creditExpired: false, creditExpiresAt: null, creditWithheld: false, ...extra });
 const staffExtra = { lateCancelKeeps: true, invoiceStatus: null, cancelledAt: null, cancelledByKind: null };
 const rows = [booking(1, -0.5 * hour), booking(2, 48 * hour), booking(3, 10 * hour, { payment: 'invoice', invoiceId: id(400) }),
   booking(4, 30 * hour, { status: 'cancelled', cancelReturned: true, payment: 'invoice', invoiceId: id(401) })];

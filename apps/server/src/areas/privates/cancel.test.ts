@@ -131,6 +131,8 @@ describe('cancelling a private lesson', () => {
     const booker = f.email.messages.filter(message => message.to === 'robin@example.invalid').map(message => flat(message.text));
     expect(booker).toHaveLength(1);
     expect(booker[0]).not.toContain('in person');
+    expect(booker[0]).not.toContain('will be refunded');
+    expect(booker[0]).toContain('Your payment has already been refunded.');
   });
   it('still tells the booker the gym refunds in person while part of the cash is owed back', async () => {
     const f = await cancelFixture(db), row = await f.invoiceBooking('open');
@@ -339,6 +341,68 @@ describe('cancellation notices', () => {
     expect(texts).toHaveLength(3);
     expect(texts.filter(text => text.includes('The credit stays used.'))).toHaveLength(2);
     expect(texts.filter(text => text.includes('The cancellation came after the cutoff, so the credit stays used.'))).toHaveLength(1);
+  });
+  /**
+   * A paid invoice of $80 split between a card payment of $50 and $30 in cash: the fixture's card charge takes the whole
+   * invoice, so its payment row is cut to $50 and a cash payment adds the rest.
+   */
+  async function mixedInvoiceBooking(f: CancelFixture) {
+    const row = await f.invoiceBooking('paid');
+    const [card] = await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ amountCents: 5000 }).where(eq(paymentRows.invoiceId, row.invoiceId!)).returning());
+    await f.factory('payments', f.gymId, { invoiceId: row.invoiceId!, method: 'cash', amountCents: 3000, currency: 'USD', paidAt: fixtureNow });
+    return { row, card: card! };
+  }
+  const bookerTexts = (f: CancelFixture, to = 'robin@example.invalid') =>
+    f.email.messages.filter(message => message.to === to).map(message => flat(message.text));
+  it('says a mixed card and cash payment is refunded partly in person while the card part has money left', async () => {
+    const f = await cancelFixture(db), { row } = await mixedInvoiceBooking(f);
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link })).outcome).toBe('refunded');
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('What\'s left of your card or bank payment will be refunded, and the gym will refund the rest of your payment in person.')]);
+    expect(bookerTexts(f)[0]).not.toContain('in full');
+  });
+  it('still says partly in person when staff refund the card part after the cancellation and before the notice', async () => {
+    const f = await cancelFixture(db), { row, card } = await mixedInvoiceBooking(f);
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    f.clock.set(new Date(f.clock.now().getTime() + 60_000));
+    await f.payments.refund(f.context, card.id, { amountCents: 5000, currency: 'USD', reason: 'Card refunded by hand' });
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('the gym will refund the rest of your payment in person.')]);
+  });
+  it('says in person only when the card part was refunded in full before the cancellation', async () => {
+    const f = await cancelFixture(db), { row, card } = await mixedInvoiceBooking(f);
+    await f.payments.refund(f.context, card.id, { amountCents: 5000, currency: 'USD', reason: 'Card refunded by hand' });
+    f.clock.set(new Date(f.clock.now().getTime() + 60_000));
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link })).outcome).toBe('refunded');
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
+    expect(bookerTexts(f)[0]).not.toContain('card');
+  });
+  it('tells a student who can\'t read the invoice only that the lesson is cancelled; the payer still reads the payment', async () => {
+    const f = await cancelFixture(db);
+    // Kim has a member-only login in the paying household; Robin, the payer's own member, reads the payment as before.
+    const open = await f.invoiceBooking('open', { memberId: f.sibling.id });
+    const paid = await f.invoiceBooking('paid', { memberId: f.sibling.id, instructorId: f.otherInstructor.id,
+      startsAt: new Date(lessonStart.getTime() + hours(2)), endsAt: new Date(lessonStart.getTime() + hours(3)) });
+    const payers = await f.invoiceBooking('paid', { startsAt: new Date(lessonStart.getTime() + hours(4)), endsAt: new Date(lessonStart.getTime() + hours(5)) });
+    // A lesson another household paid for before Robin moved in: Robin can't read that household's invoice.
+    const moved = await f.invoiceBooking('open', { householdId: f.otherHome.id, startsAt: new Date(lessonStart.getTime() + hours(6)),
+      endsAt: new Date(lessonStart.getTime() + hours(7)) });
+    // Nor whether that household's credit came back.
+    const movedCredit = await f.creditBooking({ householdId: f.otherHome.id, startsAt: new Date(lessonStart.getTime() + hours(8)),
+      endsAt: new Date(lessonStart.getTime() + hours(9)) });
+    for (const row of [open, paid, payers, moved, movedCredit]) await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateCancelNoticeJob);
+    const kim = bookerTexts(f, 'kim@example.invalid');
+    expect(kim).toHaveLength(2);
+    for (const text of kim) {
+      expect(text).toContain('is cancelled.');
+      expect(text).not.toMatch(/invoice|refund|owed|payment|credit/i);
+    }
+    const robin = bookerTexts(f);
+    expect(robin).toHaveLength(3);
+    expect(robin.filter(text => text.includes('Your payment will be refunded in full.'))).toHaveLength(1);
+    expect(robin.filter(text => /invoice|refund|owed|payment|credit/i.test(text))).toHaveLength(1);
   });
   it('tells the instructor of an erased student\'s lesson about "a student", and sends the student nothing', async () => {
     const f = await cancelFixture(db), row = await f.creditBooking();

@@ -35,8 +35,12 @@ function rangeOf(from: string, to: string, timezone: string) {
   return { from: localMidnight(from, timezone).toISOString(), to: localMidnight(addDays(to, 1), timezone).toISOString() };
 }
 
-interface WorkspaceProps { timezone: string; roles: readonly StaffRole[]; client?: PrivateLessonsClient; now?: () => Date }
-export function PrivateLessonsWorkspace({ timezone, roles, client = privateLessonsClient, now = () => new Date() }: WorkspaceProps) {
+interface WorkspaceProps {
+  timezone: string; roles: readonly StaffRole[];
+  /** The viewer's own staff profile: without `privates.book` the filter offers only its instructor. */
+  staffProfileId?: string | null; client?: PrivateLessonsClient; now?: () => Date;
+}
+export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null, client = privateLessonsClient, now = () => new Date() }: WorkspaceProps) {
   const id = useId(), [today] = useState(() => localDate(now(), timezone));
   const [from, setFrom] = useState(today), [to, setTo] = useState(() => addDays(today, 6)), [instructor, setInstructor] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null), [cancelling, setCancelling] = useState<StaffPrivateBooking | null>(null);
@@ -45,14 +49,15 @@ export function PrivateLessonsWorkspace({ timezone, roles, client = privateLesso
   const list = useQuery({ queryKey: ['privates', 'bookings', range?.from, range?.to], enabled: !!range && canStaff(roles, 'privates.teach'), staleTime: 0,
     queryFn: ({ signal }) => client.list(range!.from, range!.to, signal) });
   // Every instructor, so one with no lesson in these dates can still be chosen; the dates' own instructors are kept too,
-  // for when the gym has private lessons off and the instructors can't be read.
+  // for when the gym has private lessons off and the instructors can't be read. A viewer without `privates.book` sees
+  // only the lessons they teach, so only their own instructor is offered.
   const instructorList = useQuery({ queryKey: ['privates', 'instructors'], enabled: canStaff(roles, 'privates.teach'), retry: false,
     queryFn: ({ signal }) => client.instructors(signal) });
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
   const instructors = useMemo(() => [...new Map([
-    ...(instructorList.data ?? []).map(row => [row.id, row.displayName] as const),
+    ...(instructorList.data ?? []).filter(row => mayCancel || row.staffProfileId === staffProfileId).map(row => [row.id, row.displayName] as const),
     ...(list.data?.rows ?? []).map(row => [row.instructorId, row.instructorDisplayName] as const),
-  ]).entries()].sort((a, b) => a[1].localeCompare(b[1], 'en')), [instructorList.data, list.data]);
+  ]).entries()].sort((a, b) => a[1].localeCompare(b[1], 'en')), [instructorList.data, list.data, mayCancel, staffProfileId]);
   const rows = (list.data?.rows ?? []).filter(row => !instructor || row.instructorId === instructor);
   if (!canStaff(roles, 'privates.teach')) return <Alert variant="error">{text('noAccess')}</Alert>;
 
@@ -175,5 +180,6 @@ export function PrivateLessonsPage() {
   if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   if (!session) return <Alert variant="error">{text('noAccess')}</Alert>;
-  return <PrivateLessonsWorkspace key={gym.id + session.userId} timezone={gym.timezone} roles={session.roles} />;
+  return <PrivateLessonsWorkspace key={gym.id + session.userId} timezone={gym.timezone} roles={session.roles}
+    staffProfileId={session.staffProfileId ?? null} />;
 }

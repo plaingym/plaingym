@@ -273,7 +273,8 @@ the lists afterwards say so); an unpaid invoice is voided; a paid invoice's card
 once, to the payments that paid them, and a refund that fails is tried again until all of it is back. The admin and
 portal screens say "Any payment for it comes back." rather than how. A cash, check or other payment recorded by staff
 can't be refunded automatically, so it stays recorded as paid: the student's email says the gym will refund it in
-person (unless staff recorded that refund before the email went), and
+person (unless staff recorded that refund before the email went: then, with no card or bank part left to refund, it
+says the payment has already been refunded), and
 owners, admins and front desk get one email ("Cash or check owed back for a cancelled private lesson") naming the
 lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
 needs the gym's email settings, and isn't sent once the refund is recorded. When it doesn't come back, the credit stays used, an unpaid invoice
@@ -294,12 +295,23 @@ or payment error, say) is tried again in the background until it's cancelled; th
 In the portal, a household sees its members' private lessons, but the price and how a lesson was paid only for the
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the
 new one doesn't see what the old one paid. Cancelling such a lesson in the portal answers the outcome `cancelled`, never
-whether a credit or an invoice paid for it; the booking's `cancelReturned` still says whether what paid for it came back.
-Only the payer sees invoices, so an adult member who isn't the payer, cancelling their own lesson an invoice paid for,
-also reads `cancelled`, never whether the invoice was voided or refunded.
-A booking's `creditExpired` (staff, and the household that paid) says whether the pack of the credit it spent has
-expired: by now, or by its cancellation for a cancelled lesson. The portal's **Private lessons** page shows a
-household's latest 1,000 lessons and says when older ones aren't shown.
+whether a credit or an invoice paid for it, and its `cancelReturned` is null, so the page says only "Lesson cancelled."
+and the list shows it as **Cancelled** with no word on what came back. Only the payer sees invoices, so an adult member
+who isn't the payer, cancelling their own lesson an invoice paid for, also reads `cancelled`, never whether the invoice
+was voided or refunded; the cancellation email to such a student (a member-only portal login), and to a student since
+moved to another household whatever paid for the lesson, says only that the lesson is cancelled, while the payer's and a student without a login's
+emails say what happens to the payment.
+
+For a lesson paid with a credit, staff and the household that paid also read when the credit's pack expires
+(`creditExpiresAt`), whether the pack stands refunded (`creditWithheld`, so cancelling keeps the credit), and
+`creditExpired`: for a lesson not cancelled, whether the pack has expired by now; for a cancelled one, whether the
+credit wasn't returned because its pack had expired where the cancellation would otherwise have given it back (before
+the cutoff, or by the gym, with the pack not refunded). So a credit kept by a late cancellation or a refunded pack
+reads "The credit stays used." (in the portal, "The credit for it wasn't returned."), never that it had expired, and the
+cancel dialogs compare the pack's expiry with the time they ask, not with when the page loaded; a refunded pack's
+credit previews as staying used. When a coach who can't cancel lessons opens **Private lessons**, the instructor
+filter offers only their own name. The portal's **Private lessons** page shows a household's latest 1,000 lessons and
+says when older ones aren't shown.
 
 <!-- section: portal -->
 ## Booking in the member portal
