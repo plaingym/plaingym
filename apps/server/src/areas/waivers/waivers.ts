@@ -218,9 +218,9 @@ export function createWaiversService(options: WaiverOptions) {
         const current = await family(tx, p.templateId);
         if (current.id !== p.templateId || current.version !== p.templateVersion || current.retiredAt) conflict(waiverValidation('templateReview'));
         if (needsGuardian(m.dateOfBirth, now, signing.timezone) && p.signer.kind !== 'guardian') invalid(waiverValidation('guardian'));
-        if (p.signer.name.length > 200 || (p.signer.kind === 'guardian' && p.signer.relationship.length > 100)) invalid(waiverValidation('signerLength'));
+        if (p.signer.name.length > 200 || (p.signer.kind === 'guardian' && p.signer.relationship.length > 100)) invalid(waiverValidation('signerDetails'));
         // A line break would reach the signature snapshot, the PDF and staff views as a line of its own.
-        if (hasControlCharacter(p.signer.name) || (p.signer.kind === 'guardian' && hasControlCharacter(p.signer.relationship))) invalid(waiverValidation('signerLength'));
+        if (hasControlCharacter(p.signer.name) || (p.signer.kind === 'guardian' && hasControlCharacter(p.signer.relationship))) invalid(waiverValidation('signerDetails'));
         if (p.commitmentEndsOn && (current.kind !== 'agreement' || p.commitmentEndsOn < localDate(now, signing.timezone))) invalid(waiverValidation('commitment'));
         const snapshot = serializeSnapshot({ template: { id: current.id, name: current.name, kind: c.waiverKindSchema.parse(current.kind), version: current.version, body: current.body, ...templateDocument(current) },
           member: { id: m.id, firstName: m.firstName, lastName: m.lastName, dateOfBirth: m.dateOfBirth }, signer: p.signer,

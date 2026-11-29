@@ -181,7 +181,7 @@ describe('signed-link pages through production registrations', () => {
     const f = await fixture('sign_waiver');
     const response = await f.request(f.path, 'POST', { ...await signatureInput(f), signer: { kind: 'guardian', name: 'Parent\nNotice: call', relationship: 'Parent' } });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Signer details too long' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Check the signer\'s name and relationship.' } });
     expect(await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).toEqual([]);
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toEqual([]);
     expect((await f.links.resolve(f.gymId, f.link.token)).status).toBe('active');

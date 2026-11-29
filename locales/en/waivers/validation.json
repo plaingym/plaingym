@@ -5,7 +5,7 @@
   "documentPageCount": "Waiver document page count mismatch",
   "templateFamily": "Template family name and kind cannot change",
   "guardian": "A guardian must sign for this member",
-  "signerLength": "Signer details too long",
+  "signerDetails": "Check the signer's name and relationship.",
   "commitment": "Invalid commitment end date",
   "invalidPng": "Invalid signature PNG",
   "unsupportedPng": "Unsupported signature PNG",

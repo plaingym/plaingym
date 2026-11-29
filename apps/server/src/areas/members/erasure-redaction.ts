@@ -8,7 +8,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { billingEmailKeyId, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { logError, logInfo } from '../../core/log.js';
-import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry, erasuresToRedact, lockBillingEmailErasure, redactionQueuedAction } from './erasure-redaction.query.js';
+import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailResets, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction, customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry, erasuresToRedact, lockBillingEmailErasure, redactionMarkerFor, redactionQueuedAction } from './erasure-redaction.query.js';
 
 /** The sole ledger update: erase free text while preserving the append-only credit history. */
 export async function eraseCreditReasons(tx: Transaction, memberId: string) {
@@ -188,7 +188,8 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     await withJobTransaction(scope, gymId, async transaction => {
       await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
         targetId: householdId, after: { stripeCustomerId: customerId, erasure: id }, occurredAt: clock.now() });
-      await jobs.enqueue(redactCustomerJob, { customerId }, { gymId, timezone, idempotencyKey: `redact-earlier:${id}`, maxAttempts: 12 }, transaction);
+      // The payload names the erasure its key does, so a linked skip settles this job's marker only.
+      await jobs.enqueue(redactCustomerJob, { customerId, erasure: id }, { gymId, timezone, idempotencyKey: `redact-earlier:${id}`, maxAttempts: 12 }, transaction);
     });
   }
   if (!jobs.failedJobs || !jobs.retryFailed) return pending.length;
@@ -263,17 +264,26 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
  * a customer that a household of the gym links when the redaction runs is skipped and logged, since the gym has reused it
  * since it was queued (an import, say, while Stripe was down and the job retried), and redacting it would erase a live
  * customer; the skip is audited (`members.erasure.customer_redaction_skipped`, `linked`, identifiers only), so the daily
- * check stops resetting the markers it settles. A redaction that succeeds is audited (`members.erasure.customer_redacted`),
- * so the daily check doesn't queue that erasure again. The check and the call can't share a transaction (no network call runs in one).
+ * check stops resetting what it settles: the marker of the daily check's job that skipped (`job.erasure`, the erasure its
+ * key names), or, for a redaction with no marker (the erasure's own attempt and job, or a daily check job queued before
+ * its payload named the erasure), every earlier marker for the customer. A redaction that succeeds is audited
+ * (`members.erasure.customer_redacted`), so the daily check doesn't queue that erasure again. The check and the call
+ * can't share a transaction (no network call runs in one).
  */
 export function guardRedaction(redact: (gymId: string, customerId: string) => Promise<void>, options: { clock: Clock; scope?: typeof forGym }) {
   const scope = options.scope ?? forGym;
-  return async (gymId: string, customerId: string): Promise<void> => {
+  return async (gymId: string, customerId: string, job?: { erasure?: string | undefined }): Promise<void> => {
     const linked = await scope(gymId, async tx => {
       const [row] = await tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)).limit(1);
-      // Settles every marker for this customer written before the read: a reset of its job would only skip again. Written in
-      // the read's transaction, so its time is no later than the read and a marker committed after it stays unsettled.
-      if (row) await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'gym', targetId: gymId,
+      if (!row) return row;
+      const erasure = job?.erasure, marker = erasure ? await redactionMarkerFor(tx, gymId, erasure) : undefined;
+      // A daily check job settles only its own marker: another marker for the customer (say one whose job failed and
+      // waits for a reset) stays open, so its reset redacts the customer once no household links it.
+      if (erasure && marker) await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'audit_event', targetId: marker,
+        after: { erasure, reason: 'linked' }, occurredAt: options.clock.now() });
+      // Otherwise settles every marker for this customer written before the read: a reset of its job would only skip again.
+      // Written in the read's transaction, so its time is no later than the read and a marker committed after it stays unsettled.
+      else await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'gym', targetId: gymId,
         after: { stripeCustomerId: customerId, reason: 'linked' }, occurredAt: options.clock.now() });
       return row;
     });

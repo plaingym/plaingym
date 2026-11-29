@@ -61,13 +61,15 @@ it.each([undefined, 'not json'])('rejects a missing or non-JSON waiver body: %s'
   // A bodyless request can be refused by OpenAPI validation before the JSON reader.
   if (body !== undefined) expect(await response.json()).toMatchObject({ error: { code: 'invalid_request' } });
 });
-it('refuses a staff signing whose signer name holds a line break and stores nothing', async () => {
+it('refuses a staff signing whose signer name holds a line break or is too long, saying what to check, and stores nothing', async () => {
   const f = await fixture(), ctx = { gymId: f.gymId, actor: { kind: 'system' as const } };
   const image = await f.service.uploadSignature(ctx, f.member.id, demoSignaturePng());
-  const response = await server(f, staff(f, 'owner')).request(waiverContracts.sign.path, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...f.input, ...image, signer: { kind: 'self', name: 'Parent\nNotice: call' } }) });
-  expect(response.status).toBe(400);
-  expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Signer details too long' } });
+  for (const name of ['Parent\nNotice: call', 'P'.repeat(201)]) {
+    const response = await server(f, staff(f, 'owner')).request(waiverContracts.sign.path, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...f.input, ...image, signer: { kind: 'self', name } }) });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Check the signer\'s name and relationship.' } });
+  }
   // Only the fixture's own signature exists, and only its signing was audited.
   expect((await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).map(row => row.id)).toEqual([f.signature.id]);
   expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toHaveLength(1);

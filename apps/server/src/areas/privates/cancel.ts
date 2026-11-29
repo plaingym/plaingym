@@ -67,21 +67,23 @@ function refuse(reason: PrivateCancelRefusal): never {
 /**
  * Who cancels. Staff reach every booking (the route requires `privates.book`). A portal login reaches its household's
  * visible members only (`memberIds`, read through the household scope first); the grant is checked again in the
- * cancelling transaction. A signed link has already been verified for this one booking.
+ * cancelling transaction. A signed link has already been verified for this one booking. The system cancels only for a
+ * member's erasure that no staff user made, as the gym.
  */
 export type PrivateCancelActor =
   | { readonly kind: 'staff'; readonly userId: string }
   | { readonly kind: 'portal'; readonly identity: PortalIdentity; readonly memberIds: readonly string[] }
-  | { readonly kind: 'link' };
+  | { readonly kind: 'link' }
+  | { readonly kind: 'system' };
 export interface PrivateCancelInput {
   readonly bookingId: string;
-  /** `booker` for the portal and signed link; `staff` or `gym` for staff. */
+  /** `booker` for the portal and signed link; `staff` or `gym` for staff; `gym` for the system (an erasure only). */
   readonly by: PrivateCancelledByKind;
   readonly actor: PrivateCancelActor;
   /** Staff send the revision they read; a stale one is a conflict. */
   readonly revision?: number | undefined;
   /**
-   * The member's erasure: the gym's cancellation by staff, which also takes a booking still held for its payment (its
+   * The member's erasure: the gym's cancellation by staff or the system, which also takes a booking still held for its payment (its
    * invoice is voided, or refunded when it was paid meanwhile), and sends the student no email.
    */
   readonly erasure?: boolean | undefined;
@@ -125,8 +127,10 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
 
   async function cancel(context: { gymId: string }, input: PrivateCancelInput): Promise<PrivateCancelResult> {
     const { gymId } = context, { actor, by } = input;
-    if ((actor.kind === 'staff') === (by === 'booker')) throw new Error('Staff cancel as staff or the gym; the portal and links as the booker');
-    if (input.erasure && (actor.kind !== 'staff' || by !== 'gym')) throw new Error('An erasure cancels as the gym, by staff');
+    const gymSide = actor.kind === 'staff' || actor.kind === 'system';
+    if (gymSide === (by === 'booker')) throw new Error('Staff cancel as staff or the gym; the portal and links as the booker');
+    if (input.erasure && (!gymSide || by !== 'gym')) throw new Error('An erasure cancels as the gym, by staff or the system');
+    if (actor.kind === 'system' && !input.erasure) throw new Error('The system cancels only for an erasure, as the gym');
     const result = await withJobTransaction(scope, gymId, async transaction => {
       const { tx } = transaction;
       const [found] = await tx.select().from(privateBookings).where(eq(privateBookings.id, input.bookingId));

@@ -20,11 +20,20 @@ export const billingEmailAbandonedAction = 'members.erasure.billing_email_abando
 export const customerRedactionResetAction = 'members.erasure.customer_redaction_reset';
 export const customerRedactionAbandonedAction = 'members.erasure.customer_redaction_abandoned';
 /**
- * Audited when a customer redaction can no longer settle a marker: `reason: 'linked'` (target: the gym, with
- * `after.stripeCustomerId`) when the redaction skipped a customer a household links, and `reason: 'missing_job'` (target:
- * the `redaction_queued` marker) when the daily check found the marker's job gone from the queue.
+ * Audited when a customer redaction can no longer settle a marker: `reason: 'linked'` when the redaction skipped a
+ * customer a household links (target: the `redaction_queued` marker of the daily check's job that skipped, with
+ * `after.erasure`; or, for a redaction with no marker, the gym, with `after.stripeCustomerId`, settling every earlier
+ * marker for the customer), and `reason: 'missing_job'` (target: the marker) when the daily check found the marker's job
+ * gone from the queue.
  */
 export const customerRedactionSkippedAction = 'members.erasure.customer_redaction_skipped';
+
+/** The `redaction_queued` marker naming one erasure (the daily check writes at most one), if any. */
+export async function redactionMarkerFor(tx: Transaction, gymId: string, erasureId: string): Promise<string | undefined> {
+  const [row] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, redactionQueuedAction), sql`${auditEvents.after}->>'erasure' = ${erasureId}`)).orderBy(asc(auditEvents.id)).limit(1);
+  return row?.id;
+}
 
 /**
  * Waits for, then holds until `tx` ends, the lock on one erasure's billing email outcome: the skip and the provider
@@ -44,8 +53,9 @@ export function billingEmailResets(tx: Transaction, gymId: string, markerId: str
 
 /**
  * The gym's `redaction_queued` markers naming an erasure whose customer redaction may still need a reset: no
- * `customer_redacted` or linked `customer_redaction_skipped` audit for the marker's customer at or after the marker, and
- * neither abandoned nor recorded with a missing job. In ID order, after `afterId`.
+ * `customer_redacted` or customer-wide linked `customer_redaction_skipped` audit for the marker's customer at or after the
+ * marker, and neither abandoned nor skipped (a linked skip of its own job, or a missing job) on the marker itself. In ID
+ * order, after `afterId`.
  */
 export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {
   const erasure = sql<string>`${auditEvents.after}->>'erasure'`;

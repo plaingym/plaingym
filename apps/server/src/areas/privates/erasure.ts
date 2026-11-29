@@ -11,15 +11,19 @@ import type { Jobs, JobTransaction } from '../../infra/jobs/index.js';
 import { cancelPrivateBooking, type PrivateCancellation } from './cancel.js';
 import { blockingBookingStatuses } from './open-times.js';
 
-/** One erased member's booking, cancelled as the gym's by the staff user who erased them. */
+/** One erased member's booking, cancelled as the gym's by the staff user who erased them, or by the system. */
 export const privateErasureCancelJob = 'privates.erasure.cancel';
 export const privateErasureCancelKey = (bookingId: string) => `privates.erasure.cancel:${bookingId}`;
-/** Job payloads carry identifiers only. Read from stored jobs: a newer release may add keys, which this one ignores. */
-export const privateErasureCancelPayload = z.object({ bookingId: idSchema, userId: idSchema });
+/**
+ * Job payloads carry identifiers only: the booking, and the staff user who erased the member (absent when the system
+ * did). Read from stored jobs: a newer release may add keys, which this one ignores. A payload without `userId` comes
+ * only from an erasure by the system, and a release before it could read none: such a job fails there and retries.
+ */
+export const privateErasureCancelPayload = z.object({ bookingId: idSchema, userId: idSchema.optional() });
 
 export interface ErasedMemberCancelOptions {
-  /** The staff user who erased the member: each cancellation is theirs in the audit log. */
-  readonly userId: string;
+  /** The staff user who erased the member: each cancellation is theirs in the audit log. Absent, the system's. */
+  readonly userId?: string | undefined;
   /** The cancellation; the runtime's `cancelPrivateBooking` by default. */
   readonly cancellation?: Pick<PrivateCancellation, 'cancel'> | undefined;
   readonly scope?: typeof forGym | undefined;
@@ -37,15 +41,15 @@ const upcoming = (tx: Transaction, memberId: string, now: Date) => tx.select({ i
  * job waits a minute, so the head start after commit usually goes first and leaves the job nothing to do.
  */
 export async function queueErasedMemberCancellations(transaction: JobTransaction, memberId: string,
-  queue: { jobs: Pick<Jobs, 'enqueue'>; timezone: string; userId: string; now: Date }) {
+  queue: { jobs: Pick<Jobs, 'enqueue'>; timezone: string; userId?: string | undefined; now: Date }) {
   for (const { id } of await upcoming(transaction.tx, memberId, queue.now))
-    await queue.jobs.enqueue(privateErasureCancelJob, { bookingId: id, userId: queue.userId }, { gymId: transaction.gymId,
+    await queue.jobs.enqueue(privateErasureCancelJob, { bookingId: id, ...(queue.userId ? { userId: queue.userId } : {}) }, { gymId: transaction.gymId,
       timezone: queue.timezone, idempotencyKey: privateErasureCancelKey(id), maxAttempts: 25, runAt: new Date(queue.now.getTime() + 60_000) }, transaction);
 }
 
-/** The erasure cancellation, as `cancelForErasedMember` and the job make it. */
-const cancelAsGym = (cancel: PrivateCancellation['cancel'], gymId: string, bookingId: string, userId: string) =>
-  cancel({ gymId }, { bookingId, by: 'gym', actor: { kind: 'staff', userId }, erasure: true });
+/** The erasure cancellation, as `cancelForErasedMember` and the job make it: by the erasing staff user, or the system. */
+const cancelAsGym = (cancel: PrivateCancellation['cancel'], gymId: string, bookingId: string, userId: string | undefined) =>
+  cancel({ gymId }, { bookingId, by: 'gym', actor: userId ? { kind: 'staff', userId } : { kind: 'system' }, erasure: true });
 
 /**
  * After a member's erasure commits: cancels each of their private lessons that starts later and still holds its

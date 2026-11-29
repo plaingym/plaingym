@@ -36,9 +36,12 @@ describe('redaction of customers erased earlier', () => {
     const jobs = new FakeJobs(clock);
     expect(await queue(gymA, jobs)).toBe(2);
     expect(jobs.jobs.map(job => ({ name: job.name, payload: job.payload, gymId: job.options.gymId, key: job.options.idempotencyKey })))
-      .toEqual(expect.arrayContaining([one, two].map(customerId => ({ name: redactCustomerJob, payload: { customerId }, gymId: gymA,
+      .toEqual(expect.arrayContaining([one, two].map(customerId => ({ name: redactCustomerJob,
+        payload: { customerId, erasure: expect.stringMatching(/^[0-9a-f-]{36}$/) }, gymId: gymA,
         key: expect.stringMatching(/^redact-earlier:[0-9a-f-]{36}$/) }))));
     expect(jobs.jobs).toHaveLength(2);
+    // The payload names the erasure the key does.
+    for (const job of jobs.jobs) expect(job.options.idempotencyKey).toBe(`redact-earlier:${(job.payload as { erasure: string }).erasure}`);
     // Each queued customer is marked on its household's audit trail, so the check survives the queue pruning its finished jobs.
     const markers = await database.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, redactionQueuedAction)));
     expect(markers.map(marker => (marker.after as { stripeCustomerId: string }).stripeCustomerId).sort()).toEqual([one, two].sort());
@@ -61,7 +64,7 @@ describe('redaction of customers erased earlier', () => {
     expect(jobs.jobs.map(job => (job.payload as { customerId: string }).customerId)).not.toContain(other);
     const jobsB = new FakeJobs(clock);
     expect(await queue(gymB, jobsB)).toBe(1);
-    expect(jobsB.jobs.map(job => ({ payload: job.payload, gymId: job.options.gymId }))).toEqual([{ payload: { customerId: other }, gymId: gymB }]);
+    expect(jobsB.jobs.map(job => ({ payload: job.payload, gymId: job.options.gymId }))).toEqual([{ payload: { customerId: other, erasure: expect.any(String) }, gymId: gymB }]);
     const marked = await database.forGym(gymB, tx => tx.select().from(auditEvents).where(and(eq(auditEvents.action, redactionQueuedAction))));
     expect(marked.map(marker => (marker.after as { stripeCustomerId: string }).stripeCustomerId)).toEqual([other]);
   });
@@ -273,14 +276,17 @@ describe('recovery of exhausted customer redactions', () => {
     const redact = vi.fn(async (_gymId: string, _customerId: string) => undefined);
     const handler = createErasureJobs({ redactCustomer: guardRedaction(redact, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
       .find(registration => registration.id === redactCustomerJob)!.handler;
-    // The sweep's job runs and finishes without a redaction.
-    const jobId = (await f.row()).id;
-    await handler({ customerId: f.customerId }, { jobId, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
+    // The sweep's job runs and finishes without a redaction. Its payload names the erasure its key does.
+    const { id: jobId, payload: stored } = await f.row(), erasure = (f.marker.after as { erasure: string }).erasure;
+    const payload = (stored as { value: unknown }).value;
+    expect(payload).toEqual({ customerId: f.customerId, erasure });
+    await handler(payload, { jobId, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
     await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(eq(jobRows.id, jobId)));
     expect(redact).not.toHaveBeenCalled();
+    // The skip settles the job's own marker, with identifiers only.
     const skipped = await f.audits(customerRedactionSkippedAction);
-    expect(skipped).toEqual([expect.objectContaining({ actorKind: 'system', targetType: 'gym', targetId: f.gymId,
-      after: { stripeCustomerId: f.customerId, reason: 'linked' } })]);
+    expect(skipped).toEqual([expect.objectContaining({ actorKind: 'system', targetType: 'audit_event', targetId: f.marker.id,
+      after: { erasure, reason: 'linked' } })]);
     expect(await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).toEqual([]);
     // Even if the job failed after all, the next sweeps leave the settled marker alone.
     await f.fail();
@@ -289,6 +295,53 @@ describe('recovery of exhausted customer redactions', () => {
     expect(await f.row()).toMatchObject({ status: 'failed' });
     expect(await f.audits(customerRedactionResetAction)).toEqual([]);
     expect(await f.audits(customerRedactionSkippedAction)).toHaveLength(1);
+  });
+  it('still resets an exhausted marker after another job\'s linked skip once the household lets go of the customer', async () => {
+    const f = await queued(), erasure = (f.marker.after as { erasure: string }).erasure;
+    await f.fail();
+    // The customer is reused for another household and erased again: the sweep queues that erasure with its own marker.
+    await erased(f.gymId, f.customerId);
+    expect(await f.sweep()).toBe(1);
+    const markers = await f.audits(redactionQueuedAction), second = markers.find(marker => marker.id !== f.marker.id)!;
+    const exhausted = (await f.row()).id;
+    const [other, ...more] = (await database.forGym(f.gymId, tx => tx.select().from(jobRows).where(eq(jobRows.name, redactCustomerJob))))
+      .filter(row => row.id !== exhausted);
+    expect(more).toEqual([]);
+    // The queue stores the payload in an envelope; the worker hands the handler its value.
+    const payload = (other!.payload as { value: unknown }).value;
+    expect(payload).toEqual({ customerId: f.customerId, erasure: (second.after as { erasure: string }).erasure });
+    // A third household links the customer while that job runs: it skips, and settles only its own marker.
+    const live = await factory('households', f.gymId);
+    const link = (value: string | null) => database.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: value }).where(eq(households.id, live.id)));
+    await link(f.customerId);
+    const redact = vi.fn(async (_gymId: string, _customerId: string) => undefined);
+    const handler = createErasureJobs({ redactCustomer: guardRedaction(redact, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
+      .find(registration => registration.id === redactCustomerJob)!.handler;
+    await handler(payload, { jobId: other!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
+    expect(redact).not.toHaveBeenCalled();
+    expect(await f.audits(customerRedactionSkippedAction)).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: second.id,
+      after: { erasure: (second.after as { erasure: string }).erasure, reason: 'linked' } })]);
+    expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).toEqual([f.marker.id]);
+    // The household lets go of the customer without an erasure; the next sweep after the backoff resets the exhausted marker.
+    await link(null);
+    f.recoveryClock.advance(billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(1);
+    expect(await f.row()).toMatchObject({ status: 'pending', attempts: 0 });
+    expect(await f.audits(customerRedactionResetAction)).toEqual([expect.objectContaining({ targetId: f.marker.id, after: expect.objectContaining({ erasure }) })]);
+  });
+  it('settles every earlier marker for the customer on a linked skip by a redaction with no marker', async () => {
+    const f = await queued();
+    await f.fail();
+    const live = await factory('households', f.gymId);
+    await database.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: f.customerId }).where(eq(households.id, live.id)));
+    const redact = vi.fn(async (_gymId: string, _customerId: string) => undefined);
+    const handler = createErasureJobs({ redactCustomer: guardRedaction(redact, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
+      .find(registration => registration.id === redactCustomerJob)!.handler;
+    // The erasure's own job (or one the sweep queued before its payload named the erasure) carries the customer only.
+    await handler({ customerId: f.customerId }, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
+    expect(await f.audits(customerRedactionSkippedAction)).toEqual([expect.objectContaining({ targetType: 'gym', targetId: f.gymId,
+      after: { stripeCustomerId: f.customerId, reason: 'linked' } })]);
+    expect(await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).toEqual([]);
   });
   it('settles a marker whose job the queue no longer holds, and still resets one whose job failed', async () => {
     const gone = await queued(), failed = await queued();

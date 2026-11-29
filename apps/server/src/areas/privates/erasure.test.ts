@@ -141,6 +141,27 @@ describe('erasing a member with private lessons', () => {
       .toMatchObject([{ payload: { memberNotice: false } }]);
   });
 
+  it('queues the cancellation jobs for an erasure by the system, and they cancel the lessons as the system', async () => {
+    const f = await cancelFixture(database, { timezone: 'UTC' }), rows = await lessons(f), jobs = new FakeJobs(f.clock);
+    const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret });
+    await service.eraseMember({ gymId: f.gymId, actor: { kind: 'system' } }, f.member.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    const queued = jobs.jobs.filter(job => job.name === privateErasureCancelJob);
+    expect(queued.map(job => (job.payload as { bookingId: string }).bookingId).sort()).toEqual([rows.credit.id, rows.open.id, rows.paid.id, rows.held.id].sort());
+    // No staff user erased the member, so the payload names none.
+    for (const job of queued) expect(Object.keys(job.payload as object)).toEqual(['bookingId']);
+
+    const [handler] = createErasureCancelJobs({ cancellation: () => f.cancellation, scope: database.forGym });
+    for (const job of queued) await handler!.handler(job.payload, { jobId: job.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+    for (const row of [rows.credit, rows.open, rows.paid, rows.held])
+      expect(await f.read.booking(row.id)).toMatchObject({ status: 'cancelled', cancelledByKind: 'gym', cancelReturned: true });
+    expect((await f.read.invoice(rows.open.invoiceId!)).status).toBe('void');
+    expect(await f.read.commands(rows.paid.id)).toHaveLength(1);
+    const audits = await f.read.audits(privateBookingCancelled);
+    expect(audits).toHaveLength(4);
+    for (const audit of audits) expect(audit).toMatchObject({ actorKind: 'system', actorUserId: null, after: { status: 'cancelled', by: 'gym' } });
+    for (const row of [rows.past, rows.cancelled, rows.sibling]) expect(await f.read.booking(row.id)).toEqual(row);
+  });
+
   it('leaves a queued cancellation of a booking already cancelled or a member not erased alone, and finishes one the lesson\'s end refuses', async () => {
     const f = await cancelFixture(database), [handler] = createErasureCancelJobs({ cancellation: () => f.cancellation, scope: database.forGym });
     const cancelled = await f.booking({ payment: 'credit', status: 'cancelled', cancelledAt: fixtureNow, cancelledByKind: 'staff' });
@@ -169,6 +190,9 @@ describe('the erasure cancellation', () => {
       .rejects.toMatchObject({ code: 'conflict', details: { reason: ['held'] } });
     await expect(f.cancellation.cancel({ gymId: f.gymId }, { bookingId: held.id, by: 'staff', actor: staff, erasure: true })).rejects.toThrow(/as the gym/);
     await expect(f.cancellation.cancel({ gymId: f.gymId }, { bookingId: held.id, by: 'booker', actor: { kind: 'link' }, erasure: true })).rejects.toThrow();
+    // The system cancels only an erasure, and only as the gym.
+    await expect(f.cancellation.cancel({ gymId: f.gymId }, { bookingId: held.id, by: 'gym', actor: { kind: 'system' } })).rejects.toThrow(/only for an erasure/);
+    await expect(f.cancellation.cancel({ gymId: f.gymId }, { bookingId: held.id, by: 'staff', actor: { kind: 'system' }, erasure: true })).rejects.toThrow(/as the gym/);
     expect((await f.read.booking(held.id)).status).toBe('held');
     expect(await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: held.id, by: 'gym', actor: staff, erasure: true }))
       .toMatchObject({ outcome: 'voided', booking: { status: 'cancelled', cancelledByKind: 'gym' } });

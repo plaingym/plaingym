@@ -178,14 +178,16 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff. Otherwise
   `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
-  `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff) also
+  `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
   Wiring: `configurePrivateCancellation({ jobs, payments })`.
 * `erasure.ts`: `queueErasedMemberCancellations`, called in the member erasure's transaction, queues one
   `privates.erasure.cancel` job per held or confirmed booking of the member that starts later (keyed
-  `privates.erasure.cancel:<bookingId>`, payload the booking and the erasing staff user, 25 attempts, a minute after the
-  erasure). `cancelForErasedMember(gymId, memberId, { userId })`, called by the member erasure route after commit, is
-  their head start: it cancels each such booking with `erasure: true`, as the erasing staff member; a failed one is
+  `privates.erasure.cancel:<bookingId>`, payload the booking and the erasing staff user, or the booking alone for an
+  erasure by the system, 25 attempts, a minute after the erasure). `cancelForErasedMember(gymId, memberId, { userId })`,
+  called by the member erasure route after commit, is their head start: it cancels each such booking with
+  `erasure: true`, as the erasing staff member (the job without a staff user cancels as the system, audited with the
+  system actor); a failed one is
   logged (`members.erasure.private_cancel_failed`) and the others go on. The job runs the same cancellation; it does
   nothing for a booking no longer held or confirmed or whose member isn't erased, and finishes without retrying when the
   cancellation refuses (the lesson has ended since). It has no `moduleId`.
