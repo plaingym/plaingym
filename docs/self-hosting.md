@@ -133,7 +133,7 @@ connected and one to eight current waivers or agreements, so it clears only once
 billing is on.
 
 The admin's **Settings** covers the gym's details, booking rules, billing rules,
-currency, drop-in fee, go-live and Google sign-in. Its **Integrations** section
+currency, drop-in fee, private lessons, go-live and Google sign-in. Its **Integrations** section
 (owners only) changes what the wizard set up, or adds what was skipped, through
 the same steps: see [After setup](#after-setup).
 

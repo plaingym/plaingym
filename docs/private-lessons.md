@@ -57,6 +57,18 @@ booking, attendance and kiosk check-in never read private lessons.
 
 <!-- section: settings -->
 
+## Changing the settings
+
+Owners and admins turn private lessons on and set the rules in **Settings → Private lessons**; coaches
+and front desk staff can't read or change them there. The rules are apart from the class booking rules:
+saving one never changes the other.
+
+A change applies to new bookings only. Turning private lessons off keeps every existing booking, pack
+and credit with the rules each booking kept, and turning them on again changes none of them.
+
+If the settings changed since the page read them, the save is refused and the page shows the latest
+values. Each save is recorded in the audit log with the settings before and after it.
+
 <!-- section: lesson-types -->
 
 <!-- section: availability -->

@@ -1236,6 +1236,8 @@
   {"method": "PATCH", "path": "/api/settings/booking", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PATCH", "path": "/api/settings/currency", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PATCH", "path": "/api/settings/drop-in", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "GET", "path": "/api/settings/private-lessons", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PATCH", "path": "/api/settings/private-lessons", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "POST", "path": "/api/settings/go-live/reconciliation", "permission": {"kind": "staff", "capability": "go_live.manage"}},
   {"method": "DELETE", "path": "/api/settings/gym", "permission": {"kind": "staff", "capability": "ownership.transfer"}},
   {"method": "GET", "path": "/api/setup", "permission": {"kind": "public"}},

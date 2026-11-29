@@ -3,7 +3,7 @@ import type { SettingsSection } from '../../lib/registries.js';
 import { t } from '../../lib/i18n.js';
 
 const order = ['settingsSections.settings.general', 'settingsSections.settings.billing', 'settingsSections.settings.drop-in',
-  'settingsSections.settings.integrations', 'settingsSections.settings.auth', 'settingsSections.website',
+  'settingsSections.settings.private-lessons', 'settingsSections.settings.integrations', 'settingsSections.settings.auth', 'settingsSections.website',
   'settingsSections.kiosk.devices', 'settingsSections.settings.updates', 'settingsSections.settings.go-live'];
 export function orderSettingsSections(sections: SettingsSection[]) {
   const position = (id: string) => { const index = order.indexOf(id); return index < 0 ? order.length : index; };
