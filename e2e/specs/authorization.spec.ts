@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFile } from 'node:fs/promises';
-import { test, expect, Client, gymOrigin, gymTimezone, showWeek, missingId, demoClient, type Document, type Operation, type Role } from '../support.js';
+import type { TestInfo } from '@playwright/test';
+import { test, expect, Client, gymOrigin, gymTimezone, showWeek, missingId, demoClient, type Document, type Install, type Operation, type Role } from '../support.js';
 import { claimPortal, outboxIds, outboxLink } from '../portal.js';
 import { accessibleLayout } from '../responsive.js';
 
@@ -38,8 +39,9 @@ const key = (entry: Pick<Entry, 'method' | 'path'>) => `${entry.method} ${entry.
 // intake operations may answer 429. Never broaden this allowance to protected routes.
 // The CSP report endpoint answers 204 to every request, valid or not; no other route may.
 const noContent = new Set(['POST /csp-report']);
+// A visitor's private lesson booking shares that budget.
 const budgetedPublicIntake = new Set(['POST /api/public/trial', 'POST /api/public/drop-in', 'POST /trial', 'POST /drop-in',
-  'POST /api/public/join', 'POST /join']);
+  'POST /api/public/join', 'POST /join', 'POST /api/public/privates/bookings']);
 
 // The signed-link Checkout return finds its link from the receipt cookie the link's page set; without one it is unavailable.
 const receiptReturn = 'GET /l/return';
@@ -55,9 +57,9 @@ const demoOnly = /^\/api\/demo(\/|$)/;
 // the portal; other specs may turn it on meanwhile, when they answer as the rest do.
 const websiteModule = (entry: Entry) => /^\/website(\/|$)|^\/(coaches|contact|plans|programs|schedule|robots\.txt|sitemap\.xml)$/.test(entry.path);
 const websiteHome = 'GET /';
-// The private lesson type, instructor and booking routes, and the public page `/privates` with its API, likewise don't exist
-// while a gym has private lessons off (404 for everyone); route tests cover each role's access while they're on. The
-// availability and pack routes exist either way.
+// The private lesson type, instructor and booking routes, and the public page `/privates` with its API, don't exist while a
+// gym has private lessons off (404 for everyone), as in the demo's gyms. The role sweep turns them on for the install's gym, so
+// they answer each role there. The availability and pack routes exist either way.
 const privatesModule = (entry: Entry) =>
   /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$|options$|open-times$|bookings$)|^\/privates(\/|$)|^\/api\/public\/privates\//
     .test(entry.path);
@@ -105,8 +107,30 @@ test('every running operation is in the reviewed inventory with its class', asyn
   }
 });
 
+// Set while the role sweep has private lessons on. An `afterEach` hook runs after a timeout too, which a `finally` in the
+// test doesn't, so the later specs that expect them off still find them off; a failed restore is reported beside the sweep's own failure.
+let restorePrivates: (() => Promise<unknown>) | undefined;
+test.afterEach(async () => {
+  const restore = restorePrivates;
+  restorePrivates = undefined;
+  await restore?.();
+});
+
 test('every route enforces all staff roles, anonymous access and device boundaries', async ({ install }, info) => {
   test.setTimeout(480_000);
+  // Private lessons are on for the sweep, so their routes answer each role as the rest do; the gym is left as it was after.
+  const owner = install.clients.owner, privateLessons = '/api/settings/private-lessons';
+  const privatesOn = async (enabled: boolean) => {
+    const current = (await owner.json<{ data: { enabled: boolean; revision: number } }>(privateLessons)).data;
+    if (current.enabled !== enabled) await owner.json(privateLessons, 'PATCH', { revision: current.revision, enabled });
+    return current.enabled;
+  };
+  const wasOn = await privatesOn(true);
+  restorePrivates = () => privatesOn(wasOn);
+  await sweepRoles(install, info);
+});
+
+async function sweepRoles(install: Install, info: TestInfo) {
   const probes: { role: Role | 'anonymous' | 'device'; client: Client }[] = [
     ...all.map((role) => ({ role, client: install.clients[role] })),
     { role: 'anonymous', client: new Client(gymOrigin) }, { role: 'device', client: install.device },
@@ -133,7 +157,6 @@ test('every route enforces all staff roles, anonymous access and device boundari
     else if (demoOnly.test(entry.path) && key(entry) !== 'GET /api/demo' && allowed && role !== 'device') expect.soft(response.status, detail).toBe(404);
     else if (key(entry) === websiteHome) expect.soft(role === 'device' ? [200, 302, 404] : [200, 302], detail).toContain(response.status);
     else if (websiteModule(entry) && response.status === 404) continue;
-    else if (privatesModule(entry) && response.status === 404) continue;
     else if (paymentsUnconfigured.has(key(entry)) && response.status === 503) continue;
     else if (redirects.has(key(entry))) expect.soft(response.status, detail).toBe(302);
     // A device token is accepted on check-in endpoints only: tenant routes, public ones included, answer it with
@@ -152,7 +175,7 @@ test('every route enforces all staff roles, anonymous access and device boundari
     else expect.soft(response.status, detail).toBe(role === 'anonymous' ? 401 : 403);
   }
   await info.attach('authorization-results', { body: JSON.stringify(results, null, 2), contentType: 'application/json' });
-});
+}
 
 test('discount catalog is mounted for managers and isolates gyms through production routes', async ({ install, sandboxes }) => {
   const path = '/api/billing/discounts';

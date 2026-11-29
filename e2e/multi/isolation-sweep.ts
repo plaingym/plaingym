@@ -22,6 +22,7 @@ const ownPathRoutes = [
   'PATCH /api/billing/class-packs/{packId}',
   'PATCH /api/billing/discounts/{discountId}',
   'PATCH /api/billing/plans/{planId}',
+  'PATCH /api/privates/lesson-types/{lessonTypeId}',
   'PATCH /api/privates/packs/{packId}',
   'PATCH /api/programs/{id}',
   'PATCH /api/staff/profiles/{staffProfileId}',
@@ -298,7 +299,7 @@ export async function isolationSweep(direction: 'alpha-beta' | 'beta-alpha', par
     // (self-signed) waivers, which the fixture's guardian-signed one isn't, and a lead's record and contact log for the fixture's student,
     // who is an active member and so not a lead (a lead's list, edits, contacts and cross-gym refusals are tested with the leads area).
     // A plan switch preview answers 409: the gym's only plan is its membership's own (a same-plan conflict), so both records were reached.
-    // The fixtures hold no private lesson pack (a pack needs a lesson type), so a pack path names a class pack and finds none.
+    // The fixtures hold no private lesson pack, so a pack path names a class pack and finds none.
     expect(unread.filter((line) => !/\/photo |^GET \/api\/portal\/waivers\/\{signatureId\}\/pdf |^GET \/api\/leads\/\{memberId\}(?:\/contacts)? |^GET \/api\/billing\/memberships\/\{membershipId\}\/switch\/preview 409$|^GET \/api\/privates\/packs\/\{packId\} 404$/.test(line)), `${gym.slug}'s own reads`).toEqual([]);
     for (const [path, status] of [[`/api/members/${gym.student.id}`, 200], [`/api/households/${gym.householdId}`, 200], [`/api/schedule/sessions/${gym.sessionId}`, 200],
       [`/api/billing/payments`, 200], [`/api/billing/refunds`, 200], [`/api/billing/memberships/${gym.membershipId}`, 200]] as const)

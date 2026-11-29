@@ -130,8 +130,10 @@ The checks cover:
   validation or the handler; denied roles must fail before validation. Mutations
   use invalid payloads or missing IDs so the sweep preserves the fixtures. Routes this
   install has turned off answer as such: demo routes outside demo mode, the website
-  module while the gym has it off, the private lesson type, instructor and booking routes while the
-  gym has private lessons off, and the Stripe webhook before payments are set up.
+  module while the gym has it off, and the Stripe webhook before payments are set up. The sweep turns
+  private lessons on for the gym while it runs, so their lesson type, instructor and booking routes and
+  public pages answer each role, and puts the gym's setting back after (even when the sweep times out); the demo's gyms keep them off, so the
+  household login's sweeps there accept their 404.
 * Household sessions denied staff access; foreign resource reads and writes,
   sessions, device tokens and forged family selections denied across two gyms.
 * People CSV preview, a dry run with no members written, commit and family links;
@@ -288,15 +290,16 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   settlement and Canadian mandate emails, is checked by hand.
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
-  without widening a list. Only the demo routes, the single-gym setup wizard, the install's own release state and
-  the private lesson type, instructor and booking routes (private lessons are off on the sweep's gyms, which hold no
-  private lesson to aim at; their route tests cover cross-gym access)
+  without widening a list. Each gym has private lessons on, set up through their routes: an instructor with a
+  weekly window and time off, and a lesson type they teach. Only the demo routes, the single-gym setup wizard, the
+  install's own release state and the staff private lesson booking routes (the gyms hold no booked private lesson
+  to aim at; their route tests cover cross-gym access)
   are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
   payment, refund, card, plan, membership, charge type, tax rate, waiver template and signature, link, campaign,
   schedule template, class tag, tag, export, import, staff, portal login and invitation, private lesson instructor,
-  availability window and time off), on gym A's hostname and on
+  lesson type, availability window and time off), on gym A's hostname and on
   gym B's, must answer 4xx and never contain anything of gym B. Bodies and queries are built from each
   operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (the sweep
   fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no
@@ -317,7 +320,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   operation must have probe credentials and receive a foreign-host probe. Each slice has a 300-second timeout.
 * A second pass aims a caller's own record in the path at gym B's IDs in the body (an own class or schedule
   template given gym B's programs, an own member given gym B's tag, an own household given gym B's member or
-  login, a membership or plan given gym B's plan): every one must answer 404, and the controls then send the same
+  login, a membership or plan given gym B's plan, a private lesson type given gym B's instructor and tax rate):
+  every one must answer 404, and the controls then send the same
   shape with the caller's own IDs and are accepted. An explicit `ownPathRoutes` list in `multi/isolation-sweep.ts`
   names the expected own-path operations independently of body generation. Each slice must probe exactly its share
   of those routes in each direction; inserting other operations cannot invalidate the guard by shifting slice counts.

@@ -90,8 +90,8 @@ export interface GymFixture {
   announcementId: string; attendanceId: string;
   /** A weekly schedule template, a class tag, a data export, and an import run (dry run) with its CSV upload. */
   scheduleTemplateId: string; classTagId: string; exportId: string; importId: string; uploadId: string; previewId: string;
-  /** A private lesson instructor, one of their weekly windows and their time off. */
-  instructorId: string; windowId: string; timeOffId: string;
+  /** Private lessons are on: an instructor, one of their weekly windows, their time off, and a lesson type they teach. */
+  instructorId: string; windowId: string; timeOffId: string; lessonTypeId: string;
 }
 export interface Context extends GymFixture {
   owner: Client; coach: Client; household: Client; device: Client;
@@ -290,25 +290,26 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
     return { announcementId: announcement.id, attendanceId: attendance.id, campaignId: campaign.id, linkId: link.id, scheduleTemplateId: scheduleTemplate.id, classTagId: classTag.id, exportId: exported.id, importId: imported.id, uploadId: upload.id, previewId: preview.id };
   });
 
-  // A private lesson instructor with a weekly window and coming time off. No route marks a staff profile as an instructor, so the
-  // rows go straight into the stack's database (as its superuser), each ID made here; the availability routes are then swept.
+  // Private lessons, through the routes the admin uses: turned on for the gym, a staff profile marked as an instructor with a weekly
+  // window and coming time off, and a lesson type they teach. Each read first finds what a run that stopped halfway already made.
   const privates = await step('privates', async () => {
-    const profiles = (await owner.json<{ data: RecordId[] }>('/api/staff/profiles?limit=100')).data;
-    const ids = { gymId: opened.gymId, profileId: profiles[0]!.id, instructorId: randomUUID(), windowId: randomUUID(), timeOffId: randomUUID() };
-    for (const value of Object.values(ids)) expect(value).toMatch(/^[0-9a-f-]{36}$/);
-    const statement = `with i as (insert into private_instructors (id, gym_id, staff_profile_id) values ('${ids.instructorId}', '${ids.gymId}', '${ids.profileId}')
-        on conflict (gym_id, staff_profile_id) do update set active = true returning id),
-      w as (insert into private_availability_windows (id, gym_id, instructor_id, weekday, start_minute, end_minute)
-        select '${ids.windowId}', '${ids.gymId}', id, 1, 540, 720 from i returning id),
-      t as (insert into private_time_off (id, gym_id, instructor_id, starts_at, ends_at)
-        select '${ids.timeOffId}', '${ids.gymId}', id, now() + interval '30 days', now() + interval '31 days' from i returning id)
-      select (select id from i) || ',' || (select id from w) || ',' || (select id from t)`;
-    const { stdout } = await promisify(execFile)('docker', ['compose', '--project-name', process.env.E2E_COMPOSE_PROJECT!, '--file', 'compose.yaml',
-      'exec', '-T', 'multi-postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-tA', '-c', statement], {
-      cwd: fileURLToPath(new URL('../', import.meta.url)), windowsHide: true, timeout: 60_000 });
-    const [instructorId, windowId, timeOffId] = stdout.trim().split(',');
-    expect(windowId).toBe(ids.windowId);
-    return { instructorId: instructorId!, windowId: windowId!, timeOffId: timeOffId! };
+    const rules = (await owner.json<{ data: { enabled: boolean; revision: number } }>('/api/settings/private-lessons')).data;
+    if (!rules.enabled) await write(owner, 'settings-private-lessons', '/api/settings/private-lessons', 'PATCH', { revision: rules.revision, enabled: true });
+    const profileId = (await owner.json<{ data: RecordId[] }>('/api/staff/profiles?limit=100')).data[0]!.id;
+    const marked = (await owner.json<{ data: (RecordId & { staffProfileId: string; active: boolean })[] }>('/api/privates/instructors?limit=100')).data
+      .find((row) => row.staffProfileId === profileId);
+    const instructor = marked?.active ? marked : (await write<{ data: RecordId }>(owner, 'privates-instructor', `/api/privates/instructors/${profileId}`, 'PUT',
+      { active: true, ...(marked ? { revision: marked.revision } : {}) })).data;
+    const held = (await owner.json<{ data: { windows: RecordId[]; timeOff: RecordId[] } }>(`/api/privates/instructors/${instructor.id}/availability`)).data;
+    const window = held.windows[0] ?? (await write<{ data: RecordId }>(owner, 'privates-window', `/api/privates/instructors/${instructor.id}/windows`, 'POST',
+      { weekday: 1, startTime: '09:00', endTime: '12:00' })).data;
+    const timeOff = held.timeOff[0] ?? (await write<{ data: { timeOff: RecordId } }>(owner, 'privates-time-off', `/api/privates/instructors/${instructor.id}/time-off`, 'POST',
+      { date: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), wholeDay: true })).data.timeOff;
+    const name = gym.name + ' private lesson';
+    const types = (await owner.json<{ data: (RecordId & { name: string })[] }>('/api/privates/lesson-types?limit=100')).data;
+    const lessonType = types.find((row) => row.name === name) ?? (await write<{ data: RecordId }>(owner, 'privates-lesson-type', '/api/privates/lesson-types', 'POST',
+      { name, durationMinutes: 60, instructors: [{ instructorId: instructor.id, amountCents: 5000 }] })).data;
+    return { instructorId: instructor.id, windowId: window.id, timeOffId: timeOff.id, lessonTypeId: lessonType.id };
   });
 
   return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates,
