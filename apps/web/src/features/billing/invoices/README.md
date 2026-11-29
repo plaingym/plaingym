@@ -5,7 +5,7 @@ The invoice page and detail route use the shared page/state components. Lists an
 line items use stacked rows. One-off editors use the shared `Dialog` and searchable
 household `Autocomplete`. Receipt, cash/check, saved payment method confirmation, refund,
 pay-link, void and review-hold views stay inside invoice details,
-with a back control and focus restored to the action that opened the view, except
+with a back control and focus restored to the action button that was clicked, except
 after a charge or refund that didn't succeed, when the focus goes to its message,
 and after a success that removes or disables that action, when the success message
 takes it, or, with none (cash, check or a refund), the household heading above the
@@ -19,6 +19,8 @@ results. The household page has one import control, including when an invoice
 dialog is open. Refresh invalidates only this household's method lists and charge
 eligibility. Default and removal actions require `payments.record`, and refresh
 these queries on success and error because local removal can precede a Stripe outage.
+A success shows its message; when the list read again drops the button that opened
+the confirmation, the message takes the focus.
 Card rows show the network, last four digits and the expiry in MM/YYYY when both
 parts are available. Bank rows show the bank name when available and the
 account's last four digits. Revoked rows show **Removed from Stripe** once a

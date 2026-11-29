@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MaskedPaymentMethod } from '@plaingym/shared/contracts';
 import { createInvoiceClient } from './api.js';
@@ -123,4 +123,55 @@ it('shows the currency and mandate refusal texts when setting default returns 40
     expect(await screen.findByText(expected)).toBeDefined();
     cleanup();
   }
+});
+
+/** A list the fake answers as the server would after the action: `after` from the first change on. */
+function startList(before: MaskedPaymentMethod[], after: MaskedPaymentMethod[]) {
+  let shown = before;
+  const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+    if (init?.method && init.method !== 'GET') { shown = after; return Response.json({ data: after[0] }); }
+    return Response.json({ data: shown, pagination: { total: shown.length, offset: 0, limit: 25 } });
+  });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <CardList gymId={gymId} householdId={householdId} allowed client={createInvoiceClient(fetcher)}/>
+  </QueryClientProvider>);
+  return fetcher;
+}
+async function confirmFrom(name: string) {
+  const opener = await screen.findByRole('button', { name });
+  opener.focus(); fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to payment methods' })).toBeNull());
+}
+const second: MaskedPaymentMethod = { ...base, id: '00000000-0000-7000-8000-000000000006', last4: '1111', isDefault: true };
+
+it('puts the focus on the message when Make default leaves the new default without its button', async () => {
+  startList([base, second], [{ ...base, isDefault: true }, { ...second, isDefault: false }]);
+  await confirmFrom('Make default');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Make default' })).toHaveLength(1));
+  const message = screen.getByText('Default payment method changed.');
+  await waitFor(() => expect(document.activeElement).toBe(message));
+});
+it('puts the focus on the message when a finished removal drops the row\'s buttons', async () => {
+  startList([base], [{ ...base, revokedAt, removal: 'finished' }]);
+  await confirmFrom('Remove payment method');
+  await screen.findByText('Removed from Stripe');
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  const message = screen.getByText('Payment method removed from the household.');
+  await waitFor(() => expect(document.activeElement).toBe(message));
+});
+it('keeps the focus on the removal button when a pending removal keeps it as the retry', async () => {
+  startList([base], [{ ...base, revokedAt, removal: 'pending' }]);
+  await confirmFrom('Remove payment method');
+  const retry = await screen.findByRole('button', { name: 'Retry payment method removal' });
+  await waitFor(() => expect(document.activeElement).toBe(retry));
+  expect(screen.getByText('Payment method removed from the household.')).toBeDefined();
+});
+it('returns the focus to a button clicked without focusing it first', async () => {
+  startList([base], [base]);
+  const opener = await screen.findByRole('button', { name: 'Make default' });
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.click(opener);
+  fireEvent.click(await screen.findByRole('button', { name: 'Back to payment methods' }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Make default' })));
 });

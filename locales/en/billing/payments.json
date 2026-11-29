@@ -93,6 +93,8 @@
   "removeHelp": "Remove this payment method from the household and detach it at Stripe.",
   "removeDefaultHelp": "The newest remaining payment method without an expiry date or whose stored expiry has not passed becomes the default for automatic payments. If every remaining method has expired, the newest becomes the default. If no payment methods remain, automatic payments stop until another is saved.",
   "defaultHelp": "Use this payment method for automatic payments.",
+  "defaultChanged": "Default payment method changed.",
+  "cardRemoved": "Payment method removed from the household.",
   "delivery": "Delivery",
   "emailLink": "Email to household",
   "showLink": "Show a link to copy or open",

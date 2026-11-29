@@ -43,7 +43,7 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
         const page = await client.call('listPaymentMethods', undefined, { householdId }, { limit: 100, offset });
         const defaults = page.data.filter(card => card.isDefault && !card.revokedAt);
         // Only a default that can be the default counts (`canBeDefault`: the gym's currency can charge it automatically).
-        // The run itself skips only a Canadian PAD without a mandate; the page offers no charge to any such default.
+        // The run skips the same defaults (`no_saved_card`), and the page offers no charge to any such default.
         if (defaults.some(card => card.canBeDefault !== false)) return 'chargeable';
         uncharged ||= defaults.length > 0;
         offset += page.data.length;

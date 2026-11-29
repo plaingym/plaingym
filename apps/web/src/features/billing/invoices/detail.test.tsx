@@ -256,9 +256,11 @@ function startActions({ initial = detail, whileSaving }: { initial?: InvoiceDeta
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={actionClient} access={{ record: true, refund: true, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
 }
-async function confirmAction(name: string, fill?: () => void) {
+/** `clickOnly` clicks as Safari and Firefox on macOS do, without focusing the button. */
+async function confirmAction(name: string, fill?: () => void, clickOnly = false) {
   const opener = await screen.findByRole('button', { name });
-  opener.focus(); fireEvent.click(opener);
+  if (clickOnly) expect(document.activeElement).toBe(document.body); else opener.focus();
+  fireEvent.click(opener);
   fill?.();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
@@ -276,6 +278,29 @@ it('puts the focus on the success message after a void removes its button', asyn
   await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Entered twice' } }));
   expect(screen.queryByRole('button', { name: 'Void invoice' })).toBeNull();
   await focusMovesTo(() => message('Invoice voided. No payment is owed on this invoice.'));
+});
+
+it('puts the focus on the success message of an action clicked without focusing its button first', async () => {
+  startActions();
+  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Entered twice' } }), true);
+  expect(screen.queryByRole('button', { name: 'Void invoice' })).toBeNull();
+  await focusMovesTo(() => message('Invoice voided. No payment is owed on this invoice.'));
+});
+
+it('returns the focus to a button clicked without focusing it first, when it stays after the action', async () => {
+  startActions({ initial: paid });
+  await confirmAction('Resend receipt', undefined, true);
+  expect(screen.getByText('Receipt queued for delivery.')).toBeDefined();
+  await focusMovesTo(() => screen.getByRole('button', { name: 'Resend receipt' }));
+});
+
+it('returns the focus to a button clicked without focusing it first, when the view is left without an action', async () => {
+  startActions();
+  const opener = await screen.findByRole('button', { name: 'Record cash or check' });
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to invoice' }));
+  await focusMovesTo(() => screen.getByRole('button', { name: 'Record cash or check' }));
 });
 
 it('returns the focus to an action whose button stays after it succeeds', async () => {

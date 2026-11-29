@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../../lib/count.js';
 import { calendarDateLabel, useGymTime } from '../../../lib/instant.js';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refundReleased, type Household, type Member, type InvoiceDetail, type Payment } from '@plaingym/shared/contracts';
 import { AmountInputError, cardChargeIssue } from '@plaingym/shared/money';
@@ -55,7 +55,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
   const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.defaultMethod(homeId!), enabled: !!homeId });
-  function open(next: Action) { linkSend.reset(); succeeded.current = false; trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  // The clicked button, not `document.activeElement`: Safari and Firefox on macOS don't focus a clicked button, which would leave the page body as the opener.
+  function open(next: Action, event: MouseEvent<HTMLElement>) { linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -149,15 +150,15 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       </dl>
       {invoice.needsReview && <Alert>{text('needsReview')}</Alert>}
       <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
-        {collectible && access.record && <><Button onClick={() => open({ kind: 'cash' })}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
-          aria-describedby={unchargedReason ? chargeReason : undefined} onClick={() => open({ kind: 'charge' })}>{text('charge')}</Button>
+        {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
+          aria-describedby={unchargedReason ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button>
           {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
-        {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={() => open({ kind: 'releaseHold' })}>{text('releaseHold')}</Button>}
-        {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={() => open({ kind: 'releaseProcessing' })}>{text('releaseProcessing')}</Button>}
-        {collectible && access.refund && <Button variant="destructive" onClick={() => open({ kind: 'voidInvoice' })}>{text('voidInvoice')}</Button>}
-        {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={() => open({ kind: 'link' })}>{text('payLink')}</Button>}
-        {invoice.paidAt && <Button variant="outline" onClick={() => open({ kind: 'viewReceipt' })}>{text('viewReceipt')}</Button>}
-        {invoice.paidAt && access.record && <Button variant="outline" onClick={() => open({ kind: 'receipt' })}>{text('resendReceipt')}</Button>}
+        {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
+        {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'releaseProcessing' }, event)}>{text('releaseProcessing')}</Button>}
+        {collectible && access.refund && <Button variant="destructive" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>}
+        {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
+        {invoice.paidAt && <Button variant="outline" onClick={event => open({ kind: 'viewReceipt' }, event)}>{text('viewReceipt')}</Button>}
+        {invoice.paidAt && access.record && <Button variant="outline" onClick={event => open({ kind: 'receipt' }, event)}>{text('resendReceipt')}</Button>}
       </div>
     </PageSection>
     <PageSection title={text('items')}><LineItems data={data}/></PageSection>
@@ -168,7 +169,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         return <StackedItem key={payment.id}><span>{text(payment.method)} · {money(payment.amountCents, payment.currency)}</span>
           <span className="text-sm text-muted-foreground">{instantLabel(payment.paidAt)}</span>
           {payment.reference && <p>{payment.reference}</p>}
-          {access.refund && reserved < payment.amountCents && <Button variant="outline" onClick={() => open({ kind: 'refund', payment })}>{text('refund')}</Button>}
+          {access.refund && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
         </StackedItem>;
       })}</StackedList>
       {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason}</p>}</StackedItem>)}</StackedList>}

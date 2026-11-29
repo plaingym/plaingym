@@ -134,7 +134,11 @@ refuse reserves no attempt and reaches no provider: `below_minimum` when the tot
 Stripe's minimum charge for its currency (`minimumChargeAmount` from `@plaingym/shared/money`:
 $0.50, ¥50, ...; currencies without a fixed minimum are left to Stripe), and `off_step` when
 the total is finer than the currency's charge step (an amount stored before prices were
-checked). Either invoice stays open for a cash or check payment. A read-only eligibility check runs before resolving the
+checked). Either invoice stays open for a cash or check payment. A default the gym's
+currency can't charge (a bank account of the other currency's kind, or a Canadian PAD
+without a mandate: the rule behind the staff list's `canBeDefault`, `defaultRefusal` in
+`payments.mutations.ts`) is skipped as `no_saved_card` the same way, in every mode, before
+any attempt is reserved. A read-only eligibility check runs before resolving the
 provider or touching Checkout; reservation repeats the same checks under the
 invoice lock. A skip is observable and is not a collection error.
 

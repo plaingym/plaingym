@@ -132,6 +132,21 @@ describe('charge runner with PostgreSQL', () => {
     await f.runner.charge(f.gymId, bill.id); await f.runner.retry(bill.id, f.context);
     expect(create).not.toHaveBeenCalled(); expect(adopt).not.toHaveBeenCalled(); expect((await f.read()).attempts).toHaveLength(0);
   });
+  it.each([
+    ['a US bank account in a CAD gym', 'CAD', 'us_bank_account', null],
+    ['a pre-authorized debit in a USD gym', 'USD', 'acss_debit', 'mandate_saved'],
+    ['a pre-authorized debit without a mandate', 'CAD', 'acss_debit', null],
+  ] as const)('skips a default that cannot be the default, %s, without reserving an attempt', async (_name, currency, type, mandateId) => {
+    const f = await fixture({ currency }), bill = await invoice(f);
+    await db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ type, mandateId }).where(eq(paymentMethods.householdId, f.home.id)));
+    const create = vi.spyOn(f.provider, 'createCharge'), adopt = vi.spyOn(f.provider, 'adoptCustomer');
+    const context = { gymId: f.gymId, actor: { kind: 'user' as const, userId: (await factory('authUser', f.gymId)).id } };
+    expect(await f.runner.daily(f.gymId)).toMatchObject({ attempted: 0, errors: [] });
+    expect(await f.runner.charge(f.gymId, bill.id)).toEqual({ status: 'skipped', reason: 'no_saved_card' });
+    expect(await f.runner.charge(f.gymId, bill.id, { mode: 'staff', context })).toEqual({ status: 'skipped', reason: 'no_saved_card' });
+    expect(create).not.toHaveBeenCalled(); expect(adopt).not.toHaveBeenCalled();
+    expect((await f.read()).attempts).toEqual([]);
+  });
   it('commits the immutable reservation before adoption/create and the ID before confirmation, outside transactions', async () => {
     const f = await fixture();
     const originalCreate = f.provider.createCharge.bind(f.provider), originalConfirm = f.provider.confirmCharge.bind(f.provider);

@@ -7,6 +7,7 @@ import { cardChargeIssue } from '@plaingym/shared/money';
 import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
 import type { GymSettings } from '../../../core/interfaces/gym-settings.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
+import { defaultRefusal } from '../payments.mutations.js';
 import { abandonedAttempt, recorded } from '../transitions/store.js';
 import { bankAttemptsExhausted, retriesStopped } from '../transitions/bank.js';
 export { assignmentInvoiceCondition, isAssignmentInvoice } from '../assignment-invoices.js';
@@ -53,7 +54,9 @@ export async function eligibility(tx: Transaction, gym: GymSettings, clock: Cloc
     eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt))))[0];
   if (!home.stripeCustomerId || !method) return skipped('no_saved_card');
   if (method.type !== 'card' && await bankAttemptsExhausted(tx, invoice)) return skipped('already_attempted');
-  if (method.type === 'acss_debit' && !method.mandateId) return skipped('no_saved_card');
+  // A default that couldn't be made the default now (a PAD without a mandate, a bank account of the other currency's
+  // kind) is one Stripe refuses: the invoice page tells staff the run can't charge it, so no attempt is reserved.
+  if (defaultRefusal(method, gym.currency)) return skipped('no_saved_card');
   return { status: 'eligible', invoice, latest, payment: { customerId: home.stripeCustomerId, methodId: method.processorId,
     mandateId: method.type === 'acss_debit' ? method.mandateId : null } };
 }
