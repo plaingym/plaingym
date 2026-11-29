@@ -124,6 +124,13 @@ a payment is refunded in full. After the cutoff
 the page says to contact the gym, and a cancelled lesson says whether anything
 came back.
 
+**Book a private lesson** on that page books one: a member for themselves, a
+payer for any member they may book classes for. They choose a lesson type, a
+date and an open time with one of the free instructors and its price, then pay
+with a private lesson credit of the type (the default when there is one), at the
+gym, or online through Stripe Checkout, as the gym's payment rule allows
+([private-lessons.md](private-lessons.md), Booking in the member portal).
+
 ## How booking works
 
 * To book or join a waitlist in the portal, a member must be active, on a trial

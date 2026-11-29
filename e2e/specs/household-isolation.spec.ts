@@ -103,7 +103,9 @@ async function sweepReads(own: Household, target: Household) {
     signatureId: own.signatureIds[0] ?? missingId, id: own.bookingIds[0] ?? missingId, templateId: own.template.id };
   for (const entry of inventory.filter(item => item.permission.kind === 'member' && item.method === 'GET')) {
     const query = entry.path === '/api/portal/schedule' ? `?from=${from}&to=${to}&limit=100&offset=0`
-      : ['/api/portal/invoices', '/api/portal/bookings'].includes(entry.path) ? '?limit=100&offset=0' : '';
+      : ['/api/portal/invoices', '/api/portal/bookings'].includes(entry.path) ? '?limit=100&offset=0'
+        // No household data either way: an unknown lesson type answers 404, as the route does while private lessons are off.
+        : entry.path === '/api/portal/privates/open-times' ? `?lessonTypeId=${missingId}&from=${to.slice(0, 10)}&to=${to.slice(0, 10)}` : '';
     const response = await own.client.request(entry.path.replace(/\{(\w+)\}/g, (_, name: string) => ids[name]!) + query);
     // The self routes answer 404 to a payer login that has no member profile of its own.
     // An invoice that isn't paid yet has no receipt (409), and which of the household's invoices comes first isn't fixed.

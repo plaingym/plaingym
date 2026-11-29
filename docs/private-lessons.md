@@ -272,6 +272,29 @@ lessons that household paid for (and the invoice only to its payer), so after a 
 new one doesn't see what the old one paid.
 
 <!-- section: portal -->
+## Booking in the member portal
+
+While private lessons are on, the portal's **Private lessons** page links to **Book a private lesson**. A member books
+for themselves; a payer books for any member of the household they may book classes for. Members who book only for
+themselves can't book for anyone else in the household, and nobody can book for another household's member. The
+member doesn't need a membership.
+
+They choose the member (a payer only), a lesson type, a date, and one of the open times; each time lists every free
+instructor with their price. Only times inside the minimum notice and the booking window are offered, and a time never
+says who holds it. A time someone else took a moment earlier is refused with "That time was just taken. Pick
+another.", and the open times load again.
+
+A private lesson credit of the type is the default way to pay when the member has one. Otherwise the gym's payment
+rule decides: **Online** offers paying online, **Online or at the gym** offers both, and **At the gym** offers only
+paying at the gym; while billing isn't live, only paying at the gym is offered. Paying online holds the time and opens
+the Stripe Checkout: a paid lesson comes back to the **Private lessons** page, and closing the Checkout comes back to
+**Book a private lesson** while the hold runs out. A member who isn't the household's payer never sees the invoice.
+
+`GET /api/portal/privates/options` (the active lesson types with their instructors' prices, the member's credits of
+each type, and the other ways the gym offers to pay; `memberId` names another member of the household),
+`GET /api/portal/privates/open-times` and `POST /api/portal/privates/bookings` (201, or 200 with the first booking for a
+repeated request, with `checkoutUrl` while the time is held for an online payment) need `bookings.self`, and
+`bookings.household` for another member of the household. They exist only while private lessons are on.
 
 <!-- section: public-page -->
 

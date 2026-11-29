@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { portalPrivatesListContracts, privateCancelDecision, type PrivateBooking, type PrivateCancelOutcome } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
+import { t } from '../../../lib/i18n.js';
 import { instantLabel, timeLabel } from '../../../lib/instant.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
@@ -89,7 +90,8 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
       : <p className="text-sm text-muted-foreground">{text('portalCutoffPassed')}</p>)}
   </li>;
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
-    <PageHeader title={text('portalTitle')} description={text('portalHelp')} />
+    <PageHeader title={text('portalTitle')} description={text('portalHelp')} actions={(bootstrap.data?.gym.enabledModules ?? []).includes('privates')
+      && <Button asChild className="w-full sm:w-auto"><a href="/portal/privates/book">{t('privates/portal:bookLink')}</a></Button>} />
     {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm">{notice}</p>}
     <PageSection title={text('upcoming')}>
       {upcoming.length ? <ul className="space-y-3">{upcoming.map(card)}</ul> : <EmptyState title={text('noUpcoming')} />}

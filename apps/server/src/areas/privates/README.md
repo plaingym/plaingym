@@ -169,5 +169,13 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
   members) and cancel (`by: 'booker'`) are `moduleId: 'privates'`; both show `payment`, `amountCents` and `currency`
   only on bookings the reader's household paid for (null otherwise), and `invoiceId` only to that household's payer.
+* `portal-booking.ts` and `portal-booking.routes.ts`: the portal's options, open times and booking, all
+  `bookings.self` and `moduleId: 'privates'`. The student is the login's own member, or with `memberId` another member
+  the grant allows (`bookings.household`), read through the household scope; anything else is 404. Options add `pay`,
+  the ways other than a credit the gym's payment rule allows while billing is live (`gym` only while it isn't). Open
+  times keep the gym's notice and booking window. Booking calls the shared booking service as a `member` booker with
+  the Checkout return paths `/portal/privates` and `/portal/privates/book`; a non-payer's answer carries no invoice ID.
+  Wiring: `configurePortalPrivateBooking(createPortalPrivateBooking({ clock, paymentsConfigured }))`; without it the
+  routes check no payment keys, so billing on offers what the rule allows.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.
