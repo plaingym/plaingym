@@ -74,6 +74,8 @@ import { configurePrivateBookings, createPrivateBookingService } from '../areas/
 import { createPrivateCancelLinks } from '../areas/privates/cancel-link.js';
 import { configurePrivateCancellation } from '../areas/privates/cancel.js';
 import { configurePrivateCancelNotices, createPrivateCancelNotices } from '../areas/privates/cancel.jobs.js';
+import { configurePortalPrivateBooking, createPortalPrivateBooking } from '../areas/privates/portal-booking.js';
+import { configurePublicPrivates } from '../public/pages/privates.routes.js';
 import { configurePortalPrivatePackSales } from '../areas/privates/portal-packs.routes.js';
 import { createPrivatePackCredits } from '../areas/privates/packs.credits.js';
 import { configurePrivatePackSales } from '../areas/privates/packs.routes.js';
@@ -346,8 +348,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // A cancelled private lesson emails the booker and the instructor from its own job; without SMTP neither is sent.
   configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, clock,
     prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) }));
-  // The public drop-in page shows the price of the charge type the gym chose in settings.
-  configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish, dropInFeeFor: createDropInFee() });
+  // The public drop-in page shows the price of the charge type the gym chose in settings. The private lesson page uses
+  // the same admission and waivers.
+  const publicPages = configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish,
+    dropInFeeFor: createDropInFee() });
   // Normal installs use stored gym credentials; sandboxes resolve the shared test account.
   const paymentsFor = demo?.payments.paymentsFor ?? createPaymentsResolver({ key, clock });
   const importPipeline = createImportPipeline({ uploadsFor: uploads.forGym, jobs: queue, clock, paymentsFor });
@@ -475,12 +479,18 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePrivateCancellation({ jobs: queue, payments });
   // Private lesson booking is one service for the staff routes and its jobs. A hold's invoice is voided through the payment
   // service, and a visitor's confirmation carries a cancel link signed with the install's key.
+  const privateCancelLinks = createPrivateCancelLinks(new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym private lesson cancel v1', 32)));
+  const privatePaymentsConfigured = async (gymId: string) => Boolean(await paymentsFor(gymId));
   const privateBookings = createPrivateBookingService({ jobs: queue, clock, settings, checkout, payments,
-    paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)), transitions: billing.transitions, accounts,
+    paymentsConfigured: privatePaymentsConfigured, transitions: billing.transitions, accounts,
     // Without SMTP a booking sends no email; demos use the outbox.
     mail: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId),
-    cancelLinks: createPrivateCancelLinks(new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym private lesson cancel v1', 32))) });
+    cancelLinks: privateCancelLinks });
   configurePrivateBookings(privateBookings);
+  // The member portal and the public page `/privates` book through that service and are told whether the gym has payment
+  // keys. The page checks a cancel link with the signer the confirmation used.
+  configurePortalPrivateBooking(createPortalPrivateBooking({ clock, paymentsConfigured: privatePaymentsConfigured }));
+  configurePublicPrivates({ clock, pages: publicPages, cancelLinks: privateCancelLinks, paymentsConfigured: privatePaymentsConfigured, key });
   configureBillingDashboard({ settings });
   // The dashboard reads the same services as portal progress, with the ranks criteria registry and clock.
   configureDashboard({ members: createMembersService({ clock }), ranks, notSeen: createNotSeenRead() }, [

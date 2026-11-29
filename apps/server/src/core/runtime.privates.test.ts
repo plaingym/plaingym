@@ -21,6 +21,7 @@ import { cancelPrivateBooking } from '../areas/privates/cancel.js';
 import * as packRoutes from '../areas/privates/packs.routes.js';
 import type { PrivatePackSalesService } from '../areas/privates/packs.sales.js';
 import * as portalPackRoutes from '../areas/privates/portal-packs.routes.js';
+import { configuredPortalPrivateBooking } from '../areas/privates/portal-booking.js';
 import { encryptSmtpConfig } from '../areas/settings/smtp.js';
 import * as stripeStep from '../areas/setup/stripe-step.js';
 import * as joinRoutes from '../public/pages/join.routes.js';
@@ -63,7 +64,7 @@ it('grants paid private lesson packs and confirms, refunds or cancels private bo
     TENANCY: 'single', PUBLIC_ORIGIN: origin, NODE_ENV: 'production', UPLOADS_DIR: join(directory, 'uploads') };
   const gymId = uuidv7();
   await factory('gyms', gymId, { currency: 'USD', timezone: 'UTC', billingEnabled: true, memberEmailsEnabled: true, websiteEnabled: false,
-    privateLessonsEnabled: true, privatePaymentMode: 'online',
+    privateLessonsEnabled: true, privatePaymentMode: 'online', privateWaiversRequired: false,
     smtpConfig: encryptSmtpConfig(parseEncryptionKey(key), gymId, { host: 'smtp.example.invalid', port: 587, security: 'starttls',
       from: 'desk@example.invalid', username: 'gym', password: 'private-smtp-secret' }) });
   const home = await factory('households', gymId, { billingDay: 1, stripeCustomerId: 'cus_fixture', email: 'payer@example.invalid' });
@@ -84,9 +85,25 @@ it('grants paid private lesson packs and confirms, refunds or cancels private bo
 
   const transport = new StripeFixtures(gymId, Math.floor(clock.now().getTime() / 1000));
   const provider = new StripePayments(gymId, { clock, webhookSecret, transport });
-  vi.spyOn(stripeStep, 'createPaymentsResolver').mockReturnValue(async () => provider);
+  const resolvePayments = vi.fn(async (): Promise<StripePayments | null> => provider);
+  vi.spyOn(stripeStep, 'createPaymentsResolver').mockReturnValue(resolvePayments);
   runtime = await startRuntime(env);
   const app = runtime.app;
+  const get = (path: string) => app.request(origin + path, { headers: { host: 'gym.example.test' } });
+
+  // The portal's booking and `/privates` are wired with the payment key check: a gym without keys offers the desk only.
+  const payerLogin = await factory('authUser', gymId, { email: 'payer-login@example.invalid' });
+  await factory('householdUsers', gymId, { householdId: home.id, userId: payerLogin.id, memberId: member.id, scope: 'payer' });
+  const portalPay = async () => (await configuredPortalPrivateBooking()
+    .options({ gymId, userId: payerLogin.id, householdId: home.id })).pay;
+  expect(await portalPay()).toEqual(['online']);
+  resolvePayments.mockResolvedValueOnce(null);
+  expect(await portalPay()).toEqual(['gym']);
+  expect((await get('/privates')).status).toBe(200);
+  const offered = async () => (await (await get('/api/public/privates/options')).json() as { data: unknown }).data;
+  expect(await offered()).toMatchObject({ state: 'open', pay: ['online'] });
+  resolvePayments.mockResolvedValueOnce(null);
+  expect(await offered()).toMatchObject({ state: 'open', pay: ['gym'] });
   const drain = async () => { while (await queue!.runNext()) { /* every due job, including the transition effects */ } };
   const context = { gymId, actor: { kind: 'user' as const, userId: staff.id } };
   const today = localDate(clock.now(), 'UTC');
@@ -140,6 +157,7 @@ it('grants paid private lesson packs and confirms, refunds or cancels private bo
   const confirmations = mail('student@example.invalid', 'Your private lesson is booked');
   expect(confirmations).toHaveLength(1);
   expect(confirmations[0]!.html).toContain(origin + '/privates/cancel/');
+  expect((await get(/\/privates\/cancel\/[^"<\s]+/.exec(confirmations[0]!.html)![0])).status).toBe(200);
   expect(send.mock.calls.filter(([message]) => message.to === 'coach@example.invalid')).toHaveLength(1);
 
   // A payment that arrives after the release is refunded, and the Checkout hook tells the booker.
