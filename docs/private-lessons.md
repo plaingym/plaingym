@@ -333,9 +333,11 @@ email the gym already has gets exactly the same answer as a new one. Bookings fr
 other public forms (ten in 15 minutes).
 
 The booker's confirmation email carries a link to cancel. Before the cancellation cutoff the link's page shows the lesson
-and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back (refunded in
-full, or the open invoice voided). The link works for that one lesson only and has no expiry of its own; after the
-cutoff its page says "Contact the gym to change this lesson."
+and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back, or the open
+invoice is voided. A card or bank payment is refunded in full; a cash or other payment staff recorded is handed back by
+the gym in person ([Cancelling a private lesson](#cancelling-a-private-lesson)), though the cancel page still says it
+will be refunded in full. The link works for that one lesson only and has no expiry of its own; after the cutoff its
+page says "Contact the gym to change this lesson."
 
 ### API
 

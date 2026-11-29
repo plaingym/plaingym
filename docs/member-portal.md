@@ -120,9 +120,9 @@ While the gym has private lessons on ([private-lessons.md](private-lessons.md)),
 household's members: a payer sees every member's, other adults only their own.
 **Cancel** is offered until a lesson's cancellation cutoff: a credit comes back
 (not one whose pack has expired or was refunded), an unpaid invoice is voided and
-a payment is refunded in full. After the cutoff
-the page says to contact the gym, and a cancelled lesson says whether anything
-came back.
+a card or bank payment is refunded in full (the gym hands back cash or another
+payment staff recorded in person). After the cutoff the page says to contact the
+gym, and a cancelled lesson says whether anything came back.
 
 **Book a private lesson** on that page books one: a member for themselves, a
 payer for any member they may book classes for. They choose a lesson type, a
