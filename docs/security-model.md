@@ -227,6 +227,8 @@ The `privates.*` capabilities belong to private lessons ([private-lessons.md](pr
 `privates.manage` for the gym's private lesson setup, `privates.book` for booking on a member's behalf,
 and `privates.teach` for an instructor's own lessons. Private lesson rows have forced gym RLS and
 composite references, and the private credit ledger is append-only like the class credit ledger.
+An instructor's availability windows and time off are changed only by that instructor (matched by their
+staff profile's user) or by staff with `privates.manage`, and read only by them or staff with `privates.book`.
 
 `leads.manage` grants owners, admins and front desk access to lead details and
 contact history. Coaches cannot access leads or contact notes. Lead rows and

@@ -103,6 +103,25 @@ answers 409 with reason `instructor_inactive`, and a stale `revision` answers 40
 
 <!-- section: availability -->
 
+## Availability and time off
+
+Each instructor has weekly availability windows: a weekday, a start and an end in the gym's local time
+(the end may be midnight at the end of the day). A day can have any number of windows, but two windows
+of one instructor on the same weekday may not overlap; windows that only touch (9:00 to 12:00 and 12:00 to
+17:00) are fine. Time off is a whole local day, midnight to midnight (23 or 25 hours on the days clocks
+change), or a range of local times on one date; a time the clocks skip moves forward by the length of the
+gap (2:30 becomes 3:30 when clocks go from 2:00 to 3:00).
+
+While private lessons are on, **Admin → Availability** shows an instructor's week (stacked by day on a phone) and their time off that
+hasn't ended yet. An instructor sees and edits only their own. Front desk can see every instructor's but
+change none; the owner and admins see and change anyone's. A staff member who isn't an instructor sees
+that they don't teach private lessons.
+
+Changing availability never cancels or moves a booking. Time off over a held or booked lesson is saved,
+and the screen says how many lessons it overlaps: they stay booked, and staff cancel them from private lessons if
+needed. Every change checks that the window or time off hasn't changed since it was read, and writes an
+audit record.
+
 <!-- section: packs -->
 
 <!-- section: booking -->

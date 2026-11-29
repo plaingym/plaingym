@@ -90,6 +90,8 @@ export interface GymFixture {
   announcementId: string; attendanceId: string;
   /** A weekly schedule template, a class tag, a data export, and an import run (dry run) with its CSV upload. */
   scheduleTemplateId: string; classTagId: string; exportId: string; importId: string; uploadId: string; previewId: string;
+  /** A private lesson instructor, one of their weekly windows and their time off. */
+  instructorId: string; windowId: string; timeOffId: string;
 }
 export interface Context extends GymFixture {
   owner: Client; coach: Client; household: Client; device: Client;
@@ -288,7 +290,28 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
     return { announcementId: announcement.id, attendanceId: attendance.id, campaignId: campaign.id, linkId: link.id, scheduleTemplateId: scheduleTemplate.id, classTagId: classTag.id, exportId: exported.id, importId: imported.id, uploadId: upload.id, previewId: preview.id };
   });
 
-  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey,
+  // A private lesson instructor with a weekly window and coming time off. No route marks a staff profile as an instructor, so the
+  // rows go straight into the stack's database (as its superuser), each ID made here; the availability routes are then swept.
+  const privates = await step('privates', async () => {
+    const profiles = (await owner.json<{ data: RecordId[] }>('/api/staff/profiles?limit=100')).data;
+    const ids = { gymId: opened.gymId, profileId: profiles[0]!.id, instructorId: randomUUID(), windowId: randomUUID(), timeOffId: randomUUID() };
+    for (const value of Object.values(ids)) expect(value).toMatch(/^[0-9a-f-]{36}$/);
+    const statement = `with i as (insert into private_instructors (id, gym_id, staff_profile_id) values ('${ids.instructorId}', '${ids.gymId}', '${ids.profileId}')
+        on conflict (gym_id, staff_profile_id) do update set active = true returning id),
+      w as (insert into private_availability_windows (id, gym_id, instructor_id, weekday, start_minute, end_minute)
+        select '${ids.windowId}', '${ids.gymId}', id, 1, 540, 720 from i returning id),
+      t as (insert into private_time_off (id, gym_id, instructor_id, starts_at, ends_at)
+        select '${ids.timeOffId}', '${ids.gymId}', id, now() + interval '30 days', now() + interval '31 days' from i returning id)
+      select (select id from i) || ',' || (select id from w) || ',' || (select id from t)`;
+    const { stdout } = await promisify(execFile)('docker', ['compose', '--project-name', process.env.E2E_COMPOSE_PROJECT!, '--file', 'compose.yaml',
+      'exec', '-T', 'multi-postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-tA', '-c', statement], {
+      cwd: fileURLToPath(new URL('../', import.meta.url)), windowsHide: true, timeout: 60_000 });
+    const [instructorId, windowId, timeOffId] = stdout.trim().split(',');
+    expect(windowId).toBe(ids.windowId);
+    return { instructorId: instructorId!, windowId: windowId!, timeOffId: timeOffId! };
+  });
+
+  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates,
     cookies: { owner: ownerCookie, coach: coachCookie, household: portalCookie }, program: ranks.program, rankSystemId: ranks.systemId, rankId: ranks.rankId,
     student: { ...student, fullName: `${student.firstName} ${student.lastName}` }, householdId, pin, session: klass.session, sessionId: klass.session.id,
     sessionName: klass.session.name, bookingId: klass.bookingId, invoiceId: billing.invoiceId, signatureId, deviceId: device.device.id, kioskToken: device.token,

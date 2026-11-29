@@ -63,5 +63,15 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `listOpenTimes` skips inactive instructors. Audits `privates.instructor.created` or `.updated`.
 * `catalog.routes.ts`: the lesson type and instructor routes (`privates.teach` to read, `privates.manage` to
   change), registered with `moduleId: 'privates'`.
+* `availability.ts` and `availability.routes.ts`: instructors' weekly windows and time off (every route
+  `privates.teach`; the routes don't depend on private lessons being on, while the admin's Availability
+  screen is listed only while they are). A change to
+  instructor X needs `privates.manage` or X's own staff profile (by user), a read `privates.manage`,
+  `privates.book` or X's own profile, else 403; another gym's instructor, window or time off is 404. Every
+  change locks the instructor row first, so windows of one weekday never overlap (409 `window_overlaps`);
+  edits and deletes check `revision`, and every change is audited (`privates.window.*`,
+  `privates.time_off.*`). Time off never changes a booking: it is saved and its response lists the held or
+  confirmed bookings it overlaps in `conflicts`. `GET /api/privates/availability/instructors` lists the
+  instructors the caller may open, with their own (`self`) and whether they manage anyone's.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.
