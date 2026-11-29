@@ -277,7 +277,8 @@ person (unless staff recorded that refund before the email went: then, with no c
 says the payment has already been refunded), and
 owners, admins and front desk get one email ("Cash or check owed back for a cancelled private lesson") naming the
 lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
-needs the gym's email settings, and isn't sent once the refund is recorded. When it doesn't come back, the credit stays used, an unpaid invoice
+needs the gym's email settings, and isn't sent once the refund is recorded. Either way, the billing dashboard counts
+the lesson under "Cash owed back for cancelled private lessons" until staff record its refund. When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of
 these will happen before staff confirm.
 

@@ -40,10 +40,20 @@ export const matDashboardResponseSchema = z.strictObject({ data: z.strictObject(
   generatedAt: instantSchema, widgets: z.array(z.union([matDashboardWidgetSchema, extensionDashboardWidgetSchema]))
     .refine((widgets) => new Set(widgets.map((widget) => widget.id)).size === widgets.length, 'Duplicate widget'),
 }) });
+/**
+ * Cancelled private lessons whose cash, check or other payment the gym still owes back, with what is owed as one total
+ * per currency (a lesson paid before a currency change keeps its own). Absent while nothing is owed.
+ */
+export const billingRefundsOwedSchema = z.strictObject({
+  count: count.positive(),
+  totals: z.array(metricMoney).min(1)
+    .refine((totals) => new Set(totals.map((total) => total.currency)).size === totals.length, 'Duplicate currency'),
+});
 export const billingDashboardResponseSchema = z.strictObject({ data: z.strictObject({
   generatedAt: instantSchema, currency: currencySchema,
   widgets: z.array(billingDashboardWidgetSchema)
     .refine((widgets) => new Set(widgets.map((widget) => widget.id)).size === widgets.length, 'Duplicate widget'),
+  refundsOwed: billingRefundsOwedSchema.optional(),
 }).refine((value) => value.widgets.every((widget) => widget.money.currency === value.currency),
   'All widgets must use the gym currency') });
 export const dashboardContracts = {
@@ -60,3 +70,4 @@ export type MatDashboardWidget = z.infer<typeof matDashboardWidgetSchema>;
 export type BillingDashboardWidget = z.infer<typeof billingDashboardWidgetSchema>;
 export type MatDashboardResponse = z.infer<typeof matDashboardResponseSchema>;
 export type BillingDashboardResponse = z.infer<typeof billingDashboardResponseSchema>;
+export type BillingRefundsOwed = z.infer<typeof billingRefundsOwedSchema>;

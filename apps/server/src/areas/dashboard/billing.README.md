@@ -43,8 +43,15 @@ Definitions, also explained on each widget:
   `warning_closed`. Amounts are invoice totals; the locked schema has no separate
   disputed amount. This widget and the independent `billing.disputes` alert are
   omitted when there are no open disputes.
+* Cash owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
+  lessons the cancellation audited as `privates.booking.refund_owed` (the lesson came back and was paid by cash,
+  check or another way, so no money moved; `areas/privates/README.md`) whose invoice's manual payments still hold
+  something after the refunds staff recorded, failed and canceled refunds giving nothing back. It totals what is
+  owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
+  money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
+  the refund on the lesson's invoice removes the lesson; the panel links to the invoices.
 
-After reading settings, the service calculates all four metrics in one SQL
+After reading settings, the service calculates all four metrics and the cash owed back in one SQL
 statement inside a short gym-scoped transaction. Membership estimates are grouped
 by household and due date in SQL; issued cycles suppress those estimates before
 open invoices are added. Annual normalization sums twelfths using PostgreSQL
@@ -55,7 +62,7 @@ connections. Unrelated paid history does not contribute.
 The shared `terminalDisputeStatuses` constant defines terminal disputes for the
 SQL filter, dashboard and existing alert provider. No new index is needed.
 
-All four metrics share one statement's snapshot. Settings are read in a separate
+All four metrics and the cash owed back share one statement's snapshot. Settings are read in a separate
 short transaction, so a concurrent settings change may appear on the next refresh.
 All metrics use the gym currency. A membership that is active or due by the
 window's end, or an invoice that is past due, open and overdue, due in the

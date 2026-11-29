@@ -197,7 +197,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   (resending a refund of its own still pending under the same key) and then sets `completed_at`, so a retry refunds only
   what's left. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
-  `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff. Otherwise
+  `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
+  dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). Otherwise
   `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.

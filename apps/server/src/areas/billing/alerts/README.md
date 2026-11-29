@@ -75,7 +75,9 @@ refund staff recorded meanwhile sends nothing. One message, outside the member-e
 deduplicated staff who record payments (`owner`, `admin`, `front_desk`) with the student (or "a student" once erased),
 lesson type, time, amount and invoice number, linking to `/admin/billing/invoices/<invoiceId>`. It has 18 attempts,
 and its outcome audits (`billing.alert.private_refund_owed.sent` or `.uncertain`) target the invoice with the booking
-ID, under the same delivery rules as a dispute's.
+ID, under the same delivery rules as a dispute's. Whether or not it is delivered (a gym without email settings gets
+none), the billing dashboard counts the lesson under cash owed back until staff record its refund
+(`areas/dashboard/billing.README.md`).
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

@@ -38,6 +38,23 @@ describe('billing dashboard panel', () => {
     await waitFor(() => expect(api.GET).toHaveBeenCalledTimes(2));
     expect(api.GET).toHaveBeenCalledWith('/api/dashboard/billing', expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }));
   });
+  it('shows cash owed back for cancelled private lessons beside the other metrics, linking to the invoices', async () => {
+    vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
+      refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }] } } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
+    expect(card.textContent).toContain('24.00');
+    expect(card.textContent).toContain('10.00');
+    expect(card.textContent).toContain('Lessons: 3');
+    expect(screen.getByRole('link', { name: 'Open invoices' }).getAttribute('href')).toBe('/admin/billing/invoices');
+    expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
+    expect(document.body.textContent).not.toContain('dashboard/billing:');
+  });
+  it('leaves the card out while nothing is owed back', async () => {
+    start();
+    await screen.findByRole('heading', { name: 'Open disputes' });
+    expect(screen.queryByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).toBeNull();
+  });
   it('does not fetch for a coach or portal identity and hides stale billing payloads', () => {
     start(['coach']); expect(api.GET).not.toHaveBeenCalled();
     render(<DashboardWidgets timezone="UTC" widgets={[...widgets]} views={billingWidgetViews} roles={['coach']}/>);

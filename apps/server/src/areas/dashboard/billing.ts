@@ -86,7 +86,10 @@ export function createBillingDashboardService(services: BillingDashboardServices
       id: widget.id, permission: 'billing.read', schema: billingDashboardWidgetSchema,
       async read() { return widget; },
     })));
+    const owed = totals.refundsOwed;
+    const refundsOwed = owed.length ? { count: owed.reduce((sum, row) => sum + row.count, 0),
+      totals: owed.map(row => ({ amountCents: row.amountCents, currency: row.currency })) } : undefined;
     return billingDashboardResponseSchema.parse({ data: { generatedAt: now.toISOString(), currency: gym.currency,
-      widgets: await registry.read(context) } });
+      widgets: await registry.read(context), ...(refundsOwed ? { refundsOwed } : {}) } });
   } };
 }
