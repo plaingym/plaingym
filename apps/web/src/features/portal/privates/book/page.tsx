@@ -112,7 +112,7 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
     return <form className="min-w-0 space-y-5 rounded-xl border border-border p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void submit(); }}>
       {error && <Alert variant="error" focusOnReveal>{error}</Alert>}
       {booked && <Alert role="status" focusOnReveal>
-        <span className="block">{text(booked.payment === 'invoice' && booked.amountCents > 0 ? 'bookedGym' : 'booked', { type: booked.lessonTypeName,
+        <span className="block">{text(booked.payment === 'invoice' && (booked.amountCents ?? 0) > 0 ? 'bookedGym' : 'booked', { type: booked.lessonTypeName,
           instructor: booked.instructorDisplayName, when: instantLabel(booked.startsAt, timezone) })}</span>
         <a className="mt-2 inline-flex min-h-11 items-center underline" href="/portal/privates">{text('toList')}</a>
       </Alert>}
