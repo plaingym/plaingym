@@ -58,7 +58,10 @@ or additional API route is used.
 
 `api.test.ts`, `csv.test.ts` and `page.test.tsx` cover transport, roles, range
 validation, report states, filtering, keyboard navigation and rendered-table/CSV
-parity. After installing the `e2e/` dependencies and pinned Playwright Chromium,
+parity. After installing the `e2e/` dependencies and pinned Playwright Chromium
+(`pnpm --dir e2e install --frozen-lockfile`, then
+`pnpm --dir e2e exec playwright install chromium`; a worktree's `pnpm install`
+leaves them out, and without them the script says so and exits 1),
 run `node apps/web/src/features/reports/mobile-check.mjs` for standalone browser
 checks at 360 and 1280 px. It uses `E2E_LOOPBACK`, mocks API answers, checks axe,
 page overflow, 44 px controls and a real CSV download, and saves screenshots in

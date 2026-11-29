@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { attendances, auditEvents, classSessionPrograms, classSessions, households, invoiceLineItems, invoices,
+import { attendances, auditEvents, classCoverRequests, classSessionPrograms, classSessions, households, invoiceLineItems, invoices,
   members, memberships, payments, refunds, uuidv7, type forGym } from '@plaingym/db';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { addDays, zonedInstant } from '@plaingym/shared/time';
@@ -16,6 +16,9 @@ export async function buildFullReportGym(database: { forGym: typeof forGym }, cu
   const program = await factory('programs', gymId, { name: `${currency} program` });
   const plan = await factory('plans', gymId, { name: `${currency} monthly`, amountCents: 10000 });
   const tax = await factory('taxRates', gymId, { name: `${currency} tax`, rateMillionths: 100000 });
+  const coachUser = await factory('authUser', gymId);
+  const coachA = await factory('staffProfiles', gymId, { displayName: `${currency} Coach A`, userId: coachUser.id });
+  const coachB = await factory('staffProfiles', gymId, { displayName: `${currency} Coach B` });
   const people = Array.from({ length: 300 }, (_, index) => ({ index, householdId: uuidv7(), memberId: uuidv7(), membershipId: uuidv7() }));
   // A June freeze resumes in July; another cohort is still frozen in December. Thirty cancel in October.
   const cancelled = (index: number) => index % 10 === 0;
@@ -80,12 +83,18 @@ export async function buildFullReportGym(database: { forGym: typeof forGym }, cu
   await batches(events, chunk => database.forGym(gymId, tx => tx.insert(auditEvents).values(chunk)));
 
   const sessions: (typeof classSessions.$inferInsert)[] = [], visits: (typeof attendances.$inferInsert)[] = [];
+  const covers: (typeof classCoverRequests.$inferInsert)[] = [];
   // Monday, Wednesday and Friday for 52 weeks, with no visits while frozen or after cancellation.
+  // The coaches alternate classes, and every fifth class is one its coach covered for the other.
   for (let week = 0; week < 52; week++) for (const weekday of [0, 2, 4]) {
     const date = addDays('2025-01-06', week * 7 + weekday);
     if (date >= '2026-01-01') continue;
     const sessionId = uuidv7(), occurredAt = at(date, '18:00');
-    sessions.push({ id: sessionId, gymId, name: 'Synthetic class', startsAt: at(date, '18:00'), endsAt: at(date, '19:00') });
+    const position = sessions.length, coach = position % 2 === 0 ? coachA : coachB, other = coach === coachA ? coachB : coachA;
+    sessions.push({ id: sessionId, gymId, name: 'Synthetic class', coachId: coach.id,
+      startsAt: at(date, '18:00'), endsAt: at(date, '19:00') });
+    if (position % 5 === 0) covers.push({ id: uuidv7(), gymId, sessionId, requestedBy: other.id, status: 'covered',
+      coveredBy: coach.id, resolvedAt: at(addDays(date, -1), '12:00') });
     for (const person of people) if (live(person.index, date) && !frozen(person.index, date)) {
       visits.push({ id: uuidv7(), gymId, memberId: person.memberId, sessionId, programId: program.id,
         occurredAt, source: 'coach' });
@@ -94,10 +103,12 @@ export async function buildFullReportGym(database: { forGym: typeof forGym }, cu
   await batches(sessions, chunk => database.forGym(gymId, tx => tx.insert(classSessions).values(chunk)));
   await batches(sessions.map(session => ({ gymId, sessionId: session.id!, programId: program.id })),
     chunk => database.forGym(gymId, tx => tx.insert(classSessionPrograms).values(chunk)));
+  await batches(covers, chunk => database.forGym(gymId, tx => tx.insert(classCoverRequests).values(chunk)));
   await batches(visits, chunk => database.forGym(gymId, tx => tx.insert(attendances).values(chunk)));
   return { gymId, timezone, currency, programId: program.id,
     memberIds: new Set(people.map(person => person.memberId)), membershipIds: new Set(people.map(person => person.membershipId)),
+    coach: { userId: coachUser.id, profileId: coachA.id, otherProfileId: coachB.id },
     counts: { households: people.length, members: people.length, memberships: people.length, invoices: bills.length,
       invoiceLines: lines.length, payments: receipts.length, refunds: returns.length, auditEvents: events.length,
-      sessions: sessions.length, attendances: visits.length } };
+      sessions: sessions.length, attendances: visits.length, staffProfiles: 2, coverRequests: covers.length } };
 }

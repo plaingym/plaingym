@@ -110,4 +110,27 @@ describe('waitlist promotion after a membership or member status change', () => 
       await staff.updateMember(f.context, f.member.id, { revision: await revision(), status: 'prospect' });
       expect(promotion.members).toEqual(promoted ? [f.member.id] : []);
     });
+
+  // A usable credit already let the prospect book, so only one whose sale was refunded gains booking when the trial turns active.
+  it.each([['processDates', 'paid', false], ['processDates', 'refunded', true],
+    ['activate', 'paid', false], ['activate', 'refunded', true]] as const)(
+    'a trial turning active through %s for a prospect member whose credit sale is %s promotes: %s',
+    async (path, invoiceStatus, promoted) => {
+      const f = await fixture('trial'), staff = createMembersService(f.options);
+      const revision = async () => (await db.forGym(f.gymId, tx => tx.select({ revision: members.revision }).from(members)
+        .where(eq(members.id, f.member.id))))[0]!.revision;
+      const pack = await factory('classPacks', f.gymId);
+      const invoice = await factory('invoices', f.gymId, { householdId: f.member.householdId, status: invoiceStatus, number: 1 });
+      const sale = await factory('classPackSales', f.gymId, { invoiceId: invoice.id, householdId: f.member.householdId, memberId: f.member.id, packId: pack.id });
+      await factory('classCreditEntries', f.gymId, { memberId: f.member.id, kind: 'grant', credits: 10, saleId: sale.id, adjustmentId: null, reason: null });
+      await staff.updateMember(f.context, f.member.id, { revision: await revision(), status: 'prospect' });
+      // Only what the trial turning active asks for counts here, not the staff change before it.
+      promotion.members.length = 0;
+      if (path === 'processDates') {
+        f.clock.set('2028-01-21T12:00:00Z');
+        expect(await f.service.processDates(f.gymId, 'America/Vancouver')).toBe(1);
+      } else await f.service.activate(f.context, { membershipId: f.membership.id, revision: f.membership.revision });
+      expect(await f.service.get(f.gymId, f.membership.id)).toMatchObject({ status: 'active' });
+      expect(promotion.members).toEqual(promoted ? [f.member.id] : []);
+    });
 });

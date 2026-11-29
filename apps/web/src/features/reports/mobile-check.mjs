@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Run from the repository root after `pnpm --dir e2e install --frozen-lockfile` and
+// `pnpm --dir e2e exec playwright install chromium`: the `e2e/` package isn't in the workspace, so `pnpm install`
+// doesn't install Playwright or axe.
 /* global document, window */
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -7,7 +10,15 @@ import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture,
 const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
 const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
 const { build, preview } = webRequire('vite');
-const { chromium, expect } = e2eRequire('@playwright/test');
+let playwright;
+try {
+  playwright = e2eRequire('@playwright/test');
+} catch (error) {
+  if (error?.code !== 'MODULE_NOT_FOUND') throw error;
+  console.error('Install the e2e dependencies first: pnpm --dir e2e install --frozen-lockfile, then pnpm --dir e2e exec playwright install chromium');
+  process.exit(1);
+}
+const { chromium, expect } = playwright;
 const { default: AxeBuilder } = e2eRequire('@axe-core/playwright');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const output = new URL('../../../../../coverage/reports/', import.meta.url);

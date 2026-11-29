@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, uuidv7, type Transaction } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -288,7 +288,9 @@ describe('Settings → Payments: test to live', () => {
   const appC = () => server({ gymId: gymC, userId: ownerC }), appD = () => server({ gymId: gymD, userId: ownerD });
   const saveTo = async (app: ReturnType<typeof server>, restrictedKey: string, extra: Record<string, unknown> = {}) =>
     call(app, 'PUT', '/stripe', { revision: (await read(app)).revision, restrictedKey, ...extra });
-  const audits = (gymId: string, action: string) => database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
+  /** Oldest first; the time-ordered ID settles saves made at the same instant. */
+  const audits = (gymId: string, action: string) => database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, action))
+    .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id)));
   /** The gym's Stripe objects as the app sees them: what the switch may change. */
   const snapshot = (gymId: string) => database.forGym(gymId, async (tx) => ({
     households: await tx.select().from(households), cards: await tx.select().from(paymentMethods), invoices: await tx.select().from(invoices),

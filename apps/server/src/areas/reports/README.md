@@ -197,20 +197,23 @@ bind count stays fixed) and checks cover requests per session.
 `timing.test.ts` loads two synthetic gyms through app-role bulk inserts. Each has
 300 households and members, 300 memberships, 3,450 cycle invoices and payments,
 6,900 invoice lines, 165 refunds, 3,870 audit events and 44,490 check-ins across
-155 classes in 2025. The fixture includes imports, cancellations, a June freeze
-with a July resume, and December freezes. It schedules about three visits a week
-per active, unfrozen member. The gyms use USD and JPY respectively: the schema
-enforces one billing currency per gym.
+155 classes in 2025. Two coaches alternate those classes (78 and 77), and 31 of
+the classes are covers their own coach took from the other (16 and 15). The
+fixture includes imports, cancellations, a June freeze with a July resume, and
+December freezes. It schedules about three visits a week per active, unfrozen
+member. The gyms use USD and JPY respectively: the schema enforces one billing
+currency per gym.
 
-The attendance, members and revenue reports each run over December alone, all
-twelve months of 2025, and January 2024 through December 2025 (24 months,
-including an empty preceding year), with the equally sized second gym present.
-Tests assert 1 attendance, 1 members and 4 revenue statements, plus BEGIN, gym
-context and COMMIT, and a generous **15 s** bound per service call. They compare
-each 24-month result before and after adding the second gym and check the
-underlying readers' rows, IDs and known totals. Every measured query and EXPLAIN
-uses the app role and forced RLS. The coaching report isn't in this fixture:
-`coaching.test.ts` checks its one statement over 24 months on a small gym.
+The attendance, members and revenue reports, and the coaching report for an owner
+and for a coach, each run over December alone, all twelve months of 2025, and
+January 2024 through December 2025 (24 months, including an empty preceding
+year), with the equally sized second gym present. Tests assert 1 attendance, 1
+members and 4 revenue statements and 1 coaching statement for each viewer, plus
+BEGIN, gym context and COMMIT, and a generous **15 s** bound per service call.
+They compare each 24-month result before and after adding the second gym, check
+the underlying readers' rows, IDs and known totals, and check each coaching
+viewer's known counts. Every measured query and EXPLAIN uses the app role and
+forced RLS.
 
 Earlier individual whole-service observations around migration `0028` ranged
 from 7 to 197 ms on a shared workstation (PostgreSQL 18.6, Node 24.22.1).

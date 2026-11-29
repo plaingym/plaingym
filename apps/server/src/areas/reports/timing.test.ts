@@ -10,6 +10,7 @@ import type { ReportRangeQuery } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { createAttendanceReportService } from './attendance.js';
 import { attendanceAggregate } from './attendance.query.js';
+import { createCoachingReportService } from './coaching.js';
 import { buildFullReportGym } from './full-gym.test-helper.js';
 import { createMembersReportService } from './members.js';
 import { membersHistory } from './members.query.js';
@@ -26,6 +27,15 @@ const reports = [
   }) },
   { name: 'members', statements: 1, create: createMembersReportService },
   { name: 'revenue', statements: 4, create: createRevenueReportService },
+  // The viewer is the first gym's coach login; roles alone decide between every coach and only that login's own.
+  { name: 'coaching-owner', statements: 1, create: (scope: typeof database.forGym) => ({
+    get: (context: ReportContext, query: ReportRangeQuery) => createCoachingReportService({ scope })
+      .get({ ...context, staff: { userId: gym.coach.userId, roles: ['owner'] } }, query),
+  }) },
+  { name: 'coaching-coach', statements: 1, create: (scope: typeof database.forGym) => ({
+    get: (context: ReportContext, query: ReportRangeQuery) => createCoachingReportService({ scope })
+      .get({ ...context, staff: { userId: gym.coach.userId, roles: ['coach'] } }, query),
+  }) },
 ] as const;
 let gym: Awaited<ReturnType<typeof buildFullReportGym>>, neighbour: typeof gym;
 const alone = new Map<string, unknown>();
@@ -52,7 +62,8 @@ beforeAll(async () => {
       await maintenance.sql`drop index attendances_gym_occurred_at_idx`;
     }
     for (const table of ['households', 'members', 'memberships', 'invoices', 'invoice_line_items', 'payments', 'refunds',
-      'audit_events', 'class_sessions', 'class_session_programs', 'programs', 'plans', 'tax_rates', 'attendances'])
+      'audit_events', 'class_sessions', 'class_session_programs', 'programs', 'plans', 'tax_rates', 'attendances',
+      'staff_profiles', 'class_cover_requests'])
       await maintenance.sql`analyze ${maintenance.sql(table)}`;
   } finally { await maintenance.close(); }
   evidence.fixture = { gym: gym.counts, neighbour: neighbour.counts, currencies: [gym.currency, neighbour.currency] };
@@ -130,6 +141,31 @@ it('uses revenue time indexes for a selective month and reuses touched IDs witho
     .some(node => node['Relation Name'] === 'payments' || node['Relation Name'] === 'refunds')).toBe(false);
   expect(measured.reportStatements).toHaveLength(4);
   expect(Math.max(...measured.parameterCounts)).toBeLessThan(100);
+}, 60_000);
+
+it('counts every 2025 class for its coach, with the covers each took, and never the other gym\'s', async () => {
+  const service = createCoachingReportService({ scope: database.forGym });
+  const view = async (roles: ('owner' | 'coach')[]) => (await service.get(
+    { ...gym, clock, staff: { userId: gym.coach.userId, roles } }, range(24))).data;
+  const sum = (data: Awaited<ReturnType<typeof view>>, staffProfileId: string) => data.buckets
+    .flatMap(bucket => bucket.coaches).filter(row => row.staffProfileId === staffProfileId)
+    .reduce((total, row) => ({ taught: total.taught + row.taught, covered: total.covered + row.covered }), { taught: 0, covered: 0 });
+  const everyone = await view(['owner']);
+  expect(everyone.coaches).toEqual([{ staffProfileId: gym.coach.profileId, name: 'USD Coach A' },
+    { staffProfileId: gym.coach.otherProfileId, name: 'USD Coach B' }]);
+  expect(everyone.buckets).toHaveLength(24);
+  expect(everyone.buckets.reduce((total, bucket) => total + bucket.totals.taught, 0)).toBe(155);
+  expect(everyone.buckets.reduce((total, bucket) => total + bucket.totals.covered, 0)).toBe(31);
+  expect(sum(everyone, gym.coach.profileId)).toEqual({ taught: 78, covered: 16 });
+  expect(sum(everyone, gym.coach.otherProfileId)).toEqual({ taught: 77, covered: 15 });
+  for (const bucket of everyone.buckets.slice(0, 12)) expect(bucket.totals).toEqual({ taught: 0, covered: 0 });
+  const own = await view(['coach']);
+  expect(own.coaches).toEqual([{ staffProfileId: gym.coach.profileId, name: 'USD Coach A' }]);
+  expect(own.buckets.every(bucket => bucket.coaches.length === 1)).toBe(true);
+  expect(sum(own, gym.coach.profileId)).toEqual({ taught: 78, covered: 16 });
+  expect(own.buckets.reduce((total, bucket) => total + bucket.totals.taught, 0)).toBe(78);
+  expect(own.buckets.reduce((total, bucket) => total + bucket.totals.covered, 0)).toBe(16);
+  expect([...everyone.coaches, ...own.coaches].some(coach => coach.name.startsWith('JPY'))).toBe(false);
 }, 60_000);
 
 it('reads only the requested gym rows for a 24-month range, with known nonempty answers', async () => {
