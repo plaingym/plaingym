@@ -158,9 +158,13 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   five minutes. `afterInvoicePaid` (the transitions' paid-invoice hook) confirms a held booking once; `afterCheckout`
   (the signed-link Checkout's completion hook) queues the late-refund email for a released booking whose void invoice
   received a payment, which the transitions refund as a duplicate. A `member` booker with a `portal` identity (the
-  portal's) has its grant checked again first, with the household and member locked: the login still in the member's
-  household, a payer or that member's own login, and the member not `cancelled`; 404 otherwise, before even a replay
-  answers. The runtime shares one service through `configurePrivateBookings`.
+  portal's) has its grant checked again first, with the household and member locked, by the check a portal cancel makes
+  too (`requirePortalStudent` in `portal-grant.ts`): the identity belongs to the booking's own gym and acting login, the
+  login is still in the member's household as a payer or that member's own login, and the member is neither erased nor
+  (for a booking) `cancelled`; 404
+  otherwise, before even a replay answers. A member who moves to another household while the booking waits for the
+  member's lock is 404 there too (staff bookings answer that 409). The runtime shares one service through
+  `configurePrivateBookings`.
 * `booking.notices.ts`: the jobs `privates.booking.confirmed:<bookingId>` (the booker's confirmation through
   `MemberEmail`, with the cancel link for a visitor, and the instructor's staff notice at their login) and
   `privates.booking.late_refund:<bookingId>`, each with its own send state per recipient. Jobs carry the booking ID
@@ -173,7 +177,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `not_cancellable`); the booker (`by: 'booker'`, portal or link) only before `starts_at − rule_cutoff_hours` (409
   `past_cutoff`); staff and `gym` until `ends_at` (409 `ended`). It gives back when `by` is `gym`, before the cutoff, or
   before the start when `rule_late_cancel_keeps` is false. One transaction locks the invoice, the member and the booking;
-  a portal actor's grant is checked again after the member lock (404 otherwise). Giving back: a credit through
+  a portal actor's grant is checked again after the member lock, by the portal booking's check (`requirePortalStudent`;
+  404 otherwise), except that a `cancelled` member's lessons can still be cancelled. Giving back: a credit through
   `returnPrivateCredit` (`returned`, `kept` when its pack was refunded, or `expired` when its pack has expired); an unpaid invoice is voided after commit with
   reason "Private lesson cancelled" (`voided`; job `privates.booking.void` retries it and refunds instead when the
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
@@ -218,7 +223,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   ID, 404 otherwise; the answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show
   `payment`, `amountCents` and `currency` only on bookings the reader's household paid for (null otherwise), and
   `invoiceId` only to that household's payer. The cancel's `outcome` is the cancellation's for the household that paid
-  and `cancelled` for any other.
+  and `cancelled` for any other; a login of the paying household that can't read invoices (not `billing.manage`) also
+  reads `cancelled` for a lesson an invoice paid, so `voided` or `refunded` doesn't tell it the invoice's state.
 * `portal-booking.ts` and `portal-booking.routes.ts`: the portal's options, open times and booking, all
   `bookings.self` and `moduleId: 'privates'`. The student is the login's own member, or with `memberId` another member
   the grant allows (`bookings.household`), read through the household scope and not `cancelled` (every other status

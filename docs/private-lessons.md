@@ -295,6 +295,8 @@ In the portal, a household sees its members' private lessons, but the price and 
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the
 new one doesn't see what the old one paid. Cancelling such a lesson in the portal answers the outcome `cancelled`, never
 whether a credit or an invoice paid for it; the booking's `cancelReturned` still says whether what paid for it came back.
+Only the payer sees invoices, so an adult member who isn't the payer, cancelling their own lesson an invoice paid for,
+also reads `cancelled`, never whether the invoice was voided or refunded.
 A booking's `creditExpired` (staff, and the household that paid) says whether the pack of the credit it spent has
 expired: by now, or by its cancellation for a cancelled lesson. The portal's **Private lessons** page shows a
 household's latest 1,000 lessons and says when older ones aren't shown.

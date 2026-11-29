@@ -301,6 +301,34 @@ describe('private lesson portal routes', () => {
     expect(await (await send(server(f, payer(f)), 'POST', path(paid.id), undefined, f.home.id)).json())
       .toMatchObject({ data: { outcome: 'refunded', booking: { id: paid.id, payment: 'invoice', invoiceId: paid.invoiceId } } });
   });
+  it('answers only cancelled to a login that can\'t read invoices for its own invoiced lessons, and the payer what the cancel did', async () => {
+    const f = await cancelFixture(db), path = (id: string) => `/api/portal/privates/bookings/${id}/cancel`;
+    const at = (hour: number) => ({ startsAt: new Date(lessonStart.getTime() + hours(hour)), endsAt: new Date(lessonStart.getTime() + hours(hour + 1)) });
+    // Kim, an adult member who isn't the payer, cancels an open-invoice lesson and a paid one, then a credit one.
+    const open = await f.invoiceBooking('open', { memberId: f.sibling.id });
+    const paid = await f.invoiceBooking('paid', { memberId: f.sibling.id, ...at(3) });
+    const credit = await f.creditBooking({ memberId: f.sibling.id, ...at(6) });
+    for (const booking of [open, paid]) {
+      const response = await send(server(f, sibling(f)), 'POST', path(booking.id), undefined, f.home.id);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { id: booking.id, status: 'cancelled', payment: 'invoice', invoiceId: null } } });
+      expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
+    }
+    // The cancellations themselves voided the open invoice and refunded the paid one; only the answer is neutral.
+    expect((await f.read.audits('privates.booking.cancelled')).map(row => row.after)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ outcome: 'voided' }), expect.objectContaining({ outcome: 'refunded' })]));
+    // A credit says nothing about an invoice: the same login reads that it came back.
+    expect(await (await send(server(f, sibling(f)), 'POST', path(credit.id), undefined, f.home.id)).json())
+      .toMatchObject({ data: { outcome: 'returned', booking: { id: credit.id, status: 'cancelled' } } });
+    // The payer, who reads the invoices, still reads what the cancel did for Kim's lessons.
+    const payerOpen = await f.invoiceBooking('open', { memberId: f.sibling.id, ...at(9) });
+    const payerPaid = await f.invoiceBooking('paid', { memberId: f.sibling.id, ...at(12) });
+    expect(await (await send(server(f, payer(f)), 'POST', path(payerOpen.id), undefined, f.home.id)).json())
+      .toMatchObject({ data: { outcome: 'voided', booking: { id: payerOpen.id, invoiceId: payerOpen.invoiceId } } });
+    expect(await (await send(server(f, payer(f)), 'POST', path(payerPaid.id), undefined, f.home.id)).json())
+      .toMatchObject({ data: { outcome: 'refunded', booking: { id: payerPaid.id, invoiceId: payerPaid.invoiceId } } });
+  });
   it('reads the one booking with a single household query, however many the household has', async () => {
     const f = await cancelFixture(db), target = await f.creditBooking();
     // 300 later lessons, all listed before the target, latest start first.

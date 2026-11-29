@@ -178,16 +178,17 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
     /**
      * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the
      * answer; the grant is checked again in the cancelling transaction. A household that didn't pay for the lesson reads
-     * only `cancelled`: what the cancellation did says how it was paid.
+     * only `cancelled`: what the cancellation did says how it was paid. So does a login of the paying household that
+     * can't read invoices, for a lesson an invoice paid: `voided` or `refunded` would say whether the invoice was paid.
      */
     async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: HouseholdPrivateBooking; outcome: PortalPrivateCancelOutcome }> {
-      const { memberIds } = await membersFor(identity);
+      const { context, memberIds } = await membersFor(identity);
       const found = await householdBooking(identity, memberIds, bookingId);
       const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId: found.id, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
       // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows them.
       const { status, cancelReturned, revision, holdExpiresAt, cancelledAt } = result.booking;
       return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt, cancelledAt }, clock.now()),
-        outcome: found.paidHere ? result.outcome : 'cancelled' };
+        outcome: found.paidHere && (found.payment === 'credit' || canMember(context.role, 'billing.manage')) ? result.outcome : 'cancelled' };
     },
   };
 }

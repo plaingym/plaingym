@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import {
-  auditActor, forGym, householdUsers, invoices, members, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError,
-  uuidv7, writeAudit, type Transaction,
+  auditActor, forGym, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
 } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import {
@@ -21,6 +20,7 @@ import type { PaymentService } from '../billing/payments.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
 import { lockMemberPrivateCredits, returnPrivateCredit } from './credits.js';
+import { requirePortalStudent } from './portal-grant.js';
 import type { PrivateBookingRow } from './reserve.js';
 
 export const privateBookingCancelled = 'privates.booking.cancelled';
@@ -101,17 +101,6 @@ const system = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'sys
 const auditOf = (actor: PrivateCancelActor) => auditActor(actor.kind === 'staff' ? { kind: 'user', userId: actor.userId }
   : actor.kind === 'portal' ? { kind: 'user', userId: actor.identity.userId } : { kind: 'system' });
 
-/** Rechecks a portal login's grant to the booking's member inside the cancelling transaction; anything else is 404. */
-async function requirePortalMember(tx: Transaction, actor: Extract<PrivateCancelActor, { kind: 'portal' }>, memberId: string) {
-  if (!actor.memberIds.includes(memberId)) notFound();
-  const [login] = await tx.select({ scope: householdUsers.scope, memberId: householdUsers.memberId }).from(householdUsers)
-    .where(and(eq(householdUsers.userId, actor.identity.userId), eq(householdUsers.householdId, actor.identity.householdId))).for('share');
-  if (!login || (login.scope !== 'payer' && (login.scope !== 'member' || login.memberId !== memberId))) notFound();
-  const [member] = await tx.select({ id: members.id }).from(members)
-    .where(and(eq(members.id, memberId), eq(members.householdId, actor.identity.householdId), isNull(members.anonymizedAt)));
-  if (!member) notFound();
-}
-
 export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const jobs = () => options.jobs?.() ?? (() => { throw new Error('Private lesson cancellation jobs are not configured'); })();
@@ -137,9 +126,9 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       if (!found || (actor.kind === 'portal' && !actor.memberIds.includes(found.memberId))) notFound();
       // Lock order for private lesson writes: invoice, household, member, instructor, booking.
       const invoice = found.invoiceId ? await lockInvoice(tx, found.invoiceId) : null;
-      await lockMemberPrivateCredits(tx, found.memberId);
-      // After the member lock, as a class booking checks it, so a member erasure can't interleave.
-      if (actor.kind === 'portal') await requirePortalMember(tx, actor, found.memberId);
+      const member = await lockMemberPrivateCredits(tx, found.memberId);
+      // After the member lock, as a portal booking checks it, so a member erasure can't interleave.
+      if (actor.kind === 'portal') await requirePortalStudent(tx, { gymId, userId: actor.identity.userId }, actor.identity, member, 'cancel');
       const [booking] = await tx.select().from(privateBookings).where(eq(privateBookings.id, found.id)).for('update');
       if (!booking) notFound();
       if (input.revision !== undefined && booking.revision !== input.revision) throw new RevisionConflictError();

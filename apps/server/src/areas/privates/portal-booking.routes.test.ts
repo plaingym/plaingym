@@ -14,6 +14,7 @@ import { createMemberHouseholdContext } from '../members/household-users.context
 import { createPortalAuthorization } from '../portal/auth.permissions.js';
 import type { PrivateBookingService } from './booking.js';
 import { bookingFixture, clearJobs, type BookingFixture } from './booking.fixture.test-helper.js';
+import { backendPid, waitForWaiter } from './fixture.test-helper.js';
 import { createPortalPrivateBooking, portalPayChoices, portalPrivateCheckout } from './portal-booking.js';
 import { createPortalPrivateBookingRoutes } from './portal-booking.routes.js';
 
@@ -199,6 +200,25 @@ describe('portal private lesson booking', () => {
     for (const [context, portal] of cases)
       await expect(f.booking().book(context, portalRequest(f, { memberId: f.member.id }), { kind: 'member', checkout: portalPrivateCheckout, portal }))
         .rejects.toMatchObject({ code: 'not_found' });
+    expect(await f.read()).toEqual(before);
+  });
+
+  it('answers 404 and books nothing when the member moves to another household while the booking waits for the member', async () => {
+    const f = await portalFixture({ paymentMode: 'gym' });
+    const before = await f.read();
+    // The move holds the member's row until the booking has read the old household and waits for the member lock.
+    const locked = Promise.withResolvers<number>(), gate = Promise.withResolvers<void>();
+    const move = db.forGym(f.gymId, async tx => {
+      await tx.update(members).set({ householdId: f.otherHome.id }).where(eq(members.id, f.member.id));
+      locked.resolve(await backendPid(tx));
+      await gate.promise;
+    });
+    const holder = await locked.promise;
+    const booking = book(server(f, f.payer), f.payer, portalRequest(f, { memberId: f.member.id }));
+    try { await waitForWaiter(db, holder); } finally { gate.resolve(); }
+    await move;
+    const response = await booking;
+    expect(response.status, await response.clone().text()).toBe(404);
     expect(await f.read()).toEqual(before);
   });
 

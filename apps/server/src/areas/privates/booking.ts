@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNull, lte } from 'drizzle-orm';
 import {
-  forGym, householdUsers, households, invoices, members, payments as paymentRows, privateBookings, privateInstructorRates, privateInstructors,
+  forGym, households, invoices, members, payments as paymentRows, privateBookings, privateInstructorRates, privateInstructors,
   privateLessonTypes, privateLessonTypeTaxRates, signedLinks, staffProfiles, writeAudit, type Transaction,
 } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
@@ -24,6 +24,7 @@ import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createPrivateBookingNotices, type PrivateBookingNoticesOptions } from './booking.notices.js';
 import { lockMemberPrivateCredits, spendPrivateCredit, usablePrivateLots } from './credits.js';
 import { listOpenTimes } from './open-times.js';
+import { requirePortalStudent } from './portal-grant.js';
 import { reservePrivateTime, type PrivateBookingRow } from './reserve.js';
 
 /** A hold lasts as long as its Checkout session: the shortest a signed-link Checkout allows. */
@@ -67,6 +68,11 @@ export interface PrivateBookingOptions extends PrivateBookingNoticesOptions {
 }
 
 function refuse(reason: string, message: string): never { throw new AppError('conflict', message, { reason: [reason] }); }
+/** The student's household changed while booking: a conflict for staff, 404 for a portal login (`householdId`) it no longer reaches. */
+function moved(householdId: string | undefined, message: string): never {
+  if (householdId !== undefined) notFound();
+  throw new AppError('conflict', message);
+}
 /** The payments a request may have been booked with: an online request is paid at the gym while billing isn't live. */
 const bookedPayments: Record<c.PrivateBookingPay, readonly c.PrivatePayment[]> = {
   credit: ['credit'], gym: ['invoice'], online: ['invoice', 'checkout'],
@@ -138,30 +144,28 @@ export function createPrivateBookingService(options: PrivateBookingOptions) {
     if (booker.kind !== 'staff' && rules.paymentMode === 'online' && live) refuse('payment_mode', 'This booking is paid online');
     return 'invoice';
   }
-  /** Lock order: household, then the member (and their private credits). */
-  async function lockStudent(tx: Transaction, memberId: string) {
+  /**
+   * Lock order: household, then the member (and their private credits). With `householdId` (a portal login's household),
+   * a member outside it is 404 before any lock, and so is one that moved out while this waited for the member's lock:
+   * the login no longer reaches them. Staff are told of the move as a conflict.
+   */
+  async function lockStudent(tx: Transaction, memberId: string, householdId?: string) {
     const [found] = await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, memberId));
-    if (!found) notFound();
+    if (!found || (householdId !== undefined && found.householdId !== householdId)) notFound();
     const [home] = await tx.select({ id: households.id }).from(households).where(eq(households.id, found.householdId)).for('share');
-    if (!home) throw new AppError('conflict', 'The household changed while booking');
+    if (!home) moved(householdId, 'The household changed while booking');
     const member = await lockMemberPrivateCredits(tx, memberId);
     if (member.anonymizedAt) notFound();
-    if (member.householdId !== home.id) throw new AppError('conflict', 'The member moved to another household while booking');
+    if (member.householdId !== home.id) moved(householdId, 'The member moved to another household while booking');
     return member;
   }
   /**
-   * The student of a portal login, locked, with the login's grant checked again after the member lock (as a portal cancel
-   * does), so a grant removed while booking books nothing: a payer reaches the household's members, a member login only
-   * its own member. A cancelled member isn't bookable in the portal. Anything else is 404.
+   * The student of a portal login, locked, with the login's grant checked again after the member lock by the check a
+   * portal cancel makes too (`requirePortalStudent`), so a grant removed while booking books nothing. Anything else is 404.
    */
   async function lockPortalStudent(tx: Transaction, context: MutationContext, memberId: string, portal: PortalIdentity) {
-    // The identity must be the booking's own gym and acting login.
-    if (portal.gymId !== context.gymId || context.actor.kind !== 'user' || context.actor.userId !== portal.userId) notFound();
-    const member = await lockStudent(tx, memberId);
-    const [login] = await tx.select({ scope: householdUsers.scope, memberId: householdUsers.memberId }).from(householdUsers)
-      .where(and(eq(householdUsers.userId, portal.userId), eq(householdUsers.householdId, portal.householdId))).for('share');
-    if (!login || (login.scope !== 'payer' && (login.scope !== 'member' || login.memberId !== memberId))
-      || member.householdId !== portal.householdId || member.status === 'cancelled') notFound();
+    const member = await lockStudent(tx, memberId, portal.householdId);
+    await requirePortalStudent(tx, { gymId: context.gymId, userId: context.actor.kind === 'user' ? context.actor.userId : null }, portal, member, 'book');
     return member;
   }
   async function reserve(transaction: JobTransaction, context: MutationContext, request: c.PrivateBookingRequest, booker: PrivateBooker,
