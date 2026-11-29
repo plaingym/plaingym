@@ -53,5 +53,7 @@
   "noSuggestions": "No matching households. Try another name.",
   "linkUsed": "This sign-in link was already used or has expired. Request a new one below.",
   "linkNoAccount": "No login here uses that address. Check it, or ask your gym to invite you.",
-  "linkFailed": "That sign-in link didn't work. Request a new one below."
+  "linkFailed": "That sign-in link didn't work. Request a new one below.",
+  "switchRefused": "The switch couldn't be completed. You can open the link again while it's valid.",
+  "continueTo": "Continue"
 }

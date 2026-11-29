@@ -388,7 +388,10 @@ the person's own.
   its button posts the token (from the gym's own origin) to
   `/api/auth/magic-link/switch`. Showing the page leaves the token unused, and
   counts against the verification's per-address limit as a sign-in does. A
-  refused switch from the page's form goes back to `/login?error=switch_refused`.
+  refused switch from the page's form goes back to `/login?error=switch_refused`,
+  and one over that limit to `/login?error=rate_limited`. The login page shows
+  such a code to a signed-in browser too, with a link on to its own page, and
+  never ends or changes its session.
 * **Passwords** are for self-hosted installs without email. `AUTH_PASSWORD_LOGIN`
   is `auto` (on only for a gym with no SMTP), `on` or `off`; multi-gym mode
   requires `off`. Hashes are Argon2id (19 MiB, two passes) with a random salt,

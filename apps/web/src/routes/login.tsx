@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useState, type FormEvent } from 'react';
-import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, Navigate, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
@@ -23,8 +23,9 @@ const returnedErrors: Record<string, string> = {
   INVALID_TOKEN: 'shell/shell:linkUsed', EXPIRED_TOKEN: 'shell/shell:linkUsed', ATTEMPTS_EXCEEDED: 'shell/shell:linkUsed',
   new_user_signup_disabled: 'shell/shell:linkNoAccount',
   failed_to_create_user: 'shell/shell:linkFailed', failed_to_create_session: 'shell/shell:linkFailed', user_not_found: 'shell/shell:linkFailed',
-  // The server's own code for a refused switch from its sign-in switch page (`switchLogin` in the server's auth service).
-  switch_refused: 'shell/shell:linkFailed',
+  // The server's own codes from its sign-in switch page's form (`switchLogin` in the server's auth service): a refused switch
+  // leaves the link unused, and a switch over the address limit says to wait.
+  switch_refused: 'shell/shell:switchRefused', rate_limited: 'shell/shell:rateLimited',
 };
 /**
  * Only the server's own email-unavailable answer (`emailUnavailableCode` in `apps/server/src/infra/auth/service.ts`)
@@ -49,7 +50,9 @@ function LoginPage() {
   const [leaving, setLeaving] = useState(false);
   // A failed Google or email link sign-in returns here with an error code; only known codes pick their message.
   const returned = (Route.useSearch() as { error?: unknown }).error;
-  const returnedError = typeof returned === 'string' && returned ? returnedErrors[returned] ?? 'auth/google:failed' : null;
+  // Own keys only: a code such as `constructor` names nothing here.
+  const knownError = typeof returned === 'string' && Object.hasOwn(returnedErrors, returned) ? returnedErrors[returned] : undefined;
+  const returnedError = typeof returned === 'string' && returned ? knownError ?? 'auth/google:failed' : null;
   const clearReturnedError = async () => {
     if (returned === undefined) return;
     await navigate({ to: '/login', replace: true,
@@ -89,6 +92,14 @@ function LoginPage() {
   if (bootstrap.isError) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
   const destination = bootstrap.data.session && sessionDestination(bootstrap.data.session);
+  // A signed-in browser sent back here with a known code sees it, with a link on to its own page; with none it goes on.
+  if (destination && knownError) return <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
+    <Card className="w-full min-w-0 max-w-md space-y-6 p-4 sm:p-6">
+      <PageHeader title={t('shell/shell:title')} description={bootstrap.data.gym.name} />
+      <Alert variant="error" focusOnReveal>{t(knownError)}</Alert>
+      <Button asChild className="w-full"><Link to={destination} replace>{t('shell/shell:continueTo')}</Link></Button>
+    </Card>
+  </main>;
   if (destination) return <Navigate to={destination} replace />;
   // Until demo discovery answers, a showcase can't be told from a gym, and a showcase must never show the gym's sign-in form.
   if (discovery === 'pending') return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;

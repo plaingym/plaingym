@@ -412,14 +412,16 @@ export function createAuthService(options: AuthServiceOptions) {
       }
       /**
        * Completes a login link from the confirmation page's form, as the token's own login; never one the form names.
-       * A refused form post goes back to the login page, which says the link didn't work; any other body is answered in JSON.
+       * A refused form post goes back to the login page with `switch_refused` (the link stays usable), and one over the verify's
+       * address limit with `rate_limited` and its `Retry-After`; any other body is answered in JSON.
        */
       async function switchLogin(request: Request): Promise<Response> {
         if (!magicLinkEnabled) return new Response(null, { status: 404 });
         const contentType = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-        const refuse = (error: string, status: 400 | 403) => formContentTypes.includes(contentType)
-          ? new Response(null, { status: 303, headers: { location: new URL('/login?error=switch_refused', origin).href, 'cache-control': 'no-store' } })
-          : Response.json({ error }, { status });
+        const isForm = formContentTypes.includes(contentType);
+        const toLogin = (code: string, extra: Record<string, string> = {}) => new Response(null, { status: 303,
+          headers: { location: new URL(`/login?error=${code}`, origin).href, 'cache-control': 'no-store', ...extra } });
+        const refuse = (error: string, status: 400 | 403) => isForm ? toLogin('switch_refused') : Response.json({ error }, { status });
         const session = await readSession(request);
         if (session && session.session.gymId !== gym.gymId) return refuse('session_gym_mismatch', 403);
         if (request.headers.get('origin') !== origin.origin || request.headers.get('sec-fetch-site') === 'cross-site') return refuse('invalid_origin', 403);
@@ -430,7 +432,11 @@ export function createAuthService(options: AuthServiceOptions) {
         if (!token.startsWith(`${gym.gymId}.`)) return refuse('invalid_token_gym', 403);
         const forwarded = headers(request);
         forwarded.delete('content-type'); forwarded.delete('content-length');
-        return forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
+        const answer = forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
+        // The page's own form gets a page for the verify's address limit too, with when to retry; the verify spent nothing.
+        if (answer.status !== 429 || !isForm) return answer;
+        const retryAfter = answer.headers.get('retry-after');
+        return toLogin('rate_limited', retryAfter ? { 'retry-after': retryAfter } : {});
       }
       const adapter: Auth = {
         async getSession(request): Promise<Session | null> {

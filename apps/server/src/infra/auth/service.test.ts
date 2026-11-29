@@ -269,16 +269,23 @@ describe('Better Auth HTTP containment', () => {
         expect(response.status).toBe(302); expect(response.headers.get('location')).toBe(f.origin + '/admin');
       }
     });
-    it('counts a switch against the address limit on verification and says when to retry', async () => {
-      const { f, link, post, form, row } = await switching(), { token } = await link();
+    it('counts a switch against the address limit on verification and sends the form to the login page with when to retry', async () => {
+      const { f, cookie, link, post, form, row, sessionOf } = await switching(), { token } = await link();
       const invalid = new URL('/api/auth/magic-link/verify', f.origin);
       invalid.searchParams.set('token', `${f.gymId}.invalid`);
       for (let i = 0; i < 20; i++) expect((await f.a.handler(new Request(invalid))).status).toBe(302);
       const refused = await post(form({ token }));
-      expect(refused.status).toBe(429); expect(cookies(refused)).toBe('');
+      expect(refused.status).toBe(303); expect(refused.headers.get('location')).toBe(f.origin + '/login?error=rate_limited');
+      expect(refused.headers.get('cache-control')).toBe('no-store'); expect(refused.headers.get('set-cookie')).toBeNull();
       expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
-      expect(refused.headers.get('retry-after')).toBe(refused.headers.get('x-retry-after'));
-      expect(await row(token)).toBeDefined();
+      expect(await refused.text()).toBe('');
+      const multipart = new FormData(); multipart.set('token', token);
+      const fromMultipart = await post(multipart);
+      expect(fromMultipart.status).toBe(303); expect(fromMultipart.headers.get('location')).toBe(f.origin + '/login?error=rate_limited');
+      expect(await row(token)).toBeDefined(); expect(await sessionOf(cookie)).toBe(f.user.id);
+      // A JSON body is answered as before: it never reaches the verify.
+      const json = await post(JSON.stringify({ token }), { 'content-type': 'application/json' });
+      expect(json.status).toBe(400); expect(await json.json()).toEqual({ error: 'invalid_request' });
     });
     it('escapes the addresses it names', () => {
       const html = loginSwitchPage(createTranslator(locales.en ?? {}), { current: 'a<b>@example.test', next: 'c"d@example.test', token: 'x', callbackURL: null }).toString();

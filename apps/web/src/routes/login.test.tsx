@@ -56,11 +56,44 @@ describe('a sign-in that came back with an error', () => {
     ['failed_to_create_user', "That sign-in link didn't work. Request a new one below."],
     ['failed_to_create_session', "That sign-in link didn't work. Request a new one below."],
     ['user_not_found', "That sign-in link didn't work. Request a new one below."],
-    ['switch_refused', "That sign-in link didn't work. Request a new one below."],
+    ['switch_refused', "The switch couldn't be completed. You can open the link again while it's valid."],
+    ['rate_limited', 'Too many attempts. Please wait before trying again.'],
   ])('explains the email link code %s without mentioning Google', async (code, message) => {
     start('/login?error=' + code);
     expect((await screen.findByRole('alert')).textContent).toBe(message);
     expect(document.body.textContent).not.toMatch(/Google/);
+  });
+  describe('in a signed-in browser', () => {
+    const staff: ShellBootstrap = { ...anonymous, session: { userId: 'staff', displayName: 'Test User', roles: ['owner'], member: false } };
+    const member: ShellBootstrap = { ...anonymous, session: { userId: 'member', displayName: 'Test User', roles: [], member: true } };
+    function signedIn(state: ShellBootstrap, path: string) {
+      const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+      render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(state) }} router={router} />);
+      return router;
+    }
+    it.each([
+      ['switch_refused', "The switch couldn't be completed. You can open the link again while it's valid."],
+      ['INVALID_TOKEN', 'This sign-in link was already used or has expired. Request a new one below.'],
+    ])('shows the code %s with a link on to the staff page instead of the form, and stays', async (code, message) => {
+      const router = signedIn(staff, '/login?error=' + code);
+      expect((await screen.findByRole('alert')).textContent).toBe(message);
+      expect(screen.getByRole('link', { name: 'Continue' }).getAttribute('href')).toBe('/admin');
+      expect(screen.queryByLabelText('Email address')).toBeNull();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expect(router.state.location.pathname).toBe('/login');
+      expect(router.state.location.search).toEqual({ error: code });
+    });
+    it('links a portal login on to the portal, and goes there when asked', async () => {
+      const router = signedIn(member, '/login?error=rate_limited');
+      expect((await screen.findByRole('alert')).textContent).toBe('Too many attempts. Please wait before trying again.');
+      await userEvent.click(screen.getByRole('link', { name: 'Continue' }));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/portal'));
+    });
+    it.each(['/login', '/login?error=state_mismatch', '/login?error=constructor'])('still sends the session on from %s', async path => {
+      const router = signedIn(staff, path);
+      await waitFor(() => expect(router.state.location.pathname).toBe('/admin'));
+      expect(screen.queryByText('Continue')).toBeNull();
+    });
   });
   it.each([
     ['account_not_linked', /must match your login's verified email/], ['signup_disabled', /No login at this gym uses that Google address/],
@@ -68,6 +101,10 @@ describe('a sign-in that came back with an error', () => {
   ])('keeps the Google messages for the Google code %s', async (code, message) => {
     start('/login?error=' + code);
     expect((await screen.findByRole('alert')).textContent).toMatch(message);
+  });
+  it.each(['constructor', 'toString', '__proto__'])('gives the code %s, an object member name, the generic message', async (code) => {
+    start('/login?error=' + code);
+    expect((await screen.findByRole('alert')).textContent).toBe("That sign-in didn't work. Please try again.");
   });
 });
 
