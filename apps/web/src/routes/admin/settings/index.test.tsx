@@ -7,7 +7,8 @@ import type { GoogleLogin } from '@plaingym/shared/contracts';
 import type { StaffRole } from '@plaingym/shared';
 import { registration } from '../../../features/settings/auth.registrations.js';
 import { reply, settings } from '../../../features/settings/integrations/fixtures.test-helper.js';
-import { SettingsPage } from './index.js';
+import { Route as SettingsRoute } from './index.js';
+const SettingsPage = SettingsRoute.options.component!;
 
 const server = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../../lib/api.js', async (original) => ({ ...await original<typeof import('../../../lib/api.js')>(), api: server, createApiClient: () => server }));

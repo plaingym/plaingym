@@ -43,6 +43,7 @@ await new Generator({
       routeTreeFileHeader: [header, '// @ts-nocheck'],
       quoteStyle: 'single',
       semicolons: true,
+      routeFileIgnorePattern: '\\.test\\.tsx?$',
       disableLogging: true,
     },
     webRoot,

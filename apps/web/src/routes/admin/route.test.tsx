@@ -5,7 +5,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { AdminLayout } from './route.js';
+import { Route } from './route.js';
+const AdminLayout = Route.options.component!;
 
 const boot = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: () => boot.state, useShellServices: () => ({ signOut: vi.fn() }) }));

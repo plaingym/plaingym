@@ -3,8 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { SettingsSection } from '../../lib/registries.js';
-import { SettingsPage } from '../../routes/admin/settings/index.js';
+import { Route as SettingsRoute } from '../../routes/admin/settings/index.js';
 import { orderSettingsSections, SettingsSectionMenu } from './section-menu.js';
+const SettingsPage = SettingsRoute.options.component!;
 // The page around the menu, with one section of its own.
 vi.mock('../../app/context.js', () => ({
   useBootstrap: () => ({ isPending: false, isError: false, data: { gym: { enabledModules: [] }, session: { roles: ['owner'] } } }),

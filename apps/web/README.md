@@ -23,6 +23,12 @@ own error if the server can't be reached. Writes never wait: one made while offl
 and fails with its screen's error if the server can't be reached (`src/app.tsx`). Settings → Updates displays
 the same identity. See [versioning](../../docs/versioning.md).
 
+**Route files.** A file under `src/routes/` other than `__root.tsx` exports only its
+`Route`. The router plugin moves a route's component into a chunk of its own only when the
+file doesn't export it, so a test renders `Route.options.component`. Test files there
+(`*.test.ts`, `*.test.tsx`) are left out of the route tree by `routeFileIgnorePattern` in
+`vite.config.ts` and `scripts/generate.mjs`.
+
 ## UI conventions
 
 **Display counts.** Format numeric counts with `src/lib/count.ts` before passing

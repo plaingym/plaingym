@@ -4,7 +4,7 @@ import { useDemoMode } from '../features/demo/notice.js';
 import { DemoPage } from '../features/demo/landing.js';
 import { LoadingState } from '../components/ui/states.js';
 
-export function HomePage() {
+function HomePage() {
   const mode = useDemoMode();
   if (!mode) return <main id="main-content" className="p-4"><LoadingState /></main>;
   return mode === 'entry' ? <DemoPage /> : <Navigate to="/login" replace />;

@@ -48,6 +48,7 @@ export default defineConfig(({ mode }) => {
         routeTreeFileHeader: ['// SPDX-License-Identifier: AGPL-3.0-only', '// @ts-nocheck'],
         quoteStyle: 'single',
         semicolons: true,
+        routeFileIgnorePattern: '\\.test\\.tsx?$',
         autoCodeSplitting: true,
       }),
       react(),

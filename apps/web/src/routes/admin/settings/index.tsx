@@ -15,7 +15,7 @@ function Section({ entry }: { entry: SettingsSection }) {
   const Component = entry.component;
   return <section id={entry.id} tabIndex={-1} aria-label={t(entry.labelKey)} className="min-w-0 scroll-mt-2 rounded-xl border border-border bg-card p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:p-6"><Component/></section>;
 }
-export function SettingsPage() {
+function SettingsPage() {
   const bootstrap = useBootstrap();
   const roles = bootstrap.data?.session?.roles ?? [], modules = new Set(bootstrap.data?.gym.enabledModules ?? []);
   if (bootstrap.isPending) return <Page><LoadingState label={t('settings/settings:loading')}/></Page>;

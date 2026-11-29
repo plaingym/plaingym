@@ -6,11 +6,12 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GymSettings, PrivateLessonSettings as Rules } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../app/context.js';
-import { SettingsPage } from '../../routes/admin/settings/index.js';
+import { Route as SettingsRoute } from '../../routes/admin/settings/index.js';
 import { createRegistries } from '../../lib/registries.js';
 import { PrivateLessonSettings, privateLessonSettingsKey } from './private-lessons.js';
 import { DropInSettings } from './drop-in.js';
 import { holdTimeouts, stalledRequests } from './save-timeout.test-helper.js';
+const SettingsPage = SettingsRoute.options.component!;
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
 const billing = vi.hoisted(() => ({ charges: vi.fn() }));

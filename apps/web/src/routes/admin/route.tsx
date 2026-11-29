@@ -8,7 +8,7 @@ import { useBootstrap, useShellServices } from '../../app/context.js';
 import { AdminShell } from '../../app/admin-shell.js';
 import { UpdateBanner } from '../../features/health/update-banner.js';
 import { canStaff } from '@plaingym/shared';
-export function AdminLayout() {
+function AdminLayout() {
   const bootstrap = useBootstrap();
   const services = useShellServices();
   const queryClient = useQueryClient();
