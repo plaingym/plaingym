@@ -90,17 +90,27 @@ try {
   assert.throws(() => compose(['exec', '-T', 'app', 'touch', '/app/should-fail']));
   compose(['exec', '-T', 'app', '/app/deploy/database.sh', 'migrate']);
   // The image's own pg_dump and pg_restore (and the libpq they load) dump this database with the app's backup
-  // arguments and restore it. The dump recreates the public schema, so the scratch database starts without one.
+  // arguments and restore it with the app's restore options and connection variables. The dump recreates the public
+  // schema, so the scratch database starts without one.
   sql('CREATE DATABASE smoke_restore OWNER maintenance');
   compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'smoke_restore', '-v', 'ON_ERROR_STOP=1',
     '-qc', 'DROP SCHEMA public']);
+  // A copy of restoreOverrides in apps/server/src/areas/health/backups.database.ts, which this script can't import;
+  // packages/db/src/catalog.test.ts fails when the two differ.
+  const restoreOverrides = { default_transaction_read_only: 'off', statement_timeout: '0', lock_timeout: '0',
+    idle_in_transaction_session_timeout: '0', transaction_timeout: '0' };
+  const restoreOptions = Object.entries(restoreOverrides).map(([name, value]) => `-c ${name}=${value}`).join(' ');
+  // The container's shell expands the password into pg_restore's environment, never into its arguments.
+  const restore = `PGHOST=postgres PGUSER=maintenance PGPASSWORD="$MAINTENANCE_PASSWORD" PGOPTIONS='${restoreOptions}' `
+    + 'pg_restore --dbname=smoke_restore --single-transaction --exit-on-error --no-owner "$dump"';
   compose(['exec', '-T', 'app', 'sh', '-ec', [
     'dump=/var/lib/plaingym/staging/smoke.dump',
     'pg_dump --format=custom --compress=gzip:6 --no-owner --schema=public --schema=drizzle --file="$dump" --dbname="$MAINTENANCE_DATABASE_URL"',
     'pg_restore --list "$dump" | grep -F " TABLE DATA public gyms "',
-    'pg_restore --no-owner --exit-on-error --dbname="${MAINTENANCE_DATABASE_URL%/*}/smoke_restore" "$dump"',
+    restore,
     'rm "$dump"',
   ].join('\n')]);
+  console.log(`Restored the dump with: ${restore}`);
   const restoredValue = (database, query) => compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', database,
     '-v', 'ON_ERROR_STOP=1', '-qtAc', query]).trim();
   const gyms = 'select count(*) from public.gyms';

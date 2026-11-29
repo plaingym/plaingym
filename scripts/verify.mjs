@@ -45,6 +45,7 @@ const sourceScanningTests = [
   'e2e/ci.test.ts',
   'e2e/raw-color-lint.test.ts',
   'packages/db/src/budget.test.ts',
+  'packages/db/src/catalog.test.ts',
   'packages/shared/src/contracts/imports.test.ts',
   'packages/shared/src/money.sweep.test.ts',
 ];

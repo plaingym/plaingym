@@ -167,7 +167,8 @@ build therefore installs the pinned packages on any day and both architectures;
 newer Debian or PGDG releases never break it, and none arrive unannounced.
 `libpq5` follows PGDG's newest major for every client version, so the image
 smoke test (`deploy/test/smoke.mjs`) dumps and restores a database with the
-image's own `pg_dump` and `pg_restore`, which exercises a refresh that moves it.
+image's own `pg_dump` and `pg_restore` (restoring with the app's restore options
+and connection variables), which exercises a refresh that moves it.
 
 Security updates are an explicit base digest and pin change. First inspect the
 current Node tag (keep its version aligned with `.nvmrc`):

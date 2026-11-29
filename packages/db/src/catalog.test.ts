@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
 import { expect, inject, it } from 'vitest';
 import { closeDatabase, initializeDatabase, openConnection } from './client.js';
 import { migrateDatabase } from './migrate.js';
@@ -45,6 +46,18 @@ it('creates independent template clones with restricted app connections', async 
 it('serializes concurrent migration runners and keeps security setup idempotent', async () => {
   await Promise.all([migrateDatabase(database.maintenanceUrl), migrateDatabase(database.maintenanceUrl)]);
   expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 86, tenantTableCount: 74 });
+});
+// The image smoke test runs only where an image is built, so its copies of these values are checked here.
+it('keeps the image smoke test in step with the schema and the app restore settings', async () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const smoke = read('../../../deploy/test/smoke.mjs');
+  const { tableCount } = await assertCatalog(database.app.sql);
+  expect(Number(/const expectedTables = (\d+);/.exec(smoke)?.[1]),
+    `Update expectedTables in deploy/test/smoke.mjs to ${tableCount}`).toBe(tableCount);
+  const overrides = (source: string) => /const restoreOverrides = \{([^}]*)\};/.exec(source)?.[1]?.replace(/\s/g, '');
+  const app = overrides(read('../../../apps/server/src/areas/health/backups.database.ts'));
+  expect(app, 'Find restoreOverrides in apps/server/src/areas/health/backups.database.ts').toBeTruthy();
+  expect(overrides(smoke), 'Copy restoreOverrides into deploy/test/smoke.mjs').toBe(app);
 });
 it('detects policy, FORCE, unregistered table and privilege drift', async () => {
   const maintenance = openConnection(database.maintenanceUrl, 1);
