@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { encryptedFieldFor, encryptedFields } from '@plaingym/db';
+import { logWarn } from './log.js';
 export type SecretClass = (typeof encryptedFields)[number]['secretClass'];
 /**
  * Where a stored secret lives: its registered class, which names its table and column, and the ID of the row that
@@ -59,10 +60,24 @@ let settings: { acceptV1: boolean } = { acceptV1: true };
 export function configureSecrets(next: { acceptV1: boolean }): void {
   settings = { acceptV1: next.acceptV1 };
 }
-/** The plaintext of a stored value; a `v1` envelope only while `configureSecrets` accepts them. */
+/** The class and owner of each refused `v1` value already logged by this process. */
+const refusedV1 = new Set<string>();
+/**
+ * The plaintext of a stored value; a `v1` envelope only while `configureSecrets` accepts them. A refused `v1` value
+ * throws the same fixed error as any other failure, and logs `secrets.v1_refused` with its class and owner once per
+ * process, so an operator can tell it from a wrong key or a damaged value. The log never holds the value or the key.
+ */
 export function decryptSecret(key: Buffer, context: SecretContext, envelope: string): string {
   const opened = openSecret(key, context, envelope);
-  if (opened.version === 'v1' && !settings.acceptV1) throw new Error('Unable to decrypt secret');
+  if (opened.version === 'v1' && !settings.acceptV1) {
+    // openSecret has checked the class is registered and the owner is a row ID.
+    const owner = context.owner.toLowerCase(), seen = `${context.secretClass}:${owner}`;
+    if (!refusedV1.has(seen)) {
+      refusedV1.add(seen);
+      logWarn('secrets.v1_refused', { secretClass: context.secretClass, owner });
+    }
+    throw new Error('Unable to decrypt secret');
+  }
   return opened.plaintext;
 }
 /**

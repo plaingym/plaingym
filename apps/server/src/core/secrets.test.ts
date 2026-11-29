@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { encryptedFields, uuidv7 } from '@plaingym/db';
 import { configureSecrets, decryptSecret, encryptSecret, openSecret, parseEncryptionKey, reencryptSecret, type SecretClass } from './secrets.js';
 import { legacySecret } from './secrets.test-helper.js';
+import { setLogSink } from './log.js';
 
 const key = parseEncryptionKey('11'.repeat(32)), otherKey = parseEncryptionKey('22'.repeat(32));
 const gymA = uuidv7(), gymB = uuidv7();
@@ -78,6 +79,50 @@ describe('secret envelopes', () => {
       expect(() => decryptSecret(key, { ...context, owner: gymB }, current)).toThrow(/^Unable to decrypt secret$/);
       configureSecrets({ acceptV1: true });
       expect(decryptSecret(key, context, legacy)).toBe('legacy value');
+    });
+    it('logs a refused v1 value once per class and owner, never the value, the envelope or the key', () => {
+      // `lines` is cleared between steps; `every` keeps each line for the leak check at the end.
+      const lines: string[] = [], every: string[] = [], previous = setLogSink((line) => { lines.push(line); every.push(line); });
+      try {
+        const owner = uuidv7(), otherOwner = uuidv7(), context = { secretClass: 'stripe_config', owner } as const;
+        const legacy = legacySecret(key, 'stripe_config', 'private legacy value');
+        configureSecrets({ acceptV1: false });
+        const refused = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === 'secrets.v1_refused');
+        expect(() => decryptSecret(key, context, legacy)).toThrow(/^Unable to decrypt secret$/);
+        expect(refused()).toEqual([expect.objectContaining({ level: 'warn', event: 'secrets.v1_refused', secretClass: 'stripe_config', owner })]);
+        expect(Object.keys(refused()[0]!).sort()).toEqual(['event', 'level', 'owner', 'secretClass', 'time']);
+        // A second read, also with the owner in upper case, logs nothing more.
+        expect(() => decryptSecret(key, context, legacy)).toThrow(/^Unable to decrypt secret$/);
+        expect(() => decryptSecret(key, { ...context, owner: owner.toUpperCase() }, legacy)).toThrow(/^Unable to decrypt secret$/);
+        expect(refused()).toHaveLength(1);
+        // Another owner, or another class, is its own event.
+        expect(() => decryptSecret(key, { ...context, owner: otherOwner }, legacy)).toThrow(/^Unable to decrypt secret$/);
+        const smtp = { secretClass: 'smtp_config', owner } as const;
+        const smtpLegacy = legacySecret(key, 'smtp_config', 'private legacy value');
+        expect(() => decryptSecret(key, smtp, smtpLegacy)).toThrow(/^Unable to decrypt secret$/);
+        expect(refused().map((entry) => [entry.secretClass, entry.owner])).toEqual([['stripe_config', owner], ['stripe_config', otherOwner], ['smtp_config', owner]]);
+        // A wrong key, a damaged v2 value, or a v1 value under the wrong key or class throws the same error and logs nothing.
+        lines.length = 0;
+        const fresh = { secretClass: 'stripe_config', owner: uuidv7() } as const, current = encryptSecret(key, fresh, 'private current value');
+        const parts = current.split('.'); parts[2] = (parts[2]!.startsWith('A') ? 'B' : 'A') + parts[2]!.slice(1);
+        const damaged = parts.join('.');
+        for (const [readKey, readContext, value] of [[otherKey, fresh, current], [key, fresh, damaged], [otherKey, fresh, legacy], [key, { ...fresh, secretClass: 'smtp_config' }, legacy]] as const)
+          expect(() => decryptSecret(readKey, readContext, value)).toThrow(/^Unable to decrypt secret$/);
+        expect(lines).toEqual([]);
+        // Accepted again (single-gym mode), the value reads and nothing is logged.
+        configureSecrets({ acceptV1: true });
+        expect(decryptSecret(key, fresh, legacy)).toBe('private legacy value');
+        expect(lines).toEqual([]);
+        // No refusal in this test held the value, the envelope or the key.
+        configureSecrets({ acceptV1: false });
+        expect(() => decryptSecret(key, fresh, legacy)).toThrow(/^Unable to decrypt secret$/);
+        expect(refused()).toHaveLength(1);
+        expect(every).toHaveLength(4);
+        for (const line of every) {
+          for (const leaked of ['private legacy value', legacy, ...legacy.split('.').slice(1), smtpLegacy, ...smtpLegacy.split('.').slice(1), current, damaged, key.toString('hex'), key.toString('base64')])
+            expect(line).not.toContain(leaked);
+        }
+      } finally { setLogSink(previous); }
     });
     it('still rewrites a v1 value as v2', () => {
       configureSecrets({ acceptV1: false });

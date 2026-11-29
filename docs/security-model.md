@@ -717,8 +717,10 @@ Old versions and documents referenced by signatures remain retained after retire
   class) could open in any row of their class. In multi-gym mode
   (`TENANCY=multi`) the server and `gym-app` commands refuse `v1` values when
   they read them, so a saved `v1` value put into another gym's row doesn't open
-  there. Single-gym installs still read them for compatibility (one gym, so no
-  value can cross gyms). The step after migrations at each start, including the
+  there. A refused `v1` value fails with the same error as a wrong key, and the
+  process logs one `secrets.v1_refused` warning per secret class and owning row
+  ID (never the value or the key). Single-gym installs still read `v1` values
+  for compatibility (one gym, so no value can cross gyms). The step after migrations at each start, including the
   multi-gym one-shot migrate service, receives the app key and rewrites every
   value it can open as `v2`, bound to the row it is in then; key rotation and
   restore's re-key also turn `v1` values into `v2` in every mode. That rewrite
