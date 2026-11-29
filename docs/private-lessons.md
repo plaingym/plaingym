@@ -287,7 +287,8 @@ new one doesn't see what the old one paid.
 While private lessons are on, the portal's **Private lessons** page links to **Book a private lesson**. A member books
 for themselves; a payer books for any member of the household they may book classes for. Members who book only for
 themselves can't book for anyone else in the household, and nobody can book for another household's member. The
-member doesn't need a membership.
+member doesn't need a membership, and a frozen member books too; a cancelled member can't book in the portal (the gym
+books for them).
 
 They choose the member (a payer only), a lesson type, a date, and one of the open times; each time lists every free
 instructor with their price. Only times inside the minimum notice and the booking window are offered, and a time never
@@ -304,7 +305,9 @@ the Stripe Checkout: a paid lesson comes back to the **Private lessons** page, a
 each type, and the other ways the gym offers to pay; `memberId` names another member of the household),
 `GET /api/portal/privates/open-times` and `POST /api/portal/privates/bookings` (201, or 200 with the first booking for a
 repeated request, with `checkoutUrl` while the time is held for an online payment) need `bookings.self`, and
-`bookings.household` for another member of the household. They exist only while private lessons are on.
+`bookings.household` for another member of the household. They answer 404 for a cancelled member, and a booking checks
+the login's access to the member again as it commits, so one whose access was removed meanwhile books nothing. They
+exist only while private lessons are on.
 
 <!-- section: public-page -->
 ## Booking on the public page

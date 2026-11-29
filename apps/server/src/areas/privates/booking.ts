@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNull, lte } from 'drizzle-orm';
 import {
-  forGym, households, invoices, members, payments as paymentRows, privateBookings, privateInstructorRates, privateInstructors,
+  forGym, householdUsers, households, invoices, members, payments as paymentRows, privateBookings, privateInstructorRates, privateInstructors,
   privateLessonTypes, privateLessonTypeTaxRates, signedLinks, staffProfiles, writeAudit, type Transaction,
 } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
@@ -11,6 +11,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
+import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateLessonDescription } from '../../emails/privates/booking.js';
 import { issueOneOff, type PaymentService } from '../billing/payments.js';
@@ -40,8 +41,13 @@ const sweepBatch = 100;
 
 /** The return pages of the caller's own surface (the portal, the public page): its constants, never request values. */
 export type PrivateCheckoutPaths = Pick<CheckoutReturn, 'successPath' | 'cancelPath'>;
-/** Who is booking. Staff book for anyone, with a credit or at the gym; members and visitors also pay online. */
-export type PrivateBooker = { readonly kind: 'staff' } | { readonly kind: 'member' | 'public'; readonly checkout: PrivateCheckoutPaths };
+/**
+ * Who is booking. Staff book for anyone, with a credit or at the gym; members and visitors also pay online. A portal
+ * login books as a `member` with its `portal` identity: its grant to the student is checked again with the member locked.
+ */
+export type PrivateBooker = { readonly kind: 'staff' }
+  | { readonly kind: 'member'; readonly checkout: PrivateCheckoutPaths; readonly portal?: PortalIdentity }
+  | { readonly kind: 'public'; readonly checkout: PrivateCheckoutPaths };
 export interface PrivateBookingResult {
   readonly booking: c.PrivateBooking;
   /** True when the request ID was already used for this same request: the first booking comes back. */
@@ -143,9 +149,27 @@ export function createPrivateBookingService(options: PrivateBookingOptions) {
     if (member.householdId !== home.id) throw new AppError('conflict', 'The member moved to another household while booking');
     return member;
   }
+  /**
+   * The student of a portal login, locked, with the login's grant checked again after the member lock (as a portal cancel
+   * does), so a grant removed while booking books nothing: a payer reaches the household's members, a member login only
+   * its own member. A cancelled member isn't bookable in the portal. Anything else is 404.
+   */
+  async function lockPortalStudent(tx: Transaction, context: MutationContext, memberId: string, portal: PortalIdentity) {
+    // The identity must be the booking's own gym and acting login.
+    if (portal.gymId !== context.gymId || context.actor.kind !== 'user' || context.actor.userId !== portal.userId) notFound();
+    const member = await lockStudent(tx, memberId);
+    const [login] = await tx.select({ scope: householdUsers.scope, memberId: householdUsers.memberId }).from(householdUsers)
+      .where(and(eq(householdUsers.userId, portal.userId), eq(householdUsers.householdId, portal.householdId))).for('share');
+    if (!login || (login.scope !== 'payer' && (login.scope !== 'member' || login.memberId !== memberId))
+      || member.householdId !== portal.householdId || member.status === 'cancelled') notFound();
+    return member;
+  }
   async function reserve(transaction: JobTransaction, context: MutationContext, request: c.PrivateBookingRequest, booker: PrivateBooker,
     live: boolean) {
     const { tx } = transaction, gymId = context.gymId, now = clock.now(), startsAt = new Date(request.startsAt);
+    // A portal login's grant is checked before even a replay answers, so a login that lost it gets nothing back.
+    const portal = booker.kind === 'member' ? booker.portal : undefined;
+    const locked = portal ? await lockPortalStudent(tx, context, request.memberId, portal) : null;
     const early = await findReplay(tx, request, booker);
     if (early) throw new SameRequest(early.id);
     const rules = await readPrivateLessonRules(tx, gymId);
@@ -153,7 +177,7 @@ export function createPrivateBookingService(options: PrivateBookingOptions) {
     let payment = choosePayment(request.pay, booker, rules, live && rules.billingEnabled);
     // Even staff, who may book inside the notice, book only times still to come.
     if (startsAt <= now) refuse('time_unavailable', 'This time is not available');
-    const member = await lockStudent(tx, request.memberId);
+    const member = locked ?? await lockStudent(tx, request.memberId);
     // The lock every booking of the instructor takes, taken before pricing: the same request waiting here sees the first commit.
     const [instructor] = await tx.select({ id: privateInstructors.id, staffProfileId: privateInstructors.staffProfileId })
       .from(privateInstructors).where(eq(privateInstructors.id, request.instructorId)).for('update');

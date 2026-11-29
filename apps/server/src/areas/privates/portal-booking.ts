@@ -36,7 +36,8 @@ export function portalPayChoices(rules: Pick<PrivateLessonRules, 'paymentMode'>,
 /**
  * Booking a private lesson in the portal. The student is resolved from the login's grant exactly as class booking does:
  * the login's own member with `bookings.self`, another member of the household only with `bookings.household`, and the
- * member must be readable through the household scope; anything else is 404. Booking itself is the shared booking service.
+ * member must be readable through the household scope and not cancelled; anything else is 404. Booking itself is the
+ * shared booking service, which checks the login's grant again with the member locked.
  */
 export function createPortalPrivateBooking(options: PortalPrivateBookingOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -49,7 +50,9 @@ export function createPortalPrivateBooking(options: PortalPrivateBookingOptions 
     if (!id) notFound();
     const permission: MemberPermission = id === resolved.memberId ? 'bookings.self' : 'bookings.household';
     const context = await households.requireMember(identity, id, permission);
-    await read(identity, async queries => { if (!(await queries.member(id))[0]) notFound(); });
+    const member = await read(identity, async queries => (await queries.member(id))[0] ?? notFound());
+    // The household's member list leaves cancelled members out, so one answers as for no member; any other status books.
+    if (member.status === 'cancelled') notFound();
     return { memberId: id, payer: context.role === 'payer' };
   }
   /**
@@ -88,7 +91,7 @@ export function createPortalPrivateBooking(options: PortalPrivateBookingOptions 
       const request = c.portalPrivateBookingRequestSchema.parse(input);
       const student = await target(identity, request.memberId);
       const result = await bookings().book({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } },
-        { ...request, memberId: student.memberId }, { kind: 'member', checkout: portalPrivateCheckout });
+        { ...request, memberId: student.memberId }, { kind: 'member', checkout: portalPrivateCheckout, portal: identity });
       return { booking: view(result.booking, student.payer), replayed: result.replayed,
         ...(result.checkoutUrl ? { checkoutUrl: result.checkoutUrl } : {}) };
     },

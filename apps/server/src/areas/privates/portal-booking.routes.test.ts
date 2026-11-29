@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { uuidv7 } from '@plaingym/db';
+import { householdUsers, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { portalPrivatesBookingContracts as contracts, type PrivatePaymentMode } from '@plaingym/shared/contracts';
 import { addDays, localDate } from '@plaingym/shared/time';
 import { createApp } from '../../core/app.js';
 import type { Principal } from '../../core/context.js';
+import type { MutationContext } from '../../core/interfaces/common.js';
+import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { createPortalAuthorization } from '../portal/auth.permissions.js';
+import type { PrivateBookingService } from './booking.js';
 import { bookingFixture, clearJobs, type BookingFixture } from './booking.fixture.test-helper.js';
-import { createPortalPrivateBooking, portalPayChoices } from './portal-booking.js';
+import { createPortalPrivateBooking, portalPayChoices, portalPrivateCheckout } from './portal-booking.js';
 import { createPortalPrivateBookingRoutes } from './portal-booking.routes.js';
 
 const db = useTestDatabase();
@@ -41,9 +45,10 @@ async function portalFixture(options: { paymentMode?: PrivatePaymentMode; provid
 type PortalFixture = Awaited<ReturnType<typeof portalFixture>>;
 
 /** `keyCheck: false` leaves out the payment key check, as before the runtime passes it. */
-function server(f: PortalFixture, principal: Principal, modules: readonly string[] = ['privates'], keyCheck = true) {
+function server(f: PortalFixture, principal: Principal, modules: readonly string[] = ['privates'], keyCheck = true,
+  bookings: () => PrivateBookingService = f.booking) {
   const households = createMemberHouseholdContext(db.forGym);
-  const service = createPortalPrivateBooking({ bookings: f.booking, ...(keyCheck ? { paymentsConfigured: async () => f.paymentKeys } : {}), households,
+  const service = createPortalPrivateBooking({ bookings, ...(keyCheck ? { paymentsConfigured: async () => f.paymentKeys } : {}), households,
     householdScope: db.forHousehold, scope: db.forGym, clock: f.clock });
   return createApp({ clock: f.clock, skipSetup: true, origin: 'http://localhost', contributions: { routes: createPortalPrivateBookingRoutes(() => service) },
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: f.timezone, enabledModules: new Set(modules) } }); await next(); },
@@ -51,6 +56,8 @@ function server(f: PortalFixture, principal: Principal, modules: readonly string
     authorize: createPortalAuthorization(households) });
 }
 type App = ReturnType<typeof server>;
+const setStatus = (gymId: string, memberId: string, status: string) =>
+  db.forGym(gymId, tx => tx.update(members).set({ status }).where(eq(members.id, memberId)));
 const householdOf = (principal: Principal) => principal.kind === 'member' ? principal.scope.householdId : uuidv7();
 const options = (app: App, memberId?: string) => app.request(contracts.options.path + (memberId ? '?memberId=' + memberId : ''));
 function openTimes(app: App, f: BookingFixture, lessonTypeId = f.type.id) {
@@ -119,6 +126,80 @@ describe('portal private lesson booking', () => {
     const answer = contracts.book.response.parse(await response.json());
     expect(answer.data.booking).toMatchObject({ memberId: f.sibling.id, payment: 'invoice', invoiceId: null });
     expect((await f.read()).invoices).toHaveLength(1);
+  });
+
+  it('refuses a cancelled member with 404 in the options and the booking, and books a frozen one', async () => {
+    const f = await portalFixture({ paymentMode: 'gym' });
+    const app = server(f, f.payer), own = server(f, f.siblingLogin);
+    await setStatus(f.gymId, f.member.id, 'cancelled');
+    await setStatus(f.gymId, f.sibling.id, 'cancelled');
+    const before = await f.read();
+    // A payer for a cancelled child, and a member login whose own member is cancelled.
+    expect((await options(app, f.member.id)).status).toBe(404);
+    expect((await book(app, f.payer, portalRequest(f, { memberId: f.member.id }))).status).toBe(404);
+    expect((await options(own)).status).toBe(404);
+    expect((await book(own, f.siblingLogin, portalRequest(f, { startsAt: f.startsAt(3).toISOString() }))).status).toBe(404);
+    expect(await f.read()).toEqual(before);
+
+    await setStatus(f.gymId, f.member.id, 'frozen');
+    expect(contracts.options.response.parse(await (await options(app, f.member.id)).json()).data.memberId).toBe(f.member.id);
+    const frozen = await book(app, f.payer, portalRequest(f, { memberId: f.member.id }));
+    expect(frozen.status, await frozen.clone().text()).toBe(201);
+    expect(contracts.book.response.parse(await frozen.json()).data.booking).toMatchObject({ memberId: f.member.id, status: 'confirmed' });
+  });
+
+  it('books nothing, not even a replay, when the login\'s grant changes after the route checked it', async () => {
+    const f = await portalFixture({ paymentMode: 'gym' });
+    const first = portalRequest(f, { memberId: f.member.id });
+    expect((await book(server(f, f.payer), f.payer, first)).status).toBe(201);
+    const payerUser = f.payer.kind === 'member' ? f.payer.userId : '';
+    // Each change lands after the route's own check and before the booking transaction locks the member, as a staff
+    // change racing the request would.
+    const changes = [
+      // The payer login becomes the parent's own member login, so it no longer reaches the child.
+      () => db.forGym(f.gymId, tx => tx.update(householdUsers).set({ scope: 'member', memberId: f.parent.id })
+        .where(eq(householdUsers.userId, payerUser))),
+      // The login is removed from the household.
+      () => db.forGym(f.gymId, tx => tx.delete(householdUsers).where(eq(householdUsers.userId, payerUser))),
+      // The child is cancelled.
+      () => setStatus(f.gymId, f.member.id, 'cancelled'),
+    ];
+    for (const [index, change] of changes.entries()) {
+      const service = f.booking();
+      const racing = () => ({ ...service, book: async (...args: Parameters<typeof service.book>) => { await change(); return service.book(...args); } });
+      const before = await f.read();
+      // A new booking and the first request again: neither writes anything or answers with the first booking.
+      for (const request of [portalRequest(f, { memberId: f.member.id, startsAt: f.startsAt(3 + index).toISOString() }), first]) {
+        const response = await book(server(f, f.payer, ['privates'], true, racing), f.payer, request);
+        expect(response.status, `change ${index}: ${await response.clone().text()}`).toBe(404);
+        expect(await response.text()).not.toContain(before.bookings[0]!.id);
+        await restore();
+      }
+      expect(await f.read(), `change ${index}`).toEqual(before);
+    }
+
+    /** Puts the payer's grant and the child's status back as the fixture made them. */
+    async function restore() {
+      await db.forGym(f.gymId, tx => tx.delete(householdUsers).where(eq(householdUsers.userId, payerUser)));
+      await f.factory('householdUsers', f.gymId, { householdId: f.home.id, userId: payerUser, memberId: f.parent.id, scope: 'payer' });
+      await setStatus(f.gymId, f.member.id, f.member.status);
+    }
+  });
+
+  it('books nothing for a portal identity that isn\'t the booking\'s own gym and acting login', async () => {
+    const f = await portalFixture({ paymentMode: 'gym' });
+    if (f.payer.kind !== 'member') throw new Error('The payer is a portal login');
+    const userId = f.payer.userId, identity = { gymId: f.gymId, householdId: f.payer.scope.householdId, userId };
+    const before = await f.read();
+    const cases: [MutationContext, PortalIdentity][] = [
+      [{ gymId: f.gymId, actor: { kind: 'user', userId: uuidv7() } }, identity],
+      [{ gymId: f.gymId, actor: { kind: 'system' } }, identity],
+      [{ gymId: f.gymId, actor: { kind: 'user', userId } }, { ...identity, gymId: uuidv7() }],
+    ];
+    for (const [context, portal] of cases)
+      await expect(f.booking().book(context, portalRequest(f, { memberId: f.member.id }), { kind: 'member', checkout: portalPrivateCheckout, portal }))
+        .rejects.toMatchObject({ code: 'not_found' });
+    expect(await f.read()).toEqual(before);
   });
 
   it('online with billing live answers the Checkout and holds the time; the same request again returns it', async () => {

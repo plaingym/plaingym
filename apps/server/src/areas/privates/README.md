@@ -146,8 +146,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   completed, a payment processing) keeps it held for the paid hook, and the `privates.hold.sweep` job retries every
   five minutes. `afterInvoicePaid` (the transitions' paid-invoice hook) confirms a held booking once; `afterCheckout`
   (the signed-link Checkout's completion hook) queues the late-refund email for a released booking whose void invoice
-  received a payment, which the transitions refund as a duplicate. The runtime shares one service through
-  `configurePrivateBookings`.
+  received a payment, which the transitions refund as a duplicate. A `member` booker with a `portal` identity (the
+  portal's) has its grant checked again first, with the household and member locked: the login still in the member's
+  household, a payer or that member's own login, and the member not `cancelled`; 404 otherwise, before even a replay
+  answers. The runtime shares one service through `configurePrivateBookings`.
 * `booking.notices.ts`: the jobs `privates.booking.confirmed:<bookingId>` (the booker's confirmation through
   `MemberEmail`, with the cancel link for a visitor, and the instructor's staff notice at their login) and
   `privates.booking.late_refund:<bookingId>`, each with its own send state per recipient. Jobs carry the booking ID
@@ -199,10 +201,13 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   only on bookings the reader's household paid for (null otherwise), and `invoiceId` only to that household's payer.
 * `portal-booking.ts` and `portal-booking.routes.ts`: the portal's options, open times and booking, all
   `bookings.self` and `moduleId: 'privates'`. The student is the login's own member, or with `memberId` another member
-  the grant allows (`bookings.household`), read through the household scope; anything else is 404. Options add `pay`,
+  the grant allows (`bookings.household`), read through the household scope and not `cancelled` (every other status
+  books); anything else is 404. Options add `pay`,
   the ways other than a credit the gym's payment rule allows while billing is live (`gym` only while it isn't). Open
   times keep the gym's notice and booking window. Booking calls the shared booking service as a `member` booker with
-  the Checkout return paths `/portal/privates` and `/portal/privates/book`; a non-payer's answer carries no invoice ID.
+  the Checkout return paths `/portal/privates` and `/portal/privates/book` and the login's `portal` identity, so the
+  service checks the grant again after the member lock, before even a replay answers (404 and nothing written when the
+  login no longer holds the member or the member is cancelled); a non-payer's answer carries no invoice ID.
   Wiring: `configurePortalPrivateBooking(createPortalPrivateBooking({ clock, paymentsConfigured }))`; without it the
   routes check no payment keys, so billing on offers what the rule allows.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.

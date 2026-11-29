@@ -76,18 +76,23 @@ async function sweepPortal(own: Household, target: Household, sessionId: string,
     'POST /api/portal/household/waivers': { memberId: foreign.id, ...signing },
     'POST /api/portal/waivers/signature-images': { memberId: foreign.id, pngBase64: image },
     'POST /api/portal/household/waivers/signature-images': { memberId: foreign.id, pngBase64: image },
+    // A well-formed request, so validation never answers first: a private lesson for the other household's member.
+    'POST /api/portal/privates/bookings': { requestId: crypto.randomUUID(), memberId: foreign.id, lessonTypeId: missingId,
+      instructorId: missingId, startsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), pay: 'gym' },
   };
+  // Routes that name a member in the query instead.
+  const queryTargets: Record<string, string> = { 'GET /api/portal/privates/options': `?memberId=${foreign.id}` };
   for (const entry of inventory.filter(item => item.permission.kind === 'member')) {
     if (currentTemplateReads.has(key(entry))) continue;
     const names = [...entry.path.matchAll(/\{(\w+)\}/g)].map(match => match[1]!);
-    if (!names.length && !(key(entry) in bodyTargets)) continue;
+    if (!names.length && !(key(entry) in bodyTargets) && !(key(entry) in queryTargets)) continue;
     // A route with a member and a booking also tries the caller's own member with the other household's booking.
     const combinations: Record<string, string>[] = names.length === 2
       ? [{ memberId: foreign.id, id: target.bookingIds[0]! }, { memberId: own.members[0]!.id, id: target.bookingIds[0]! }]
       : names.length ? (values[names[0]!] ?? []).map(value => ({ [names[0]!]: value })) : [{}];
     expect(combinations.length, `${key(entry)} has resources to try`).toBeGreaterThan(0);
     for (const combination of combinations) {
-      const path = entry.path.replace(/\{(\w+)\}/g, (_, name: string) => combination[name]!);
+      const path = entry.path.replace(/\{(\w+)\}/g, (_, name: string) => combination[name]!) + (queryTargets[key(entry)] ?? '');
       const body = bodyTargets[key(entry)] ?? bodies[key(entry)] ?? (entry.method === 'GET' ? undefined : {});
       const response = await own.client.request(path, entry.method, body);
       results.push(`${entry.method} ${path} ${response.status}`);
