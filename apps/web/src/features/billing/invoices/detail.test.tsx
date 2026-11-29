@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Invoice, InvoiceDetail, MaskedPaymentMethod, ShellBootstrap } from '@plaingym/shared/contracts';
 import { ShellServicesContext } from '../../../app/context.js';
@@ -270,6 +270,36 @@ function startActions({ initial = detail, whileSaving }: { initial?: InvoiceDeta
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={actionClient} access={{ record: true, refund: true, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
 }
+/** An invoice whose cash payment or refund saves, after which reads of the invoice fail until `readsWork`. */
+function startUnread(initial: InvoiceDetail) {
+  let shown = initial, failing = false;
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const unreadClient = createInvoiceClient(async (path, init) => {
+    const url = new URL(String(path), 'http://gym.test');
+    const base = '/api/billing/invoices/' + invoice.id;
+    if (url.pathname === base) return failing ? Response.json({}, { status: 503 }) : Response.json({ data: shown });
+    if (url.pathname === base + '/payments' && init?.method === 'POST') {
+      const payment = { ...paid.payments[0]!, method: 'cash' as const };
+      shown = { ...paid, payments: [payment] };
+      failing = true;
+      return Response.json({ data: payment }, { status: 201 });
+    }
+    if (url.pathname === `/api/billing/payments/${id(4)}/refunds` && init?.method === 'POST') {
+      const refund: InvoiceDetail['refunds'][number] = { id: id(6), createdAt, paymentId: id(4), amountCents: 1000, currency: 'USD',
+        status: 'succeeded', reason: null, resolvedAt: createdAt };
+      shown = { ...paid, refunds: [refund] };
+      failing = true;
+      return Response.json({ data: refund });
+    }
+    return fetcher(path);
+  });
+  render(<QueryClientProvider client={cache}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <button type="button">Elsewhere</button>
+      <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={unreadClient} access={{ record: true, refund: true, links: true }}/>
+    </ShellServicesContext.Provider></QueryClientProvider>);
+  return { cache, readsWork: () => { failing = false; } };
+}
 /** `clickOnly` clicks as Safari and Firefox on macOS do, without focusing the button. */
 async function confirmAction(name: string, fill?: () => void, clickOnly = false) {
   const opener = await screen.findByRole('button', { name });
@@ -279,6 +309,52 @@ async function confirmAction(name: string, fill?: () => void, clickOnly = false)
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
 }
+
+const unreadTitle = "Saved, but this invoice couldn't be loaded again";
+const unreadRetry = () => within(screen.getByText(unreadTitle).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' });
+it("says a cash payment was saved when the invoice can't be read again, and offers no action on it until it can", async () => {
+  const { cache, readsWork } = startUnread(detail);
+  await confirmAction('Record cash or check');
+  await screen.findByText(unreadTitle);
+  expect(screen.getByText('It may not show this change yet, so its actions are hidden until it loads.')).toBeTruthy();
+  for (const name of ['Record cash or check', 'Charge saved payment method', 'Void invoice', 'Send or share pay link', 'Refund'])
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Invoice items' })).toBeTruthy();
+  readsWork();
+  fireEvent.click(unreadRetry());
+  await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
+  await screen.findByRole('button', { name: 'Refund' });
+  expect(screen.getByRole('button', { name: 'Resend receipt' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Record cash or check' })).toBeNull();
+  // A later background read that fails, with no action before it, shows no message.
+  await act(() => cache.fetchQuery({ queryKey: ['billing', gymId, 'invoice', invoice.id], queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(screen.queryByText(unreadTitle)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Refund' })).toBeTruthy();
+});
+
+it("says a partial refund was saved when the invoice can't be read again, and offers no refund until it can", async () => {
+  const { readsWork } = startUnread(paid);
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Amount' }), { target: { value: '10.00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  expect(screen.getByText(unreadTitle)).toBeTruthy();
+  for (const name of ['Refund', 'View receipt', 'Resend receipt']) expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(screen.queryByLabelText('Refunds')).toBeNull();
+  readsWork();
+  fireEvent.click(unreadRetry());
+  await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
+  expect(screen.getByLabelText('Refunds').textContent).toContain('$10.00');
+  expect(screen.getByRole('button', { name: 'Refund' })).toBeTruthy();
+});
+
+it('shows no saved-but-unread message when the invoice is read again after a cash payment', async () => {
+  startActions();
+  await confirmAction('Record cash or check');
+  await screen.findByRole('button', { name: 'Refund' });
+  expect(screen.queryByText(unreadTitle)).toBeNull();
+});
 
 it('puts the focus on the invoice heading after a cash payment removes its button', async () => {
   startActions();

@@ -30,6 +30,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const cache = useQueryClient(), key = ['billing', gymId, 'invoice', invoiceId];
   const [action, setAction] = useState<Action | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [message, setMessage] = useState(''), [url, setUrl] = useState(''), [cardOpen, setCardOpen] = useState(false);
+  // Set when an action succeeded but the invoice's read after it failed: the screen shows the invoice from before the action.
+  const [unread, setUnread] = useState(false);
   // Set by a charge or refund that didn't succeed: its message takes the focus, not the button that opened the form.
   const [focusMessage, setFocusMessage] = useState(false);
   const failedMessage = message === text('chargeFailed') || message === text('refundFailed');
@@ -51,6 +53,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   }, [action, revealed]);
   useEffect(() => { if (discard) keep.current?.focus(); }, [discard]);
   const detail = useQuery({ queryKey: key, queryFn: () => client.invoice(invoiceId) });
+  useEffect(() => { if (detail.isSuccess) setUnread(false); }, [detail.isSuccess]);
   const homeId = detail.data?.invoice.householdId;
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
@@ -121,7 +124,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (creditChanged) onCreditChange?.();
       await cache.invalidateQueries({ queryKey: ['billing', gymId] });
       markSaved(); setDraft(false);
-      if (action.kind !== 'link') { succeeded.current = true; setAction(null); }
+      if (action.kind !== 'link') { succeeded.current = true; setUnread(cache.getQueryState(key)?.status === 'error'); setAction(null); }
     } catch (error) {
       if (error instanceof AmountInputError) { setError(text(error.reason === 'step' ? 'errors.refund_off_step' : 'errors.invalid_amount')); return; }
       setError(action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
@@ -137,6 +140,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   return <div className="min-w-0 space-y-6">
     {message && <Alert ref={revealed} tabIndex={-1} variant={failedMessage ? 'error' : 'info'} focusOnReveal
       className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{message}</Alert>}
+    {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void detail.refetch()}/>}
     <div hidden={!!action} className="space-y-6">
     {/* A card confirmation replaces the details, as an invoice action does: no invoice action opens beside it. */}
     <div hidden={cardOpen} className="space-y-6">
@@ -149,7 +153,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         <div><dt>{text('dueOn')}</dt><dd>{calendarDateLabel(invoice.dueOn)}</dd></div>
       </dl>
       {invoice.needsReview && <Alert>{text('needsReview')}</Alert>}
-      <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
+      {!unread && <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
         {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
           aria-describedby={unchargedReason ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button>
           {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
@@ -159,7 +163,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
         {invoice.paidAt && <Button variant="outline" onClick={event => open({ kind: 'viewReceipt' }, event)}>{text('viewReceipt')}</Button>}
         {invoice.paidAt && access.record && <Button variant="outline" onClick={event => open({ kind: 'receipt' }, event)}>{text('resendReceipt')}</Button>}
-      </div>
+      </div>}
     </PageSection>
     <PageSection title={text('items')}><LineItems data={data}/></PageSection>
     <PageSection title={text('payments')}>
@@ -169,7 +173,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         return <StackedItem key={payment.id}><span>{text(payment.method)} · {money(payment.amountCents, payment.currency)}</span>
           <span className="text-sm text-muted-foreground">{instantLabel(payment.paidAt)}</span>
           {payment.reference && <p>{payment.reference}</p>}
-          {access.refund && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
+          {access.refund && !unread && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
         </StackedItem>;
       })}</StackedList>
       {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason}</p>}</StackedItem>)}</StackedList>}
