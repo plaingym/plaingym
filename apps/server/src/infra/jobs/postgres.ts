@@ -345,15 +345,18 @@ export class PostgresJobs implements Jobs, JobRecovery {
   async #renew(row: Row, connected?: () => void): Promise<boolean> {
     return this.#database.forSystem(async (tx) => {
       connected?.();
-      // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time. A call
-      // whose update runs only after a newer call's commit (an abandoned one, say) keeps the newer lease while it runs
-      // within a lease of the time it read; one held up longer brings it down to two leases from that time. No renewal
-      // leaves less than a full lease from the time it read, nor more than two, so an end written while the clock ran
-      // ahead comes back with the next renewal.
+      // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time. No renewal
+      // leaves less than a full lease from the time it read. It leaves no more than the later of two leases from that
+      // time and a lease from when the database received the update (`statement_timestamp()`), so an end written while
+      // the clock ran ahead comes back with the next renewal, and a call whose update runs only after a newer call's
+      // commit (an abandoned one, or one held up on its way to the database for longer than a lease) keeps the newer
+      // lease: that lease was read before the held update arrived, so with the two clocks in step it ends within a lease
+      // of the arrival.
       const now = this.clock.now(), until = new Date(now.getTime() + this.#leaseMs);
       const cap = new Date(now.getTime() + 2 * this.#leaseMs);
       const renewed = await tx.update(jobs).set({ lockedUntil: sql`least(greatest(${jobs.lockedUntil},
-        ${until.toISOString()}::timestamptz), ${cap.toISOString()}::timestamptz)` }).where(and(
+        ${until.toISOString()}::timestamptz), greatest(${cap.toISOString()}::timestamptz,
+        statement_timestamp() + ${this.#leaseMs}::integer * interval '1 millisecond'))` }).where(and(
         eq(jobs.id, row.id), eq(jobs.lockToken, row.lockToken!), eq(jobs.status, 'running'), sql`${jobs.lockedUntil} > ${now.toISOString()}`))
         .returning({ id: jobs.id });
       return renewed.length > 0;

@@ -966,23 +966,60 @@ describe('worker leases, caps, and lifecycle', () => {
       expect(log.events('jobs.lease_lost')).toEqual([]);
       expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
     });
+    it('keeps the newer lease when a renewal held up for more than a lease after its read updates the row', async () => {
+      // A three-second lease. The first renewal reads the time at 1 s (a lease to 4 s, two leases to 7 s), then its
+      // update is held up while the retry that replaced it renews from 2 s, to 5 s, and the next renewal from 4.5 s, to
+      // 7.5 s: more than a lease past the held call's lease. The database's clock runs far past the worker's (the test
+      // clock is decades behind it), as it would once the held update arrives more than a lease after its read, so the
+      // held update still leaves 7.5 s instead of bringing the lease down to two leases from its read.
+      clock = new TestClock('2000-01-01T00:00:00Z');
+      const at = (ms: number) => Date.parse('2000-01-01T00:00:00Z') + ms;
+      const held = latch();
+      let first: Promise<unknown> | undefined;
+      const { q, started, released } = scriptedQueue(3000, (call, run, inside) => {
+        if (call === 1) {
+          const renewal = database.forSystem(async (tx) => { clock.advance(1000); return inside(heldUpdate(tx, held.promise)); });
+          first = renewal;
+          return renewal;
+        }
+        if (call === 2) clock.advance(1000);
+        if (call === 3) clock.advance(2500);
+        return run();
+      });
+      const log = capture();
+      const { jobId } = await q.enqueue('work', {}, options);
+      const active = q.runNext();
+      try {
+        await started.promise;
+        await until(async () => (await row(jobId)).lockedUntil!.getTime() === at(7500), 400);
+        held.resolve();
+        expect(await first).toBe(true);
+        expect((await row(jobId)).lockedUntil).toEqual(new Date(at(7500)));
+      } finally { held.resolve(); released.resolve(); await active; log.restore(); }
+      expect(log.events('jobs.lease_lost')).toEqual([]);
+      expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    });
     it('brings a lease written far ahead back to two leases with the next renewal, and never below one', async () => {
       // A three-second lease whose end was written at 31 s, as by a renewal made while the worker's clock ran ahead:
       // ten leases past the next renewal's time (the test clock moved on to 1 s), which brings it to two leases from
-      // then, 7 s. The second (the clock at 4.5 s) moves it on to a full lease from its time, 7.5 s, as usual.
+      // then, 7 s. The second (the clock at 4.5 s) moves it on to a full lease from its time, 7.5 s, as usual. The test
+      // clock runs far ahead of the database's, so a lease from when the database received each update is the earlier
+      // bound and two leases from the worker's read cap the renewal.
+      clock = new TestClock('2100-01-01T00:00:00Z');
+      const at = (ms: number) => Date.parse('2100-01-01T00:00:00Z') + ms;
       const { q, state, started, released } = scriptedQueue(3000);
       const log = capture();
       const { jobId } = await q.enqueue('work', {}, options);
       const active = q.runNext();
       try {
         await started.promise;
-        await database.forSystem((tx) => tx.update(jobs).set({ lockedUntil: new Date('2026-01-01T00:00:31Z') })
+        await database.forSystem((tx) => tx.update(jobs).set({ lockedUntil: new Date(at(31_000)) })
           .where(eq(jobs.id, jobId)));
         clock.advance(1000);
         await until(async () => state.starts.length >= 1
-          && (await row(jobId)).lockedUntil!.getTime() === Date.parse('2026-01-01T00:00:07Z'), 400);
+          && (await row(jobId)).lockedUntil!.getTime() === at(7000), 400);
         clock.advance(3500);
-        await until(async () => (await row(jobId)).lockedUntil!.getTime() === Date.parse('2026-01-01T00:00:07.500Z'), 400);
+        await until(async () => (await row(jobId)).lockedUntil!.getTime() === at(7500), 400);
       } finally { released.resolve(); await active; log.restore(); }
       expect(log.events('jobs.heartbeat_failed')).toEqual([]);
       expect(log.events('jobs.lease_lost')).toEqual([]);

@@ -71,12 +71,15 @@ the lease has already run out, the renewal is abandoned at once. An abandoned
 renewal that commits later can extend the lease only while the row still has
 this worker's lock token. Each renewal sets the lease to the later of its
 current end and a full lease from the time the renewal read, but no more than
-two leases from that time: one whose update runs after a newer renewal's commit
-leaves the newer lease if it runs within a lease of the time it read (one held
-up longer brings the lease down to two leases from that time), and an end
-written while the worker's clock ran ahead
-comes back to two leases with the next renewal, so a worker that dies after
-that renewal holds the job for at most two leases. The handler itself gets no
+the later of two leases from that time and a full lease from when the database
+received the update (`statement_timestamp()`). One whose update runs after a
+newer renewal's commit (abandoned, or held up on its way to the database for
+longer than a lease) leaves the newer lease, which was read before the held
+update arrived and so, with the worker's and the database's clocks in step,
+ends within a lease of that arrival. An end written while the worker's clock
+ran ahead comes back to two leases with the next renewal, so a worker that dies
+after that renewal holds the job for at most two leases (plus however far the
+database's clock runs ahead of the worker's). The handler itself gets no
 signal either way. A claim reads its time inside its own transaction, so its
 lease runs a full 30 seconds (by default) from when the claim had its
 connection, and the heartbeat counts its first tick from the same moment, not
