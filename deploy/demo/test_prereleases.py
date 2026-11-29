@@ -603,6 +603,73 @@ Path(a[a.index('-o')+1]).write_text(json.dumps({'status':statuses[spec]}))
         self.assertIn("reason=rollback_floor_above_running", self.status())
         self.assertNotIn(f"/compare/{self.RELEASE}", self.calls())
 
+    def floor_setup(self):
+        """A nightly whose floor is a release above the running nightly, with that release itself not a candidate."""
+        self.nightly_then_release()
+        self.next_minor_nightly()
+        self.tags([{"tag_name": "v1.3.0-nightly.1", "prerelease": True}, {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
+
+    def assert_floor_skipped(self, reason):
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"skipped; from=v1.2.0-nightly.3 to=v1.3.0-nightly.1 reason={reason}", self.status())
+        self.assertEqual((self.root / ".env").read_text(), self.initial)
+        self.assertNotIn("docker pull", self.calls())
+
+    def test_a_floor_comparison_that_fails_names_its_reason(self):
+        for statuses, reason in (({}, "release_compare_unavailable"), ({f"{self.RELEASE}...{self.NIGHTLY}": 7}, "release_compare_invalid")):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.floor_setup()
+                self.compare(statuses)
+                self.assert_floor_skipped(reason)
+
+    def test_a_floor_check_that_cannot_read_a_manifest_or_key_names_its_reason(self):
+        def tamper(path):
+            path.write_text(path.read_text() + "tampered=1\n")
+        for change, reason in (
+                (lambda: (self.release / "v1.2.0" / "release-manifest.txt.sig").unlink(), "floor_manifest_unavailable"),
+                (lambda: tamper(self.release / "v1.2.0" / "release-manifest.txt"), "floor_manifest_invalid"),
+                (lambda: tamper(self.release / "v1.2.0-nightly.3" / "release-manifest.txt"), "running_manifest_invalid"),
+                (lambda: (self.release / "v1.2.0-nightly.3" / "release-manifest.txt.sig").unlink(), "running_manifest_unavailable"),
+                (lambda: (self.root / "release-signing.pem").unlink(), "no_signing_key")):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.floor_setup()
+                self.compare({f"{self.RELEASE}...{self.NIGHTLY}": "ahead"})
+                change()
+                self.assert_floor_skipped(reason)
+
+    def release_above_its_floor(self):
+        """A stable patch whose floor is the release above the running nightly, built after the nightly's commit."""
+        self.publish_kept("v1.2.1", floor="v1.2.0", revision="f" * 40)
+
+    def release_above_its_floor_tags(self):
+        self.tags(["v1.2.1", {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
+        self.compare({f"{self.RELEASE}...{self.NIGHTLY}": "ahead", f"{self.NIGHTLY}...{'f' * 40}": "ahead"})
+
+    def test_a_running_manifest_is_read_once_for_the_floor_and_older_release_checks(self):
+        self.nightly_then_release()
+        self.release_above_its_floor()
+        self.release_above_its_floor_tags()
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.2.1"])
+        reads = [line for line in self.calls().splitlines()
+                 if line.startswith("curl ") and "/releases/download/v1.2.0-nightly.3/release-manifest.txt.sig" in line]
+        self.assertEqual(len(reads), 1)
+
+    def test_a_stable_release_whose_floor_needs_the_running_manifest_skips_without_the_prerelease_key(self):
+        self.nightly_then_release()
+        self.release_above_its_floor()
+        self.release_above_its_floor_tags()
+        (self.root / "prerelease-signing.pem").unlink()
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped; from=v1.2.0-nightly.3 to=v1.2.1 reason=no_prerelease_key", self.status())
+        self.assertEqual((self.root / ".env").read_text(), self.initial)
+        self.assertNotIn("docker pull", self.calls())
+
     def test_every_older_release_is_passed_over_in_one_run(self):
         self.nightly_then_release()
         self.publish_kept("v1.2.1", floor="v1.1.0", revision=self.RELEASE)
@@ -632,9 +699,11 @@ Path(a[a.index('-o')+1]).write_text(json.dumps({'status':statuses[spec]}))
 
     PINNED = f"{IMAGE}:v1.2.0-nightly.3@{DIGEST}"
 
-    def pruned_running_nightly(self):
+    def pruned_running_nightly(self, before_prune=None):
         """The running nightly's GitHub release is gone; the demo runs it by its digest pin."""
         self.nightly_then_release()
+        if before_prune:
+            before_prune()
         self.initial = self.initial.replace(f"APP_IMAGE={IMAGE}:v1.2.0-nightly.3\n", f"APP_IMAGE={self.PINNED}\n")
         (self.root / ".env").write_text(self.initial)
         shutil.rmtree(self.release / "v1.2.0-nightly.3")
@@ -649,6 +718,16 @@ Path(a[a.index('-o')+1]).write_text(json.dumps({'status':statuses[spec]}))
         calls = self.calls().splitlines()
         self.assertTrue(any(line.startswith(f"docker image inspect {self.PINNED} ") and "image.revision" in line for line in calls))
         self.assertTrue(any(line.startswith("docker run ") and f" {self.PINNED} " in line for line in calls))
+
+    def test_a_pruned_running_nightly_is_read_from_its_image_once_for_the_floor_and_older_release_checks(self):
+        self.pruned_running_nightly(before_prune=self.release_above_its_floor)
+        self.release_above_its_floor_tags()
+        result = self.run_update(RUNNING_REVISION=self.NIGHTLY, RUNNING_MIGRATIONS="e" * 64)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.2.1"])
+        calls = self.calls().splitlines()
+        self.assertEqual(len([line for line in calls if line.startswith(f"docker image inspect {self.PINNED} ") and "image.revision" in line]), 1)
+        self.assertEqual(len([line for line in calls if line.startswith("docker run ") and f" {self.PINNED} " in line]), 1)
 
     def test_a_pruned_running_nightly_with_the_release_migrations_needs_no_comparison(self):
         self.pruned_running_nightly()

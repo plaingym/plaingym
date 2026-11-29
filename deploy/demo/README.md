@@ -220,15 +220,21 @@ no attempt or refusal recorded, and the next candidate is taken; when none
 installs, the first one passed over is reported. From a nightly, a later
 nightly or release whose rollback floor sorts above the running nightly still
 installs when that floor is a release whose signed commit the running
-nightly's commit contains (GitHub's commit comparison). This check reads the
-running nightly's signed manifest, so it needs `prerelease-signing.pem`
+nightly's commit contains (GitHub's commit comparison); a floor that is a
+nightly, or whose commit the running nightly's doesn't contain, still skips with
+`rollback_floor_above_running`. The floor check skips with `no_signing_key`
+without `release-signing.pem`, and with `floor_manifest_unavailable` or
+`floor_manifest_invalid` when the floor release's signed manifest can't be
+downloaded or verified. These checks read the
+running nightly's signed manifest, so they need `prerelease-signing.pem`
 (`no_prerelease_key`). When that manifest or its signature can't be downloaded,
-as once the running nightly's GitHub release has been pruned, it reads the
+as once the running nightly's GitHub release has been pruned, they read the
 running image's revision label and migrations instead,
 skipping with `running_manifest_unavailable` only when that fails too; a
 manifest that downloads but can't be verified skips with
-`running_manifest_invalid`. It skips with `release_compare_unavailable` or
-`release_compare_invalid` when the comparison fails; each is tried again on a
+`running_manifest_invalid`. A run reads the running nightly's manifest (or
+image) once per running version. They skip with `release_compare_unavailable` or
+`release_compare_invalid` when a comparison fails; each is tried again on a
 later night.
 Failed update attempts are limited to two per release, counting interrupted
 attempts. Catch-up stops at the first failure; an earlier successful update

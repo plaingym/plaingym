@@ -118,10 +118,13 @@ demo_identity_valid() {
 # Sets running_revision and running_migrations for $from_version from its signed manifest, or, when that manifest
 # can't be downloaded (the nightly's GitHub release was pruned), from the running image: its revision label and the
 # migrations it holds. Returns 1 when neither is available and 2 when the manifest downloads but fails verification,
-# which the image never replaces. Callers run it in an || list, where set -e doesn't apply, so each step returns.
+# which the image never replaces. A successful read is remembered for $from_version, so a later call in the same run
+# returns it again without downloading or inspecting anything; a failed read is not, so the next call reads again.
+# Callers run it in an || list, where set -e doesn't apply, so each step returns.
 demo_running_identity() {
   local running="$work/running-$from_version"
-  running_revision='' running_migrations=''
+  if [ "${running_identity_version:-}" = "$from_version" ]; then return 0; fi
+  running_identity_version='' running_revision='' running_migrations=''
   mkdir -p "$running" || return 1
   if download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt" "$running/manifest" \
     && download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt.sig" "$running/manifest.sig"; then
@@ -132,6 +135,7 @@ demo_running_identity() {
     running_revision=$(manifest_value "$running/manifest" revision) || return 2
     running_migrations=$(manifest_value "$running/manifest" migrations) || return 2
     demo_identity_valid || return 2
+    running_identity_version=$from_version
     return 0
   fi
   # The pin's digest names the running image; its revision label and the migrations it holds describe the code that runs.
@@ -139,6 +143,7 @@ demo_running_identity() {
   running_revision=$(docker image inspect "$current" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') || return 1
   running_migrations=sha256:$(demo_migrations_of "$current") || return 1
   demo_identity_valid || return 1
+  running_identity_version=$from_version
 }
 # Prints GitHub's status for the commit comparison BASE...HEAD, which is "ahead" or "identical" exactly when BASE is
 # an ancestor of HEAD or equal to it. Returns 1 when the comparison can't be downloaded and 2 when it is invalid.
@@ -169,22 +174,31 @@ demo_check_release_not_older() {
 }
 # From a nightly, a rollback floor that sorts above it still holds when the floor is a release whose signed commit
 # the running nightly's commit contains: that code is at least the release's, so it can restart on the database
-# the target migrates. Returns 0 only then, and never exits.
+# the target migrates. Returns 0 only then, and never exits. Otherwise it returns the reason it stopped: 1 when the
+# running version isn't a nightly, the floor isn't a release, or the nightly's commit doesn't contain the floor's; 2
+# without release-signing.pem; 4 when the floor's signed manifest can't be downloaded and 5 when it fails verification;
+# 3 without prerelease-signing.pem; 6 and 7 when the running identity is unavailable or invalid (demo_running_identity
+# returning 1 or 2); 8 and 9 when the comparison is unavailable or invalid (demo_compare returning 1 or 2).
 demo_floor_contained() {
-  local floor_work="$work/floor-$floor" floor_revision compare_status
+  local floor_work="$work/floor-$floor" floor_revision compare_status identity_status=0 compare_result=0
   [[ "$from_version" =~ $nightly_version_pattern ]] || return 1
   [[ "$floor" =~ $version_pattern ]] || return 1
-  [ -f "$ROOT/release-signing.pem" ] || return 1
-  mkdir -p "$floor_work" || return 1
-  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt" "$floor_work/manifest" || return 1
-  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt.sig" "$floor_work/manifest.sig" || return 1
-  manifest_verify "$ROOT/release-signing.pem" "$floor_work/manifest" "$floor_work/manifest.sig" || return 1
-  (manifest_check "$floor_work/manifest" "$floor") || return 1
-  [ -z "$(manifest_value "$floor_work/manifest" channel)" ] || return 1
-  floor_revision=$(manifest_value "$floor_work/manifest" revision) || return 1
-  [[ "$floor_revision" =~ ^[a-f0-9]{40}$ ]] || return 1
-  demo_running_identity || return 1
-  compare_status=$(demo_compare "$floor_revision" "$running_revision") || return 1
+  [ -f "$ROOT/release-signing.pem" ] || return 2
+  mkdir -p "$floor_work" || return 4
+  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt" "$floor_work/manifest" || return 4
+  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt.sig" "$floor_work/manifest.sig" || return 4
+  manifest_verify "$ROOT/release-signing.pem" "$floor_work/manifest" "$floor_work/manifest.sig" || return 5
+  (manifest_check "$floor_work/manifest" "$floor") || return 5
+  [ -z "$(manifest_value "$floor_work/manifest" channel)" ] || return 5
+  floor_revision=$(manifest_value "$floor_work/manifest" revision) || return 5
+  [[ "$floor_revision" =~ ^[a-f0-9]{40}$ ]] || return 5
+  [ -f "$ROOT/prerelease-signing.pem" ] || return 3
+  demo_running_identity || identity_status=$?
+  [ "$identity_status" -ne 1 ] || return 6
+  [ "$identity_status" -eq 0 ] || return 7
+  compare_status=$(demo_compare "$floor_revision" "$running_revision") || compare_result=$?
+  [ "$compare_result" -ne 1 ] || return 8
+  [ "$compare_result" -eq 0 ] || return 9
   case "$compare_status" in ahead|identical) return 0 ;; *) return 1 ;; esac
 }
 demo_pass_over() { # TAG: leaves it out of the rest of this run's selection
@@ -215,7 +229,22 @@ demo_prepare_release() {
   floor=$(manifest_value "$release_work/manifest" rollback_floor)
   [ -n "$floor" ] || floor=$(default_rollback_floor "$tag")
   if [ "$automatic" = true ]; then
-    version_at_least "$from_version" "$floor" || demo_floor_contained || demo_auto_finish skipped rollback_floor_above_running
+    if ! version_at_least "$from_version" "$floor"; then
+      floor_status=0
+      demo_floor_contained || floor_status=$?
+      case "$floor_status" in
+        0) ;;
+        2) demo_auto_finish skipped no_signing_key ;;
+        3) demo_auto_finish skipped no_prerelease_key ;;
+        4) demo_auto_finish skipped floor_manifest_unavailable ;;
+        5) demo_auto_finish skipped floor_manifest_invalid ;;
+        6) demo_auto_finish skipped running_manifest_unavailable ;;
+        7) demo_auto_finish skipped running_manifest_invalid ;;
+        8) demo_auto_finish skipped release_compare_unavailable ;;
+        9) demo_auto_finish skipped release_compare_invalid ;;
+        *) demo_auto_finish skipped rollback_floor_above_running ;;
+      esac
+    fi
     if [[ "$from_version" =~ $nightly_version_pattern ]] && ! [[ "$tag" =~ $nightly_version_pattern ]]; then
       demo_check_release_not_older
       # A release older than the running nightly is passed over before any download for it or pull.
