@@ -2,7 +2,7 @@
 import { hkdfSync } from 'node:crypto';
 import { and, asc, eq, exists, gt, inArray, lt } from 'drizzle-orm';
 import {
-  forGym, households, invoices, members, privateAvailabilityWindows, privateBookings, privateInstructorRates, privateInstructors,
+  auditEvents, forGym, households, invoices, members, privateAvailabilityWindows, privateBookings, privateInstructorRates, privateInstructors,
   privateLessonTypes, staffProfiles, type Transaction,
 } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
@@ -18,7 +18,7 @@ import type { PrivateCancelLinks } from '../../areas/privates/cancel-link.js';
 import { blockingBookingStatuses, listOpenTimes } from '../../areas/privates/open-times.js';
 import type { PrivateBookingRow } from '../../areas/privates/reserve.js';
 import { joinContinuations } from './join.continuation.js';
-import { readPublicBranding, type PublicPagesService } from './service.js';
+import { readPublicBranding, sameApplicant, type PublicPagesService } from './service.js';
 
 /** The visitor's own booking cookie: a signed booking reference for this gym, two hours, like `/join`'s. */
 export const privatesCookie = 'plaingym_privates';
@@ -64,6 +64,15 @@ const coversTemplates = (active: readonly { id: string; version: number }[], acc
 /** The booking cookie's seal: `/join`'s signed reference under its own key, naming one booking of one gym. */
 export function privatesContinuations(key: Uint8Array) {
   return joinContinuations(new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym public private lesson continuation v1', 32)));
+}
+/**
+ * The visitor cookie: a refused or failed booking answer names the prospect this page made, for 15 minutes, so the
+ * visitor's next try reuses it. Sealed like the booking cookie under a key of its own; it names only a member ID.
+ */
+export const privatesVisitorCookie = 'plaingym_privates_visitor';
+export const privatesVisitorLifetimeMs = 15 * 60 * 1000;
+export function privatesVisitors(key: Uint8Array) {
+  return joinContinuations(new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym public private lesson visitor v1', 32)));
 }
 
 /** One visitor booking as its own pages show it: the lesson, its state and whether the invoice is paid. */
@@ -140,6 +149,19 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
       refuse('request_id_reused', 'This request was already used for another booking');
     return row.memberId;
   }
+  /**
+   * The prospect a visitor cookie names, only while it is still a prospect this page made (its intake audit) with
+   * exactly these contact and person details; otherwise null and the booking makes a new one.
+   */
+  async function pageVisitor(tx: Transaction, memberId: string, request: c.PublicPrivateBookingRequest) {
+    const [m] = await tx.select().from(members).where(eq(members.id, memberId));
+    if (!m || m.anonymizedAt || m.status !== 'prospect') return null;
+    const [made] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.action, publicPrivatesReceived),
+      eq(auditEvents.targetType, 'member'), eq(auditEvents.targetId, memberId))).limit(1);
+    if (!made) return null;
+    const [home] = await tx.select().from(households).where(eq(households.id, m.householdId));
+    return sameApplicant(home, m, request) ? m.id : null;
+  }
   /** A visitor booking of this page; anything else, another gym's included, is not there. */
   async function own(tx: Transaction, bookingId: string) {
     const [row] = await tx.select().from(privateBookings).where(eq(privateBookings.id, bookingId));
@@ -192,9 +214,13 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
      * Books one private lesson for a visitor. With waivers asked for, the request carries the drop-in admission's images:
      * every current template must be accepted (else 409 `waivers_required`, nothing held) and the admission becomes a
      * visitor. Otherwise a new prospect household, member and `private_lesson` lead, as the trial intake makes. An existing
-     * household is never looked up or changed by email. The same request ID with the same details returns the first booking.
+     * household is never looked up or changed by email. The same request ID with the same details returns the first booking,
+     * and requests that share one at once make one prospect. When the booking service then refuses or fails, `remember`
+     * gets the prospect so the answer can carry the visitor reference; a later try that brings it back as `visitor` reuses
+     * that prospect for exactly the same details (no new household, lead or intake participant), else makes a new one.
      */
-    async book(gymId: string, body: unknown, request: { timezone: string; ipAddress: string; requestId?: string | undefined }) {
+    async book(gymId: string, body: unknown, request: { timezone: string; ipAddress: string; requestId?: string | undefined;
+      visitor?: string | null; remember?: (memberId: string) => void }) {
       const input = c.publicPrivateBookingRequestSchema.parse(body), { timezone } = request;
       options.pages.checkApplicant(input, timezone);
       const configured = await options.paymentsConfigured(gymId);
@@ -202,22 +228,41 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
         const rules = await rulesOf(tx, gymId);
         if (rules.audience === 'members') refuse('members_only', 'Sign in to the member portal to book a private lesson');
         refusePayment(rules, rules.billingEnabled && configured, input.pay);
-        const memberId = await replayedMember(tx, input);
-        if (!memberId) await requireOpen(tx, gymId, rules, input);
-        return { memberId, waiversRequired: rules.waiversRequired };
+        let memberId = await replayedMember(tx, input);
+        if (!memberId) {
+          // A request sharing this ID may have taken the time since the replay check: replay its booking then.
+          try { await requireOpen(tx, gymId, rules, input); }
+          catch (error) {
+            // Only a refusal: after a database error the transaction is aborted, and that error must surface as it is.
+            if (!(error instanceof AppError)) throw error;
+            memberId = await replayedMember(tx, input);
+            if (!memberId) throw error;
+          }
+        }
+        const prospectPath = !rules.waiversRequired && !input.waivers;
+        const reused = !memberId && prospectPath && request.visitor ? await pageVisitor(tx, request.visitor, input) : null;
+        return { memberId, prospectPath, reused };
       });
       let memberId = checked.memberId;
-      if (!memberId && (checked.waiversRequired || input.waivers)) {
+      if (!memberId && !checked.prospectPath) {
         const active = await options.pages.required(gymId);
         if (!input.waivers || !coversTemplates(active, input.waivers)) refuse('waivers_required', 'Sign every current waiver before booking');
         memberId = await options.pages.completeAdmission(gymId, { contact: input.contact, member: input.member, waivers: input.waivers },
-          { ...request, action: publicPrivatesReceived, notice: false });
+          { timezone, ipAddress: request.ipAddress, requestId: request.requestId, action: publicPrivatesReceived, notice: false,
+            source: 'private_lesson' });
       } else if (!memberId) {
-        memberId = await options.pages.prospect(gymId, input, timezone, { action: publicPrivatesReceived, source: 'private_lesson' });
+        memberId = checked.reused ?? await options.pages.prospect(gymId, input, timezone,
+          { action: publicPrivatesReceived, source: 'private_lesson', requestId: input.requestId });
       }
-      const result = await bookings().book({ gymId, actor: { kind: 'system' } }, { requestId: input.requestId, memberId,
-        lessonTypeId: input.lessonTypeId, instructorId: input.instructorId, startsAt: input.startsAt, pay: input.pay },
-      { kind: 'public', checkout: privatesCheckoutPaths });
+      let result;
+      try {
+        result = await bookings().book({ gymId, actor: { kind: 'system' } }, { requestId: input.requestId, memberId,
+          lessonTypeId: input.lessonTypeId, instructorId: input.instructorId, startsAt: input.startsAt, pay: input.pay },
+        { kind: 'public', checkout: privatesCheckoutPaths });
+      } catch (error) {
+        if (checked.prospectPath) request.remember?.(memberId);
+        throw error;
+      }
       const booking = result.booking;
       return { bookingId: booking.id, replayed: result.replayed, data: c.publicPrivateBookingSchema.parse({ status: booking.status,
         payment: booking.payment, checkoutUrl: result.checkoutUrl, lessonTypeName: booking.lessonTypeName,

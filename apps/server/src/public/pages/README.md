@@ -11,6 +11,9 @@ pages) shows the gym's address, public phone and public email when configured.
 The address comes from Settings → Gym details; phone and email come from
 Settings → Website and remain public with the website switched off. Missing
 channels are omitted; with no contact details, visitors see a short fallback.
+Its footer links `/join`, `/trial`, `/drop-in`, the portal and the source code,
+and `/privates` while the gym has private lessons on (the request's enabled
+modules, passed to `publicLayout` as `privates`).
 Owner setup guidance lives in the admin Website section. `/api/public/config` includes these optional
 fields in its gym branding projection; it never returns the rest of the website
 settings. The join pages use the same projection.
@@ -176,14 +179,24 @@ the page runs the drop-in waiver review and `POST /drop-in/signatures`, and the
 booking carries those images: every current template must be accepted (else
 409 `waivers_required`, nothing held), and `completeAdmission` (the helper
 `/drop-in` also finishes with) signs them and makes the admission a visitor,
-audited `public.privates.received`, without the drop-in staff notice.
-Otherwise `prospect` makes a new prospect household and member with a
-`private_lesson` lead, as the trial intake does. It follows the intake rules
-above: the shared submission budget, the per-gym participant ceiling, 1 MiB
-requests (413 above), the applicant bounds, `no-store`, and no answer that
-tells a known email apart. The start is checked open before any record is
-made, and the same request ID returns the first booking only for the same
-details. A signed booking cookie (two hours, like `/join`'s) lets
+audited `public.privates.received`, without the drop-in staff notice; its
+`drop_in` lead becomes a `private_lesson` one (audited `lead.updated`) unless
+staff changed the lead first. Otherwise `prospect` makes a new prospect
+household and member with a `private_lesson` lead, as the trial intake does. It
+follows the intake rules above: the shared submission budget, the per-gym
+participant ceiling, 1 MiB requests (413 above), the applicant bounds,
+`no-store`, and no answer that tells a known email apart. The start is checked
+open before any record is made, and the same request ID returns the first
+booking only for the same details. The prospect's intake audit records the
+request ID, and requests sharing one take turns on a transaction lock, so two
+at once make one prospect and the second replays the first's booking. When the
+booking service then refuses (a time taken under the instructor's lock, a
+lesson type the instructor no longer teaches) or the Checkout can't start, the
+answer sets a signed visitor cookie (`plaingym_privates_visitor`, HttpOnly,
+15 minutes) naming that prospect; the next booking from that browser reuses it
+when it is still a prospect this page made with exactly the same contact and
+student details (no new household, lead or intake participant), else makes a
+new one, and a booked answer clears it. A signed booking cookie (two hours, like `/join`'s) lets
 `/privates/return` show "confirming" until the payment is recorded and lets
 `POST /privates/release` free the visitor's own hold at once;
 `/privates/released`, where Checkout returns on cancel, never releases on a

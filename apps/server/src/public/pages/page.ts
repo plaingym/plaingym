@@ -44,9 +44,16 @@ export function contactBlock(gym: PublicBranding, t: Translator) {
     gym.email ? h('p', null, h('a', { href: 'mailto:' + gym.email, class: 'inline-flex min-h-11 items-center break-all underline' }, gym.email)) : null,
     !lines.length && !gym.phone && !gym.email ? h('p', null, text('contactMissing')) : null);
 }
-/** Shared server-rendered shell for the gym's core public pages. */
-export function publicLayout(input: { gym: PublicBranding; title: string; t: Translator; content: ReturnType<typeof h>; locale?: string; script?: boolean; noscriptRefreshSeconds?: number }) {
+/** Whether the request's gym has private lessons on, so its public pages' footer links `/privates`. */
+export const privatesOn = (context: { readonly gym: { readonly enabledModules: ReadonlySet<string> } }) => context.gym.enabledModules.has('privates');
+/**
+ * Shared server-rendered shell for the gym's core public pages. The footer links `/privates` only when `privates` says
+ * the gym has private lessons on (the request's enabled modules), as that page exists only then.
+ */
+export function publicLayout(input: { gym: PublicBranding; title: string; t: Translator; content: ReturnType<typeof h>; locale?: string; script?: boolean; noscriptRefreshSeconds?: number; privates?: boolean | undefined }) {
   const text = pageText(input.t);
+  const links = [['/join', 'join'], ['/trial', 'trial'], ['/drop-in', 'drop-in'], ...(input.privates ? [['/privates', 'privates']] : []),
+    ['/portal', 'portal'], ['/source', 'source']];
   return '<!doctype html>' + h('html', { lang: input.locale ?? 'en', class: 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('meta', { name: 'color-scheme', content: 'light dark' }),
@@ -60,7 +67,7 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
           h('p', { class: 'break-words font-semibold' }, input.gym.name), h('h1', { class: 'text-2xl font-bold sm:text-3xl' }, input.title)),
         input.content, contactBlock(input.gym, input.t),
         h('footer', { class: 'flex flex-wrap gap-3' },
-          ...[['/join', 'join'], ['/trial', 'trial'], ['/drop-in', 'drop-in'], ['/portal', 'portal'], ['/source', 'source']].map(([href, key]) =>
+          ...links.map(([href, key]) =>
             h('a', { href, class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, text(key!))), buildLabelItem(undefined, buildLabel(undefined, undefined, input.t)))))).toString();
 }
 /**
@@ -90,6 +97,8 @@ export interface IntakePageInput {
   kind: 'trial' | 'drop-in'; gym: PublicBranding; t: Translator; templates?: WaiverTemplate[];
   dropInFee: { amountCents: number; currency: string; plusTax: boolean } | null; locale?: string;
   state?: 'received' | 'failed' | 'unavailable' | 'limited' | 'retry';
+  /** Whether the gym has private lessons on, so the footer links `/privates`. */
+  privates?: boolean;
 }
 export function intakePage(input: IntakePageInput) {
   const text = pageText(input.t), title = text(input.state === 'received' ? 'received' : input.kind);
@@ -111,7 +120,8 @@ export function intakePage(input: IntakePageInput) {
         h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
         h('button', { type: 'submit', class: button }, text('submit')),
         ...['failed', 'conflict', 'signatureRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key)))));
-  return publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}), script: !input.state });
+  return publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}), script: !input.state,
+    privates: input.privates });
 }
 /** One template's review and signature fields, as `/drop-in` shows them (also on `/privates`). */
 export function waiverForm(template: WaiverTemplate, i: number, t: Translator) {

@@ -13,7 +13,7 @@ import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { readSharedStylesheet } from '../links/assets.js';
 import { checkSigners, createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
-import { intakePage, publicPageDirectives, themeCss } from './page.js';
+import { intakePage, privatesOn, publicPageDirectives, themeCss } from './page.js';
 import { publicBrowserScript } from './browser.js';
 import { configureDropInCleanup } from './pages.jobs.js';
 import messages from '../../../../../locales/en/public/pages.json' with { type: 'json' };
@@ -102,7 +102,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
           try { templates = await config.service.required(context.gym.gymId); }
           catch (error) { if (!(error instanceof AppError) || error.code !== 'unavailable') throw error; unavailable = true; }
         }
-        return ctx.html(intakePage({ ...data, kind, templates, t: config.t ?? translator,
+        return ctx.html(intakePage({ ...data, kind, templates, t: config.t ?? translator, privates: privatesOn(context),
           ...(received ? { state: 'received' } : unavailable ? { state: 'unavailable' } : {}) }), 200);
       }));
     }
@@ -135,14 +135,14 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
           await config.service.dropIn(context.gym.gymId, { ...input, waivers: images.data.map((image, i) => ({ ...image,
             signer: signers[i], consent: true })) }, context.gym.timezone, context.clientIp ?? 'unknown', context.requestId);
         }
-        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, state: 'received' }), 200);
+        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context), state: 'received' }), 200);
       } catch (error) {
         const refused = refusal(error, ctx);
         if (refused)
-          return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator,
+          return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context),
             state: refused.state }), 429);
         if (!(error instanceof z.ZodError) && !(error instanceof AppError && error.code === 'invalid_request')) throw error;
-        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, state: 'failed' }), 400);
+        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context), state: 'failed' }), 400);
       }
     }));
   }

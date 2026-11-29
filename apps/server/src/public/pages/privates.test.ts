@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { auditEvents, households, leads, members, privateAvailabilityWindows, privateBookings, uuidv7, waiverSignatures } from '@plaingym/db';
@@ -14,7 +14,7 @@ import { FakeUploads } from '../../infra/storage/index.js';
 import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 import { createPublicPagesService } from './service.js';
 import { createPublicRoutes } from './pages.routes.js';
-import { createPublicPrivatesService, privatesContinuations, publicPrivatesReceived } from './privates.js';
+import { createPublicPrivatesService, privatesContinuations, privatesVisitorCookie, privatesVisitors, publicPrivatesReceived } from './privates.js';
 import { createPublicPrivatesRoutes } from './privates.routes.js';
 
 const db = useTestDatabase(), png = demoSignaturePng();
@@ -47,7 +47,7 @@ async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { w
   const modules = new Set(['privates']);
   const app = createApp({ skipSetup: true, clock: f.clock, authorize, origin, rateLimit: { limit: 10_000 },
     contributions: { routes: [...createPublicRoutes({ service: pages, stylesheet: async () => '' }),
-      ...createPublicPrivatesRoutes({ service, continuations: privatesContinuations(cookieKey) })] },
+      ...createPublicPrivatesRoutes({ service, continuations: privatesContinuations(cookieKey), visitors: privatesVisitors(cookieKey) })] },
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: f.timezone, enabledModules: modules } }); await next(); },
     session: async (_c, next) => { await next(); } });
   async function call(path: string, init: { method?: string; body?: unknown; raw?: string; cookie?: string | undefined } = {}) {
@@ -68,11 +68,14 @@ async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { w
     return images.filter(image => signed.some(t => t.id === image.templateId))
       .map(image => ({ ...image, signer: { kind: 'self', name: 'Alex Visitor' }, consent: true }));
   }
-  const book = (body: unknown) => call('/api/public/privates/bookings', { method: 'POST', body });
+  const book = (body: unknown, cookie?: string) => call('/api/public/privates/bookings', { method: 'POST', body, cookie });
   const cookieOf = (response: Response) => response.headers.get('set-cookie')?.split(';')[0];
+  /** The visitor cookie a booking answer sets (name=value), if any. */
+  const visitorCookieOf = (response: Response) => response.headers.getSetCookie().map(line => line.split(';')[0]!)
+    .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === privatesVisitorCookie);
   const people = () => db.forGym(f.gymId, async tx => ({ members: await tx.select().from(members), homes: await tx.select().from(households),
     leads: await tx.select().from(leads), signatures: await tx.select().from(waiverSignatures), audits: await tx.select().from(auditEvents) }));
-  return { ...f, f, app, call, book, request, contact, student, signatures, cookieOf, people, notices, modules, templates, service };
+  return { ...f, f, app, call, book, request, contact, student, signatures, cookieOf, visitorCookieOf, people, notices, modules, templates, service };
 }
 type PublicFixture = Awaited<ReturnType<typeof publicFixture>>;
 const visitorsOf = (state: Awaited<ReturnType<PublicFixture['people']>>) => state.members.filter(m => m.firstName === 'Alex');
@@ -161,6 +164,20 @@ describe('waivers at booking', () => {
     expect(state.audits.filter(a => a.action === publicPrivatesReceived && a.targetId === visitor!.id)).toHaveLength(1);
     expect(f.notices).toEqual([]);
     expect((await f.read()).bookings).toMatchObject([{ memberId: visitor!.id, status: 'held', bookedByKind: 'public' }]);
+    // The admission's lead becomes a private lesson lead as it becomes a visitor here, audited as a lead change.
+    expect(state.leads).toMatchObject([{ memberId: visitor!.id, source: 'private_lesson', revision: 2 }]);
+    expect(state.audits.filter(a => a.action === 'lead.updated' && a.targetId === state.leads[0]!.id))
+      .toMatchObject([{ actorKind: 'system', before: { source: 'drop_in' }, after: { source: 'private_lesson' } }]);
+  });
+
+  it('keeps the source of an admission\'s lead that staff changed before the booking', async () => {
+    const f = await publicFixture({ waivers: true, templates: 1 });
+    const waivers = await f.signatures();
+    await db.forGym(f.gymId, tx => tx.update(leads).set({ source: 'referral', revision: 2 }));
+    expect((await f.book(f.request({ waivers }))).status).toBe(201);
+    const state = await f.people();
+    expect(state.leads).toMatchObject([{ memberId: visitorsOf(state)[0]!.id, source: 'referral', revision: 2 }]);
+    expect(state.audits.filter(a => a.action === 'lead.updated')).toEqual([]);
   });
 
   it('books with no signature while waivers aren\'t asked for: a new prospect and a private_lesson lead', async () => {
@@ -262,6 +279,99 @@ describe('booking', () => {
     const large = await g.call('/api/public/privates/bookings', { method: 'POST', raw: JSON.stringify({ ...g.request(), padding: 'x'.repeat(1024 * 1024) }) });
     expect(large.status).toBe(413);
     expect(visitorsOf(await g.people())).toEqual([]);
+  });
+});
+
+describe('one visitor record per visitor', () => {
+  const later = (f: PublicFixture) => new Date(f.startsAt().getTime() + 2 * 3_600_000).toISOString();
+  /** One prospect household, member, lead and intake audit for the visitor. */
+  async function oneProspect(f: PublicFixture) {
+    const state = await f.people(), visitors = visitorsOf(state);
+    expect(visitors).toHaveLength(1);
+    expect(state.homes.filter(home => home.email === f.contact.email)).toHaveLength(1);
+    expect(state.leads.filter(lead => lead.memberId === visitors[0]!.id)).toMatchObject([{ source: 'private_lesson' }]);
+    expect(state.leads).toHaveLength(1);
+    expect(state.audits.filter(a => a.action === publicPrivatesReceived)).toHaveLength(1);
+    return visitors[0]!;
+  }
+
+  it('gives a visitor who lost the time under the lock one prospect and lead when they book another time', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' }), service = f.booking(), real = service.book.bind(service);
+    // Another booking takes the time after the page's open check passed, so the booking service refuses at the lock.
+    vi.spyOn(service, 'book').mockImplementationOnce(async (...args) => {
+      await real(f.staffContext, f.f.request({ pay: 'gym' }), { kind: 'staff' });
+      return real(...args);
+    });
+    const lost = await f.book(f.request({ pay: 'gym' }));
+    expect(lost.status).toBe(409);
+    expect(await lost.json()).toMatchObject({ error: { details: { reason: ['time_taken'] } } });
+    const cookie = f.visitorCookieOf(lost);
+    expect(cookie).toBeTruthy();
+    expect(lost.headers.getSetCookie().find(line => line.includes(privatesVisitorCookie))).toMatch(/HttpOnly/i);
+    const first = await oneProspect(f);
+    const booked = await f.book(f.request({ pay: 'gym', startsAt: later(f) }), cookie);
+    expect(booked.status, await booked.clone().text()).toBe(201);
+    expect(await oneProspect(f)).toMatchObject({ id: first.id });
+    expect((await f.read()).bookings.filter(row => row.memberId === first.id)).toMatchObject([{ status: 'confirmed', bookedByKind: 'public' }]);
+    // A booked answer ends the reference.
+    expect(booked.headers.getSetCookie().find(line => line.includes(privatesVisitorCookie))).toMatch(/Max-Age=0/i);
+  });
+
+  it('gives a Checkout retry with a new request ID the same prospect', async () => {
+    const f = await publicFixture();
+    vi.spyOn(f.checkout, 'start').mockRejectedValueOnce(new Error('provider down'));
+    const failed = await f.book(f.request());
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toMatchObject({ error: { details: { reason: ['checkout_unavailable'] } } });
+    const first = await oneProspect(f);
+    const retried = await f.book(f.request(), f.visitorCookieOf(failed));
+    expect(retried.status, await retried.clone().text()).toBe(201);
+    expect((await retried.json() as { data: unknown }).data).toMatchObject({ status: 'held', checkoutUrl: expect.stringMatching(/^https:/) });
+    expect(await oneProspect(f)).toMatchObject({ id: first.id });
+    expect((await f.read()).bookings.map(row => [row.memberId, row.status])).toEqual(expect.arrayContaining([[first.id, 'released'], [first.id, 'held']]));
+  });
+
+  it('makes a new prospect for other details, a known email or another gym\'s reference, never reaching the named one', async () => {
+    const f = await publicFixture();
+    vi.spyOn(f.checkout, 'start').mockRejectedValueOnce(new Error('provider down'));
+    const failed = await f.book(f.request()), cookie = f.visitorCookieOf(failed);
+    const first = await oneProspect(f);
+    // Other details with the reference: a new prospect, the named one untouched.
+    const other = await f.book(f.request({ member: { ...f.student, firstName: 'Alexa' } }), cookie);
+    expect(other.status).toBe(201);
+    const state = await f.people();
+    expect(state.members.filter(m => m.lastName === 'Visitor')).toHaveLength(2);
+    expect(state.members.find(m => m.firstName === 'Alexa')!.householdId).not.toBe(first.householdId);
+    expect(state.members.find(m => m.id === first.id)).toMatchObject({ firstName: 'Alex', revision: first.revision });
+    // The same email with no reference: a new household, as for any visitor.
+    const g = await publicFixture({ paymentMode: 'gym' });
+    expect((await g.book(g.request({ pay: 'gym' }))).status).toBe(201);
+    expect((await g.book(g.request({ pay: 'gym', startsAt: later(g) }))).status).toBe(201);
+    expect((await g.people()).homes.filter(home => home.email === g.contact.email)).toHaveLength(2);
+    // Another gym's reference (same key) names nothing there.
+    const h = await publicFixture();
+    expect((await h.book(h.request(), cookie)).status).toBe(201);
+    expect(visitorsOf(await h.people())).toHaveLength(1);
+    expect(visitorsOf(await h.people())[0]!.id).not.toBe(first.id);
+  });
+
+  it('makes one prospect for two requests sharing one request ID at once', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' }), body = f.request({ pay: 'gym' });
+    const responses = await Promise.all([f.book(body), f.book(body)]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+    await oneProspect(f);
+    expect((await f.read()).bookings).toHaveLength(1);
+  });
+});
+
+describe('the public pages\' footer', () => {
+  it('links /privates while private lessons are on, and not once they\'re off', async () => {
+    const f = await publicFixture();
+    for (const path of ['/privates', '/trial', '/drop-in'])
+      expect(await (await f.call(path)).text(), path).toContain('href="/privates"');
+    f.modules.delete('privates');
+    for (const path of ['/trial', '/drop-in'])
+      expect(await (await f.call(path)).text(), path).not.toContain('href="/privates"');
   });
 });
 

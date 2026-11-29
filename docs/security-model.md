@@ -560,8 +560,9 @@ the person's own.
 * **Cookies.** Every cookie the app sets is HttpOnly, SameSite=Lax and host-only (no
   `Domain`). In production, which serves only HTTPS, each name also carries the
   `__Host-` prefix: the session and other sign-in cookies are `__Host-better-auth.<name>`,
-  the signed-link Checkout receipt `__Host-plaingym_link_checkout` and the pending join
-  `__Host-plaingym_join`, all `Secure` at `Path=/`. Browsers accept a `__Host-` cookie
+  the signed-link Checkout receipt `__Host-plaingym_link_checkout`, the pending join
+  `__Host-plaingym_join`, and the public private lesson page's booking `__Host-plaingym_privates`
+  and visitor `__Host-plaingym_privates_visitor`, all `Secure` at `Path=/`. Browsers accept a `__Host-` cookie
   only from the host itself, so a page on another hostname under the same parent
   domain can't set one that this gym's site then receives (cookie tossing). In
   production no cookie is read under any other name, in either tenancy mode:

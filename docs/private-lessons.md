@@ -314,8 +314,8 @@ exist only while private lessons are on.
 ## Booking on the public page
 
 `/privates` lets anyone book a private lesson, member or not, without signing in. Like `/join`, `/trial` and `/drop-in`
-it doesn't need the public website, and it exists only while private lessons are on. It follows the device's light or
-dark setting and works on a phone.
+it doesn't need the public website, and it exists only while private lessons are on; the footer of those pages links
+it then. It follows the device's light or dark setting and works on a phone.
 
 The page lists the lesson types with every instructor's price. The booker picks a lesson type and a day, and then one
 of that day's open times (inside the minimum notice and the booking window); each time lists every instructor who is
@@ -335,10 +335,18 @@ If they leave the Checkout without paying, the page says the time stays held unt
 time now** frees it at once.
 
 Every booking makes a new visitor record, as `/drop-in` and `/trial` do: with waivers asked for, the signed drop-in
-admission becomes a visitor; otherwise a new prospect with a household and a lead from "Private lesson". The page never
-looks up an existing household by email, so a member who books here appears as a new person for staff to match, and an
-email the gym already has gets exactly the same answer as a new one. Bookings from one address are limited like the
-other public forms (ten in 15 minutes).
+admission becomes a visitor; otherwise a new prospect with a household. Either way the person's lead is from "Private
+lesson" (an admission's lead keeps a source staff set before the booking). The page never looks up an existing
+household by email, so a member who books here appears as a new person for staff to match, and an email the gym already
+has gets exactly the same answer as a new one. Bookings from one address are limited like the other public forms (ten
+in 15 minutes).
+
+A booking that doesn't go through doesn't leave a second record when the booker tries again. With waivers asked for,
+the open page keeps using the admission it signed for the same details (signing again after a reload makes a new
+one). Otherwise, when the time was taken at the last moment, the lesson type is no longer offered, or the online
+payment can't start, the page remembers the prospect it made for 15 minutes in that browser; the next booking reuses
+it when the contact and student details are exactly the same, and makes a new one otherwise. A double submission of
+one booking makes one person and one booking.
 
 The booker's confirmation email carries a link to cancel. Before the cancellation cutoff the link's page shows the lesson
 and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back, or the open

@@ -11,7 +11,7 @@ import { logError } from '../../core/log.js';
 import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { setPolicy } from '../../core/csp.js';
 import { readAppCookie, setAppCookie } from '../../core/cookies.js';
-import { publicPageDirectives } from './page.js';
+import { privatesOn, publicPageDirectives } from './page.js';
 import { createJoinService, joinBodyBytes, type JoinOptions,
   type JoinService } from './join.service.js';
 import { joinContinuations, joinCookie, joinCookieLifetimeMs, type JoinContinuations } from './join.continuation.js';
@@ -74,7 +74,8 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
     const testCardHint = config.testCardHint && ['continue', 'cancelled', 'card', 'cancelledCard'].includes(state) ? await config.testCardHint(gymOf(ctx)) : undefined;
     // The review step: the first invoice, with any code's discount, before payment or card setup.
     const invoice = linkId && ['continue', 'card', 'manual'].includes(state) ? await config.service.firstInvoice(gymOf(ctx), linkId) : null;
-    return ctx.html(joinStatusPage({ gym: await config.service.branding(gymOf(ctx)), t: config.t ?? translator, state, testCardHint, invoice, processing }), status);
+    return ctx.html(joinStatusPage({ gym: await config.service.branding(gymOf(ctx)), t: config.t ?? translator, privates: privatesOn(ctx.get('context')), state, testCardHint,
+      invoice, processing }), status);
   }
   /**
    * HttpOnly, Secure, SameSite=Lax (it survives the return from Checkout), signed for this gym and short-lived. At `Path=/`,
@@ -109,7 +110,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
     route({ method: 'get', path: '/join', permission: { kind: 'public' }, request: { query: z.object({ plan: z.string().optional(), members: z.string().optional() }) },
       responses: html }, async ctx => {
       const config = options(), gymId = gymOf(ctx), query = ctx.req.valid('query');
-      const common = { gym: await config.service.branding(gymId), t: config.t ?? translator };
+      const common = { gym: await config.service.branding(gymId), t: config.t ?? translator, privates: privatesOn(ctx.get('context')) };
       let templates: Awaited<ReturnType<JoinService['ready']>>;
       try { templates = await config.service.ready(gymId); }
       catch (error) {
@@ -170,7 +171,8 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
               const [plan, currentTemplates, gym] = await Promise.all([service.joinablePlan(gymId, values.planId!),
                 templates && !(error instanceof AppError && error.code === 'conflict') ? templates : service.ready(gymId), service.branding(gymId)]);
               const t = options().t ?? translator;
-              return ctx.html(joinFormPage({ gym, t, plan, count, templates: currentTemplates, values, errors: joinRefusalProblems(error, t) }), 400);
+              return ctx.html(joinFormPage({ gym, t, privates: privatesOn(ctx.get('context')), plan, count, templates: currentTemplates, values,
+                errors: joinRefusalProblems(error, t) }), 400);
             } catch (retryError) {
               if (!(retryError instanceof AppError && ['not_found', 'unavailable'].includes(retryError.code))) throw retryError;
             }

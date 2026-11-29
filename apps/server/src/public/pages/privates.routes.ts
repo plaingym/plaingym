@@ -9,12 +9,12 @@ import { rateLimit } from '../../core/rate-limit.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { setPolicy } from '../../core/csp.js';
-import { readAppCookie, setAppCookie } from '../../core/cookies.js';
+import { deleteAppCookie, readAppCookie, setAppCookie } from '../../core/cookies.js';
 import { readJsonBody } from '../../core/errors.js';
 import { publicPageDirectives } from './page.js';
 import {
-  createPublicPrivatesService, privatesContinuations, privatesCookie, privatesCookieLifetimeMs, type PublicPrivatesOptions,
-  type PublicPrivatesService, type PublicPrivateView,
+  createPublicPrivatesService, privatesContinuations, privatesCookie, privatesCookieLifetimeMs, privatesVisitorCookie,
+  privatesVisitorLifetimeMs, privatesVisitors, type PublicPrivatesOptions, type PublicPrivatesService, type PublicPrivateView,
 } from './privates.js';
 import { privatesPage, privatesStatusPage, type PrivatesStatusState } from './privates.page.js';
 import { privatesBrowserScript } from './privates.browser.js';
@@ -26,7 +26,10 @@ import phoneMessages from '../../../../../locales/en/shell/phone.json' with { ty
 
 const translator = createTranslator({ 'public/privates': messages, 'public/pages': pageMessages, 'waivers/waivers': waiverMessages,
   'shell/shell': shellMessages, 'shell/phone': phoneMessages });
-interface PrivatesRouteOptions { service: PublicPrivatesService; continuations: ReturnType<typeof privatesContinuations>; t?: Translator }
+interface PrivatesRouteOptions {
+  service: PublicPrivatesService; continuations: ReturnType<typeof privatesContinuations>; visitors: ReturnType<typeof privatesVisitors>;
+  t?: Translator;
+}
 let configured: PrivatesRouteOptions | undefined;
 /**
  * Integration supplies the public pages service, the booking cancel links' signer (the one the confirmation signs with),
@@ -34,7 +37,8 @@ let configured: PrivatesRouteOptions | undefined;
  */
 export function configurePublicPrivates(options: PublicPrivatesOptions & { key: Uint8Array; t?: Translator }) {
   const service = createPublicPrivatesService(options);
-  configured = { service, continuations: privatesContinuations(options.key), ...(options.t ? { t: options.t } : {}) };
+  configured = { service, continuations: privatesContinuations(options.key), visitors: privatesVisitors(options.key),
+    ...(options.t ? { t: options.t } : {}) };
   return service;
 }
 const html = { 200: { description: 'Private lesson page' }, 303: { description: 'The next private lesson page' },
@@ -97,14 +101,20 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
     protect(route({ ...contracts.book, middleware: [budget, bounded],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.book.body } } } },
       responses: { ...json(contracts.book.response, 201), ...json(contracts.book.response) } }, async ctx => {
-      const context = ctx.get('context'), gymId = gymOf(ctx);
+      const context = ctx.get('context'), gymId = gymOf(ctx), visitors = options().visitors;
+      // The prospect an earlier refused or failed try of this visitor made, which this try reuses for the same details.
+      const visitor = visitors.open(readAppCookie(ctx, privatesVisitorCookie), context.clock.now(), gymId);
+      const remember = (memberId: string) => setAppCookie(ctx, privatesVisitorCookie, visitors.seal({ gymId, linkId: memberId,
+        expiresAt: new Date(context.clock.now().getTime() + privatesVisitorLifetimeMs) }),
+      { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: privatesVisitorLifetimeMs / 1000 });
       try {
         // The validator checks a JSON body only when the request says it sends one; the service parses every body.
         const result = await options().service.book(gymId, await readJsonBody(ctx.req),
-          { timezone: context.gym.timezone, ipAddress: context.clientIp ?? 'unknown', requestId: context.requestId });
+          { timezone: context.gym.timezone, ipAddress: context.clientIp ?? 'unknown', requestId: context.requestId, visitor, remember });
         const expiresAt = new Date(context.clock.now().getTime() + privatesCookieLifetimeMs);
         setAppCookie(ctx, privatesCookie, options().continuations.seal({ gymId, linkId: result.bookingId, expiresAt }),
           { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: privatesCookieLifetimeMs / 1000 });
+        if (visitor) deleteAppCookie(ctx, privatesVisitorCookie);
         return ctx.json(contracts.book.response.parse({ data: result.data }), result.replayed ? 200 : 201);
       } catch (error) {
         throw publicIntakeRefusal(error, ctx, t()('public/privates:intakeLimited'), t()('public/privates:retry'))?.error ?? error;

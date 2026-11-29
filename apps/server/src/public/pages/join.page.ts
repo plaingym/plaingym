@@ -20,9 +20,11 @@ const priceKeys = {
   annual: { plain: 'annual', plusTax: 'annualPlusTax' },
 } as const satisfies Record<PublicPlan['interval'], { plain: string; plusTax: string }>;
 const signupFeeKeys = { plain: 'signupFee', plusTax: 'signupFeePlusTax' } as const;
-export interface JoinPageInput { gym: PublicBranding; t: Translator; locale?: string }
+/** `privates`: whether the gym has private lessons on, so the footer links `/privates`. */
+export interface JoinPageInput { gym: PublicBranding; t: Translator; locale?: string; privates?: boolean }
 function layout(input: JoinPageInput, title: string, content: ReturnType<typeof h>, script = false, refresh = false) {
   return publicLayout({ gym: input.gym, title, t: input.t, ...(input.locale ? { locale: input.locale } : {}), ...(refresh ? { noscriptRefreshSeconds: 5 } : {}),
+    privates: input.privates,
     content: script ? h('div', { class: 'space-y-6' }, content, h('script', { src: '/join/client.js', defer: true })) : content });
 }
 function price(input: JoinPageInput, plan: PublicPlan) {

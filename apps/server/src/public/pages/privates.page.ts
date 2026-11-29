@@ -20,7 +20,7 @@ export const timeClasses = {
 interface PageInput { gym: PublicBranding; t: Translator; locale?: string | undefined }
 const layout = (input: PageInput, title: string, content: ReturnType<typeof h>, options: { refresh?: boolean } = {}) =>
   publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}),
-    ...(options.refresh ? { noscriptRefreshSeconds: 5 } : {}) });
+    ...(options.refresh ? { noscriptRefreshSeconds: 5 } : {}), privates: true });
 const say = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('public/privates:' + key, values);
 const linkClass = 'inline-flex min-h-11 items-center underline';
 const pageScript = () => h('script', { src: '/privates/client.js', defer: true });

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Reviewed SQL: a parameterized advisory lock key and one audit_events jsonb field read.
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { logoVersion } from '../short-hash.js';
 import { hasControlCharacter } from '../../lib/control-characters.js';
 import { isDeepStrictEqual } from 'node:util';
-import { forGym, type Transaction, members, households, auditEvents, waiverSignatures, waiverTemplates, uuidv7, writeAudit } from '@plaingym/db';
+import { forGym, type Transaction, members, households, auditEvents, leads, waiverSignatures, waiverTemplates, uuidv7, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
@@ -63,6 +64,29 @@ export function checkSigners(waivers: readonly { signer: c.WaiverSigner }[]) {
   if (waivers.some(({ signer }) => bad(signer.name, 200) || (signer.kind === 'guardian' && bad(signer.relationship, 100))))
     throw new AppError('invalid_request', 'Invalid signer');
 }
+/** Whether a household and member hold exactly the contact and person details of a public request. */
+export function sameApplicant(home: typeof households.$inferSelect | undefined, m: typeof members.$inferSelect | undefined,
+  input: Pick<c.PublicTrialRequest, 'contact' | 'member'>) {
+  return !!home && !!m && home.id === m.householdId && home.email === input.contact.email && home.name === input.contact.name
+    && home.phone === (input.contact.phone ?? null) && isDeepStrictEqual(c.readHouseholdAddress(home.address), input.contact.address ?? {})
+    && m.firstName === input.member.firstName && m.lastName === input.member.lastName && m.dateOfBirth === input.member.dateOfBirth;
+}
+/** The member an earlier public request with this request ID made, by its intake audit. */
+async function madeFor(tx: Transaction, action: string, requestId: string) {
+  const [row] = await tx.select({ id: auditEvents.targetId }).from(auditEvents)
+    .where(and(eq(auditEvents.action, action), eq(auditEvents.targetType, 'member'), sql`${auditEvents.after}->>'requestId' = ${requestId}`)).limit(1);
+  return row?.id ?? null;
+}
+/**
+ * Gives an admission's lead the source of the page that completes it. Only a lead still as its intake made it (the
+ * `drop_in` source at its first revision): a lead staff changed keeps what they set.
+ */
+async function relabelLead(tx: Transaction, gymId: string, memberId: string, source: c.LeadSource, now: Date) {
+  const [lead] = await tx.update(leads).set({ source, revision: 2 })
+    .where(and(eq(leads.memberId, memberId), eq(leads.source, 'drop_in'), eq(leads.revision, 1))).returning({ id: leads.id });
+  if (lead) await writeAudit(tx, { gymId, actorKind: 'system', action: 'lead.updated', targetType: 'lead', targetId: lead.id,
+    before: { source: 'drop_in' }, after: { source }, occurredAt: now });
+}
 export function createPublicPagesService(options: PublicPagesOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const mutation = (gymId: string) => ({ gymId, actor: { kind: 'system' as const } });
@@ -81,18 +105,41 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       || [input.member.firstName, input.member.lastName, input.contact.name, input.contact.phone ?? ''].some(hasControlCharacter))
       throw new AppError('invalid_request', 'Invalid applicant');
   }
-  async function audit(tx: Parameters<Parameters<typeof forGym>[1]>[0], gymId: string, action: string, id: string) {
-    await writeAudit(tx, { gymId, actorKind: 'system', action, targetType: 'member', targetId: id, occurredAt: clock.now() });
+  async function audit(tx: Parameters<Parameters<typeof forGym>[1]>[0], gymId: string, action: string, id: string, after?: { requestId: string }) {
+    await writeAudit(tx, { gymId, actorKind: 'system', action, targetType: 'member', targetId: id, occurredAt: clock.now(), ...(after ? { after } : {}) });
   }
-  /** Public callers never select an existing household, even when the address matches. */
-  async function intake(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, source: c.LeadSource) {
+  /**
+   * The member an earlier request with this request ID made, only for exactly these details (else 409
+   * `request_id_reused`); null when there is none.
+   */
+  async function earlier(tx: Transaction, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, requestId: string) {
+    const id = await madeFor(tx, action, requestId);
+    if (!id) return null;
+    const [m] = await tx.select().from(members).where(eq(members.id, id));
+    const [home] = m ? await tx.select().from(households).where(eq(households.id, m.householdId)) : [];
+    if (!m || m.anonymizedAt || !sameApplicant(home, m, input))
+      throw new AppError('conflict', 'This request was already used for another booking', { reason: ['request_id_reused'] });
+    return id;
+  }
+  /**
+   * Public callers never select an existing household, even when the address matches. With a request ID, requests
+   * that share it take turns on one lock, and a later one gets the member the first made.
+   */
+  async function intake(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, source: c.LeadSource,
+    requestId?: string) {
     return scope(gymId, async tx => {
+      if (requestId) {
+        // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and request ID bound as data.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`public-intake:${gymId}:${action}:${requestId}`}, 0))`);
+        const found = await earlier(tx, input, action, requestId);
+        if (found) return found;
+      }
       const now = clock.now(), householdId = uuidv7(now.getTime()), id = uuidv7(now.getTime());
       await tx.insert(households).values({ id: householdId, gymId, name: input.contact.name, email: input.contact.email,
         phone: input.contact.phone ?? null, address: input.contact.address ?? {}, createdAt: now });
       await tx.insert(members).values({ id, gymId, householdId, ...input.member, email: input.contact.email, status: 'prospect', createdAt: now });
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'household.created', targetType: 'household', targetId: householdId, occurredAt: now });
-      await audit(tx, gymId, action, id);
+      await audit(tx, gymId, action, id, requestId ? { requestId } : undefined);
       await recordLeadIntake(tx, { gymId, memberId: id, source, now });
       return id;
     });
@@ -116,21 +163,29 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       || active.some(t => !accepted.some(a => a.templateId === t.id && a.templateVersion === t.version)))
       throw new AppError('conflict', 'Review all current waivers before submitting');
   }
-  /** A new prospect household, member and lead from a public request, after one participant of the intake ceiling. */
+  /**
+   * A new prospect household, member and lead from a public request, after one participant of the intake ceiling. With
+   * `requestId`, a request that repeats it gets the prospect the first made (after the first commits, when both run at
+   * once), for exactly the same details; a repeat after the first committed spends no more of the ceiling.
+   */
   async function prospect(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, timezone: string,
-    record: { action: string; source: c.LeadSource }) {
+    record: { action: string; source: c.LeadSource; requestId?: string }) {
     applicant(input, timezone);
+    const { requestId } = record;
+    const found = requestId ? await scope(gymId, tx => earlier(tx, input, record.action, requestId)) : null;
+    if (found) return found;
     await reservePublicIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
-    return intake(gymId, input, record.action, record.source);
+    return intake(gymId, input, record.action, record.source, requestId);
   }
   /**
    * Finishes a public admission from `POST /drop-in/signatures`: checks the applicant and signers, that every current
    * template is accepted, and that the images are this admission's own for exactly these details; signs each waiver and
    * makes the prospect a visitor once, audited `action`. The drop-in staff notice follows unless `notice` is false.
+   * With `source`, the admission's `drop_in` lead takes that source as it becomes a visitor, unless staff changed the lead.
    * A replay reuses the signatures and visitor. Returns the member's ID.
    */
   async function completeAdmission(gymId: string, input: Pick<c.PublicDropInRequest, 'contact' | 'member' | 'waivers'>,
-    request: { timezone: string; ipAddress: string; requestId?: string | undefined; action?: string; notice?: boolean }) {
+    request: { timezone: string; ipAddress: string; requestId?: string | undefined; action?: string; notice?: boolean; source?: c.LeadSource }) {
     const { timezone, ipAddress } = request;
     applicant(input, timezone);
     checkSigners(input.waivers);
@@ -152,9 +207,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
         if (!signed.some(s => input.waivers.some(w => w.signatureImageKey === s.key && w.signatureImageHash === s.hash))) return missing();
       }
       const [home] = await tx.select().from(households).where(eq(households.id, m.householdId));
-      if (!home || home.email !== input.contact.email || home.name !== input.contact.name
-        || home.phone !== (input.contact.phone ?? null) || !isDeepStrictEqual(c.readHouseholdAddress(home.address), input.contact.address ?? {})
-        || m.firstName !== input.member.firstName || m.lastName !== input.member.lastName || m.dateOfBirth !== input.member.dateOfBirth) return missing();
+      if (!sameApplicant(home, m, input)) return missing();
     });
     for (const acceptance of input.waivers) {
       await options.waivers.sign(mutation(gymId), { ...acceptance, memberId: id }, { timezone, ipAddress });
@@ -166,6 +219,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       if (m.status === 'visitor') return false;
       await tx.update(members).set({ status: 'visitor', revision: m.revision + 1 }).where(eq(members.id, id));
       await audit(tx, gymId, request.action ?? 'public.drop_in.received', id);
+      if (request.source && request.source !== 'drop_in') await relabelLead(tx, gymId, id, request.source, clock.now());
       return true;
     });
     if (changed) {
