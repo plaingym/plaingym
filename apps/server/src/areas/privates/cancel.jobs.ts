@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq } from 'drizzle-orm';
-import { forGym, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, staffProfiles } from '@plaingym/db';
+import { and, eq, inArray } from 'drizzle-orm';
+import { forGym, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, refunds, staffProfiles } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import {
-  privateCancelEffect, returnedInvoiceOutcome, type PrivateCancelledByKind, type PrivateCancelOutcome,
+  privateCancelEffect, refundReleased, returnedInvoiceOutcome, type PrivateCancelledByKind, type PrivateCancelOutcome,
 } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -13,11 +13,11 @@ import type { AccountService } from '../../infra/auth/accounts.js';
 import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
 import type { JobContext } from '../../infra/jobs/index.js';
 import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type PrivateCancelEmailResult } from '../../emails/privates/cancel.js';
-import { isManualPayment } from '../billing/alerts/refund-owed.js';
+import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
-  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelTerms, privateRefundJob,
-  privateVoidJob, runtimeCancellation, type PrivateCancellation,
+  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
+  privateRefundJob, privateVoidJob, runtimeCancellation, type PrivateCancellation,
 } from './cancel.js';
 
 export interface PrivateCancelNoticesOptions {
@@ -42,8 +42,10 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
   const deliveries = createEmailDeliveries({ scope, clock });
   /**
    * What the booker's email says happened. A credit kept although the cancellation's terms gave it back (its pack was
-   * refunded) doesn't blame the cutoff. A refund names what the gym hands back in person: the invoice's cash, check or
-   * other manual payments, which no processor refunds.
+   * refunded) doesn't blame the cutoff. A refund names what the gym hands back in person: what is still owed back on the
+   * invoice's cash, check or other manual payments, which no processor refunds, so a refund staff already recorded isn't
+   * promised again. The card or bank part is any processor payment with money left after the refunds made before this
+   * cancellation (its own refunds may already be under way).
    */
   async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
     invoiceStatus: string | null): Promise<PrivateCancelEmailResult> {
@@ -53,10 +55,18 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       return !terms.refused && terms.returns ? 'kept_credit_used' : effect;
     }
     if (effect !== 'refunded' || !booking.invoiceId) return effect;
-    const methods = (await scope(gymId, tx => tx.select({ method: payments.method }).from(payments)
-      .where(eq(payments.invoiceId, booking.invoiceId!)))).map(row => row.method);
-    if (!methods.some(isManualPayment)) return effect;
-    return methods.every(isManualPayment) ? 'refunded_in_person' : 'refunded_partly_in_person';
+    const invoiceId = booking.invoiceId, cancelledAt = booking.cancelledAt;
+    const { owed, processorLeft } = await scope(gymId, async tx => {
+      const processor = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId))).filter(row => !isManualPayment(row.method));
+      const earlier = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
+        .filter(refund => refund.reason !== privateCancelReason && !refundReleased(refund)
+          && (!cancelledAt || refund.createdAt < cancelledAt)) : [];
+      const processorLeft = processor.some(row => row.amountCents
+        > earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0));
+      return { owed: (await manualPaymentsOwed(tx, invoiceId)).amountCents, processorLeft };
+    });
+    if (owed <= 0) return effect;
+    return processorLeft ? 'refunded_partly_in_person' : 'refunded_in_person';
   }
   async function send(payload: unknown, context: JobContext) {
     const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;

@@ -5,16 +5,31 @@ import { memberRequest } from '../../members/api.js';
 /** The most bookings one range shows: the server's page size times the pages followed. */
 export const listCap = 1000;
 export const privateLessonsClient = {
-  /** Every booking starting in [from, to), following the server's pages up to `listCap`. */
+  /**
+   * Every booking starting in [from, to), following the server's pages up to `listCap`; `more` when the tenth page was
+   * full and the server has more than were read.
+   */
   async list(from: string, to: string, signal?: AbortSignal) {
     const rows: c.StaffPrivateBooking[] = [];
+    let total = 0;
     for (let offset = 0; offset < listCap; offset += 100) {
       const params = new URLSearchParams({ from, to, limit: '100', offset: String(offset) });
       const page = await memberRequest(c.staffPrivateBookingListResponseSchema, `${c.privatesListContracts.list.path}?${params}`, 'GET', undefined, signal);
       rows.push(...page.data);
-      if (offset + page.data.length >= page.pagination.total || !page.data.length) return { rows, total: page.pagination.total };
+      total = page.pagination.total;
+      if (offset + page.data.length >= total || !page.data.length) return { rows, total, more: false };
     }
-    return { rows, total: rows.length };
+    return { rows, total, more: total > rows.length };
+  },
+  /** Every private lesson instructor, active or not, following the server's pages. */
+  async instructors(signal?: AbortSignal) {
+    const rows: c.PrivateInstructor[] = [];
+    for (let offset = 0; ; offset += 100) {
+      const params = new URLSearchParams({ limit: '100', offset: String(offset) });
+      const page = await memberRequest(c.privateInstructorListResponseSchema, `${c.privatesCatalogContracts.listInstructors.path}?${params}`, 'GET', undefined, signal);
+      rows.push(...page.data);
+      if (offset + page.data.length >= page.pagination.total || !page.data.length) return rows;
+    }
   },
   async mark(booking: c.StaffPrivateBooking, status: c.PrivateAttendanceRequest['status']) {
     return (await memberRequest(c.staffPrivateBookingResponseSchema, `/api/privates/bookings/${booking.id}/attendance`, 'POST',
@@ -32,5 +47,6 @@ export function cancelPreview(booking: c.StaffPrivateBooking, by: c.PrivateCance
   const decision = c.privateCancelDecision({ status: booking.status, startsAt: new Date(booking.startsAt), endsAt: new Date(booking.endsAt),
     cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: booking.lateCancelKeeps }, by, now);
   if (decision.refused) return null;
-  return c.privateCancelEffect(c.privateCancelOutcomeFor(decision.returns, booking.payment, booking.invoiceStatus), booking.payment, booking.invoiceStatus);
+  return c.privateCancelEffect(c.privateCancelOutcomeFor(decision.returns, booking.payment, booking.invoiceStatus, booking.creditExpired),
+    booking.payment, booking.invoiceStatus);
 }

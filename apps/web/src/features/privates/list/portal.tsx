@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { portalPrivatesListContracts, privateCancelDecision, type PortalPrivateCancelOutcome, type PrivateBooking } from '@plaingym/shared/contracts';
+import {
+  portalPrivatesListContracts, privateCancelDecision, type HouseholdPrivateBooking as PrivateBooking, type PortalPrivateCancelOutcome,
+} from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
 import { t } from '../../../lib/i18n.js';
@@ -21,18 +23,21 @@ type ListAnswer = ReturnType<typeof portalPrivatesListContracts.list.response.pa
 type CancelAnswer = ReturnType<typeof portalPrivatesListContracts.cancel.response.parse>;
 /** The portal's calls, each checked to answer for the open household. */
 export interface PortalPrivatesClient {
-  list(scope: PortalScope): Promise<PrivateBooking[]>;
+  /** The household's bookings up to `listCap`; `more` when the tenth page was full and the server has more. */
+  list(scope: PortalScope): Promise<{ rows: PrivateBooking[]; more: boolean }>;
   cancel(scope: PortalScope, bookingId: string): Promise<CancelAnswer['data']>;
 }
 export const portalPrivatesClient: PortalPrivatesClient = {
   async list(scope) {
     const rows: PrivateBooking[] = [];
+    let total = 0;
     for (let offset = 0; offset < listCap; offset += 100) {
       const page: ListAnswer = scope.own(await scope.call(portalPrivatesListContracts.list, undefined, undefined, { limit: 100, offset }));
       rows.push(...page.data);
-      if (offset + page.data.length >= page.pagination.total || !page.data.length) break;
+      total = page.pagination.total;
+      if (offset + page.data.length >= total || !page.data.length) return { rows, more: false };
     }
-    return rows;
+    return { rows, more: total > rows.length };
   },
   async cancel(scope, bookingId) {
     return scope.own(await scope.call(portalPrivatesListContracts.cancel, undefined, { bookingId })).data;
@@ -45,20 +50,24 @@ export const mayCancel = (booking: PrivateBooking, now: Date) => privateCancelDe
 /**
  * What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as
  * one sentence. A lesson another household paid for shows no payment and its cancel answers only `cancelled`, so it
- * reads from what the booking recorded, never saying whether it was a credit or an invoice. A credit kept may have come
- * from a pack that expired or was refunded, not a late cancellation, so it doesn't name the cutoff.
+ * reads from what the booking recorded, never saying whether it was a credit or an invoice. A credit kept whose pack
+ * had expired by the cancellation says so; any other credit kept may have come from a pack that was refunded, not a
+ * late cancellation, so it doesn't name the cutoff. A payment coming back never says how: one paid at the gym is
+ * handed back there.
  */
 function outcomeText(outcome: PortalPrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
   const recorded = outcome === 'recorded' || outcome === 'cancelled';
   const kept = outcome === 'kept' || outcome === 'expired' || (recorded && booking.cancelReturned === false);
   if (booking.payment === null) return text(kept ? 'portalOutcome.keptUnknown' : 'portalOutcome.returnedUnknown');
-  if (outcome === 'expired') return text('portalOutcome.expired');
+  if (outcome === 'expired' || (recorded && kept && booking.payment === 'credit' && booking.creditExpired)) return text('portalOutcome.expired');
   if (kept) return text(booking.payment === 'credit' ? 'portalOutcome.keptCredit' : 'portalOutcome.kept');
   if (outcome === 'returned') return text('portalOutcome.returned');
+  if (outcome === 'refunded') return text('portalOutcome.refunded');
   return text(booking.payment === 'credit' ? 'portalOutcome.returned' : 'portalOutcome.returnedPayment');
 }
-const previewKey = (booking: PrivateBooking) =>
-  booking.payment === null ? 'portalPreview.unknown' : booking.payment === 'credit' ? 'portalPreview.credit' : 'portalPreview.payment';
+/** The dialog only opens before the cutoff, when the credit or payment comes back, unless the credit's pack has expired. */
+const previewKey = (booking: PrivateBooking) => booking.payment === null ? 'portalPreview.unknown'
+  : booking.payment !== 'credit' ? 'portalPreview.payment' : booking.creditExpired ? 'portalPreview.expired' : 'portalPreview.credit';
 const upcomingStatuses = new Set(['held', 'confirmed']);
 
 export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => new Date() }: { client?: PortalPrivatesClient; now?: () => Date }) {
@@ -70,10 +79,10 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
   if (!list.data) return list.isPending || scope.settling ? <LoadingState />
     : <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />;
-  const at = now(), members = new Set(list.data.map(row => row.memberId)).size;
-  const upcoming = list.data.filter(row => upcomingStatuses.has(row.status) && Date.parse(row.endsAt) > at.getTime())
+  const at = now(), { rows, more } = list.data, members = new Set(rows.map(row => row.memberId)).size;
+  const upcoming = rows.filter(row => upcomingStatuses.has(row.status) && Date.parse(row.endsAt) > at.getTime())
     .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
-  const past = list.data.filter(row => !upcoming.includes(row));
+  const past = rows.filter(row => !upcoming.includes(row));
   const card = (booking: PrivateBooking) => <li key={booking.id} className="space-y-2 rounded-xl border border-border p-4">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 space-y-1">
@@ -99,6 +108,7 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
     </PageSection>
     <PageSection title={text('past')}>
       {past.length ? <ul className="space-y-3">{past.map(card)}</ul> : <EmptyState title={text('noPast')} />}
+      {more && <Alert variant="warning">{text('portalMoreNotShown')}</Alert>}
     </PageSection>
     {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} onClose={() => setCancelling(null)}
       cancel={() => client.cancel(scope, cancelling.id)}

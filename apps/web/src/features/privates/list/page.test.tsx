@@ -9,7 +9,7 @@ import type { StaffPrivateBooking } from '@plaingym/shared/contracts';
 import { visibleAdminNavigation } from '../../../app/admin-shell.js';
 import { ApiError } from '../../../lib/api.js';
 import { createRegistries } from '../../../lib/registries.js';
-import { cancelPreview, type PrivateLessonsClient } from './api.js';
+import { cancelPreview, privateLessonsClient, type PrivateLessonsClient } from './api.js';
 import { PrivateLessonsWorkspace } from './page.js';
 import { registration } from './registrations.js';
 
@@ -23,11 +23,13 @@ function booking(n: number, extra: Partial<StaffPrivateBooking> = {}): StaffPriv
     lessonTypeId: id(300), lessonTypeName: 'One-to-one', startsAt, endsAt: new Date(Date.parse(startsAt) + hours(1)).toISOString(),
     status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null, holdExpiresAt: null,
     cutoffAt: new Date(Date.parse(startsAt) - hours(24)).toISOString(), cancelReturned: null, revision: 1, lateCancelKeeps: true,
-    invoiceStatus: null, cancelledAt: null, cancelledByKind: null, ...extra };
+    invoiceStatus: null, cancelledAt: null, cancelledByKind: null, creditExpired: false, ...extra };
 }
-function fixture(rows: StaffPrivateBooking[]) {
+const instructor = (n: number, displayName: string) => ({ id: id(n), staffProfileId: id(400 + n), displayName, active: true, revision: 1 });
+function fixture(rows: StaffPrivateBooking[], instructors = [instructor(200, 'Ana Coach')]) {
   const client = {
-    list: vi.fn(async () => ({ rows, total: rows.length })),
+    list: vi.fn(async () => ({ rows, total: rows.length, more: false })),
+    instructors: vi.fn(async () => instructors),
     mark: vi.fn(async (row: StaffPrivateBooking, status: 'attended' | 'no_show') => ({ ...row, status, revision: row.revision + 1 })),
     cancel: vi.fn(async (row: StaffPrivateBooking) => ({ booking: { ...row, status: 'cancelled' as const, cancelReturned: true }, outcome: 'returned' as const })),
   };
@@ -51,6 +53,45 @@ describe('private lessons list', () => {
     await userEvent.selectOptions(screen.getByLabelText('Instructor'), 'Sam Coach');
     expect(screen.queryByText('Student: Robin Lee1')).toBeNull();
     expect(screen.getByText('Student: Kim Lee2')).toBeDefined();
+  });
+  it('offers every instructor in the filter, also one with no lesson in the range', async () => {
+    const client = fixture([booking(1)], [instructor(200, 'Ana Coach'), instructor(202, 'Lee Idle')]);
+    mount(client);
+    await screen.findByText('Student: Robin Lee1');
+    await waitFor(() => expect(within(screen.getByLabelText('Instructor')).getByRole('option', { name: 'Lee Idle' })).toBeDefined());
+    await userEvent.selectOptions(screen.getByLabelText('Instructor'), 'Lee Idle');
+    expect(screen.queryByText('Student: Robin Lee1')).toBeNull();
+    // Without the instructors (private lessons off), the range's own instructors are still offered.
+    cleanup();
+    const off = fixture([booking(1)]);
+    off.instructors.mockRejectedValue(new ApiError(404, 'not_found', []));
+    mount(off);
+    await screen.findByText('Student: Robin Lee1');
+    expect(within(screen.getByLabelText('Instructor')).getByRole('option', { name: 'Ana Coach' })).toBeDefined();
+  });
+  it('reads at most ten pages and says when the server has more', async () => {
+    const pages = (total: number) => vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const offset = Number(new URL(String(input), 'http://localhost').searchParams.get('offset'));
+      const data = Array.from({ length: Math.min(100, total - offset) }, (_, n) => booking(offset + n + 1));
+      return new Response(JSON.stringify({ data, pagination: { limit: 100, offset, total } }), { headers: { 'Content-Type': 'application/json' } });
+    });
+    const full = pages(1001);
+    const answer = await privateLessonsClient.list('2027-03-08T00:00:00.000Z', '2027-03-15T00:00:00.000Z');
+    expect([answer.rows.length, answer.more, full.mock.calls.length]).toEqual([1000, true, 10]);
+    full.mockRestore();
+    pages(1000);
+    expect((await privateLessonsClient.list('2027-03-08T00:00:00.000Z', '2027-03-15T00:00:00.000Z')).more).toBe(false);
+  });
+  it('says when a range has more lessons than it shows', async () => {
+    const rows = [booking(1), booking(2)];
+    const client = fixture(rows);
+    client.list.mockResolvedValue({ rows, total: 1001, more: true });
+    mount(client);
+    expect(await screen.findByText('More lessons aren\'t shown; narrow the dates.')).toBeDefined();
+    cleanup();
+    mount(fixture([booking(1)]));
+    await screen.findByText('Student: Robin Lee1');
+    expect(screen.queryByText(/More lessons aren't shown/)).toBeNull();
   });
   it('refuses a range longer than the server reads, and shows an empty range', async () => {
     mount(fixture([]));
@@ -122,7 +163,35 @@ describe('private lessons list', () => {
       booking(2, { status: 'cancelled', cancelReturned: true, cancelledByKind: 'gym', payment: 'invoice', invoiceStatus: 'refunded' })]));
     expect(await screen.findByText('The invoice is still owed.')).toBeDefined();
     expect(screen.getByText('Cancelled by the gym')).toBeDefined();
-    expect(screen.getByText('The payment is refunded in full.')).toBeDefined();
+    expect(screen.getByText('Any payment for it comes back.')).toBeDefined();
+  });
+  it('previews an expired credit, and reads it as expired after a reload', async () => {
+    const expired = booking(1, { creditExpired: true });
+    expect(cancelPreview(expired, 'staff', now)).toBe('expired');
+    expect(cancelPreview(expired, 'gym', now)).toBe('expired');
+    // After the cutoff with a late cancellation keeping it, the credit stays used either way.
+    expect(cancelPreview(expired, 'staff', new Date(now.getTime() + hours(30)))).toBe('kept_credit');
+    const client = fixture([expired]);
+    client.cancel.mockResolvedValueOnce({ booking: { ...expired, status: 'cancelled', cancelReturned: false }, outcome: 'expired' } as never);
+    mount(client);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    expect(within(screen.getByRole('dialog')).getByText('The credit\'s pack has expired, so the credit won\'t be returned.')).toBeDefined();
+    cleanup();
+    mount(fixture([booking(1, { status: 'cancelled', cancelReturned: false, cancelledByKind: 'staff', creditExpired: true }),
+      booking(2, { status: 'cancelled', cancelReturned: false, cancelledByKind: 'staff' })]));
+    expect(await within(await waitFor(() => item('Robin Lee1'))).findByText('The credit had expired, so it wasn\'t returned.')).toBeDefined();
+    expect(within(item('Robin Lee2')).getByText('The credit stays used.')).toBeDefined();
+  });
+  it('says a cash-paid lesson\'s payment comes back, not that it is refunded in full', async () => {
+    const cash = booking(1, { payment: 'invoice', invoiceStatus: 'paid', invoiceId: id(500) });
+    const client = fixture([cash]);
+    client.cancel.mockResolvedValueOnce({ booking: { ...cash, status: 'cancelled', cancelReturned: true }, outcome: 'refunded' } as never);
+    mount(client);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    expect(within(screen.getByRole('dialog')).getByText('Any payment for it will come back.')).toBeDefined();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
+    expect(await screen.findByText('Lesson cancelled. Any payment for it comes back.')).toBeDefined();
+    expect(screen.queryByText(/refunded in full/)).toBeNull();
   });
   it('is listed for every staff role that teaches, and the portal page only with private lessons on', () => {
     const registries = createRegistries();

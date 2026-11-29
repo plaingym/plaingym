@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, households, leads, members, privateAvailabilityWindows, privateBookings, uuidv7, waiverSignatures } from '@plaingym/db';
+import { auditEvents, households, invoices, leads, members, privateAvailabilityWindows, privateBookings, uuidv7, waiverSignatures } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createApp } from '../../app.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
@@ -451,6 +451,24 @@ describe('the signed cancel link', () => {
     const again = await f.call('/privates/cancel/' + token, { method: 'POST' });
     expect(again.status).toBe(409);
     expect(await again.text()).toContain('This lesson was cancelled');
+  });
+
+  it('says a lesson paid at the gym in cash comes back, never that it is refunded in full', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' });
+    const { row, token } = await confirmed(f);
+    const [invoice] = await db.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, row.invoiceId!)));
+    await f.paymentService.manualPayment(f.staffContext, row.invoiceId!, { amountCents: invoice!.amountCents, currency: invoice!.currency, method: 'cash',
+      reference: null, paidAt: f.clock.now().toISOString() });
+    const offer = await (await f.call('/privates/cancel/' + token)).text();
+    expect(offer).toContain('any payment for it comes back');
+    expect(offer).not.toContain('refunded in full');
+    const done = await f.call('/privates/cancel/' + token, { method: 'POST' });
+    expect(done.status).toBe(200);
+    const text = await done.text();
+    expect(text).toContain('Any payment for it comes back.');
+    expect(text).not.toContain('refunded in full');
+    // The cash stays recorded as paid: the gym hands it back.
+    expect((await f.read()).bookings.find(b => b.id === row.id)).toMatchObject({ status: 'cancelled', cancelReturned: true });
   });
 
   it('refuses after the cutoff with "Contact the gym to change this lesson."', async () => {

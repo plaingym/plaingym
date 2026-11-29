@@ -126,6 +126,23 @@ describe('cancelling a private lesson', () => {
     const [queued] = f.jobs.jobs.filter(job => job.name === sendAlertJob);
     await alerts.send(queued!.payload, { jobId: queued!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
     expect(f.email.messages.filter(message => message.to === 'desk@example.invalid')).toEqual([]);
+    // The student's email doesn't promise to hand back what staff already handed back.
+    await f.run(privateCancelNoticeJob);
+    const booker = f.email.messages.filter(message => message.to === 'robin@example.invalid').map(message => flat(message.text));
+    expect(booker).toHaveLength(1);
+    expect(booker[0]).not.toContain('in person');
+  });
+  it('still tells the booker the gym refunds in person while part of the cash is owed back', async () => {
+    const f = await cancelFixture(db), row = await f.invoiceBooking('open');
+    await f.payments.manualPayment(f.context, row.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'cash', reference: null, paidAt: fixtureNow.toISOString() });
+    const [cash] = await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, row.invoiceId!)));
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateRefundJob);
+    // Staff hand back part of it before the notice goes; the rest is still owed back.
+    await f.payments.refund(f.context, cash!.id, { amountCents: 3000, currency: 'USD', reason: 'Handed back' });
+    await f.run(privateCancelNoticeJob);
+    const booker = f.email.messages.filter(message => message.to === 'robin@example.invalid').map(message => flat(message.text));
+    expect(booker).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
   });
   it('resends its own refund still pending after a lost answer under the same key, and never refunds twice', async () => {
     const f = await cancelFixture(db), row = await f.invoiceBooking('paid');

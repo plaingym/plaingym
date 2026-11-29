@@ -10,7 +10,7 @@ import { createApp } from '../../core/app.js';
 import type { Principal } from '../../core/context.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { createPortalAuthorization } from '../portal/auth.permissions.js';
-import { cancelFixture, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
+import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
 import { createPortalPrivatesService, createPrivatesListService, privateBookingMarked, type PortalPrivatesOptions } from './list.js';
 import { createPrivatesListRoutes } from './list.routes.js';
 
@@ -19,7 +19,8 @@ const range = '?from=2027-03-01T00:00:00Z&to=2027-03-31T00:00:00Z';
 function server(f: CancelFixture, principal: Principal, modules: readonly string[] = ['privates'], portal: PortalPrivatesOptions = {}) {
   const households = createMemberHouseholdContext(db.forGym);
   const routes = createPrivatesListRoutes({ list: createPrivatesListService({ scope: db.forGym, clock: f.clock }),
-    portal: createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, cancellation: () => f.cancellation, ...portal }),
+    portal: createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, cancellation: () => f.cancellation,
+      clock: f.clock, ...portal }),
     cancellation: () => f.cancellation });
   return createApp({ clock: f.clock, skipSetup: true, origin: 'http://localhost', contributions: { routes },
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set(modules) } }); await next(); },
@@ -145,6 +146,57 @@ describe('private lesson staff routes', () => {
     expect(await ids(await call(app, 'list', theirs.id))).toEqual([]);
     expect((await send(server(a, payer(a)), 'POST', `/api/portal/privates/bookings/${theirs.id}/cancel`, undefined, a.home.id)).status).toBe(404);
     expect((await b.read.booking(theirs.id)).status).toBe('confirmed');
+  });
+});
+
+describe('a credit whose pack has expired', () => {
+  type Row = { id: string; status: string; payment: string | null; cancelReturned: boolean | null; creditExpired: boolean | null };
+  const read = async (response: Response) => ((await response.json()) as { data: Row[] }).data;
+  const byId = (rows: Row[], id: string) => rows.find(row => row.id === id);
+  it('reads as expired to staff and the household that paid, before and after a cancellation', async () => {
+    const f = await cancelFixture(db), expiry = new Date(fixtureNow.getTime() + hours(1));
+    // Spent while the lot was usable; the lot expires an hour later.
+    const robin = await f.creditBooking({}, expiry), kim = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id }, expiry);
+    const lasting = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(2)), endsAt: new Date(lessonStart.getTime() + hours(3)) });
+    const invoiced = await f.invoiceBooking('open', { instructorId: f.otherInstructor.id, startsAt: new Date(lessonStart.getTime() + hours(4)),
+      endsAt: new Date(lessonStart.getTime() + hours(5)) });
+    const owner = () => server(f, staff(f, 'owner'));
+    expect((await read(await owner().request(privatesListContracts.list.path + range))).map(row => [row.id, row.creditExpired]).sort())
+      .toEqual([[robin.id, false], [kim.id, false], [lasting.id, false], [invoiced.id, false]].sort());
+    // A day later, before the cutoff: the upcoming bookings' lots have expired.
+    f.clock.set(new Date(fixtureNow.getTime() + hours(23)));
+    const staffRows = await read(await owner().request(privatesListContracts.list.path + range));
+    expect([robin.id, kim.id, lasting.id, invoiced.id].map(id => byId(staffRows, id)?.creditExpired)).toEqual([true, true, false, false]);
+    const portalRows = await read(await server(f, payer(f)).request('/api/portal/privates/bookings'));
+    expect([robin.id, kim.id, lasting.id, invoiced.id].map(id => byId(portalRows, id)?.creditExpired)).toEqual([true, true, false, false]);
+    // Cancelled by staff and by the booker: the credit isn't returned, and the lists still say why after a reload.
+    const cancelled = await (await send(owner(), 'POST', `/api/privates/bookings/${robin.id}/cancel`, { by: 'gym', revision: robin.revision })).json();
+    expect(cancelled).toMatchObject({ data: { outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false, creditExpired: true } } });
+    const portalCancel = await (await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${kim.id}/cancel`, undefined, f.home.id)).json();
+    expect(portalCancel).toMatchObject({ data: { outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false, creditExpired: true } } });
+    expect(portalPrivatesListContracts.cancel.response.safeParse(portalCancel).success).toBe(true);
+    const after = await read(await owner().request(privatesListContracts.list.path + range));
+    expect(byId(after, robin.id)).toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: true });
+    expect(byId(after, kim.id)).toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: true });
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), robin.id))
+      .toMatchObject({ status: 'cancelled', cancelReturned: false, creditExpired: true });
+  });
+  it('doesn\'t say to a household that didn\'t pay whether the credit expired', async () => {
+    // Booked and paid by the other household before Robin moved in.
+    const f = await cancelFixture(db), moved = await f.creditBooking({ householdId: f.otherHome.id }, new Date(fixtureNow.getTime() + hours(1)));
+    f.clock.set(new Date(fixtureNow.getTime() + hours(23)));
+    expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), moved.id)).toMatchObject({ payment: null, creditExpired: null });
+    const body = await (await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${moved.id}/cancel`, undefined, f.home.id)).json();
+    expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { cancelReturned: false, creditExpired: null } } });
+    expect(byId(await read(await server(f, staff(f, 'owner')).request(privatesListContracts.list.path + range)), moved.id))
+      .toMatchObject({ cancelReturned: false, creditExpired: true });
+  });
+  it('doesn\'t read as expired for a credit returned before its pack expired', async () => {
+    const f = await cancelFixture(db), robin = await f.creditBooking({}, new Date(fixtureNow.getTime() + hours(1)));
+    await send(server(f, staff(f, 'owner')), 'POST', `/api/privates/bookings/${robin.id}/cancel`, { by: 'staff', revision: robin.revision });
+    f.clock.set(new Date(fixtureNow.getTime() + hours(23)));
+    const rows = await read(await server(f, staff(f, 'owner')).request(privatesListContracts.list.path + range));
+    expect(byId(rows, robin.id)).toMatchObject({ status: 'cancelled', cancelReturned: true, creditExpired: false });
   });
 });
 

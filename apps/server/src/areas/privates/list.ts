@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gte, lt, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lt, type SQL } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Self-join aliases of private_credit_entries (a booking's use row and its lot); no raw SQL.
+import { alias } from 'drizzle-orm/pg-core';
 import {
-  auditActor, forGym, forHousehold, invoices, members, privateBookings, privateInstructors, privateLessonTypes, RevisionConflictError,
-  staffProfiles, writeAudit, type Transaction,
+  auditActor, forGym, forHousehold, invoices, members, privateBookings, privateCreditEntries, privateInstructors, privateLessonTypes,
+  RevisionConflictError, staffProfiles, writeAudit, type Transaction,
 } from '@plaingym/db';
 import { AppError, canMember, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
 import {
-  portalPrivateBookingListQuerySchema, privateAttendanceRequestSchema, privateBookingListQuerySchema, privateBookingSchema,
-  staffPrivateBookingSchema, type PortalPrivateBookingListQuery, type PrivateAttendanceRequest, type PrivateBooking,
+  householdPrivateBookingSchema, portalPrivateBookingListQuerySchema, privateAttendanceRequestSchema, privateBookingListQuerySchema,
+  staffPrivateBookingSchema, type HouseholdPrivateBooking, type PortalPrivateBookingListQuery, type PrivateAttendanceRequest,
   type PortalPrivateCancelOutcome, type PrivateBookingListQuery, type StaffPrivateBooking,
 } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -22,19 +24,32 @@ export const privateBookingMarked = 'privates.booking.marked';
 export interface PrivatesViewer { readonly gymId: string; readonly userId: string; readonly roles: readonly StaffRole[] }
 
 const iso = (value: Date | null) => value?.toISOString() ?? null;
+/**
+ * Whether the pack lot of the credit a booking spent has expired: by its cancellation for a cancelled booking, by `now`
+ * otherwise. A lot is unusable from its exact expiry instant, as a cancellation decides it.
+ */
+export const privateCreditExpired = (lotExpiresAt: Date | null, cancelledAt: Date | null, now: Date) =>
+  lotExpiresAt !== null && lotExpiresAt <= (cancelledAt ?? now);
 const instructorProfiles = and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId));
+const creditUse = alias(privateCreditEntries, 'private_credit_use'), creditLot = alias(privateCreditEntries, 'private_credit_lot');
 function staffBookingQuery(tx: Transaction) {
   return tx.select({ booking: privateBookings, memberFirstName: members.firstName, memberLastName: members.lastName,
-    instructorDisplayName: staffProfiles.displayName, lessonTypeName: privateLessonTypes.name, invoiceStatus: invoices.status })
+    instructorDisplayName: staffProfiles.displayName, lessonTypeName: privateLessonTypes.name, invoiceStatus: invoices.status,
+    creditExpiresAt: creditLot.expiresAt })
     .from(privateBookings)
     .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
     .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
     .innerJoin(staffProfiles, instructorProfiles)
     .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
-    .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)));
+    .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
+    // The credit the booking spent (at most one `use` row) and the lot it came from.
+    .leftJoin(creditUse, and(eq(creditUse.gymId, privateBookings.gymId), eq(creditUse.memberId, privateBookings.memberId),
+      eq(creditUse.bookingId, privateBookings.id), eq(creditUse.kind, 'use')))
+    .leftJoin(creditLot, and(eq(creditLot.gymId, creditUse.gymId), eq(creditLot.memberId, creditUse.memberId),
+      eq(creditLot.id, creditUse.lotId), isNull(creditLot.lotId)));
 }
 type StaffRow = Awaited<ReturnType<ReturnType<typeof staffBookingQuery>['where']>>[number];
-function staffView(row: StaffRow): StaffPrivateBooking {
+function staffView(row: StaffRow, now: Date): StaffPrivateBooking {
   const { booking } = row;
   return staffPrivateBookingSchema.parse({ id: booking.id, memberId: booking.memberId, memberFirstName: row.memberFirstName,
     memberLastName: row.memberLastName, instructorId: booking.instructorId, instructorDisplayName: row.instructorDisplayName,
@@ -43,12 +58,12 @@ function staffView(row: StaffRow): StaffPrivateBooking {
     currency: booking.currency, invoiceId: booking.invoiceId, holdExpiresAt: iso(booking.holdExpiresAt),
     cutoffAt: privateCutoffAt(booking).toISOString(), cancelReturned: booking.cancelReturned, revision: booking.revision,
     lateCancelKeeps: booking.ruleLateCancelKeeps, invoiceStatus: row.invoiceStatus, cancelledAt: iso(booking.cancelledAt),
-    cancelledByKind: booking.cancelledByKind });
+    cancelledByKind: booking.cancelledByKind, creditExpired: privateCreditExpired(row.creditExpiresAt, booking.cancelledAt, now) });
 }
-/** One booking as staff see it, inside the caller's transaction. */
-export async function readStaffBooking(tx: Transaction, bookingId: string): Promise<StaffPrivateBooking> {
+/** One booking as staff see it at `now`, inside the caller's transaction. */
+export async function readStaffBooking(tx: Transaction, bookingId: string, now: Date): Promise<StaffPrivateBooking> {
   const [row] = await staffBookingQuery(tx).where(eq(privateBookings.id, bookingId));
-  return staffView(row ?? notFound());
+  return staffView(row ?? notFound(), now);
 }
 /** The instructor row of the viewer's own staff profile, or null when they don't teach privates. */
 async function ownInstructor(tx: Transaction, viewer: PrivatesViewer) {
@@ -86,11 +101,12 @@ export function createPrivatesListService(options: PrivatesListOptions = {}) {
           query.status ? eq(privateBookings.status, query.status) : undefined);
         const rows = await staffBookingQuery(tx).where(where).orderBy(asc(privateBookings.startsAt), asc(privateBookings.id))
           .limit(query.limit).offset(query.offset);
-        return { data: rows.map(staffView), pagination: { ...page, total: await tx.$count(privateBookings, where) } };
+        const now = clock.now();
+        return { data: rows.map(row => staffView(row, now)), pagination: { ...page, total: await tx.$count(privateBookings, where) } };
       });
     },
     async get(viewer: PrivatesViewer, bookingId: string) {
-      return scope(viewer.gymId, async tx => readStaffBooking(tx, (await reachable(tx, viewer, bookingId)).id));
+      return scope(viewer.gymId, async tx => readStaffBooking(tx, (await reachable(tx, viewer, bookingId)).id, clock.now()));
     },
     /**
      * Marks a started private lesson attended or no-show, from confirmed or from the other mark. A private lesson is never
@@ -108,35 +124,37 @@ export function createPrivatesListService(options: PrivatesListOptions = {}) {
           .where(eq(privateBookings.id, booking.id));
         await writeAudit(tx, { gymId: viewer.gymId, ...auditActor({ kind: 'user', userId: viewer.userId }), action: privateBookingMarked,
           targetType: 'private_booking', targetId: booking.id, before: { status: booking.status }, after: { status: request.status }, occurredAt: now });
-        return readStaffBooking(tx, booking.id);
+        return readStaffBooking(tx, booking.id, now);
       });
     },
     /** The viewer's read of a booking after a change, as the routes answer it. */
-    view: (gymId: string, bookingId: string) => scope(gymId, tx => readStaffBooking(tx, bookingId)),
+    view: (gymId: string, bookingId: string) => scope(gymId, tx => readStaffBooking(tx, bookingId, clock.now())),
   };
 }
 export type PrivatesListService = ReturnType<typeof createPrivatesListService>;
 
-const bookingKeys = Object.keys(privateBookingSchema.shape);
+const bookingKeys = Object.keys(householdPrivateBookingSchema.shape);
 /** Only the fields a household sees. */
 const householdFields = (value: object) => Object.fromEntries(bookingKeys.map(key => [key, (value as Record<string, unknown>)[key]]));
 type HouseholdRow = Awaited<ReturnType<HouseholdQueries['privateBookingPage']>>['rows'][number];
 /**
- * A household's view of a booking as `privateBookingPage` reads it: the price and payment only for the household that
- * paid, and the invoice, the payer's, only for a payer login of that household.
+ * A household's view of a booking as `privateBookingPage` reads it at `now`: the price and payment, and whether the
+ * credit's pack has expired, only for the household that paid, and the invoice, the payer's, only for a payer login of
+ * that household.
  */
-const householdView = (row: HouseholdRow): PrivateBooking => privateBookingSchema.parse(householdFields({ ...row,
-  startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString() }));
+const householdView = (row: HouseholdRow, now: Date): HouseholdPrivateBooking => householdPrivateBookingSchema.parse(householdFields({ ...row,
+  startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString(),
+  creditExpired: row.paidHere ? privateCreditExpired(row.creditExpiresAt, row.cancelledAt, now) : null }));
 
 export interface PortalPrivatesOptions {
   scope?: typeof forGym; households?: MemberHouseholdContext; householdScope?: typeof forHousehold;
-  cancellation?: () => PrivateCancellation;
+  cancellation?: () => PrivateCancellation; clock?: Clock;
 }
 /** The portal's private lessons: read through the household scope, and only the grant's members. */
 export function createPortalPrivatesService(options: PortalPrivatesOptions = {}) {
   const households = options.households ?? createMemberHouseholdContext(options.scope);
   const read = householdReader(options.householdScope ?? forHousehold);
-  const cancellation = options.cancellation ?? runtimeCancellation;
+  const cancellation = options.cancellation ?? runtimeCancellation, clock = options.clock ?? defaultClock;
   /** The members this login may see the privates of: their own, and every visible one when they may see the household's. */
   async function membersFor(identity: PortalIdentity, memberId?: string) {
     const context = await households.resolve(identity);
@@ -154,20 +172,21 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
       const query = portalPrivateBookingListQuerySchema.parse(input);
       const { memberIds } = await membersFor(identity, query.memberId);
       const { rows, total } = await read(identity, queries => queries.privateBookingPage({ memberIds }, query));
-      return { data: rows.map(householdView), pagination: { limit: query.limit, offset: query.offset, total } };
+      const now = clock.now();
+      return { data: rows.map(row => householdView(row, now)), pagination: { limit: query.limit, offset: query.offset, total } };
     },
     /**
      * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the
      * answer; the grant is checked again in the cancelling transaction. A household that didn't pay for the lesson reads
      * only `cancelled`: what the cancellation did says how it was paid.
      */
-    async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: PrivateBooking; outcome: PortalPrivateCancelOutcome }> {
+    async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: HouseholdPrivateBooking; outcome: PortalPrivateCancelOutcome }> {
       const { memberIds } = await membersFor(identity);
       const found = await householdBooking(identity, memberIds, bookingId);
       const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId: found.id, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
       // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows them.
-      const { status, cancelReturned, revision, holdExpiresAt } = result.booking;
-      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt }),
+      const { status, cancelReturned, revision, holdExpiresAt, cancelledAt } = result.booking;
+      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt, cancelledAt }, clock.now()),
         outcome: found.paidHere ? result.outcome : 'cancelled' };
     },
   };

@@ -154,7 +154,7 @@ describe('portal private lesson booking', () => {
 });
 
 describe('the private lessons list', () => {
-  const list = { list: vi.fn(async () => []), cancel: vi.fn() };
+  const list = { list: vi.fn(async () => ({ rows: [], more: false })), cancel: vi.fn() };
   function mountList() {
     const cache = portalTestCache('gym', 'user', 'household', { defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={cache}><PortalPrivatesPage client={list as unknown as PortalPrivatesClient} /></QueryClientProvider>);

@@ -175,13 +175,16 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     inArray(privateBookings.memberId, memberIds), inArray(privateBookings.memberId, [...requested]), ...rest);
   /**
    * A household's private lesson rows: the price and how it was paid only for the household that paid, and the invoice,
-   * the payer's, only for a payer login of that household. `paidHere` says whether this household paid.
+   * the payer's, only for a payer login of that household. `paidHere` says whether this household paid. `creditExpiresAt`
+   * is when the pack lot of the credit the booking spent expires, only for the household that paid (null otherwise, and
+   * for a lot that never expires or a booking that spent no credit).
    */
   function privateBookingRows(where: SQL | undefined) {
     const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
     const invoiceId = grant.invoices.kind === 'all'
       ? sql<string | null>`case when ${paidHere} then ${privateBookings.invoiceId} end`
       : sql<string | null>`null::uuid`;
+    const creditUse = alias(privateCreditEntries, 'private_credit_use'), creditLot = alias(privateCreditEntries, 'private_credit_lot');
     return tx.select({
       id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
       instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
@@ -192,13 +195,19 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       currency: sql<string | null>`case when ${paidHere} then ${privateBookings.currency} end`.as('currency'),
       invoiceId: invoiceId.as('invoice_id'),
       holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
-      cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision,
+      cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision, cancelledAt: privateBookings.cancelledAt,
       paidHere: sql<boolean>`${paidHere}`.as('paid_here'),
+      creditExpiresAt: sql<Date | null>`case when ${paidHere} then ${creditLot.expiresAt} end`
+        .mapWith(privateCreditEntries.expiresAt).as('credit_expires_at'),
     }).from(privateBookings)
       .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
       .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
       .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
       .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+      .leftJoin(creditUse, and(eq(creditUse.gymId, privateBookings.gymId), eq(creditUse.memberId, privateBookings.memberId),
+        eq(creditUse.bookingId, privateBookings.id), eq(creditUse.kind, 'use')))
+      .leftJoin(creditLot, and(eq(creditLot.gymId, creditUse.gymId), eq(creditLot.memberId, creditUse.memberId),
+        eq(creditLot.id, creditUse.lotId), isNull(creditLot.lotId)))
       .where(where);
   }
   const withPrivateCutoff = <Row extends { startsAt: Date; ruleCutoffHours: number }>(row: Row) =>

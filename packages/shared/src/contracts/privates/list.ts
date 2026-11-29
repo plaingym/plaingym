@@ -47,7 +47,9 @@ export const privateBookingListQuerySchema = paginationSchema.extend({
 export type PrivateBookingListQuery = z.input<typeof privateBookingListQuerySchema>;
 /**
  * Staff see every booking's price and payment, whether a late cancellation keeps the payment, and the invoice's state,
- * so a cancel shows its outcome first.
+ * so a cancel shows its outcome first. `creditExpired` says the pack lot of the credit the booking spent has expired: by
+ * now for a booking not cancelled, by its cancellation for a cancelled one (so its credit couldn't come back). False
+ * for a booking that spent no credit.
  */
 export const staffPrivateBookingSchema = privateBookingSchema.extend({
   payment: privatePaymentSchema,
@@ -57,7 +59,14 @@ export const staffPrivateBookingSchema = privateBookingSchema.extend({
   invoiceStatus: invoiceStatusSchema.nullable(),
   cancelledAt: instantSchema.nullable(),
   cancelledByKind: privateCancelledByKindSchema.nullable(),
+  creditExpired: z.boolean(),
 });
+/**
+ * A private lesson booking in the household's lists and cancel answer: `creditExpired` as staff read it, only for the
+ * household that paid (null on a booking another household paid for, like its payment).
+ */
+export const householdPrivateBookingSchema = privateBookingSchema.extend({ creditExpired: z.boolean().nullable() });
+export type HouseholdPrivateBooking = z.infer<typeof householdPrivateBookingSchema>;
 export type StaffPrivateBooking = z.infer<typeof staffPrivateBookingSchema>;
 export const privateAttendanceRequestSchema = z.strictObject({ status: z.enum(['attended', 'no_show']), revision: revisionSchema });
 export type PrivateAttendanceRequest = z.infer<typeof privateAttendanceRequestSchema>;
@@ -81,10 +90,13 @@ export type PrivateCancelOutcome = z.infer<typeof privateCancelOutcomeSchema>;
 /** The portal's answer: the household that paid reads what the cancellation did; any other household reads `cancelled`. */
 export const portalPrivateCancelOutcomeSchema = z.enum(privateCancelOutcomes);
 export type PortalPrivateCancelOutcome = z.infer<typeof portalPrivateCancelOutcomeSchema>;
-/** The outcome a cancellation would have that gives back (or not), from the booking's payment and its invoice's state. */
-export function privateCancelOutcomeFor(returns: boolean, payment: string, invoiceStatus: string | null): PrivateCancelOutcome {
+/**
+ * The outcome a cancellation would have that gives back (or not), from the booking's payment and its invoice's state.
+ * A credit whose pack lot has expired (`creditExpired`) can't come back.
+ */
+export function privateCancelOutcomeFor(returns: boolean, payment: string, invoiceStatus: string | null, creditExpired = false): PrivateCancelOutcome {
   if (!returns) return 'kept';
-  if (payment === 'credit') return 'returned';
+  if (payment === 'credit') return creditExpired ? 'expired' : 'returned';
   return invoiceStatus === 'void' ? 'voided' : returnedInvoiceOutcome(invoiceStatus ?? 'open');
 }
 /** An outcome as people are told it: `kept` reads differently for a credit, an invoice still owed, and a payment kept. */
@@ -104,9 +116,9 @@ export type PrivateCancelResult = z.infer<typeof privateCancelResponseSchema>['d
 /** Portal list: the household's own members' privates, latest start first; one member when `memberId` is given. */
 export const portalPrivateBookingListQuerySchema = paginationSchema.extend({ memberId: idSchema.optional() });
 export type PortalPrivateBookingListQuery = z.input<typeof portalPrivateBookingListQuerySchema>;
-export const portalPrivateBookingListResponseSchema = portalAnswerSchema(listResponseSchema(privateBookingSchema));
+export const portalPrivateBookingListResponseSchema = portalAnswerSchema(listResponseSchema(householdPrivateBookingSchema));
 export const portalPrivateCancelResponseSchema = portalAnswerSchema(z.strictObject({
-  data: z.strictObject({ booking: privateBookingSchema, outcome: portalPrivateCancelOutcomeSchema }),
+  data: z.strictObject({ booking: householdPrivateBookingSchema, outcome: portalPrivateCancelOutcomeSchema }),
 }));
 
 const teach = { kind: 'staff', capability: 'privates.teach' } as const;

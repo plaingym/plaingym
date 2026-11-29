@@ -44,9 +44,15 @@ export function PrivateLessonsWorkspace({ timezone, roles, client = privateLesso
   const range = rangeOf(from, to, timezone), mayCancel = canStaff(roles, 'privates.book');
   const list = useQuery({ queryKey: ['privates', 'bookings', range?.from, range?.to], enabled: !!range && canStaff(roles, 'privates.teach'), staleTime: 0,
     queryFn: ({ signal }) => client.list(range!.from, range!.to, signal) });
+  // Every instructor, so one with no lesson in these dates can still be chosen; the dates' own instructors are kept too,
+  // for when the gym has private lessons off and the instructors can't be read.
+  const instructorList = useQuery({ queryKey: ['privates', 'instructors'], enabled: canStaff(roles, 'privates.teach'), retry: false,
+    queryFn: ({ signal }) => client.instructors(signal) });
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
-  const instructors = useMemo(() => [...new Map((list.data?.rows ?? []).map(row => [row.instructorId, row.instructorDisplayName])).entries()]
-    .sort((a, b) => a[1].localeCompare(b[1], 'en')), [list.data]);
+  const instructors = useMemo(() => [...new Map([
+    ...(instructorList.data ?? []).map(row => [row.id, row.displayName] as const),
+    ...(list.data?.rows ?? []).map(row => [row.instructorId, row.instructorDisplayName] as const),
+  ]).entries()].sort((a, b) => a[1].localeCompare(b[1], 'en')), [instructorList.data, list.data]);
   const rows = (list.data?.rows ?? []).filter(row => !instructor || row.instructorId === instructor);
   if (!canStaff(roles, 'privates.teach')) return <Alert variant="error">{text('noAccess')}</Alert>;
 
@@ -76,6 +82,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, client = privateLesso
         </Select></div>
     </div>
     <p className="text-sm text-muted-foreground">{text('rangeHelp', { timezone, days: privateBookingListMaxDays })}</p>
+    {range && list.data?.more && <Alert variant="warning">{text('moreNotShown')}</Alert>}
     {notice && <div ref={noticeRef} tabIndex={-1}>{notice.error
       ? <Alert variant="error" focusOnReveal role="alert">{notice.message}</Alert> : <p role="status" className="text-sm">{notice.message}</p>}</div>}
     {!range ? <Alert variant="error">{text('rangeInvalid', { days: privateBookingListMaxDays })}</Alert>

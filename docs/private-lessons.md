@@ -245,9 +245,10 @@ for a repeated request) need the `privates.book` permission and exist only while
 ## The list and attendance
 
 **Private lessons** in the admin menu lists the private lessons that start in a date range of up to 92 days, in the
-gym's time zone, earliest first, and can narrow them to one instructor. Owners, admins and front desk see every private
-lesson; a coach sees only the lessons they teach. The list stays while private lessons are off, so staff can still mark
-and cancel lessons booked before.
+gym's time zone, earliest first, and can narrow them to one instructor (any instructor, whether or not they teach a
+lesson in those dates). Owners, admins and front desk see every private lesson; a coach sees only the lessons they
+teach. The list stays while private lessons are off, so staff can still mark and cancel lessons booked before. It shows
+at most 1,000 lessons; a range with more says "More lessons aren't shown; narrow the dates."
 
 Once a lesson has started, any staff member who can see it marks it **Attended** or **No-show**, and can change the
 mark later. A private lesson is never class attendance: it doesn't count in class attendance, rank promotion criteria or
@@ -267,10 +268,12 @@ The cutoff and whether a late cancellation keeps the payment are the ones the bo
 gym's current rules. Coaches can't cancel.
 
 When it comes back, a credit goes back to the pack it came from, once (if that pack was refunded, the credit stays
-used; if that pack has expired, the credit isn't returned, and the answer and the student's email say so); an unpaid
-invoice is voided; a paid invoice's card and bank payments are refunded in full, once, to the payments that paid them,
-and a refund that fails is tried again until all of it is back. A cash, check or other payment recorded by staff can't
-be refunded automatically, so it stays recorded as paid: the student's email says the gym will refund it in person, and
+used; if that pack has expired, the credit isn't returned, and the cancel dialog, the answer, the student's email and
+the lists afterwards say so); an unpaid invoice is voided; a paid invoice's card and bank payments are refunded in full,
+once, to the payments that paid them, and a refund that fails is tried again until all of it is back. The admin and
+portal screens say "Any payment for it comes back." rather than how. A cash, check or other payment recorded by staff
+can't be refunded automatically, so it stays recorded as paid: the student's email says the gym will refund it in
+person (unless staff recorded that refund before the email went), and
 owners, admins and front desk get one email ("Cash or check owed back for a cancelled private lesson") naming the
 lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
 needs the gym's email settings, and isn't sent once the refund is recorded. When it doesn't come back, the credit stays used, an unpaid invoice
@@ -279,8 +282,9 @@ these will happen before staff confirm.
 
 Each cancellation emails the student what happens to the credit or payment, when the gym sends member emails and the
 student has an email address, and emails the instructor the student's first name and the time, when the instructor
-has a login. A cancellation sends each of these once. An erased student gets no email, and their instructor's email
-says "a student" instead of a name.
+has a login. A cancellation sends each of these once. The email goes only to the student's own address: a student
+without one (a child, say) gets none, and the household isn't emailed instead. An erased student gets no email, and
+their instructor's email says "a student" instead of a name.
 
 Erasing a member cancels each of their upcoming private lessons, booked or waiting for its online payment, as **The gym
 cancelled**: the credit or payment comes back as for any gym cancellation, the instructor's time is free again, the
@@ -291,6 +295,9 @@ In the portal, a household sees its members' private lessons, but the price and 
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the
 new one doesn't see what the old one paid. Cancelling such a lesson in the portal answers the outcome `cancelled`, never
 whether a credit or an invoice paid for it; the booking's `cancelReturned` still says whether what paid for it came back.
+A booking's `creditExpired` (staff, and the household that paid) says whether the pack of the credit it spent has
+expired: by now, or by its cancellation for a cancelled lesson. The portal's **Private lessons** page shows a
+household's latest 1,000 lessons and says when older ones aren't shown.
 
 <!-- section: portal -->
 ## Booking in the member portal
@@ -360,9 +367,9 @@ one booking makes one person and one booking.
 
 The booker's confirmation email carries a link to cancel. Before the cancellation cutoff the link's page shows the lesson
 and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back, or the open
-invoice is voided. A card or bank payment is refunded in full; a cash or other payment staff recorded is handed back by
-the gym in person ([Cancelling a private lesson](#cancelling-a-private-lesson)), though the cancel page still says it
-will be refunded in full. The link works for that one lesson only and has no expiry of its own; after the cutoff its
+invoice is voided; the page says "Any payment for it comes back." A card or bank payment is refunded in full; a cash or
+other payment staff recorded is handed back by the gym in person
+([Cancelling a private lesson](#cancelling-a-private-lesson)). The link works for that one lesson only and has no expiry of its own; after the cutoff its
 page says "Contact the gym to change this lesson."
 
 ### API

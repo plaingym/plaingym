@@ -200,14 +200,19 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `privates.booking.cancelled:<bookingId>`): the student's email through `MemberEmail` (the member-email switch and their
   preferences; none without their own address, and none once they're erased) saying what happens to the credit or
   payment (a credit kept although the terms gave it back, because its pack was refunded, reads "The credit stays used."
-  without naming the cutoff; a refund of a manual payment says the gym refunds it in person), and the instructor's
+  without naming the cutoff; a refund says the gym refunds in person what is still owed back on the invoice's manual
+  payments (`manualPaymentsOwed`, so a cash refund staff recorded before the job ran isn't promised again), and that
+  the card or bank part is refunded when a processor payment has money left after the refunds made before the
+  cancellation), and the instructor's
   staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
 * `list.ts` and `list.routes.ts`: the staff list (`from`, `to` at most 92 days apart, `instructorId?`, `status?`),
   detail and attendance (`attended` or `no_show`, from `confirmed` or the other mark, only after `starts_at`, else 409
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
-  `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). These staff routes stay
+  `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). Each booking's
+  `creditExpired` is read from its `use` row's lot: `expires_at` at or before `cancelled_at` for a cancelled booking,
+  at or before the clock's now otherwise (the portal's only for the household that paid, null otherwise). These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
   members) and cancel (`by: 'booker'`, after `privateBooking` through the household scope reads the one booking by its
   ID, 404 otherwise; the answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show

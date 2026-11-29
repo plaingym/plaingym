@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
-import type { PrivateBooking } from '@plaingym/shared/contracts';
+import type { HouseholdPrivateBooking as PrivateBooking } from '@plaingym/shared/contracts';
 import { ApiError } from '../../../lib/api.js';
 import { portalTestCache, stubHouseholdLists } from '../../portal/household/test-cache.test-helper.js';
 import { PortalPrivatesPage, type PortalPrivatesClient } from './portal.js';
@@ -20,11 +20,11 @@ function booking(n: number, startsIn: number, extra: Partial<PrivateBooking> = {
   return { id: id(n), memberId: id(100), memberFirstName: 'Robin', memberLastName: 'Lee', instructorId: id(200), instructorDisplayName: 'Ana Coach',
     lessonTypeId: id(300), lessonTypeName: 'Lesson ' + n, startsAt: startsAt.toISOString(), endsAt: new Date(startsAt.getTime() + hours(1)).toISOString(),
     status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null, holdExpiresAt: null,
-    cutoffAt: new Date(startsAt.getTime() - hours(24)).toISOString(), cancelReturned: null, revision: 1, ...extra };
+    cutoffAt: new Date(startsAt.getTime() - hours(24)).toISOString(), cancelReturned: null, revision: 1, creditExpired: false, ...extra };
 }
-function mount(rows: PrivateBooking[]) {
+function mount(rows: PrivateBooking[], more = false) {
   const client = {
-    list: vi.fn(async () => rows),
+    list: vi.fn(async () => ({ rows, more })),
     cancel: vi.fn(async (_scope: unknown, bookingId: string) => ({ booking: { ...rows.find(row => row.id === bookingId)!, status: 'cancelled' as const, cancelReturned: true }, outcome: 'returned' as const })),
   };
   const cache = portalTestCache('gym', 'user', 'household', { defaultOptions: { queries: { retry: false } } });
@@ -50,7 +50,7 @@ describe('portal private lessons', () => {
   it('cancels with the outcome, and explains a refusal', async () => {
     const client = mount([booking(1, 48), booking(2, 30, { payment: 'invoice' })]);
     await userEvent.click(await within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement)).findByRole('button', { name: /Cancel/ }));
-    expect(within(screen.getByRole('dialog')).getByText('Nothing will be owed, and any payment for it is refunded in full.')).toBeDefined();
+    expect(within(screen.getByRole('dialog')).getByText('Nothing will be owed, and any payment for it will come back.')).toBeDefined();
     client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict', ['past_cutoff']));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await within(screen.getByRole('dialog')).findByText(/cutoff has passed/)).toBeDefined();
@@ -62,7 +62,7 @@ describe('portal private lessons', () => {
     expect(await screen.findByText('Lesson cancelled. Your credit is back.')).toBeDefined();
   });
   it('says when the credit had expired, and words a lesson another household paid for without its payment', async () => {
-    const blank = { payment: null, amountCents: null, currency: null };
+    const blank = { payment: null, amountCents: null, currency: null, creditExpired: null };
     const client = mount([booking(1, 48), booking(2, 30, blank), booking(3, -48, { status: 'cancelled', cancelReturned: true, ...blank }),
       booking(4, -72, { status: 'cancelled', cancelReturned: false })]);
     expect(within(await screen.findByText(/Lesson 3 with/).then(node => node.closest('li') as HTMLElement))
@@ -83,7 +83,7 @@ describe('portal private lessons', () => {
     expect(await screen.findByText('Lesson cancelled. The credit or payment for it was returned.')).toBeDefined();
   });
   it('words a kept or expired cancellation of another household\'s lesson without its payment', async () => {
-    const blank = { payment: null, amountCents: null, currency: null };
+    const blank = { payment: null, amountCents: null, currency: null, creditExpired: null };
     const client = mount([booking(1, 48, blank), booking(2, -72, { status: 'cancelled', cancelReturned: false, ...blank })]);
     expect(within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement))
       .getByText('The credit or payment for it wasn\'t returned.')).toBeDefined();
@@ -91,5 +91,25 @@ describe('portal private lessons', () => {
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. The credit or payment for it wasn\'t returned.')).toBeDefined();
+  });
+  it('previews a credit whose pack has expired, and reads it as expired once cancelled', async () => {
+    mount([booking(1, 48, { creditExpired: true }), booking(2, -72, { status: 'cancelled', cancelReturned: false, creditExpired: true })]);
+    expect(within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement))
+      .getByText('The credit had expired, so it wasn\'t returned.')).toBeDefined();
+    await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
+    expect(within(screen.getByRole('dialog')).getByText('The credit\'s pack has expired, so the credit won\'t come back.')).toBeDefined();
+  });
+  it('says a cash-paid lesson\'s payment comes back, not that it is refunded in full', async () => {
+    const cash = booking(1, 48, { payment: 'invoice' });
+    const client = mount([cash]);
+    client.cancel.mockResolvedValueOnce({ booking: { ...cash, status: 'cancelled', cancelReturned: true }, outcome: 'refunded' } as never);
+    await userEvent.click(await within(await screen.findByText(/Lesson 1 with/).then(node => node.closest('li') as HTMLElement)).findByRole('button', { name: /Cancel/ }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
+    expect(await screen.findByText('Lesson cancelled. Any payment for it comes back.')).toBeDefined();
+    expect(screen.queryByText(/refunded in full/)).toBeNull();
+  });
+  it('says when older lessons aren\'t shown', async () => {
+    mount([booking(1, 48)], true);
+    expect(await screen.findByText('Older private lessons aren\'t shown.')).toBeDefined();
   });
 });
