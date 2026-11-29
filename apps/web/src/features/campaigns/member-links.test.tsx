@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { createWebRegistries, type StaffRole } from '@plaingym/shared';
@@ -205,6 +205,22 @@ it('offers a retry when the household fails to load', async () => {
   view(<MemberLinksTab memberId={memberId}/>);
   fireEvent.click(await screen.findByRole('button', { name: /retry|try again/i }));
   expect(await screen.findByLabelText('Purpose')).toBeDefined();
+});
+it('keeps the form and the chosen purpose when a background read of the household fails', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={cache}><MemberLinksTab memberId={memberId}/></QueryClientProvider>);
+  const purpose = await screen.findByLabelText('Purpose');
+  fireEvent.change(purpose, { target: { value: 'sign_waiver' } });
+  const key = ['billing', gymId, 'household', homeId];
+  await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+  await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  // The query cache tells the screen about the failure on the next timer turn.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(cache.getQueryState(key)?.status).toBe('error');
+  expect(cache.getQueryData(key)).toBeDefined();
+  expect(screen.getByLabelText('Purpose')).toBe(purpose);
+  expect((purpose as HTMLSelectElement).value).toBe('sign_waiver');
+  expect(screen.queryByText('Something went wrong. Please try again.')).toBeNull();
 });
 it('registers the Links tab for staff who can send links', () => {
   const entry = createRegistries().memberTabs.forModules(new Set()).find(row => row.id === 'memberTabs.links');

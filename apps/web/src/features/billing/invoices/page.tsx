@@ -92,7 +92,7 @@ export function InvoiceTab({ memberId }: ExtensionViewProps) {
   const member = useQuery({ queryKey: ['billing', gymId, 'invoice-member', memberId], queryFn: () => invoiceClient.member(memberId!), enabled: !!gymId && !!memberId && allowed });
   if (bootstrap.isPending || member.isPending) return <LoadingState/>;
   if (!gymId || !allowed || !memberId) return null;
-  if (member.isError) return <ErrorState onRetry={() => void member.refetch()}/>;
+  if (!member.data) return <ErrorState onRetry={() => void member.refetch()}/>;
   return <PageSection title={text('title')} description={text('householdInvoices')}>
     <PageSection title={text('cards')}><HouseholdCards key={member.data.householdId} gymId={gymId}
       householdId={member.data.householdId} allowed={access.record}/></PageSection>

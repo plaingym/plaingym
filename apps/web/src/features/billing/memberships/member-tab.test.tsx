@@ -803,3 +803,17 @@ it('keeps the assignment form with no load error when a background summary read 
   expect(screen.queryByText(/Could not load memberships\. Please try again\./)).toBeNull();
   expect(screen.getByRole('button', { name: 'Assign a plan' })).toBe(assign);
 });
+it('keeps the assignment form with no load error when a background read of its setup fails', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  start('owner', { cache });
+  const assign = await screen.findByRole('button', { name: 'Assign a plan' });
+  const key = ['billing', id(1), 'memberships', membership.memberId, 'assignment'];
+  await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+  await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+  // The query cache tells the screen about the failure on the next timer turn.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  expect(cache.getQueryState(key)?.status).toBe('error');
+  expect(cache.getQueryData(key)).toBeDefined();
+  expect(screen.queryByText(/Could not load memberships\. Please try again\./)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Assign a plan' })).toBe(assign);
+});

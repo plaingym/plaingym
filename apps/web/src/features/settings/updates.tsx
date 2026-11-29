@@ -57,11 +57,11 @@ export function AutoUpdateSettings() {
   }
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
-    {/* Said only once the channel is known: while loading, or after a failed load, either summary could be wrong. */}
-    {query.isSuccess && <p className="text-sm text-muted-foreground">{channelText('section.description')}</p>}
+    {/* Said only once the channel is known: while loading, or after a failed first load, either summary could be wrong. */}
+    {query.data && <p className="text-sm text-muted-foreground">{channelText('section.description')}</p>}
     {clientVersion && <p className="break-all text-sm">{t('health/status:versionRunning', { version: `${clientVersion.version} (${clientVersion.commit.slice(0, 7)})` })}</p>}
     {query.isPending ? <LoadingState label={text('section.loading')}/>
-      : query.isError ? <ErrorState message={text('section.loadFailed')} onRetry={() => void query.refetch()}/>
+      : !query.data ? <ErrorState message={text('section.loadFailed')} onRetry={() => void query.refetch()}/>
         : <>
           {!query.data.available && <Alert>{text('section.unavailable')}</Alert>}
           <div className="space-y-1 text-sm">

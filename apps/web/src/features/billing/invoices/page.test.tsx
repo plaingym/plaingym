@@ -474,6 +474,21 @@ describe('invoice and household payment UI', () => {
     expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
     expect(within(dialog).getByLabelText('Charge source')).toBe(source);
   });
+  it('keeps the one-off form with no error when a background read of its charge types and taxes fails', async () => {
+    const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={f.client} close={() => {}} created={() => {}}/>, cache);
+    const dialog = screen.getByRole('dialog');
+    const source = await within(dialog).findByLabelText('Charge source');
+    const key = ['billing', gymId, 'invoice-editor'];
+    await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+    await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(key)?.status).toBe('error');
+    expect(cache.getQueryData(key)).toBeDefined();
+    expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
+    expect(within(dialog).getByLabelText('Charge source')).toBe(source);
+  });
   it('lets an owner or admin create a one-off custom invoice from bootstrap without reading settings', async () => {
     expect(canStaff(['owner'], 'payments.custom') && canStaff(['admin'], 'payments.custom')).toBe(true);
     const f = transport(); start(<InvoiceList gymId={gymId} householdId={home} access={admin} custom={true} catalog={true} client={f.client}/>);

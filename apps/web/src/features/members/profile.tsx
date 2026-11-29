@@ -60,7 +60,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
     queryFn: ({ signal }) => memberRequest(c.householdResponseSchema, `/api/households/${householdId}`, 'GET', undefined, signal) });
   return <Page>
     <Link to="/admin/members" className="-my-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium underline underline-offset-4"><span aria-hidden="true">‹</span>{text('backToMembers')}</Link>
-    {query.isPending ? <LoadingState label={text('loading')}/> : query.isError ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
+    {query.isPending ? <LoadingState label={text('loading')}/> : !query.data ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
       <PageHeader title={`${member.firstName} ${member.lastName}`} description={member.anonymizedAt ? undefined : <StatusBadge status={member.status}/>}
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}

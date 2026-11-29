@@ -146,7 +146,7 @@ export function MembershipPanel({ gymId, memberId, manage, client = billingClien
     {manage && <>
       {(setup.isPending || plans.isPending || bootstrap.isPending) && <p role="status">{text('loading')}</p>}
       {bootstrap.isError && !bootstrap.data && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void bootstrap.refetch()}>{text('retry')}</Button></Alert>}
-      {setup.isError && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void setup.refetch()}>{text('retry')}</Button></Alert>}
+      {setup.isError && !setup.data && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void setup.refetch()}>{text('retry')}</Button></Alert>}
       {setup.data && plans.data && bootstrap.data && <AssignmentForm key={memberId} catalog={plans.data}
         gymId={gymId} discounts={discounts} householdId={setup.data.member.householdId} memberId={memberId} busy={busy} reloading={reloading} assign={(data, refused) => mutate('assignMembership', data, undefined, refused)}
         today={localDate(now ?? new Date(), bootstrap.data.gym.timezone)}

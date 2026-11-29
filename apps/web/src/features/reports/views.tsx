@@ -14,7 +14,7 @@ import { DataTable } from './table.js';
 
 function Result<T>({ query, children }: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
   if (query.isPending) return <LoadingState />;
-  if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />;
+  if (!query.data) return <ErrorState onRetry={() => void query.refetch()} />;
   return children(query.data);
 }
 const empty = () => <EmptyState title={text('empty')} description={text('emptyHelp')} />;

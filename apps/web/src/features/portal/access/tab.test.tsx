@@ -56,6 +56,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('portal access tab invitations', () => {
+  it('keeps the invite dialog and the typed address when a background read of the member fails', async () => {
+    const user = userEvent.setup(); const { cache } = start();
+    await user.click(await screen.findByRole('button', { name: 'Invite' }));
+    await user.type(within(screen.getByRole('dialog')).getByLabelText('Login email'), 'new@example.test');
+    const key = ['members', homeId, memberId];
+    await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+    await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(key)?.status).toBe('error');
+    expect(cache.getQueryData(key)).toBeDefined();
+    expect((within(screen.getByRole('dialog')).getByLabelText('Login email') as HTMLInputElement).value).toBe('new@example.test');
+    expect(screen.queryByText('Something went wrong. Please try again.')).toBeNull();
+  });
   it('lists outstanding invitations with scope, member, address and expiry, and hides the list when there are none', async () => {
     const view = start();
     await screen.findByRole('heading', { name: 'Invitations not yet accepted' });

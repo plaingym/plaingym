@@ -52,7 +52,7 @@ function Roster({ gymId, manage, pricing }: { gymId: string; manage: boolean; pr
         <option value="">{text('allTags')}</option>{tags.data?.data.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</Select></Label>
     </div>
     {roster.isPending ? <LoadingState label={text('loading')}/>
-      : roster.isError ? <ErrorState message={text('loadFailed')} onRetry={() => void roster.refetch()}/>
+      : !roster.data ? <ErrorState message={text('loadFailed')} onRetry={() => void roster.refetch()}/>
       : rows.length === 0 ? <EmptyState title={text(filtered ? 'empty' : 'noMembers')} description={text(filtered ? 'emptyHelp' : manage ? 'noMembersHelp' : 'noMembersReadOnly')}
         action={filtered ? <Button variant="outline" onClick={clear}>{text('clearFilters')}</Button>
           : manage ? <Button onClick={() => setCreating(true)}>{text('addMember')}</Button> : undefined}/>

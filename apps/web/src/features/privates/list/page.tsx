@@ -92,7 +92,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
       ? <Alert variant="error" focusOnReveal role="alert">{notice.message}</Alert> : <p role="status" className="text-sm">{notice.message}</p>}</div>}
     {!range ? <Alert variant="error">{text('rangeInvalid', { days: privateBookingListMaxDays })}</Alert>
       : list.isPending ? <LoadingState />
-        : list.isError ? <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />
+        : !list.data ? <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />
           : !rows.length ? <EmptyState title={text('empty')} description={text('emptyHelp')} />
             : <StackedList aria-label={text('title')}>{rows.map(booking => {
               const started = Date.parse(booking.startsAt) <= at.getTime(), name = studentName(booking);

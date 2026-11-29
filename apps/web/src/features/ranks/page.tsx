@@ -92,7 +92,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
       {systems.data.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
       : <EmptyState title={text('noSystemsTitle')} description={text(configure ? 'noSystems' : 'noSystemsReadOnly')}/>}
     {system && <PageSection title={text('ranks')} actions={configure && <Button disabled={busy} onClick={() => setEditor('new')}>{text('addRank')}</Button>}>
-      {ranks.isPending ? <LoadingState label={text('loading')}/> : ranks.isError ? <ErrorState message={text('loadFailed')} onRetry={refresh}/>
+      {ranks.isPending ? <LoadingState label={text('loading')}/> : !ranks.data ? <ErrorState message={text('loadFailed')} onRetry={refresh}/>
         : !ranks.data.length ? <EmptyState title={text('noRanks')} description={configure ? text('noRanksHelp') : undefined}/>
         : <StackedList>{ranks.data.map((rank) => <StackedItem key={rank.id} className="flex-row items-center gap-3">
           {rank.color ? <Swatch color={rank.color}/> : <span className="w-10 shrink-0" aria-hidden="true"/>}

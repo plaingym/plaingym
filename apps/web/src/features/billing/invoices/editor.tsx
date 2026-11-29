@@ -39,7 +39,7 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
     } catch (error) { setError(invoiceError(error)); } finally { setBusy(false); }
   }
   return <Dialog title={text('create')} closeLabel={text('close')} dismissible={!busy} onClose={close}>
-    {(setup.isPending || bootstrap.isPending) && <LoadingState/>}{setup.isError && <ErrorState onRetry={() => void setup.refetch()}/>}
+    {(setup.isPending || bootstrap.isPending) && <LoadingState/>}{setup.isError && !setup.data && <ErrorState onRetry={() => void setup.refetch()}/>}
     {bootstrap.isError && !bootstrap.data && <ErrorState onRetry={() => void bootstrap.refetch()}/>}
     {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
     {setup.data && gym && <form className="space-y-4" onSubmit={event => void submit(event)}>

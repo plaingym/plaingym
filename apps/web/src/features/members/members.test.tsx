@@ -182,6 +182,23 @@ describe('member admin UI', () => {
     await screen.findByRole('heading', { name: 'Blair Jones' });
     expect((screen.getByLabelText('First name') as HTMLInputElement).value).toBe('Blair');
   });
+  it('keeps the profile and a typed name when a background read of the member fails', async () => {
+    bootstrap(['owner']);
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><MemberProfile memberId={memberId}/></QueryClientProvider>);
+    const first = await screen.findByLabelText('First name');
+    fireEvent.change(first, { target: { value: 'Alexa' } });
+    const key = ['members', homeId, memberId];
+    await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+    await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    // The query cache tells the screen about the failure on the next timer turn.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(key)?.status).toBe('error');
+    expect(cache.getQueryData(key)).toBeDefined();
+    expect(screen.getByLabelText('First name')).toBe(first);
+    expect((first as HTMLInputElement).value).toBe('Alexa');
+    expect(screen.queryByText("These details couldn't be loaded. Check your connection and try again.")).toBeNull();
+  });
   it('keeps unsaved edits when another save advances the revision, and refuses to overwrite a changed field', async () => {
     const { rerender } = view(<MemberForm member={member} householdId={homeId}/>);
     fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Draft' } });

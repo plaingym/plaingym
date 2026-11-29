@@ -46,7 +46,7 @@ export function BackupActions({ gymId, owner, onConfirmed }: { gymId: string; ow
     setConfirming(null); onConfirmed?.();
   }, onSettled: refresh });
   if (query.isPending) return <p role="status" data-loading className="text-sm">{label('loading')}</p>;
-  if (query.isError) return <p role="status" className="text-sm">{label('loadFailed')}</p>;
+  if (!query.data) return <p role="status" className="text-sm">{label('loadFailed')}</p>;
   const state = query.data;
   if (!state.available) return null;
   const busy = now.isPending || ['queued', 'running'].includes(state.manual?.status ?? '');

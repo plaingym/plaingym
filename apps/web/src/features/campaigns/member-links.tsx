@@ -37,13 +37,13 @@ export function MemberLinksTab({ memberId }: ExtensionViewProps) {
   // A disabled query stays pending, so a closed tab must not show its loading state.
   if (!gymId || !memberId || !allowed || !active) return null;
   if (member.isPending) return <LoadingState/>;
-  if (member.isError) return <ErrorState onRetry={() => void member.refetch()}/>;
+  if (!member.data) return <ErrorState onRetry={() => void member.refetch()}/>;
   if (member.data.anonymizedAt) return <PageSection title={text('title')}><Alert>{text('erased')}</Alert></PageSection>;
-  if (household.isError || people.isError) return <ErrorState onRetry={() => {
+  if (household.isPending || people.isPending) return <LoadingState/>;
+  if (!household.data || !people.data) return <ErrorState onRetry={() => {
     if (household.isError) void household.refetch();
     if (people.isError) void people.refetch();
   }}/>;
-  if (household.isPending || people.isPending) return <LoadingState/>;
   return <PageSection title={text('title')} description={text('description')}>
     <LinkForm gymId={gymId} member={member.data} household={household.data} people={people.data}/>
   </PageSection>;

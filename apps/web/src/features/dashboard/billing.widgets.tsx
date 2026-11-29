@@ -57,7 +57,7 @@ function BillingPanel({ gymId, roles, timezone }: { gymId: string; roles: readon
   }, refetchInterval: 5 * 60_000 });
   return <PageSection title={label('title')} actions={<Button variant="outline" disabled={query.isFetching}
     onClick={() => void query.refetch()}>{label('refresh')}</Button>}>
-    {query.isPending ? <LoadingState label={label('loading')}/> : query.isError ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
+    {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : query.data.widgets.length === 0 && !query.data.refundsOwed ? <EmptyState title={label('empty')}/>
         : <div className="space-y-4">
           <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={billingWidgetViews}/>
