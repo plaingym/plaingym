@@ -94,4 +94,20 @@ describe('waitlist promotion after a membership or member status change', () => 
     await staff.updateMember(f.context, f.member.id, { revision: await revision(), status: 'active' });
     expect(promotion.members).toEqual([f.member.id]);
   });
+
+  it.each([['promotes on a staff change to prospect for a member holding a usable class credit', 'paid', true],
+    ['makes no promotion lookup on a staff change to prospect once the credit\'s sale is refunded', 'refunded', false]] as const)(
+    '%s', async (_name, invoiceStatus, promoted) => {
+      const f = await fixture('active'), staff = createMembersService(f.options);
+      const revision = async () => (await db.forGym(f.gymId, tx => tx.select({ revision: members.revision }).from(members)
+        .where(eq(members.id, f.member.id))))[0]!.revision;
+      await staff.updateMember(f.context, f.member.id, { revision: await revision(), status: 'frozen' });
+      expect(promotion.members).toEqual([]);
+      const pack = await factory('classPacks', f.gymId);
+      const invoice = await factory('invoices', f.gymId, { householdId: f.member.householdId, status: invoiceStatus, number: 1 });
+      const sale = await factory('classPackSales', f.gymId, { invoiceId: invoice.id, householdId: f.member.householdId, memberId: f.member.id, packId: pack.id });
+      await factory('classCreditEntries', f.gymId, { memberId: f.member.id, kind: 'grant', credits: 10, saleId: sale.id, adjustmentId: null, reason: null });
+      await staff.updateMember(f.context, f.member.id, { revision: await revision(), status: 'prospect' });
+      expect(promotion.members).toEqual(promoted ? [f.member.id] : []);
+    });
 });

@@ -89,7 +89,8 @@ function DeleteHousehold({ household, onDeleted }: { household: c.Household; onD
 }
 /** How soon after a lock's end by this device's clock the panel reads it a second time. */
 const pinLockFirstRecheckMs = 2_000;
-/** The longest the panel otherwise waits between reads of a lock, before its end and after. */
+/** How long the panel otherwise waits between reads of a lock, before its end and after; just before the end, up to
+ * this plus `pinLockFirstRecheckMs`. */
 const pinLockRecheckMs = 30_000;
 function PinForm({ household, gymId }: { household: c.Household; gymId: string }) {
   const [pin, setPin] = useState(''), state = useMemberSave(), { instantLabel } = useGymTime();
@@ -101,9 +102,10 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
     queryFn: ({ signal }) => memberRequest(c.householdPinLockResponseSchema, `/api/households/${household.id}/pin-lock`, 'GET', undefined, signal) });
   const lockedUntil = household.pinSet ? lock.data?.data.lockedUntil ?? null : null;
   // A lock ends on its own, and this device's clock may be off, so an open panel keeps reading it. Before the end by
-  // this clock it reads at least every `pinLockRecheckMs` (a clock behind the server's would otherwise show an ended
-  // lock until it caught up). At that end the notice goes until a read answers. The server answers a lock only while
-  // it holds it, so the same end shows the notice again (this clock runs ahead); the lock is then read after
+  // this clock it reads at least every `pinLockRecheckMs`, or up to `pinLockRecheckMs + pinLockFirstRecheckMs` apart
+  // when the end follows within `pinLockFirstRecheckMs` of a recheck (a clock behind the server's would otherwise show
+  // an ended lock until it caught up). At that end the notice goes until a read answers. The server answers a lock only
+  // while it holds it, so the same end shows the notice again (this clock runs ahead); the lock is then read after
   // `pinLockFirstRecheckMs` and every `pinLockRecheckMs`. Those later reads, like the ones before the end, leave the
   // notice as it is until one answers no lock or another end, also when one fails.
   const [ended, setEnded] = useState<{ until: string; at: number } | null>(null), refetchLock = lock.refetch;
@@ -120,12 +122,13 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
     }, delay); };
     const beforeEnd = () => {
       const remaining = Math.max(Date.parse(lockedUntil) - Date.now(), 0);
+      const delay = remaining <= pinLockRecheckMs + pinLockFirstRecheckMs ? remaining : pinLockRecheckMs;
       timer = setTimeout(() => {
-        if (remaining > pinLockRecheckMs) { void refetchLock(); beforeEnd(); return; }
+        if (remaining > delay) { void refetchLock(); beforeEnd(); return; }
         setEnded({ until: lockedUntil, at: latestDataAt.current });
         void refetchLock();
         afterEnd(pinLockFirstRecheckMs);
-      }, Math.min(remaining, pinLockRecheckMs));
+      }, delay);
     };
     beforeEnd();
     return () => clearTimeout(timer);

@@ -356,6 +356,25 @@ describe('member admin UI', () => {
         expect(reads()).toBe(before + rechecks);
       } finally { vi.useRealTimers(); }
     });
+    // The end follows the 30-second mark by 1 second (no recheck before it) or by 3 seconds (a recheck, then the end).
+    // Reads are counted at `check`, halfway between the 30-second mark and the end.
+    it.each([[31_000, 0, 30_500], [33_000, 1, 31_500]])('reads a lock ending %i ms away %i time(s) in the first 30 seconds, and once more at its end', async (remaining, rechecks, check) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        // Timed from the first read, so a slow first render doesn't use up the margin before the end.
+        let first: number | undefined;
+        answer(() => { first ??= Date.now(); return { data: { lockedUntil: new Date(first + remaining).toISOString() } }; });
+        view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+        expect(await screen.findByText(notice)).toBeDefined();
+        const before = reads(), start = first!;
+        await act(async () => { await vi.advanceTimersByTimeAsync(start + check - Date.now()); });
+        expect(reads()).toBe(before + rechecks);
+        await act(async () => { await vi.advanceTimersByTimeAsync(start + remaining + 100 - Date.now()); });
+        await waitFor(() => expect(reads()).toBe(before + rechecks + 1));
+        expect(await screen.findByText(notice)).toBeDefined();
+        expect(reads()).toBe(before + rechecks + 1);
+      } finally { vi.useRealTimers(); }
+    });
     it('shows the notice on a read that lands after this device\'s clock is set back', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
