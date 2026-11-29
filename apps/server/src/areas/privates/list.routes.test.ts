@@ -232,6 +232,48 @@ describe('a credit whose pack has expired', () => {
     expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), booking.id))
       .toMatchObject({ creditWithheld: true });
   });
+  it('reads the household\'s credit fields through the household scope alone, as the default service reads them', async () => {
+    const f = await cancelFixture(db), expiry = new Date(fixtureNow.getTime() + hours(1));
+    const late = await f.creditBooking({}, expiry);
+    const refunded = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id }, expiry);
+    const [use] = await f.read.credits(refunded.id);
+    const [lot] = await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, use!.lotId!)));
+    await f.factory('privateCreditEntries', f.gymId, { memberId: f.sibling.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1, lotId: lot!.id, saleId: lot!.saleId });
+    const returned = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(72)), endsAt: new Date(lessonStart.getTime() + hours(73)) }, expiry);
+    const usable = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(96)), endsAt: new Date(lessonStart.getTime() + hours(97)) });
+    const invoiced = await f.invoiceBooking('open', { startsAt: new Date(lessonStart.getTime() + hours(120)), endsAt: new Date(lessonStart.getTime() + hours(121)) });
+    const lapsed = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(144)), endsAt: new Date(lessonStart.getTime() + hours(145)) }, expiry);
+    const identity = { gymId: f.gymId, householdId: f.home.id, userId: f.payerUser.id }, query = { limit: 50, offset: 0 };
+    const households = createMemberHouseholdContext(db.forGym);
+    const scoped = createPortalPrivatesService({ households, householdScope: db.forHousehold, clock: f.clock,
+      scope: (() => { throw new Error('The portal list read through the gym scope'); }) as typeof db.forGym });
+    const fallback = createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, clock: f.clock });
+    const staffList = createPrivatesListService({ scope: db.forGym, clock: f.clock });
+    const credit = (rows: readonly { id: string; creditExpired: boolean | null; creditExpiresAt: string | null; creditWithheld: boolean | null }[]) =>
+      rows.map(row => [row.id, row.creditExpired, row.creditExpiresAt, row.creditWithheld]).sort();
+    // The household's read matches the default service's and, for the bookings it paid for, the staff list's.
+    const compare = async () => {
+      const own = credit((await scoped.list(identity, query)).data);
+      expect(own).toEqual(credit((await fallback.list(identity, query)).data));
+      const staffRows = (await staffList.list({ gymId: f.gymId, userId: f.staffUser.id, roles: ['owner'] },
+        { from: '2027-03-01T00:00:00Z', to: '2027-03-31T00:00:00Z' })).data.filter(row => row.memberId !== f.outsider.id);
+      expect(own).toEqual(credit(staffRows));
+      return own;
+    };
+    expect(await compare()).toContainEqual([refunded.id, false, expiry.toISOString(), true]);
+    // The lots expire; one credit comes back before then, one is kept by a late cancellation, one by its refunded pack.
+    const actor = { kind: 'staff', userId: f.staffUser.id } as const;
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: returned.id, by: 'staff', actor });
+    f.clock.set(new Date(lessonStart.getTime() - hours(2)));
+    for (const [booking, by] of [[late, 'staff'], [refunded, 'gym'], [lapsed, 'gym']] as const)
+      await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: booking.id, by, actor });
+    const after = await compare();
+    expect(after).toContainEqual([lapsed.id, true, expiry.toISOString(), false]);
+    expect(after).toContainEqual([late.id, false, expiry.toISOString(), false]);
+    expect(after).toContainEqual([refunded.id, false, expiry.toISOString(), false]);
+    expect(after).toContainEqual([usable.id, false, null, false]);
+    expect(after).toContainEqual([invoiced.id, false, null, false]);
+  });
   it('doesn\'t read as expired for a credit returned before its pack expired', async () => {
     const f = await cancelFixture(db), robin = await f.creditBooking({}, new Date(fixtureNow.getTime() + hours(1)));
     await send(server(f, staff(f, 'owner')), 'POST', `/api/privates/bookings/${robin.id}/cancel`, { by: 'staff', revision: robin.revision });

@@ -6,7 +6,7 @@ import { writeAudit } from './audit.js';
 import {
   attendances, auditEvents, classBookings, classSessions, classSessionPrograms, classSessionTags, householdUsers, households, invoiceLineItems, invoices,
   announcementOptOuts, classCreditEntries, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
-  privateBookings, privateCreditEntries, privateInstructors, privateLessonTypes, staffProfiles,
+  privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes, staffProfiles,
 } from './schema/index.js';
 
 /** User identity or a verified link ID comes from request context. now is supplied by the request clock. */
@@ -177,7 +177,10 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
    * A household's private lesson rows: the price and how it was paid only for the household that paid, and the invoice,
    * the payer's, only for a payer login of that household. `paidHere` says whether this household paid. `creditExpiresAt`
    * is when the pack lot of the credit the booking spent expires, only for the household that paid (null otherwise, and
-   * for a lot that never expires or a booking that spent no credit).
+   * for a lot that never expires or a booking that spent no credit). `creditReturnWithheld` and `creditSaleRefunded` are
+   * false unless this household paid: whether a cancellation kept the credit because the lot's sale stood refunded (a
+   * `privates.credits.return_withheld` audit names the booking), and whether that sale stands refunded now for a booking
+   * not cancelled (more `reverse` than `reinstate` entries, or its invoice refunded in full).
    */
   function privateBookingRows(where: SQL | undefined) {
     const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
@@ -185,6 +188,19 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       ? sql<string | null>`case when ${paidHere} then ${privateBookings.invoiceId} end`
       : sql<string | null>`null::uuid`;
     const creditUse = alias(privateCreditEntries, 'private_credit_use'), creditLot = alias(privateCreditEntries, 'private_credit_lot');
+    // The audit action privateCreditReturnWithheld (apps/server/src/areas/privates/credits.ts) writes; packages/db can't import the server.
+    const returnWithheld = 'privates.credits.return_withheld';
+    const creditReturnWithheld = sql<boolean>`coalesce(${paidHere} and ${privateBookings.status} = 'cancelled'
+      and ${privateBookings.cancelReturned} = false and exists (select 1 from ${auditEvents} where ${auditEvents.gymId} = ${grant.gymId}
+        and ${auditEvents.action} = ${returnWithheld} and ${auditEvents.targetId} = ${privateBookings.id}), false)`;
+    const creditSaleRefunded = sql<boolean>`coalesce(${paidHere} and ${privateBookings.payment} = 'credit'
+      and ${privateBookings.status} <> 'cancelled' and ${creditLot.saleId} is not null and (
+        (select count(*) filter (where ${privateCreditEntries.kind} = 'reverse') > count(*) filter (where ${privateCreditEntries.kind} = 'reinstate')
+          from ${privateCreditEntries} where ${privateCreditEntries.gymId} = ${grant.gymId} and ${privateCreditEntries.saleId} = ${creditLot.saleId}
+            and ${privateCreditEntries.kind} in ('reverse', 'reinstate'))
+        or exists (select 1 from ${privateLessonPackSales} inner join ${invoices} on ${invoices.gymId} = ${privateLessonPackSales.gymId}
+          and ${invoices.id} = ${privateLessonPackSales.invoiceId} where ${privateLessonPackSales.gymId} = ${grant.gymId}
+            and ${privateLessonPackSales.id} = ${creditLot.saleId} and ${invoices.status} = 'refunded')), false)`;
     return tx.select({
       id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
       instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
@@ -195,10 +211,13 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       currency: sql<string | null>`case when ${paidHere} then ${privateBookings.currency} end`.as('currency'),
       invoiceId: invoiceId.as('invoice_id'),
       holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
+      ruleLateCancelKeeps: privateBookings.ruleLateCancelKeeps, cancelledByKind: privateBookings.cancelledByKind,
       cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision, cancelledAt: privateBookings.cancelledAt,
       paidHere: sql<boolean>`${paidHere}`.as('paid_here'),
       creditExpiresAt: sql<Date | null>`case when ${paidHere} then ${creditLot.expiresAt} end`
         .mapWith(privateCreditEntries.expiresAt).as('credit_expires_at'),
+      creditReturnWithheld: creditReturnWithheld.as('credit_return_withheld'),
+      creditSaleRefunded: creditSaleRefunded.as('credit_sale_refunded'),
     }).from(privateBookings)
       .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
       .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))

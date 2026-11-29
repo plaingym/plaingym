@@ -86,7 +86,9 @@ describe('portal private lessons', () => {
       expect(within(item).queryByText(/credit|payment|returned/)).toBeNull();
     }
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
-    expect(within(screen.getByRole('dialog')).getByText('The credit or payment for it will be returned.')).toBeDefined();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('The lesson will be cancelled.')).toBeDefined();
+    expect(within(dialog).queryByText(/credit|payment|returned/)).toBeNull();
     client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48, blank), status: 'cancelled' }, outcome: 'cancelled' } as never);
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect((await screen.findByRole('status')).textContent).toBe('Lesson cancelled.');

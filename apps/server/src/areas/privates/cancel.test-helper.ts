@@ -4,6 +4,7 @@ import { auditEvents, invoices, privateBookingRefunds, privateBookings, privateC
 import type { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
+import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakePayments } from '../../infra/payments/index.js';
@@ -58,6 +59,7 @@ export async function cancelFixture(db: Database, gym: Record<string, unknown> =
   const cancellation = createPrivateCancellation({ scope: db.forGym, clock, jobs: () => jobs, payments: () => payments });
   const notices = createPrivateCancelNotices({ scope: db.forGym, clock, settings,
     accounts: { userEmail: async (_gymId, userId) => userId === coachUser.id ? 'ana@example.invalid' : null },
+    loginEmails: createPortalInvitationStore(() => db.system.db).loginEmails,
     prepare: async () => ({ email, gymName: 'Test Gym' }) });
   const handlers = new Map(createPrivateCancelJobs({ cancellation: () => cancellation, notices: () => notices }).map(job => [job.id, job.handler]));
 

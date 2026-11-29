@@ -228,11 +228,16 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   without naming the cutoff; a refund says the gym refunds in person what is still owed back on the invoice's manual
   payments (`manualPaymentsOwed`, so a cash refund staff recorded before the job ran isn't promised again), and that
   what's left of the card or bank part is refunded when a processor payment has money left after the refunds made
-  before the cancellation; with neither left of a payment taken it says the payment was already refunded,
-  `handed_back`). A student since moved to another household, and a member-scope portal login of the paying household
-  for a lesson not paid with a credit, get the neutral `cancelled` result: the email says only that the lesson is
-  cancelled. The payer's and a student without a login's emails are
-  built from the outcome. And the instructor's
+  before the cancellation; a card-only refund says "What's left of your payment will be refunded." (`refunded_rest`)
+  when such a refund took part of the card or bank payments, and the refund in full otherwise; with neither left of a
+  payment taken it says the payment was already refunded (`handed_back`), or that a refund is already under way while
+  one of those refunds is still `pending` (`refund_under_way`)). A student since moved to another household, and, for a
+  lesson not paid with a credit, a student of the paying household who isn't its payer get the neutral `cancelled`
+  result: the email says only that the lesson is cancelled. Not the payer means a member-scope portal login of their
+  own, or no login while the household has a login that may manage billing and the student's email (trimmed, any case)
+  is none of those logins' account emails (`loginEmails` of `infra/auth/portal-invitations.ts`). The payer's emails, a
+  credit-paid lesson's, and those of a student without a login whose household has no such login or whose address is
+  one of theirs are built from the outcome. And the instructor's
   staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
@@ -245,8 +250,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   before the clock's now for a booking not cancelled, and for a cancelled one true only when its credit wasn't returned,
   its terms at `cancelled_at` gave it back, no `privates.credits.return_withheld` audit names it, and the lot had expired
   by `cancelled_at`. The portal shows these and `cancelReturned` only for the household that paid (null otherwise); its
-  list reads them for those bookings through `forGym`, limited to the IDs the household scope just answered and to
-  that household's own bookings, and its cancel answer reads `creditExpired` from the outcome. These staff routes stay
+  list computes them by the same rules from the household scope's rows alone (`privateBookingPage` gives the lot's
+  expiry, the booking's terms, and `creditReturnWithheld` and `creditSaleRefunded`, false unless that household paid),
+  and its cancel answer reads `creditExpired` from the outcome. These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
   members) and cancel (`by: 'booker'`, after `privateBooking` through the household scope reads the one booking by its
   ID, 404 otherwise; the answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show

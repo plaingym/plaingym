@@ -12,6 +12,7 @@ import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js'
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
+import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
 import type { JobContext } from '../../infra/jobs/index.js';
 import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type PrivateCancelEmailResult } from '../../emails/privates/cancel.js';
@@ -24,6 +25,8 @@ import {
 
 export interface PrivateCancelNoticesOptions {
   accounts: Pick<AccountService, 'userEmail'>;
+  /** The account email of each of a household's portal logins, by login ID (the household user row). */
+  loginEmails?: ReturnType<typeof createPortalInvitationStore>['loginEmails'];
   /** The gym's SMTP transport (or the demo outbox) and name; null when the gym has no SMTP yet, which skips the notices. */
   prepare(gymId: string): Promise<{ email: Email; gymName: string } | null>;
   scope?: typeof forGym;
@@ -42,15 +45,17 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? createGymSettingsAccessor({ scope });
   const deliveries = createEmailDeliveries({ scope, clock });
+  const loginEmails = options.loginEmails ?? createPortalInvitationStore().loginEmails;
   /**
-   * What the booker's email says happened. A student who can't read how the lesson was paid (`neutral`: a member since
-   * moved to another household, or a member login of the paying household for a lesson an invoice paid) reads the
-   * neutral `cancelled`, as the portal answers them: the email goes to the student's own address, and `voided` or
-   * `refunded` would say whether the invoice was paid. A credit kept although the cancellation's terms gave it back (its pack was refunded) doesn't blame
+   * What the booker's email says happened. A student who can't read how the lesson was paid (`neutral`, `neutralResult`)
+   * reads the neutral `cancelled`, as the portal answers them: the email goes to the student's own address, and `voided`
+   * or `refunded` would say whether the invoice was paid. A credit kept although the cancellation's terms gave it back (its pack was refunded) doesn't blame
    * the cutoff. A refund names what the gym hands back in person: what is still owed back on the invoice's cash, check or
    * other manual payments, which no processor refunds, so a refund staff already recorded isn't promised again. The card
    * or bank part is any processor payment with money left after the refunds made before this cancellation (its own
-   * refunds may already be under way). With neither left of a payment taken, it was already handed back (`handed_back`).
+   * refunds may already be under way): only what's left (`refunded_rest`) when such a refund took part of the payments. With
+   * neither left of a payment taken, it was already handed back (`handed_back`), or is being handed back while one of
+   * those refunds is still pending (`refund_under_way`).
    */
   async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
     invoiceStatus: string | null, neutral: boolean): Promise<PrivateCancelEmailResult> {
@@ -62,27 +67,44 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
     }
     if (effect !== 'refunded' || !booking.invoiceId) return effect;
     const invoiceId = booking.invoiceId, cancelledAt = booking.cancelledAt;
-    const { owed, processorLeft, paid } = await scope(gymId, async tx => {
+    const { owed, processorLeft, partlyRefunded, pending, paid } = await scope(gymId, async tx => {
       const all = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
       const processor = all.filter(row => !isManualPayment(row.method));
       const earlier = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
         .filter(refund => refund.reason !== privateCancelReason && !refundReleased(refund)
           && (!cancelledAt || refund.createdAt < cancelledAt)) : [];
-      const processorLeft = processor.some(row => row.amountCents
-        > earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0));
-      return { owed: (await manualPaymentsOwed(tx, invoiceId)).amountCents, processorLeft, paid: all.some(row => row.amountCents > 0) };
+      const left = processor.map(row => ({ amountCents: row.amountCents,
+        refundedBefore: earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0) }))
+        .filter(row => row.amountCents > row.refundedBefore);
+      return { owed: (await manualPaymentsOwed(tx, invoiceId)).amountCents, processorLeft: left.length > 0,
+        partlyRefunded: earlier.some(refund => refund.amountCents > 0), pending: earlier.some(refund => refund.status === 'pending'),
+        paid: all.some(row => row.amountCents > 0) };
     });
     if (owed > 0) return processorLeft ? 'refunded_partly_in_person' : 'refunded_in_person';
-    return processorLeft || !paid ? effect : 'handed_back';
+    if (processorLeft) return partlyRefunded ? 'refunded_rest' : effect;
+    if (!paid) return effect;
+    return pending ? 'refund_under_way' : 'handed_back';
   }
   /**
    * Whether the student's email says only that the lesson is cancelled, as the portal answers them: they're no longer in
-   * the household that paid (whatever paid it), or an invoice paid it and their own portal login is a member's there. A
-   * student without a login is told what their own household's invoice did.
+   * the household that paid (whatever paid it), or a lesson not paid with a credit and they aren't its payer. A student
+   * with their own portal login is the payer when that login may manage billing. One without a login is known not to be
+   * when the household has a login that may manage billing and the student's email is none of those logins' account
+   * emails (trimmed, any case); with no such login, or the address of one (often a child's), they read the real result.
    */
-  const neutralResult = (row: { booking: typeof privateBookings.$inferSelect; studentHouseholdId: string; studentScope: string | null }) =>
-    row.studentHouseholdId !== row.booking.householdId
-    || (row.booking.payment !== 'credit' && row.studentScope !== null && !canMember(row.studentScope as MemberRole, 'billing.manage'));
+  async function neutralResult(gymId: string, row: { booking: typeof privateBookings.$inferSelect; studentHouseholdId: string;
+    studentScope: string | null; memberEmail: string | null }) {
+    if (row.studentHouseholdId !== row.booking.householdId) return true;
+    if (row.booking.payment === 'credit') return false;
+    if (row.studentScope !== null) return !canMember(row.studentScope as MemberRole, 'billing.manage');
+    const householdId = row.booking.householdId;
+    const payers = new Set((await scope(gymId, tx => tx.select({ id: householdUsers.id, scope: householdUsers.scope }).from(householdUsers)
+      .where(and(eq(householdUsers.gymId, gymId), eq(householdUsers.householdId, householdId)))))
+      .filter(login => canMember(login.scope as MemberRole, 'billing.manage')).map(login => login.id));
+    if (!payers.size) return false;
+    const own = row.memberEmail?.trim().toLowerCase();
+    return !(await loginEmails(gymId, householdId)).some(login => payers.has(login.id) && login.email.trim().toLowerCase() === own);
+  }
   async function send(payload: unknown, context: JobContext) {
     const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;
     const [row] = await scope(gymId, tx => tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
@@ -115,7 +137,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
         new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),
         { to, ...await renderPrivateCancellation({ gymName: prepared.gymName, lessonType: row.lessonType, instructor: row.instructor,
           startsAt: row.booking.startsAt, timezone, by: row.booking.cancelledByKind as PrivateCancelledByKind,
-          result: await emailResult(gymId, row.booking, outcome, row.invoiceStatus, neutralResult(row)) }) }));
+          result: await emailResult(gymId, row.booking, outcome, row.invoiceStatus, await neutralResult(gymId, row)) }) }));
     } else logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_member_email' });
     const instructorEmail = row.instructorUserId ? await options.accounts.userEmail(gymId, row.instructorUserId) : null;
     if (instructorEmail) await attempt(async () => deliveries.send(gymId, key + ':instructor', prepared.email,

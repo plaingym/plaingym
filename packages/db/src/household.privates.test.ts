@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { HouseholdAccessError } from './household.js';
 import { uuidv7 } from './id.js';
-import { members } from './schema/index.js';
+import { invoices, members, privateLessonPackSales } from './schema/index.js';
 import { createFactories } from './testing/factories.js';
 import { useTestDatabase } from './testing/database.js';
 
@@ -50,7 +50,7 @@ it('pages only the grant\'s members\' private lessons, latest first, showing the
     instructorDisplayName: 'Robin', lessonTypeId: f.type.id, lessonTypeName: 'One-to-one', startsAt: own.startsAt, endsAt: own.endsAt,
     status: 'confirmed', payment: 'invoice', amountCents: own.amountCents, currency: own.currency, invoiceId: invoice.id, holdExpiresAt: null,
     ruleCutoffHours: 24, cutoffAt: new Date('2027-03-04T10:00:00Z'), cancelReturned: null, revision: 1, paidHere: true, cancelledAt: null,
-    creditExpiresAt: null });
+    ruleLateCancelKeeps: own.ruleLateCancelKeeps, cancelledByKind: null, creditExpiresAt: null, creditReturnWithheld: false, creditSaleRefunded: false });
   expect((await read(f.scope, [f.member.id], { from: new Date('2027-03-03T00:00:00Z') })).rows.map(row => row.id)).toEqual([own.id]);
   expect((await read(f.scope, [f.member.id], { status: 'cancelled' })).rows.map(row => row.id)).toEqual([earlier.id]);
   expect(await read(f.scope, [f.outsider.id])).toEqual({ rows: [], total: 0 });
@@ -106,6 +106,52 @@ it('reads the expiry of the lot a booking\'s credit came from, only for the hous
   const rows = (await db.forHousehold(f.scope, queries => queries.privateBookingPage({ memberIds: [f.member.id] }, page))).rows;
   expect(rows.map(row => [row.id, row.creditExpiresAt])).toEqual([[invoiced.id, null], [elsewhere.id, null], [spent.id, expiresAt]]);
   expect(await db.forHousehold(f.scope, queries => queries.privateBooking(spent.id, [f.member.id]))).toMatchObject({ creditExpiresAt: expiresAt });
+});
+
+it('reads whether a cancellation withheld a credit, only for the household that paid', async () => {
+  const f = await fixture();
+  const before = { kind: 'user' as const, gymId: f.gymId, householdId: f.other.id, userId: f.otherPayer.id };
+  const mover = await factory('members', f.gymId, { householdId: f.other.id, firstName: 'Mo' });
+  const lot = await f.credits(mover.id, f.other.id, 1);
+  const kept = await f.book(mover.id, f.other.id, '2027-03-05T10:00:00Z', { payment: 'credit', status: 'cancelled', cancelReturned: false,
+    cancelledAt: now, cancelledByKind: 'booker' });
+  await factory('privateCreditEntries', f.gymId, { memberId: mover.id, lessonTypeId: f.type.id, kind: 'use', credits: -1, lotId: lot.id, bookingId: kept.id });
+  // A cancellation that withheld nothing, beside it.
+  const late = await f.book(mover.id, f.other.id, '2027-03-06T10:00:00Z', { payment: 'credit', status: 'cancelled', cancelReturned: false,
+    cancelledAt: now, cancelledByKind: 'booker' });
+  await factory('auditEvents', f.gymId, { action: 'privates.credits.return_withheld', targetType: 'private_booking', targetId: kept.id });
+  const read = (scope: typeof f.scope) => db.forHousehold(scope, queries => queries.privateBookingPage({ memberIds: [mover.id] }, page));
+  expect((await read(before)).rows.map(row => [row.id, row.creditReturnWithheld, row.cancelledByKind]))
+    .toEqual([[late.id, false, 'booker'], [kept.id, true, 'booker']]);
+  expect(await db.forHousehold(before, queries => queries.privateBooking(kept.id, [mover.id]))).toMatchObject({ creditReturnWithheld: true });
+  // The member moves to the other household: it reads the same booking, but not what its cancellation did to the credit.
+  await db.forGym(f.gymId, tx => tx.update(members).set({ householdId: f.home.id }).where(eq(members.id, mover.id)));
+  expect((await read(f.scope)).rows.map(row => [row.id, row.paidHere, row.creditReturnWithheld])).toEqual([[late.id, false, false], [kept.id, false, false]]);
+});
+
+it('reads whether the pack sale of a booking\'s credit stands refunded, only while the booking stands', async () => {
+  const f = await fixture();
+  const spend = async (startsAt: string) => {
+    const lot = await f.credits(f.member.id, f.home.id, 1);
+    const booking = await f.book(f.member.id, f.home.id, startsAt, { payment: 'credit' });
+    await factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'use', credits: -1, lotId: lot.id, bookingId: booking.id });
+    return { booking, saleId: lot.saleId!, lotId: lot.id };
+  };
+  const entry = (spent: { saleId: string; lotId: string }, kind: 'reverse' | 'reinstate') => factory('privateCreditEntries', f.gymId,
+    { memberId: f.member.id, lessonTypeId: f.type.id, kind, credits: kind === 'reverse' ? -1 : 1, saleId: spent.saleId, lotId: spent.lotId });
+  const reversed = await spend('2027-03-05T10:00:00Z');
+  await entry(reversed, 'reverse');
+  const reinstated = await spend('2027-03-06T10:00:00Z');
+  await entry(reinstated, 'reverse'); await entry(reinstated, 'reinstate');
+  const refunded = await spend('2027-03-07T10:00:00Z');
+  const [sale] = await db.forGym(f.gymId, tx => tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.id, refunded.saleId)));
+  await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'refunded', number: 101 }).where(eq(invoices.id, sale!.invoiceId)));
+  const standing = await spend('2027-03-08T10:00:00Z');
+  const invoice = await factory('invoices', f.gymId, { householdId: f.home.id, status: 'refunded', number: 102 });
+  const invoiced = await f.book(f.member.id, f.home.id, '2027-03-09T10:00:00Z', { payment: 'invoice', invoiceId: invoice.id });
+  const rows = (await db.forHousehold(f.scope, queries => queries.privateBookingPage({ memberIds: [f.member.id] }, page))).rows;
+  expect(rows.map(row => [row.id, row.creditSaleRefunded, row.creditReturnWithheld])).toEqual([[invoiced.id, false, false],
+    [standing.booking.id, false, false], [refunded.booking.id, true, false], [reinstated.booking.id, false, false], [reversed.booking.id, true, false]]);
 });
 
 it('reads one of the grant\'s members\' private lessons by its ID, and nothing outside the grant', async () => {

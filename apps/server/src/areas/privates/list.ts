@@ -75,23 +75,36 @@ async function creditFacts(tx: Transaction, rows: readonly StaffRow[]) {
 }
 type CreditFacts = Awaited<ReturnType<typeof creditFacts>>;
 /**
+ * The plain facts a booking's credit fields come from: the booking's own columns, the expiry of the lot its credit came
+ * from, whether a cancellation withheld that credit (`withheld`), and whether the lot's sale stands refunded now
+ * (`saleRefunded`, for a booking not cancelled).
+ */
+interface CreditInput {
+  readonly payment: string | null; readonly status: string; readonly cancelReturned: boolean | null;
+  readonly cancelledAt: Date | null; readonly cancelledByKind: string | null;
+  readonly startsAt: Date; readonly endsAt: Date; readonly ruleCutoffHours: number; readonly ruleLateCancelKeeps: boolean;
+  readonly lotExpiresAt: Date | null; readonly withheld: boolean; readonly saleRefunded: boolean;
+}
+const staffCreditInput = (row: StaffRow, facts: CreditFacts): CreditInput => ({ ...row.booking, lotExpiresAt: row.creditExpiresAt,
+  withheld: facts.withheld(row.booking.id), saleRefunded: facts.refunded(row.creditSaleId) });
+/**
  * Whether a cancelled booking's credit stayed spent because its lot had expired: its cancellation would have given it
  * back (before the cutoff, or by the gym), the lot's sale didn't stand refunded then, and the lot had expired by then.
  * A credit kept by a late cancellation or a refunded pack isn't expired, whatever its lot's expiry.
  */
-function cancelledCreditExpired(booking: StaffRow['booking'], lotExpiresAt: Date | null, facts: CreditFacts) {
-  if (booking.payment !== 'credit' || booking.cancelReturned !== false || !booking.cancelledAt || !booking.cancelledByKind) return false;
-  if (facts.withheld(booking.id) || !privateCreditExpired(lotExpiresAt, booking.cancelledAt, booking.cancelledAt)) return false;
-  const terms = privateCancelTerms({ ...booking, status: 'confirmed' }, booking.cancelledByKind as PrivateCancelledByKind, booking.cancelledAt);
+function cancelledCreditExpired(input: CreditInput) {
+  if (input.payment !== 'credit' || input.cancelReturned !== false || !input.cancelledAt || !input.cancelledByKind) return false;
+  if (input.withheld || !privateCreditExpired(input.lotExpiresAt, input.cancelledAt, input.cancelledAt)) return false;
+  const terms = privateCancelTerms({ ...input, status: 'confirmed' }, input.cancelledByKind as PrivateCancelledByKind, input.cancelledAt);
   return !terms.refused && terms.returns;
 }
 /** A booking's credit fields at `now` (`staffPrivateBookingSchema`). */
-const creditView = (row: StaffRow, now: Date, facts: CreditFacts) => {
-  const { booking } = row, cancelled = booking.status === 'cancelled';
-  return { creditExpiresAt: booking.payment === 'credit' ? iso(row.creditExpiresAt) : null,
-    creditWithheld: booking.payment === 'credit' && !cancelled && facts.refunded(row.creditSaleId),
-    creditExpired: booking.payment !== 'credit' ? false : cancelled ? cancelledCreditExpired(booking, row.creditExpiresAt, facts)
-      : privateCreditExpired(row.creditExpiresAt, null, now) };
+const creditView = (input: CreditInput, now: Date): CreditFields => {
+  const cancelled = input.status === 'cancelled';
+  return { creditExpiresAt: input.payment === 'credit' ? iso(input.lotExpiresAt) : null,
+    creditWithheld: input.payment === 'credit' && !cancelled && input.saleRefunded,
+    creditExpired: input.payment !== 'credit' ? false : cancelled ? cancelledCreditExpired(input)
+      : privateCreditExpired(input.lotExpiresAt, null, now) };
 };
 function staffView(row: StaffRow, now: Date, facts: CreditFacts): StaffPrivateBooking {
   const { booking } = row;
@@ -102,7 +115,7 @@ function staffView(row: StaffRow, now: Date, facts: CreditFacts): StaffPrivateBo
     currency: booking.currency, invoiceId: booking.invoiceId, holdExpiresAt: iso(booking.holdExpiresAt),
     cutoffAt: privateCutoffAt(booking).toISOString(), cancelReturned: booking.cancelReturned, revision: booking.revision,
     lateCancelKeeps: booking.ruleLateCancelKeeps, invoiceStatus: row.invoiceStatus, cancelledAt: iso(booking.cancelledAt),
-    cancelledByKind: booking.cancelledByKind, ...creditView(row, now, facts) });
+    cancelledByKind: booking.cancelledByKind, ...creditView(staffCreditInput(row, facts), now) });
 }
 /** Bookings as staff see them at `now`, inside the caller's transaction. */
 async function staffViews(tx: Transaction, rows: readonly StaffRow[], now: Date) {
@@ -190,6 +203,12 @@ type CreditFields = Pick<StaffPrivateBooking, 'creditExpired' | 'creditExpiresAt
 const noCredit: CreditFields = { creditExpired: false, creditExpiresAt: null, creditWithheld: false };
 const unknownCredit = { creditExpired: null, creditExpiresAt: null, creditWithheld: null };
 /**
+ * The credit fields of a household row at `now`, by the rules staff read them with, from the facts the household scope
+ * gives only the household that paid (`paidHere`).
+ */
+const householdCredit = (row: HouseholdRow, now: Date): CreditFields => creditView({ ...row, lotExpiresAt: row.creditExpiresAt,
+  withheld: row.creditReturnWithheld, saleRefunded: row.creditSaleRefunded }, now);
+/**
  * A household's view of a booking as `privateBookingPage` reads it: the price and payment, the credit fields (`credit`,
  * as staff read them; unknown when absent) and whether the cancellation gave it back, only for the household that paid,
  * and the invoice, the payer's, only for a payer login of that household.
@@ -207,22 +226,7 @@ export interface PortalPrivatesOptions {
 export function createPortalPrivatesService(options: PortalPrivatesOptions = {}) {
   const households = options.households ?? createMemberHouseholdContext(options.scope);
   const read = householdReader(options.householdScope ?? forHousehold);
-  const cancellation = options.cancellation ?? runtimeCancellation, clock = options.clock ?? defaultClock, scope = options.scope ?? forGym;
-  /**
-   * The credit fields of the household's own credit-paid bookings in `rows` (those it paid for), read as staff read them:
-   * whether a cancellation withheld the credit and whether the pack stands refunded aren't in the household's read. Only
-   * the bookings the household scope just answered are read, and only while this household still paid for them.
-   */
-  async function paidCredits(identity: PortalIdentity, rows: readonly HouseholdRow[], now: Date) {
-    const ids = rows.filter(row => row.paidHere && row.payment === 'credit').map(row => row.id);
-    if (!ids.length) return new Map<string, CreditFields>();
-    return scope(identity.gymId, async tx => {
-      const found = await staffBookingQuery(tx)
-        .where(and(inArray(privateBookings.id, ids), eq(privateBookings.householdId, identity.householdId)));
-      return new Map((await staffViews(tx, found, now)).map(view =>
-        [view.id, { creditExpired: view.creditExpired, creditExpiresAt: view.creditExpiresAt, creditWithheld: view.creditWithheld }] as const));
-    });
-  }
+  const cancellation = options.cancellation ?? runtimeCancellation, clock = options.clock ?? defaultClock;
   /** The members this login may see the privates of: their own, and every visible one when they may see the household's. */
   async function membersFor(identity: PortalIdentity, memberId?: string) {
     const context = await households.resolve(identity);
@@ -240,8 +244,9 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
       const query = portalPrivateBookingListQuerySchema.parse(input);
       const { memberIds } = await membersFor(identity, query.memberId);
       const { rows, total } = await read(identity, queries => queries.privateBookingPage({ memberIds }, query));
-      const credits = await paidCredits(identity, rows, clock.now());
-      return { data: rows.map(row => householdView(row, credits.get(row.id))), pagination: { limit: query.limit, offset: query.offset, total } };
+      const now = clock.now();
+      return { data: rows.map(row => householdView(row, row.paidHere && row.payment === 'credit' ? householdCredit(row, now) : undefined)),
+        pagination: { limit: query.limit, offset: query.offset, total } };
     },
     /**
      * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the

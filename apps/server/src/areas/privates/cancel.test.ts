@@ -404,6 +404,64 @@ describe('cancellation notices', () => {
     expect(robin.filter(text => text.includes('Your payment will be refunded in full.'))).toHaveLength(1);
     expect(robin.filter(text => /invoice|refund|owed|payment|credit/i.test(text))).toHaveLength(1);
   });
+  it('tells a student without a login only that the lesson is cancelled when a payer login of the household has another address', async () => {
+    const f = await cancelFixture(db);
+    // Lou, an adult with an email and no login; Mia, whose address is a second payer login's, in other case and with spaces.
+    const lou = await f.factory('members', f.gymId, { householdId: f.home.id, firstName: 'Lou', lastName: 'Lee', email: 'lou@example.invalid' });
+    const mia = await f.factory('members', f.gymId, { householdId: f.home.id, firstName: 'Mia', lastName: 'Lee', email: '  MIA@Example.Invalid ' });
+    const parent = await f.factory('authUser', f.gymId, { email: 'mia@example.invalid' });
+    await f.factory('householdUsers', f.gymId, { householdId: f.home.id, userId: parent.id, scope: 'payer' });
+    // Nia's household has no login at all.
+    const third = await f.factory('households', f.gymId, { email: 'third@example.invalid' });
+    const nia = await f.factory('members', f.gymId, { householdId: third.id, firstName: 'Nia', lastName: 'Ray', email: 'nia@example.invalid' });
+    const slot = (index: number) => ({ startsAt: new Date(lessonStart.getTime() + hours(2 * index)), endsAt: new Date(lessonStart.getTime() + hours(2 * index + 1)) });
+    const louPaid = await f.invoiceBooking('paid', { memberId: lou.id });
+    const louCredit = await f.creditBooking({ memberId: lou.id, ...slot(1) });
+    const miaPaid = await f.invoiceBooking('paid', { memberId: mia.id, ...slot(2) });
+    const niaOpen = await f.invoiceBooking('open', { memberId: nia.id, householdId: third.id, ...slot(3) });
+    for (const row of [louPaid, louCredit, miaPaid, niaOpen]) await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateCancelNoticeJob);
+    const louTexts = bookerTexts(f, 'lou@example.invalid');
+    expect(louTexts).toHaveLength(2);
+    // The invoiced lesson says only that it's cancelled; a lesson paid with their own credit still says the credit came back.
+    expect(louTexts.filter(text => !/invoice|refund|owed|payment|credit/i.test(text))).toHaveLength(1);
+    expect(louTexts.filter(text => text.includes('Your private lesson credit has been returned.'))).toHaveLength(1);
+    expect(bookerTexts(f, 'MIA@Example.Invalid')).toEqual([expect.stringContaining('Your payment will be refunded in full.')]);
+    expect(bookerTexts(f, 'nia@example.invalid')).toEqual([expect.stringContaining('Its invoice has been cancelled, so nothing is owed.')]);
+  });
+  it('says only what\'s left of a card payment is refunded when staff refunded part of it before the cancellation', async () => {
+    const f = await cancelFixture(db), row = await f.invoiceBooking('paid');
+    const [card] = await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, row.invoiceId!)));
+    await f.payments.refund(f.context, card!.id, { amountCents: 3000, currency: 'USD', reason: 'Part refunded by hand' });
+    expect(await f.read.refunds(row.invoiceId!)).toMatchObject([{ amountCents: 3000, status: 'succeeded' }]);
+    f.clock.set(new Date(f.clock.now().getTime() + 60_000));
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link })).outcome).toBe('refunded');
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('What\'s left of your payment will be refunded.')]);
+    expect(bookerTexts(f)[0]).not.toContain('refunded in full');
+  });
+  it('says only what\'s left is refunded when staff refunded another card payment of the invoice in full before the cancellation', async () => {
+    const f = await cancelFixture(db), row = await f.invoiceBooking('paid');
+    const earlier = await f.factory('payments', f.gymId, { invoiceId: row.invoiceId!, method: 'card', amountCents: 2000, currency: 'USD', paidAt: fixtureNow });
+    await f.factory('refunds', f.gymId, { paymentId: earlier.id, amountCents: 2000, currency: 'USD', status: 'succeeded', reason: 'Refunded by hand', createdAt: fixtureNow });
+    f.clock.set(new Date(f.clock.now().getTime() + 60_000));
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link })).outcome).toBe('refunded');
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('What\'s left of your payment will be refunded.')]);
+    expect(bookerTexts(f)[0]).not.toContain('refunded in full');
+  });
+  it('says a refund is under way while the earlier refund of the whole card payment is pending, and already made once it succeeded', async () => {
+    for (const [status, sentence] of [['pending', 'A refund of your payment is already under way.'], ['succeeded', 'Your payment has already been refunded.']] as const) {
+      const f = await cancelFixture(db), row = await f.invoiceBooking('paid');
+      const [card] = await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, row.invoiceId!)));
+      await f.factory('refunds', f.gymId, { paymentId: card!.id, amountCents: 8000, currency: 'USD', status, reason: 'Refunded by hand', createdAt: fixtureNow });
+      f.clock.set(new Date(f.clock.now().getTime() + 60_000));
+      await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+      await f.run(privateCancelNoticeJob);
+      expect(bookerTexts(f)).toEqual([expect.stringContaining(sentence)]);
+      expect(bookerTexts(f)[0]).not.toContain('will be refunded');
+    }
+  });
   it('tells the instructor of an erased student\'s lesson about "a student", and sends the student nothing', async () => {
     const f = await cancelFixture(db), row = await f.creditBooking();
     await db.forGym(f.gymId, tx => tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, anonymizedAt: fixtureNow })
