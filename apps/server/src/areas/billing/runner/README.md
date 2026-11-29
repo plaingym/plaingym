@@ -92,7 +92,13 @@ the next daily run collects them unless staff charge or record a payment first.
 The overdue query selects only cycle and assignment invoices and excludes released
 invoices using the gym/action/target audit index. Recording cash/check also
 confirms a held invoice and audits the payment that cleared it. Merely rerunning
-the daily catch-up sweep does not confirm it.
+the daily catch-up sweep does not confirm it. The daily run's hold leaves out an
+assignment invoice created in the last 15 minutes, and so does its due query when
+that invoice is over seven days overdue: the assignment's own collection, which
+runs right after its commit, charges it or skips it (for a household that pays at
+the gym or has no saved card), and a later daily run holds it if it is still open.
+One created in the last 15 minutes and due within the last seven days stays in the
+daily due query, which charges it at most once.
 The daily due query filters cycle and assignment invoices in SQL with the same
 assignment predicate as the overdue query.
 
@@ -102,7 +108,8 @@ by the overdue query nor as a cycle issued more than seven days late. The daily
 due query leaves out its invoices but $0 ones (which settle without a charge), so
 the run spends no charge on them; `eligibility` still answers `manual_collection`
 for a household switched mid-run. Switched back to `automatic`, its overdue
-invoices are held on the next daily run, before collection. Assignment collection
+invoices are held before anything charges them: on the next daily run, or on a
+later one for an assignment invoice created in the last 15 minutes. Assignment collection
 (`collectAssigned`) first holds every invoice of the household the overdue query
 matches that the assignment didn't issue, in the same way and with the same
 audit, so a membership assigned before that run charges only its own new

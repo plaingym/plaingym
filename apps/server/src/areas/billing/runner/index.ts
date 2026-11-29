@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, exists, inArray, isNull, lt, lte, ne, notExists, or } from 'drizzle-orm';
+import { and, asc, eq, exists, gte, inArray, isNull, lt, lte, ne, notExists, or } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoiceLineItems, invoices, memberships, paymentAttempts, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { addDays, localDate } from '@plaingym/shared/time';
@@ -39,8 +39,9 @@ const reserved = 'billing.runner.reserved', retryExtended = 'billing.runner.retr
 /** Consecutive provider outage errors that stop the daily collection, and how long its continuation waits. */
 const outageLimit = 3, continueAfterMs = 3_600_000;
 /**
- * Another assignment's invoices created this recently are that assignment's collection's to charge or leave; the daily
- * run holds what it leaves. As long as the runner's default `staleAfterMs`.
+ * Another assignment's invoices created this recently are that assignment's collection's to charge or leave, so neither a
+ * named collection nor the daily run's hold holds them, and the daily run doesn't charge one over seven days overdue; a
+ * daily run holds what it leaves once they are older. As long as the runner's default `staleAfterMs`.
  */
 const assignmentWindowMs = 15 * 60_000;
 
@@ -271,14 +272,16 @@ export function createChargeRunner(options: RunnerOptions) {
   const issuedBy = (tx: Transaction, issued: AssignmentIssued) => 'invoiceId' in issued ? eq(invoices.id, issued.invoiceId)
     : exists(membershipLines(tx, issued.membershipId));
   /**
-   * Holds each invoice `needsOverdueReview` matches, one short transaction and one audit row each. With a household,
-   * only that household's invoices created before `issuedBefore`, but those the assignment issued (`except`).
+   * Holds each invoice `needsOverdueReview` matches, one short transaction and one audit row each. The daily run's form
+   * (`assignedBefore`) leaves out an assignment invoice created at or after that instant: its assignment's collection,
+   * which runs right after the assignment commits, charges or leaves it. With a household, only that household's invoices created
+   * before `issuedBefore`, but those the assignment issued (`except`).
    */
   async function holdOverdue(gymId: string, today: string,
-    household?: { id: string; issuedBefore: Date; except?: AssignmentIssued }) {
-    const only = (tx: Transaction) => household ? and(needsOverdueReview(tx, today), eq(invoices.householdId, household.id),
-      lt(invoices.createdAt, household.issuedBefore), household.except ? notIssued(tx, household.except) : undefined)
-      : needsOverdueReview(tx, today);
+    filter: { assignedBefore: Date } | { id: string; issuedBefore: Date; except?: AssignmentIssued }) {
+    const only = (tx: Transaction) => 'id' in filter ? and(needsOverdueReview(tx, today), eq(invoices.householdId, filter.id),
+      lt(invoices.createdAt, filter.issuedBefore), filter.except ? notIssued(tx, filter.except) : undefined)
+      : and(needsOverdueReview(tx, today), or(eq(invoices.kind, 'cycle'), lt(invoices.createdAt, filter.assignedBefore)));
     const overdue = await scope(gymId, tx => tx.select({ id: invoices.id }).from(invoices).where(only(tx)));
     for (const bill of overdue) await scope(gymId, async tx => {
       const changed = await tx.update(invoices).set({ needsReview: true }).where(and(eq(invoices.id, bill.id),
@@ -334,13 +337,18 @@ export function createChargeRunner(options: RunnerOptions) {
       while (await scope(gymId, tx => generateCycle(tx, gym, clock, home.id, today, stripe))) generatedPeriods++;
     }
     // Also hold invoices issued before the outage, e.g. a gym that was missing its saved card. With no Stripe key every
-    // household pays at the gym, so none is held.
-    if (stripe) await holdOverdue(gymId, today);
+    // household pays at the gym, so none is held. An assignment invoice from the last 15 minutes is left to its
+    // assignment's collection, which would otherwise read it held. If it is over seven days overdue the run doesn't
+    // charge it either, as that collection may already have skipped it (a household that paid at the gym, or had no
+    // saved card): a later run holds it if it is still open.
+    const assignedBefore = new Date(clock.now().getTime() - assignmentWindowMs);
+    if (stripe) await holdOverdue(gymId, today, { assignedBefore });
     // Only staff collect a household that pays at the gym, so the run leaves out its invoices but a $0 one, which it
     // settles without a charge (`eligibility` still checks, for a household switched mid-run). With no Stripe key every
     // household pays at the gym, so the run reads only $0 invoices.
     const due = await scope(gymId, tx => tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.status, 'open'),
       eq(invoices.needsReview, false), lte(invoices.dueOn, today), or(eq(invoices.kind, 'cycle'), assignmentInvoiceCondition(tx)),
+      or(eq(invoices.kind, 'cycle'), gte(invoices.dueOn, addDays(today, -7)), lt(invoices.createdAt, assignedBefore)),
       stripe ? or(eq(invoices.amountCents, 0), payerCollects(tx)) : eq(invoices.amountCents, 0)))
       .orderBy(asc(invoices.dueOn), asc(invoices.id)));
     const result = await collect(gymId, due, outageLimit);
