@@ -123,11 +123,25 @@ it.each([
 
 const paid: InvoiceDetail = { ...detail, invoice: { ...invoice, status: 'paid', paidAt: createdAt },
   payments: [{ id: id(4), createdAt, invoiceId: invoice.id, amountCents: 2500, currency: 'USD', method: 'card', reference: null, paidAt: createdAt }] };
+const summaryHeading = () => screen.getByRole('heading', { name: 'Rivera household' });
+/** The message above the invoice that holds this text; the same words can appear elsewhere, as in a status badge. */
+const message = (words: string) => screen.getAllByText(words).map(element => element.closest('[data-variant]')).find(Boolean);
+/** The focus moves in an effect, which can run just after the page shows the result of an action. */
+const focusMovesTo = (element: () => unknown) => waitFor(() => expect(document.activeElement).toBe(element()));
 function startRefund(answer: () => Response) {
+  let shown = paid;
   const refundClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
-    if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: paid });
-    if (url.pathname === `/api/billing/payments/${id(4)}/refunds` && init?.method === 'POST') return answer();
+    if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
+    if (url.pathname === `/api/billing/payments/${id(4)}/refunds` && init?.method === 'POST') {
+      const response = answer();
+      if (response.ok) {
+        const refund = ((await response.clone().json()) as { data: InvoiceDetail['refunds'][number] }).data;
+        shown = { ...paid, invoice: { ...paid.invoice, status: refund.status === 'succeeded' ? 'refunded' : 'paid' },
+          refunds: [{ ...refund }] };
+      }
+      return response;
+    }
     return fetcher(path);
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
@@ -154,20 +168,29 @@ it.each([
     const shown = screen.getByText(expected).closest(`[role="${role}"]`);
     expect(shown?.getAttribute('data-variant')).toBe(role === 'alert' ? 'error' : 'info');
     // The focus doesn't return to the refund button, which would scroll a phone past the message.
-    expect(document.activeElement).toBe(shown);
-  } else expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Refund' }));
+    await focusMovesTo(() => shown);
+  } else {
+    // The whole payment is refunded, so its Refund button is gone, and there is no message.
+    expect(screen.queryByRole('button', { name: 'Refund' })).toBeNull();
+    await focusMovesTo(summaryHeading);
+  }
   for (const other of [failedText, pendingText]) if (other !== expected) expect(screen.queryByText(other)).toBeNull();
 });
 
-function startCharge(status: 'succeeded' | 'failed' | 'requires_action' | 'pending') {
+function startCharge(status: 'succeeded' | 'failed' | 'requires_action' | 'pending', after?: { invoice: InvoiceDetail; cards: MaskedPaymentMethod[] }) {
+  // Charging needs an active default card.
+  let shown = detail, cards: MaskedPaymentMethod[] = [{ ...card, isDefault: true }];
+  const left = after ?? { cards, invoice: status === 'succeeded' ? { ...paid, payments: [{ ...paid.payments[0]!, id: id(9) }] }
+    : status === 'pending' ? { ...detail, invoice: { ...invoice, status: 'processing' as const } } : detail };
   const chargeClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
+    if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
     if (url.pathname === `/api/billing/invoices/${invoice.id}/charge` && init?.method === 'POST') {
+      ({ invoice: shown, cards } = left);
       return Response.json({ data: { id: id(8), createdAt, invoiceId: invoice.id, attemptNumber: 1, amountCents: 2500, currency: 'USD',
         status, declineCode: null, resolvedAt: status === 'pending' ? null : createdAt } });
     }
-    // Charging needs an active default card.
-    if (url.pathname.endsWith('/payment-methods')) return Response.json(page([{ ...card, isDefault: true }]));
+    if (url.pathname.endsWith('/payment-methods')) return Response.json(page(cards));
     return fetcher(path);
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
@@ -189,11 +212,92 @@ it.each([
   charge.focus(); fireEvent.click(charge);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
-  const shown = screen.getByText(expected).closest('[data-variant]');
-  if (role) {
-    expect(shown?.getAttribute('role')).toBe(role);
-    expect(document.activeElement).toBe(shown);
-  } else expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Charge saved payment method' }));
+  const shown = message(expected);
+  expect(shown?.getAttribute('role')).toBe(role ?? 'status');
+  await focusMovesTo(() => shown);
+  // A paid or processing invoice offers no charge any more.
+  if (status === 'succeeded' || status === 'pending') expect(screen.queryByRole('button', { name: 'Charge saved payment method' })).toBeNull();
+});
+
+it('puts the focus on the success message when a charge leaves its button disabled', async () => {
+  startCharge('succeeded', { invoice: detail, cards: [] });
+  const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
+  await waitFor(() => expect(charge.disabled).toBe(false));
+  charge.focus(); fireEvent.click(charge);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' }).disabled).toBe(true);
+  await focusMovesTo(() => message('Paid'));
+});
+
+/** An open invoice whose cash payment, receipt and void leave it as the server would. */
+function startActions({ initial = detail, whileSaving }: { initial?: InvoiceDetail; whileSaving?: () => void } = {}) {
+  let shown = initial;
+  const actionClient = createInvoiceClient(async (path, init) => {
+    const url = new URL(String(path), 'http://gym.test');
+    const base = '/api/billing/invoices/' + invoice.id;
+    if (url.pathname === base) return Response.json({ data: shown });
+    if (init?.method === 'POST') whileSaving?.();
+    if (url.pathname === base + '/payments' && init?.method === 'POST') {
+      const payment = { ...paid.payments[0]!, method: 'cash' as const };
+      shown = { ...paid, payments: [payment] };
+      return Response.json({ data: payment }, { status: 201 });
+    }
+    if (url.pathname === base + '/void' && init?.method === 'POST') {
+      shown = { ...detail, invoice: { ...invoice, status: 'void' } };
+      return Response.json({ data: shown.invoice });
+    }
+    if (url.pathname === base + '/receipt' && init?.method === 'POST') return Response.json({ data: { queued: true } });
+    return fetcher(path);
+  });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <button type="button">Elsewhere</button>
+      <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={actionClient} access={{ record: true, refund: true, links: true }}/>
+    </ShellServicesContext.Provider></QueryClientProvider>);
+}
+async function confirmAction(name: string, fill?: () => void) {
+  const opener = await screen.findByRole('button', { name });
+  opener.focus(); fireEvent.click(opener);
+  fill?.();
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+}
+
+it('puts the focus on the invoice heading after a cash payment removes its button', async () => {
+  startActions();
+  await confirmAction('Record cash or check');
+  expect(screen.queryByRole('button', { name: 'Record cash or check' })).toBeNull();
+  await focusMovesTo(summaryHeading);
+});
+
+it('puts the focus on the success message after a void removes its button', async () => {
+  startActions();
+  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Entered twice' } }));
+  expect(screen.queryByRole('button', { name: 'Void invoice' })).toBeNull();
+  await focusMovesTo(() => message('Invoice voided. No payment is owed on this invoice.'));
+});
+
+it('returns the focus to an action whose button stays after it succeeds', async () => {
+  startActions({ initial: paid });
+  await confirmAction('Resend receipt');
+  expect(screen.getByText('Receipt queued for delivery.')).toBeDefined();
+  await focusMovesTo(() => screen.getByRole('button', { name: 'Resend receipt' }));
+});
+
+it('leaves the focus where the staff member moved it while a payment was being saved', async () => {
+  startActions({ whileSaving: () => screen.getByRole('button', { name: 'Elsewhere' }).focus() });
+  await confirmAction('Record cash or check');
+  expect(screen.queryByRole('button', { name: 'Record cash or check' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Elsewhere' }));
+});
+
+it('returns the focus to the opener when the view is left without an action', async () => {
+  startActions();
+  const opener = await screen.findByRole('button', { name: 'Record cash or check' });
+  opener.focus(); fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to invoice' }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Record cash or check' })));
 });
 
 it('keeps the refund dialog open with the refusal when a refund is already pending', async () => {
@@ -210,20 +314,24 @@ const processing: InvoiceDetail ={ ...detail, invoice: { ...invoice, status: 'pr
 function startProcessing(refund: boolean, release?: () => Response,
   { shown = processing, cards = () => [{ ...card, isDefault: true }] }: { shown?: InvoiceDetail; cards?: () => MaskedPaymentMethod[] | null } = {}) {
   const calls: string[] = [];
+  let current = shown;
   const processingClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
-    if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
+    if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: current });
     if (url.pathname.endsWith('/payment-methods')) {
       const listed = cards();
       return listed ? Response.json(page(listed)) : Response.json({ error: { code: 'unavailable', message: 'Down' } }, { status: 503 });
     }
     if (url.pathname === `/api/billing/invoices/${invoice.id}/release-processing` && init?.method === 'POST') {
       calls.push(url.pathname);
-      return release?.() ?? Response.json({ data: { ...invoice, status: 'open' } });
+      const response = release?.() ?? Response.json({ data: { ...invoice, status: 'open' } });
+      if (response.ok) current = { ...shown, invoice: { ...invoice, status: 'open' }, debitFlagged: false };
+      return response;
     }
     if (url.pathname === `/api/billing/invoices/${invoice.id}/release-hold` && init?.method === 'POST') {
       calls.push(url.pathname);
-      return Response.json({ data: { ...invoice, needsReview: false } });
+      current = { ...shown, invoice: { ...invoice, needsReview: false } };
+      return Response.json({ data: current.invoice });
     }
     return fetcher(path);
   });
@@ -295,9 +403,14 @@ it.each([
 ])('after %s, a household with %s gets the matching released message', async (kind, _name, cards, expected) => {
   const texts = releasedTexts[kind];
   const calls = startProcessing(true, undefined, { shown: texts.shown, cards });
-  fireEvent.click(await screen.findByRole('button', { name: texts.button }));
+  const opener = await screen.findByRole('button', { name: texts.button });
+  opener.focus(); fireEvent.click(opener);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
   await screen.findByText(texts[expected]);
+  // The release removes its own button, so the message takes the focus.
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  expect(screen.queryByRole('button', { name: texts.button })).toBeNull();
+  await focusMovesTo(() => message(texts[expected]));
   for (const other of (['usable', 'none', 'neutral'] as const).filter(name => name !== expected)) expect(screen.queryByText(texts[other])).toBeNull();
   expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/${texts.path}`]);
 });

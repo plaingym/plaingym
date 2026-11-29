@@ -36,18 +36,26 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   // The error alert focuses itself, so only an info message needs it here.
   const revealed = useRevealed<HTMLDivElement>(focusMessage && !failedMessage ? message : null);
   const actionTitle = useId(), heading = useRef<HTMLHeadingElement>(null), trigger = useRef<HTMLElement | null>(null);
+  // The heading above the invoice, and whether the action view last closed because its action succeeded.
+  const summary = useRef<HTMLHeadingElement>(null), succeeded = useRef(false);
   const linkSend = useSendGeneration('invoice-link'), { uncertain } = linkSend;
   const [draft, setDraft] = useState(false), [discard, setDiscard] = useState(false), keep = useRef<HTMLButtonElement>(null);
   const markSaved = useDialogSaved();
   useDialogOperation(busy);
-  useEffect(() => { if (action) heading.current?.focus(); else if (trigger.current?.isConnected) trigger.current.focus(); }, [action]);
+  useEffect(() => {
+    if (action) { heading.current?.focus(); return; }
+    const opener = trigger.current;
+    if (opener?.isConnected && !opener.matches(':disabled')) opener.focus();
+    // A success can remove or disable the opener, which leaves the focus on the page: the message takes it, or the heading.
+    else if (opener && succeeded.current && document.activeElement === document.body) (revealed.current ?? summary.current)?.focus();
+  }, [action, revealed]);
   useEffect(() => { if (discard) keep.current?.focus(); }, [discard]);
   const detail = useQuery({ queryKey: key, queryFn: () => client.invoice(invoiceId) });
   const homeId = detail.data?.invoice.householdId;
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
   const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.activeDefaultCard(homeId!), enabled: !!homeId });
-  function open(next: Action) { linkSend.reset(); trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  function open(next: Action) { linkSend.reset(); succeeded.current = false; trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -112,7 +120,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (creditChanged) onCreditChange?.();
       await cache.invalidateQueries({ queryKey: ['billing', gymId] });
       markSaved(); setDraft(false);
-      if (action.kind !== 'link') setAction(null);
+      if (action.kind !== 'link') { succeeded.current = true; setAction(null); }
     } catch (error) {
       if (error instanceof AmountInputError) { setError(text(error.reason === 'step' ? 'errors.refund_off_step' : 'errors.invalid_amount')); return; }
       setError(action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
@@ -129,7 +137,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
     <div hidden={!!action} className="space-y-6">
     {/* A card confirmation replaces the details, as an invoice action does: no invoice action opens beside it. */}
     <div hidden={cardOpen} className="space-y-6">
-    <PageSection title={household.data?.name ?? text('household')}>
+    <PageSection>
+      <h2 ref={summary} tabIndex={-1} className="rounded-md text-lg font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">{household.data?.name ?? text('household')}</h2>
       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
         <div><dt>{text('number')}</dt><dd>{invoice.number ?? text('draft')}</dd></div>
         <div><dt>{text('status')}</dt><dd><Badge tone={invoice.status === 'processing' ? 'muted' : 'default'}>{text(invoice.status)}</Badge></dd></div>

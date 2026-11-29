@@ -6,7 +6,10 @@ line items use stacked rows. One-off editors use the shared `Dialog` and searcha
 household `Autocomplete`. Receipt, cash/check, saved payment method confirmation, refund,
 pay-link, void and review-hold views stay inside invoice details,
 with a back control and focus restored to the action that opened the view, except
-after a charge or refund that didn't succeed, when the focus goes to its message.
+after a charge or refund that didn't succeed, when the focus goes to its message,
+and after a success that removes or disables that action, when the success message
+takes it, or, with none (cash, check or a refund), the household heading above the
+invoice's details.
 
 Household billing and invoice details share `CardList` for payment methods and
 their confirmations. Household billing is available before an invoice exists. Staff with

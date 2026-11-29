@@ -269,6 +269,60 @@ it('closes the menu and returns focus to its button when Sign out is pressed', a
   expect(document.activeElement).toBe(account);
 });
 
+it.each(['admin', 'portal'] as const)('leaves the focus on Account after Your account is chosen by keyboard in the %s menu', async shell => {
+  const user = userEvent.setup();
+  const router = renderMenu(shell);
+  const account = await screen.findByRole('button', { name: 'Account' });
+  account.focus();
+  await user.keyboard('{Enter}');
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Your account' }));
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(router.state.location.pathname).toBe(`/${shell}/account`));
+  expect(account.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(account);
+});
+
+it('moves the focus to Account when the page of the open Your account link is chosen again', async () => {
+  const user = userEvent.setup();
+  const router = renderMenu('portal');
+  const account = await screen.findByRole('button', { name: 'Account' });
+  await act(() => router.navigate({ href: '/portal/account' }));
+  await user.click(account);
+  screen.getByRole('link', { name: 'Your account' }).focus();
+  // The path stays the same, so only the choice closes the menu.
+  await user.keyboard('{Enter}');
+  expect(account.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(account);
+});
+
+it.each([
+  ['Sign out', () => screen.getByRole('button', { name: 'Sign out' })],
+  ['a theme choice', () => screen.getByRole('radio', { name: 'System' })],
+])('moves the focus to Account when another page closes the menu with %s focused', async (_name, control) => {
+  const user = userEvent.setup();
+  const router = renderMenu('portal');
+  const account = await screen.findByRole('button', { name: 'Account' });
+  await user.click(account);
+  control().focus();
+  expect(document.activeElement).toBe(control());
+  await act(() => router.navigate({ href: '/portal/other' }));
+  await waitFor(() => expect(account.getAttribute('aria-expanded')).toBe('false'));
+  expect(document.activeElement).toBe(account);
+});
+
+it('moves no focus on a first load, or when another page closes a menu that does not hold it', async () => {
+  const user = userEvent.setup();
+  const router = renderMenu('portal');
+  const account = await screen.findByRole('button', { name: 'Account' });
+  expect(document.activeElement).toBe(document.body);
+  await user.click(account);
+  account.blur();
+  await act(() => router.navigate({ href: '/portal/other' }));
+  await waitFor(() => expect(account.getAttribute('aria-expanded')).toBe('false'));
+  expect(document.activeElement).toBe(document.body);
+});
+
 it('shows a sign-out being sent while the menu is closed', async () => {
   const user = userEvent.setup();
   renderMenu('portal', vi.fn(), true);
@@ -307,11 +361,16 @@ it('mounts an empty status during a sign-out and fills it 100 ms later, so that 
   const { advance } = await renderTimedMenu(true);
   const status = screen.getByRole('status');
   expect(status.textContent).toBe('');
+  // Until the text shows, the status takes no room: an empty bordered box would show under Account.
+  expect(status.className).toBe('sr-only');
   advance(99);
   expect(status.textContent).toBe('');
+  expect(status.className).toBe('sr-only');
   advance(1);
   expect(screen.getByRole('status')).toBe(status);
   expect(status.textContent).toBe('Signing out…');
+  expect(status.classList.contains('sr-only')).toBe(false);
+  expect(status.classList.contains('border')).toBe(true);
 });
 
 it('says it at once for a sign-out started after the menu mounted', async () => {

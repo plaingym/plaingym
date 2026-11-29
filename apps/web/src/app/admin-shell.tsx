@@ -51,8 +51,15 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
   const [close] = useState(() => () => setOpen(false));
   useDismiss(open, close, refs, menuButton);
   useMenuCovers(open);
-  // Any navigation, including back/forward, closes the phone menu.
-  useEffect(() => { setOpen(false); }, [pathname]);
+  // Any navigation, including back/forward, closes the phone menu. A focus inside it would be hidden with it, so it goes
+  // back to the Menu button.
+  const menuPath = useRef(pathname);
+  useEffect(() => {
+    if (menuPath.current === pathname) return;
+    menuPath.current = pathname;
+    if (open && nav.current?.contains(document.activeElement)) menuButton.current?.focus();
+    setOpen(false);
+  }, [pathname, open]);
   // Tailwind's `md` breakpoint shows the sidebar, so the menu is no longer open. Read the same media query the
   // layout uses instead of repeating its pixel width.
   useEffect(() => {
@@ -152,7 +159,8 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
         <div className="space-y-4">{adminNavigationGroups(entriesToShow).map(group => <section key={group.id} aria-labelledby={'nav-' + group.id}>
           <h2 id={'nav-' + group.id} className="hidden px-3 pb-1 text-xs font-semibold text-muted-foreground md:block">{t('shell/shell:nav.' + group.id)}</h2>
         <ul className="space-y-1">{group.entries.map((entry) => <li key={entry.id}>
-          <Link to={entry.href} onClick={() => setOpen(false)} activeOptions={{ exact: entry.href === '/admin' }}
+          {/* A link chosen in the phone menu is hidden as the menu closes, so the focus goes back to the Menu button. */}
+          <Link to={entry.href} onClick={() => { setOpen(false); if (open) menuButton.current?.focus(); }} activeOptions={{ exact: entry.href === '/admin' }}
             activeProps={{ className: 'bg-muted font-semibold', 'aria-current': 'page' }}
             className="flex min-h-11 items-center rounded-md px-3 text-base hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm">{t(entry.labelKey)}</Link>
         </li>)}</ul></section>)}</div>

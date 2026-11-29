@@ -59,8 +59,13 @@ export function AccountMenu({ accountPath, identity, onSignOut, signingOut }:
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+  // A chosen link or another page closes the menu. A focus inside it would be hidden with it, so the Account button takes it.
+  const [leave] = useState(() => () => {
+    if (panel.current?.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false);
+  });
   const pathname = useRouterState({ select: (router) => router.location.pathname });
-  useEffect(close, [close, pathname]);
+  useEffect(leave, [leave, pathname]);
   useDismiss(open, close, refs, trigger);
   const shown = useAfterMount();
   return <div className="relative ml-auto">
@@ -71,14 +76,14 @@ export function AccountMenu({ accountPath, identity, onSignOut, signingOut }:
       className="absolute right-0 top-full z-40 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card p-2 text-card-foreground shadow-lg">
       {identity}
       {accountPath && <Button asChild variant="ghost" className="w-full justify-start">
-        <Link to={accountPath} activeProps={{ 'aria-current': 'page' }} onClick={close}>{t('auth/account:menuLink')}</Link>
+        <Link to={accountPath} activeProps={{ 'aria-current': 'page' }} onClick={leave}>{t('auth/account:menuLink')}</Link>
       </Button>}
       {open && <ThemeChoice choice={theme} onChoose={chooseTheme} />}
       <Button variant="ghost" className="w-full justify-start" onClick={() => { close(); trigger.current?.focus(); onSignOut(); }} disabled={signingOut}>{t('shell/shell:signOut')}</Button>
     </div>
     {/* The closed menu hides its disabled Sign out, so the wait shows here. Always mounted, and empty at first even when the
         menu mounts during a sign-out, so that it is announced. */}
-    <p role="status" className={signingOut && !open ? 'pointer-events-none absolute right-0 top-full z-40 mt-1 w-max max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-lg' : 'sr-only'}>
+    <p role="status" className={signingOut && !open && shown ? 'pointer-events-none absolute right-0 top-full z-40 mt-1 w-max max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-lg' : 'sr-only'}>
       {signingOut && !open && shown && t('shell/shell:signingOut')}
     </p>
   </div>;

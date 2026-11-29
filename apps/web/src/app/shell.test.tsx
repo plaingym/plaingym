@@ -327,6 +327,42 @@ describe('admin shell', () => {
     await user.click(screen.getByRole('link', { name: 'Members' }));
     await waitFor(() => expect(menu.getAttribute('aria-expanded')).toBe('false'));
   });
+  it.each(['a chosen link', 'a path change'] as const)('leaves the focus on Menu when %s closes the phone menu that holds it', async closedBy => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    try {
+      const state = { ...anonymous, session: { userId: 'coach', displayName: 'Test User', roles: ['coach'] as const, member: false } };
+      const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
+      const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
+      render(<RouterProvider router={router} />);
+      const user = userEvent.setup();
+      const menu = await screen.findByRole('button', { name: 'Menu' });
+      await user.click(menu);
+      const link = screen.getByRole('link', { name: 'Members' });
+      expect(document.activeElement).toBe(link);
+      if (closedBy === 'a chosen link') await user.keyboard('{Enter}');
+      else await act(() => router.navigate({ href: '/admin/leads' }));
+      await waitFor(() => expect(menu.getAttribute('aria-expanded')).toBe('false'));
+      expect(document.activeElement).toBe(menu);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
+  });
+  it('leaves the focus alone when a page changes with the phone menu closed', async () => {
+    const state = { ...anonymous, session: { userId: 'coach', displayName: 'Test User', roles: ['coach'] as const, member: false } };
+    const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('button', { name: 'Menu' });
+    expect(document.activeElement).toBe(document.body);
+    // The desktop sidebar's links stay on the page, so a chosen one keeps the focus.
+    const link = screen.getByRole('link', { name: 'Members' });
+    await userEvent.setup().click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/members'));
+    expect(document.activeElement).toBe(link);
+    await act(() => router.navigate({ href: '/admin/leads' }));
+    expect(document.activeElement).toBe(link);
+  });
   it('hides the phone menu group headings while keeping every group labelled for screen readers', async () => {
     const state = { ...anonymous, session: { userId: 'owner', displayName: 'Test User', roles: ['owner'] as const, member: false } };
     const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
