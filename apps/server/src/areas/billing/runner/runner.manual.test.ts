@@ -17,6 +17,28 @@ const pays = (f: Fixture, collection: 'automatic' | 'manual') =>
 const staffContext = async (f: Fixture) => ({ gymId: f.gymId, actor: { kind: 'user' as const, userId: (await factory('authUser', f.gymId)).id } });
 const held = (rows: Awaited<ReturnType<Fixture['read']>>, id: string) =>
   rows.audits.filter(row => row.action === 'billing.runner.overdue_held' && row.targetId === id);
+/** Assigns a $100 monthly plan with a sign-up fee of `fee`, prorating its first period, through the runner's hook. */
+async function assignPlan(f: Fixture, startsOn: string, nextDueOn: string, fee = 2500) {
+  const plan = await factory('plans', f.gymId, { amountCents: 10000, signupFeeCents: fee });
+  const member = await factory('members', f.gymId, { householdId: f.home.id });
+  return createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned }).assign({ gymId: f.gymId,
+    actor: { kind: 'system' } }, { id: uuidv7(), householdId: f.home.id, memberId: member.id, planId: plan.id,
+    startsOn, nextDueOn, firstPeriod: 'prorate_now' });
+}
+/**
+ * On 31 March, while the household pays at the gym, membership A is assigned starting 15 March: its first period and
+ * sign-up fee fall due on 15 March and are issued that day. The clock then moves to 2 April, with no daily run between.
+ */
+async function backdated(f: Fixture) {
+  await pays(f, 'manual'); f.clock.set('2028-03-31T17:00:00Z');
+  const before = new Set((await f.read()).invoices.map(row => row.id));
+  const a = await assignPlan(f, '2028-03-15', '2028-04-15');
+  expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: a.id })).toEqual({ attempted: 0, errors: [] });
+  const old = (await f.read()).invoices.filter(row => row.kind === 'one_off' && !before.has(row.id));
+  expect(old).toHaveLength(2); expect(old.every(row => row.dueOn === '2028-03-15')).toBe(true);
+  f.clock.set('2028-04-02T17:00:00Z');
+  return { a, old };
+}
 
 describe('households that pay at the gym, with PostgreSQL', () => {
   it('never charges one automatically, on a retry or after an assignment, while a staff charge uses its card once', async () => {
@@ -115,21 +137,86 @@ describe('households that pay at the gym, with PostgreSQL', () => {
     expect((await f.read()).audits.filter(row => row.action === 'billing.runner.overdue_held')).toHaveLength(old.length);
   });
   it('still charges a membership that started over seven days ago when it is assigned', async () => {
-    const f = await fixture({ dueOn: '2028-04-01', now: '2028-03-31T17:00:00Z' });
-    const plan = await factory('plans', f.gymId, { amountCents: 10000, signupFeeCents: 2500 });
-    const member = await factory('members', f.gymId, { householdId: f.home.id });
-    await createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned }).assign({ gymId: f.gymId,
-      actor: { kind: 'system' } }, { id: uuidv7(), householdId: f.home.id, memberId: member.id, planId: plan.id,
-      startsOn: '2028-03-15', nextDueOn: '2028-04-15', firstPeriod: 'prorate_now' });
-    const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off');
-    expect(fresh).toHaveLength(2);
-    expect(fresh.every(row => row.dueOn === '2028-03-15')).toBe(true);
-    expect(await f.runner.collectAssigned(f.gymId, f.home.id)).toEqual({ attempted: 2, errors: [] });
-    const rows = await f.read();
-    for (const bill of fresh) {
-      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid', needsReview: false });
+    // Named by the assignment, and with nothing named (invoices issued in the last seven days).
+    for (const named of [true, false]) {
+      const f = await fixture({ dueOn: '2028-04-01', now: '2028-03-31T17:00:00Z' });
+      const membership = await assignPlan(f, '2028-03-15', '2028-04-15');
+      const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+      expect(fresh).toHaveLength(2);
+      expect(fresh.every(row => row.dueOn === '2028-03-15')).toBe(true);
+      expect(await (named ? f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: membership.id })
+        : f.runner.collectAssigned(f.gymId, f.home.id))).toEqual({ attempted: 2, errors: [] });
+      const rows = await f.read();
+      for (const bill of fresh) {
+        expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid', needsReview: false });
+      }
+      expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
     }
-    expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
+  });
+  it('holds a backdated membership\'s earlier invoices, issued in the last seven days, when a later assignment collects', async () => {
+    const f = await fixture({ dueOn: '2028-05-01' });
+    const { old } = await backdated(f);
+    await pays(f, 'automatic');
+    const create = vi.spyOn(f.provider, 'createCharge');
+    const b = await assignPlan(f, '2028-04-02', '2028-05-02');
+    const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off' && !old.some(bill => bill.id === row.id));
+    expect(fresh).toHaveLength(2);
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })).toEqual({ attempted: 2, errors: [] });
+    let rows = await f.read();
+    for (const bill of old) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open', needsReview: true });
+      expect(held(rows, bill.id)).toHaveLength(1);
+    }
+    expect(fresh.every(bill => rows.invoices.find(row => row.id === bill.id)!.status === 'paid')).toBe(true);
+    expect(create).toHaveBeenCalledTimes(fresh.length);
+    expect(rows.attempts.map(row => row.invoiceId).sort()).toEqual(fresh.map(row => row.id).sort());
+    // A second pass holds nothing more and charges nothing.
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })).toEqual({ attempted: 0, errors: [] });
+    rows = await f.read();
+    expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toHaveLength(2);
+    expect(create).toHaveBeenCalledTimes(fresh.length);
+  });
+  it('charges a backdated invoice staff released when a later assignment collects, and holds the other', async () => {
+    const f = await fixture({ dueOn: '2028-05-01' });
+    const { old } = await backdated(f);
+    const [released, other] = old as [typeof old[number], typeof old[number]];
+    await factory('auditEvents', f.gymId, { action: 'billing.invoice.review_released', targetType: 'invoice', targetId: released.id,
+      occurredAt: new Date('2028-04-01T17:00:00Z') });
+    await pays(f, 'automatic');
+    const b = await assignPlan(f, '2028-04-02', '2028-05-02');
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id, { membershipId: b.id })).toEqual({ attempted: 3, errors: [] });
+    const rows = await f.read();
+    expect(rows.invoices.find(row => row.id === released.id)).toMatchObject({ status: 'paid', needsReview: false });
+    expect(held(rows, released.id)).toEqual([]);
+    expect(rows.invoices.find(row => row.id === other.id)).toMatchObject({ status: 'open', needsReview: true });
+    expect(held(rows, other.id)).toHaveLength(1);
+    expect(rows.attempts.some(row => row.invoiceId === other.id)).toBe(false);
+  });
+  it('holds a backdated membership\'s earlier invoices when a plan switch\'s invoice is collected', async () => {
+    const f = await fixture({ dueOn: '2028-05-01' });
+    // A second membership starting 31 March, billed for its first period then, which the switch upgrades.
+    await pays(f, 'manual'); f.clock.set('2028-03-31T17:00:00Z');
+    const switching = await assignPlan(f, '2028-03-31', '2028-04-30', 0);
+    expect((await f.read()).invoices.filter(row => row.kind === 'one_off')).toHaveLength(1);
+    // Paying its first period would activate it; only an active membership switches plans now.
+    await db.forGym(f.gymId, tx => tx.update(memberships).set({ status: 'active' }).where(eq(memberships.id, switching.id)));
+    const { old: earlier } = await backdated(f);
+    await pays(f, 'automatic');
+    const upgrade = await factory('plans', f.gymId, { amountCents: 20000 });
+    const lifecycle = createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned });
+    const [row] = await db.forGym(f.gymId, tx => tx.select().from(memberships).where(eq(memberships.id, switching.id)));
+    const switched = await lifecycle.switchPlan(await staffContext(f), { membershipId: switching.id, revision: row!.revision,
+      requestId: uuidv7(), planId: upgrade.id, timing: 'now' });
+    expect(switched.invoiceId).toEqual(expect.any(String));
+    const result = await f.runner.collectAssigned(f.gymId, f.home.id, { invoiceId: switched.invoiceId! });
+    expect(result.errors).toEqual([]);
+    const rows = await f.read();
+    expect(rows.invoices.find(bill => bill.id === switched.invoiceId)).toMatchObject({ status: 'paid', needsReview: false });
+    for (const bill of earlier) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open', needsReview: true });
+      expect(held(rows, bill.id)).toHaveLength(1);
+    }
+    expect(rows.attempts.some(attempt => earlier.some(bill => bill.id === attempt.invoiceId))).toBe(false);
   });
   it('leaves its invoices out of the daily run, which still charges a household paying by card', async () => {
     const f = await fixture(); await pays(f, 'manual');
@@ -179,5 +266,32 @@ describe('households that pay at the gym, with PostgreSQL', () => {
     await effects.run(effect.targetId, f.context);
     const [membership] = await db.forGym(f.gymId, tx => tx.select().from(memberships).where(eq(memberships.id, f.membership.id)));
     expect(membership).toMatchObject({ status: 'active' });
+  });
+});
+
+describe('a gym with no Stripe key, with PostgreSQL', () => {
+  const keyless = (f: Fixture) => createChargeRunner({ ...f.serviceOptions, transitions: f.transitions,
+    async payments() { return f.provider; }, paymentsConfigured: async () => false });
+  it('reads none of its households\' card invoices in the daily run', async () => {
+    const f = await fixture();
+    await addHouseholds(f, 200);
+    const runner = keyless(f), reads = vi.spyOn(f.settings, 'get');
+    expect(await runner.daily(f.gymId)).toMatchObject({ generatedPeriods: 201, attempted: 0, errors: [] });
+    // Each charge would read the gym's settings once more: the run's own read is the only one.
+    expect(reads).toHaveBeenCalledTimes(1);
+    const rows = await f.read();
+    expect(rows.invoices).toHaveLength(201);
+    expect(rows.invoices.every(row => row.status === 'open' && !row.needsReview)).toBe(true);
+    expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
+    expect(rows.attempts).toEqual([]);
+  }, 60_000);
+  it('still settles a card household\'s $0 invoice in the daily run', async () => {
+    const f = await fixture({ status: 'pending' });
+    const bill = await invoice(f);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ amountCents: 0 }).where(eq(invoices.id, bill.id)));
+    expect(await keyless(f).daily(f.gymId)).toMatchObject({ attempted: 1, errors: [] });
+    const rows = await f.read();
+    expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid' });
+    expect(rows.attempts).toEqual([]);
   });
 });

@@ -2,11 +2,12 @@
 import * as c from '@plaingym/shared/contracts';
 import { billingRoute, billingMutation } from './catalog.routes.js';
 import { createMembershipService, type MembershipService } from './memberships.js';
+import type { AssignmentIssued } from './runner/index.js';
 import { logError } from '../../core/log.js';
 
 let configured: MembershipService | undefined;
 interface MembershipHooks {
-  assigned(gymId: string, householdId: string): Promise<{ errors: readonly { invoiceId: string }[] }>;
+  assigned(gymId: string, householdId: string, issued?: AssignmentIssued): Promise<{ errors: readonly { invoiceId: string }[] }>;
 }
 let configuredHooks: MembershipHooks | undefined;
 const fallback = createMembershipService();
@@ -18,11 +19,11 @@ export function createMembershipRoutes(service?: MembershipService, hooks?: Memb
    * Charges the household's new assignment-kind invoices with the saved card, after the change that issued them has
    * committed. A provider failure never undoes the change: the daily sweep and dunning carry on as for any of them.
    */
-  async function collect(gymId: string, householdId: string) {
+  async function collect(gymId: string, householdId: string, issued?: AssignmentIssued) {
     const assigned = (service ? hooks : configuredHooks)?.assigned;
     if (!assigned) return;
     try {
-      const result = await assigned(gymId, householdId);
+      const result = await assigned(gymId, householdId, issued);
       for (const error of result.errors) logError('billing.collect_assigned', { gymId, invoiceId: error.invoiceId });
     } catch (error) { logError('billing.collect_assigned', { gymId }, error); }
   }
@@ -32,7 +33,7 @@ export function createMembershipRoutes(service?: MembershipService, hooks?: Memb
     billingRoute(c.billingContracts.getMembershipFreezeHistory, async (ctx, p, q) => read().freezeHistory(ctx.gym.gymId, p.membershipId!, q)),
     billingRoute(c.billingContracts.assignMembership, async (ctx, _p, _q, b) => {
       const data = await read().assignFromCatalog(billingMutation(ctx), c.assignMembershipRequestSchema.parse(b));
-      await collect(ctx.gym.gymId, data.householdId);
+      await collect(ctx.gym.gymId, data.householdId, { membershipId: data.id });
       return { data };
     }),
     billingRoute(c.billingContracts.updateMembership, async (ctx, p, _q, b) => ({ data: await read().update(billingMutation(ctx), { ...c.updateMembershipRequestSchema.parse(b), membershipId: p.membershipId! }) })),
@@ -44,7 +45,7 @@ export function createMembershipRoutes(service?: MembershipService, hooks?: Memb
       const data = await read().switchPlan(billingMutation(ctx), { ...c.switchMembershipPlanRequestSchema.parse(b), membershipId: p.membershipId! });
       // A replay collects again: an invoice whose charge was never attempted (a crash after commit) is charged once, and
       // one already attempted is left to its attempt.
-      if (data.invoiceId) await collect(ctx.gym.gymId, data.membership.householdId);
+      if (data.invoiceId) await collect(ctx.gym.gymId, data.membership.householdId, { invoiceId: data.invoiceId });
       return { data };
     }),
     billingRoute(c.billingContracts.cancelMembershipSwitch, async (ctx, p, _q, b) => ({ data: await read().cancelScheduledSwitch(billingMutation(ctx),

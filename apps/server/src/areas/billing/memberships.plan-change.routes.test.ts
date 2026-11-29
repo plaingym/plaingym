@@ -30,10 +30,10 @@ async function setup(options: FixtureOptions & { bill?: boolean; on?: string } =
   const user = await factory('authUser', f.gymId);
   const staff = { gymId: f.gymId, actor: { kind: 'user' as const, userId: user.id } };
   // A test can replace the collection, to stand for a process that stopped after the switch committed.
-  const hooks = { collect: (gymId: string, householdId: string) => f.runner.collectAssigned(gymId, householdId) };
+  const hooks: { collect: typeof f.runner.collectAssigned } = { collect: (...args) => f.runner.collectAssigned(...args) };
   function app(role: StaffRole) {
     return createApp({ clock: f.clock, skipSetup: true, authorize,
-      contributions: { routes: createMembershipRoutes(service, { assigned: (gymId, householdId) => hooks.collect(gymId, householdId) }) },
+      contributions: { routes: createMembershipRoutes(service, { assigned: (...args) => hooks.collect(...args) }) },
       resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: f.gymId, timezone: 'America/Vancouver', enabledModules: new Set() } }); await next(); },
       session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal: { kind: 'staff', gymId: f.gymId, userId: user.id, roles: [role] } }); await next(); },
     });
@@ -231,7 +231,7 @@ describe('switch a plan now through the routes', () => {
     const body = await f.switchBody(premium.id);
     const lost = await f.call('POST', f.path() + '/switch', body);
     expect(charges).not.toHaveBeenCalled();
-    f.hooks.collect = (gymId, householdId) => f.runner.collectAssigned(gymId, householdId);
+    f.hooks.collect = (...args) => f.runner.collectAssigned(...args);
     // The retry carries the old revision and replays, and its collection charges the invoice.
     const retried = await f.call('POST', f.path() + '/switch', body);
     expect(retried).toEqual(lost);

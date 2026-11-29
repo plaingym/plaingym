@@ -243,4 +243,21 @@ describe('assignment collection and review holds', () => {
       expect(logs.join('\n')).not.toContain('Private payer failure');
     } finally { setLogSink(previous); }
   });
+  it('names the new membership when the assignment route collects', async () => {
+    const f = await fixture({ dueOn: '2028-04-01' }), user = await factory('authUser', f.gymId);
+    const member = await factory('members', f.gymId, { householdId: f.home.id });
+    const lifecycle = createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned });
+    const assigned = vi.fn(f.runner.collectAssigned);
+    const app = createApp({ clock: f.clock, skipSetup: true, authorize,
+      contributions: { routes: createMembershipRoutes(lifecycle, { assigned }) },
+      resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
+      session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal: { kind: 'staff', gymId: f.gymId, userId: user.id, roles: ['owner'] } }); await next(); },
+    });
+    const response = await app.request('https://gym.invalid/api/billing/memberships', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ householdId: f.home.id, memberId: member.id, planId: f.plan.id, startsOn: '2028-03-01', nextDueOn: '2028-04-01', firstPeriod: 'prorate_now' }) });
+    expect(response.status).toBe(201);
+    const { data } = await response.json() as { data: { id: string } };
+    expect(assigned).toHaveBeenCalledExactlyOnceWith(f.gymId, f.home.id, { membershipId: data.id });
+    expect((await f.read()).invoices.every(row => row.status === 'paid')).toBe(true);
+  });
 });
