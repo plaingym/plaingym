@@ -6,7 +6,7 @@ import { timeClasses } from './privates.page.js';
 /**
  * Plain browser JavaScript for `/privates`, independent of server bundler helpers. No hydration. The confirming page
  * polls `/privates/return` as `/join/return`'s does. The booking page loads the open times of the chosen lesson and day,
- * takes drawn or chosen signatures through the drop-in waiver review (`POST /drop-in/signatures`), and books.
+ * takes drawn or chosen signatures and their signers through the drop-in waiver review (`POST /drop-in/signatures`), and books.
  */
 export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0-only
 (() => {
@@ -123,11 +123,14 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
           if (!pngBase64) throw new Error('signatureRequired');
           return { templateId: waiver.dataset.template, templateVersion: Number(waiver.dataset.version), pngBase64 };
         }));
+        const signers = waiverFields.map((_waiver, i) => value('waiver-' + i + '-kind') === 'guardian'
+          ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
+          : { kind: 'self', name: value('waiver-' + i + '-name') });
+        // The signers go with the admission so a refused one leaves nothing behind; the key leaves them out, so
+        // correcting only a signer reuses the admission already made.
         const admission = { ...common, honeypot: value('website'), signatures }, key = JSON.stringify(admission);
-        if (cached?.key !== key) cached = { key, data: (await post('/drop-in/signatures', admission)).data };
-        booking.waivers = cached.data.map((image, i) => ({ ...image,
-          signer: value('waiver-' + i + '-kind') === 'guardian' ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
-            : { kind: 'self', name: value('waiver-' + i + '-name') }, consent: true }));
+        if (cached?.key !== key) cached = { key, data: (await post('/drop-in/signatures', { ...admission, signers })).data };
+        booking.waivers = cached.data.map((image, i) => ({ ...image, signer: signers[i], consent: true }));
       }
       // The same details keep their request ID, so a retry returns the first booking; a change is a new request.
       const key = JSON.stringify(booking);

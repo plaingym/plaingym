@@ -37,10 +37,13 @@ relationship. An unknown birthday also requires a guardian. Every signing path
 (staff, portal, signed link and the public forms) refuses a signer name over 200
 characters or a guardian relationship over 100, and either one holding a control
 character, a line break or a bidirectional override or isolate, before it stores
-a signature. Both drop-in forms check their signers before admitting their
-visitor. The private lesson page admits its visitor in an earlier step without
-them, so a signer refused at booking leaves that admission until the nightly
-cleanup. An agreement can
+a signature. Both drop-in forms and the private lesson page check these before
+admitting their visitor, so a
+name or relationship refused this way leaves no admission behind: the native
+drop-in form checks them itself, and the browser drop-in form and the private
+lesson page send them with the admission. An admission without them (a page
+loaded before they were sent) is admitted as before, and its signers are
+checked when it is used. An agreement can
 capture `commitmentEndsOn`, an optional local calendar date, in the snapshot;
 this records the agreement and does not mutate or enforce a membership term.
 

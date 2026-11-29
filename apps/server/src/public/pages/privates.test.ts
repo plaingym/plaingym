@@ -174,6 +174,25 @@ describe('waivers at booking', () => {
       .toMatchObject([{ actorKind: 'system', before: { source: 'drop_in' }, after: { source: 'private_lesson' } }]);
   });
 
+  it('refuses an admission whose signers are refused before admitting anything, so the corrected retry still books', async () => {
+    // Room for exactly one participant, so an admission the refusal left behind would block the valid retry.
+    const f = await publicFixture({ waivers: true, templates: 2, reserveIntake: createPublicIntakeCeiling({ participants: 1 }) });
+    const admission = { contact: f.contact, member: f.student, honeypot: '',
+      signatures: f.templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64: png.toString('base64') })) };
+    const before = await f.people();
+    const refused = await f.call('/drop-in/signatures', { method: 'POST', body: { ...admission,
+      signers: [{ kind: 'self', name: `Alex${String.fromCodePoint(0x202e)}Visitor` }, { kind: 'self', name: 'Alex Visitor' }] } });
+    expect(refused.status).toBe(400); expect(await refused.text()).toContain('Invalid signer');
+    const after = await f.people();
+    for (const table of ['members', 'homes', 'leads', 'signatures', 'audits'] as const) expect(after[table]).toHaveLength(before[table].length);
+    const signers = [{ kind: 'self', name: 'Alex Visitor' }, { kind: 'self', name: 'Alex Visitor' }];
+    const valid = await f.call('/drop-in/signatures', { method: 'POST', body: { ...admission, signers } });
+    expect(valid.status, await valid.clone().text()).toBe(200);
+    const images = (await valid.json() as { data: Record<string, unknown>[] }).data;
+    const response = await f.book(f.request({ waivers: images.map((image, i) => ({ ...image, signer: signers[i], consent: true })) }));
+    expect(response.status, await response.clone().text()).toBe(201);
+  });
+
   it('keeps the source of an admission\'s lead that staff changed before the booking', async () => {
     const f = await publicFixture({ waivers: true, templates: 1 });
     const waivers = await f.signatures();
