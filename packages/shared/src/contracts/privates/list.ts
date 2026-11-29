@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import type { EndpointContract } from '../definition.js';
-import { idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema } from '../common.js';
+import { amountCentsSchema, currencySchema, idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema } from '../common.js';
 import { portalAnswerSchema } from '../portal.js';
 import { invoiceStatusSchema } from '../states.js';
-import { privateBookingSchema, privateBookingStatusSchema, privateCancelledByKindSchema, type PrivateCancelledByKind } from './common.js';
+import {
+  privateBookingSchema, privateBookingStatusSchema, privateCancelledByKindSchema, privatePaymentSchema, type PrivateCancelledByKind,
+} from './common.js';
 
 /** The reason codes a cancellation refuses with, each a 409 with `details.reason: [code]`. */
 export const privateCancelRefusals = ['held', 'not_cancellable', 'past_cutoff', 'ended'] as const;
@@ -43,8 +45,14 @@ export const privateBookingListQuerySchema = paginationSchema.extend({
   .refine(query => Date.parse(query.to) - Date.parse(query.from) <= privateBookingListMaxDays * 86_400_000 + 7_200_000,
     { message: `The range can be at most ${privateBookingListMaxDays} days.`, path: ['to'] });
 export type PrivateBookingListQuery = z.input<typeof privateBookingListQuerySchema>;
-/** Staff see whether a late cancellation keeps the payment, and the invoice's state, so a cancel shows its outcome first. */
+/**
+ * Staff see every booking's price and payment, whether a late cancellation keeps the payment, and the invoice's state,
+ * so a cancel shows its outcome first.
+ */
 export const staffPrivateBookingSchema = privateBookingSchema.extend({
+  payment: privatePaymentSchema,
+  amountCents: amountCentsSchema.nonnegative(),
+  currency: currencySchema,
   lateCancelKeeps: z.boolean(),
   invoiceStatus: invoiceStatusSchema.nullable(),
   cancelledAt: instantSchema.nullable(),
@@ -53,14 +61,18 @@ export const staffPrivateBookingSchema = privateBookingSchema.extend({
 export type StaffPrivateBooking = z.infer<typeof staffPrivateBookingSchema>;
 export const privateAttendanceRequestSchema = z.strictObject({ status: z.enum(['attended', 'no_show']), revision: revisionSchema });
 export type PrivateAttendanceRequest = z.infer<typeof privateAttendanceRequestSchema>;
-/** `gym` is "the gym cancelled": the credit or payment always comes back in full. */
+/**
+ * `gym` is "the gym cancelled": the credit or payment always comes back in full, except a credit whose pack has expired
+ * or was refunded.
+ */
 export const privateCancelRequestSchema = z.strictObject({ by: z.enum(['staff', 'gym']), revision: revisionSchema });
 export type PrivateCancelRequest = z.infer<typeof privateCancelRequestSchema>;
 /**
  * What a cancellation did: the credit came back (`returned`), the payment is refunded in full (`refunded`), the unpaid
- * invoice was cancelled (`voided`), or nothing came back (`kept`).
+ * invoice was cancelled (`voided`), nothing came back (`kept`), or the credit's pack had expired, so it wasn't returned
+ * (`expired`).
  */
-export const privateCancelOutcomes = ['returned', 'refunded', 'voided', 'kept'] as const;
+export const privateCancelOutcomes = ['returned', 'refunded', 'voided', 'kept', 'expired'] as const;
 export const privateCancelOutcomeSchema = z.enum(privateCancelOutcomes);
 export type PrivateCancelOutcome = z.infer<typeof privateCancelOutcomeSchema>;
 /** The outcome a cancellation would have that gives back (or not), from the booking's payment and its invoice's state. */

@@ -63,22 +63,25 @@ export async function spendPrivateCredit(tx: Transaction, input: { gymId: string
 
 /**
  * Returns the credit a booking spent to the lot it came from: true when it came back, false when that lot's sale was
- * reversed (a refund took the money back, so the credit stays spent), and null when the booking spent none. Call it
- * holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
+ * reversed (a refund took the money back, so the credit stays spent), `'expired'` when that lot has expired at `now`
+ * (a credit given back to it could never be used, so nothing is written), and null when the booking spent none. Call
+ * it holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
  * call writes nothing and gives the first answer.
  */
-export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date }): Promise<boolean | null> {
+export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date }): Promise<boolean | 'expired' | null> {
   const moves = await tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.bookingId, input.bookingId));
   const use = moves.find(row => row.kind === 'use');
   if (!use) return null;
   if (moves.some(row => row.kind === 'return')) return true;
-  const [lot] = await tx.select({ saleId: privateCreditEntries.saleId }).from(privateCreditEntries)
+  const [lot] = await tx.select({ saleId: privateCreditEntries.saleId, expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
     .where(and(eq(privateCreditEntries.id, use.lotId!), eq(privateCreditEntries.memberId, use.memberId), isNull(privateCreditEntries.lotId)));
   if (lot?.saleId) {
     const [reversed] = await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(and(
       eq(privateCreditEntries.memberId, use.memberId), eq(privateCreditEntries.saleId, lot.saleId), eq(privateCreditEntries.kind, 'reverse')));
     if (reversed) return false;
   }
+  // Unusable from its exact expiry instant, as usablePrivateLots counts it, whether or not the expiry job has run.
+  if (lot?.expiresAt && lot.expiresAt <= input.now) return 'expired';
   await tx.insert(privateCreditEntries).values({ id: uuidv7(input.now.getTime()), gymId: input.gymId, memberId: use.memberId,
     lessonTypeId: use.lessonTypeId, kind: 'return', credits: 1, lotId: use.lotId, bookingId: input.bookingId, createdAt: input.now })
     .onConflictDoNothing();

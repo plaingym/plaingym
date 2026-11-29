@@ -120,9 +120,14 @@ export type PrivatesListService = ReturnType<typeof createPrivatesListService>;
 const bookingKeys = Object.keys(privateBookingSchema.shape);
 /** Only the fields a household sees. */
 const householdFields = (value: object) => Object.fromEntries(bookingKeys.map(key => [key, (value as Record<string, unknown>)[key]]));
-/** A household's view of a booking: the invoice is the payer's, so only a payer login of the household that paid sees it. */
-function portalView(booking: StaffPrivateBooking, payerOf: string | null, paidBy: string): PrivateBooking {
-  return privateBookingSchema.parse({ ...householdFields(booking), invoiceId: payerOf !== null && payerOf === paidBy ? booking.invoiceId : null });
+/**
+ * A household's view of a booking, as `privateBookingPage` reads it: the price and payment only for the household that
+ * paid, and the invoice, the payer's, only for a payer login of that household.
+ */
+function portalView(booking: StaffPrivateBooking, reader: { householdId: string; payer: boolean }, paidBy: string): PrivateBooking {
+  const paidHere = reader.householdId === paidBy;
+  return privateBookingSchema.parse({ ...householdFields(booking), invoiceId: paidHere && reader.payer ? booking.invoiceId : null,
+    ...(paidHere ? {} : { payment: null, amountCents: null, currency: null }) });
 }
 
 export interface PortalPrivatesOptions {
@@ -156,7 +161,8 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
       const { context, memberIds } = await membersFor(identity);
       const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
       const booking = await scope(identity.gymId, tx => readStaffBooking(tx, result.booking.id));
-      return { booking: portalView(booking, context.role === 'payer' ? identity.householdId : null, result.booking.householdId), outcome: result.outcome };
+      return { booking: portalView(booking, { householdId: identity.householdId, payer: context.role === 'payer' }, result.booking.householdId),
+        outcome: result.outcome };
     },
   };
 }

@@ -41,11 +41,22 @@ export const portalPrivatesClient: PortalPrivatesClient = {
 /** Whether the booker may cancel now: only a booked lesson, only before its cutoff. The server decides. */
 export const mayCancel = (booking: PrivateBooking, now: Date) => privateCancelDecision({ status: booking.status, startsAt: new Date(booking.startsAt),
   endsAt: new Date(booking.endsAt), cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: true }, 'booker', now).refused === null;
-/** What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as one sentence. */
+/**
+ * What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as
+ * one sentence. A lesson another household paid for shows no payment, so every outcome for it reads without one, never
+ * saying whether it was a credit or an invoice. A credit kept may have come from a pack that expired or was refunded,
+ * not a late cancellation, so it doesn't name the cutoff.
+ */
 function outcomeText(outcome: PrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
-  if (outcome === 'kept' || (outcome === 'recorded' && booking.cancelReturned === false)) return text('portalOutcome.kept');
+  const kept = outcome === 'kept' || outcome === 'expired' || (outcome === 'recorded' && booking.cancelReturned === false);
+  if (booking.payment === null) return text(kept ? 'portalOutcome.keptUnknown' : 'portalOutcome.returnedUnknown');
+  if (outcome === 'expired') return text('portalOutcome.expired');
+  if (kept) return text(booking.payment === 'credit' ? 'portalOutcome.keptCredit' : 'portalOutcome.kept');
+  if (outcome === 'returned') return text('portalOutcome.returned');
   return text(booking.payment === 'credit' ? 'portalOutcome.returned' : 'portalOutcome.returnedPayment');
 }
+const previewKey = (booking: PrivateBooking) =>
+  booking.payment === null ? 'portalPreview.unknown' : booking.payment === 'credit' ? 'portalPreview.credit' : 'portalPreview.payment';
 const upcomingStatuses = new Set(['held', 'confirmed']);
 
 export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => new Date() }: { client?: PortalPrivatesClient; now?: () => Date }) {
@@ -112,7 +123,7 @@ function PortalCancelDialog({ booking, timezone, cancel, onClose, onDone }: {
     <KeepOpen busy={saving} />
     <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
-      <p className="text-sm">{text(booking.payment === 'credit' ? 'portalPreview.credit' : 'portalPreview.payment')}</p>
+      <p className="text-sm">{text(previewKey(booking))}</p>
       <DialogActions>
         <Button type="submit" variant="destructive" disabled={saving}>{saving ? text('cancelling') : text('confirmCancel')}</Button>
         <DialogCancel variant="outline" disabled={saving}>{text('keep')}</DialogCancel>

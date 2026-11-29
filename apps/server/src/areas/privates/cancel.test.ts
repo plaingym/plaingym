@@ -9,6 +9,7 @@ import {
   privateVoidJob,
 } from './cancel.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
+import { usablePrivateLots } from './credits.js';
 
 const db = useTestDatabase();
 const link = { kind: 'link' } as const;
@@ -165,6 +166,29 @@ describe('cancelling a private lesson', () => {
     await f.factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1, lotId: lot!.id, saleId: lot!.saleId });
     expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'gym', actor: staff(f) })).outcome).toBe('kept');
     expect((await f.read.booking(row.id)).cancelReturned).toBe(false);
+  });
+  it('returns nothing and answers expired when the credit\'s pack has expired, and tells the booker so', async () => {
+    // The fixture's clock is 12:00 two days before the lesson; each credit's lot expires at 13:00 that day.
+    const expiresAt = new Date(fixtureNow.getTime() + hours(1));
+    const f = await cancelFixture(db), expired = await f.creditBooking({}, expiresAt);
+    const usable = () => db.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, f.type.id, f.clock.now()));
+    at(f, hours(46));
+    expect(await usable()).toEqual([]);
+    const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: expired.id, by: 'booker', actor: link });
+    expect(result).toMatchObject({ outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false } });
+    expect((await f.read.credits(expired.id)).map(entry => entry.kind)).toEqual(['use']);
+    expect(await usable()).toEqual([]);
+    expect(await f.read.audits(privateBookingCancelled)).toMatchObject([{ targetId: expired.id, after: { outcome: 'expired' } }]);
+    await f.run(privateCancelNoticeJob);
+    const booker = f.email.messages.find(message => message.to === 'robin@example.invalid')!;
+    expect(flat(booker.text)).toContain('The credit had expired, so it wasn\'t returned.');
+    // Before the lot expired the credit comes back as before.
+    at(f, hours(48));
+    const fresh = await f.creditBooking({ instructorId: f.otherInstructor.id }, expiresAt);
+    at(f, hours(47.5));
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: fresh.id, by: 'booker', actor: link })).outcome).toBe('returned');
+    expect((await f.read.credits(fresh.id)).map(entry => entry.kind).sort()).toEqual(['return', 'use']);
+    expect((await usable()).map(lot => lot.remaining)).toEqual([1]);
   });
   it('refuses a held booking, a lesson that has ended, and a stale revision', async () => {
     const f = await cancelFixture(db);

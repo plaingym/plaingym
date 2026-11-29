@@ -247,13 +247,14 @@ Only a booked lesson can be cancelled. A lesson waiting for its online payment i
 | :--- | :--- | :--- |
 | The student, from the portal | The cancellation cutoff | Comes back |
 | Owners, admins and front desk: **Cancel** | The end of the lesson | Comes back before the cutoff. After it, it's kept when a late cancellation keeps the payment; otherwise it comes back until the lesson starts |
-| Owners, admins and front desk: **The gym cancelled** | The end of the lesson | Always comes back |
+| Owners, admins and front desk: **The gym cancelled** | The end of the lesson | Always comes back, except a credit whose pack has expired or was refunded |
 
 The cutoff and whether a late cancellation keeps the payment are the ones the booking kept when it was made, never the
 gym's current rules. Coaches can't cancel.
 
 When it comes back, a credit goes back to the pack it came from, once (if that pack was refunded, the credit stays
-used); an unpaid invoice is voided; a paid invoice is refunded in full, once, to the payments that paid it, and a refund
+used; if that pack has expired, the credit isn't returned, and the answer and the student's email say so); an unpaid
+invoice is voided; a paid invoice is refunded in full, once, to the payments that paid it, and a refund
 that fails is tried again until all of it is back. When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of
 these will happen before staff confirm.
@@ -264,6 +265,10 @@ has a login. A cancellation sends each of these once.
 
 Erasing a member cancels each of their upcoming private lessons, booked or waiting for its online payment, as **The gym
 cancelled**: the credit or payment comes back and the instructor's time is free again, and no email is sent about it.
+
+In the portal, a household sees its members' private lessons, but the price and how a lesson was paid only for the
+lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the
+new one doesn't see what the old one paid.
 
 <!-- section: portal -->
 

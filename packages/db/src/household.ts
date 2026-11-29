@@ -343,7 +343,9 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     /**
      * The private lessons of these members, latest start first, with the total. Only the grant's members are read: a
      * member outside it finds nothing. The invoice is the payer's, so its ID is shown only to a payer login of the
-     * household that paid. `cutoffAt` is the start less the cutoff the booking kept.
+     * household that paid; the price and how it was paid (`payment`, `amountCents`, `currency`) only to the household
+     * that paid, so a member who moved households doesn't show the new one what the old one paid. `cutoffAt` is the
+     * start less the cutoff the booking kept.
      */
     privateBookingPage: async (filter: { memberIds: readonly string[]; from?: Date | undefined; status?: string | undefined }, page: HouseholdPage) => {
       requireAccess(grant.memberActivity);
@@ -352,15 +354,19 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
         inArray(privateBookings.memberId, [...filter.memberIds]),
         filter.from ? gte(privateBookings.startsAt, filter.from) : undefined,
         filter.status ? eq(privateBookings.status, filter.status) : undefined);
+      const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
       const invoiceId = grant.invoices.kind === 'all'
-        ? sql<string | null>`case when ${privateBookings.householdId} = ${grant.householdId} then ${privateBookings.invoiceId} end`
+        ? sql<string | null>`case when ${paidHere} then ${privateBookings.invoiceId} end`
         : sql<string | null>`null::uuid`;
       const rows = await tx.select({
         id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
         instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
         lessonTypeId: privateBookings.lessonTypeId, lessonTypeName: privateLessonTypes.name,
-        startsAt: privateBookings.startsAt, endsAt: privateBookings.endsAt, status: privateBookings.status, payment: privateBookings.payment,
-        amountCents: privateBookings.amountCents, currency: privateBookings.currency, invoiceId: invoiceId.as('invoice_id'),
+        startsAt: privateBookings.startsAt, endsAt: privateBookings.endsAt, status: privateBookings.status,
+        payment: sql<string | null>`case when ${paidHere} then ${privateBookings.payment} end`.as('payment'),
+        amountCents: sql<number | null>`case when ${paidHere} then ${privateBookings.amountCents} end`.mapWith(Number).as('amount_cents'),
+        currency: sql<string | null>`case when ${paidHere} then ${privateBookings.currency} end`.as('currency'),
+        invoiceId: invoiceId.as('invoice_id'),
         holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
         cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision,
       }).from(privateBookings)

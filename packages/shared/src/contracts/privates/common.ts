@@ -28,7 +28,11 @@ export const privateCreditKinds = ['grant', 'use', 'return', 'expire', 'reverse'
 export const privateCreditKindSchema = z.enum(privateCreditKinds);
 export type PrivateCreditKind = z.infer<typeof privateCreditKindSchema>;
 
-/** One private lesson booking as staff and the booker's household see it. `cutoffAt` is the start less the cutoff it kept. */
+/**
+ * One private lesson booking as the member's household sees it. `cutoffAt` is the start less the cutoff it kept. The
+ * price and how it was paid (`payment`, `amountCents`, `currency`) are null on a booking another household paid for (the
+ * member moved since), as is `invoiceId`, which only a payer login of the household that paid sees.
+ */
 export const privateBookingSchema = z.strictObject({
   id: idSchema,
   memberId: idSchema,
@@ -41,9 +45,9 @@ export const privateBookingSchema = z.strictObject({
   startsAt: instantSchema,
   endsAt: instantSchema,
   status: privateBookingStatusSchema,
-  payment: privatePaymentSchema,
-  amountCents: amountCentsSchema.nonnegative(),
-  currency: currencySchema,
+  payment: privatePaymentSchema.nullable(),
+  amountCents: amountCentsSchema.nonnegative().nullable(),
+  currency: currencySchema.nullable(),
   invoiceId: idSchema.nullable(),
   holdExpiresAt: instantSchema.nullable(),
   cutoffAt: instantSchema,

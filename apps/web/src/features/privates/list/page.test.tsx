@@ -98,6 +98,14 @@ describe('private lessons list', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await within(screen.getByRole('dialog')).findByText('This lesson has already ended.')).toBeDefined();
   });
+  it('says when the credit had expired and wasn\'t returned', async () => {
+    const client = fixture([booking(1)]);
+    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1), status: 'cancelled', cancelReturned: false }, outcome: 'expired' } as never);
+    mount(client);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
+    expect(await screen.findByText('Lesson cancelled. The credit had expired, so it wasn\'t returned.')).toBeDefined();
+  });
   it('previews each outcome from the booking\'s own rules and its invoice', () => {
     const late = new Date(now.getTime() + hours(30));
     expect(cancelPreview(booking(1), 'staff', now)).toBe('returned');

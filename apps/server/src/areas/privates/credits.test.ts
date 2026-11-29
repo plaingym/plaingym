@@ -26,13 +26,13 @@ function spend(f: Fixture, bookingId: string, lessonTypeId = f.type.id) {
     return spendPrivateCredit(tx, { gymId: f.gymId, memberId: f.member.id, lessonTypeId, bookingId, now });
   });
 }
-function giveBack(f: Fixture, bookingId: string) {
+function giveBack(f: Fixture, bookingId: string, at = now) {
   return database.forGym(f.gymId, async tx => {
     await lockMemberPrivateCredits(tx, f.member.id);
-    return returnPrivateCredit(tx, { gymId: f.gymId, bookingId, now });
+    return returnPrivateCredit(tx, { gymId: f.gymId, bookingId, now: at });
   });
 }
-const balance = async (f: Fixture, lessonTypeId = f.type.id) => (await database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, lessonTypeId, now)))
+const balance = async (f: Fixture, lessonTypeId = f.type.id, at = now) => (await database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, lessonTypeId, at)))
   .reduce((total, row) => total + row.remaining, 0);
 
 describe('private lesson credits', () => {
@@ -121,6 +121,28 @@ describe('private lesson credits', () => {
     expect(await giveBack(f, two.id)).toBe(false);
     expect((await ledger(f)).filter(row => row.kind === 'return')).toHaveLength(1);
     expect(await balance(f)).toBe(0);
+  });
+
+  it('writes nothing and answers expired when the credit\'s lot has expired, and returns it before then', async () => {
+    const f = await privatesFixture(database);
+    // `now` is 12:00; the lot expires at 13:00 and another, never expiring, keeps the balance readable after that.
+    const expiresAt = new Date('2027-03-01T13:00:00Z');
+    const short = await lot(f, 2, { expiresAt });
+    await lot(f, 1, { createdAt: new Date('2027-02-15T00:00:00Z') });
+    const [early, late] = [await booking(f), await booking(f)];
+    await spend(f, early.id); await spend(f, late.id);
+    expect((await ledger(f)).filter(row => row.kind === 'use').map(row => row.lotId)).toEqual([short.grant.id, short.grant.id]);
+    // Before the expiry the credit comes back as before.
+    expect(await giveBack(f, early.id, new Date('2027-03-01T12:30:00Z'))).toBe(true);
+    // From the exact expiry instant on, nothing is written and the balance doesn't move.
+    const after = new Date('2027-03-01T14:00:00Z');
+    expect(await balance(f, f.type.id, after)).toBe(1);
+    expect(await giveBack(f, late.id, expiresAt)).toBe('expired');
+    expect(await giveBack(f, late.id, after)).toBe('expired');
+    expect((await ledger(f)).filter(row => row.kind === 'return').map(row => row.bookingId)).toEqual([early.id]);
+    expect(await balance(f, f.type.id, after)).toBe(1);
+    // A credit already returned before its lot expired keeps its first answer.
+    expect(await giveBack(f, early.id, after)).toBe(true);
   });
 
   it('leaves class check-in and class eligibility as they were with private credits present', async () => {

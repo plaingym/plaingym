@@ -45,8 +45,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `usablePrivateLots` orders a member's lots of one lesson type as they are spent (earliest expiry, oldest,
   ID, never-expiring last; a lot is unusable from its exact expiry). `spendPrivateCredit` (with the member
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
-  `returnPrivateCredit` writes one `return` per booking, gives `false` when the lot's sale was reversed and
-  `null` when the booking spent nothing. Only this ledger is read: class credits never pay a private lesson.
+  `returnPrivateCredit` writes one `return` per booking, gives `false` when the lot's sale was reversed,
+  `'expired'` (writing nothing) when the lot has expired, and `null` when the booking spent nothing. Only this ledger is read: class credits never pay a private lesson.
 * `packs.ts`: `createPrivatePackCatalogService` lists, reads, creates and updates private lesson packs, apart
   from class packs: a lesson type, 1–50 lessons, a price in the gym's currency (shared money validation, with the
   stored currency's charge step on amount-only edits), optional expiry of 1–3,650 days and tax rates. It
@@ -144,7 +144,7 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `past_cutoff`); staff and `gym` until `ends_at` (409 `ended`). It gives back when `by` is `gym`, before the cutoff, or
   before the start when `rule_late_cancel_keeps` is false. One transaction locks the invoice, the member and the booking;
   a portal actor's grant is checked again after the member lock (404 otherwise). Giving back: a credit through
-  `returnPrivateCredit` (`returned`, or `kept` when its pack was refunded); an unpaid invoice is voided after commit with
+  `returnPrivateCredit` (`returned`, `kept` when its pack was refunded, or `expired` when its pack has expired); an unpaid invoice is voided after commit with
   reason "Private lesson cancelled" (`voided`; job `privates.booking.void` retries it and refunds instead when the
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
   (`refunded`), which refunds each payment's still unrefunded amount through the payment service (resending a refund of
@@ -167,6 +167,7 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
   `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
-  members) and cancel (`by: 'booker'`) are `moduleId: 'privates'`.
+  members) and cancel (`by: 'booker'`) are `moduleId: 'privates'`; both show `payment`, `amountCents` and `currency`
+  only on bookings the reader's household paid for (null otherwise), and `invoiceId` only to that household's payer.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.

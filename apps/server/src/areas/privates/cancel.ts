@@ -142,9 +142,11 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const queue = jobs();
       let outcome: PrivateCancelOutcome = 'kept', returned = false;
       if (terms.returns && booking.payment === 'credit') {
-        // A booking that spent no credit has nothing to give back and is whole.
-        returned = (await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now })) !== false;
-        outcome = returned ? 'returned' : 'kept';
+        // A booking that spent no credit has nothing to give back and is whole. A credit whose lot has expired isn't
+        // returned: it could never be used again.
+        const answer = await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now });
+        returned = answer === true || answer === null;
+        outcome = answer === 'expired' ? 'expired' : returned ? 'returned' : 'kept';
       } else if (terms.returns && invoice) {
         returned = true;
         outcome = invoice.status === 'void' ? 'voided' : returnedInvoiceOutcome(invoice.status);

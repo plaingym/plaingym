@@ -11,7 +11,7 @@ export const templates: readonly EmailTemplate[] = [];
 /** What the cancellation did, as the booker's email says it. */
 const resultKeys: Record<PrivateCancelEffect, string> = {
   returned: 'privates/list:emailReturned', refunded: 'privates/list:emailRefunded', voided: 'privates/list:emailVoided',
-  kept_credit: 'privates/list:emailKeptCredit', kept_owed: 'privates/list:emailKeptOwed', kept_paid: 'privates/list:emailKeptPaid',
+  expired: 'privates/list:emailExpired', kept_credit: 'privates/list:emailKeptCredit', kept_owed: 'privates/list:emailKeptOwed', kept_paid: 'privates/list:emailKeptPaid',
 };
 const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const when = (startsAt: Date, timezone: string) =>

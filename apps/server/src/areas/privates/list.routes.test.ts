@@ -184,4 +184,19 @@ describe('private lesson portal routes', () => {
     expect(await late.json()).toMatchObject({ error: { details: { reason: ['past_cutoff'] } } });
     expect((await f.read.booking(kim.id)).status).toBe('confirmed');
   });
+  it('shows no price or payment of a lesson another household paid for, in the list and the cancel answer', async () => {
+    // Booked and paid by the other household before Robin moved in.
+    const f = await cancelFixture(db), moved = await f.creditBooking({ householdId: f.otherHome.id });
+    const blank = { payment: null, amountCents: null, currency: null, invoiceId: null };
+    const list = await (await server(f, payer(f)).request('/api/portal/privates/bookings')).json() as { data: { id: string }[] };
+    expect(list.data).toMatchObject([{ id: moved.id, ...blank }]);
+    expect(portalPrivatesListContracts.list.response.safeParse(list).success).toBe(true);
+    const response = await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${moved.id}/cancel`, undefined, f.home.id);
+    const body = await response.json();
+    expect(body).toMatchObject({ data: { outcome: 'returned', booking: { id: moved.id, status: 'cancelled', ...blank } } });
+    expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
+    // Staff still see what was paid.
+    const staffView = await (await call(server(f, staff(f, 'owner')), 'get', moved.id)).json();
+    expect(staffView).toMatchObject({ data: { id: moved.id, payment: 'credit', currency: moved.currency, amountCents: moved.amountCents } });
+  });
 });
