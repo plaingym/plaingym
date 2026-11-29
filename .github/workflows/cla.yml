@@ -61,11 +61,12 @@ jobs:
                 return ['admin', 'maintain'].includes(await permissions.get(user.id));
               };
 
-              // GitHub lists at most 250 commits. An exempt opener's long pull request lists none:
-              // the maintainer submits them.
-              const commitsOf = async (opener, number, count) => {
+              // GitHub lists at most 250 commits. An exempt opener's long pull request from a branch of
+              // this repository lists none: the maintainer submits them. A fork's branch takes commits
+              // from people who may not have signed.
+              const commitsOf = async (opener, number, count, head) => {
                 if (count > 250) {
-                  if (await isExempt(opener)) return [];
+                  if (head.repo?.full_name === `${owner}/${repo}` && await isExempt(opener)) return [];
                   throw new Error(number === issueNumber ? 'Too many commits to check the contributor agreement'
                     : `Pull request #${number} has the same head commit and too many commits to check the contributor agreement`);
                 }
@@ -84,7 +85,7 @@ jobs:
                 }
                 return accounts;
               };
-              const signers = await signersOf(pr.user, await commitsOf(pr.user, issueNumber, pr.commits));
+              const signers = await signersOf(pr.user, await commitsOf(pr.user, issueNumber, pr.commits, pr.head));
               // The status belongs to the head commit, which other open pull requests may share.
               // Each one's opener and commit authors must be covered too. List them once per run.
               let otherPullsWithSigners;
@@ -95,7 +96,7 @@ jobs:
                   if (other.number === issueNumber || other.head?.sha !== pr.head.sha || other.base?.repo?.full_name !== `${owner}/${repo}`) continue;
                   // The list omits the commit count; read the pull request for it.
                   const count = other.commits ?? (await api.pulls.get({ owner, repo, pull_number: other.number })).data.commits;
-                  const otherSigners = await signersOf(other.user, await commitsOf(other.user, other.number, count));
+                  const otherSigners = await signersOf(other.user, await commitsOf(other.user, other.number, count, other.head));
                   if (otherSigners.length > 0) others.push({ number: other.number, user: other.user, signers: otherSigners });
                 }
                 return others;

@@ -1046,8 +1046,9 @@ test('a pull request with more than 250 commits needs a maintainer', async () =>
   assert.equal(fixture.paginated.includes('listCommits'), false);
 });
 
-test('an exempt opener with more than 250 commits passes without listing them; anyone else still needs a maintainer', async () => {
-  const exempt = claFixture({ permission: 'admin', pr: { commits: 300 } });
+test('an exempt opener with more than 250 commits from this repository passes without listing them; anyone else still needs a maintainer', async () => {
+  const ownHead = { sha: 'current-head', repo: { full_name: 'plaingym/plaingym' } };
+  const exempt = claFixture({ permission: 'admin', pr: { commits: 300, head: ownHead } });
   await exempt.run();
   assert.deepEqual(exempt.statuses.map((status) => [status.state, status.description]), [
     ['pending', 'Checking contributor agreement'], ['success', 'Maintainer or approved dependency bot'],
@@ -1055,21 +1056,37 @@ test('an exempt opener with more than 250 commits passes without listing them; a
   assert.equal(exempt.paginated.some((call) => call.startsWith('listCommits')), false);
   assert.equal(exempt.comments.length, 0);
 
-  const outside = claFixture({ pr: { commits: 300 } });
+  const outside = claFixture({ pr: { commits: 300, head: ownHead } });
   await outside.run();
   assert.equal(outside.statuses.at(-1).description, 'CLA check needs maintainer attention');
   assert.deepEqual(outside.failures, ['Too many commits to check the contributor agreement']);
   assert.equal(outside.paginated.some((call) => call.startsWith('listCommits')), false);
 
+  // A fork's branch, or one whose repository is gone, can carry commits its exempt opener didn't write.
+  for (const repo of [{ full_name: 'someone/fork' }, null, undefined]) {
+    const fork = claFixture({ permission: 'admin', pr: { commits: 300, head: { sha: 'current-head', repo } } });
+    await fork.run();
+    assert.deepEqual(fork.statuses.map((status) => [status.state, status.description]), [
+      ['pending', 'Checking contributor agreement'], ['failure', 'CLA check needs maintainer attention'],
+    ]);
+    assert.deepEqual(fork.failures, ['Too many commits to check the contributor agreement']);
+    assert.equal(fork.paginated.some((call) => call.startsWith('listCommits')), false);
+  }
+
   // Another pull request on the head commit follows the same rule.
-  const exemptOther = claFixture({ ledger: signedOpener(), permissions: { 'other-opener': 'admin' }, otherPulls: [otherPull({ commits: 300 })] });
+  const exemptOther = claFixture({ ledger: signedOpener(), permissions: { 'other-opener': 'admin' }, otherPulls: [otherPull({ commits: 300, head: ownHead })] });
   await exemptOther.run();
   assert.equal(exemptOther.statuses.at(-1).state, 'success');
   assert.equal(exemptOther.paginated.includes('listCommits #2'), false);
-  const outsideOther = claFixture({ ledger: signedOpener(), otherPulls: [otherPull({ commits: 300 })] });
-  await outsideOther.run();
-  assert.equal(outsideOther.statuses.at(-1).description, 'CLA check needs maintainer attention');
-  assert.deepEqual(outsideOther.failures, ['Pull request #2 has the same head commit and too many commits to check the contributor agreement']);
+  for (const options of [
+    { otherPulls: [otherPull({ commits: 300, head: ownHead })] },
+    { permissions: { 'other-opener': 'admin' }, otherPulls: [otherPull({ commits: 300, head: { sha: 'current-head', repo: { full_name: 'someone/fork' } } })] },
+  ]) {
+    const refused = claFixture({ ledger: signedOpener(), ...options });
+    await refused.run();
+    assert.equal(refused.statuses.at(-1).description, 'CLA check needs maintainer attention');
+    assert.deepEqual(refused.failures, ['Pull request #2 has the same head commit and too many commits to check the contributor agreement']);
+  }
 });
 
 test('another pull request on the head commit needs its own commit authors covered', async () => {

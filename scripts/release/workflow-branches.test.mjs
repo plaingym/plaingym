@@ -48,16 +48,52 @@ test('End-to-end reuses a push run, or a dispatch whose report job passed', () =
   for (const needed of ['.event == "push"', 'workflow_dispatch', '"report"']) assert.ok(step.includes(needed), needed);
 });
 
+/**
+ * Whether a workflow's push trigger lists next. Only the trigger counts: the text elsewhere may name next (the
+ * Prerelease workflow plans next's head).
+ */
+function pushesOnNext(text) {
+  const push = block(onBlock(text), '  push:');
+  return push.some((entry) => entry.startsWith('    branches:')) && pushBranches(text).includes('next');
+}
+
 test('release and upgrade run on next; the other workflows keep their triggers', () => {
   for (const file of ['release.yml', 'upgrade.yml']) assert.ok(pushBranches(read(file)).includes('next'), file);
   assert.deepEqual(pushBranches(read('image-scan.yml')), ['task/**']);
-  // Only their triggers: the text elsewhere may name next (the Prerelease workflow plans next's head).
-  for (const file of ['prerelease.yml', 'advisories.yml', 'cla.yml']) {
-    const text = read(file);
-    const push = block(onBlock(text), '  push:');
-    if (!push.some((entry) => entry.startsWith('    branches:'))) continue;
-    assert.ok(!pushBranches(text).includes('next'), file);
-  }
+  for (const file of ['prerelease.yml', 'advisories.yml', 'cla.yml']) assert.ok(!pushesOnNext(read(file)), file);
+  const cla = read('cla.yml');
+  assert.ok(!pushesOnNext(`# Checked again on the next run.\n${cla}`));
+  assert.ok(pushesOnNext(cla.replace('\non:\n', '\non:\n  push:\n    branches: [next]\n')));
+});
+
+test('Memory reuses only a run whose memory job passed', () => {
+  const step = reuseJob(read('memory.yml')).join('\n');
+  for (const needed of ['actions/runs/$id/jobs', '.name == "memory" and .conclusion == "success"'])
+    assert.ok(step.includes(needed), needed);
+});
+
+describe('Memory\'s reuse lookup', { skip: process.platform === 'win32' }, () => {
+  /** Runs the lookup in bash against a stand-in `gh`: `runs` lists earlier run IDs, `jobs` answers for one of them. */
+  const lookup = (runs, jobs) => {
+    const lines = reuseJob(read('memory.yml'));
+    const script = block(lines, '        run: |').join('\n').replace(/\$\{\{[^}]*\}\}/g, '0');
+    assert.ok(script.includes('gh api'), 'the reuse job has a lookup script');
+    const gh = `gh() { case "$2" in */workflows/*) ${runs} ;; */runs/*/jobs*) id=\${2%/jobs*}; id=\${id##*/}; ${jobs} ;; esac; }`;
+    const command = `GITHUB_OUTPUT=$(mktemp)\n${gh}\n${script}\ncat "$GITHUB_OUTPUT"\nrm "$GITHUB_OUTPUT"\n`;
+    return execFileSync('bash', ['-euo', 'pipefail', '-c', command], { encoding: 'utf8' }).trim();
+  };
+
+  test('passes when any earlier run measured the commit', () => {
+    assert.equal(lookup('printf "1\\n2\\n"', 'if [ "$id" = 2 ]; then echo 1; else echo 0; fi'), 'passed=true');
+  });
+  test('measures again when no earlier run did', () => {
+    assert.equal(lookup('printf "1\\n2\\n"', 'echo 0'), 'passed=false');
+    assert.equal(lookup('true', 'echo 1'), 'passed=false');
+  });
+  test('measures again when a lookup fails, whatever it printed', () => {
+    assert.equal(lookup('echo 1; return 1', 'echo 1'), 'passed=false');
+    assert.equal(lookup('echo 1', 'echo 1; return 1'), 'passed=false');
+  });
 });
 
 /** Repo compliance's lines from `migration_base=$base` up to, not including, the append-only migration check. */

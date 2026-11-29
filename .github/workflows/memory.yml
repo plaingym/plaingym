@@ -79,7 +79,8 @@ jobs:
   reuse:
     # next receives only fast-forwards of integration branches whose checks passed, and main only fast-forwards
     # to next commits the maintainer promoted once every check passed on them, so the same commit has already
-    # been measured: reuse that run's result instead of repeating it. Any lookup failure measures again.
+    # been measured: reuse that run's result instead of repeating it. A run counts only when its memory job
+    # passed (a successful run may have skipped it). Any lookup failure measures again.
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -92,9 +93,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          count="$(gh api "repos/${{ github.repository }}/actions/workflows/memory.yml/runs?head_sha=${{ github.sha }}&status=success" \
-            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length' || echo 0)"
-          if [ "$count" -gt 0 ]; then echo passed=true; else echo passed=false; fi >> "$GITHUB_OUTPUT"
+          passed=false
+          ids="$(gh api "repos/${{ github.repository }}/actions/workflows/memory.yml/runs?head_sha=${{ github.sha }}&status=success" \
+            --jq '.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id')" || ids=
+          for id in $ids; do
+            measured="$(gh api "repos/${{ github.repository }}/actions/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "memory" and .conclusion == "success")] | length')" || measured=0
+            if [ "$measured" -gt 0 ]; then passed=true; break; fi
+          done
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
   memory:
     needs: [reuse, changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.needed == 'true' && needs.reuse.outputs.passed != 'true' }}

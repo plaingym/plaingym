@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The local check before handing off a branch: types, lint, compliance, and the tests the branch's
-// changes since it left main affect. Vitest follows imports to find them; `forceRerunTriggers` in
-// vitest.config.ts lists the changes that run every test. Whole-app tests (those that compose every
-// area) are related to almost any change, so they run here only when their own folder changed; CI runs
-// the full suite on code pushes and gates landing. Source-scanning tests always run, including for Markdown-only
-// changes, because they read files outside the import graph. `--full` runs every test; `--list` prints the
-// selected test files without running anything.
+// changes since it left next (main while there is no next) affect. Vitest follows imports to find them;
+// `forceRerunTriggers` in vitest.config.ts lists the changes that run every test. Whole-app tests (those
+// that compose every area) are related to almost any change, so they run here only when their own folder
+// changed; CI runs the full suite on code pushes and gates landing. Source-scanning tests always run,
+// including for Markdown-only changes, because they read files outside the import graph. `--full` runs
+// every test; `--list` prints the selected test files without running anything.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { documentationTests } from './test-selection.mjs';
+import { branchBase, documentationTests } from './test-selection.mjs';
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const root = git('rev-parse', '--show-toplevel');
@@ -51,13 +51,6 @@ const sourceScanningTests = [
 ];
 const full = process.argv.includes('--full'), listOnly = process.argv.includes('--list');
 
-/** Where the branch left main, or null when neither main nor origin/main exists. */
-function base() {
-  for (const ref of ['main', 'origin/main']) {
-    try { return git('merge-base', 'HEAD', ref); } catch { /* try the next ref */ }
-  }
-  return null;
-}
 /**
  * Files changed since `since`: committed, staged, unstaged and untracked. Absolute paths with forward slashes,
  * as Vitest's `moduleId`s are (`resolve` gives backslashes on Windows).
@@ -113,7 +106,7 @@ function pnpm(script, args = [], env = process.env) {
   if (result.status !== 0) { console.error(`\nVerification failed at pnpm ${command}.`); process.exit(result.status ?? 1); }
 }
 
-const since = full ? null : base();
+const since = full ? null : branchBase(git);
 // check-types generates the shared inputs once, before discovery. The remaining commands
 // share the package-script bodies so generation does not repeat that work.
 if (!listOnly) pnpm('check-types');

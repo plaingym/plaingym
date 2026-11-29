@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { createVitest } from 'vitest/node';
 import { isFile, parseTestImports, resolveTestImport, testSupport, usesDatabase } from '../../../../scripts/test-imports.js';
-import { documentationTests, runDocumentationTests } from '../../../../scripts/test-selection.mjs';
+import { branchBase, documentationTests, runDocumentationTests } from '../../../../scripts/test-selection.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8');
@@ -58,6 +58,22 @@ describe('verification discovery', () => {
       expect(scripts[`${name}:run`]).toBeTruthy();
       expect(verify).toContain(`pnpm('${name}:run'`);
     }
+  });
+  it.each([
+    { existing: ['origin/next', 'main', 'origin/main'], expected: 'origin/next' },
+    { existing: ['main', 'origin/main'], expected: 'main' },
+    { existing: ['origin/main'], expected: 'origin/main' },
+    { existing: [], expected: null },
+  ] as { existing: string[]; expected: string | null }[])('takes the first of origin/next, main and origin/main: $existing', ({ existing, expected }) => {
+    const git = vi.fn((...args: string[]) => {
+      if (!existing.includes(args[2]!)) throw new Error(`unknown revision ${args[2]}`);
+      return `base of ${args[2]}`;
+    });
+    expect(branchBase(git)).toBe(expected && `base of ${expected}`);
+    const order = ['origin/next', 'main', 'origin/main'];
+    const tried = expected === null ? order : order.slice(0, order.indexOf(expected) + 1);
+    expect(git.mock.calls).toEqual(tried.map(ref => ['merge-base', 'HEAD', ref]));
+    expect(read('scripts/verify.mjs')).toContain('branchBase(git)');
   });
   it('requires file-reading tests to declare how selected verification covers them', async () => {
     const list = /const sourceScanningTests = \[([\s\S]*?)\];/.exec(read('scripts/verify.mjs'));

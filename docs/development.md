@@ -176,7 +176,7 @@ module reloads remain available.
 `pnpm verify` is the check to run before handing off a branch: types, lint,
 compliance, the documentation tests (`*.docs.test.ts`, which read files outside the
 import graph), source-scanning tests listed in `scripts/verify.mjs`, and the tests
-affected by the branch's changes since it left `main`.
+affected by the branch's changes since it left `next` (`main` while there is no `next`).
 Vitest finds those by following imports. Whole-app tests (those importing the area
 registry, the runtime, or the demo seed composition) relate to almost every change,
 so they run locally only when their own folder changed. The listed source-scanning
@@ -219,6 +219,7 @@ in the same test run as the selected tests (or the full suite).
 End-to-end skips Markdown-only pushes too, and still runs nightly, as does the **Memory** workflow, which measures the whole
 stack against its memory budget (`deploy/test/memory/README.md`). On a push to `main` or `next`, each workflow reuses a
 passing run of the same commit (on `next` from its integration branch, on `main` from `next`) instead of repeating it.
+**Memory** counts only a run that measured the commit: one whose `memory` job passed.
 **CI** and **Repo compliance** can also be started by hand.
 Scheduled runs of **Dependency advisories**, **End-to-end**, **Image scan**,
 **Memory**, and **Prerelease** on `main` open a GitHub issue when a job fails or

@@ -166,6 +166,9 @@ export function release({ cwd = process.cwd(), version: explicit, notesFile, rol
   assertWorkflowsPassed({ cwd, repo, head, gh, limit: previous ? run('rev-parse', `${previous}^{commit}`) : run('rev-list', '--max-parents=0', 'HEAD').split('\n')[0] });
   let nextPath;
   if (isPatch) {
+    // A clone made before next existed, or one that only fetched it, has no local branch to commit the changelog on.
+    try { run('rev-parse', '--verify', '--quiet', 'refs/heads/next'); }
+    catch { throw new Error('Create next from origin/next before adding the patch changelog.'); }
     if (run('rev-parse', 'next') !== run('rev-parse', 'origin/next')) throw new Error('next must be level with origin before adding the patch changelog');
     const worktree = run('worktree', 'list', '--porcelain').split('\n\n').find((entry) => entry.split('\n').includes('branch refs/heads/next'));
     nextPath = worktree?.split('\n')[0]?.replace(/^worktree /, '');

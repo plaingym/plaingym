@@ -78,8 +78,9 @@ account, or whose author is a bot, is covered by the pull request author's
 signature; committers and `Co-authored-by` lines are not checked. Each person
 who must sign does so by replying with the signing phrase on the pull request;
 the signing comment mentions everyone still unsigned. GitHub lists at most 250
-commits: a pull request with more than 250 passes when its author is exempt (the
-maintainer submits those commits), and otherwise needs a maintainer.
+commits: a pull request with more than 250 passes without listing them only when
+its author is exempt and its head branch is in this repository (the maintainer
+submits those commits). Otherwise, from a fork too, it needs a maintainer.
 
 The `CLA` status is written on the pull request's head commit, which other open
 pull requests can share. It is green only when every open pull request into this

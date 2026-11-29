@@ -335,6 +335,14 @@ test('preflight refusals leave the repository unchanged', () => {
     f.write('fix', 'fix'); f.commit('fix: pending');
     unchanged(() => release(f.options), /level with origin/);
     f.publishFixture(); release(f.options); f.publishFixture();
+    // A patch's changelog also goes on next: a clone without a local next is told how to make one.
+    f.run('checkout', '-b', 'release/1.0');
+    f.write('patch', 'patch'); f.commit('fix: patch'); f.publishFixture();
+    f.run('branch', '-D', 'next');
+    const changelog = readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8');
+    unchanged(() => release(f.options), /Create next from origin\/next before adding the patch changelog\./);
+    assert.equal(readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8'), changelog);
+    f.run('branch', 'next', 'origin/next'); f.run('checkout', 'next');
     f.write('feature', 'feature'); f.commit('feat: feature'); f.publishFixture();
     unchanged(() => release({ ...f.options, version: '1.0.1' }), /at least 1.1.0/);
     f.write('packages/db/src/migrations/0001_next.sql', 'alter table example add column value text;\n');
