@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { eq } from 'drizzle-orm';
+import { databaseCode, forGym, households, invoices, members, privateLessonPackSales, privateLessonPacks, privateLessonPackTaxRates,
+  uuidv7, type Transaction } from '@plaingym/db';
+import { AppError } from '@plaingym/shared';
+import * as c from '@plaingym/shared/contracts';
+import { clock as defaultClock } from '../../core/clock.js';
+import { logError } from '../../core/log.js';
+import { notFound, type MutationContext } from '../../core/interfaces/common.js';
+import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
+import { gymSettingsAccessor } from '../settings/settings.js';
+import { catalogAudit, type CatalogOptions } from '../billing/catalog.js';
+import { issueOneOff, presentInvoice } from '../billing/payments.js';
+import { paymentConflict } from '../billing/payments.errors.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { memberWriteScope } from '../members/member-write.js';
+import { lockLessonType, packText as t } from './packs.js';
+
+export interface PrivatePackSalesOptions extends CatalogOptions {
+  /** The runtime's publishing transitions, so a zero-total sale's paid effect is queued at once. */
+  transitions?: Pick<InvoiceTransitions, 'settleZero'>;
+}
+/** A caller that may send the same sale twice (a retried request) names it; the second finds the first sale's invoice. */
+export interface PrivatePackSaleRequest { requestId?: string }
+
+/** The sale with this request ID, when it was made for the same member and pack; 409 `request_id_reused` otherwise. */
+async function replayed(tx: Transaction, requestId: string, memberId: string, packId: string) {
+  const [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.requestId, requestId));
+  if (!sale) return undefined;
+  if (sale.memberId !== memberId || sale.packId !== packId) paymentConflict('request_id_reused', t('privates/packs:requestReused'));
+  return presentInvoice((await tx.select().from(invoices).where(eq(invoices.id, sale.invoiceId)))[0]!);
+}
+
+/**
+ * Sells a private lesson pack as a one-off invoice to the member's household. The invoice, its lines, the sale (which keeps
+ * the lesson type, lessons and expiry it was sold with) and their audits commit together; credits come only once it is paid.
+ */
+export function createPrivatePackSalesService(options: PrivatePackSalesOptions = {}) {
+  const scope = memberWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
+  const settings = options.settings ?? gymSettingsAccessor;
+  const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
+  async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest, requestId: string | undefined,
+    currency: string) {
+    return scope(context.gymId, async tx => {
+      if (requestId) {
+        const existing = await replayed(tx, requestId, request.memberId, packId);
+        if (existing) return { invoice: existing, replay: true };
+      }
+      const recipient = (await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, request.memberId)))[0]
+        ?? notFound();
+      // Household before member, as erasure locks them; then recheck the member didn't move while this waited.
+      const household = (await tx.select({ id: households.id }).from(households).where(eq(households.id, recipient.householdId)).for('share'))[0];
+      if (!household) throw new AppError('conflict', 'The household changed while waiting to save');
+      const member = (await tx.select().from(members).where(eq(members.id, request.memberId)).for('share'))[0];
+      if (!member) throw new AppError('conflict', 'The member changed while waiting to save');
+      if (member.anonymizedAt || member.householdId !== household.id) notFound();
+      const pack = (await tx.select().from(privateLessonPacks).where(eq(privateLessonPacks.id, packId)).for('share'))[0] ?? notFound();
+      const type = await lockLessonType(tx, pack.lessonTypeId);
+      if (!pack.active) paymentConflict('pack_inactive', t('privates/packs:inactive'));
+      if (!type.active) paymentConflict('lesson_type_inactive', t('privates/packs:lessonTypeInactive'));
+      if (pack.currency !== currency) paymentConflict('currency_mismatch', t('privates/packs:currencyMismatch'));
+      const links = async () => (await tx.select({ id: privateLessonPackTaxRates.taxRateId }).from(privateLessonPackTaxRates)
+        .where(eq(privateLessonPackTaxRates.packId, pack.id))).map(row => row.id);
+      const invoice = await issueOneOff(tx, context, clock, { householdId: member.householdId, currency: c.currencySchema.parse(pack.currency),
+        dueOn: request.dueOn, description: pack.name, amountCents: pack.amountCents }, await links(), links);
+      const now = clock.now();
+      const [sale] = await tx.insert(privateLessonPackSales).values({ id: uuidv7(now.getTime()), gymId: context.gymId, invoiceId: invoice.id,
+        householdId: invoice.householdId, memberId: member.id, packId: pack.id, lessonTypeId: pack.lessonTypeId, lessons: pack.lessons,
+        expiryDays: pack.expiryDays, requestId: requestId ?? null, createdAt: now }).returning();
+      await catalogAudit(tx, context, clock, 'privates.pack.sold', 'private_lesson_pack_sale', sale!.id, undefined, sale);
+      return { invoice, replay: false };
+    });
+  }
+  return {
+    async sell(context: MutationContext, packId: string, input: unknown, sale: PrivatePackSaleRequest = {}) {
+      const request = c.sellPrivatePackRequestSchema.parse(input), id = c.idSchema.parse(packId);
+      const requestId = sale.requestId === undefined ? undefined : c.idSchema.parse(sale.requestId);
+      const { currency } = await settings.get(context.gymId);
+      const issued = await issue(context, id, request, requestId, currency).catch(async (error: unknown) => {
+        // Two sends of one request at once: the one that lost the request key finds the other's sale.
+        if (!requestId || databaseCode(error) !== '23505') throw error;
+        return issue(context, id, request, requestId, currency);
+      });
+      // The sale commits before its paid effect can run; the hourly transitions sweep settles an interrupted zero-total sale.
+      if (issued.invoice.amountCents === 0 && issued.invoice.status === 'open') {
+        try { return { ...issued.invoice, ...(await transitions.settleZero(context, { invoiceId: issued.invoice.id })).invoice }; }
+        catch (error) { logError('privates.packs.settle_failed', { gymId: context.gymId, invoiceId: issued.invoice.id }, error); }
+      }
+      return issued.invoice;
+    },
+  };
+}
+export type PrivatePackSalesService = ReturnType<typeof createPrivatePackSalesService>;

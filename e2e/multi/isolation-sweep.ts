@@ -22,6 +22,7 @@ const ownPathRoutes = [
   'PATCH /api/billing/class-packs/{packId}',
   'PATCH /api/billing/discounts/{discountId}',
   'PATCH /api/billing/plans/{planId}',
+  'PATCH /api/privates/packs/{packId}',
   'PATCH /api/programs/{id}',
   'PATCH /api/staff/profiles/{staffProfileId}',
   'POST /api/billing/memberships/{membershipId}/switch',
@@ -30,6 +31,7 @@ const ownPathRoutes = [
   'POST /api/households/{householdId}/users',
   'POST /api/members/{memberId}/tags',
   'POST /api/portal/members/{memberId}/bookings',
+  'POST /api/privates/packs/{packId}/sell',
   'POST /api/schedule/sessions/{id}/coach',
   'PUT /api/billing/memberships/{membershipId}/discount',
   'PUT /api/schedule/sessions/{id}',
@@ -295,7 +297,8 @@ export async function isolationSweep(direction: 'alpha-beta' | 'beta-alpha', par
     // (self-signed) waivers, which the fixture's guardian-signed one isn't, and a lead's record and contact log for the fixture's student,
     // who is an active member and so not a lead (a lead's list, edits, contacts and cross-gym refusals are tested with the leads area).
     // A plan switch preview answers 409: the gym's only plan is its membership's own (a same-plan conflict), so both records were reached.
-    expect(unread.filter((line) => !/\/photo |^GET \/api\/portal\/waivers\/\{signatureId\}\/pdf |^GET \/api\/leads\/\{memberId\}(?:\/contacts)? |^GET \/api\/billing\/memberships\/\{membershipId\}\/switch\/preview 409$/.test(line)), `${gym.slug}'s own reads`).toEqual([]);
+    // The fixtures hold no private lesson pack (a pack needs a lesson type), so a pack path names a class pack and finds none.
+    expect(unread.filter((line) => !/\/photo |^GET \/api\/portal\/waivers\/\{signatureId\}\/pdf |^GET \/api\/leads\/\{memberId\}(?:\/contacts)? |^GET \/api\/billing\/memberships\/\{membershipId\}\/switch\/preview 409$|^GET \/api\/privates\/packs\/\{packId\} 404$/.test(line)), `${gym.slug}'s own reads`).toEqual([]);
     for (const [path, status] of [[`/api/members/${gym.student.id}`, 200], [`/api/households/${gym.householdId}`, 200], [`/api/schedule/sessions/${gym.sessionId}`, 200],
       [`/api/billing/payments`, 200], [`/api/billing/refunds`, 200], [`/api/billing/memberships/${gym.membershipId}`, 200]] as const)
       expect((await gym.owner.request(path)).status, `${gym.slug} ${path}`).toBe(status);

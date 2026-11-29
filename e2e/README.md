@@ -325,8 +325,9 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
 * Every ID-free read and public page of a gym is checked for the other gym's IDs and names, with and without a
   filter naming the other gym's records. Controls prove the same credentials read each of their own records
   (every GET with an ID in its path). Only what a fresh gym lacks may answer 404: member and staff photos
-  nobody uploaded, the household login's own self-signed waiver PDFs, and the lead record and contact log of
-  the fixture's student, who is a member and not a lead. The plan switch preview answers 409, since the gym's
+  nobody uploaded, the household login's own self-signed waiver PDFs, the lead record and contact log of
+  the fixture's student, who is a member and not a lead, and a private lesson pack, which the fixtures don't
+  have (its path is given a class pack's ID). The plan switch preview answers 409, since the gym's
   only plan is the membership's own. The full, unfiltered lists of both gyms (IDs and revisions of the records
   staff edit) are the same afterwards.
 

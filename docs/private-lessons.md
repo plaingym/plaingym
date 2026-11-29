@@ -123,6 +123,50 @@ needed. Every change checks that the window or time off hasn't changed since it 
 audit record.
 
 <!-- section: packs -->
+## Private lesson packs
+
+A pack is several lessons of one lesson type for one price, often less per lesson than booking singly.
+Packs are a catalog of their own, apart from class packs. Owners and admins set them up under
+**Settings → Private lesson packs**, which appears while private lessons are on.
+
+* **A pack** has a lesson type, a name, 1 to 50 lessons, a price in the gym's currency (a multiple of the
+  smallest amount the currency can be charged in), an optional expiry of 1 to 3,650 days, tax rates, and is
+  active or archived. A pack's lesson type must be active when the pack is created, moved to another type
+  or restored; editing or archiving a pack whose type was archived still works.
+* **A sale.** Staff sell a pack from a member's **Private lessons** tab with **Sell a pack**: it creates a
+  one-off invoice for the member's household, with the pack's name and taxes, which staff collect like any
+  invoice (saved card, pay link, or a cash or check payment). An archived pack or lesson type can't be
+  sold. A pack that costs nothing is paid at once. The sale keeps the lesson type, lessons and expiry the
+  pack had: a later edit of the pack changes no sale already made.
+* **Credits.** When the invoice is paid, however it was paid, the member gets one credit per lesson, once.
+  The credits belong to that member, follow them if they move to another household, and pay for one
+  lesson of the pack's type each, with any instructor who teaches it. A member erased before the invoice
+  was paid gets nothing; the audit log records it, so staff can refund the payer.
+* **Expiry.** With an expiry, the credits expire at midnight in the gym's timezone at the start of the day
+  that many days after the later of the payment's date and the day the credits were added, so a payment
+  recorded late never adds credits that have already expired. A credit can't be used from that instant;
+  each night shortly after midnight the expired credits are written off in the credit history.
+* **Refunds.** Within 15 minutes of a full refund of the invoice, the credits left from that pack are taken
+  back; credits already used or expired stay used. A partial refund changes no credits. A pack refunded in
+  full before its credits were added never adds them, and a credit given back by a cancelled lesson after
+  the refund is taken back too.
+
+The **Private lessons** tab lists the member's credits per lesson type, where they come from (with each
+pack's invoice and expiry), and their history, newest first. It stays while private lessons are off, so
+staff can still see and refund what was sold, but it offers **Sell a pack** only while they're on (the API
+still accepts a sale while they're off).
+
+| API | Who |
+| :--- | :--- |
+| `GET /api/privates/packs`, `GET /api/privates/packs/{packId}` | owner, admin, front desk (`billing.read`) |
+| `POST /api/privates/packs`, `PATCH /api/privates/packs/{packId}` | owner, admin (`privates.manage`) |
+| `POST /api/privates/packs/{packId}/sell` with `{ memberId, dueOn }` | owner, admin, front desk (`payments.record`) |
+| `GET /api/privates/members/{memberId}/credits` | owner, admin, front desk (`billing.read`) |
+
+These routes answer while private lessons are off. Archive and restore a pack with `active` and its current
+`revision`. An archived lesson type answers 409 with reason `lesson_type_inactive`, an archived pack 409
+`pack_inactive`, an inactive tax rate 409 `tax_inactive` (on the pack) or `tax_rate_inactive` (on a sale),
+a currency other than the gym's 409 `currency_mismatch`, and a stale `revision` 409.
 
 <!-- section: booking -->
 

@@ -47,6 +47,35 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
   `returnPrivateCredit` writes one `return` per booking, gives `false` when the lot's sale was reversed and
   `null` when the booking spent nothing. Only this ledger is read: class credits never pay a private lesson.
+* `packs.ts`: `createPrivatePackCatalogService` lists, reads, creates and updates private lesson packs, apart
+  from class packs: a lesson type, 1–50 lessons, a price in the gym's currency (shared money validation, with the
+  stored currency's charge step on amount-only edits), optional expiry of 1–3,650 days and tax rates. It
+  share-locks the lesson type (404 when foreign; 409 `lesson_type_inactive` when archived on create, on a move to
+  another type or on restore) and the tax rates in ID order before reading links, checks `revision`, and audits
+  `privates.pack.created` / `privates.pack.updated` with before and after. Reads carry `lessonTypeName`.
+* `packs.sales.ts`: `createPrivatePackSalesService().sell(context, packId, { memberId, dueOn }, { requestId? })` locks
+  the household then the member (erasure's order; a member who moved or was erased meanwhile is 404), then
+  share-locks the pack (409 `pack_inactive`) and its lesson type (409 `lesson_type_inactive`), and issues the
+  one-off invoice through billing's `issueOneOff` with the pack's name and taxes. The sale row keeps the lesson
+  type, lessons and expiry; invoice, lines, sale and audits (`privates.pack.sold`) commit together. A zero total is
+  settled through the given transitions' `settleZero` after commit (the hourly sweep recovers a failed one). A
+  `requestId` makes a retry find the first sale's invoice (409 `request_id_reused` for another member or pack).
+* `packs.credits.ts`: `createPrivatePackCredits()` (`grantPrivatePackCredits(gymId, invoiceId)` with the defaults).
+  `grant` runs after any invoice is paid and returns at once for one that isn't a pack sale's. It locks the
+  invoice then the member, needs `paid` or `partially_refunded` and no reversal of the sale (its `reverse` entry or
+  `privates.credits.reversed` audit), and writes one `grant` (the unique index makes a replay write nothing) with
+  the expiry at local midnight starting the day `expiryDays` after the later of the local paid date and the
+  grant's (null never expires); audit `privates.credits.granted`. An erased member gets nothing and one
+  `privates.credits.not_granted` audit. `reverse(gymId, saleId)` writes, for a sale whose invoice is `refunded`,
+  one `reverse` of its lot's remainder, or with nothing left only the audit, once. `expire(gymId, memberId)` writes
+  one `expire` per lot past its expiry with credits left. `read` returns the usable balance per lesson type, the
+  usable lots in spending order and a page of entries, each with its sale's invoice.
+* `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
+  the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of
+  candidates (refunded sales with no `reverse` entry and work left; lots past expiry with no `expire` entry and
+  credits left) and takes one short transaction per sale or member. A partial refund changes nothing.
+* `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
+  `configurePrivatePackSales(service)` selects the sale service they use.
 * `cancel-link.ts`: `createPrivateCancelLinks(key)` signs a booking for its gym (an HMAC-SHA-256 token in
   base64url, carrying the booking ID) and verifies it in constant time. A token doesn't expire; the
   booking's cutoff limits when it works. The key needs at least 32 bytes.
