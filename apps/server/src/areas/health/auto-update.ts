@@ -35,7 +35,7 @@ export const autoUpdateReasons = {
     'release_list_unavailable', 'manifest_unavailable', 'manifest_invalid', 'signature_invalid', 'pull_failed', 'digest_mismatch',
     'image_check_failed', 'infrastructure_check_failed', 'migration_in_patch', 'snapshot_failed', 'rolled_back_version',
     'repeated_failure', 'own_app_image', 'invalid_update_channel', 'no_prerelease_key', 'migrations_changed',
-    'waiting_for_stable'],
+    'waiting_for_stable', 'rollback_floor_above', 'release_key_copy_failed'],
   rolled_back: ['startup_failed', 'health_check_failed', 'infrastructure_failed', 'interrupted', 'rollback_failed'],
   failed: ['rollback_failed'],
 } as const;

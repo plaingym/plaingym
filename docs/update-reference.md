@@ -24,8 +24,12 @@ newest.
 
 With SMTP configured, each owner receives one notice per rolled-back or failed attempt;
 replaying a report doesn't send the same notice again. A release refused for its manifest
-(`signature_invalid` or `manifest_invalid`) gets one notice per refused version, however many
-nights refuse it. While the app is down no email can go
+(`signature_invalid` or `manifest_invalid`) gets one notice per refused version and reason, however
+many nights refuse it, so a version refused again for the other reason is a new notice. On the
+nightly channel, a release passed over because its signed rollback floor is above the running version
+(`rollback_floor_above`), or a nightly whose deployment files couldn't keep the release key
+(`release_key_copy_failed`), sends no notice; the Health page names it. A stable patch whose signed
+floor is above the running version breaks the patch rule, so it is refused as `manifest_invalid`. While the app is down no email can go
 out: if an update and its rollback both fail, you hear about it once the app runs again, in
 a notice that says when the site went down and when the hourly check started the previous
 version again. An SMTP refusal doesn't delay later results on the health tile. The host keeps
@@ -216,9 +220,10 @@ newer one changes the database and waits for you, the tile names that one last, 
 night that refused none. A night whose chosen version is held back (you rolled back from it, or it failed twice),
 fails a later check (its image couldn't be downloaded, say) or rolls back names those versions after its own
 result the same way: the tile leads with that result, a rollback's retry note included, and names the refused
-versions after it. One whose
-signed rollback floor is above the running version is passed over too, and a later night
-tries it again from the version it installed. A new major release isn't installed by
+versions after it. The night stamps all its results before it hands any to the app, so a slow
+app never splits them. One whose
+signed rollback floor is above the running version is passed over too (`rollback_floor_above`,
+which sends no notice), and a later night tries it again from the version it installed. A new major release isn't installed by
 the nightly run: the Health page and the update banner offer it as an update to run by hand,
 as on the stable channel, once nothing holds back the running major's own update.
 

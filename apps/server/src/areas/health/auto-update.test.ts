@@ -209,6 +209,9 @@ describe('automatic updates tile', () => {
     [{ result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.4' }, 'error', 'signature didn\'t verify'],
     [{ result: 'skipped', reason: 'digest_mismatch', toVersion: 'v1.2.4' }, 'error', 'doesn\'t match the signed release manifest'],
     [{ result: 'skipped', reason: 'migration_in_patch', toVersion: 'v1.2.4' }, 'error', 'changes the database'],
+    // Neither refuses the manifest itself: a later night or a fixed server can still install the release.
+    [{ result: 'skipped', reason: 'rollback_floor_above', toVersion: 'v1.2.4' }, 'warning', 'Version v1.2.4 was not installed. The release\'s signed rollback floor is above the running version'],
+    [{ result: 'skipped', reason: 'release_key_copy_failed', toVersion: 'v1.2.4' }, 'warning', 'Version v1.2.4 was not installed. The server\'s release signing key couldn\'t be kept'],
     [{ result: 'skipped', reason: 'waiting_for_stable', fromVersion: 'v1.2.0-nightly.3' }, 'healthy',
       'Waiting for the next stable minor release: this server left the nightly channel while running v1.2.0-nightly.3. Install that release by hand with update.sh when it ships.'],
   ] as const)('shows %o as %s', async (fields, status, text) => {
@@ -281,6 +284,17 @@ describe('automatic updates tile', () => {
     f.clock.advance(180_000);
     await f.attempts.record(f.gymId, { ...refusal, attemptedAt: at('2026-11-03T16:08:00Z') });
     expect((await f.tile()).message).toBe('Version v1.2.5 was not installed. The release manifest\'s signature didn\'t verify, so the release wasn\'t installed.');
+  });
+  it('groups a run by its stamps, however late the app records the refusals', async () => {
+    const f = await fixture();
+    await f.attempts.record(f.gymId, attempt({ result: 'rolled_back', reason: 'health_check_failed', toVersion: 'v1.2.4', failures: 1 }));
+    // A slow app takes the refusal six minutes later; the host stamped it a second after the rollback.
+    f.clock.advance(360_000);
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: at('2026-11-03T16:05:01Z'), result: 'skipped', reason: 'signature_invalid', toVersion: 'v1.2.5' }));
+    const tile = await f.tile();
+    expect(tile.status).toBe('error');
+    expect(tile.message).toMatch(/^Version v1\.2\.4 was rolled back and v1\.2\.3 is running again\. The new version failed its health check\. .+ Version v1\.2\.5 was not installed\./);
+    expect(tile.message).not.toContain('Last');
   });
   it('leads with a release held after repeated failures, and keeps an update apart from the refusals after it', async () => {
     const f = await fixture();

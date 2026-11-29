@@ -38,6 +38,8 @@
   "reason.manifest_unavailable": "The release manifest couldn't be downloaded. The next nightly check tries again.",
   "reason.manifest_invalid": "The release manifest isn't valid, so it wasn't used.",
   "reason.signature_invalid": "The release manifest's signature didn't verify, so the release wasn't installed.",
+  "reason.rollback_floor_above": "The release's signed rollback floor is above the running version, so going back from it would need a restore, and it doesn't install by itself. A later night tries it again from a newer version, or install it by hand with update.sh, as the updating guide describes.",
+  "reason.release_key_copy_failed": "The server's release signing key couldn't be kept in the new release's deployment files, so nothing was installed. Check the install directory's free space and permissions; the next nightly check tries again.",
   "reason.pull_failed": "The new version's image couldn't be downloaded. The next nightly check tries again.",
   "reason.digest_mismatch": "The downloaded image doesn't match the signed release manifest, so it wasn't installed.",
   "reason.image_check_failed": "The database changes of the new and running versions couldn't be compared, so nothing was installed.",

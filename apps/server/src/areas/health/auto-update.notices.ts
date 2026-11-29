@@ -35,11 +35,15 @@ export function retryableAutoUpdateNoticeError(error: unknown): boolean {
   if (error instanceof DeliveryError) return error.acceptance === 'not_accepted';
   return error instanceof TemporaryAutoUpdateNoticeLookupError;
 }
-/** A release the updater refused for its manifest: the host reports it again each night until a fixed one is out. */
+/**
+ * A release the updater refused for its manifest itself: the host reports it again each night until a fixed one is out.
+ * A rollback floor above the running version or a failed local key copy has its own reason, which sends no notice.
+ */
 const refusal = (attempt: AutoUpdateAttempt) => attempt.result === 'skipped' && ['signature_invalid', 'manifest_invalid'].includes(attempt.reason ?? '');
 /**
  * Called by the host's record command. A replay uses the same durable per-attempt, per-owner delivery key; a refused
- * release's key names only the version, so each owner hears about it once, however many nights refuse it.
+ * release's key names only the version and the reason, so each owner hears about each refusal once, however many
+ * nights repeat it, and a later different refusal of the same version is its own notice.
  */
 export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
   const env = options.env ?? process.env, scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -63,7 +67,7 @@ export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
     try {
       // Owners get separate messages; neither their addresses nor SMTP credentials reach an audit row.
       for (const to of new Set(recipients.map(address => address.trim().toLowerCase()))) {
-        const key = refusal(attempt) && attempt.toVersion ? `auto-update:refused:${attempt.toVersion}:${recipientDigest(to)}`
+        const key = refusal(attempt) && attempt.toVersion ? `auto-update:refused:${attempt.toVersion}:${attempt.reason}:${recipientDigest(to)}`
           : `auto-update:${new Date(attempt.attemptedAt).toISOString()}:${attempt.toVersion}:${recipientDigest(to)}`;
         // One owner's failed send must not keep the notice from the others.
         try { await deliveries.send(gymId, key, email, { ...rendered, to }); } catch (error) { errors.push(error); }

@@ -39,10 +39,11 @@ The app never holds the Docker socket. This area reports update status and sends
   recovery from a failed rollback, and is when the update stopped the app.
   Single-gym installs only. It is registered in `cli/index.ts`.
 * **Owner notices.** After recording a rolled-back or failed attempt, or a release skipped as `signature_invalid` or
-  `manifest_invalid`, the command resolves the gym's SMTP
+  `manifest_invalid` (not `rollback_floor_above` or `release_key_copy_failed`), the command resolves the gym's SMTP
   configuration through `createSmtpResolver` and sends each owner a separate notice outside transactions.
   Durable per-attempt, per-recipient delivery keys prevent accepted or uncertain sends from repeating (a refusal's
-  key names the refused version instead of the attempt, so the host's nightly report of it emails once), and one
+  key names the refused version and reason instead of the attempt, so the host's nightly report of it emails once,
+  and a later different refusal of that version emails again), and one
   owner's failed send doesn't stop the others; definite non-sends exit 3 and leave a separate host notice pending for retry. The host records with
   `--notice deferred`, drains results, then runs `gym-app auto-update notice` with the same attempt flags.
   Retrying a notice never writes an attempt or changes the tile. An unsent failed-rollback notice is

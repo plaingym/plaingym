@@ -628,7 +628,8 @@ order, and are sent first on the next run; a later result never replaces an
 unsent one, and a result the app refuses as invalid is dropped with a line in the
 journal. An older app (after a rollback) refuses `infrastructure_check_failed` and
 `infrastructure_failed`, so those are sent once more as `image_check_failed` and
-`startup_failed` (and `waiting_for_stable` as `version_unknown`). Only a single-gym app
+`startup_failed` (`waiting_for_stable` as `version_unknown`, and `rollback_floor_above` and
+`release_key_copy_failed` as `manifest_invalid`, which still sends no notice). Only a single-gym app
 keeps results: before sending, `update.sh` asks the running app for its own `TENANCY`
 (which `compose.yaml` sets, not `.env`), and on a multi-gym app it drops every queued
 result and says so in the journal. `auto-update.state` holds the timezone and start hour, the night of the
@@ -638,7 +639,7 @@ so a replay of one of the gym's five latest attempts records nothing new.
 
 When SMTP is configured, `gym-app auto-update notice` sends each owner one notice for a rolled-back
 or failed attempt, and one per release refused as `signature_invalid` or `manifest_invalid` (the host
-queues the refusal each night it is reported; the app sends it once per version), through the gym's SMTP
+queues the refusal each night it is reported; the app sends it once per version and reason), through the gym's SMTP
 settings (or the install fallback).
 While the app is down no email can go out, so an update whose rollback also
 failed is reported only once the app runs again. The host records both results, then replaces an unsent
@@ -768,9 +769,10 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   (after the update, on a night that refused none), so the tile names the newest version that waits for
   you (one whose manifest couldn't be downloaded isn't: a later night tries it again). A night whose chosen version is held back
   (`rolled_back_version` or `repeated_failure`), fails a later check (`pull_failed`, `digest_mismatch`,
-  `migration_in_patch`, `snapshot_failed`, `manifest_invalid` for its own floor, say) or rolls back reports them
-  after its own result the same way. A floor above the running version is no refusal, and a later night tries it
-  again.
+  `migration_in_patch`, `snapshot_failed`, `manifest_invalid` for its host files, say) or rolls back reports them
+  after its own result the same way, every result stamped before the first is sent. A floor above the running
+  version (`rollback_floor_above`) is no refusal and sends no notice, and a later night tries it again; neither
+  does a nightly whose deployment files couldn't be given back the release key (`release_key_copy_failed`).
   A missing `prerelease-signing.pem` skips the night as
   `no_prerelease_key`. The other checks, the rollback and the rollback stack are a patch
   update's.

@@ -95,7 +95,9 @@ case "$*" in
     case "$*" in *' --reason refused'*) exit 2 ;; esac
     # OLD_APP: an app older than the PostgreSQL and Caddy reasons refuses them.
     case "${OLD_APP:-}:$*" in 1:*' --reason infrastructure_failed '*|1:*' --reason infrastructure_check_failed '*) exit 2 ;; esac
-    case "${OLD_APP:-}:$*" in 1:*' --reason waiting_for_stable '*) exit 2 ;; esac
+    case "${OLD_APP:-}:$*" in 1:*' --reason waiting_for_stable '*|1:*' --reason rollback_floor_above '*|1:*' --reason release_key_copy_failed '*) exit 2 ;; esac
+    # SLOW_APP: seconds the app takes to record each result, which the fake clock moves on by.
+    [ -z "${SLOW_APP:-}" ] || echo "$(($(cat "$FIXTURES/clock-offset" 2>/dev/null || echo 0) + SLOW_APP))" > "$FIXTURES/clock-offset"
     case "$*" in *' --notice deferred') ;; *) echo 'Host must defer notices until results are stored' >&2; exit 1 ;; esac
     printf '%s\n' "$*" | sed 's/.* auto-update record //; s/ --notice deferred$//' >> "$RECORDS" ;;
   *' exec -T app gym-app auto-update notice '*)
@@ -183,7 +185,14 @@ MOCK
 # date: FAKE_HOUR and FAKE_DAY stand in for the gym's local hour and date.
 cat > "$temporary/bin/date" <<'MOCK'
 #!/bin/sh
-case "$*" in '+%H') echo "${FAKE_HOUR:-03}" ;; '+%F') echo "${FAKE_DAY:-2026-11-03}" ;; *) exec /bin/date "$@" ;; esac
+case "$*" in
+  '+%H') echo "${FAKE_HOUR:-03}" ;;
+  '+%F') echo "${FAKE_DAY:-2026-11-03}" ;;
+  # clock-offset: seconds the clock has moved on past the real one (a slow app's record call adds to it).
+  '-u +'*) [ -s "$FIXTURES/clock-offset" ] || exec /bin/date "$@"
+    exec /bin/date -u -d "@$(($(/bin/date +%s) + $(cat "$FIXTURES/clock-offset")))" "$2" ;;
+  *) exec /bin/date "$@" ;;
+esac
 MOCK
 REAL_OPENSSL=$(command -v openssl)
 REAL_MV=$(command -v mv)
@@ -194,6 +203,7 @@ export REAL_OPENSSL REAL_MV REAL_CP REAL_MKDIR REAL_TAR
 cat > "$temporary/bin/cp" <<'MOCK'
 #!/bin/sh
 case "$*" in *'.host-history/'*'.next') [ "${FAIL_AT:-}" != host_history_copy ] || exit 1 ;; esac
+case "$*" in *'/host/deploy/release-signing.pem') [ "${FAIL_AT:-}" != key_copy ] || exit 1 ;; esac
 exec "$REAL_CP" "$@"
 MOCK
 cat > "$temporary/bin/mkdir" <<'MOCK'
@@ -453,6 +463,15 @@ write_manifest v1.2.4
 expect_status 1 --patch --now
 recorded "--result skipped --reason manifest_invalid --from v1.2.3 --to v1.2.5"
 never ' pull app'
+# A stable patch keeps its minor's rollback floor, so a signed floor above the running version is a broken manifest:
+# refused before any pull, and its owners are told.
+make_install stable-floor
+printf 'rollback_floor=v1.2.4\n' >> "$FIXTURES/manifest"
+openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/manifest" -out "$FIXTURES/manifest.sig"
+expect_status 1 --patch --now
+recorded "--result skipped --reason manifest_invalid --from v1.2.3 --to v1.2.5"
+never ' pull app'
+[ "$(wc -l < "$NOTIFIED")" -eq 1 ] && grep -q -- '--result skipped --reason manifest_invalid ' "$NOTIFIED"
 
 # The pulled image must carry the signed digest and version; otherwise nothing stops.
 make_install digest
@@ -1782,7 +1801,8 @@ releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
 expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
 pinned "$(nightly_pin v1.2.0-nightly.2)"
 records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
-grep -qx 'Passing over v1.2.0-nightly.3: manifest_invalid (its rollback floor v1.2.0-nightly.2 is above v1.2.0-nightly.1).' "$temporary/output"
+grep -qx 'Passing over v1.2.0-nightly.3: rollback_floor_above (its rollback floor v1.2.0-nightly.2 is above v1.2.0-nightly.1).' "$temporary/output"
+[ ! -s "$NOTIFIED" ]
 : > "$RECORDS"
 expect_status 0 DISTINCT_IDS=1 --patch --now
 pinned "$(nightly_pin v1.2.0-nightly.3)"
@@ -1791,7 +1811,65 @@ nightly_install nightly-floor-alone
 releases v1.2.0-nightly.3:true v1.2.0-nightly.1:true
 expect_status 1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
 never ' pull app'
-recorded '--result skipped --reason manifest_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+recorded '--result skipped --reason rollback_floor_above --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+# Its manifest isn't refused: the tile names the floor, and no owner is emailed.
+[ ! -s "$NOTIFIED" ] && [ ! -e "$case_dir/auto-update.notices" ]
+# An app older than that reason gets manifest_invalid in its place, which still emails no one.
+nightly_install nightly-floor-older-app
+releases v1.2.0-nightly.3:true v1.2.0-nightly.1:true
+expect_status 1 OLD_APP=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+records_are '--result skipped --reason manifest_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+[ ! -s "$NOTIFIED" ] && [ ! -e "$case_dir/auto-update.notices" ]
+# A nightly whose host files can't be given back the release key in the prerelease key's place installs nothing, and
+# emails no one.
+nightly_install nightly-key-copy
+cp "$FIXTURES/manifest" "$temporary/shared.manifest" && cp "$FIXTURES/manifest.sig" "$temporary/shared.manifest.sig"
+host_release
+cp "$temporary/release/prerelease-public.pem" "$FIXTURES/host/deploy/release-signing.pem"
+tar -czf "$FIXTURES/host.tar.gz" -C "$FIXTURES/host" deploy
+tag_manifest v1.2.0-nightly.2 c
+printf 'host_format=1\ndeploy_archive=plaingym-deploy-v1.2.0-nightly.2.tar.gz\ndeploy_archive_sha256=sha256:%s\n' \
+  "$(sha256sum "$FIXTURES/host.tar.gz" | cut -d' ' -f1)" >> "$FIXTURES/v1.2.0-nightly.2.manifest"
+for file in update.sh lib.sh rotate-key.sh restore.sh release-signing.pem systemd/plaingym-update.service systemd/plaingym-update.timer; do
+  printf 'host.%s=sha256:%s\n' "$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')" \
+    "$(sha256sum "$FIXTURES/host/deploy/$file" | cut -d' ' -f1)" >> "$FIXTURES/v1.2.0-nightly.2.manifest"
+done
+openssl pkeyutl -sign -inkey "$temporary/release/prerelease.pem" -rawin -in "$FIXTURES/v1.2.0-nightly.2.manifest" -out "$FIXTURES/v1.2.0-nightly.2.manifest.sig"
+releases v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 1 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=key_copy --patch --now
+records_are '--result skipped --reason release_key_copy_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+never ' stop app'
+keys_kept
+[ ! -s "$NOTIFIED" ] && [ ! -e "$case_dir/auto-update.notices" ]
+# An app older than that reason gets manifest_invalid in its place, which still emails no one.
+: > "$RECORDS"
+expect_status 1 DISTINCT_IDS=1 OLD_APP=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=key_copy --patch --now
+records_are '--result skipped --reason manifest_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+keys_kept
+[ ! -s "$NOTIFIED" ] && [ ! -e "$case_dir/auto-update.notices" ]
+# Without the failure the same nightly installs, and both keys stay.
+: > "$RECORDS"
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+keys_kept
+rm -rf "$FIXTURES/host" "$FIXTURES/host.tar.gz"
+mv "$temporary/shared.manifest" "$FIXTURES/manifest" && mv "$temporary/shared.manifest.sig" "$FIXTURES/manifest.sig"
+tag_manifest v1.2.0-nightly.2 c
+# An app that takes six minutes to record each result still gets the night's results stamped within one run (the
+# tile groups results up to five minutes apart): every one is stamped before the first is sent.
+nightly_install nightly-slow-app
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+tag_manifest v1.2.0-nightly.2 c
+tag_manifest v1.2.0-nightly.3 c
+openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/v1.2.0-nightly.3.manifest" -out "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
+expect_status 1 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 FAIL_AT=health SLOW_APP=360 --patch --now
+rm -f "$FIXTURES/clock-offset"
+records_are '--result rolled_back --reason health_check_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2 --failures 1' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
+first_at=$(head -n 1 "$RECORDS" | cut -d ' ' -f 2); last_at=$(tail -n 1 "$RECORDS" | cut -d ' ' -f 2)
+gap=$(($(/bin/date -u -d "$last_at" +%s) - $(/bin/date -u -d "$first_at" +%s)))
+[ "$gap" -gt 0 ] && [ "$gap" -lt 300 ] || { echo "The night's results were stamped $gap seconds apart." >&2; cat "$RECORDS" >&2; exit 1; }
+[ "$(wc -l < "$NOTIFIED")" -eq 2 ]
 # Nothing newer of the running major is up to date: never a lower version, nor another major.
 nightly_install nightly-lower
 releases v2.0.0-nightly.1:true v1.2.0-nightly.1:true v1.1.5:false

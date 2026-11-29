@@ -644,6 +644,7 @@ older_reason() { # REASON: the reason an app older than REASON knows in its plac
     infrastructure_check_failed) echo image_check_failed ;;
     infrastructure_failed) echo startup_failed ;;
     waiting_for_stable) echo version_unknown ;;
+    rollback_floor_above|release_key_copy_failed) echo manifest_invalid ;;
     *) return 1 ;;
   esac
 }
@@ -679,8 +680,9 @@ send_pending() { # Oldest first; each result leaves the file once the app took i
     if [ "$record_status" -eq 2 ]; then echo "The app refused the recorded result \"$pending_result $queued_reason\" from $pending_at; it was dropped." >&2
     elif [ "$record_status" -ne 0 ]; then return 1
     else
-      # A refused release is a notice too; the app sends one per refused version, however many nights report it.
-      case "$pending_result:$pending_reason" in rolled_back:*|failed:*|skipped:signature_invalid|skipped:manifest_invalid)
+      # A release refused for its manifest is a notice too; the app sends one per refused version and reason, however
+      # many nights report it. The queued reason decides, not one sent in its place to an older app.
+      case "$pending_result:$queued_reason" in rolled_back:*|failed:*|skipped:signature_invalid|skipped:manifest_invalid)
         pending_line=$(head -n 1 "$PENDING")
         # Append before removing the result. A crash replays the stored result and its per-owner delivery key.
         if [ ! -f "$NOTICES" ] || ! grep -qxF "$pending_line" "$NOTICES"; then printf '%s\n' "$pending_line" >> "$NOTICES" || return 1; fi ;;
@@ -738,6 +740,12 @@ summary() { # RESULT REASON: the journal's words for one result
   esac
 }
 report() { # RESULT REASON: keep the result after any still unsent, say it on the journal, and give them all to the app.
+  queue_result "$1" "$2"
+  send_results
+}
+send_results() { send_pending || echo 'The app could not record this result yet; the next run sends it.' >&2; }
+queue_result() { # RESULT REASON: stamp the result and keep it after any still unsent, and say it on the journal.
+  # A run stamps all its results before sending any, so a slow app can't push the later ones out of the night's run.
   printf '%s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$from_version" "$to_version" "$report_failures" "$report_down_at" >> "$PENDING"
   if [ "$requested_rollback" = true ]; then
     printf 'Rollback: %s%s (from %s to %s).\n' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version"
@@ -746,12 +754,12 @@ report() { # RESULT REASON: keep the result after any still unsent, say it on th
   else
     printf 'Automatic patch update: %s.\n' "$(summary "$1" "$2")"
   fi
-  send_pending || echo 'The app could not record this result yet; the next run sends it.' >&2
 }
 finish() { # RESULT REASON [STATUS]: report and stop. Expected situations exit 0; problems exit 1.
-  report "$1" "$2"
+  queue_result "$1" "$2"
   # A chosen nightly that is held back or fails a later check still names the newer ones refused or held that night.
   [ "$refusals_follow" = false ] || refused_report "$from_version"
+  send_results
   exit "${3:-0}"
 }
 # A release whose automatic attempts failed twice (rolled back or failed, an interrupted run too) waits for a newer patch
@@ -788,18 +796,19 @@ refused_report() { # RUNNING: after a nightly result, the newer candidates refus
   # A skipped candidate's result carries no failure count or outage start.
   report_failures=-
   report_down_at=-
-  # The app keeps one result per reported second; the tile shows the latest beside the update before it.
+  # The app keeps one result per reported second; the tile shows the latest beside the update before it. They are
+  # stamped right after the night's own result and sent with it (the caller sends them all).
   if [ -n "$refused" ]; then
     sleep 1
     to_version=$refused
-    report skipped "$refused_problem"
+    queue_result skipped "$refused_problem"
   fi
   # A newer candidate that changes the database comes last, so the tile names the newest version that waits for the
   # owner and why, not an older refused one. It is reported with no refusal too.
   if [ -n "$held" ] && [ "$held" != "$refused" ]; then
     sleep 1
     to_version=$held
-    report skipped "$held_problem"
+    queue_result skipped "$held_problem"
   fi
   to_version=$refused_to
   from_version=$refused_from
@@ -810,19 +819,20 @@ patch_finish() { # From the exit handler, once a swap started.
   # The pinned image may not be running after a failed rollback: keep the marker, so the next run starts it again.
   [ "$outcome" = rollback_failed ] || rm -f "$INFLIGHT"
   case "$stage:$outcome:$interrupted:${infra_step:--}" in
-    finished:*) clear_failures; report updated -; refused_report "$to_version" ;;
-    *:rollback_failed:*) count_failure; inflight_mark rollback_failed; report failed rollback_failed ;;
+    finished:*) clear_failures; queue_result updated -; refused_report "$to_version" ;;
+    *:rollback_failed:*) count_failure; inflight_mark rollback_failed; queue_result failed rollback_failed ;;
     # Stopped before the new version started, even by a signal: nothing was installed.
-    snapshot:*) report skipped snapshot_failed ;;
-    *:true:*) count_failure; report rolled_back interrupted ;;
+    snapshot:*) queue_result skipped snapshot_failed ;;
+    *:true:*) count_failure; queue_result rolled_back interrupted ;;
     # PostgreSQL or Caddy didn't run on the release's signed image: the release failed, as when its app doesn't start.
-    *:rolled_back:false:postgres|*:rolled_back:false:caddy) count_failure; report rolled_back infrastructure_failed ;;
-    startup:rolled_back:*) count_failure; report rolled_back startup_failed ;;
-    *:rolled_back:*) count_failure; report rolled_back health_check_failed ;;
-    *) count_failure; report failed rollback_failed ;;
+    *:rolled_back:false:postgres|*:rolled_back:false:caddy) count_failure; queue_result rolled_back infrastructure_failed ;;
+    startup:rolled_back:*) count_failure; queue_result rolled_back startup_failed ;;
+    *:rolled_back:*) count_failure; queue_result rolled_back health_check_failed ;;
+    *) count_failure; queue_result failed rollback_failed ;;
   esac
   # After a rollback or a failed backup, the night's own result comes first and the refusals follow, as after an update.
   [ "$stage" = finished ] || refused_report "$from_version"
+  send_results
 }
 image_version() { installed_version "$1" || true; }
 registry_pin() { # IMAGE_ID TAG: NAME:TAG@DIGEST from the image's registry digests (the running image's name first), or nothing
@@ -1312,7 +1322,7 @@ if [ "$channel" = nightly ]; then
       if [ "$(manifest_value "$work/manifest" migrations)" != "sha256:$old" ]; then problem=migrations_changed
       # Not a broken manifest: once an older one installs, a later night can reach it.
       elif ! version_at_least "$from_version" "$candidate_floor"; then
-        problem=manifest_invalid
+        problem=rollback_floor_above
         note=" (its rollback floor $candidate_floor is above $from_version)"
       else tag=$candidate; break; fi
     else refusal=$problem; fi
@@ -1342,6 +1352,8 @@ else
 fi
 target_floor=$(manifest_value "$work/manifest" rollback_floor)
 [ -n "$target_floor" ] || target_floor=$(default_rollback_floor "$tag")
+# Only a stable patch gets here with a floor above the running version (a chosen nightly's floor was checked above): a
+# patch keeps its minor's floor, so its manifest is broken, and a later night would only pick the same patch again.
 version_at_least "$from_version" "$target_floor" || finish skipped manifest_invalid 1
 image=$(manifest_value "$work/manifest" image)
 digest=$(manifest_value "$work/manifest" digest)
@@ -1369,7 +1381,7 @@ host_status=0
 host_download "$work/manifest" "https://github.com/$repository/releases/download/$tag" "$work" "$signing_key" || host_status=$?
 [ "$host_status" -ne 2 ] || finish skipped manifest_unavailable 1
 [ "$host_status" -eq 0 ] || finish skipped manifest_invalid 1
-keep_release_key || finish skipped manifest_invalid 1
+keep_release_key || finish skipped release_key_copy_failed 1
 infra_status=0
 infrastructure_plan "$work/manifest" || infra_status=$?
 [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1
