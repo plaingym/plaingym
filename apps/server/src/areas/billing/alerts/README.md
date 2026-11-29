@@ -15,7 +15,9 @@ consented billing phone over consented members at its billing email. Three child
 on one household produce one text per phone. `MemberSms` checks the switch,
 number-bound notices consent, provider and daily cap immediately before sending.
 The shared card-cycle query reloads the card, household and due-date cycle at recipient selection, at each
-group's reservation and again after preparation; a stale or replaced default card sends nothing.
+group's reservation and again after preparation; a stale or replaced default card sends nothing. Neither channel
+alerts a household that pays at the gym (`collection` is `manual`), since the billing run never charges its card; one
+switched to it after its alert was queued gets nothing, and that cycle's key stays spent.
 Text keys are `billing.alert.sms.card_expiry:<paymentMethodId>:<cycle>:<recipientId>`.
 The suffix follows the transition texts' rule: the household for its billing phone,
 the consented member for a fallback phone.

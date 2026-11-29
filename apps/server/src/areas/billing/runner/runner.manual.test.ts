@@ -11,7 +11,7 @@ import { effectCreated, type TransitionEffect } from '../transitions/store.js';
 import { createChargeRunner } from './index.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
-const { db, factory, fixture, invoice, assign } = useRunnerFixture();
+const { db, factory, fixture, invoice, assign, addHouseholds } = useRunnerFixture();
 const pays = (f: Fixture, collection: 'automatic' | 'manual') =>
   db.forGym(f.gymId, tx => tx.update(households).set({ collection }).where(eq(households.id, f.home.id)));
 const staffContext = async (f: Fixture) => ({ gymId: f.gymId, actor: { kind: 'user' as const, userId: (await factory('authUser', f.gymId)).id } });
@@ -84,6 +84,82 @@ describe('households that pay at the gym, with PostgreSQL', () => {
     }
     expect(results).toEqual([{ earlier: false, earlierHeld: 0, issued: false, attempts: 0 },
       { earlier: true, earlierHeld: 1, issued: true, attempts: 0 }]);
+  });
+  it('holds its month-old assignment invoices once it is switched back to automatic, and charges a new assignment', async () => {
+    const f = await fixture({ dueOn: '2028-04-01' }); await pays(f, 'manual');
+    await assign(f);
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id)).toEqual({ attempted: 0, errors: [] });
+    const old = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+    expect(old).toHaveLength(2);
+    f.clock.set('2028-03-31T17:00:00Z');
+    await pays(f, 'automatic');
+    const create = vi.spyOn(f.provider, 'createCharge');
+    const plan = await factory('plans', f.gymId, { amountCents: 10000, signupFeeCents: 2500 });
+    const member = await factory('members', f.gymId, { householdId: f.home.id });
+    await createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned }).assign({ gymId: f.gymId,
+      actor: { kind: 'system' } }, { id: uuidv7(), householdId: f.home.id, memberId: member.id, planId: plan.id,
+      startsOn: '2028-03-31', nextDueOn: '2028-04-30', firstPeriod: 'prorate_now' });
+    const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off' && !old.some(bill => bill.id === row.id));
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id)).toEqual({ attempted: fresh.length, errors: [] });
+    const rows = await f.read();
+    for (const bill of old) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open', needsReview: true });
+      expect(held(rows, bill.id)).toHaveLength(1);
+    }
+    expect(rows.attempts.map(row => row.invoiceId).sort()).toEqual(fresh.map(row => row.id).sort());
+    expect(fresh.every(bill => rows.invoices.find(row => row.id === bill.id)!.status === 'paid')).toBe(true);
+    expect(create).toHaveBeenCalledTimes(fresh.length);
+    // A second pass holds nothing again and charges nothing twice.
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id)).toEqual({ attempted: 0, errors: [] });
+    expect((await f.read()).audits.filter(row => row.action === 'billing.runner.overdue_held')).toHaveLength(old.length);
+  });
+  it('still charges a membership that started over seven days ago when it is assigned', async () => {
+    const f = await fixture({ dueOn: '2028-04-01', now: '2028-03-31T17:00:00Z' });
+    const plan = await factory('plans', f.gymId, { amountCents: 10000, signupFeeCents: 2500 });
+    const member = await factory('members', f.gymId, { householdId: f.home.id });
+    await createMembershipService({ ...f.serviceOptions, onAssigned: f.runner.onAssigned }).assign({ gymId: f.gymId,
+      actor: { kind: 'system' } }, { id: uuidv7(), householdId: f.home.id, memberId: member.id, planId: plan.id,
+      startsOn: '2028-03-15', nextDueOn: '2028-04-15', firstPeriod: 'prorate_now' });
+    const fresh = (await f.read()).invoices.filter(row => row.kind === 'one_off');
+    expect(fresh).toHaveLength(2);
+    expect(fresh.every(row => row.dueOn === '2028-03-15')).toBe(true);
+    expect(await f.runner.collectAssigned(f.gymId, f.home.id)).toEqual({ attempted: 2, errors: [] });
+    const rows = await f.read();
+    for (const bill of fresh) {
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid', needsReview: false });
+    }
+    expect(rows.audits.filter(row => row.action === 'billing.runner.overdue_held')).toEqual([]);
+  });
+  it('leaves its invoices out of the daily run, which still charges a household paying by card', async () => {
+    const f = await fixture(); await pays(f, 'manual');
+    // Every charge reads the gym's settings first, as the run itself does once: the run's own read is the only one.
+    const reads = vi.spyOn(f.settings, 'get');
+    expect(await f.runner.daily(f.gymId)).toMatchObject({ generatedPeriods: 1, attempted: 0, errors: [] });
+    expect(reads).toHaveBeenCalledTimes(1);
+    const mine = (await f.read()).invoices.find(row => row.householdId === f.home.id)!;
+    expect(mine).toMatchObject({ kind: 'cycle', status: 'open', dueOn: '2028-03-01', needsReview: false });
+    // An automatic household due the same day, without a default card so its charge stops at the same check: the next
+    // run tries its invoice, and only it.
+    await addHouseholds(f, 1);
+    await db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ isDefault: false }).where(eq(paymentMethods.processorId, 'pm_more_0')));
+    reads.mockClear();
+    expect(await f.runner.daily(f.gymId)).toMatchObject({ generatedPeriods: 1, attempted: 0, errors: [] });
+    expect(reads).toHaveBeenCalledTimes(2);
+    const rows = await f.read();
+    expect(rows.invoices.find(row => row.id === mine.id)).toMatchObject({ status: 'open' });
+    expect(rows.invoices.find(row => row.householdId !== f.home.id)).toMatchObject({ status: 'open' });
+    expect(rows.attempts).toEqual([]);
+  });
+  it('still settles its $0 invoice in the daily run', async () => {
+    const f = await fixture({ status: 'pending' }); await pays(f, 'manual');
+    const bill = await invoice(f);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ amountCents: 0 }).where(eq(invoices.id, bill.id)));
+    // A $0 settlement counts as attempted, though no charge reaches the provider.
+    expect(await f.runner.daily(f.gymId)).toMatchObject({ attempted: 1, errors: [] });
+    const rows = await f.read();
+    expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid' });
+    expect(rows.attempts).toEqual([]);
   });
   it('still settles its $0 cycle invoice and activates its pending membership', async () => {
     const f = await fixture({ status: 'pending' }); await pays(f, 'manual');

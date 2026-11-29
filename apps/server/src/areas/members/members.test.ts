@@ -960,10 +960,20 @@ describe('household collection', () => {
       { billingDay: '1', familyDiscountBasisPoints: '0', collection: 'automatic' },
       { billingDay: '1', familyDiscountBasisPoints: '0', collection: 'manual' }]]);
   });
+  it('saves a change without collection and keeps the stored value', async () => {
+    const home = await factory('households', gymA);
+    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', body('manual'))).status).toBe(200);
+    const response = await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 2, billingDay: 9, familyDiscountBasisPoints: 0 });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ id: home.id, billingDay: 9, collection: 'manual', revision: 3 });
+    expect(await stored(gymA, home.id)).toEqual({ collection: 'manual', revision: 3 });
+    const audits = await database.forGym(gymA, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, home.id), eq(auditEvents.action, 'household.billing.updated'))).orderBy(auditEvents.id));
+    expect(audits.at(-1)!.after).toEqual({ billingDay: '9', familyDiscountBasisPoints: '0', collection: 'manual' });
+  });
   it('refuses an unknown collection and a stale revision, and writes nothing', async () => {
     const home = await factory('households', gymA);
     expect((await send(staff('owner'), settings(home.id), 'PATCH', body('other'))).status).toBe(400);
-    expect((await send(staff('owner'), settings(home.id), 'PATCH', { revision: 1, billingDay: 1, familyDiscountBasisPoints: 0 })).status).toBe(400);
     await service.updateHousehold(context(), home.id, { revision: 1, name: 'Changed' });
     expect((await send(staff('owner'), settings(home.id), 'PATCH', body('manual'))).status).toBe(409);
     expect(await stored(gymA, home.id)).toEqual({ collection: 'automatic', revision: 2 });

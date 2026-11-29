@@ -173,6 +173,8 @@ describe('campaign contract, authorization and isolation', () => {
   it('lists only this gym households without a saved card that is not removed, in pages, without Stripe', async () => {
     const f = await fixture(), b = await fixture();
     const [revokedOnly, active, other] = await Promise.all([0, 1, 2].map(() => factory('households', f.gymId)));
+    // A household that pays at the gym needs no card, with or without one saved.
+    await factory('households', f.gymId, { collection: 'manual' });
     await factory('paymentMethods', f.gymId, { householdId: revokedOnly!.id, processorId: 'pm_revoked', revokedAt: f.clock.now() });
     await factory('paymentMethods', f.gymId, { householdId: active!.id, processorId: 'pm_active', isDefault: true });
     // A card that is saved but not the default still counts as a card, as the editor showed before.

@@ -45,7 +45,8 @@ available, and the last four digits. Cards remain available if Stripe refuses ba
    hour after 9 am gym time to households that haven't finished. Leave it blank for
    none.
 4. Pick the **Households**. **Find households** searches by name. The **Needs a card**
-   filter keeps households with no active saved payment method. **Select matching households**
+   filter keeps households with no active saved payment method, leaving out households that
+   pay at the gym, which need none (you can still pick one by hand). **Select matching households**
    adds everyone visible. Selections survive changing the filter. A campaign takes
    up to 2,000 households. With **Sign waivers**, you pick **Members** instead: the
    list holds only active, trial, visitor and frozen members still missing a signature

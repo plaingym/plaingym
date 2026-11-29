@@ -52,6 +52,25 @@ async function fixture() {
   return { gymId, clock, timezone, home, card, email, sms, settings, prepare, smsPrepare, compose, drain, readJobs, change };
 }
 
+it('sends no card-expiry email or text to a household that pays at the gym, rechecked at delivery', async () => {
+  const f = await fixture(), { alerts, queue } = f.compose();
+  const pays = (collection: 'automatic' | 'manual') =>
+    scope(f.gymId, tx => tx.update(households).set({ collection }).where(eq(households.id, f.home.id)));
+  await pays('manual');
+  await alerts.cardExpiry(f.gymId); await f.drain(queue);
+  expect(await f.readJobs()).toEqual([]);
+  // Alerts queued while it paid by card recheck it at delivery.
+  await pays('automatic');
+  await alerts.cardExpiry(f.gymId);
+  expect((await f.readJobs()).map(row => row.name).sort()).toEqual([sendAlertJob, sendCardSmsJob].sort());
+  await pays('manual'); await f.drain(queue);
+  expect(f.email.messages).toEqual([]); expect(f.sms.messages).toEqual([]);
+  expect(await scope(f.gymId, tx => tx.select().from(signedLinks))).toEqual([]);
+  // A household that pays by card still gets both.
+  const g = await fixture(), other = g.compose();
+  await other.alerts.cardExpiry(g.gymId); await g.drain(other.queue);
+  expect(g.email.messages).toHaveLength(1); expect(g.sms.messages).toHaveLength(1);
+});
 it('leaves the email key unused until email is enabled mid-window, with independent SMS delivery', async () => {
   const f = await fixture(), { alerts, queue } = f.compose();
   await f.change({ memberEmailsEnabled: false });

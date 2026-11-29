@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm';
-import { memberships, paymentMethods, type Transaction } from '@plaingym/db';
+import { and, asc, eq, gt, inArray, isNull, notExists } from 'drizzle-orm';
+import { households, memberships, paymentMethods, type Transaction } from '@plaingym/db';
 import { addDays } from '@plaingym/shared/time';
 
 /** The card text's job key; each recipient's delivery key appends its recipient ID. */
@@ -13,10 +13,15 @@ export function needsCardExpiryAlert(card: Pick<typeof paymentMethods.$inferSele
   return cycle.slice(0, 7) > expiresMonth && today >= addDays(cycle, -30) && today <= cycle;
 }
 
-/** Both channels recheck the same current default card and earliest payable membership cycle. */
+/**
+ * Both channels recheck the same current default card and earliest payable membership cycle. A household that pays at
+ * the gym gets no alert: the billing run never charges its card.
+ */
 export async function cardForCycle(tx: Transaction, paymentMethodId: string, today: string) {
   const [card] = await tx.select().from(paymentMethods).where(and(eq(paymentMethods.id, paymentMethodId),
-    eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt)));
+    eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt), notExists(tx.select({ id: households.id })
+      .from(households).where(and(eq(households.gymId, paymentMethods.gymId), eq(households.id, paymentMethods.householdId),
+        eq(households.collection, 'manual'))))));
   if (!card) return;
   const [membership] = await tx.select({ cycle: memberships.nextDueOn }).from(memberships).where(and(
     eq(memberships.householdId, card.householdId), inArray(memberships.status, ['active', 'trial', 'pending']),

@@ -154,8 +154,11 @@ attention*, which doesn't block turning billing on.
   period is a whole one gets its first invoice from the daily run on its billing date.
 * When the gym also takes cards, set **How this household pays** to **Pays at the gym
   (cash, check or other)** in each cash household's billing settings. The daily run,
-  retries and new memberships never charge that household's saved card, and its overdue
-  invoices aren't held for review. Staff can still charge its saved card from an invoice.
+  retries and new memberships never charge that household's saved card, its overdue
+  invoices aren't held for review, and it gets no card-expiry email or text. Staff can
+  still charge its saved card from an invoice. Switched back to card, its invoices over
+  seven days overdue are held for review before anything charges them, including when
+  staff give it a new membership first.
 * With no Stripe key, every household is treated that way for overdue holds and the
   list below; their saved setting doesn't change.
 * Who owes is on the dashboard's **Collections needing manual payment** list and on the

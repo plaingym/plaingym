@@ -92,7 +92,8 @@ A household's `collection` (in its billing settings, under `households.manage`) 
 `automatic` (the default: the billing run charges its saved card) or `manual` (**Pays
 at the gym**: the daily run, retries and assignment collection never charge it, and staff
 record each payment; a staff charge still uses its saved card). `POST /api/households`
-takes it optionally; the billing settings save always sends it.
+takes it optionally; the billing settings save always sends it, and a
+`PATCH /api/households/{householdId}/billing-settings` without it keeps the stored value.
 
 SMS consent belongs to `phone_e164`. Staff, portal and people-import phone edits
 use `smsPhoneChange` in `member-write.ts`. Reformatting the same normalized number

@@ -134,6 +134,8 @@ describe('household, tag and login contracts', () => {
       .collection).toBe('manual');
     expect(updateHouseholdBillingSettingsRequestSchema.safeParse({ revision: 1, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'other' })
       .success).toBe(false);
+    expect(updateHouseholdBillingSettingsRequestSchema.parse({ revision: 1, billingDay: 1, familyDiscountBasisPoints: 0 }))
+      .not.toHaveProperty('collection');
     expect(createHouseholdRequestSchema.parse({ name: 'Family' }).collection).toBeUndefined();
     for (const billingDay of [0, 32, 1.5, '1']) {
       expect(createHouseholdRequestSchema.safeParse({ name: 'Family', billingDay }).success).toBe(false);

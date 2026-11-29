@@ -18,7 +18,7 @@ exposes the same controllable entry points used by the jobs and PostgreSQL scena
 | --- | --- |
 | `daily(gymId, run?)` | Generate household/date cycle invoices oldest first, then collect eligible cycles and assignment one-offs. Returns generated-period and collection counts, each failed invoice's ID and cause (`provider_outage`, `needs_reconciliation` or `unexpected`), and whether an outage stopped the collection (`stopped`). Logs contain identifiers and safe error classifications, without raw error messages. `run.runId` keys a stopped run's failure report (the job passes its ID). |
 | `charge(gymId, invoiceId, options?)` | Collect an eligible issued invoice. Returns an outcome object, or `{ status: 'skipped', reason }`. Provider errors propagate and leave any committed reservation for reconciliation. |
-| `collectAssigned(gymId, householdId)` | Immediately collect that household's open, unattempted assignment one-offs after the assignment transaction commits. Returns collection counts and errors; never call it from `onAssigned`. |
+| `collectAssigned(gymId, householdId)` | Immediately collect that household's open, unattempted assignment one-offs after the assignment transaction commits, first holding any issued and overdue more than seven days earlier that staff haven't released. Returns collection counts and errors; never call it from `onAssigned`. |
 | `retry(invoiceId, jobContext)` | Transition-effects callback. Recheck the original first-failure date and the invoice's saved retry windows at 09:00 gym time, then expire/reconcile Checkout before reserving another attempt. |
 | `reconcile(gymId)` | Read stale pending attempts and bank debits in processing for more than ten days by intent ID. The result reports issues for runner charges and Checkout debits separately. Works while billing is disabled. |
 | `postRestore(gymId, snapshotAt)` | Require billing disabled; refresh unresolved IDs and enumerate provider changes with a five-minute overlap. Return `readyForOwnerReview`, unresolved references and `stripeConfigured`; record the report in an immutable audit event. Never enable billing. A gym with no payments provider is checked against the database only (below). |
@@ -98,9 +98,17 @@ assignment predicate as the overdue query.
 
 A household whose `collection` is `manual` (**Pays at the gym** in its billing
 settings) owes its invoices in person, so none of its invoices is held: neither
-by the overdue query nor as a cycle issued more than seven days late. Switched
-back to `automatic`, its overdue invoices are held on the next daily run, before
-collection. While the optional `paymentsConfigured(gymId)` answers false (the
+by the overdue query nor as a cycle issued more than seven days late. The daily
+due query leaves out its invoices but $0 ones (which settle without a charge), so
+the run spends no charge on them; `eligibility` still answers `manual_collection`
+for a household switched mid-run. Switched back to `automatic`, its overdue
+invoices are held on the next daily run, before collection. Assignment collection
+(`collectAssigned`) first holds the household's invoices the overdue query
+matches and that were issued over seven days earlier, in the same way and with
+the same audit, so a membership assigned before that run charges only its own new
+invoices, never an old one staff haven't released. A membership whose start date
+is in the past is still charged when it is assigned, though its invoices fall due
+on that date. While the optional `paymentsConfigured(gymId)` answers false (the
 gym has no Stripe key), the run holds no invoice of any household; a resolver
 that throws, or none passed, counts as a key saved, and the run holds invoices as
 before. The runtime passes the payments resolver's answer, as for go-live.

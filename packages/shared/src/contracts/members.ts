@@ -142,7 +142,10 @@ export const createHouseholdRequestSchema = householdEditableFieldsSchema.partia
 export const updateHouseholdRequestSchema = householdEditableFieldsSchema.partial().extend({
   revision: revisionSchema,
 });
-export const updateHouseholdBillingSettingsRequestSchema = householdBillingSettingsSchema.omit({ id: true });
+/** A request without `collection` keeps the household's stored value. */
+export const updateHouseholdBillingSettingsRequestSchema = householdBillingSettingsSchema.omit({ id: true }).extend({
+  collection: householdBillingSettingsSchema.shape.collection.optional(),
+});
 /** A PIN is write-only; neither it nor its hash occurs in any response. */
 export const setHouseholdPinRequestSchema = z.strictObject({
   pin: z.string().regex(/^[0-9]{4,8}$/).nullable(),

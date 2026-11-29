@@ -200,8 +200,9 @@ export function createCampaignsService(options: CampaignsOptions) {
     async householdsNeedingCard(gymId: string, input: z.input<typeof householdsNeedingCardQuerySchema> = {}) {
       const query = householdsNeedingCardQuerySchema.parse(input);
       return scope(gymId, async tx => {
+        // A household that pays at the gym needs no card: the billing run never charges one.
         const where = and(eq(households.gymId, gymId), query.after ? gt(households.id, query.after) : undefined,
-          notExists(tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
+          ne(households.collection, 'manual'), notExists(tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
           eq(paymentMethods.gymId, gymId), eq(paymentMethods.householdId, households.id), isNull(paymentMethods.revokedAt)))));
         const rows = await tx.select({ householdId: households.id }).from(households).where(where)
           .orderBy(asc(households.id)).limit(query.limit + 1);
