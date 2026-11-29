@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { checkMigrations } from './check-migrations.mjs';
 import { migrations } from './migration-files.mjs';
@@ -165,7 +165,7 @@ test('a trigger written in another shape is reported', () => {
 test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, without an image build', () => {
   const text = read('deploy-tests.yml');
   assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']",
-    "    paths: ['deploy/**', 'scripts/release/version*.mjs', 'scripts/release/shellcheck.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']"]);
+    "    paths: ['deploy/**', 'scripts/release/*.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']"]);
   const checks = (file) => block(read(file).split('\n'), '      - name: Check scripts and configuration');
   assert.ok(checks('deploy-tests.yml').length, 'deploy-tests.yml checks scripts and configuration');
   assert.deepEqual(checks('deploy-tests.yml'), checks('image.yml'));
@@ -178,6 +178,24 @@ test('a task branch that changes deploy/ runs the deploy shell tests as Image ch
   assert.deepEqual(commands('deploy-tests.yml').map((line) => line.split('/').at(-1)).sort(), scripts);
   assert.doesNotMatch(text, /docker\/|build-image|docker build/);
   assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
+});
+
+test('every scripts/ module the deploy/release scripts import starts Deploy tests and Image checks', () => {
+  const found = [];
+  for (const name of readdirSync(join(root, 'deploy/release')).filter((entry) => entry.endsWith('.mjs'))) {
+    const source = readFileSync(join(root, 'deploy/release', name), 'utf8');
+    for (const [, spec] of source.matchAll(/\bfrom '(\.{1,2}\/[^']+)'/g)) {
+      const path = relative(root, resolve(root, 'deploy/release', spec)).replaceAll('\\', '/');
+      if (path.startsWith('deploy/')) continue;
+      assert.match(path, /^scripts\/release\/[^/]+\.mjs$/, `${path}, imported by deploy/release/${name}, starts no run`);
+      found.push(path);
+    }
+  }
+  assert.ok(found.length, 'the deploy/release scripts import a scripts/ module');
+  // Only the push trigger's paths count: the glob in a comment or another list starts no run.
+  assert.ok(pushList(read('deploy-tests.yml'), 'paths').includes('scripts/release/*.mjs'), 'deploy-tests.yml watches the release scripts');
+  assert.ok(block(block(onBlock(read('image.yml')), '  push:'), '    paths:').some((line) => line.trim() === "- 'scripts/release/*.mjs'"),
+    'image.yml watches the release scripts');
 });
 
 test('Memory reuses only a run whose memory job passed', () => {

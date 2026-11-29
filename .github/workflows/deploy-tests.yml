@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The deploy shell tests (deploy/test/*.sh), ShellCheck, the demo's Python tests and the deploy/release node tests,
 # so a failure shows on the task branch that causes it. They run on a push to a task branch that changes deploy/,
-# the version or ShellCheck script in scripts/release/, ci.yml or this workflow; a later push that changes none of
+# a script in scripts/release/, ci.yml or this workflow; a later push that changes none of
 # those starts no run. Image checks runs the same tests where it builds the image; no image is built here.
 name: Deploy tests
 on:
   push:
     branches: ['task/**']
-    paths: ['deploy/**', 'scripts/release/version*.mjs', 'scripts/release/shellcheck.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']
+    paths: ['deploy/**', 'scripts/release/*.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']
 permissions:
   contents: read
 concurrency:

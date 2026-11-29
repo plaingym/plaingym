@@ -911,11 +911,11 @@ node deploy/test/smoke.mjs IMAGE
 Image checks runs the shell tests in `deploy/test/` on both CPU architectures
 (the release and rollback tests on amd64 only) where it builds the image. A push
 to a `task/**` branch that changes a file under `deploy/`,
-`scripts/release/version*.mjs`, `scripts/release/shellcheck.mjs`,
-`.github/workflows/ci.yml` or `.github/workflows/deploy-tests.yml` runs the shell
-tests, ShellCheck, the demo's Python tests and the `deploy/release` node tests
-once, on amd64 and with no image build, in the **Deploy tests** workflow. A later
-push whose commits change none of those paths starts no run.
+`scripts/release/*.mjs`, `.github/workflows/ci.yml` or
+`.github/workflows/deploy-tests.yml` runs the shell tests, ShellCheck, the demo's
+Python tests and the `deploy/release` node tests once, on amd64 and with no image
+build, in the **Deploy tests** workflow. A later push whose commits change none of
+those paths starts no run.
 
 ## Releases
 

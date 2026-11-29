@@ -73,7 +73,10 @@ it('keeps the image smoke test dump and restore arguments in step with the app',
       `Copy the ${tool} arguments into ${list} in deploy/test/smoke.mjs`).toEqual(expected);
   }
 });
-/** How the smoke test's `connection` string differs from the variables the app's `tool()` connects pg_dump and pg_restore with. */
+/**
+ * How the smoke test's `connection` string differs from the variables the app's `tool()` connects pg_dump and pg_restore with,
+ * checked in both directions: what the smoke lacks or sets differently, and what it sets that the app no longer does.
+ */
 function connectionDrift(app: string, smoke: string): string[] {
   const tool = /async tool\(([\s\S]*?)const command = this\.tools\(/.exec(app)?.[1] ?? '';
   const names = new Set([...tool.matchAll(/\b(PG[A-Z_]+):/g)].map((match) => match[1]!));
@@ -84,10 +87,15 @@ function connectionDrift(app: string, smoke: string): string[] {
   // the default port and no TLS.
   const elsewhere = ['PGDATABASE', 'PGOPTIONS', 'PGPORT', 'PGSSLMODE'];
   return [
-    ...[...tool.matchAll(/\b(PG[A-Z_]+): '([^']*)'/g)].filter((match) => copied.get(match[1]!) !== match[2])
-      .map((match) => `Set ${match[1]}=${match[2]} in the connection in deploy/test/smoke.mjs`),
+    // A backtick literal with a placeholder has no fixed value to compare.
+    ...[...tool.matchAll(/\b(PG[A-Z_]+): (?:'([^']*)'|"([^"]*)"|`([^`]*)`)/g)].filter((match) => !match[4]?.includes('${'))
+      .map((match) => ({ name: match[1]!, value: (match[2] ?? match[3] ?? match[4])! }))
+      .filter(({ name, value }) => copied.get(name) !== value)
+      .map(({ name, value }) => `Set ${name}=${value} in the connection in deploy/test/smoke.mjs`),
     ...[...names].filter((name) => !copied.has(name) && !elsewhere.includes(name))
       .map((name) => `Add ${name} to the connection in deploy/test/smoke.mjs`),
+    ...[...copied.keys()].filter((name) => !names.has(name)).map((name) =>
+      `Remove ${name} from the connection in deploy/test/smoke.mjs, or set it in tool() in apps/server/src/areas/health/backups.database.ts`),
   ];
 }
 it('keeps the image smoke test\'s connection variables in step with the app', () => {
@@ -105,6 +113,14 @@ it('keeps the image smoke test\'s connection variables in step with the app', ()
   expect(connectionDrift(changed(app, "PGUSER: 'maintenance',", "PGUSER: 'maintenance', PGAPPNAME: 'plaingym',"), smoke))
     .toEqual(reports('PGAPPNAME'));
   expect(connectionDrift(app, changed(smoke, 'PGUSER=maintenance', 'PGUSER=postgres'))).toEqual(reports('PGUSER'));
+  const timeout = (literal: string) => changed(app, "PGCONNECT_TIMEOUT: '10'", `PGCONNECT_TIMEOUT: ${literal}`);
+  expect(connectionDrift(timeout('"20"'), smoke)).toEqual(reports('PGCONNECT_TIMEOUT'));
+  expect(connectionDrift(timeout('`20`'), smoke)).toEqual(reports('PGCONNECT_TIMEOUT'));
+  expect(connectionDrift(timeout('"10"'), smoke)).toEqual([]);
+  expect(connectionDrift(timeout('`${timeout}`'), smoke)).toEqual([]);
+  expect(connectionDrift(changed(app, " PGCONNECT_TIMEOUT: '10',", ''), smoke)).toEqual(reports('PGCONNECT_TIMEOUT'));
+  expect(connectionDrift(app, changed(smoke, 'PGCONNECT_TIMEOUT=10', 'PGCONNECT_TIMEOUT=10 PGAPPNAME=smoke')))
+    .toEqual(reports('PGAPPNAME'));
 });
 it('detects policy, FORCE, unregistered table and privilege drift', async () => {
   const maintenance = openConnection(database.maintenanceUrl, 1);
