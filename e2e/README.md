@@ -291,15 +291,15 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
   without widening a list. Each gym has private lessons on, set up through their routes: an instructor with a
-  weekly window and time off, and a lesson type they teach. Only the demo routes, the single-gym setup wizard, the
-  install's own release state and the staff private lesson booking routes (the gyms hold no booked private lesson
-  to aim at; their route tests cover cross-gym access)
-  are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
+  weekly window and time off, a lesson type they teach, and one lesson of that type the owner booked for the
+  student at an open time, paid at the gym and its invoice paid at the desk (a run against the same stack finds the
+  booking it made before while that lesson is still ahead). Only
+  the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
   payment, refund, card, plan, membership, charge type, tax rate, waiver template and signature, link, campaign,
   schedule template, class tag, tag, export, import, staff, portal login and invitation, private lesson instructor,
-  lesson type, availability window and time off), on gym A's hostname and on
+  lesson type, availability window, time off and booking), on gym A's hostname and on
   gym B's, must answer 4xx and never contain anything of gym B. Bodies and queries are built from each
   operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (the sweep
   fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no

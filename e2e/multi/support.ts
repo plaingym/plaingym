@@ -90,8 +90,9 @@ export interface GymFixture {
   announcementId: string; attendanceId: string;
   /** A weekly schedule template, a class tag, a data export, and an import run (dry run) with its CSV upload. */
   scheduleTemplateId: string; classTagId: string; exportId: string; importId: string; uploadId: string; previewId: string;
-  /** Private lessons are on: an instructor, one of their weekly windows, their time off, and a lesson type they teach. */
-  instructorId: string; windowId: string; timeOffId: string; lessonTypeId: string;
+  /** Private lessons are on: an instructor, one of their weekly windows, their time off, a lesson type they teach, and a lesson
+   * of that type booked for the student. */
+  instructorId: string; windowId: string; timeOffId: string; lessonTypeId: string; privateBookingId: string;
 }
 export interface Context extends GymFixture {
   owner: Client; coach: Client; household: Client; device: Client;
@@ -309,7 +310,30 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
     const types = (await owner.json<{ data: (RecordId & { name: string })[] }>('/api/privates/lesson-types?limit=100')).data;
     const lessonType = types.find((row) => row.name === name) ?? (await write<{ data: RecordId }>(owner, 'privates-lesson-type', '/api/privates/lesson-types', 'POST',
       { name, durationMinutes: 60, instructors: [{ instructorId: instructor.id, amountCents: 5000 }] })).data;
-    return { instructorId: instructor.id, windowId: window.id, timeOffId: timeOff.id, lessonTypeId: lessonType.id };
+    // One lesson the owner books for the student at the first open time from tomorrow on, paid at the gym (an open invoice, no
+    // Checkout), so the booking routes are aimed at a real booking. A run against the same stack finds the one it booked before
+    // while that lesson is still ahead.
+    const instant = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+    const booked = (await owner.json<{ data: (RecordId & { memberId: string; lessonTypeId: string; status: string })[] }>(
+      `/api/privates/bookings?from=${instant(0)}&to=${instant(60)}&instructorId=${instructor.id}&limit=100`)).data
+      .find((row) => row.memberId === student.id && row.lessonTypeId === lessonType.id && row.status === 'confirmed');
+    const booking = booked ?? await (async () => {
+      const open = (await owner.json<{ data: { startsAt: string; instructors: { instructorId: string }[] }[] }>(
+        `/api/privates/open-times?lessonTypeId=${lessonType.id}&from=${instant(1).slice(0, 10)}&to=${instant(15).slice(0, 10)}&instructorId=${instructor.id}`)).data
+        .find((time) => time.instructors.some((row) => row.instructorId === instructor.id));
+      expect(open, `${gym.name} has an open private lesson time`).toBeTruthy();
+      return (await write<{ data: RecordId & { status: string } }>(owner, 'privates-booking', '/api/privates/bookings', 'POST', { requestId: randomUUID(),
+        memberId: student.id, lessonTypeId: lessonType.id, instructorId: instructor.id, startsAt: open!.startsAt, pay: 'gym' })).data;
+    })();
+    expect(booking.status, `${gym.name}'s private lesson is booked`).toBe('confirmed');
+    // Its invoice is due the day it was booked: paid at the desk, so the student's household never stands overdue at the kiosk
+    // (the sweep's last control scans the student's own code) once that day has passed.
+    const { invoiceId } = (await owner.json<{ data: { invoiceId: string | null } }>('/api/privates/bookings/' + booking.id)).data;
+    expect(invoiceId, `${gym.name}'s private lesson is invoiced`).toBeTruthy();
+    const { invoice } = (await owner.json<{ data: { invoice: { status: string; amountCents: number; currency: string } } }>('/api/billing/invoices/' + invoiceId)).data;
+    if (invoice.status === 'open') await write(owner, 'privates-booking-payment', `/api/billing/invoices/${invoiceId}/payments`, 'POST',
+      { amountCents: invoice.amountCents, currency: invoice.currency, method: 'cash', reference: null, paidAt: new Date().toISOString() });
+    return { instructorId: instructor.id, windowId: window.id, timeOffId: timeOff.id, lessonTypeId: lessonType.id, privateBookingId: booking.id };
   });
 
   return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates,

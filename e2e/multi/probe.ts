@@ -13,8 +13,6 @@ export const outOfScope: { pattern: RegExp; reason: string }[] = [
   { pattern: /^\/api\/demo(\/|$)/, reason: 'sandbox routes exist only in demo mode' },
   { pattern: /^\/api\/setup(\/|$)/, reason: 'the first-run wizard of a single-gym install; a multi-gym install creates its gyms with the CLI' },
   { pattern: /^\/api\/health\/(update|auto-update)$/, reason: 'the install\'s own release state, not gym data' },
-  { pattern: /^\/api\/privates\/bookings(\/|$)/,
-    reason: 'the sweep\'s gyms hold no booked private lesson to aim at; the private lesson route tests cover cross-gym access to bookings' },
 ];
 
 /** Every operation of the document, split into the ones the sweep covers (everything that isn't public) and the ones it leaves out. */
@@ -62,7 +60,7 @@ export async function targetOf(gym: Context): Promise<Target> {
     chargeTypeId: gym.chargeTypeId, packId: gym.classPackId, discountId: discount.id, taxRateId: gym.taxRateId, membershipId: gym.membershipId, paymentId: gym.paymentId, refundId: gym.refundId,
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
-    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId };
+    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,
@@ -76,6 +74,8 @@ export function idFor(route: Route, name: string, target: Target) {
   // A receipt exists for a paid invoice only.
   if (name === 'invoiceId' && route.path.endsWith('/receipt')) return ids.paidInvoiceId ?? missingId;
   if (name === 'id' && route.path.includes('/previews/')) return ids.previewId ?? missingId;
+  // A private lesson route's booking is a private lesson, not a class booking.
+  if (name === 'bookingId' && route.path.includes('/privates/bookings/')) return ids.privateBookingId ?? missingId;
   if (name !== 'id') return ids[name] ?? missingId;
   const kinds: [RegExp, string][] = [[/^\/api\/(portal\/)?bookings(\/|$)|\/bookings\/\{id\}/, 'bookingId'], [/^\/api\/attendance/, 'attendanceId'],[/^\/api\/programs/, 'programId'], [/^\/api\/rank-systems/, 'rankSystemId'],
     [/^\/api\/ranks/, 'rankId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
@@ -193,7 +193,7 @@ export function queryOf(route: Route, aim: Aim) {
 
 /** Records a gym's lists hold, as ID and (for records staff edit) revision: what a request aimed at the gym must leave as it was. */
 export async function snapshot(gym: Context, target: Target, routes: Route[]) {
-  const stable = /^\/api\/(members|households|programs|ranks|rank-systems|schedule|member-tags|staff|kiosk\/devices|waivers\/templates|billing\/(plans|tax-rates|charge-types|class-packs|discounts)|privates\/(lesson-types|instructors))(\/|$)/;
+  const stable = /^\/api\/(members|households|programs|ranks|rank-systems|schedule|member-tags|staff|kiosk\/devices|waivers\/templates|billing\/(plans|tax-rates|charge-types|class-packs|discounts)|privates\/(lesson-types|instructors|bookings))(\/|$)/;
   const own: Aim = { target, optionalIds: false };
   const lists = routes.filter((route) => route.method === 'GET' && route.kind === 'staff' && !route.path.includes('{') && !/^\/api\/(dashboard|health)/.test(route.path));
   const rows: Record<string, unknown> = {};
