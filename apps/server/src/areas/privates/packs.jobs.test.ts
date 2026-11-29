@@ -56,7 +56,7 @@ describe('private lesson pack jobs', () => {
     expect(await f.audits('privates.credits.expired')).toHaveLength(3);
   });
 
-  it('expires only what is left, never a used-up lot, and leaves a credit returned after expiry unusable', async () => {
+  it('expires only what is left, never a used-up lot, and returns nothing to an expired lot', async () => {
     const f = await packsFixture(database, { timezone: 'America/New_York' });
     const grant = await lot(f, '2027-03-01T17:00:00Z', 2, 3);
     const booking = await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id });
@@ -77,11 +77,12 @@ describe('private lesson pack jobs', () => {
     const expired = (await f.ledger()).filter(row => row.kind === 'expire');
     expect(expired).toMatchObject([{ lotId: grant.id, credits: -1 }]);
     expect(expired.some(row => row.lotId === usedUp.id)).toBe(false);
-    // A cancelled booking's credit comes back to its expired lot, but stays unusable and isn't expired twice.
+    // A cancelled booking's credit isn't returned to its expired lot, and the lot isn't expired twice.
     await database.forGym(f.gymId, async tx => {
       await lockMemberPrivateCredits(tx, f.member.id);
-      expect(await returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking.id, now: new Date('2027-03-04T06:00:00Z') })).toBe(true);
+      expect(await returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking.id, now: new Date('2027-03-04T06:00:00Z') })).toBe('expired');
     });
+    expect((await f.ledger()).some(row => row.kind === 'return')).toBe(false);
     expect(await usable(f, '2027-03-04T06:00:00Z')).toEqual([]);
     expect((await database.forGym(f.gymId, tx => expiryCandidates(tx, new Date('2027-03-05T05:00:00Z')))).members).toEqual([]);
     await expire(f, '2027-03-05T05:09:00Z');
