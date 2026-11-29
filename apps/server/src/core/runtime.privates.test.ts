@@ -66,6 +66,8 @@ it('grants paid private lesson packs and confirms or refunds paid private bookin
   const staff = await factory('authUser', gymId, { email: 'owner@example.invalid' });
   await factory('staffRoles', gymId, { userId: staff.id, role: 'owner' });
   const teacher = await factory('authUser', gymId, { email: 'coach@example.invalid' });
+  // The instructor's notice goes to their login, which is a staff account of this gym.
+  await factory('staffRoles', gymId, { userId: teacher.id, role: 'coach' });
   const profile = await factory('staffProfiles', gymId, { userId: teacher.id });
   const instructor = await factory('privateInstructors', gymId, { staffProfileId: profile.id });
   const type = await factory('privateLessonTypes', gymId, { durationMinutes: 60, currency: 'USD' });
