@@ -385,6 +385,84 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'create_abandoned' });
       expect((await methods())[0]).toMatchObject({ revokedAt: null, isDefault: true });
     });
+    async function expectRecorded(f: Fixture, methods: () => Promise<(typeof paymentMethods.$inferSelect)[]>,
+      request: Awaited<ReturnType<typeof unusable>>['request']) {
+      const before = (await f.read()).invoice;
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'recorded' });
+      const rows = await f.read();
+      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toHaveLength(1);
+      expect(rows.audits.filter(a => a.action === 'billing.runner.create_abandoned' || a.action === effectCreated)).toEqual([]);
+      expect(rows.invoice).toEqual(before);
+      expect((await methods())[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
+    }
+    it.each(['paid', 'processing'] as const)('records the failure on a %s invoice a Checkout payment left with its session', async status => {
+      const { f, methods, request } = await unusable();
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ status, checkoutSessionId: 'cs_test', ...(status === 'paid' ? { paidAt: f.clock.now() } : {}) })
+        .where(eq(invoices.id, f.invoice.id)));
+      await expectRecorded(f, methods, request);
+    });
+    it('records the failure on a paid invoice held for review', async () => {
+      const { f, methods, request } = await unusable();
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'paid', paidAt: f.clock.now(), needsReview: true })
+        .where(eq(invoices.id, f.invoice.id)));
+      await expectRecorded(f, methods, request);
+    });
+    it.each([
+      ['a past_due invoice has an open Checkout', (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices)
+        .set({ status: 'past_due', checkoutSessionId: 'cs_test' }).where(eq(invoices.id, f.invoice.id)))],
+      ['a paid invoice\'s household has another customer', async (f: Fixture) => {
+        await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'paid', paidAt: f.clock.now() }).where(eq(invoices.id, f.invoice.id)));
+        await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_other' }).where(eq(households.id, f.household.id)));
+      }],
+    ] as const)('only closes the attempt when %s', async (_name, change) => {
+      const { f, methods, request } = await unusable();
+      await change(f);
+      const before = (await f.read()).invoice, saved = await methods();
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'abandoned', reason: 'collection_changed' });
+      const rows = await f.read();
+      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'create_abandoned' });
+      expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toEqual([]);
+      expect(rows.invoice).toEqual(before);
+      expect(await methods()).toEqual(saved);
+      expect(saved[0]).toMatchObject({ revokedAt: null, isDefault: true });
+    });
+    it('reads a reconciler\'s abandon that committed while it waited on the attempt, and leaves it', async () => {
+      const { f, methods, request } = await unusable();
+      const locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();
+      const holder = db.forGym(f.gymId, async tx => {
+        // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
+        const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+        await tx.update(paymentAttempts).set({ status: 'failed', declineCode: 'create_abandoned', resolvedAt: f.clock.now() })
+          .where(and(eq(paymentAttempts.id, f.attempt.id), eq(paymentAttempts.status, 'pending')));
+        locked.resolve(pid);
+        await release.promise;
+      });
+      const pid = await locked.promise;
+      let finished = false;
+      const failing = f.transitions.cardFailed(f.context, request).finally(() => { finished = true; });
+      try {
+        let sawWait = false;
+        const deadline = Date.now() + 5000;
+        while (!sawWait && !finished && Date.now() < deadline) {
+          // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+          sawWait = (await db.system.db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`))[0]!.n > 0;
+          if (!sawWait) await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        expect(sawWait).toBe(true);
+        expect(finished).toBe(false);
+      } finally {
+        release.resolve();
+      }
+      await holder;
+      expect(await failing).toMatchObject({ outcome: 'ignored', invoice: { status: 'open' } });
+      const rows = await f.read();
+      expect(rows.invoice.status).toBe('open');
+      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'create_abandoned' });
+      expect(rows.audits.filter(a => ['billing.attempt.resolved', 'billing.payment_method.revoked', effectCreated].includes(a.action))).toEqual([]);
+      expect((await methods())[0]).toMatchObject({ revokedAt: null, isDefault: true });
+    });
     it('still records one unsaved bank debit revocation for a bank code with no saved row', async () => {
       const f = await fixture();
       expect(await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'payment_method_unusable' })).toMatchObject({ outcome: 'applied' });

@@ -232,9 +232,9 @@ exception is `PaymentMethodUnusable`: the provider no longer has the saved metho
 for the customer, so no intent exists and none ever could. The runner passes it
 straight to the transitions' `cardFailed` with outcome `method_unusable` and no
 intent ID, which rechecks under its own locks (the gym row, the invoice, the
-household) that billing is on, the invoice needs no review and has no open
-Checkout, the household's customer is the attempt's and the saved method is still
-saved. The runner answers by its outcome:
+attempt, the household) that billing is on, the household's customer is the
+attempt's, the saved method is still saved and, for an invoice that can still move,
+it needs no review and has no open Checkout. The runner answers by its outcome:
 
 * `abandoned`: something changed during the read. The attempt is marked `failed`
   with `create_abandoned` (with its audit), the method and the invoice stay as they
@@ -244,8 +244,9 @@ saved. The runner answers by its outcome:
   and the invoice moves as for a decline (a cycle invoice goes past due and into
   dunning; a staff-charged one-off stays open with one notice). The runner answers
   `failed`.
-* `recorded`: the invoice was paid or voided (or another attempt or intent took
-  over) after the read. The attempt is still recorded `method_unusable` and the
+* `recorded`: the invoice was paid, voided or left processing (also through
+  Checkout, whose session ID it keeps), or another attempt or intent took over,
+  after the read. The attempt is still recorded `method_unusable` and the
   method revoked, but the invoice stays as it is. The runner answers `failed`.
 * `ignored`: a reconciler had already abandoned the attempt, which keeps its code
   and revokes nothing. The runner answers `reservation_lost`.

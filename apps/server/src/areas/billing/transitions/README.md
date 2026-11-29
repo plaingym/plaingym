@@ -173,9 +173,10 @@ with one is refused. It reads `billingEnabled` with the gym row share-locked bef
 the invoice (a settings save turning billing off either committed first or waits),
 and ends only an attempt still `pending` (one already resolved or abandoned answers
 `ignored` and keeps its code). It then locks the household and rechecks what the
-runner read before calling it: billing on, the invoice not held for review and with
-no open Checkout, the household's customer the attempt's, and the attempt's saved
-method still saved. When any of these fails it marks the attempt `failed` with
+runner read before calling it: billing on, the household's customer the attempt's,
+the attempt's saved method still saved, and, for an invoice that can still move
+(not paid, partially refunded, refunded, void or processing), the invoice not held
+for review and with no open Checkout. When any of these fails it marks the attempt `failed` with
 `create_abandoned` (with the runner's `billing.runner.create_abandoned` audit),
 revokes nothing, leaves the invoice and its effects as they are, and answers
 `abandoned` with the reason `billing_disabled` or `collection_changed` (`ignored` if a
@@ -184,6 +185,10 @@ records `failed` with `method_unusable` and at once revokes the saved method wha
 its type with `revokeBankMethod` (the household's next active card becomes the
 default). When the invoice is terminal, a later attempt supersedes this one, or
 another intent is processing, none of which moves the invoice, it answers `recorded`.
+A paid or processing invoice that a Checkout payment left with its session ID is
+recorded the same way. `cardFailed` reads the attempt locked, after the invoice, so a
+reconciler's `create_abandoned` that commits meanwhile is read and answered
+`ignored`, never overwritten.
 `revokeBankMethod` called with any type (`anyType`) writes the unsaved-revocation
 audit, as the bank codes do, when it finds no saved row at all, so a later webhook
 doesn't save a bank method of that ID again (the webhook reads it only for a method

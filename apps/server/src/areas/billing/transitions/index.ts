@@ -45,7 +45,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     const match = attemptId !== undefined ? eq(paymentAttempts.id, attemptId)
       : intentId !== null ? eq(paymentAttempts.paymentIntentId, intentId) : undefined;
     if (!match) return undefined;
-    const row = (await tx.select().from(paymentAttempts).where(match))[0];
+    // Locked after the invoice, which every caller locks first: a reconciler's or the runner's update of the attempt,
+    // which locks only the attempt, either committed first and is read here, or waits for this transaction.
+    const row = (await tx.select().from(paymentAttempts).where(match).for('update'))[0];
     if (attemptId !== undefined && !row) notFound();
     if (row && (row.invoiceId !== invoice.id || row.paymentIntentId !== intentId)) notFound();
     return row;
@@ -105,7 +107,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
   /**
    * The invoice no longer collects with this attempt's customer and saved method: it needs review, a Checkout is open,
    * the household's customer changed, or the method is no longer saved. Locks the household after the invoice, the
-   * order the method's revocation takes them in.
+   * order the method's revocation takes them in. The review hold and an open Checkout count only for an invoice that can
+   * still move: a paid, partially refunded, refunded, void or processing invoice (one paid or debiting through Checkout,
+   * say) goes on to record the failure and revoke the method.
    */
   async function collectionChanged(tx: Transaction, invoice: InvoiceRow, row: typeof paymentAttempts.$inferSelect) {
     const [home] = await tx.select({ stripeCustomerId: households.stripeCustomerId }).from(households)
@@ -113,7 +117,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     const [method] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
       eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, row.savedPaymentMethod),
       isNull(paymentMethods.revokedAt)));
-    return invoice.needsReview || invoice.checkoutSessionId !== null || home?.stripeCustomerId !== row.stripeCustomerId || !method;
+    const movable = !terminal(invoice) && invoice.status !== 'processing';
+    return (movable && (invoice.needsReview || invoice.checkoutSessionId !== null)) || home?.stripeCustomerId !== row.stripeCustomerId
+      || !method;
   }
   async function resolveAttempt(tx: Transaction, context: MutationContext, row: typeof paymentAttempts.$inferSelect,
     status: string, declineCode: string | null) {
