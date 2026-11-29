@@ -26,6 +26,7 @@
   "saved": "Private lesson settings saved.",
   "conflict": "The settings changed elsewhere. The latest values are shown; review your changes and save again.",
   "conflictKept": "The settings changed elsewhere, so the private lesson settings weren’t saved. Check them and save again.",
+  "conflictReloadFailed": "Someone else changed these settings, and the latest values couldn't be loaded.",
   "timeout": "The save took too long to answer and may still have gone through. Check the private lesson settings shown before saving again.",
   "error": "The request failed. Please try again.",
   "loading": "Loading the private lesson settings…"

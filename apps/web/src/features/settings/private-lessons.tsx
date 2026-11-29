@@ -7,7 +7,7 @@ import { bootstrapKey } from '../../app/context.js';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { parseResponse } from '../../lib/response.js';
-import { FormMessage } from '../../components/ui/alert.js';
+import { FormMessage, useRevealed } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
@@ -66,6 +66,17 @@ export function PrivateLessonSettings() {
   const [draft, setDraft] = useState<{ form: Form; base: string; epoch: number } | null>(null);
   const [invalid, setInvalid] = useState<readonly NumberField[]>([]), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const shown = useMemo(() => message ? { kind: message === text('saved') ? 'status' as const : 'alert' as const, text: message } : null, [message]);
+  // When the rules couldn't be read after a stale save: the time of the values still held, so any later read ends it, and
+  // what to say about the save then.
+  const [unread, setUnread] = useState<{ at: number; say: 'conflict' | 'conflictKept' } | null>(null);
+  const stale = query.isError && query.dataUpdatedAt === unread?.at;
+  // The failure shows at the top of the section: bring it into view for a reader down at the Save button.
+  const staleBox = useRevealed<HTMLDivElement>(stale);
+  // A later read worked. Its values may have replaced the typed ones, so say the save was refused.
+  useEffect(() => {
+    if (!unread || query.dataUpdatedAt === unread.at) return;
+    setUnread(null); setMessage(text(unread.say));
+  }, [unread, query.dataUpdatedAt]);
   // The rules are read apart from the gym settings: read them again while the shared revision is past theirs, including
   // when a read that started before the revision moved answers after it.
   useEffect(() => {
@@ -99,11 +110,15 @@ export function PrivateLessonSettings() {
           return { ...current, revision: next.revision };
         },
       });
-      if (result.status >= 300) {
-        setMessage(text(result.status === 409 ? (result.moved ? 'conflict' : 'conflictKept') : 'error'));
-        if (result.status === 409) void query.refetch();
+      if (result.status === 409) {
+        // The form stays disabled until the latest values are in, so nothing is typed over values about to be replaced.
+        const reread = await query.refetch({ cancelRefetch: false });
+        const say = result.moved ? 'conflict' : 'conflictKept';
+        if (reread.isError) setUnread({ at: reread.dataUpdatedAt, say });
+        else setMessage(text(say));
         return;
       }
+      if (result.status >= 300) { setMessage(text('error')); return; }
       setDraft(null); setMessage(text('saved'));
       // The switch adds or removes what the admin app shows for private lessons.
       void cache.invalidateQueries({ queryKey: bootstrapKey });
@@ -132,9 +147,11 @@ export function PrivateLessonSettings() {
     <h2 className="text-lg font-semibold">{text('title')}</h2>
     <FormMessage message={shown}/>
     {/* When only the rules failed to read again, retrying them keeps every section's unsaved input. */}
-    {failed && <ErrorState message={text('error')} onRetry={gym.failed ? reload : () => void query.refetch()}/>}
+    {failed && <div ref={staleBox} tabIndex={-1} className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <ErrorState message={text(stale ? 'conflictReloadFailed' : 'error')} onRetry={gym.failed ? reload : () => void query.refetch()}/>
+    </div>}
     <form noValidate onSubmit={(event) => void save(event)} aria-label={text('title')}>
-      <fieldset disabled={busy} className="grid min-w-0 gap-4">
+      <fieldset disabled={busy || stale} className="grid min-w-0 gap-4">
         <div className="min-w-0">
           <CheckboxField label={text('enabled')} checked={form.enabled} aria-describedby={form.enabled ? undefined : id + 'off'}
             onChange={(event) => change({ enabled: event.target.checked })}/>

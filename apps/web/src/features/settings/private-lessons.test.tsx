@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GymSettings, PrivateLessonSettings as Rules } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../app/context.js';
 import { SettingsPage } from '../../routes/admin/settings/index.js';
 import { createRegistries } from '../../lib/registries.js';
-import { PrivateLessonSettings } from './private-lessons.js';
+import { PrivateLessonSettings, privateLessonSettingsKey } from './private-lessons.js';
 import { DropInSettings } from './drop-in.js';
 import { holdTimeouts, stalledRequests } from './save-timeout.test-helper.js';
 
@@ -39,6 +39,9 @@ const rules: Rules = { enabled: false, audience: 'anyone', paymentMode: 'online'
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
 const path = '/api/settings/private-lessons';
 const offHelp = 'Existing bookings, packs and credits stay. Staff can still cancel, refund and mark them.';
+const conflict = 'The settings changed elsewhere. The latest values are shown; review your changes and save again.';
+/** How many times the rules have been asked for. */
+const reads = () => client.GET.mock.calls.filter(([url]) => url === path).length;
 /** What the server holds; the gym and the private lesson rules share its revision. */
 let stored: { gym: GymSettings; rules: Rules };
 const move = (changes: Partial<Rules> = {}) => {
@@ -129,13 +132,95 @@ describe('private lesson settings', () => {
     await user.clear(days); await user.type(days, '60');
     move({ windowDays: 90 });
     await user.click(saveButton());
-    expect((await screen.findByRole('alert')).textContent).toBe('The settings changed elsewhere. The latest values are shown; review your changes and save again.');
+    expect((await screen.findByRole('alert')).textContent).toBe(conflict);
     await vi.waitFor(() => expect(days.value).toBe('90'));
     await user.clear(days); await user.type(days, '45');
     await vi.waitFor(() => expect(saveButton()).toHaveProperty('disabled', false));
     await user.click(saveButton());
     expect((await screen.findByRole('status')).textContent).toBe('Private lesson settings saved.');
     expect(stored.rules).toMatchObject({ windowDays: 45, revision: 5 });
+  });
+  it('waits for the latest values after a stale save before saying they are shown', async () => {
+    const answered = Promise.withResolvers<void>();
+    let holding = false;
+    client.GET.mockImplementation(async (url: string) => {
+      if (url === path && holding) await answered.promise;
+      return reply(200, { data: url === path ? stored.rules : stored.gym });
+    });
+    const user = userEvent.setup(); start();
+    const days = await field('Booking window (days ahead)');
+    await user.clear(days); await user.type(days, '60');
+    move({ windowDays: 90 }); holding = true;
+    await user.click(saveButton());
+    // The gym settings have been read again, so the page is waiting on the rules alone.
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(days.matches(':disabled')).toBe(true);
+    expect(saveButton().matches(':disabled')).toBe(true);
+    answered.resolve();
+    expect((await screen.findByRole('alert')).textContent).toBe(conflict);
+    await vi.waitFor(() => expect(days.value).toBe('90'));
+    await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
+    expect(days.matches(':disabled')).toBe(false);
+  });
+  it('says the latest values couldn\'t be loaded when the read after a stale save fails, until a retry succeeds', async () => {
+    let failing = false;
+    client.GET.mockImplementation(async (url: string) => url === path && failing ? reply(500)
+      : reply(200, { data: url === path ? stored.rules : stored.gym }));
+    const user = userEvent.setup(); start();
+    const days = await field('Booking window (days ahead)');
+    await user.clear(days); await user.type(days, '60');
+    move({ windowDays: 90 }); failing = true;
+    await user.click(saveButton());
+    const unread = 'Someone else changed these settings, and the latest values couldn\'t be loaded.';
+    expect(await screen.findByText(unread)).toBeDefined();
+    // It takes the focus, so a reader down at the Save button sees it.
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain(unread));
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+    expect(days.matches(':disabled')).toBe(true);
+    expect(saveButton().matches(':disabled')).toBe(true);
+    const before = reads();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(screen.getByText(unread)).toBeDefined();
+    expect(days.matches(':disabled')).toBe(true);
+    failing = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(days.value).toBe('90'));
+    await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
+    expect(screen.queryByText(unread)).toBeNull();
+    // The typed value was replaced, so the page still says the save was refused.
+    expect((await screen.findByRole('alert')).textContent).toBe(conflict);
+  });
+  it('joins a rules read already in flight when a stale save is answered', async () => {
+    const answered = Promise.withResolvers<void>(), refused = Promise.withResolvers<void>();
+    let holding = false;
+    client.GET.mockImplementation(async (url: string) => {
+      if (url === path && holding) await answered.promise;
+      return reply(200, { data: url === path ? stored.rules : stored.gym });
+    });
+    client.PATCH.mockImplementation(async () => { await refused.promise; return reply(409); });
+    const user = userEvent.setup(); start();
+    const days = await field('Booking window (days ahead)');
+    await user.clear(days); await user.type(days, '60');
+    await user.click(saveButton());
+    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+    holding = true;
+    // The gym stays at its revision, so nothing but the stale save asks for the rules after this read starts.
+    void cache.refetchQueries({ queryKey: privateLessonSettingsKey });
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    refused.resolve();
+    await vi.waitFor(() => expect(client.GET.mock.calls.filter(([url]) => url !== path)).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.queryByRole('alert')).toBeNull();
+    answered.resolve();
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The settings changed elsewhere, so the private lesson settings weren’t saved. Check them and save again.');
+    expect(reads()).toBe(2);
+    expect(days.value).toBe('60');
+    expect(days.matches(':disabled')).toBe(false);
   });
   it('keeps unsaved input when another section saves, and saves it against the new revision', async () => {
     const user = userEvent.setup(); start(<><PrivateLessonSettings/><DropInSettings/></>);
