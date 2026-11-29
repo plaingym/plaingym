@@ -752,6 +752,43 @@ describe('per-gym login-link ceiling', () => {
     expect(overWork).toEqual(linkedWork);
   });
 
+  it('runs the same statements in the linked check for a staff, a household and an unlinked address', async () => {
+    const statements: string[] = [];
+    const db = database.system.db;
+    const recorded = new Set(['select', 'insert', 'update', 'delete', 'execute']);
+    const record = <T extends object>(handle: T): T => new Proxy(handle, { get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== 'function') return value;
+      const bound = (value as (...args: unknown[]) => unknown).bind(target);
+      return typeof property === 'string' && recorded.has(property) ? (...args: unknown[]) => { statements.push(property); return bound(...args); } : bound;
+    } });
+    // Records the statements each transaction runs on its own handle, where the linked check's queries go.
+    const recording = new Proxy(db, { get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== 'function') return value;
+      const bound = (value as (...args: unknown[]) => unknown).bind(target);
+      if (property !== 'transaction') return bound;
+      return (fn: (tx: object) => Promise<unknown>, ...rest: unknown[]) => { statements.push('transaction'); return bound((tx: object) => fn(record(tx)), ...rest); };
+    } });
+    const f = await fixture({ ...limits, loginLinkCeiling: { window: 3600, max: 10 }, database: () => recording });
+    const staff = await linkUser(f);
+    const household = await factory('households', f.gymId);
+    const member = await factory('authUser', f.gymId, { emailVerified: true });
+    await factory('householdUsers', f.gymId, { householdId: household.id, userId: member.id, scope: 'payer' });
+    const work = async (asked: string) => {
+      statements.length = 0;
+      expect((await f.askLink(address(), asked)).status).toBe(200);
+      return [...statements];
+    };
+    const stranger = unlinked(f.gymId);
+    const staffWork = await work(staff), memberWork = await work(member.email), strangerWork = await work(stranger);
+    expect(f.delivered).toEqual([staff.toLowerCase(), member.email.toLowerCase(), stranger]);
+    // A staff address runs the household logins query after the staff roles one too.
+    expect(staffWork.filter((statement) => statement === 'select').length).toBeGreaterThanOrEqual(2);
+    expect(memberWork).toEqual(staffWork);
+    expect(strangerWork).toEqual(staffWork);
+  });
+
   it('never counts a linked reservation: it may create an empty window, but never changes an existing one', async () => {
     const gymId = uuidv7(), rule = { window: 3600, max: 1 }, now = Date.now();
     expect(await reserveLoginLinkCeiling(database.system.db, gymId, rule, now, true)).toEqual({ retryAfter: null, reservation: null });

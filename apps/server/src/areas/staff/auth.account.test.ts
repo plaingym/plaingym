@@ -302,7 +302,7 @@ describe('your account routes', () => {
     expect(html).toContain('<p id="notSent" role="alert" hidden="">We couldn&#39;t send the link to your new address. Try again later, or ask for a new change on your account page.</p>');
   });
 
-  it('says on the confirmation page that the next link wasn\'t sent for a 503, and could not confirm for other failures', async () => {
+  it('says on the confirmation page that the next link wasn\'t sent only for its own 503, and could not confirm for other failures', async () => {
     const f = await fixture(), html = await (await routeApp(f).request(f.origins[f.gymId] + '/account-email')).text();
     const script = /<script nonce="[^"]*">([\s\S]*?)<\/script>/.exec(html)![1]!;
     const ids = ['error', 'notSent', 'expired', 'other', 'taken', 'sent', 'success', 'address'];
@@ -310,18 +310,26 @@ describe('your account routes', () => {
     let press: () => Promise<void> = async () => undefined;
     const button = { hidden: false, disabled: false, addEventListener: (_: string, listener: () => Promise<void>) => { press = listener; } };
     const document = { getElementById: (id: string) => id === 'confirm' ? button : elements.get(id) };
-    const answers: number[] = [];
-    const fetch = vi.fn(async () => ({ ok: false, status: answers.shift()!, json: async () => ({}) }));
+    const answers: { status: number; body: () => Promise<unknown> }[] = [];
+    const fetch = vi.fn(async () => { const answer = answers.shift()!; return { ok: false, status: answer.status, json: answer.body }; });
     new Function('location', 'history', 'document', 'fetch', script)({ hash: '#' + 'a'.repeat(64), pathname: '/account-email' }, { replaceState: () => undefined }, document, fetch);
     const shown = () => ids.filter(id => !elements.get(id)!.hidden);
-    for (const [status, id] of [[503, 'notSent'], [500, 'error'], [404, 'expired'], [503, 'notSent']] as const) {
-      answers.push(status);
+    const failure = (code: string, details?: unknown) => async () => ({ error: { code, message: 'x', ...(details ? { details } : {}) }, requestId: 'r' });
+    const notSent = failure('unavailable', { reason: ['not_sent'] });
+    // A 503 without the reason (a restore, or any other unavailable answer) shows the generic error: the link is unused.
+    const cases: [number, () => Promise<unknown>, string][] = [
+      [503, notSent, 'notSent'], [500, failure('internal'), 'error'], [404, failure('not_found'), 'expired'],
+      [503, failure('unavailable'), 'error'], [503, failure('unavailable', { reason: ['busy'] }), 'error'],
+      [503, async () => { throw new SyntaxError('not JSON'); }, 'error'], [503, notSent, 'notSent'],
+    ];
+    for (const [status, body, id] of cases) {
+      answers.push({ status, body });
       await press();
       // Each press hides the previous message, so only this answer's shows.
       expect(shown()).toEqual([id]);
       expect(button).toMatchObject({ hidden: false, disabled: false });
     }
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(cases.length);
   });
 
   it('sets the sign-in limit key from AUTH_SECRET for the unwired fallback, in a process that never ran authConfig', async () => {

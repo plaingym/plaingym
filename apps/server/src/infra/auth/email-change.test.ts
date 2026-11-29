@@ -18,6 +18,9 @@ import { configureAccountLimitKey } from './account-limit-key.js';
 import { passwordAdapter } from './password.js';
 import { createEmailChangeService, emailChangeLifetimeMs, maskAddress, type EmailChangeMail, type EmailChangeService } from './email-change.js';
 
+/** Every 503 the change answers for its own unsent email carries the reason the confirmation page reads. */
+const notSent = { code: 'unavailable', details: { reason: ['not_sent'] } };
+
 const db = useTestDatabase(), factory = createFactories(db), t = createTranslator(locales.en ?? {});
 const password = 'email-change-password-123';
 let hash: string;
@@ -170,7 +173,7 @@ describe('sign-in email change', () => {
     await requestLink(changes, email, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'second@example.test', clock, mail });
     await expect(changes.confirm({ gymId: f.gymId, token: tokenOf(email.messages[1]!), sessionUserId: null, clock })).rejects.toMatchObject({ code: 'not_found' });
     email.respondNext(new Error('smtp down'));
-    await expect(ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'third@example.test', clock, mail })).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'third@example.test', clock, mail })).rejects.toMatchObject(notSent);
     // The failed request replaced the second link and was withdrawn itself, so nothing is pending.
     expect(await changes.summary(f.gymId, f.userId, clock)).toMatchObject({ pendingEmail: null });
     expect(await changeRows(f.gymId)).toEqual([]);
@@ -181,10 +184,10 @@ describe('sign-in email change', () => {
     await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'unsent@example.test', clock, mail });
     const proof = tokenOf(email.messages[0]!);
     // Unwired mail refuses before anything changes, and the link stays usable.
-    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock })).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock })).rejects.toMatchObject(notSent);
     expect(await changes.summary(f.gymId, f.userId, clock)).toMatchObject({ pendingEmail: { email: 'unsent@example.test', awaiting: 'current_address' } });
     email.respondNext(new Error('smtp down'));
-    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail })).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail })).rejects.toMatchObject(notSent);
     expect(await changes.summary(f.gymId, f.userId, clock)).toMatchObject({ pendingEmail: null });
     expect(await changeRows(f.gymId)).toEqual([]);
     expect((await emailOf(f.userId)).email).toBe(f.email);
@@ -300,7 +303,7 @@ describe('proving the login before an email change', () => {
     await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'later@example.test', clock, mail });
     const proof = tokenOf(email.messages[0]!), before = await changeRows(f.gymId);
     const broken: EmailChangeMail = async () => { throw new Error('mail settings unreadable'); };
-    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail: broken })).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail: broken })).rejects.toMatchObject(notSent);
     // Nothing was used or written: the proof row is as it was, and the login isn't recorded as proved.
     expect(await changeRows(f.gymId)).toEqual(before);
     expect((await audits(f.gymId)).filter(row => row.action === 'auth.email_change_proved')).toEqual([]);

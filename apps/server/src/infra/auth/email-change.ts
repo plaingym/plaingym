@@ -34,7 +34,12 @@ const pendingOf = (gymId: string, userId: string) => and(like(authVerification.i
   like(authVerification.value, `{"userId":"${z.uuid().parse(userId)}",%`));
 const invalid = () => new AppError('not_found', 'The link is invalid or expired');
 const inUse = () => new AppError('conflict', 'Another login uses this address', { newEmail: ['email_in_use'] });
-const notSent = () => new AppError('unavailable', 'The confirmation email was not sent');
+/**
+ * The reason (`details.reason`) a 503 carries when the change's own email wasn't sent. The confirmation page shows its
+ * "couldn't send the link" text only for it; any other 503, such as a restore's, gets its generic error.
+ */
+export const notSentReason = 'not_sent';
+const notSent = () => new AppError('unavailable', 'The confirmation email was not sent', { reason: [notSentReason] });
 /** `d***@example.com`: enough for the owner of the old address to recognize the change, not to learn the new address. */
 export function maskAddress(address: string) {
   const at = address.lastIndexOf('@');

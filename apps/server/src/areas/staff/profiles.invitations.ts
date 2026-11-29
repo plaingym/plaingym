@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, lt } from 'drizzle-orm';
-import { auditEvents, forGym, staffRoles, staffProfiles, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- One transaction-scoped advisory lock for the leftover password cleanup.
+import { sql } from 'drizzle-orm';
+import { auditEvents, forGym, staffRoles, staffProfiles, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -106,18 +108,24 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
      */
     async removeLeftoverStaffPasswords(gymId: string, clock: Clock): Promise<number> {
       assertNoTransaction('staff.removeLeftoverStaffPasswords');
+      const checked = async (tx: Transaction) => (await tx.select({ id: auditEvents.id }).from(auditEvents)
+        .where(and(eq(auditEvents.action, leftoverPasswordsChecked), eq(auditEvents.targetId, gymId))).limit(1)).length > 0;
+      // Every daily run after the first ends here: one read, no lock, and the gym's SMTP settings left unread.
+      if (await accounts.forGym(gymId, checked)) return 0;
       // Read before the transaction: the mode may read the gym's SMTP settings.
       const removing = await removesLeftoverPassword(gymId);
       return accounts.forGym(gymId, async tx => {
+        // Concurrent first runs take turns on the gym's own lock, which holds in a gym with no staff role to lock too, and
+        // the later one then sees the first one's marker.
+        // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym ID bound as data.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${leftoverPasswordsChecked + ':' + gymId}, 0))`);
+        if (await checked(tx)) return 0;
         const now = clock.now();
-        // A login holds one role per gym (`staff_roles_gym_user_key`), so an owner is never among these. Locking the roles
-        // first makes a concurrent run wait here and then see the first run's marker.
+        // A login holds one role per gym (`staff_roles_gym_user_key`), so an owner is never among these. Their rows stay
+        // locked for this one run, so a role changed meanwhile waits for its password's removal.
         const roles = await tx.select({ userId: staffRoles.userId }).from(staffRoles)
           .where(and(inArray(staffRoles.role, ['admin', 'coach', 'front_desk']), lt(staffRoles.createdAt, now)))
           .orderBy(asc(staffRoles.id)).for('update');
-        const [marker] = await tx.select({ id: auditEvents.id }).from(auditEvents)
-          .where(and(eq(auditEvents.action, leftoverPasswordsChecked), eq(auditEvents.targetId, gymId))).limit(1);
-        if (marker) return 0;
         let removed = 0;
         if (removing) for (const userId of new Set(roles.map(row => row.userId)))
           if (await removeUnprovenPassword(tx, { gymId, userId, actorUserId: null, clock })) removed++;

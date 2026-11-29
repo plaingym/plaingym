@@ -230,18 +230,18 @@ export function createAuthService(options: AuthServiceOptions) {
       // the session's login and the link, for the switch-page plugin. Its entry ends with its call.
       const switches = new Map<string, LoginSwitch>();
       /**
-       * Whether an identity with this address has a staff role or a household login in this gym. A staff address is
-       * answered after one query, any other after two.
+       * Whether an identity with this address has a staff role or a household login in this gym. Every address runs the
+       * same two queries, staff roles and then household logins, and the answer is decided only after both, so a staff,
+       * a household and an unlinked address do the same work.
        */
       async function linked(email: string): Promise<boolean> {
         const address = email.toLowerCase();
         return scopedDatabase(database()).forGym(gym.gymId, async (tx) => {
           const [staff] = await tx.select({ userId: staffRoles.userId }).from(staffRoles)
             .innerJoin(authUser, eq(authUser.id, staffRoles.userId)).where(eq(authUser.email, address)).limit(1);
-          if (staff) return true;
           const [member] = await tx.select({ userId: householdUsers.userId }).from(householdUsers)
             .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(authUser.email, address)).limit(1);
-          return Boolean(member);
+          return Boolean(staff) || Boolean(member);
         });
       }
       // Better Auth runs onRequest plugins after its atomic address check, so a reservation is made only for a call the

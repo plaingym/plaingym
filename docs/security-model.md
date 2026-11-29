@@ -484,8 +484,8 @@ the person's own.
     failure is imitated only for 5 minutes after it; the wait is capped at
     2 seconds, so a slower mail server still answers later for a linked
     address; a send to an unlinked address that the sending service failed
-    gives its slot back with one more statement; the linked check runs one query for a staff address and two
-    for any other; and each app process keeps its own record.
+    gives its slot back with one more statement; and each app process keeps
+    its own record.
 * **Resets.** Staff may reset the password only of users whose roles are all below
   their own (a member who is also staff counts as staff). Only an owner may change
   or revoke an existing admin role, so an admin cannot demote a peer to reset

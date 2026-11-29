@@ -2,27 +2,36 @@
 import { describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The cleanup tests verify password and session removal in real PostgreSQL.
-import { auditEvents, authAccount, authSession, uuidv7 } from '@plaingym/db';
+import { auditEvents, authAccount, authSession, staffRoles, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A test-only system-context pool with room for a lock holder and two runs at once.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { StaffRole } from '@plaingym/shared';
 import { TestClock } from '../../core/clock.js';
 import type { AuthConfig } from '../../infra/auth/config.js';
-import { FakeUploads } from '../../infra/storage/index.js';
-import { createStaffInvitationService } from './profiles.invitations.js';
+import { createStaffInvitationService, type StaffInvitationOptions } from './profiles.invitations.js';
 import { createLeftoverPasswordJob, jobs } from './profiles.jobs.js';
-import { configureStaffProfiles } from './profiles.routes.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const clock = new TestClock('2030-01-01T03:47:00Z');
 const marker = 'auth.leftover_staff_passwords_checked';
 
-/** A gym's invitation service: login-link mode when SMTP is configured, password mode (`auto`) without it. */
-function service(smtp: { configured: boolean }, tenancy: 'single' | 'multi' = 'single') {
+/**
+ * A gym's invitation service: login-link mode when SMTP is configured, password mode (`auto`) without it. `reads` counts
+ * the reads of the gym's mode, and `database` replaces the test database's one-connection pool.
+ */
+function service(smtp: { configured: boolean; reads?: number; read?: () => Promise<void> }, tenancy: 'single' | 'multi' = 'single', database: NonNullable<StaffInvitationOptions['database']> = () => db.system.db) {
   const config: AuthConfig = { tenancy, secret: 's'.repeat(32), production: false, passwordEnabled: tenancy === 'single',
     ...(tenancy === 'single' ? { passwordMode: 'auto' as const } : {}), smtpConfigured: smtp.configured };
-  return createStaffInvitationService({ config, smtpConfigured: async () => smtp.configured, mailer: async () => null, database: () => db.system.db });
+  const smtpConfigured = async () => { smtp.reads = (smtp.reads ?? 0) + 1; await smtp.read?.(); return smtp.configured; };
+  return createStaffInvitationService({ config, smtpConfigured, mailer: async () => null, database });
 }
+/** A system-context pool with room for a lock holder beside two runs (the test database's has one connection). */
+const roomyPool = () => openConnection(db.appUrl, 4, 'system');
+/** Settles with `value` unless `promise` settles first; a run that waits on a lock never does within the limit. */
+const within = <T>(promise: Promise<T>, milliseconds: number, value: T) =>
+  Promise.race([promise, new Promise<T>(resolve => setTimeout(() => resolve(value), milliseconds))]);
 async function gym() {
   const gymId = uuidv7();
   await factory('gyms', gymId);
@@ -103,21 +112,57 @@ describe('removeLeftoverStaffPasswords', () => {
     expect(await audits(gymB, 'auth.password_removed')).toEqual([]);
     expect(await audits(gymB, marker)).toEqual([]);
   });
+  it('after its first run locks no role row and reads no mode, so a role update in progress never makes it wait', async () => {
+    const gymId = await gym(), smtp = { configured: true, reads: 0 }, pool = roomyPool();
+    try {
+      const invitations = service(smtp, 'single', () => pool.db);
+      const admin = await staff(gymId, 'admin');
+      expect(await invitations.removeLeftoverStaffPasswords(gymId, clock)).toBe(1);
+      expect(smtp.reads).toBe(1);
+      // A role edit holds the admin's role row until it ends.
+      let release!: () => void;
+      const released = new Promise<void>(resolve => { release = resolve; });
+      let locked!: () => void;
+      const holding = new Promise<void>(resolve => { locked = resolve; });
+      const edit = scopedDatabase(pool.db).forGym(gymId, async tx => {
+        expect(await tx.select({ id: staffRoles.id }).from(staffRoles).where(eq(staffRoles.userId, admin)).for('update')).toHaveLength(1);
+        locked();
+        await released;
+      });
+      await holding;
+      try {
+        expect(await within(invitations.removeLeftoverStaffPasswords(gymId, clock), 5000, -1)).toBe(0);
+      } finally { release(); await edit; }
+      expect(smtp.reads).toBe(1);
+      expect(await audits(gymId, marker)).toHaveLength(1);
+    } finally { await pool.close(); }
+  });
+  it('writes one marker when two first runs overlap in a gym with no staff role to lock', async () => {
+    const pool = roomyPool();
+    try {
+      for (let round = 0; round < 5; round++) {
+        const gymId = await gym();
+        // Both runs pass the unlocked check and read the mode before either goes on, so both reach the gym's lock.
+        let arrived = 0, open!: () => void;
+        const together = new Promise<void>(resolve => { open = resolve; });
+        const smtp = { configured: true, read: async () => { if (++arrived === 2) open(); await together; } };
+        const invitations = service(smtp, 'single', () => pool.db);
+        expect(await Promise.all([invitations.removeLeftoverStaffPasswords(gymId, clock), invitations.removeLeftoverStaffPasswords(gymId, clock)])).toEqual([0, 0]);
+        expect(await audits(gymId, marker)).toHaveLength(1);
+      }
+    } finally { await pool.close(); }
+  });
 });
 
 describe('staff.leftover_passwords job', () => {
   const context = (gymId: string) => ({ jobId: uuidv7(), gymId, timezone: 'UTC', attempt: 1, clock });
   it('is a daily job that refuses to run without a configured invitation service', async () => {
-    const [job] = jobs;
-    expect(job).toMatchObject({ id: 'staff.leftover_passwords', cron: '47 3 * * *' });
-    await expect(job!.handler({}, context(uuidv7()))).rejects.toThrow('Staff password cleanup is not configured');
+    expect(jobs).toMatchObject([{ id: 'staff.leftover_passwords', cron: '47 3 * * *' }]);
     await expect(createLeftoverPasswordJob(() => undefined).handler({}, context(uuidv7()))).rejects.toThrow('Staff password cleanup is not configured');
   });
   it('runs the cleanup for the job\'s gym through the configured service', async () => {
-    const gymId = await gym(), coach = await staff(gymId, 'coach');
-    configureStaffProfiles({ tenancy: 'single', origin: () => 'https://gym.test', uploadsFor: async id => new FakeUploads(id, clock),
-      invitations: service({ configured: true }) });
-    await jobs[0]!.handler({}, context(gymId));
+    const gymId = await gym(), coach = await staff(gymId, 'coach'), invitations = service({ configured: true });
+    await createLeftoverPasswordJob(() => invitations).handler({}, context(gymId));
     expect(await credentials(coach)).toEqual([]);
     expect(await audits(gymId, marker)).toMatchObject([{ after: { removed: 1 } }]);
   });
