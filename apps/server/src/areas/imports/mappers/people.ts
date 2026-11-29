@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { households, members, memberTags, memberTagLinks, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
+import { auditEvents, households, members, memberTags, memberTagLinks, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
   type Transaction } from '@plaingym/db';
 import type { ImportIssue, ImportPlanRequest, ImportPreviewRow } from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
@@ -30,6 +30,10 @@ const fileIssues = [
 ] as const;
 // Each row keeps these as bits of one byte.
 if (fileIssues.length > 8) throw new Error('File issues must fit in one byte');
+/** Values an update row writes to its member's existing household. */
+const householdValues = ['billingDay', 'collection'] as const;
+type HouseholdValue = (typeof householdValues)[number];
+const collectionCodes: Record<Collection, number> = { automatic: 1, manual: 2 };
 /**
  * What the whole file decides for each row, by its position in the source: no mapped row is kept, so a chunk maps its own rows
  * again. `families` holds families of several rows. A family of one is read from the row itself:
@@ -41,6 +45,10 @@ interface FileIndex {
   issues: Uint8Array;
   /** Position of a repeated identity → the row number of its first occurrence. */
   earlier: Map<number, number>;
+  /** What each row writes as its household's value, its family's shared one: 0 for none, a billing day, or a collection code. */
+  writes: Record<HouseholdValue, Uint8Array>;
+  /** Lookup key → the first position with that key whose row writes the value. Empty for an unmapped column, or unless matches are updated. */
+  firstWith: Record<HouseholdValue, Map<string, number>>;
 }
 type Reader = Pick<Transaction, 'select'>;
 const message = (key: string, values?: Record<string, string | number>) => t('imports/people:' + key, values);
@@ -62,7 +70,7 @@ function family(key: string, people: readonly Person[]): Family {
  */
 const fileIndexes = new WeakMap<readonly CsvRow[], Map<string, FileIndex>>();
 function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: string): FileIndex {
-  const cacheKey = JSON.stringify([plan.mapping, today]);
+  const updates = plan.duplicatePolicy === 'update', cacheKey = JSON.stringify([plan.mapping, updates, today]);
   const cached = fileIndexes.get(source)?.get(cacheKey);
   if (cached) return cached;
   const birthColumn = plan.mapping.find((item) => item.targetField === 'dateOfBirth')?.sourceColumn;
@@ -95,7 +103,9 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
     const group = groups.get(key);
     if (group) group.push(position); else groups.set(key, [position]);
   });
-  const index: FileIndex = { dateOrder, familyOf: new Int32Array(people.length).fill(-1), families: [], issues: new Uint8Array(people.length), earlier };
+  const index: FileIndex = { dateOrder, familyOf: new Int32Array(people.length).fill(-1), families: [], issues: new Uint8Array(people.length), earlier,
+    writes: { billingDay: new Uint8Array(people.length), collection: new Uint8Array(people.length) },
+    firstWith: { billingDay: new Map(), collection: new Map() } };
   const customers = new Map<string, string>(), methods = new Map<string, string>();
   for (const [key, positions] of groups) {
     const members = positions.map((position) => people[position]!);
@@ -123,6 +133,17 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
       claim(methods, person.stripePaymentMethodId, 5);
     });
   }
+  // Only update rows write an existing household's values, so other policies never read `firstWith`.
+  const mapped = updates ? householdValues.filter((field) => plan.mapping.some((item) => item.targetField === field)) : [];
+  people.forEach((person, position) => {
+    const shared = index.familyOf[position]!, home = shared < 0 ? person : index.families[shared]!;
+    index.writes.billingDay[position] = home.billingDay ?? 0;
+    index.writes.collection[position] = home.collection ? collectionCodes[home.collection] : 0;
+    const written = mapped.filter((field) => index.writes[field][position]);
+    if (!written.length) return;
+    for (const key of lookupKeys(person)) for (const field of written)
+      if (!index.firstWith[field].has(key)) index.firstWith[field].set(key, position);
+  });
   if (!fileIndexes.has(source)) fileIndexes.set(source, new Map());
   fileIndexes.get(source)!.set(cacheKey, index);
   return index;
@@ -155,6 +176,44 @@ function matches(found: Map<string, Existing[]>, person: Person): Existing[] {
   return [...result.values()];
 }
 
+/**
+ * What a chunk needs of its rows' households, in one statement at most: each one's Stripe customer and, for each household in
+ * `writing`, the first row of the file that writes each value to one of its members. Members this run created don't count:
+ * their rows joined the household, writing nothing to it, and a later chunk must report what the preview reported. When
+ * members are read and no row has a Stripe value to check (`checksCustomers`), the statement leaves the households out.
+ */
+async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writing, checksCustomers, runId }:
+  { householdIds: string[]; writing: string[]; checksCustomers: boolean; runId: string }) {
+  const householdCustomers = new Map<string, string | null>();
+  const first = { billingDay: new Map<string, number>(), collection: new Map<string, number>() };
+  if (!householdIds.length) return { householdCustomers, first };
+  const columns = { id: households.id, customer: households.stripeCustomerId }, chosen = inArray(households.id, householdIds);
+  if (!writing.length) {
+    for (const row of await tx.select(columns).from(households).where(chosen)) householdCustomers.set(row.id, row.customer);
+    return { householdCustomers, first };
+  }
+  const read = { member: { firstName: members.firstName, lastName: members.lastName, email: members.email,
+    dateOfBirth: members.dateOfBirth }, creation: auditEvents.after };
+  const writers = and(inArray(members.householdId, writing), isNull(members.anonymizedAt));
+  const creations = and(eq(auditEvents.gymId, members.gymId), eq(auditEvents.action, 'member.created'),
+    eq(auditEvents.targetId, members.id));
+  const rows = checksCustomers
+    ? await tx.select({ ...columns, ...read }).from(households)
+      .leftJoin(members, and(eq(members.gymId, households.gymId), eq(members.householdId, households.id), writers))
+      .leftJoin(auditEvents, creations).where(chosen)
+    : await tx.select({ id: members.householdId, ...read }).from(members).leftJoin(auditEvents, creations).where(writers);
+  for (const row of rows) {
+    if ('customer' in row) householdCustomers.set(row.id, row.customer);
+    const { id, member, creation } = row;
+    if (!member || (creation as { importId?: unknown } | null)?.importId === runId) continue;
+    for (const key of knownKeys(member)) for (const field of householdValues) {
+      const position = file.firstWith[field].get(key);
+      if (position !== undefined && position < (first[field].get(id) ?? Infinity)) first[field].set(id, position);
+    }
+  }
+  return { householdCustomers, first };
+}
+
 async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequest, context: MapperContext): Promise<PlannedRow[]> {
   const today = context.clock.now().toISOString().slice(0, 10), source = context.sourceRows, file = fileIndex(source, plan, today);
   const column = (field: string) => plan.mapping.find((item) => item.targetField === field)?.sourceColumn ?? null;
@@ -167,7 +226,7 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
       if (file.issues[position]! & 1 << bit) person.issues.push({ rowNumber: row.rowNumber, column: column(field), code, message: message(key) });
     });
     const index = file.familyOf[position]!;
-    return { person, family: index < 0 ? family(index === -2 ? JSON.stringify(['customer', person.stripeCustomerId])
+    return { position, person, family: index < 0 ? family(index === -2 ? JSON.stringify(['customer', person.stripeCustomerId])
       : householdKey(person), [person]) : file.families[index]! };
   });
   const families = unique(chunk.map((entry) => entry.family));
@@ -182,23 +241,35 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
     if (customerHome) candidates.add(customerHome);
     return [family.key, [...candidates]];
   }));
-  const targets = chunk.map(({ person, family }) => {
+  const targets = chunk.map(({ position, person, family }) => {
     const duplicates = matches(found, person);
     // An update stays in the member's own household; moving members is a staff decision.
-    return { person, family, duplicates, householdId: duplicates.length === 1 ? duplicates[0]!.householdId
+    return { position, person, family, duplicates, householdId: duplicates.length === 1 ? duplicates[0]!.householdId
       : duplicates.length ? null : familyHouseholds.get(family.key)?.[0] ?? null };
   });
-  const householdIds = [...new Set(targets.flatMap((target) => target.householdId ? [target.householdId] : []))];
-  const householdCustomers = new Map((householdIds.length ? await tx.select({ id: households.id, customer: households.stripeCustomerId })
-    .from(households).where(inArray(households.id, householdIds)) : []).map((row) => [row.id, row.customer]));
+  // Every update row writes its household's values, so rows for one existing household must agree, wherever they are in the file.
+  const writers = plan.duplicatePolicy !== 'update' ? [] : targets.filter(({ position, duplicates }) => duplicates.length === 1
+    && householdValues.some((field) => file.writes[field][position]));
+  const { householdCustomers, first } = await readHouseholds(tx, file, {
+    householdIds: unique(targets.flatMap((target) => target.householdId ? [target.householdId] : [])),
+    writing: unique(writers.map((target) => target.householdId!)), runId: context.runId,
+    checksCustomers: chunk.some(({ person, family }) => family.stripeCustomerId !== null || person.stripePaymentMethodId !== null),
+  });
   const methodIds = [...new Set(chunk.flatMap(({ person }) => person.stripePaymentMethodId ? [person.stripePaymentMethodId] : []))];
   const savedMethods = new Map((methodIds.length ? await tx.select({ id: paymentMethods.processorId,
     householdId: paymentMethods.householdId })
     .from(paymentMethods).where(inArray(paymentMethods.processorId, methodIds)) : []).map((row) => [row.id, row]));
-  return targets.map(({ person, family, duplicates, householdId }) => {
+  return targets.map(({ position, person, family, duplicates, householdId }) => {
     const issues: ImportIssue[] = [...person.issues];
     const issue = (field: string, code: ImportIssue['code'], key: string, values?: Record<string, string>) =>
       issues.push({ rowNumber: person.rowNumber, column: column(field), code, message: message(key, values) });
+    if (duplicates.length === 1) for (const field of householdValues) {
+      const written = file.writes[field][position]!, reference = first[field].get(householdId!);
+      // The first row keeps its value; a later row that writes another one is refused, unless its family check already did.
+      if (written && reference !== undefined && reference < position && file.writes[field][reference] !== written
+        && !issues.some((other) => other.column === column(field) && other.message === message('familyMismatch')))
+        issue(field, 'invalid_value', 'familyMismatch');
+    }
     if ((familyHouseholds.get(family.key)?.length ?? 0) > 1) issue('householdExternalId', 'conflict', 'ambiguousFamily');
     const customer = family.stripeCustomerId, current = householdId ? householdCustomers.get(householdId) ?? null : null;
     if (customer) {
@@ -231,12 +302,14 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
       }
       if (!stripeCustomer) issue('stripeCustomerId', 'missing_required', 'paymentMethodNeedsCustomer');
     }
+    // Only update rows change an existing household, so a relative joining one shows no billing day or collection.
+    const joins = !duplicates.length && householdId !== null;
     const values: ImportPreviewRow['values'] = Object.fromEntries(Object.entries({
       externalId: person.externalId, firstName: person.firstName, lastName: person.lastName, email: person.email,
       dateOfBirth: person.dateOfBirth, status: person.status, phone: person.phone, emailOptOut: person.emailOptOut,
       tags: person.tags.length ? person.tags.join('; ') : null, householdExternalId: person.householdExternalId,
-      householdName: family.name, householdEmail: family.email, householdPhone: family.phone, billingDay: family.billingDay,
-      collection: family.collection, stripeCustomerId: customer, stripePaymentMethodId: person.stripePaymentMethodId, householdId, familyKey: family.key,
+      householdName: family.name, householdEmail: family.email, householdPhone: family.phone, billingDay: joins ? null : family.billingDay,
+      collection: joins ? null : family.collection, stripeCustomerId: customer, stripePaymentMethodId: person.stripePaymentMethodId, householdId, familyKey: family.key,
     }).filter(([, value]) => value !== null));
     return { rowNumber: person.rowNumber, values, action: issues.length ? 'error' : 'create', duplicateIds: duplicates.map((member) => member.id), issues };
   });

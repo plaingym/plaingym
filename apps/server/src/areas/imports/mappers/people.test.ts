@@ -645,6 +645,136 @@ describe('people mapper through the real import pipeline', () => {
     expect(updated).toMatchObject({ collection: after, revision });
     expect((await snapshot()).audits.filter(entry => entry.action === 'household.updated')).toHaveLength(revision - 4);
   });
+  async function fieldsHousehold() {
+    const home = await factory('households', gymA, { billingDay: 9, collection: 'automatic', revision: 4 });
+    for (const firstName of ['Jo', 'Lee'])
+      await factory('members', gymA, { householdId: home.id, firstName, lastName: 'Fields', email: firstName.toLowerCase() + '@example.test' });
+    return home;
+  }
+  const valuesHeader = ['First Name', 'Last Name', 'Email', 'Billing Day', 'Collection'];
+  const joRow = csvLine(['Jo', 'Fields', 'jo@example.test', '12', 'manual']);
+  const leeRow = (billingDay: string, collection: string) => csvLine(['Lee', 'Fields', 'lee@example.test', billingDay, collection]);
+  const newPeople = (count: number, columns: number) => Array.from({ length: count }, (_, i) =>
+    csvLine([`Person${i}`, `Family${i}`, ...Array.from({ length: columns - 2 }, () => '')])).join('');
+  const householdAudits = async () => (await snapshot()).audits.filter(entry => entry.action === 'household.updated');
+  const mismatch = (rowNumber: number, column: string) => expect.objectContaining({ rowNumber, column, code: 'invalid_value',
+    message: 'Rows in the same household have different values for this field.' });
+
+  it.each([0, 148])('refuses a later update row that gives an existing household other values, with %i rows between them', async (between) => {
+    const home = await fieldsHousehold();
+    const source = await services().load(csvLine(valuesHeader) + joRow + newPeople(between, valuesHeader.length) + leeRow('15', 'automatic'),
+      { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ create: between, update: 1, errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(between + 1);
+    expect(result.issues).toEqual([mismatch(between + 3, 'Billing Day'), mismatch(between + 3, 'Collection')]);
+    const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
+    expect(saved).toMatchObject({ billingDay: 12, collection: 'manual', revision: 5 });
+    expect(await householdAudits()).toHaveLength(1);
+  });
+  it.each([['12', 'manual'], ['', '']])('accepts a later update row of an existing household with the cells %j and %j', async (billingDay, collection) => {
+    const home = await fieldsHousehold();
+    const source = await services().load(csvLine(valuesHeader) + joRow + leeRow(billingDay, collection), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ update: 2, errors: 0 });
+    expect((await source.run()).job).toMatchObject({ committedRows: 2, errorCount: 0 });
+    const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
+    expect(saved).toMatchObject({ billingDay: 12, collection: 'manual', revision: 5 });
+    expect(await householdAudits()).toHaveLength(1);
+  });
+  it('never takes an empty cell as the first value of an existing household', async () => {
+    await fieldsHousehold();
+    const source = await services().load(csvLine(valuesHeader) + csvLine(['Jo', 'Fields', 'jo@example.test', '', '']) + leeRow('15', 'manual'),
+      { duplicatePolicy: 'update' });
+    expect((await source.run()).job).toMatchObject({ committedRows: 2, errorCount: 0 });
+    expect((await snapshot()).households).toEqual([expect.objectContaining({ billingDay: 15, collection: 'manual' })]);
+  });
+  it('compares the value an update row writes for its family, in rows of two different families', async () => {
+    await fieldsHousehold();
+    // Lee's own cell is empty: the row writes the billing day its family shares.
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Household External ID', 'Billing Day'])
+      + csvLine(['Jo', 'Fields', 'jo@example.test', '', '12']) + csvLine(['Lee', 'Fields', 'lee@example.test', 'fields', ''])
+      + csvLine(['Kim', 'Fields', '', 'fields', '20']), { duplicatePolicy: 'update' });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(2);
+    expect(result.issues).toEqual([mismatch(3, 'Billing Day')]);
+    expect((await snapshot()).households).toEqual([expect.objectContaining({ billingDay: 12 })]);
+  });
+  it('never compares rows with a relative the same run added to the household', async () => {
+    await fieldsHousehold();
+    const header = ['First Name', 'Last Name', 'Email', 'Household External ID', 'Billing Day'];
+    // Kim joins in the first chunk; Lee, of Kim's family, is analyzed again after Kim is a member.
+    const source = await services().load(csvLine(header) + csvLine(['Kim', 'Fields', '', 'fields', '20'])
+      + csvLine(['Jo', 'Fields', 'jo@example.test', '', '12']) + newPeople(100, header.length)
+      + csvLine(['Lee', 'Fields', 'lee@example.test', 'fields', '']), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ create: 101, update: 1, errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(102);
+    expect(result.issues).toEqual([mismatch(104, 'Billing Day')]);
+    expect((await snapshot()).households.find(home => home.billingDay !== 1)).toMatchObject({ billingDay: 12 });
+    expect(await householdAudits()).toHaveLength(1);
+  });
+  it('leaves rows that disagree about an existing household alone when matches are skipped', async () => {
+    await fieldsHousehold();
+    const source = await services().load(csvLine(valuesHeader) + joRow + leeRow('15', 'automatic'), { duplicatePolicy: 'skip' });
+    expect((await source.preview()).summary).toMatchObject({ skip: 2, errors: 0 });
+    expect((await source.run()).job).toMatchObject({ committedRows: 0, errorCount: 0 });
+    expect((await snapshot()).households).toEqual([expect.objectContaining({ billingDay: 9, collection: 'automatic', revision: 4 })]);
+  });
+  it('shows no billing day or collection for a new relative joining an existing household', async () => {
+    const home = await fieldsHousehold();
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Household External ID', 'Billing Day', 'Collection'])
+      + csvLine(['Jo', 'Fields', 'jo@example.test', 'fields', '', '']) + csvLine(['Kim', 'Fields', '', 'fields', '20', 'manual']),
+    { duplicatePolicy: 'skip' });
+    const [jo, kim] = (await source.preview()).data;
+    expect(kim).toMatchObject({ action: 'create', values: { householdId: home.id } });
+    expect(kim!.values).not.toHaveProperty('billingDay');
+    expect(kim!.values).not.toHaveProperty('collection');
+    expect(jo!.values).toMatchObject({ billingDay: 20, collection: 'manual' });
+    expect((await source.run()).job.committedRows).toBe(1);
+    const data = await snapshot();
+    expect(data.members.find(person => person.firstName === 'Kim')!.householdId).toBe(home.id);
+    expect(data.households).toEqual([expect.objectContaining({ billingDay: 9, collection: 'automatic', revision: 4 })]);
+  });
+  it('checks a Stripe customer and the household values of updated members together', async () => {
+    const home = await fieldsHousehold();
+    await database.forGym(gymA, tx => tx.update(households).set({ stripeCustomerId: 'cus_Original' }).where(eq(households.id, home.id)));
+    // Max writes no household value, and the saved card needs the household's own customer.
+    const other = await factory('households', gymA, { stripeCustomerId: 'cus_Max' });
+    await factory('members', gymA, { householdId: other.id, firstName: 'Max', lastName: 'River', email: 'max@example.test' });
+    const header = ['First Name', 'Last Name', 'Email', 'Billing Day', 'Stripe Customer ID', 'Stripe Payment Method ID'];
+    const source = await services().load(csvLine(header) + csvLine(['Jo', 'Fields', 'jo@example.test', '12', '', ''])
+      + csvLine(['Lee', 'Fields', 'lee@example.test', '15', 'cus_Changed', ''])
+      + csvLine(['Max', 'River', 'max@example.test', '', '', 'card_Max']), { duplicatePolicy: 'update' });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(2);
+    expect(result.issues).toEqual([mismatch(3, 'Billing Day'),
+      expect.objectContaining({ rowNumber: 3, column: 'Stripe Customer ID', code: 'conflict' })]);
+    const saved = await snapshot();
+    expect(saved.households.find(entry => entry.id === home.id)).toMatchObject({ billingDay: 12, stripeCustomerId: 'cus_Original' });
+    expect(saved.methods).toEqual([expect.objectContaining({ householdId: other.id, processorId: 'card_Max' })]);
+  });
+  it('reads household members in place of or with the households, only for update rows that write a mapped value', async () => {
+    await fieldsHousehold();
+    const rows = parseCsv(csvLine(valuesHeader) + joRow + leeRow('15', 'automatic')).rows;
+    const mapping = autoMatch(valuesHeader);
+    async function reads(duplicatePolicy: ImportPlanRequest['duplicatePolicy'], mapped: ImportPlanRequest['mapping']) {
+      const context: MapperContext = { gymId: gymA, actor: { kind: 'system' }, runId: uuidv7(), clock, timezone: 'UTC', sourceRows: [...rows] };
+      return database.forGym(gymA, async (tx) => {
+        const select = vi.spyOn(tx, 'select');
+        await peopleMapper.analyze(tx, rows, { uploadId: uuidv7(), mapper: 'people', duplicatePolicy, mapping: mapped }, context);
+        const selected = select.mock.calls.map((call: unknown[]) => Object.keys(call[0] ?? {}));
+        select.mockRestore();
+        return { queries: selected.length, withMembers: selected.filter(fields => fields.includes('member')).length };
+      });
+    }
+    const without = await reads('skip', mapping);
+    expect(without.withMembers).toBe(0);
+    expect(await reads('update', mapping.filter(item => item.targetField !== 'billingDay' && item.targetField !== 'collection')))
+      .toEqual(without);
+    // These rows have no Stripe value, so the members read replaces the households read: no query is added.
+    expect(await reads('update', mapping)).toEqual({ queries: without.queries, withMembers: 1 });
+  });
+
   it('leaves an existing household\'s collection alone when a new relative joins it', async () => {
     const home = await factory('households', gymA, { collection: 'automatic', revision: 4 });
     await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test' });

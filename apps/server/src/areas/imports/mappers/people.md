@@ -80,7 +80,13 @@ details or processor IDs. Existing household names and contact details, includin
 billing phone and its notices consent, are preserved; updates can change billing
 day and collection, or fill a missing customer ID. An empty or unmapped cell leaves
 either value as it is, and a new household then gets the default (billing day 1,
-automatic collection). A customer or payment
+automatic collection). When update rows for members of one existing household write
+different billing days (or collections), each row that differs from the first of them
+in the file is an error, as in one family, wherever the rows are; a row writes its
+family's shared value, and an empty value is never compared. The first row counts
+even when it is refused for another reason. Members the run itself added don't
+count. A relative joining an existing household shows no billing day or collection
+in the preview, since joining doesn't change them. A customer or payment
 method already owned by another household is rejected. Existing saved methods,
 including revoked methods, are preserved; new methods only become default if
 the household has no default. Stripe IDs remain case-sensitive. A new `pm_` ID

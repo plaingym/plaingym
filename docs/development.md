@@ -237,7 +237,7 @@ The people mapper compatibility test runs two small fixtures and a 3,000-row exp
 under five mapping variants each. Set `PEOPLE_COMPAT_LARGE=1` when running
 `pnpm test apps/server/src/areas/imports/mappers/people.compat.test.ts` to include the two
 100,000-row exports. Its reference hashes cover issue codes and locations, and failures
-identify the first differing 1,000-row chunk.
+identify the first differing chunk: 1,000 rows, or 10,000 for the 100,000-row exports.
 Dependency lifecycle scripts are allowlisted for esbuild only.
 
 The server build copies Noto Sans and the PDF renderer's CJK, Arabic, Hebrew,

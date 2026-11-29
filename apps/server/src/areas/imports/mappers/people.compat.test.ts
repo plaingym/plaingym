@@ -22,8 +22,9 @@ const database = useTestDatabase(), gymId = uuidv7(), clock = new TestClock('202
 const actor = { gymId, actor: { kind: 'system' } } as const;
 const labels = new Map<string, string>();
 const label = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, id => labels.get(id) ?? 'unknown-id');
-// Reference chunks group ten mapper batches, bounding the golden fixture while locating a mismatch.
-const REFERENCE_CHUNK_SIZE = 1000;
+// Reference chunks group mapper batches, bounding the golden fixture while locating a mismatch: ten batches, or a hundred
+// for the large inputs.
+const referenceChunkSize = (large: boolean) => large ? 10_000 : 1000;
 beforeAll(async () => {
   await createFactories(database)('gyms', gymId);
   const uploads = new FakeUploads(gymId, clock);
@@ -69,13 +70,14 @@ for (const input of inputs) it.skipIf(input.large && process.env.PEOPLE_COMPAT_L
       }
       const expected = referenceDigests[`${input.name}:${variant}`]!;
       expect(expected, `reference exists for ${input.name} variant ${variant}`).toBeDefined();
-      expect(expected).toHaveLength(Math.ceil(rows.length / REFERENCE_CHUNK_SIZE));
+      const size = referenceChunkSize(input.large);
+      expect(expected).toHaveLength(Math.ceil(rows.length / size));
       // Compare in source order even when analysis ran backwards: the first failure names its rows.
-      for (let start = 0; start < rows.length; start += REFERENCE_CHUNK_SIZE) {
+      for (let start = 0; start < rows.length; start += size) {
         const hash = createHash('sha256');
-        for (let offset = start; offset < Math.min(start + REFERENCE_CHUNK_SIZE, rows.length); offset += IMPORT_CHUNK_SIZE) hash.update(outputs.get(offset)!);
-        expect(hash.digest('hex'), `${input.name} variant ${variant}: first differing chunk, rows ${start + 2}-${Math.min(start + REFERENCE_CHUNK_SIZE, rows.length) + 1}`)
-          .toBe(expected[start / REFERENCE_CHUNK_SIZE]);
+        for (let offset = start; offset < Math.min(start + size, rows.length); offset += IMPORT_CHUNK_SIZE) hash.update(outputs.get(offset)!);
+        expect(hash.digest('hex'), `${input.name} variant ${variant}: first differing chunk, rows ${start + 2}-${Math.min(start + size, rows.length) + 1}`)
+          .toBe(expected[start / size]);
       }
     }
   }, 600_000);
