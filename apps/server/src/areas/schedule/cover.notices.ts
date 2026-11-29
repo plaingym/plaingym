@@ -107,6 +107,11 @@ export function createCoverNotice(options: CoverNoticeOptions) {
       to = distinct(await options.accounts.staffEmails(gymId, ['owner', 'admin', 'coach']), requesterEmail ? [requesterEmail] : []);
     } else {
       if (request.status !== 'covered' || !coverer) return;
+      // A cancellation leaves the covered request as it is, so the class itself must still be on.
+      if (session.status !== 'scheduled') {
+        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'session_cancelled' });
+        return;
+      }
       to = requesterEmail ? distinct([requesterEmail]) : [];
     }
     if (!to.length) { logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'no_recipient' }); return; }

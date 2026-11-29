@@ -49,15 +49,15 @@ const requests = (sessionId: string) => database.forGym(gymId, tx => tx.select()
 const audits = (sessionId: string, prefix = 'schedule.') => database.forGym(gymId, tx => tx.select().from(auditEvents)
   .where(and(eq(auditEvents.targetId, sessionId), like(auditEvents.action, prefix + '%'))).orderBy(asc(auditEvents.id)));
 const refused = (code: string, reason?: string) => ({ code, ...(reason ? { details: { reason: [reason] } } : {}) });
-function server(role: StaffRole, userId: string) {
+function server(role: StaffRole, userId: string, using: { service: typeof service; clock: TestClock } = { service, clock }) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (c, next) => {
     c.set('context', { gym: { gymId, timezone: 'America/New_York', enabledModules: new Set() },
-      principal: { kind: 'staff', gymId, userId, roles: [role] }, clock, requestId: 'cover-test' });
+      principal: { kind: 'staff', gymId, userId, roles: [role] }, clock: using.clock, requestId: 'cover-test' });
     await next();
   });
   app.onError(errorHandler);
-  createServerRegistry({ routes: createScheduleRoutes(service) }).mount(app, authorize, new Set());
+  createServerRegistry({ routes: createScheduleRoutes(using.service) }).mount(app, authorize, new Set());
   return app;
 }
 const post = (app: ReturnType<typeof server>, path: string, body: unknown) => app.request(path, {
@@ -219,5 +219,35 @@ describe('session lists', () => {
       expect(list.data.map(item => [item.id, item.coverRequest])).toEqual([[rows[0]!.id, null], [rows[1]!.id, coverRequest], [rows[2]!.id, null]]);
       expect(read).toHaveBeenCalledTimes(1);
     } finally { read.mockRestore(); }
+  });
+});
+
+describe('a session that has started', () => {
+  const now = new TestClock('2026-11-15T12:00:00Z'), later = createScheduleService({ scope: database.forGym, clock: now, coverNotice });
+  const at = (startsAt: string) => session({ startsAt: new Date(startsAt), endsAt: new Date(new Date(startsAt).getTime() + 3_600_000) });
+  const stored = (sessionId: string) => factory('classCoverRequests', gymId, { sessionId, requestedBy: profile('coachA'), note: 'Away' });
+
+  it('answers no open request, in a list and alone, though its request stays open and can be withdrawn', async () => {
+    const past = await at('2026-11-14T18:00:00Z'), request = await stored(past.id);
+    const upcoming = await at('2026-11-16T18:00:00Z'), { coverRequest } = await later.requestCover(as('coachA'), upcoming.id, {});
+    const list = await later.listSessions(gymId, { from: '2026-11-14T00:00:00Z', until: '2026-11-21T00:00:00Z', limit: 100, offset: 0 });
+    const ids = [past.id, upcoming.id];
+    expect(list.data.filter(item => ids.includes(item.id)).map(item => [item.id, item.coverRequest]))
+      .toEqual([[past.id, null], [upcoming.id, coverRequest]]);
+    expect(coverRequest).toMatchObject({ requestedBy: { id: profile('coachA') } });
+    expect((await later.getSession(gymId, past.id)).coverRequest).toBeNull();
+    expect(await requests(past.id)).toMatchObject([{ id: request.id, status: 'open' }]);
+
+    const response = await post(server('coach', staff.coachA.userId, { service: later, clock: now }),
+      `/api/schedule/sessions/${past.id}/cover-request/withdraw`, { requestId: request.id });
+    expect(response.status).toBe(200);
+    expect(scheduleContracts.withdrawCover.response.parse(await response.json()).data.coverRequest).toBeNull();
+    expect(await requests(past.id)).toMatchObject([{ id: request.id, status: 'withdrawn', resolvedAt: now.now() }]);
+  });
+  it('answers no request from the moment it starts', async () => {
+    const starting = await at('2026-11-15T12:00:00.000Z'); await stored(starting.id);
+    const next = await at('2026-11-15T12:00:00.001Z'), request = await stored(next.id);
+    expect((await later.getSession(gymId, starting.id)).coverRequest).toBeNull();
+    expect((await later.getSession(gymId, next.id)).coverRequest).toMatchObject({ id: request.id, note: 'Away' });
   });
 });

@@ -4,7 +4,7 @@
   "requestedSubject": "Cover needed: {class} on {date} at {time}",
   "requestedBody": "{requester} asked for someone to cover {class} on {date} at {time}.",
   "requestedNote": "Their note: {note}",
-  "requestedAction": "Open the class to cover it",
+  "requestedAction": "Open the class",
   "coveredSubject": "{coach} is covering {class} on {date}",
   "coveredBody": "{coach} is covering {class} on {date} at {time}, the class you asked someone to cover.",
   "coveredAction": "Open the class",

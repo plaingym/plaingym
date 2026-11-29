@@ -163,7 +163,8 @@ request as covered by the new coach (`schedule.cover.covered`, `by: 'swap'`), wh
 coach, or back to the requester, leaves it open. Cancelling a session withdraws its open request
 (`reason: 'session_cancelled'`), and a restore doesn't reopen it. Every session response, lists
 included, carries `coverRequest`: the open request (its ID, the requesting profile's ID and display
-name, the note and when it was made) or `null`. A list reads its page's requests in one query, and
+name, the note and when it was made) until the session starts, otherwise `null`; from its start a
+session answers `null` even though its request stays open (a withdrawal still closes it). A list reads its page's requests in one query, and
 audit snapshots never include it. Materialization never creates or copies requests. Each new
 request, and each cover (by **Cover this class**, a swap or an update), queues a
 `schedule.cover.notice` job in its own transaction (`cover.notices.ts`, which the runtime
@@ -171,7 +172,8 @@ configures): a request emails the gym's owners, admins and coaches other than th
 coach's login, in one message to them all, with the class, its date and time in the gym's
 timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
 still open and the class scheduled and not started; a cover emails the requesting coach's login
-naming who covers it. Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
+naming who covers it, but only while the class is still scheduled (one cancelled before the job
+runs sends nothing). Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
 ID>`), through the gym's own email settings, and writes `schedule.cover.notice_sent`; a gym with no
 email settings, or nobody to send to, sends nothing, and a withdrawal sends nothing.
 
@@ -180,8 +182,8 @@ who asked and when (a date in the gym's timezone), and the note; the calendar ma
 class with one the same way. **Ask for cover**, with an optional note for the other coaches, is
 offered on a scheduled class that has a coach, no request and hasn't started, to that coach, an
 admin or an owner. **Cover this class** is offered on a request before the start to a viewer with
-`schedule.manage` and a staff profile other than the requester's. **Withdraw request** is offered to
-the requester, an admin or an owner, also after the start. Front desk sees none of these buttons.
+`schedule.manage` and a staff profile other than the requester's. **Withdraw request** is offered on an
+open request before the start, to the requester, an admin or an owner. Front desk sees none of these buttons.
 Each success shows the answered session. A `cover_not_open` refusal says another coach took the
 class or the request was withdrawn and reads the session again, and a `session_started` one says the
 session has started and hides **Ask for cover** and **Cover this class**.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { forGym, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
@@ -29,18 +29,22 @@ function refuse(key: keyof typeof messages, reason: string): never {
   throw new AppError('conflict', t(`schedule/cover:${key}`), { reason: [reason] });
 }
 
-/** The open cover requests of these sessions, by session ID, read with one query. */
-export async function openCoverRequests(tx: Transaction, sessionIds: readonly string[]): Promise<Map<string, ClassCoverRequest>> {
+/**
+ * The open cover requests of these sessions, by session ID, read with one query. A session that has started by `now`
+ * answers none: nobody can cover it any more, though its request stays open until withdrawn.
+ */
+export async function openCoverRequests(tx: Transaction, sessionIds: readonly string[], now: Date): Promise<Map<string, ClassCoverRequest>> {
   if (!sessionIds.length) return new Map();
   const rows = await tx.select({ id: classCoverRequests.id, sessionId: classCoverRequests.sessionId, note: classCoverRequests.note,
     createdAt: classCoverRequests.createdAt, requestedBy: staffProfiles.id, name: staffProfiles.displayName })
     .from(classCoverRequests).innerJoin(staffProfiles, eq(staffProfiles.id, classCoverRequests.requestedBy))
-    .where(and(inArray(classCoverRequests.sessionId, [...sessionIds]), eq(classCoverRequests.status, 'open')));
+    .innerJoin(classSessions, and(eq(classSessions.gymId, classCoverRequests.gymId), eq(classSessions.id, classCoverRequests.sessionId)))
+    .where(and(inArray(classCoverRequests.sessionId, [...sessionIds]), eq(classCoverRequests.status, 'open'), gt(classSessions.startsAt, now)));
   return new Map(rows.map(row => [row.sessionId, classCoverRequestSchema.parse({ id: row.id, note: row.note,
     requestedBy: { id: row.requestedBy, name: row.name }, createdAt: row.createdAt.toISOString() })]));
 }
-export async function openCoverRequest(tx: Transaction, sessionId: string): Promise<ClassCoverRequest | null> {
-  return (await openCoverRequests(tx, [sessionId])).get(sessionId) ?? null;
+export async function openCoverRequest(tx: Transaction, sessionId: string, now: Date): Promise<ClassCoverRequest | null> {
+  return (await openCoverRequests(tx, [sessionId], now)).get(sessionId) ?? null;
 }
 
 /** The actor's stored roles in this gym and their staff profile; a system actor, or a login without a profile, has none. */

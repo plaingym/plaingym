@@ -88,6 +88,9 @@ describe('the request email', () => {
       expect(part).toContain('Their note: Away at a seminar');
       expect(part).toContain(`${origin}/admin/schedule?session=${row.id}`);
       expect(part).not.toContain('other.coach@example.test');
+      // Not every recipient can take the class, so the button only opens it.
+      expect(part).toContain('Open the class');
+      expect(part).not.toContain('to cover it');
     }
     expect((await sent(row.id)).map(audit => audit.after)).toEqual([{ requestId: coverRequest!.id, kind: 'requested', recipients: 3 }]);
   });
@@ -146,6 +149,17 @@ describe('the cover email', () => {
       ['admin@example.test', 'coach.a@example.test', 'coach.b@example.test', 'owner@example.test']]);
     expect(worker.jobs.map(job => [job.payload, job.status])).toEqual([
       [{ requestId: coverRequest!.id, kind: 'requested' }, 'completed'], [{ requestId: coverRequest!.id, kind: 'covered' }, 'completed']]);
+  });
+  it('sends nothing, without an error, for a class cancelled after its cover and before the job runs', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    await service.changeSession(as('owner'), row.id, 'cancel', { revision: covered.revision });
+    await drain();
+    expect(email.messages.map(message => message.subject)).toEqual([expect.stringMatching(/^Cover needed/u)]);
+    expect(worker.jobs.filter(job => job.name === coverNoticeJob).map(job => [job.payload, job.status])).toEqual([
+      [{ requestId: coverRequest!.id, kind: 'requested' }, 'completed'], [{ requestId: coverRequest!.id, kind: 'covered' }, 'completed']]);
+    expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested']);
   });
   it('goes to the coach who asked when a swap hands their class to another coach', async () => {
     const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
