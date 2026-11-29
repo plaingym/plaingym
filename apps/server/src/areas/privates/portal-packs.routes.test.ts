@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
-import { auditEvents, households, invoices, members, privateCreditEntries, privateLessonPackSales, privateLessonPacks, privateLessonTypes, signedLinks,
+import { auditEvents, households, invoices, members, paymentAttempts, privateCreditEntries, privateLessonPackSales, privateLessonPacks, privateLessonTypes, signedLinks,
   taxRates, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -58,8 +58,9 @@ async function fixture(gym: { billingEnabled?: boolean; currency?: string } = {}
   const households = createMemberHouseholdContext(db.forGym);
   const billing = createPortalBillingService({ households, householdScope: db.forHousehold, clock, links: createSignedLinksService({ scope: db.forGym, clock }),
     checkout: () => checkout, uploadsFor: () => async () => uploads });
+  const catalog = createPrivatePackCatalogService(base);
   const service = createPortalPrivatePacksService({ households, householdScope: db.forHousehold, scope: db.forGym, clock,
-    catalog: createPrivatePackCatalogService(base), settings: portalSettings, sales: () => racedSales, billing: () => billing });
+    catalog, settings: portalSettings, sales: () => racedSales, billing: () => billing });
   const mounted = createPortalPrivatePackRoutes(service, () => receipts);
   // The shared webhook inbox records the Checkout's payment through the invoice transitions; their effects grant the credits.
   const jobs = new FakeJobs(clock), inbox = createWebhookInbox({ scope: db.forGym, system: db.forSystem, clock, jobs, gymSettings: settings, paymentsFor });
@@ -95,7 +96,7 @@ async function fixture(gym: { billingEnabled?: boolean; currency?: string } = {}
   const stored = () => db.forGym(f.gymId, async tx => ({ invoices: await tx.select().from(invoices), sales: await tx.select().from(privateLessonPackSales),
     links: await tx.select().from(signedLinks), ledger: await tx.select().from(privateCreditEntries),
     audits: (await tx.select().from(auditEvents).where(inArray(auditEvents.action, ['billing.invoice.issued', 'privates.pack.sold']))) }));
-  return { ...f, clock, fake, type, pack, app, webhook, stored, settings, hooks, sales };
+  return { ...f, clock, fake, type, pack, app, webhook, stored, settings, hooks, sales, catalog };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const buy = (server: ReturnType<Fixture['app']>, packId: string, memberId: string, requestId = uuidv7()) =>
@@ -355,6 +356,71 @@ describe('portal private lesson pack routes', () => {
     const after = await f.stored();
     expect([after.invoices.length, after.sales.length, after.links.length]).toEqual([before.invoices.length, before.sales.length, before.links.length]);
     expect(after.invoices).toMatchObject([{ id: first.data.invoiceId, status: 'open' }]);
+  });
+
+  it('shows the payer a continued purchase at its own invoice\'s amount after a price change, and continues that invoice', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), r1 = uuidv7();
+    const first = await bought(await buy(server, f.pack.id, f.adult.id, r1));
+    const pack = await f.catalog.get(f.gymId, f.pack.id);
+    await f.catalog.update({ gymId: f.gymId, actor: { kind: 'system' } }, f.pack.id, { revision: pack.revision, amountCents: pack.amountCents + 5000 });
+    const firstInvoice = (await f.stored()).invoices.find(row => row.id === first.data.invoiceId)!;
+    // The payer's list shows what buying again charges; the member's own login sees the catalog's new total.
+    expect((await list(server, f.adult.id)).body?.data.packs).toMatchObject([{ id: f.pack.id, amountCents: 40000, totalCents: firstInvoice.amountCents }]);
+    expect((await list(f.app(adultPrincipal(f)))).body?.data.packs).toMatchObject([{ id: f.pack.id, totalCents: 40000 }]);
+    // Another member of the household has no purchase to continue: the catalog total.
+    expect((await list(server, f.child.id)).body?.data.packs).toMatchObject([{ id: f.pack.id, totalCents: 40000 }]);
+    const again = await bought(await buy(server, f.pack.id, f.adult.id));
+    expect(again.data.invoiceId).toBe(first.data.invoiceId);
+    let rows = await f.stored();
+    expect(rows.sales.filter(row => row.memberId === f.adult.id)).toHaveLength(1);
+    expect(rows.invoices).toMatchObject([{ id: first.data.invoiceId, status: 'open', amountCents: 35000 }]);
+    // The first request sent again answers as it did; its ID for another pack is refused.
+    expect((await bought(await buy(server, f.pack.id, f.adult.id, r1))).data.invoiceId).toBe(first.data.invoiceId);
+    const other = await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Ten privates', lessons: 10, amountCents: 60000 });
+    const reused = await buy(server, other.id, f.adult.id, r1);
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: { details: { reason: ['request_id_reused'] } } });
+    rows = await f.stored();
+    expect([rows.invoices.length, rows.sales.length]).toEqual([1, 1]);
+  });
+
+  it('refuses with a reason to continue an invoice held for review or with a charge in flight, adding nothing', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const first = await bought(await buy(server, f.pack.id, f.child.id));
+    const refusal = async (reason: string) => {
+      const before = await f.stored(), response = await buy(server, f.pack.id, f.child.id);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { details: { reason: [reason] } } });
+      const after = await f.stored();
+      expect([after.invoices.length, after.sales.length, after.links.length]).toEqual([before.invoices.length, before.sales.length, before.links.length]);
+    };
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, first.data.invoiceId)));
+    await refusal('invoice_held');
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: false }).where(eq(invoices.id, first.data.invoiceId)));
+    const attempt = await factory('paymentAttempts', f.gymId, { invoiceId: first.data.invoiceId, amountCents: 35000, currency: 'USD', status: 'pending' });
+    await refusal('payment_processing');
+    await db.forGym(f.gymId, tx => tx.update(paymentAttempts).set({ status: 'failed' }).where(eq(paymentAttempts.id, attempt.id)));
+    // With the attempt settled the purchase continues the same invoice again.
+    expect((await bought(await buy(server, f.pack.id, f.child.id))).data.invoiceId).toBe(first.data.invoiceId);
+    expect((await f.stored()).invoices).toHaveLength(1);
+  });
+
+  it('leaves one unpaid sale when two purchases of a pack for a member run at once', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    let arrived = 0, release = () => {};
+    const both = new Promise<void>(resolve => { release = resolve; });
+    f.hooks.beforeSale = async () => { if (++arrived === 2) release(); await both; };
+    const responses = await Promise.all([buy(server, f.pack.id, f.child.id, uuidv7()), buy(server, f.pack.id, f.child.id, uuidv7())]);
+    f.hooks.beforeSale = async () => {};
+    const rows = await f.stored();
+    expect(rows.sales).toHaveLength(1);
+    expect(rows.invoices).toMatchObject([{ id: rows.sales[0]!.invoiceId, status: 'open' }]);
+    for (const response of responses) {
+      // Both then start a Checkout for that one invoice at once; the portal billing keeps only the newest link usable, so
+      // the start whose link the other revoked answers 404. Neither is a server error, and nothing is issued twice.
+      expect([200, 404, 409], await response.clone().text()).toContain(response.status);
+      if (response.status === 200) expect((await bought(response)).data.invoiceId).toBe(rows.sales[0]!.invoiceId);
+    }
   });
 
   it('lists only packs a household can buy, each with its taxed total, which its invoice charges', async () => {

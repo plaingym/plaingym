@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- PostgreSQL lock probes make the continued-sale race deterministic.
+import { eq, sql } from 'drizzle-orm';
 import { auditEvents, invoiceLineItems, invoices, members, privateLessonPackSales, privateLessonPacks, privateLessonTypes, taxRates,
   uuidv7 } from '@plaingym/db';
+// Test-only app-role pool, so the racing sales don't queue behind the lock holder for the test pool's two connections.
+// eslint-disable-next-line no-restricted-imports, database/system-tables
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { packsFixture } from './packs.fixture.test-helper.js';
@@ -79,5 +83,46 @@ describe('private lesson pack sale', () => {
     const stored = await rows(f.gymId);
     expect(stored.sales).toMatchObject([{ requestId, invoiceId: first.id }]);
     expect(stored.invoices).toHaveLength(1);
+  });
+
+  it('decides a household\'s continued sale with the member locked, so two at once leave one unpaid sale', async () => {
+    /** Two household sales of the pack to the member, started while a test transaction holds the member `FOR UPDATE`. */
+    async function race(f: Awaited<ReturnType<typeof packsFixture>>, continueUnpaid: boolean | undefined) {
+      const locked = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      const holder = database.forGym(f.gymId, async tx => {
+        await tx.select().from(members).where(eq(members.id, f.member.id)).for('update');
+        locked.resolve();
+        await release.promise;
+      });
+      await locked.promise;
+      // The test pool has two connections, one holding the lock: the sales get a pool of their own.
+      const connection = openConnection(database.appUrl, 4), sales = createPrivatePackSalesService({ ...f.base, scope: scopedDatabase(connection.db).forGym });
+      const input = { memberId: f.member.id, dueOn: '2027-03-01' };
+      const sell = () => sales.sell(f.context, f.pack.id, input,
+        { requestId: uuidv7(), householdId: f.home.id, ...(continueUnpaid === undefined ? {} : { continueUnpaid }) });
+      const sells = Promise.all([sell(), sell()]);
+      try {
+        await expect.poll(async () => {
+          // The second sale queues behind the first, so count every session of this database waiting on a lock.
+          // eslint-disable-next-line database/system-tables -- The gym connections are busy; inspect their waits from the system pool.
+          const blocked = await database.system.db.execute<{ count: number }>(sql`select count(*)::int as count from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`);
+          return blocked[0]!.count;
+        }, { timeout: 10_000, interval: 10 }).toBe(2);
+      } finally {
+        release.resolve();
+        await holder;
+        await sells.catch(() => undefined).finally(() => connection.close());
+      }
+      return sells;
+    }
+    const f = await packsFixture(database);
+    const [first, second] = await race(f, true);
+    expect(second.id).toBe(first.id);
+    expect((await rows(f.gymId)).sales).toMatchObject([{ invoiceId: first.id }]);
+    // Without the option each sale is its own.
+    const g = await packsFixture(database), separate = await race(g, undefined);
+    expect(separate[1].id).not.toBe(separate[0].id);
+    expect((await rows(g.gymId)).sales).toHaveLength(2);
   });
 });

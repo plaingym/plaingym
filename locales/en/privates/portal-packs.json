@@ -3,6 +3,7 @@
   "billingNotLive": "Online payments are off at this gym. Ask the gym to sell you a pack.",
   "notOnline": "This pack can't be paid by card. Ask the gym to sell it to you.",
   "processing": "A payment for this pack is still processing. Check Billing before buying it again.",
+  "held": "The gym is checking the invoice of your earlier purchase of this pack. Ask the gym about it.",
   "nav": "Private lesson packs",
   "title": "Private lesson packs",
   "description": "Buy a pack of private lessons and see the private lesson credits left.",

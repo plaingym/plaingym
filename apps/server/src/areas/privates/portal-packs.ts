@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { forGym, forHousehold, invoices, privateLessonPackSales, privateLessonPacks, privateLessonTypes, taxRates } from '@plaingym/db';
-import { createTranslator, type Clock, type MemberPermission } from '@plaingym/shared';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { forGym, forHousehold, privateLessonPacks, privateLessonTypes, taxRates } from '@plaingym/db';
+import { canMember, createTranslator, type Clock, type MemberPermission } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import * as c from '@plaingym/shared/contracts';
@@ -17,7 +17,7 @@ import type { CheckoutReturn } from '../billing/signed-link-checkout.js';
 import { householdReader } from '../portal/household.js';
 import type { PortalBillingService } from '../portal/billing.js';
 import { createPrivatePackCatalogService, packTaxIds, type PrivatePackCatalogService } from './packs.js';
-import type { PrivatePackSalesService } from './packs.sales.js';
+import { unpaidPortalSales, type PrivatePackSalesService } from './packs.sales.js';
 import messages from '../../../../../locales/en/privates/portal-packs.json' with { type: 'json' };
 
 const t = createTranslator({ 'privates/portal-packs': messages });
@@ -26,8 +26,6 @@ const t = createTranslator({ 'privates/portal-packs': messages });
  * packs page. The window is the billing page's own.
  */
 export const portalPackCheckout: CheckoutReturn = { successPath: '/l/return', cancelPath: '/portal/privates/packs', lifetimeMs: 23 * 60 * 60 * 1000 };
-/** An invoice in one of these states is still to be paid, so its sale is the one a repeated purchase continues. */
-const unpaid = ['open', 'past_due', 'processing'];
 
 export interface PortalPrivatePacksOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold; scope?: typeof forGym; clock?: Clock;
@@ -85,23 +83,6 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
         amountCents: pack.amountCents, totalCents, currency: packCurrency, expiryDays: pack.expiryDays }];
     });
   }
-  /**
-   * The household's latest unpaid portal sale (one with a request ID; the desk's have none) of the pack to the member, which
-   * a new request continues, unless the request ID was already used: that request answers as its own sale did.
-   */
-  async function unpaidSale(identity: PortalIdentity, memberId: string, packId: string, requestId: string) {
-    return scope(identity.gymId, async tx => {
-      const used = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales).where(eq(privateLessonPackSales.requestId, requestId));
-      if (used.length) return undefined;
-      const [row] = await tx.select({ invoiceId: invoices.id, status: invoices.status }).from(privateLessonPackSales)
-        .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
-        .where(and(eq(privateLessonPackSales.householdId, identity.householdId), eq(invoices.householdId, identity.householdId),
-          eq(privateLessonPackSales.memberId, memberId), eq(privateLessonPackSales.packId, packId), isNotNull(privateLessonPackSales.requestId),
-          inArray(invoices.status, unpaid)))
-        .orderBy(desc(privateLessonPackSales.createdAt), desc(privateLessonPackSales.id)).limit(1);
-      return row;
-    });
-  }
   return {
     async list(identity: PortalIdentity, input: unknown, timezone: string): Promise<c.PortalPrivatePacks> {
       const query = c.portalPrivatePacksQuerySchema.parse(input), resolved = await households.resolve(identity);
@@ -110,7 +91,15 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
       const row = await member(identity, id, id === resolved.memberId ? 'bookings.self' : 'bookings.household');
       const credits = await read(identity, queries => queries.privateCreditLots(id, clock.now()));
       // A cancelled member keeps their credits but is offered no packs: `buy` answers 404 for them.
-      const packs = row.status === 'cancelled' ? [] : await offered(identity.gymId, identity.householdId, localDate(clock.now(), timezone));
+      const catalogPacks = row.status === 'cancelled' ? [] : await offered(identity.gymId, identity.householdId, localDate(clock.now(), timezone));
+      // A purchase the payer left at Checkout is continued at its own invoice's amount, so the payer sees what it charges.
+      const continued = catalogPacks.length > 0 && canMember(resolved.role, 'billing.manage')
+        ? await scope(identity.gymId, tx => unpaidPortalSales(tx, { householdId: identity.householdId, memberId: id, packIds: catalogPacks.map(pack => pack.id) }))
+        : undefined;
+      const packs = catalogPacks.map(pack => {
+        const earlier = continued?.get(pack.id);
+        return earlier ? { ...pack, totalCents: earlier.invoice.amountCents } : pack;
+      });
       return c.portalPrivatePacksResponseSchema.shape.data.parse({ memberId: id, packs,
         credits: credits.map(row => ({ ...row, soonestExpiry: row.soonestExpiry?.toISOString() ?? null })) });
     },
@@ -122,16 +111,16 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
       const pack = await catalog.get(identity.gymId, id);
       const issue = cardChargeIssue(pack.amountCents, pack.currency);
       if (issue) paymentConflict(issue, t('privates/portal-packs:notOnline'));
-      // A purchase left at Checkout leaves its sale's invoice open: buying again pays that one, so nothing is issued twice.
-      // It is continued only while the pack is still one the portal offers; otherwise the sale below refuses the purchase
-      // (an archived pack or lesson type, another currency, a turned-off tax rate) and writes nothing.
-      const dueOn = localDate(clock.now(), timezone), found = await unpaidSale(identity, request.memberId, id, request.requestId);
-      const earlier = found && (await offered(identity.gymId, identity.householdId, dueOn)).some(offer => offer.id === id) ? found : undefined;
-      if (earlier?.status === 'processing') paymentConflict('payment_processing', t('privates/portal-packs:processing'));
+      // A purchase left at Checkout leaves its sale's invoice unpaid: the sale, with the member locked, answers that invoice
+      // instead of issuing another (or refuses while a payment of it is in flight or it is held for review). It is continued
+      // only while the pack is still one the portal offers; otherwise the sale refuses the purchase (an archived pack or
+      // lesson type, another currency, a turned-off tax rate) and writes nothing.
+      const dueOn = localDate(clock.now(), timezone);
+      const offeredNow = (await offered(identity.gymId, identity.householdId, dueOn)).some(offer => offer.id === id);
       // The sale rechecks, with the member locked, that they are still this household's and not cancelled, and that the
       // taxed total is card-payable; it refuses otherwise before anything commits.
-      const invoiceId = earlier?.invoiceId ?? (await options.sales().sell({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } }, id,
-        { memberId: request.memberId, dueOn }, { requestId: request.requestId, householdId: identity.householdId })).id;
+      const invoiceId = (await options.sales().sell({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } }, id,
+        { memberId: request.memberId, dueOn }, { requestId: request.requestId, householdId: identity.householdId, continueUnpaid: offeredNow })).id;
       return { started: await options.billing().pay(identity, invoiceId, portalPackCheckout), invoiceId };
     },
   };

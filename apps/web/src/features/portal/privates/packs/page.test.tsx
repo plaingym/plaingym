@@ -92,6 +92,12 @@ it('tells the payer to ask the gym when a pack\'s tax rate was turned off', asyn
   expect((await screen.findByRole('alert')).textContent).toBe('Ask the gym to sell you a pack.');
 });
 
+it('tells the payer to ask the gym while the invoice of an earlier purchase is held for review', async () => {
+  mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Held.', details: { reason: ['invoice_held'] } }, requestId: 'r' }, { status: 409 }) });
+  fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Ask the gym to sell you a pack.');
+});
+
 it('says a payment of the pack is still processing rather than starting another', async () => {
   mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Processing.', details: { reason: ['payment_processing'] } }, requestId: 'r' }, { status: 409 }) });
   fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));

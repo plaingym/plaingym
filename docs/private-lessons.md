@@ -413,9 +413,11 @@ only at the desk).
   portal's **Billing** page does, and the member gets the credits once it's paid. Each purchase carries a
   request ID, so a retried purchase finds the same sale and invoice instead of making another. Leaving
   Checkout returns to the packs page; the invoice stays open on the **Billing** page, and buying the same
-  pack for the same member again pays that invoice rather than issuing another (while a payment of it is
-  still processing, the purchase is refused). A pack sold at the desk is its own sale: buying it in the
-  portal issues a new one.
+  pack for the same member again pays that invoice rather than issuing another, also when two tabs buy it
+  at once. The payer's page then shows that pack at the amount of that invoice, which is what Checkout
+  charges, even after the gym changes the pack's price or taxes. While a payment of that invoice is still
+  processing, or the gym is checking the invoice, the purchase is refused and the page says why. A pack
+  sold at the desk is its own sale: buying it in the portal issues a new one.
 * **While billing is off** (Settings → Go live), a purchase is refused and the page asks the member to have
   the gym sell them a pack.
 
@@ -430,7 +432,8 @@ the page leaves them out. A cancelled member's list still shows their credits bu
 `billing_not_live` while billing is off, `pack_inactive` or `lesson_type_inactive` for an archived pack or
 lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for
 a price, or a total with tax, a card can't pay, `request_id_reused` for a request ID already used for
-another member or pack, and `payment_processing` while a payment of the member's unpaid purchase of the
-pack is processing. Each listed pack carries `amountCents` (its price) and `totalCents` (what its invoice
-charges with its taxes). A refused purchase issues no invoice, including when staff move the member to
+another member or pack, `payment_processing` while a payment of the member's unpaid purchase of the
+pack is processing, and `invoice_held` while that purchase's invoice is held for the gym's review. Each
+listed pack carries `amountCents` (its price) and `totalCents` (what its invoice charges with its taxes;
+for the payer, a pack with an unpaid purchase for that member shows that invoice's amount). A refused purchase issues no invoice, including when staff move the member to
 another household or cancel them while it runs.

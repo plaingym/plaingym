@@ -69,7 +69,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   A household buying for its own member (the portal) also gives `householdId`: the sale then answers 404 when the
   locked member is in another household or `cancelled` (and when a replayed sale billed another household), and
   refuses an issued total, taxes included, that a card can't pay (409 `below_minimum` / `off_step`), all before
-  anything commits. Staff sales leave it out.
+  anything commits. Staff sales leave it out. With both, `continueUnpaid` (the portal's `buy`) locks the member
+  `FOR UPDATE` instead and may answer the household's unpaid portal sale of the pack instead of selling; see
+  `portal-packs.ts`. `unpaidPortalSales(tx, { householdId, memberId, packIds })` reads, per pack, the household's latest
+  portal sale to the member whose invoice is still unpaid, with whether a payment attempt of it is `pending`.
 * `packs.credits.ts`: `createPrivatePackCredits()` (`grantPrivatePackCredits(gymId, invoiceId)` with the defaults).
   `grant` runs after any invoice is paid and returns at once for one that isn't a pack sale's. It locks the
   invoice then the member, needs `paid` or `partially_refunded` and no standing reversal of the sale (a reversal
@@ -114,12 +117,17 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   the member's usable credits per lesson type (`privateCreditLots`). `buy(identity, packId, { requestId, memberId }, timezone)`
   needs the payer and a member of the household who isn't `cancelled` (404 otherwise), refuses while billing is off
   (409 `billing_not_live`) and a price a card can't pay (409 `below_minimum` / `off_step`) before issuing anything.
-  While the household's latest portal sale (one with a request ID) of the same pack to the same member has its invoice
-  `open` or `past_due`, and the pack is still one `list` offers, a new request ID starts Checkout for that invoice
-  instead of selling again (409 `payment_processing`, writing nothing, while it is `processing`). Otherwise it sells
-  through `sell` with the request ID and the login's `householdId` (so a member moved or cancelled meanwhile, or a
-  taxed total a card can't pay, issues nothing), due the gym's local date. It starts the portal billing's Checkout
-  (`pay` with `portalPackCheckout`), whose cancel returns to `/portal/privates/packs`.
+  It sells through `sell` with the request ID and the login's `householdId` (so a member moved or cancelled meanwhile,
+  or a taxed total a card can't pay, issues nothing), due the gym's local date, and, while the pack is still one `list`
+  offers, `continueUnpaid`: with the member row locked `FOR UPDATE`, the sale reads the household's latest portal sale
+  (one with a request ID) of the same pack to the same member (`unpaidPortalSales`) and, while its invoice is `open`,
+  `past_due` or `processing`, answers that invoice instead of selling again, so two purchases at once leave one unpaid
+  sale. It refuses, writing nothing, with 409 `payment_processing` while that invoice is `processing` or has a
+  `pending` payment attempt, and 409 `invoice_held` while it is held for review. A pack no longer offered sells without
+  the option, so the sale refuses it. It starts the portal billing's Checkout (`pay` with `portalPackCheckout`), whose
+  cancel returns to `/portal/privates/packs`. For the payer, `list` gives a pack with such an unpaid sale that invoice's
+  amount as `totalCents`, which is what buying it again charges after a price or tax change; other logins see the
+  catalog's total.
 * `portal-packs.routes.ts`: the portal routes in `docs/private-lessons.md` (Buying a pack in the portal), registered
   with `moduleId: 'privates'` through the portal answer helper. A buy sets the same Checkout return cookie as the
   portal billing page (`setPortalCheckoutReturn`). `configurePortalPrivatePackSales(service)` selects the sale service.

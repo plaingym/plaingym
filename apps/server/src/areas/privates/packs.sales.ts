@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { eq } from 'drizzle-orm';
-import { databaseCode, forGym, households, invoices, members, privateLessonPackSales, privateLessonPacks, privateLessonPackTaxRates,
-  uuidv7, type Transaction } from '@plaingym/db';
-import { AppError } from '@plaingym/shared';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { databaseCode, forGym, households, invoices, members, paymentAttempts, privateLessonPackSales, privateLessonPacks,
+  privateLessonPackTaxRates, uuidv7, type Transaction } from '@plaingym/db';
+import { AppError, createTranslator } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -16,6 +16,35 @@ import { paymentConflict } from '../billing/payments.errors.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { memberWriteScope } from '../members/member-write.js';
 import { lockLessonType, packText as t } from './packs.js';
+import portalMessages from '../../../../../locales/en/privates/portal-packs.json' with { type: 'json' };
+
+const portalText = createTranslator({ 'privates/portal-packs': portalMessages });
+/** An invoice in one of these states is still to be paid, so its portal sale is the one a repeated purchase continues. */
+const unpaid = ['open', 'past_due', 'processing'];
+
+/**
+ * The household's latest unpaid portal sale (one with a request ID; the desk's have none) of each pack to the member: the
+ * sale's invoice, the household's own, still `open`, `past_due` or `processing`, and whether a payment attempt of that
+ * invoice is still `pending`. Keyed by pack ID; packs without one are left out.
+ */
+export async function unpaidPortalSales(tx: Transaction, query: { householdId: string; memberId: string; packIds: readonly string[] }) {
+  const found = new Map<string, { invoice: typeof invoices.$inferSelect; pendingAttempt: boolean }>();
+  if (!query.packIds.length) return found;
+  const rows = await tx.select({ packId: privateLessonPackSales.packId, invoice: invoices }).from(privateLessonPackSales)
+    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
+    .where(and(eq(privateLessonPackSales.householdId, query.householdId), eq(invoices.householdId, query.householdId),
+      eq(privateLessonPackSales.memberId, query.memberId), inArray(privateLessonPackSales.packId, [...query.packIds]),
+      isNotNull(privateLessonPackSales.requestId), inArray(invoices.status, unpaid)))
+    .orderBy(desc(privateLessonPackSales.createdAt), desc(privateLessonPackSales.id));
+  const latest = new Map<string, typeof invoices.$inferSelect>();
+  for (const row of rows) if (!latest.has(row.packId)) latest.set(row.packId, row.invoice);
+  if (!latest.size) return found;
+  const pending = new Set((await tx.select({ invoiceId: paymentAttempts.invoiceId }).from(paymentAttempts)
+    .where(and(inArray(paymentAttempts.invoiceId, [...latest.values()].map(invoice => invoice.id)), eq(paymentAttempts.status, 'pending'))))
+    .map(row => row.invoiceId));
+  for (const [packId, invoice] of latest) found.set(packId, { invoice, pendingAttempt: pending.has(invoice.id) });
+  return found;
+}
 
 export interface PrivatePackSalesOptions extends CatalogSettingsOptions {
   /** The runtime's publishing transitions, so a zero-total sale's paid effect is queued at once. */
@@ -30,6 +59,13 @@ export interface PrivatePackSaleRequest {
    * taxed total a card can't pay, since that household pays by card. Staff sales leave it out.
    */
   householdId?: string;
+  /**
+   * With both `householdId` and `requestId`: while the household's latest portal sale of the pack to the member is unpaid,
+   * answer that sale's invoice instead of selling again (409 `payment_processing` while a payment of it is in flight, 409
+   * `invoice_held` while it is held for review). Decided with the member row locked `FOR UPDATE`, so two purchases at once
+   * leave one unpaid sale.
+   */
+  continueUnpaid?: boolean;
 }
 
 /** The sale with this request ID, when it was made for the same member and pack; 409 `request_id_reused` otherwise. */
@@ -48,8 +84,9 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
   const scope = memberWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
   const settings = options.settings ?? gymSettingsAccessor;
   const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
-  async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest, sale: { requestId: string | undefined; householdId: string | undefined }, currency: string) {
-    const { requestId, householdId } = sale;
+  async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest,
+    sale: { requestId: string | undefined; householdId: string | undefined; continueUnpaid: boolean }, currency: string) {
+    const { requestId, householdId } = sale, continues = sale.continueUnpaid && householdId !== undefined && requestId !== undefined;
     return scope(context.gymId, async tx => {
       if (requestId) {
         const existing = await replayed(tx, requestId, request.memberId, packId);
@@ -62,7 +99,9 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
       // Household before member, as erasure locks them; then recheck the member didn't move while this waited.
       const household = (await tx.select({ id: households.id }).from(households).where(eq(households.id, recipient.householdId)).for('share'))[0];
       if (!household) throw new AppError('conflict', 'The household changed while waiting to save');
-      const member = (await tx.select().from(members).where(eq(members.id, request.memberId)).for('share'))[0];
+      // A purchase that may continue an unpaid sale takes the member exclusively, so two at once decide one after the other.
+      const memberQuery = tx.select().from(members).where(eq(members.id, request.memberId));
+      const member = (await (continues ? memberQuery.for('update') : memberQuery.for('share')))[0];
       if (!member) throw new AppError('conflict', 'The member changed while waiting to save');
       if (member.anonymizedAt || member.householdId !== household.id) notFound();
       // A household buys only for its own members as they are now, and not for a cancelled one (its list leaves them out).
@@ -72,6 +111,16 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
       if (!pack.active) paymentConflict('pack_inactive', t('privates/packs:inactive'));
       if (!type.active) paymentConflict('lesson_type_inactive', t('privates/packs:lessonTypeInactive'));
       if (pack.currency !== currency) paymentConflict('currency_mismatch', t('privates/packs:currencyMismatch'));
+      if (continues) {
+        // A purchase left at Checkout leaves its invoice unpaid: buying again pays that one, so nothing is issued twice.
+        const earlier = (await unpaidPortalSales(tx, { householdId: householdId!, memberId: request.memberId, packIds: [pack.id] })).get(pack.id);
+        if (earlier) {
+          if (earlier.invoice.status === 'processing' || earlier.pendingAttempt)
+            paymentConflict('payment_processing', portalText('privates/portal-packs:processing'));
+          if (earlier.invoice.needsReview) paymentConflict('invoice_held', portalText('privates/portal-packs:held'));
+          return { invoice: presentInvoice(earlier.invoice), replay: true };
+        }
+      }
       const links = async () => (await tx.select({ id: privateLessonPackTaxRates.taxRateId }).from(privateLessonPackTaxRates)
         .where(eq(privateLessonPackTaxRates.packId, pack.id))).map(row => row.id);
       const invoice = await issueOneOff(tx, context, clock, { householdId: member.householdId, currency: c.currencySchema.parse(pack.currency),
@@ -91,7 +140,7 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
     async sell(context: MutationContext, packId: string, input: unknown, sale: PrivatePackSaleRequest = {}) {
       const request = c.sellPrivatePackRequestSchema.parse(input), id = c.idSchema.parse(packId);
       const parsed = { requestId: sale.requestId === undefined ? undefined : c.idSchema.parse(sale.requestId),
-        householdId: sale.householdId === undefined ? undefined : c.idSchema.parse(sale.householdId) };
+        householdId: sale.householdId === undefined ? undefined : c.idSchema.parse(sale.householdId), continueUnpaid: sale.continueUnpaid === true };
       const { currency } = await settings.get(context.gymId);
       const issued = await issue(context, id, request, parsed, currency).catch(async (error: unknown) => {
         // Two sends of one request at once: the one that lost the request key finds the other's sale.
