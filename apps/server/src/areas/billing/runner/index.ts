@@ -193,16 +193,14 @@ export function createChargeRunner(options: RunnerOptions) {
         // The provider no longer has the saved method for this customer: charging it again can never work, so the
         // attempt fails once (no intent exists) and the invoice moves as for a decline. Other errors stay pending.
         if (!(error instanceof PaymentMethodUnusable)) throw error;
-        // Collection may have changed during the read, as before confirming: then the attempt only closes, and the
-        // method stays for the next eligible charge to meet.
-        const ok = await eligible(), enabled = (await options.settings.get(gymId)).billingEnabled;
-        if (!ok || !enabled) {
-          await abandon();
-          return skipped(enabled ? 'collection_changed' : 'billing_disabled');
-        }
+        // The transition rechecks collection under its locks: if billing went off or collection changed, the attempt
+        // only closes and the method stays for the next eligible charge to meet. Recorded: the attempt failed and the
+        // method was revoked, but the invoice couldn't move (paid meanwhile, say).
         const failed = await options.transitions.cardFailed(context, { invoiceId, attemptId: attempt.id, paymentIntentId: null, outcome: 'method_unusable' });
+        if (failed.outcome === 'applied' || failed.outcome === 'recorded') return { status: 'failed' };
+        if (failed.outcome === 'abandoned') return skipped(failed.reason ?? 'collection_changed');
         // A reconciler that abandoned the attempt first leaves nothing changed.
-        return failed.outcome === 'applied' ? { status: 'failed' } : skipped('reservation_lost');
+        return skipped('reservation_lost');
       }
       const saved = await scope(gymId, async tx => {
         const changed = await tx.update(paymentAttempts).set({ paymentIntentId: intent.id }).where(and(

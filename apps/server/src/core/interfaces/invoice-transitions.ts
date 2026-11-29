@@ -38,7 +38,12 @@ export interface CardFailure {
    * cancelling a requires_action attempt gets intent_canceled and moves the invoice as a failure without queueing a
    * second dunning notice; any other cancellation gets intent_canceled and is a decline.
    * method_unusable (the provider no longer has the saved method for the customer) fails a still-pending attempt with
-   * declineCode method_unusable and is a decline; an attempt no longer pending ignores it.
+   * declineCode method_unusable and is a decline; an attempt no longer pending ignores it. Under its locks it first
+   * rechecks that billing is on, the invoice needs no review and has no open Checkout, the household's customer is the
+   * attempt's and the attempt's saved method is still saved; otherwise it abandons the attempt (create_abandoned),
+   * revokes nothing, leaves the invoice as it is and answers abandoned with a reason. An invoice that can't move
+   * (terminal, a later attempt, another intent processing) has the attempt recorded and
+   * the method revoked, and answers recorded.
    * The adapter normalizes every authentication_required shape to requires_action. */
   readonly outcome: 'failed' | 'requires_action' | 'canceled' | 'method_unusable' | BankFailureCode;
 }
@@ -77,8 +82,11 @@ export interface ProcessorRefundTransition {
   readonly missingRefunds?: readonly string[];
 }
 export interface InvoiceTransitionResult {
-  readonly outcome: 'applied' | 'ignored' | 'duplicate_payment';
+  /** recorded and abandoned come only from cardFailed with outcome method_unusable (see CardFailure.outcome). */
+  readonly outcome: 'applied' | 'ignored' | 'duplicate_payment' | 'recorded' | 'abandoned';
   readonly invoice: InvoiceSnapshot;
+  /** Why an abandoned attempt was abandoned: billing turned off, or the invoice's collection changed. */
+  readonly reason?: 'collection_changed' | 'billing_disabled';
 }
 /**
  * The sole invoice-state writer. Implementations atomically deduplicate, audit,
@@ -316,10 +324,13 @@ export class FakeInvoiceTransitions implements InvoiceTransitions {
           || request.outcome === 'method_unusable' ? { declineCode: request.outcome } : {}) });
     const latest = Math.max(...[...this.#attempts.values()].filter((item) => item.gymId === context.gymId
       && item.invoiceId === invoice.id).map((item) => item.number));
-    if (terminal.has(invoice.status) || attempt.number < latest || alreadyResolved) return this.#result('ignored', invoice);
+    // An unusable method's attempt is recorded above even when the invoice can't move. This fake doesn't model
+    // households, saved methods or settings, so it never abandons one as the real transition's recheck can.
+    const unmoved = request.outcome === 'method_unusable' ? 'recorded' : 'ignored';
+    if (terminal.has(invoice.status) || attempt.number < latest || alreadyResolved) return this.#result(unmoved, invoice);
     const key = scopedKey(context.gymId, invoice.id);
     if (invoice.status === 'processing' && attempt.status !== 'processing' && this.#processingHistory.get(key)?.at(-1) !== request.paymentIntentId)
-      return this.#result('ignored', invoice);
+      return this.#result(unmoved, invoice);
     const bankCode = request.outcome === 'insufficient_funds' || request.outcome === 'payment_method_unusable' ? request.outcome : undefined;
     return this.#failInvoice(context.gymId, invoice, bankCode, request.outcome === 'canceled' && attempt.status === 'requires_action');
   }

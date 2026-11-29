@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import { and, asc, eq, gte, notInArray } from 'drizzle-orm';
-import { auditEvents, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- One test holds a settings save open and reads backend PIDs to verify the failure waits for it.
+import { and, asc, eq, gte, notInArray, sql } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row the way a settings save does.
+import { auditEvents, gyms, households, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
@@ -313,7 +315,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       await factory('paymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_second', isDefault: false });
       await states[state](f);
       const before = (await f.read()).invoice;
-      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'ignored' });
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'recorded' });
       const rows = await f.read();
       expect(rows.attempts.find(a => a.id === f.attempt.id)).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
       expect(rows.invoice).toEqual(before);
@@ -323,14 +325,65 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(saved.find(m => m.processorId === 'pm_test')).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
       expect(saved.find(m => m.processorId === 'pm_second')).toMatchObject({ revokedAt: null, isDefault: true });
     });
-    it('writes no unsaved bank debit audit when the method row is gone', async () => {
-      const { f, request } = await unusable();
-      await db.forGym(f.gymId, tx => tx.delete(paymentMethods));
-      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'applied' });
+    const changes = {
+      needs_review: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, f.invoice.id))),
+      checkout: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: 'cs_test' }).where(eq(invoices.id, f.invoice.id))),
+      customer_changed: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_other' })
+        .where(eq(households.id, f.household.id))),
+      method_revoked: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ revokedAt: f.clock.now(), isDefault: false })),
+      method_gone: (f: Fixture) => db.forGym(f.gymId, tx => tx.delete(paymentMethods)),
+      billing_disabled: (f: Fixture) => db.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled: false }).where(eq(gyms.id, f.gymId))),
+    } as const;
+    it.each(Object.keys(changes) as (keyof typeof changes)[])('only closes the attempt when %s under the locks', async change => {
+      const { f, methods, request } = await unusable();
+      await changes[change](f);
+      const before = await f.read(), saved = await methods();
+      expect(await f.transitions.cardFailed(f.context, request))
+        .toMatchObject({ outcome: 'abandoned', reason: change === 'billing_disabled' ? 'billing_disabled' : 'collection_changed' });
       const rows = await f.read();
-      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'method_unusable' });
-      expect(rows.audits.filter(a => a.action === 'billing.payment_method.unsaved_revoked')).toEqual([]);
-      expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toEqual([]);
+      expect(rows.attempts).toMatchObject([{ id: f.attempt.id, status: 'failed', declineCode: 'create_abandoned', resolvedAt: f.clock.now() }]);
+      expect(rows.audits.filter(a => a.action === 'billing.runner.create_abandoned'))
+        .toMatchObject([{ targetType: 'payment_attempt', targetId: f.attempt.id, after: { invoiceId: f.invoice.id } }]);
+      expect(rows.audits.filter(a => ['billing.payment_method.revoked', 'billing.payment_method.unsaved_revoked', 'billing.attempt.resolved',
+        effectCreated, 'billing.invoice.payment_failed'].includes(a.action))).toEqual([]);
+      expect(rows.invoice).toEqual(before.invoice);
+      expect(await methods()).toEqual(saved);
+      expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'ignored' });
+      expect(await f.read()).toEqual(rows);
+    });
+    it('sees billing turned off by a settings save that held the gym row when it started', async () => {
+      const { f, methods, request } = await unusable();
+      const locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();
+      const holder = db.forGym(f.gymId, async tx => {
+        // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
+        const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+        await tx.update(gyms).set({ billingEnabled: false }).where(eq(gyms.id, f.gymId));
+        locked.resolve(pid);
+        await release.promise;
+      });
+      const pid = await locked.promise;
+      let finished = false;
+      const failing = f.transitions.cardFailed(f.context, request).finally(() => { finished = true; });
+      try {
+        let sawWait = false;
+        const deadline = Date.now() + 5000;
+        while (!sawWait && !finished && Date.now() < deadline) {
+          // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+          sawWait = (await db.system.db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`))[0]!.n > 0;
+          if (!sawWait) await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        expect(sawWait).toBe(true);
+        expect(finished).toBe(false);
+      } finally {
+        release.resolve();
+      }
+      await holder;
+      expect(await failing).toMatchObject({ outcome: 'abandoned', reason: 'billing_disabled', invoice: { status: 'open' } });
+      const rows = await f.read();
+      expect(rows.invoice.status).toBe('open');
+      expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'create_abandoned' });
+      expect((await methods())[0]).toMatchObject({ revokedAt: null, isDefault: true });
     });
     it('still records one unsaved bank debit revocation for a bank code with no saved row', async () => {
       const f = await fixture();
@@ -1684,7 +1737,11 @@ invoiceTransitionsContract('invoice transitions with real PostgreSQL', async opt
   // The void contract starts with a payable invoice, so refusals can name its outstanding collection.
   await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'open' }).where(eq(invoices.id, f.invoice.id)));
   if (options?.packSale) await factory('classPackSales', f.gymId, { memberId: f.member.id, householdId: f.household.id, invoiceId: f.invoice.id });
-  if (options?.noIntent) await db.forGym(f.gymId, tx => tx.update(paymentAttempts).set({ paymentIntentId: null }).where(eq(paymentAttempts.id, f.attempt.id)));
+  if (options?.noIntent) {
+    await db.forGym(f.gymId, tx => tx.update(paymentAttempts).set({ paymentIntentId: null }).where(eq(paymentAttempts.id, f.attempt.id)));
+    // The unusable method's recheck finds the attempt's saved method.
+    await factory('paymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_test', isDefault: true });
+  }
   if (options?.checkout) await db.forGym(f.gymId, tx => tx.update(invoices).set({
     checkoutSessionId: options.checkout!.checkoutSessionId ?? null,
     checkoutExpiresAt: options.checkout!.checkoutExpiresAt ? new Date(options.checkout!.checkoutExpiresAt) : null,

@@ -229,22 +229,30 @@ failed adoption audit, or billing being disabled, immediately marks the unstarte
 attempt `failed` with `create_abandoned`.
 Once create starts, an unknown result stays pending for reconciliation. The one
 exception is `PaymentMethodUnusable`: the provider no longer has the saved method
-for the customer, so no intent exists and none ever could. The runner first rechecks
-the invoice, household, saved method and `billingEnabled`, as it does before
-confirming: when any changed during the read, it marks the attempt `failed` with
-`create_abandoned` (with its audit), leaves the method and the invoice as they are,
-and answers `billing_disabled` (billing turned off wins) or `collection_changed`.
-Otherwise it applies the failure through the transitions' `cardFailed` with outcome
-`method_unusable` and no intent ID and answers `failed`: the attempt fails once with
-that code, the saved method is revoked, and the invoice moves as for a decline (a
-cycle invoice goes past due and into dunning; a staff-charged one-off stays open
-with one notice). When `cardFailed` doesn't apply the failure, the runner answers
-`reservation_lost`: either a reconciler had already abandoned the attempt, which
-then keeps its code and revokes nothing, or the invoice was paid or voided (or
-another attempt or intent took over) after the recheck, which still records the
-attempt `method_unusable` and revokes the method but leaves the invoice. That attempt
-counts as attempted, so the next daily run answers `already_attempted`, and a
-retry finds the household's next active card or answers `no_saved_card`. Every
+for the customer, so no intent exists and none ever could. The runner passes it
+straight to the transitions' `cardFailed` with outcome `method_unusable` and no
+intent ID, which rechecks under its own locks (the gym row, the invoice, the
+household) that billing is on, the invoice needs no review and has no open
+Checkout, the household's customer is the attempt's and the saved method is still
+saved. The runner answers by its outcome:
+
+* `abandoned`: something changed during the read. The attempt is marked `failed`
+  with `create_abandoned` (with its audit), the method and the invoice stay as they
+  are, and the runner answers the reason, `billing_disabled` (billing turned off
+  wins) or `collection_changed`.
+* `applied`: the attempt fails once with that code, the saved method is revoked,
+  and the invoice moves as for a decline (a cycle invoice goes past due and into
+  dunning; a staff-charged one-off stays open with one notice). The runner answers
+  `failed`.
+* `recorded`: the invoice was paid or voided (or another attempt or intent took
+  over) after the read. The attempt is still recorded `method_unusable` and the
+  method revoked, but the invoice stays as it is. The runner answers `failed`.
+* `ignored`: a reconciler had already abandoned the attempt, which keeps its code
+  and revokes nothing. The runner answers `reservation_lost`.
+
+A failed attempt counts as attempted, so the next daily run answers
+`already_attempted`, and a retry finds the household's next active card or answers
+`no_saved_card`. Every
 other create or confirm error is still abandoned by reconciliation and tried again.
 The intent ID is saved
 only if the attempt is still pending, unresolved and has no ID. A worker losing

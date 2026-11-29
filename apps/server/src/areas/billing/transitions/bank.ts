@@ -32,9 +32,10 @@ export async function bankAttemptsExhausted(tx: Transaction, invoice: InvoiceRow
 /** `anyType` revokes a saved card too: the processor no longer has the method for the customer, whatever its type. */
 export async function revokeBankMethod(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, processorId: string,
   anyType = false) {
-  // Lock order: gym settings (key share; the caller takes them before the invoice for an unusable method, so this is a
-  // second take), invoice (caller), household, as staff default changes, card removal and the Stripe key switch take the
-  // gym before households, and the key switch's test-to-live clear takes the gym before invoices.
+  // Lock order: gym settings (key share; the caller already holds the gym row before the invoice, as a share lock for an
+  // unusable method and as key share for the bank code payment_method_unusable, so this is a second take), invoice
+  // (caller), household, as staff default changes, card removal and the Stripe key switch take the gym before
+  // households, and the key switch's test-to-live clear takes the gym before invoices.
   await holdGymSettings(tx, context.gymId);
   await tx.select({ id: households.id }).from(households).where(eq(households.id, invoice.householdId)).for('update');
   const [removed] = await tx.update(paymentMethods).set({ revokedAt: clock.now(), isDefault: false }).where(and(
@@ -44,8 +45,9 @@ export async function revokeBankMethod(tx: Transaction, context: MutationContext
     // A saved row may have already been revoked.
     const [saved] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
       eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, processorId)));
-    // A missing row has nothing to revoke. The unsaved-debit audit names a bank debit, so only the bank codes write it.
-    if (saved || anyType) return;
+    // A missing row has nothing to revoke, but its audit keeps a later webhook from saving the method again. With
+    // anyType the method's type is unknown; the webhook's save reads the audit only for a method that isn't a card.
+    if (saved) return;
     const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
       eq(auditEvents.action, unsavedBankRevoked), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, invoice.householdId)));
     if (!revocations.some(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === processorId))

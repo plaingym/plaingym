@@ -36,7 +36,13 @@ are implemented here.
   fake fixture. Outcome method_unusable (the provider no longer has the saved
   method for the customer) is the only one that takes a null intent ID: it fails a
   still-pending attempt with declineCode method_unusable as a decline, and an
-  attempt no longer pending ignores it. Refunds reserve pending amounts and only successful refunds change
+  attempt no longer pending ignores it. It alone answers two more outcomes:
+  abandoned (with a reason, billing_disabled or collection_changed), when its
+  recheck under the transition's locks finds billing off or collection changed and
+  it only closes the attempt, and recorded, when the attempt is recorded but the
+  invoice can't move (paid, void, superseded or another intent processing). The
+  in-memory fake answers recorded where the real one does but never abandoned: it
+  doesn't model households, saved methods or settings. Refunds reserve pending amounts and only successful refunds change
   the invoice's refund state, with one backward move: a processor refund that fails
   after it succeeded (same processor ID) releases its amount, recomputes the
   invoice's refund status (back to partially refunded or paid) and notifies staff.

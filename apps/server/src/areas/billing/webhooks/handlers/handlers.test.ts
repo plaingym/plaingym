@@ -504,14 +504,15 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
       expect(updates).toEqual([]);
     }
   });
-  it('never saves a bank account revoked before it was saved', async () => {
+  // A method of any type (an unusable saved method) or a bank debit's: the audit is written for both.
+  it.each([false, true])('never saves a bank account revoked before it was saved (any type: %s)', async anyType => {
     const f = await fixture(), id = 'pm_usbank_6789', setupRef = { kind: 'setup' as const, id: 'seti_bank' };
     setup(f, setupRef.id, id);
     const method = f.transport.objects.get(id)!;
     method.us_bank_account = { last4: null };
     await f.run('setup_intent.succeeded', setupRef);
     const revoke = () => db.forGym(f.gymId, tx => revokeBankMethod(tx, { gymId: f.gymId, actor: { kind: 'system' } },
-      f.clock, f.invoice, id));
+      f.clock, f.invoice, id, anyType));
     await Promise.all([revoke(), revoke()]);
     const revoked = await f.read();
     expect(revoked.audits.filter(row => row.action === 'billing.payment_method.unsaved_revoked')).toMatchObject([

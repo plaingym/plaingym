@@ -49,8 +49,9 @@ export function snapshot(row: InvoiceRow): InvoiceSnapshot {
     status: row.status as InvoiceSnapshot['status'], amountCents: row.amountCents, currency: row.currency as InvoiceSnapshot['currency'],
     paidAt: row.paidAt?.toISOString() ?? null };
 }
-export function result(outcome: InvoiceTransitionResult['outcome'], row: InvoiceRow): InvoiceTransitionResult {
-  return { outcome, invoice: snapshot(row) };
+export function result(outcome: InvoiceTransitionResult['outcome'], row: InvoiceRow,
+  reason?: InvoiceTransitionResult['reason']): InvoiceTransitionResult {
+  return { outcome, invoice: snapshot(row), ...(reason ? { reason } : {}) };
 }
 export async function lockInvoice(tx: Transaction, id: string): Promise<InvoiceRow> {
   const row = (await tx.select().from(invoices).where(eq(invoices.id, id)).for('update'))[0] ?? notFound();

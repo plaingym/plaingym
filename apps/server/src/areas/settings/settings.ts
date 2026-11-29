@@ -63,6 +63,15 @@ export async function readBillingRules(tx: Transaction, gymId: string) {
   if (!row) throw new AppError('not_found', 'Gym not found');
   return billingRulesSchema.parse(row);
 }
+/**
+ * Whether billing is on, with the gym row share-locked until `tx` ends: a settings save that turns billing off either
+ * committed before this read or waits for `tx`.
+ */
+export async function readBillingEnabled(tx: Transaction, gymId: string) {
+  const [row] = await tx.select({ billingEnabled: gyms.billingEnabled }).from(gyms).where(eq(gyms.id, gymId)).for('share');
+  if (!row) throw new AppError('not_found', 'Gym not found');
+  return row.billingEnabled;
+}
 /** Read under a caller's session lock (waitlist promotion) without nesting gym scopes. */
 export async function readBookingRules(tx: Transaction, gymId: string) {
   const [row] = await tx.select({ bookingWindowDays: gyms.bookingWindowDays, cancellationCutoffMinutes: gyms.cancellationCutoffMinutes }).from(gyms).where(eq(gyms.id, gymId));

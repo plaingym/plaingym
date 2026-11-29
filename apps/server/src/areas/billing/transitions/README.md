@@ -169,15 +169,28 @@ queues no new failed-payment notice, for both one-off and recurring invoices. Ne
 cancelled intent can later record a success or another outcome. `method_unusable`
 (the processor no longer has the saved method for the customer, reported before any
 intent exists) is the only outcome that takes a `null` intent ID; any other outcome
-with one is refused. It takes the gym settings lock before the invoice, ends only an
-attempt still `pending` (one already resolved or abandoned answers `ignored` and keeps
-its code), records `failed` with `method_unusable`, and at once revokes the saved
-method whatever its type with `revokeBankMethod` (the household's next active card
-becomes the default), also when the invoice is terminal, a later attempt supersedes
-this one, or another intent is processing, none of which moves the invoice. A missing
-saved row has nothing to revoke and writes no audit (the bank codes' unsaved-debit
-audit stays theirs). Otherwise it moves the invoice as a card decline, with the existing failed-payment
-notice; it doesn't stop retries as the bank codes do, and a bank attempt it fails
+with one is refused. It reads `billingEnabled` with the gym row share-locked before
+the invoice (a settings save turning billing off either committed first or waits),
+and ends only an attempt still `pending` (one already resolved or abandoned answers
+`ignored` and keeps its code). It then locks the household and rechecks what the
+runner read before calling it: billing on, the invoice not held for review and with
+no open Checkout, the household's customer the attempt's, and the attempt's saved
+method still saved. When any of these fails it marks the attempt `failed` with
+`create_abandoned` (with the runner's `billing.runner.create_abandoned` audit),
+revokes nothing, leaves the invoice and its effects as they are, and answers
+`abandoned` with the reason `billing_disabled` or `collection_changed` (`ignored` if a
+reconciler closed the attempt meanwhile). Otherwise it
+records `failed` with `method_unusable` and at once revokes the saved method whatever
+its type with `revokeBankMethod` (the household's next active card becomes the
+default). When the invoice is terminal, a later attempt supersedes this one, or
+another intent is processing, none of which moves the invoice, it answers `recorded`.
+`revokeBankMethod` called with any type (`anyType`) writes the unsaved-revocation
+audit, as the bank codes do, when it finds no saved row at all, so a later webhook
+doesn't save a bank method of that ID again (the webhook reads it only for a method
+that isn't a card). `cardFailed` never reaches that case: its recheck has already
+abandoned an attempt whose method row is gone. Otherwise it moves the invoice
+as a card decline, with the existing failed-payment notice, and answers `applied`; it
+doesn't stop retries as the bank codes do, and a bank attempt it fails
 isn't one of the three failed debits that stop bank collection. `applyChargeOutcome`
 records a cancelled intent that carries a processor Charge (`latestChargeId`) as a
 decline first: its confirmation reached the card and was declined before the

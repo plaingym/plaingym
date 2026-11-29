@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, isNull, or } from 'drizzle-orm';
-import { auditEvents, forGym, invoices, paymentAttempts, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, forGym, households, invoices, paymentAttempts, paymentMethods, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
@@ -11,11 +11,11 @@ import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { bankAttemptsExhausted, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
 import { logError, logWarn } from '../../../core/log.js';
-import { holdGymSettings, readBillingRules } from '../../settings/settings.js';
+import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
-import { accepted, audit, canceledAttempt, confirmAbandoned, effect, lockInvoice, paymentRecorded, recorded, result, snapshot, terminal,
+import { accepted, audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, recorded, result, snapshot, terminal,
   type InvoiceRow } from './store.js';
 
 export interface TransitionOptions {
@@ -101,6 +101,19 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       await effect(tx, context, clock, { kind: 'receipt', invoiceId: invoice.id, paymentId: request.paymentId });
       return result('applied', paid);
     });
+  }
+  /**
+   * The invoice no longer collects with this attempt's customer and saved method: it needs review, a Checkout is open,
+   * the household's customer changed, or the method is no longer saved. Locks the household after the invoice, the
+   * order the method's revocation takes them in.
+   */
+  async function collectionChanged(tx: Transaction, invoice: InvoiceRow, row: typeof paymentAttempts.$inferSelect) {
+    const [home] = await tx.select({ stripeCustomerId: households.stripeCustomerId }).from(households)
+      .where(eq(households.id, invoice.householdId)).for('update');
+    const [method] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
+      eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, row.savedPaymentMethod),
+      isNull(paymentMethods.revokedAt)));
+    return invoice.needsReview || invoice.checkoutSessionId !== null || home?.stripeCustomerId !== row.stripeCustomerId || !method;
   }
   async function resolveAttempt(tx: Transaction, context: MutationContext, row: typeof paymentAttempts.$inferSelect,
     status: string, declineCode: string | null) {
@@ -223,12 +236,28 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       const unusable = request.outcome === 'method_unusable';
       if (request.paymentIntentId === null && !unusable) conflict('Invalid payment outcome');
       return scope(context.gymId, async tx => {
-        // The gym first, as the Stripe key switch's clear takes the gym before invoices.
-        if (request.outcome === 'payment_method_unusable' || unusable) await holdGymSettings(tx, context.gymId);
+        // The gym first, as the Stripe key switch's clear takes the gym before invoices. For an unusable method the
+        // share lock also keeps billing from being turned off until this commits.
+        const enabled = unusable ? await readBillingEnabled(tx, context.gymId) : true;
+        if (request.outcome === 'payment_method_unusable') await holdGymSettings(tx, context.gymId);
         const invoice = await lockInvoice(tx, request.invoiceId);
         const row = await attempt(tx, invoice, request.paymentIntentId, request.attemptId) ?? notFound();
         // An unusable method ends only an attempt still pending: one a reconciler already abandoned keeps its outcome.
         if (unusable && row.status !== 'pending') return result('ignored', invoice);
+        // The runner reported an unusable method after its own reads: recheck, under these locks, that the invoice still
+        // collects with the attempt's customer and saved method. If not, only close the attempt; the method stays.
+        if (unusable) {
+          const changed = await collectionChanged(tx, invoice, row);
+          if (!enabled || changed) {
+            const closed = await tx.update(paymentAttempts).set({ status: 'failed', declineCode: createAbandoned, resolvedAt: clock.now() })
+              .where(and(eq(paymentAttempts.id, row.id), eq(paymentAttempts.status, 'pending'),
+                isNull(paymentAttempts.paymentIntentId), isNull(paymentAttempts.resolvedAt))).returning();
+            // A reconciler that closed the attempt meanwhile keeps its outcome, as above.
+            if (!closed.length) return result('ignored', invoice);
+            await audit(tx, context, clock, 'billing.runner.create_abandoned', 'payment_attempt', row.id, { invoiceId: invoice.id });
+            return result('abandoned', invoice, enabled ? 'collection_changed' : 'billing_disabled');
+          }
+        }
         // A terminal invoice never moves, and an attempt already resolved on it stays as recorded. One still unresolved
         // (a charge that crossed a manual payment, say) is closed below, so reconciliation stops listing it.
         if (terminal(invoice) && !['pending', 'processing', 'requires_action'].includes(row.status)) return result('ignored', invoice);
@@ -253,9 +282,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (unusable) await revokeBankMethod(tx, context, clock, invoice, row.savedPaymentMethod, true);
         const latest = (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id))
           .orderBy(desc(paymentAttempts.attemptNumber)).limit(1))[0]!;
-        if (terminal(invoice) || row.attemptNumber < latest.attemptNumber || alreadyResolved) return result('ignored', invoice);
+        // The unusable method's attempt and revocation above are recorded even when the invoice can't move.
+        const unmoved = unusable ? 'recorded' : 'ignored';
+        if (terminal(invoice) || row.attemptNumber < latest.attemptNumber || alreadyResolved) return result(unmoved, invoice);
         if (invoice.status === 'processing' && row.status !== 'processing' && (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId)
-          return result('ignored', invoice);
+          return result(unmoved, invoice);
         // The method was revoked above: move the invoice as a decline.
         if (unusable) return failedInvoice(tx, context, invoice, row.id, undefined, undefined, false);
         return failedInvoice(tx, context, invoice, row.id, bankCode, row.savedPaymentMethod,

@@ -618,7 +618,7 @@ export function invoiceTransitionsContract(name: string, create: (options?: { pa
       await h.transitions.manualPayment(h.context, h.manual);
       const before = await h.read();
       expect(before.invoice).toBe('paid');
-      expect(await h.transitions.cardFailed(h.context, unusable(h))).toMatchObject({ outcome: 'ignored', invoice: { status: 'paid' } });
+      expect(await h.transitions.cardFailed(h.context, unusable(h))).toMatchObject({ outcome: 'recorded', invoice: { status: 'paid' } });
       const after = await h.read();
       expect(after.invoice).toBe('paid');
       expect(after.effects).toEqual(before.effects);
