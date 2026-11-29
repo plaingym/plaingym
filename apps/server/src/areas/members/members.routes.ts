@@ -18,6 +18,8 @@ import { releaseFiles } from '../../infra/storage/release.js';
 import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob } from './erasure-redaction.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { recordErasureDetach } from '../billing/payments.mutations.js';
+import type { PrivateCancellation } from '../privates/cancel.js';
+import { cancelForErasedMember } from '../privates/erasure.js';
 
 function mutation(context: RequestContext) {
   if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Resource not found');
@@ -46,6 +48,8 @@ type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymI
   redactCustomer?: (gymId: string, customerId: string) => Promise<void>;
   /** Gym-scoped Payments.clearCustomerEmail; the job checks the local household link before calling it. */
   clearBillingEmail?: ClearBillingEmail;
+  /** Cancels the erased member's upcoming private lessons; the runtime's private lesson cancellation by default. */
+  privateCancellation?: Pick<PrivateCancellation, 'cancel'>;
   /** Erasure commits its cleanup jobs with it: without a queue the erasure route refuses (`unavailable`) before erasing. */
   jobs?: Pick<Jobs, 'enqueue'> & Partial<JobRecovery> };
 export { redactCustomerJob, releaseErasedFilesJob };
@@ -121,11 +125,11 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
       return { data: photos ? await photos.update(mutation(ctx), p.memberId!, input) : await service.updateMember(mutation(ctx), p.memberId!, input) };
     }),
     jsonRoute(contracts.anonymizeMember, async (ctx, p, _q, b) => {
-      const { revision } = c.anonymizeMemberRequestSchema.parse(b), { service, uploadsFor, detachCard, redactCustomer, jobs, clock, scope } = current();
+      const { revision } = c.anonymizeMemberRequestSchema.parse(b), { service, uploadsFor, detachCard, redactCustomer, jobs, clock, scope, privateCancellation } = current();
       // The erasure commits its cleanup jobs with it, so it never runs without a queue.
       if (!jobs) throw new AppError('unavailable', 'Erasure is not configured');
-      const gymId = ctx.gym.gymId, memberId = p.memberId!;
-      const { member, householdId, householdErased, files, revokedCards, freedSessionIds, erasedCustomerId } = await service.eraseMember(mutation(ctx), memberId, { revision },
+      const gymId = ctx.gym.gymId, memberId = p.memberId!, erasing = mutation(ctx);
+      const { member, householdId, householdErased, files, revokedCards, freedSessionIds, erasedCustomerId } = await service.eraseMember(erasing, memberId, { revision },
         { jobs, timezone: ctx.gym.timezone });
       await revokeInvitations(gymId, householdId, memberId, householdErased);
       // The erasure and its detach, release and redaction jobs have committed. Each immediate attempt below is a head start on
@@ -152,6 +156,8 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
       ]);
       // Waitlist promotion comes last, and one session's failure neither stops the others nor fails the committed erasure.
       await promoteFreedPlaces(gymId, memberId, freedSessionIds, 'members.erasure.promotion_failed', clock);
+      // Then the member's upcoming private lessons are cancelled as the gym's: each failure is logged and the erasure stands.
+      await cancelForErasedMember(gymId, memberId, { userId: erasing.actor.userId, cancellation: privateCancellation, scope, clock });
       return { data: member };
     }),
     jsonRoute(contracts.deleteMember, async (ctx, p, _q, b) => {

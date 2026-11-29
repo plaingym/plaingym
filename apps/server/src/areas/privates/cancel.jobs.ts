@@ -58,7 +58,8 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       ? returnedInvoiceOutcome(row.invoiceStatus) : notice.outcome;
     let failure: unknown;
     const attempt = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (error) { failure ??= error; } };
-    if (row.memberEmail) {
+    if (notice.memberNotice === false) logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'erasure' });
+    else if (row.memberEmail) {
       const to = row.memberEmail.trim();
       await attempt(async () => deliveries.send(gymId, key + ':booker',
         new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),

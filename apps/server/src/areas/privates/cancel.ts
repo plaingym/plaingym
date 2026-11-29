@@ -32,7 +32,8 @@ export const privateVoidKey = (bookingId: string) => `privates.booking.void:${bo
 export const privateCancelNoticeKey = (bookingId: string) => `privates.booking.cancelled:${bookingId}`;
 /** Job payloads carry identifiers only. Read from stored jobs: a newer release may add keys, which this one ignores. */
 export const privateBookingJobPayload = z.object({ bookingId: idSchema });
-export const privateCancelNoticePayload = z.object({ bookingId: idSchema, outcome: privateCancelOutcomeSchema });
+/** `memberNotice: false` (a member's erasure) sends the student nothing; absent, the student's email goes as usual. */
+export const privateCancelNoticePayload = z.object({ bookingId: idSchema, outcome: privateCancelOutcomeSchema, memberNotice: z.literal(false).optional() });
 
 type Terms = Pick<PrivateBookingRow, 'status' | 'startsAt' | 'endsAt' | 'ruleCutoffHours' | 'ruleLateCancelKeeps'>;
 
@@ -75,6 +76,11 @@ export interface PrivateCancelInput {
   readonly actor: PrivateCancelActor;
   /** Staff send the revision they read; a stale one is a conflict. */
   readonly revision?: number | undefined;
+  /**
+   * The member's erasure: the gym's cancellation by staff, which also takes a booking still held for its payment (its
+   * invoice is voided, or refunded when it was paid meanwhile), and sends the student no email.
+   */
+  readonly erasure?: boolean | undefined;
 }
 export interface PrivateCancelResult { readonly booking: PrivateBookingRow; readonly outcome: PrivateCancelOutcome }
 export interface PrivateCancelOptions {
@@ -116,6 +122,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   async function cancel(context: { gymId: string }, input: PrivateCancelInput): Promise<PrivateCancelResult> {
     const { gymId } = context, { actor, by } = input;
     if ((actor.kind === 'staff') === (by === 'booker')) throw new Error('Staff cancel as staff or the gym; the portal and links as the booker');
+    if (input.erasure && (actor.kind !== 'staff' || by !== 'gym')) throw new Error('An erasure cancels as the gym, by staff');
     const result = await withJobTransaction(scope, gymId, async transaction => {
       const { tx } = transaction;
       const [found] = await tx.select().from(privateBookings).where(eq(privateBookings.id, input.bookingId));
@@ -128,7 +135,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const [booking] = await tx.select().from(privateBookings).where(eq(privateBookings.id, found.id)).for('update');
       if (!booking) notFound();
       if (input.revision !== undefined && booking.revision !== input.revision) throw new RevisionConflictError();
-      const now = clock.now(), terms = privateCancelTerms(booking, by, now);
+      // An erasure doesn't wait for a held booking's hold to end: it cancels it as if confirmed.
+      const now = clock.now(), terms = privateCancelTerms(input.erasure && booking.status === 'held' ? { ...booking, status: 'confirmed' } : booking, by, now);
       if (terms.refused) refuse(terms.refused);
       // Only a cancellation that will write needs the queue: a missing or refused booking answers as such first.
       const queue = jobs();
@@ -142,14 +150,14 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         outcome = invoice.status === 'void' ? 'voided' : returnedInvoiceOutcome(invoice.status);
       }
       const [cancelled] = await tx.update(privateBookings).set({ status: 'cancelled', cancelledAt: now, cancelledByKind: by,
-        cancelReturned: returned, revision: booking.revision + 1 }).where(eq(privateBookings.id, booking.id)).returning();
+        cancelReturned: returned, revision: booking.revision + 1, ...(booking.status === 'held' ? { holdExpiresAt: null } : {}) }).where(eq(privateBookings.id, booking.id)).returning();
       await writeAudit(tx, { gymId, ...auditOf(actor), action: privateBookingCancelled, targetType: 'private_booking', targetId: booking.id,
         before: { status: booking.status }, after: { status: 'cancelled', by, outcome }, occurredAt: now });
       const { timezone } = await readPrivateLessonRules(tx, gymId);
       if (outcome === 'refunded') await commandRefund(transaction, cancelled!, timezone);
       if (outcome === 'voided' && invoice!.status !== 'void')
         await queue.enqueue(privateVoidJob, { bookingId: booking.id }, { gymId, timezone, idempotencyKey: privateVoidKey(booking.id), maxAttempts: 25 }, transaction);
-      await queue.enqueue(privateCancelNoticeJob, { bookingId: booking.id, outcome }, { gymId, timezone,
+      await queue.enqueue(privateCancelNoticeJob, { bookingId: booking.id, outcome, ...(input.erasure ? { memberNotice: false } : {}) }, { gymId, timezone,
         idempotencyKey: privateCancelNoticeKey(booking.id), maxAttempts: 18 }, transaction);
       return { booking: cancelled!, outcome, voidNow: outcome === 'voided' && invoice!.status !== 'void' };
     });

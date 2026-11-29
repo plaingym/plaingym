@@ -262,6 +262,9 @@ Each cancellation emails the student what happens to the credit or payment, when
 student has an email address, and emails the instructor the student's first name and the time, when the instructor
 has a login. A cancellation sends each of these once.
 
+Erasing a member cancels each of their upcoming private lessons, booked or waiting for its online payment, as **The gym
+cancelled**: the credit or payment comes back and the instructor's time is free again, and no email is sent about it.
+
 <!-- section: portal -->
 
 <!-- section: public-page -->

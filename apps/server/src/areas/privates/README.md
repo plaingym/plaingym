@@ -150,7 +150,12 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   (`refunded`), which refunds each payment's still unrefunded amount through the payment service (resending a refund of
   its own still pending under the same key) and then sets `completed_at`, so a retry refunds only what's left. Otherwise
   `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
-  `privates.booking.cancelled` with the outcome. Wiring: `configurePrivateCancellation({ jobs, payments })`.
+  `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff) also
+  cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
+  Wiring: `configurePrivateCancellation({ jobs, payments })`.
+* `erasure.ts`: `cancelForErasedMember(gymId, memberId, { userId })`, called by the member erasure route after commit:
+  cancels each of the member's held or confirmed bookings that starts later with `erasure: true`, as the erasing staff
+  member. A failed one is logged (`members.erasure.private_cancel_failed`) and the others go on.
 * `cancel.jobs.ts`: the refund and void jobs, and `privates.booking.cancel_notice` (notices lane, keyed
   `privates.booking.cancelled:<bookingId>`): the student's email through `MemberEmail` (the member-email switch and their
   preferences; none without their own address) saying what happens to the credit or payment, and the instructor's

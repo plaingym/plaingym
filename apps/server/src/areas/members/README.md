@@ -270,6 +270,12 @@ waitlist of each session the erasure freed a place in, logging a session whose
 promotion fails (`members.erasure.promotion_failed`) and going on with the rest.
 The existing `bookings.recover` sweep retries failed waitlist promotions every
 five minutes for upcoming scheduled sessions, subject to the cancellation cutoff.
+Last, it cancels each of the member's private lessons that starts later and is held
+or confirmed, as the gym's cancellation by the erasing staff member
+(`cancelForErasedMember` in `areas/privates/erasure.ts`): the credit comes back, an
+unpaid invoice is voided or a paid one refunded, and no email goes to the erased
+member. A lesson whose cancellation fails is logged
+(`members.erasure.private_cancel_failed`, identifiers only) and the others go on.
 The request succeeds once the erasure commits. The release job checks that every
 key carries the job's gym prefix and retries a storage failure; marking a file
 deleted again is harmless. The
