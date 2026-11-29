@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useState } from 'react';
-import type { PrivateAvailability, PrivateAvailabilityInstructors, PrivateAvailabilityWindow, PrivateTimeOff } from '@plaingym/shared/contracts';
+import { canStaff, type StaffRole } from '@plaingym/shared';
+import type { PrivateAvailability, PrivateAvailabilityWindow, PrivateInstructor, PrivateTimeOff } from '@plaingym/shared/contracts';
 import { privateWallMinutes } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
@@ -33,13 +34,18 @@ const timeOffRange = (row: PrivateTimeOff, timezone: string) =>
   text('timeOffRange', { start: instantLabel(row.startsAt, timezone), end: instantLabel(row.endsAt, timezone) });
 const endAfterStart = (start: string, end: string) => privateWallMinutes(end) > privateWallMinutes(start);
 
+/** The wording of each reason the server gives a 400; any other 400 (an oversized body, say) is the general save error. */
+const invalidReasons = { end_before_start: 'endAfterStart', range_skipped: 'rangeSkipped', ended: 'ended' } as const;
 /** A refusal's message key; a 409 other than an overlap, or a 404 (deleted since), means the row changed, so the screen reloads. */
 function refusal(error: unknown): { key: string; reload: boolean } {
   if (error instanceof ApiError && error.status === 409)
     return error.reason.includes('window_overlaps') ? { key: 'overlaps', reload: false } : { key: 'changed', reload: true };
   if (error instanceof ApiError && error.status === 404) return { key: 'changed', reload: true };
   if (error instanceof ApiError && error.status === 403) return { key: 'forbidden', reload: false };
-  if (error instanceof ApiError && error.status === 400) return { key: 'endAfterStart', reload: false };
+  if (error instanceof ApiError && error.status === 400) {
+    const reason = Object.entries(invalidReasons).find(([code]) => error.reason.includes(code));
+    return { key: reason?.[1] ?? 'saveError', reload: false };
+  }
   return { key: 'saveError', reload: false };
 }
 function TimeSelect({ id, label, value, options, disabled, onChange }:
@@ -58,10 +64,13 @@ interface DialogProps { client: AvailabilityClient; onClose(): void; onDone(done
 /** Adds a window, or edits one; an edited window can be deleted from the same dialog after a confirmation. */
 function WindowDialog({ client, instructorId, window, initialWeekday, onClose, onDone }:
   DialogProps & { instructorId: string; window?: PrivateAvailabilityWindow; initialWeekday: number }) {
-  const id = useId(), [weekday, setWeekday] = useState(window?.weekday ?? initialWeekday);
-  const [start, setStart] = useState(window?.startTime ?? '09:00'), [end, setEnd] = useState(window?.endTime ?? '12:00');
+  const initial = window ?? { weekday: initialWeekday, startTime: '09:00', endTime: '12:00' };
+  const id = useId(), [weekday, setWeekday] = useState(initial.weekday);
+  const [start, setStart] = useState(initial.startTime), [end, setEnd] = useState(initial.endTime);
   const [saving, setSaving] = useState(false), [error, setError] = useState(''), [confirming, setConfirming] = useState(false);
-  const changed = window ? weekday !== window.weekday || start !== window.startTime || end !== window.endTime : true;
+  // A new window may be saved as first shown; closing either kind asks first once its form differs from what it opened with.
+  const edited = weekday !== initial.weekday || start !== initial.startTime || end !== initial.endTime;
+  const changed = window ? edited : true;
   async function run(action: () => Promise<unknown>, message: string) {
     setSaving(true); setError('');
     try { await action(); onDone({ message, reload: true }); }
@@ -78,7 +87,7 @@ function WindowDialog({ client, instructorId, window, initialWeekday, onClose, o
       : client.createWindow(instructorId, { weekday, startTime: start, endTime: end }), text('saved'));
   }
   return <Dialog title={confirming ? text('deleteWindowTitle') : text('windowTitle')} closeLabel={text('close')} onClose={onClose}
-    dismissible={!saving} unsavedChanges={!confirming && Boolean(window) && changed}>
+    dismissible={!saving} unsavedChanges={!confirming && edited}>
     {confirming && window ? <div className="min-w-0 space-y-4">
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <p>{text('deleteWindowHelp', { day: text('weekday.' + window.weekday), range: windowRange(window) })}</p>
@@ -219,26 +228,37 @@ function InstructorAvailability({ instructorId, canChange, timezone, client }:
   </div>;
 }
 
-/** Instructors pick only themselves; staff who read anyone's pick any instructor, and change one when they manage. */
-export function AvailabilityWorkspace({ timezone, client = availabilityClient }: { timezone: string; client?: AvailabilityClient }) {
-  const id = useId(), [list, setList] = useState<PrivateAvailabilityInstructors | null>(null), [failed, setFailed] = useState(false);
+/** The caller's staff profile and roles in this gym, from the session: they pick what to show, the server decides access. */
+export interface AvailabilityCaller { readonly staffProfileId: string | null; readonly roles: readonly StaffRole[] }
+interface InstructorList { self: string | null; canManage: boolean; instructors: PrivateInstructor[] }
+
+/**
+ * Instructors pick only themselves; staff who read anyone's (`privates.book`) pick any instructor, and change one when
+ * they manage. The list is the general instructor list; the caller's own instructor is the one on their staff profile.
+ */
+export function AvailabilityWorkspace({ timezone, caller, client = availabilityClient }:
+  { timezone: string; caller: AvailabilityCaller; client?: AvailabilityClient }) {
+  const id = useId(), [list, setList] = useState<InstructorList | null>(null), [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0), [selected, setSelected] = useState('');
+  const canManage = canStaff(caller.roles, 'privates.manage'), readsAnyone = canManage || canStaff(caller.roles, 'privates.book');
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
-    client.instructors(controller.signal).then(result => {
-      setList(result);
-      setSelected(current => current && result.instructors.some(row => row.id === current) ? current : result.self ?? result.instructors[0]?.id ?? '');
+    client.instructors(controller.signal).then(rows => {
+      const self = rows.find(row => caller.staffProfileId !== null && row.staffProfileId === caller.staffProfileId)?.id ?? null;
+      const instructors = readsAnyone ? rows : rows.filter(row => row.id === self);
+      setList({ self, canManage, instructors });
+      setSelected(current => current && instructors.some(row => row.id === current) ? current : self ?? instructors[0]?.id ?? '');
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [client, attempt]);
+  }, [client, attempt, caller.staffProfileId, readsAnyone, canManage]);
   const header = <PageHeader title={text('title')} description={text('help', { timezone })} />;
   if (failed) return <Page>{header}<ErrorState title={text('loadError')} onRetry={() => setAttempt(value => value + 1)} /></Page>;
   if (!list) return <Page>{header}<LoadingState /></Page>;
   if (!list.instructors.length) return <Page>{header}
     <EmptyState title={list.canManage || list.self ? text('noInstructors') : text('notInstructor')} /></Page>;
   const canChange = list.canManage || selected === list.self;
-  const name = (row: PrivateAvailabilityInstructors['instructors'][number]) => row.active ? row.displayName : text('inactive', { name: row.displayName });
+  const name = (row: PrivateInstructor) => row.active ? row.displayName : text('inactive', { name: row.displayName });
   return <Page>
     {header}
     {list.instructors.length > 1 && <div className="min-w-0 space-y-2 sm:max-w-sm"><Label htmlFor={id + '-instructor'}>{text('instructor')}</Label>
@@ -254,5 +274,6 @@ export function AvailabilityPage() {
   if (bootstrap.isPending) return <LoadingState />;
   if (bootstrap.isError) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
-  return <AvailabilityWorkspace key={gym.id + (session?.userId ?? '')} timezone={gym.timezone} />;
+  return <AvailabilityWorkspace key={gym.id + (session?.userId ?? '')} timezone={gym.timezone}
+    caller={{ staffProfileId: session?.staffProfileId ?? null, roles: session?.roles ?? [] }} />;
 }

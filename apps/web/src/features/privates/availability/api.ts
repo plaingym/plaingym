@@ -4,8 +4,16 @@ import { memberRequest } from '../../members/api.js';
 
 const at = (id: string) => encodeURIComponent(id);
 export const availabilityClient = {
-  async instructors(signal?: AbortSignal) {
-    return (await memberRequest(c.privateAvailabilityInstructorsResponseSchema, '/api/privates/availability/instructors', 'GET', undefined, signal)).data;
+  /** Every instructor, by display name, from the general instructor list every staff role reads. */
+  async instructors(signal?: AbortSignal): Promise<c.PrivateInstructor[]> {
+    const rows: c.PrivateInstructor[] = [];
+    for (;;) {
+      const page = await memberRequest(c.privateInstructorListResponseSchema, `/api/privates/instructors?limit=100&offset=${rows.length}`, 'GET',
+        undefined, signal);
+      rows.push(...page.data);
+      if (rows.length >= page.pagination.total) return rows;
+      if (!page.data.length) throw new Error('Incomplete instructor list');
+    }
   },
   async read(instructorId: string, signal?: AbortSignal) {
     return (await memberRequest(c.privateAvailabilityResponseSchema, `/api/privates/instructors/${at(instructorId)}/availability`, 'GET',

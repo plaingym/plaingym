@@ -9,15 +9,14 @@ import * as c from '@plaingym/shared/contracts';
 import { minorUnitStep, onMinorUnitStep } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
-import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
-import { gymSettingsAccessor } from '../settings/settings.js';
+import { lockGymCurrency } from '../settings/gym-currency.js';
 import messages from '../../../../../locales/en/privates/catalog.json' with { type: 'json' };
 
 export const t = createTranslator({ 'privates/catalog': messages });
 export const lessonTypeCreated = 'privates.lesson_type.created';
 export const lessonTypeUpdated = 'privates.lesson_type.updated';
 
-export interface PrivatesCatalogOptions { scope?: typeof forGym; clock?: Clock; settings?: GymSettingsAccessor }
+export interface PrivatesCatalogOptions { scope?: typeof forGym; clock?: Clock }
 type LessonTypeRow = typeof privateLessonTypes.$inferSelect;
 type Prices = readonly { instructorId: string; amountCents: number }[];
 
@@ -94,7 +93,7 @@ function refuseInactive(inactive: readonly string[], current: readonly string[] 
 
 /** Lesson types, their tax links and their instructors' rates commit together with their audit. No booking is changed. */
 export function createPrivatesCatalogService(options: PrivatesCatalogOptions = {}) {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return {
     async list(gymId: string, input: unknown) {
       const query = c.privateLessonTypeListQuerySchema.parse(input);
@@ -111,10 +110,11 @@ export function createPrivatesCatalogService(options: PrivatesCatalogOptions = {
     },
     async create(context: MutationContext, input: c.CreatePrivateLessonTypeRequest) {
       const { taxRateIds, instructors, ...data } = c.createPrivateLessonTypeRequestSchema.parse(input);
-      // The type's currency is the gym's; the currency is locked once private lessons exist.
-      const { currency } = await settings.get(context.gymId);
-      checkPrices(instructors, currency);
       return scope(context.gymId, async tx => {
+        // The type's currency is the gym's, read under the gym row's share lock: a currency change commits before
+        // this read, or waits for this insert and is then refused.
+        const currency = await lockGymCurrency(tx, context.gymId);
+        checkPrices(instructors, currency);
         refuseInactive(await lockInstructors(tx, instructors.map(row => row.instructorId)));
         refuseInactiveTaxes(await lockTaxes(tx, taxRateIds));
         const now = clock.now(), id = uuidv7(now.getTime());

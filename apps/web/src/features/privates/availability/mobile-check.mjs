@@ -48,8 +48,9 @@ try {
           gym: { id: id(999), name: 'Gym', timezone: 'America/New_York', currency: 'USD', enabledModules: ['privates'] },
           session: { userId: id(998), displayName: 'Staff', roles: [role], member: false }, login: { password: true, magicLink: false },
         } } });
-        if (path === '/api/privates/availability/instructors')
-          return route.fulfill({ json: { data: { self: null, canManage: role === 'admin', instructors } } });
+        if (path === '/api/privates/instructors') return route.fulfill({ json: {
+          data: instructors.map((row, index) => ({ ...row, staffProfileId: id(100 + index), revision: 1 })),
+          pagination: { limit: 100, offset: 0, total: instructors.length } } });
         const read = /^\/api\/privates\/instructors\/([^/]+)\/availability$/.exec(path);
         if (read) return route.fulfill({ json: { data: { instructor: instructors.find(row => row.id === read[1]),
           windows: windows.map(row => ({ ...row, instructorId: read[1] })), timeOff: timeOff.map(row => ({ ...row, instructorId: read[1] })) } } });

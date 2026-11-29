@@ -5,7 +5,6 @@ import { auditEvents, privateBookings, privateInstructorRates, privateLessonType
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
-import { createGymSettingsAccessor } from '../settings/settings.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
 import { createPrivatesCatalogService, lessonTypeCreated, lessonTypeUpdated } from './catalog.js';
 import { createPrivateInstructorService } from './instructors.js';
@@ -16,7 +15,7 @@ async function fixture(currency = 'CAD') {
   const gymId = uuidv7(); await factory('gyms', gymId, { currency, privateLessonsEnabled: true });
   const user = await factory('authUser', gymId), tax = await factory('taxRates', gymId);
   const context = { gymId, actor: { kind: 'user' as const, userId: user.id } };
-  const service = createPrivatesCatalogService({ scope: db.forGym, clock, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+  const service = createPrivatesCatalogService({ scope: db.forGym, clock });
   const staff = createPrivateInstructorService({ scope: db.forGym, clock });
   async function instructor(displayName: string) {
     const profile = await factory('staffProfiles', gymId, { displayName });

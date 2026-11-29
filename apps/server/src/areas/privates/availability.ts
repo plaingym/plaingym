@@ -29,7 +29,11 @@ const presentWindow = (row: WindowRow): c.PrivateAvailabilityWindow => c.private
 const presentTimeOff = (row: TimeOffRow): c.PrivateTimeOff => c.privateTimeOffSchema.parse({
   id: row.id, instructorId: row.instructorId, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), revision: row.revision });
 const forbidden = (): never => { throw new AppError('forbidden', 'You can change only your own availability'); };
-const invalid = (message: string): never => { throw new AppError('invalid_request', message); };
+/** Why a change was refused (`details.reason`), so the screen can word it. */
+type InvalidReason = 'end_before_start' | 'range_skipped' | 'ended';
+const invalid = (message: string, reason: InvalidReason): never => {
+  throw new AppError('invalid_request', message, { reason: [reason] });
+};
 
 /** The local instant a wall time names on a date; 24:00 is the next midnight. A skipped wall time moves past the gap. */
 function localInstant(date: string, time: string, timezone: string): Date {
@@ -39,7 +43,7 @@ function localInstant(date: string, time: string, timezone: string): Date {
 /**
  * Instructors' weekly windows and time off. Routes need `privates.teach`; here a change to instructor X needs
  * `privates.manage` or X's own staff profile, and a read needs `privates.manage`, `privates.book` or X's own profile.
- * Every change locks the instructor row first (the private lesson lock order), checks the revision where a row is
+ * An instructor marked inactive still reads and changes their own. Every change locks the instructor row first (the private lesson lock order), checks the revision where a row is
  * changed, and writes its audit in the same transaction. Nothing here changes a booking: time off over a held or
  * confirmed booking is saved and the booking is only named in `conflicts`.
  */
@@ -84,18 +88,6 @@ export function createAvailabilityService(options: AvailabilityOptions = {}) {
     return row ?? notFound();
   }
   return {
-    /** Every instructor for callers who read anyone's, else only the caller's own. */
-    async instructors(actor: AvailabilityActor): Promise<c.PrivateAvailabilityInstructors> {
-      return scope(actor.gymId, async tx => {
-        const self = await ownInstructor(tx, actor);
-        const rows = readsAnyone(actor) || self ? await tx.select({ id: privateInstructors.id, displayName: staffProfiles.displayName,
-          active: privateInstructors.active }).from(privateInstructors)
-          .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
-          .where(readsAnyone(actor) ? undefined : eq(privateInstructors.id, self!))
-          .orderBy(asc(staffProfiles.displayName), asc(privateInstructors.id)) : [];
-        return { self, canManage: manages(actor), instructors: rows };
-      });
-    },
     async read(actor: AvailabilityActor, instructorId: string): Promise<c.PrivateAvailability> {
       return scope(actor.gymId, async tx => {
         await instructor(tx, actor, instructorId, 'read');
@@ -116,7 +108,7 @@ export function createAvailabilityService(options: AvailabilityOptions = {}) {
       const window = { weekday: body.weekday, startMinute: c.privateWallMinutes(body.startTime), endMinute: c.privateWallMinutes(body.endTime) };
       return scope(actor.gymId, async tx => {
         await instructor(tx, actor, instructorId, 'change');
-        if (window.endMinute <= window.startMinute) invalid('The end must be after the start');
+        if (window.endMinute <= window.startMinute) invalid('The end must be after the start', 'end_before_start');
         await checkOverlap(tx, instructorId, window);
         const [row] = await tx.insert(privateAvailabilityWindows).values({ id: uuidv7(), gymId: actor.gymId, instructorId, ...window,
           createdAt: clock.now() }).returning();
@@ -136,7 +128,7 @@ export function createAvailabilityService(options: AvailabilityOptions = {}) {
         // The revision is checked before the times and the overlap, so a stale edit is a conflict on the row, not about
         // stored times it was never shown or other windows.
         if (before.revision !== revision) throw new RevisionConflictError();
-        if (window.endMinute <= window.startMinute) invalid('The end must be after the start');
+        if (window.endMinute <= window.startMinute) invalid('The end must be after the start', 'end_before_start');
         await checkOverlap(tx, before.instructorId, window, windowId);
         const result = presentWindow(assertRevised(await tx.update(privateAvailabilityWindows).set({ ...window, revision: guard.next })
           .where(and(eq(privateAvailabilityWindows.id, windowId), guard.matches)).returning()));
@@ -154,16 +146,24 @@ export function createAvailabilityService(options: AvailabilityOptions = {}) {
         return null;
       });
     },
-    /** Time off in the gym's timezone: a whole day runs midnight to midnight, so it lasts 23 or 25 hours when clocks change. */
+    /**
+     * Time off in the gym's timezone: a whole day runs midnight to midnight, so it lasts 23 or 25 hours when clocks
+     * change. 400 `end_before_start` when the end's wall time is at or before the start's, `range_skipped` when a
+     * skipped hour leaves the range no time (02:00 to 03:00 on the day clocks go forward), and `ended` when it ends at
+     * or before now: such time off would never be shown or offered for deletion.
+     */
     async createTimeOff(actor: AvailabilityActor, instructorId: string, input: c.CreatePrivateTimeOffRequest, timezone: string) {
       const body = c.createPrivateTimeOffRequestSchema.parse(input);
       const [startsAt, endsAt] = 'wholeDay' in body
         ? [localMidnight(body.date, timezone), localMidnight(addDays(body.date, 1), timezone)]
         : [localInstant(body.date, body.startTime, timezone), localInstant(body.date, body.endTime, timezone)];
+      const backwards = !('wholeDay' in body) && c.privateWallMinutes(body.endTime) <= c.privateWallMinutes(body.startTime);
       return scope(actor.gymId, async tx => {
         await instructor(tx, actor, instructorId, 'change');
-        // Also a start moved forward past a skipped hour that reaches the end: such a range covers no time.
-        if (endsAt <= startsAt) invalid('The end must be after the start');
+        if (backwards) invalid('The end must be after the start', 'end_before_start');
+        // A start moved forward past a skipped hour that reaches the end: such a range covers no time.
+        if (endsAt <= startsAt) invalid('A skipped hour leaves this range no time', 'range_skipped');
+        if (endsAt <= clock.now()) invalid('This time off has already ended', 'ended');
         const [row] = await tx.insert(privateTimeOff).values({ id: uuidv7(), gymId: actor.gymId, instructorId, startsAt, endsAt,
           createdAt: clock.now() }).returning();
         const timeOff = presentTimeOff(row!);

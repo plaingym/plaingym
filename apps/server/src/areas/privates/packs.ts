@@ -7,6 +7,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
+import { lockGymCurrency } from '../settings/gym-currency.js';
 import { catalogAudit, catalogMissing, checkCatalogCurrency, validateTaxes as validateCatalogTaxes, type CatalogOptions } from '../billing/catalog.js';
 import messages from '../../../../../locales/en/privates/packs.json' with { type: 'json' };
 
@@ -71,8 +72,9 @@ export function createPrivatePackCatalogService(options: CatalogOptions = {}) {
     },
     async create(context: MutationContext, input: c.CreatePrivatePackRequest) {
       const { taxRateIds, ...data } = c.createPrivatePackRequestSchema.parse(input);
-      await currency(context.gymId, data.currency);
       return scope(context.gymId, async tx => {
+        // Read under the gym row's share lock, so a currency change can't commit between this check and the insert.
+        checkCatalogCurrency(data.currency, await lockGymCurrency(tx, context.gymId), t('privates/packs:currencyMismatch'));
         const type = await lockLessonType(tx, data.lessonTypeId);
         await validateTaxes(tx, taxRateIds);
         if (!type.active) lessonTypeInactive();

@@ -9,6 +9,7 @@ import type { MutationContext } from '../../core/interfaces/common.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
+import { lockGymCurrency } from '../settings/gym-currency.js';
 import messages from '../../../../../locales/en/billing/catalog.json' with { type: 'json' };
 const text = createTranslator({ 'billing/catalog': messages });
 
@@ -71,6 +72,10 @@ export function createCatalogService(options: CatalogOptions = {}) {
   const settings = options.settings ?? gymSettingsAccessor;
   async function currency(gymId: string, value: string) {
     checkCatalogCurrency(value, (await settings.get(gymId)).currency);
+  }
+  /** A create reads the currency under the gym row's share lock, so a currency change can't commit between this check and the insert. */
+  async function lockedCurrency(tx: Transaction, gymId: string, value: string) {
+    checkCatalogCurrency(value, await lockGymCurrency(tx, gymId));
   }
   const planTaxIds = async (tx: Transaction, id: string) => (await catalogTaxLinks(tx, 'plan', [id])).map(link => link.taxRateId);
   const chargeTaxIds = async (tx: Transaction, id: string) => (await catalogTaxLinks(tx, 'charge_type', [id])).map(link => link.taxRateId);
@@ -186,8 +191,8 @@ export function createCatalogService(options: CatalogOptions = {}) {
     },
     async createPlan(context: MutationContext, input: c.CreatePlanRequest) {
       const { taxRateIds, ...data } = c.createPlanRequestSchema.parse(input);
-      await currency(context.gymId, data.currency);
       return scope(context.gymId, async tx => {
+        await lockedCurrency(tx, context.gymId, data.currency);
         await validateTaxes(tx, taxRateIds);
         const row = catalogMissing((await tx.insert(plans).values({ ...data, gymId: context.gymId, id: uuidv7(), createdAt: clock.now() }).returning())[0]);
         if (taxRateIds.length) await tx.insert(planTaxRates).values(taxRateIds.map(taxRateId => ({ gymId: context.gymId, id: uuidv7(), planId: row.id, taxRateId, createdAt: clock.now() })));
@@ -230,8 +235,8 @@ export function createCatalogService(options: CatalogOptions = {}) {
     },
     async createChargeType(context: MutationContext, input: c.CreateChargeTypeRequest) {
       const { taxRateIds, ...data } = c.createChargeTypeRequestSchema.parse(input);
-      await currency(context.gymId, data.currency);
       return scope(context.gymId, async tx => {
+        await lockedCurrency(tx, context.gymId, data.currency);
         await validateTaxes(tx, taxRateIds);
         const row = catalogMissing((await tx.insert(chargeTypes).values({ ...data, gymId: context.gymId, id: uuidv7(), createdAt: clock.now() }).returning())[0]);
         if (taxRateIds.length) await tx.insert(chargeTypeTaxRates).values(taxRateIds.map(taxRateId => ({ gymId: context.gymId, id: uuidv7(), chargeTypeId: row.id, taxRateId, createdAt: clock.now() })));

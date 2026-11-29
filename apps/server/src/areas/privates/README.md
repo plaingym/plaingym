@@ -11,11 +11,13 @@ the same transaction, because only settings code reads `gyms`.
 
 Every private lesson write takes its locks in this order, and skips the ones it doesn't need:
 
-1. the invoice (`lockInvoice`),
-2. the household,
-3. the member (`lockMemberPrivateCredits`, `FOR NO KEY UPDATE` on the member row),
-4. the instructor (`FOR UPDATE` on the `private_instructors` row),
-5. the booking.
+1. the gym row (`FOR SHARE` through `lockGymCurrency`; only lesson type and private pack creates, which read
+   the gym's currency),
+2. the invoice (`lockInvoice`),
+3. the household,
+4. the member (`lockMemberPrivateCredits`, `FOR NO KEY UPDATE` on the member row),
+5. the instructor (`FOR UPDATE` on the `private_instructors` row),
+6. the booking.
 
 Every booking of an instructor locks the instructor row before it checks the time, so two bookings of one
 instructor never overlap.
@@ -134,8 +136,11 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   change locks the instructor row first, so windows of one weekday never overlap (409 `window_overlaps`);
   edits and deletes check `revision`, and every change is audited (`privates.window.*`,
   `privates.time_off.*`). Time off never changes a booking: it is saved and its response lists the held or
-  confirmed bookings it overlaps in `conflicts`. `GET /api/privates/availability/instructors` lists the
-  instructors the caller may open, with their own (`self`) and whether they manage anyone's.
+  confirmed bookings it overlaps in `conflicts`. An instructor marked inactive still reads and changes their
+  own. A refused change answers 400 with `details.reason` `end_before_start`, `range_skipped` (a skipped hour
+  leaves a time off range no time) or `ended` (a time off ending at or before now). The Availability screen
+  lists instructors from `GET /api/privates/instructors` (`catalog.routes.ts`) and finds the caller's own by
+  the session's staff profile; this area mounts no instructor list of its own.
 * `booking.ts`: `createPrivateBookingService`, the one booking service every surface calls (`docs/private-lessons.md`,
   Booking a private lesson). `book(context, request, booker)` replays a request ID it already booked, then pays with
   a credit (`lockMemberPrivateCredits`, `reservePrivateTime`, `spendPrivateCredit` in one transaction; 409

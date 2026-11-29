@@ -1324,7 +1324,6 @@
   {"method": "GET", "path": "/website/coaches/{staffProfileId}/photo", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/website/photos/{photoId}", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/website/theme.css", "permission": {"kind": "public"}},
-  {"method": "GET", "path": "/api/privates/availability/instructors", "permission": {"kind": "staff", "capability": "privates.teach"}},
   {"method": "GET", "path": "/api/privates/instructors/{instructorId}/availability", "permission": {"kind": "staff", "capability": "privates.teach"}},
   {"method": "POST", "path": "/api/privates/instructors/{instructorId}/windows", "permission": {"kind": "staff", "capability": "privates.teach"}},
   {"method": "PATCH", "path": "/api/privates/windows/{windowId}", "permission": {"kind": "staff", "capability": "privates.teach"}},

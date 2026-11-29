@@ -38,8 +38,8 @@ export function createAvailabilityRoutes(supplied?: AvailabilityService): RouteR
     });
   }
   const contracts = c.privateAvailabilityContracts;
+  // The screen lists instructors from `GET /api/privates/instructors` (`catalog.routes.ts`), which every staff role reads.
   return [
-    availabilityRoute(contracts.listInstructors, (s, actor) => s.instructors(actor)),
     availabilityRoute(contracts.read, (s, actor, p) => s.read(actor, p.instructorId!)),
     availabilityRoute(contracts.createWindow, (s, actor, p, body) =>
       s.createWindow(actor, p.instructorId!, c.createPrivateWindowRequestSchema.parse(body))),

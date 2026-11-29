@@ -115,7 +115,14 @@ gap (2:30 becomes 3:30 when clocks go from 2:00 to 3:00).
 While private lessons are on, **Admin → Availability** shows an instructor's week (stacked by day on a phone) and their time off that
 hasn't ended yet. An instructor sees and edits only their own. Front desk can see every instructor's but
 change none; the owner and admins see and change anyone's. A staff member who isn't an instructor sees
-that they don't teach private lessons.
+that they don't teach private lessons. An instructor marked inactive keeps seeing and editing their own
+availability (they just have no open times while inactive). The screen lists instructors from
+`GET /api/privates/instructors`, which every staff role reads.
+
+Time off must end after now, and its end must come after its start. The availability routes answer 400
+with `details.reason` `end_before_start` (the end's wall time is at or before the start's, also for a
+window), `range_skipped` (a skipped hour leaves the range no time, such as 2:00 to 3:00 on the day clocks
+go forward) or `ended` (the time off ends at or before now), and the screen words each one.
 
 Changing availability never cancels or moves a booking. Time off over a held or booked lesson is saved,
 and the screen says how many lessons it overlaps: they stay booked, and staff cancel them from private lessons if

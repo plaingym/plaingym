@@ -35,6 +35,8 @@
   "deleteTimeOffTitle": "Delete this time off?",
   "deleteTimeOffHelp": "{range}",
   "endAfterStart": "The end must be after the start.",
+  "rangeSkipped": "Clocks skip this hour on that date, so the range has no time. Choose other times.",
+  "ended": "This time off has already ended. Choose a later date or time.",
   "overlaps": "This window overlaps another window on the same day.",
   "changed": "This changed since it was loaded. The latest availability is shown; try again.",
   "forbidden": "You can change only your own availability.",

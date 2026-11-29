@@ -12,7 +12,6 @@ import { createServerRegistry } from '../../core/registry.js';
 import { errorHandler } from '../../core/errors.js';
 import { TestClock } from '../../core/clock.js';
 import { authorize } from '../staff/auth.permissions.js';
-import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createPrivatesCatalogService } from './catalog.js';
 import { createPrivateInstructorService } from './instructors.js';
 import { createPrivatesCatalogRoutes } from './catalog.routes.js';
@@ -27,7 +26,7 @@ async function fixture() {
   const instructor = await factory('privateInstructors', gymId, { staffProfileId: profile.id });
   const type = await factory('privateLessonTypes', gymId, { name: 'One-to-one' });
   await factory('privateInstructorRates', gymId, { instructorId: instructor.id, lessonTypeId: type.id, amountCents: 8000 });
-  const service = createPrivatesCatalogService({ scope: db.forGym, clock, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+  const service = createPrivatesCatalogService({ scope: db.forGym, clock });
   return { gymId, user, tax, profile, spare, instructor, type, service, staff: createPrivateInstructorService({ scope: db.forGym, clock }) };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;

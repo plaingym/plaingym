@@ -6,7 +6,7 @@ import { AppError, createTranslator } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
-import { gymSettingsAccessor } from '../../settings/settings.js';
+import { lockGymCurrency } from '../../settings/gym-currency.js';
 import { catalogAudit, type CatalogOptions } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/discounts.json' with { type: 'json' };
 
@@ -31,7 +31,7 @@ async function unique<T>(operation: () => Promise<T>): Promise<T> {
 
 /** Catalog, plan links and audit commit together. This service never applies a discount or increments uses. */
 export function createDiscountCatalogService(options: CatalogOptions = {}) {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const planIds = async (tx: Transaction, id: string) => (await tx.select({ id: discountPlans.planId }).from(discountPlans)
     .where(eq(discountPlans.discountId, id)).orderBy(asc(discountPlans.planId))).map(row => row.id);
   const termsLocked = async (tx: Transaction, id: string) => (await tx.select({ id: membershipDiscounts.id }).from(membershipDiscounts)
@@ -46,8 +46,8 @@ export function createDiscountCatalogService(options: CatalogOptions = {}) {
     if (ids.length) await tx.insert(discountPlans).values(ids.map(planId =>
       ({ id: uuidv7(), gymId, discountId, planId, createdAt: clock.now() })));
   }
-  async function currency(gymId: string, value: string) {
-    if ((await settings.get(gymId)).currency !== value) throw new AppError('conflict', t('billing/discounts:currencyMismatch'), { reason: ['discount_currency_mismatch'] });
+  function checkCurrency(value: string, gymCurrency: string) {
+    if (gymCurrency !== value) throw new AppError('conflict', t('billing/discounts:currencyMismatch'), { reason: ['discount_currency_mismatch'] });
   }
   return {
     async list(gymId: string, input: unknown) {
@@ -70,8 +70,9 @@ export function createDiscountCatalogService(options: CatalogOptions = {}) {
     },
     async create(context: MutationContext, input: c.CreateDiscountRequest) {
       const { planIds: requested, ...data } = c.createDiscountRequestSchema.parse(input), ids = lower(requested);
-      await currency(context.gymId, data.currency);
       return unique(() => scope(context.gymId, async tx => {
+        // Read under the gym row's share lock, so a currency change can't commit between this check and the insert.
+        checkCurrency(data.currency, await lockGymCurrency(tx, context.gymId));
         await validatePlans(tx, ids);
         const row = missing((await tx.insert(discounts).values({ ...data, id: uuidv7(), gymId: context.gymId, createdAt: clock.now() }).returning())[0]);
         await replacePlans(tx, context.gymId, row.id, ids);

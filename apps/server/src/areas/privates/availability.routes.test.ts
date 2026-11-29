@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, privateAvailabilityWindows, privateBookings, uuidv7 } from '@plaingym/db';
+import { auditEvents, privateAvailabilityWindows, privateBookings, privateInstructors, privateTimeOff, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { privateAvailabilityContracts as contracts } from '@plaingym/shared/contracts';
@@ -51,12 +51,13 @@ function server(f: Fixture, principal: Principal) {
   createServerRegistry({ routes: createAvailabilityRoutes(f.service) }).mount(app, authorize, new Set());
   return app;
 }
-type Operation = keyof typeof contracts;
+// The screen lists instructors from the general instructor list, so this area mounts no instructor list of its own.
+type Operation = Exclude<keyof typeof contracts, 'listInstructors'>;
 type Target = { instructorId: string; windowId: string; timeOffId: string; windowRevision?: number };
 const targetOf = (instructor: Fixture['x']): Target =>
   ({ instructorId: instructor.id, windowId: instructor.window.id, timeOffId: instructor.timeOff.id });
 const defaults: Record<Operation, unknown> = {
-  listInstructors: undefined, read: undefined,
+  read: undefined,
   createWindow: { weekday: 2, startTime: '09:00', endTime: '12:00' },
   updateWindow: { endTime: '13:00', revision: 1 },
   deleteWindow: { revision: 1 },
@@ -129,24 +130,22 @@ describe('private availability routes', () => {
     const data = (await f.service.read({ gymId: f.gymId, userId: f.users.owner.id, roles: ['owner'] }, f.x.id));
     expect(data.timeOff.map(row => row.id)).toEqual([ongoing.id, f.x.timeOff.id]);
   });
-  it('lists every instructor for those who read anyone, only their own for a coach, none for staff who don\'t teach', async () => {
+  it('mounts no instructor list of its own: the former availability instructors path is 404', async () => {
     const f = await fixture();
-    const list = async (principal: Principal) => contracts.listInstructors.response.parse(
-      await (await call(server(f, principal), 'listInstructors', targetOf(f.x))).json()).data;
-    expect(await list(staff(f, 'coach'))).toEqual({ self: f.x.id, canManage: false,
-      instructors: [{ id: f.x.id, displayName: 'Xavier', active: true }] });
-    expect(await list(staff(f, 'front_desk'))).toMatchObject({ self: null, canManage: false,
-      instructors: [{ id: f.x.id }, { id: f.y.id }] });
-    expect(await list(staff(f, 'admin'))).toMatchObject({ self: null, canManage: true, instructors: [{ id: f.x.id }, { id: f.y.id }] });
-    expect(await list(staff(f, 'coach', ['coach']))).toMatchObject({ self: f.x.id });
-    const outsider = { kind: 'staff', gymId: f.gymId, userId: f.users.desk.id, roles: ['coach'] } as const;
-    expect(await list(outsider)).toEqual({ self: null, canManage: false, instructors: [] });
-    const foreign = await fixture();
-    expect((await list(staff(f, 'owner'))).instructors.map(row => row.id)).not.toContain(foreign.x.id);
+    for (const role of ['coach', 'owner'] as const)
+      expect((await server(f, staff(f, role)).request('/api/privates/availability/instructors')).status).toBe(404);
+  });
+  it('an instructor marked inactive still reads and changes their own availability', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(privateInstructors).set({ active: false }).where(eq(privateInstructors.id, f.x.id)));
+    const app = server(f, staff(f, 'coach'));
+    expect((await call(app, 'read', targetOf(f.x))).status).toBe(200);
+    expect((await call(app, 'createWindow', targetOf(f.x))).status).toBe(201);
+    expect((await call(app, 'createWindow', targetOf(f.y))).status).toBe(403);
   });
   it('refuses anonymous, member and device callers before the body is read', async () => {
     const f = await fixture();
-    for (const operation of Object.keys(contracts) as Operation[]) for (const [principal, status] of [
+    for (const operation of Object.keys(defaults) as Operation[]) for (const [principal, status] of [
       [{ kind: 'anonymous' }, 401], [{ kind: 'kiosk', gymId: f.gymId, deviceId: uuidv7() }, 403],
       [{ kind: 'member', userId: f.users.coach.id, scope: { gymId: f.gymId, householdId: uuidv7(), role: 'payer' } }, 403],
     ] as const) expect((await call(server(f, principal), operation, targetOf(f.x), { invalid: true })).status, operation).toBe(status);
@@ -241,5 +240,30 @@ describe('private availability routes', () => {
     expect(await span({ date: '2027-03-15', startTime: '22:00', endTime: '24:00' })).toEqual(['2027-03-16T02:00:00.000Z', 2]);
     const empty = await call(app, 'createTimeOff', targetOf(f.x), { date: '2027-03-14', startTime: '02:00', endTime: '03:00' });
     expect(empty.status).toBe(400);
+    expect((await empty.json()).error.details.reason).toEqual(['range_skipped']);
+  });
+  it('words each refusal: end_before_start, range_skipped and ended, saving nothing', async () => {
+    const f = await fixture(), app = server(f, staff(f, 'coach')), target = targetOf(f.x);
+    const reason = async (operation: Operation, body: unknown) => {
+      const response = await call(app, operation, target, body);
+      expect(response.status).toBe(400);
+      return (await response.json()).error.details.reason;
+    };
+    expect(await reason('createWindow', { weekday: 3, startTime: '12:00', endTime: '11:00' })).toEqual(['end_before_start']);
+    expect(await reason('updateWindow', { endTime: '08:00', revision: 1 })).toEqual(['end_before_start']);
+    expect(await reason('createTimeOff', { date: '2027-03-20', startTime: '15:00', endTime: '14:00' })).toEqual(['end_before_start']);
+    // On the day clocks go forward, 02:00 and 03:00 are the same instant; a backwards range is still end_before_start.
+    expect(await reason('createTimeOff', { date: '2027-03-14', startTime: '02:00', endTime: '03:00' })).toEqual(['range_skipped']);
+    expect(await reason('createTimeOff', { date: '2027-03-14', startTime: '03:00', endTime: '02:00' })).toEqual(['end_before_start']);
+    // Now is 07:00 in New York on 2027-03-01: a range or day that has ended is refused, one ending exactly now too.
+    expect(await reason('createTimeOff', { date: '2027-02-28', wholeDay: true })).toEqual(['ended']);
+    expect(await reason('createTimeOff', { date: '2027-03-01', startTime: '05:00', endTime: '06:00' })).toEqual(['ended']);
+    expect(await reason('createTimeOff', { date: '2027-03-01', startTime: '06:00', endTime: '07:00' })).toEqual(['ended']);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(privateTimeOff).where(eq(privateTimeOff.instructorId, f.x.id))))
+      .toHaveLength(1);
+    expect(await audits(f)).toEqual([]);
+    // Time off that has started but not ended, and today's whole day, are saved.
+    expect((await call(app, 'createTimeOff', target, { date: '2027-03-01', startTime: '06:00', endTime: '08:00' })).status).toBe(201);
+    expect((await call(app, 'createTimeOff', target, { date: '2027-03-01', wholeDay: true })).status).toBe(201);
   });
 });

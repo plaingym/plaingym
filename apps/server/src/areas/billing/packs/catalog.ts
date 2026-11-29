@@ -6,6 +6,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
+import { lockGymCurrency } from '../../settings/gym-currency.js';
 import { catalogAudit, catalogMissing, catalogTaxLinks, checkCatalogCurrency, validateTaxes as validateCatalogTaxes, type CatalogOptions } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 const t = createTranslator({ 'billing/packs': messages });
@@ -42,8 +43,9 @@ export function createPackCatalogService(options: CatalogOptions = {}) {
     },
     async create(context: MutationContext, input: c.CreateClassPackRequest) {
       const { taxRateIds, ...data } = c.createClassPackRequestSchema.parse(input);
-      await currency(context.gymId, data.currency);
       return scope(context.gymId, async tx => {
+        // Read under the gym row's share lock, so a currency change can't commit between this check and the insert.
+        checkCatalogCurrency(data.currency, await lockGymCurrency(tx, context.gymId), t('billing/packs:currencyMismatch'));
         await validateTaxes(tx, taxRateIds);
         const row = missing((await tx.insert(classPacks).values({ ...data, id: uuidv7(), gymId: context.gymId, createdAt: clock.now() }).returning())[0]);
         if (taxRateIds.length) await tx.insert(classPackTaxRates).values(taxRateIds.map(taxRateId =>
