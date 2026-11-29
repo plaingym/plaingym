@@ -108,33 +108,94 @@ demo_auto_schedule() {
   demo_state_set night "$(TZ="$zone" date +%F)"
   demo_state_set night_at "$(date -u +%s)"
 }
-# A nightly built from a commit after a release's can still sort below that release, so an automatic update from a
-# nightly to a release takes it only when the two have the same signed migrations or the release's commit contains
-# the nightly's; otherwise the release's older code would run on a database the nightly's migrations changed.
-demo_check_release_not_older() {
-  local running="$work/running-$from_version" running_migrations compare_status
-  mkdir -p "$running"
-  [ -f "$ROOT/prerelease-signing.pem" ] || demo_auto_finish skipped no_prerelease_key
-  { download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt" "$running/manifest" \
-    && download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt.sig" "$running/manifest.sig"; } \
-    || demo_auto_finish skipped running_manifest_unavailable
-  # manifest_check sets globals (the floor among them), so it runs in a subshell.
-  { manifest_verify "$ROOT/prerelease-signing.pem" "$running/manifest" "$running/manifest.sig" \
-    && (manifest_check "$running/manifest" "$from_version") \
-    && [ "$(manifest_value "$running/manifest" channel)" = prerelease ]; } || demo_auto_finish skipped running_manifest_invalid
-  running_migrations=$(manifest_value "$running/manifest" migrations)
-  [ "$running_migrations" != "$(manifest_value "$release_work/manifest" migrations)" ] || return 0
-  # GitHub's compare of BASE...HEAD is "ahead" or "identical" exactly when BASE is an ancestor of HEAD.
-  download "https://api.github.com/repos/$repository/compare/$(manifest_value "$running/manifest" revision)...$(manifest_value "$release_work/manifest" revision)?per_page=1" \
-    "$running/compare.json" 20000000 || demo_auto_finish skipped release_compare_unavailable
-  compare_status=$(python3 -c 'import json,sys
+demo_migrations_of() { # IMAGE: a digest of the migrations the image applies when it starts, as migrations_of in update.sh
+  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint sh "$1" \
+    -c 'cd /app/migrations && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum' | awk '{ print $1 }'
+}
+demo_identity_valid() {
+  [[ "$running_revision" =~ ^[a-f0-9]{40}$ ]] && [[ "$running_migrations" =~ ^sha256:[a-f0-9]{64}$ ]]
+}
+# Sets running_revision and running_migrations for $from_version from its signed manifest, or, when that manifest
+# can't be downloaded (the nightly's GitHub release was pruned), from the running image: its revision label and the
+# migrations it holds. Returns 1 when neither is available and 2 when the manifest downloads but fails verification,
+# which the image never replaces. Callers run it in an || list, where set -e doesn't apply, so each step returns.
+demo_running_identity() {
+  local running="$work/running-$from_version"
+  running_revision='' running_migrations=''
+  mkdir -p "$running" || return 1
+  if download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt" "$running/manifest" \
+    && download "https://github.com/$repository/releases/download/$from_version/release-manifest.txt.sig" "$running/manifest.sig"; then
+    manifest_verify "$ROOT/prerelease-signing.pem" "$running/manifest" "$running/manifest.sig" || return 2
+    # manifest_check sets globals (the floor among them), so it runs in a subshell.
+    (manifest_check "$running/manifest" "$from_version") || return 2
+    [ "$(manifest_value "$running/manifest" channel)" = prerelease ] || return 2
+    running_revision=$(manifest_value "$running/manifest" revision) || return 2
+    running_migrations=$(manifest_value "$running/manifest" migrations) || return 2
+    demo_identity_valid || return 2
+    return 0
+  fi
+  # The pin's digest names the running image; its revision label and the migrations it holds describe the code that runs.
+  [[ "$current" =~ @sha256:[a-f0-9]{64}$ ]] || return 1
+  running_revision=$(docker image inspect "$current" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') || return 1
+  running_migrations=sha256:$(demo_migrations_of "$current") || return 1
+  demo_identity_valid || return 1
+}
+# Prints GitHub's status for the commit comparison BASE...HEAD, which is "ahead" or "identical" exactly when BASE is
+# an ancestor of HEAD or equal to it. Returns 1 when the comparison can't be downloaded and 2 when it is invalid.
+demo_compare() { # BASE HEAD
+  local comparison="$work/compare-$1-$2.json"
+  download "https://api.github.com/repos/$repository/compare/$1...$2?per_page=1" "$comparison" 20000000 || return 1
+  python3 -c 'import json,sys
 status=json.load(open(sys.argv[1])).get("status")
 if not isinstance(status,str): raise ValueError("Invalid comparison")
-print(status)' "$running/compare.json") || demo_auto_finish skipped release_compare_invalid
-  case "$compare_status" in ahead|identical) ;; *) demo_auto_finish skipped release_older_than_running ;; esac
+print(status)' "$comparison" || return 2
+}
+# A nightly built from a commit after a release's can still sort below that release, so an automatic update from a
+# nightly to a release takes it only when the two have the same signed migrations or the release's commit contains
+# the nightly's; otherwise the release's older code would run on a database the nightly's migrations changed. Such a
+# release sets release_older, and the run passes over it.
+demo_check_release_not_older() {
+  local identity_status=0 compare_result=0 compare_status
+  [ -f "$ROOT/prerelease-signing.pem" ] || demo_auto_finish skipped no_prerelease_key
+  demo_running_identity || identity_status=$?
+  [ "$identity_status" -ne 1 ] || demo_auto_finish skipped running_manifest_unavailable
+  [ "$identity_status" -eq 0 ] || demo_auto_finish skipped running_manifest_invalid
+  [ "$running_migrations" != "$(manifest_value "$release_work/manifest" migrations)" ] || return 0
+  compare_status=$(demo_compare "$running_revision" "$(manifest_value "$release_work/manifest" revision)") || compare_result=$?
+  [ "$compare_result" -ne 1 ] || demo_auto_finish skipped release_compare_unavailable
+  [ "$compare_result" -eq 0 ] || demo_auto_finish skipped release_compare_invalid
+  case "$compare_status" in ahead|identical) ;; *) release_older=true ;; esac
+  return 0
+}
+# From a nightly, a rollback floor that sorts above it still holds when the floor is a release whose signed commit
+# the running nightly's commit contains: that code is at least the release's, so it can restart on the database
+# the target migrates. Returns 0 only then, and never exits.
+demo_floor_contained() {
+  local floor_work="$work/floor-$floor" floor_revision compare_status
+  [[ "$from_version" =~ $nightly_version_pattern ]] || return 1
+  [[ "$floor" =~ $version_pattern ]] || return 1
+  [ -f "$ROOT/release-signing.pem" ] || return 1
+  mkdir -p "$floor_work" || return 1
+  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt" "$floor_work/manifest" || return 1
+  download "https://github.com/$repository/releases/download/$floor/release-manifest.txt.sig" "$floor_work/manifest.sig" || return 1
+  manifest_verify "$ROOT/release-signing.pem" "$floor_work/manifest" "$floor_work/manifest.sig" || return 1
+  (manifest_check "$floor_work/manifest" "$floor") || return 1
+  [ -z "$(manifest_value "$floor_work/manifest" channel)" ] || return 1
+  floor_revision=$(manifest_value "$floor_work/manifest" revision) || return 1
+  [[ "$floor_revision" =~ ^[a-f0-9]{40}$ ]] || return 1
+  demo_running_identity || return 1
+  compare_status=$(demo_compare "$floor_revision" "$running_revision") || return 1
+  case "$compare_status" in ahead|identical) return 0 ;; *) return 1 ;; esac
+}
+demo_pass_over() { # TAG: leaves it out of the rest of this run's selection
+  python3 -c 'import json,sys
+path,tag=sys.argv[1:]
+releases=[release for release in json.load(open(path)) if release.get("tag_name")!=tag]
+with open(path,"w") as output: json.dump(releases,output)' "$work/releases.json" "$1" || demo_auto_finish skipped release_list_invalid
 }
 
 demo_prepare_release() {
+  release_older=false
   release_work="$work/$tag"
   mkdir "$release_work"
   signing_key="$ROOT/release-signing.pem"
@@ -154,9 +215,11 @@ demo_prepare_release() {
   floor=$(manifest_value "$release_work/manifest" rollback_floor)
   [ -n "$floor" ] || floor=$(default_rollback_floor "$tag")
   if [ "$automatic" = true ]; then
-    version_at_least "$from_version" "$floor" || demo_auto_finish skipped rollback_floor_above_running
+    version_at_least "$from_version" "$floor" || demo_floor_contained || demo_auto_finish skipped rollback_floor_above_running
     if [[ "$from_version" =~ $nightly_version_pattern ]] && ! [[ "$tag" =~ $nightly_version_pattern ]]; then
       demo_check_release_not_older
+      # A release older than the running nightly is passed over before any download for it or pull.
+      [ "$release_older" = false ] || return 0
     fi
   fi
   image=$(manifest_value "$release_work/manifest" image)
@@ -212,12 +275,13 @@ demo_auto_run() {
   demo_release_context
   demo_release_list "$from_version"
   local protect_snapshot='' snapshot_pruner="$work/snapshots.py"
-  updated=false
+  updated=false passed_over=''
   while :; do
     selection=$(demo_select_release "$from_version" "$work/releases.json" "$channel") || demo_auto_finish skipped release_list_invalid
     if [ -z "$selection" ]; then
-      [ "$updated" = true ] || demo_auto_finish up_to_date -
-      return 0
+      [ "$updated" = true ] && return 0
+      [ -z "$passed_over" ] || { tag=$passed_over; demo_auto_finish skipped release_older_than_running; }
+      demo_auto_finish up_to_date -
     fi
     tag=${selection% *}; release_kind=${selection##* }
     refused=$(demo_state "refused.$tag")
@@ -225,6 +289,13 @@ demo_auto_run() {
     failures=$(demo_state "attempts.$tag"); failures=${failures:-0}
     [ "$failures" -lt 2 ] || demo_auto_finish skipped repeated_failure
     demo_prepare_release
+    # A release older than the running nightly records no attempt or refusal; the next candidate follows. When none
+    # installs, the first one passed over is reported, the release the channel would have taken.
+    if [ "$release_older" = true ]; then
+      [ -n "$passed_over" ] || passed_over=$tag
+      demo_pass_over "$tag"
+      continue
+    fi
     if [ "$now" = false ] && ! in_window "$zone"; then
       [ "$updated" = false ] || return 0
       demo_auto_finish skipped window_closed

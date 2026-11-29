@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_auto_update import DEPLOY, DIGEST, IMAGE, UpdateFixture, executable
+from test_auto_update import DEPLOY, DIGEST, HERE, IMAGE, UpdateFixture, executable
 
 ORDER = ["v1.0.9", "v1.1.0-nightly.1", "v1.1.0-nightly.2", "v1.1.0-nightly.10", "v1.1.0", "v1.1.1", "v1.2.0-nightly.1"]
 
@@ -562,3 +562,131 @@ Path(a[a.index('-o')+1]).write_text(json.dumps({'status':statuses[spec]}))
         self.assertIn("reason=running_manifest_unavailable", self.status())
         self.assertEqual((self.root / ".env").read_text(), self.initial)
         self.assertNotIn("docker pull", self.calls())
+
+    def next_minor_nightly(self, floor="v1.2.0"):
+        """The next minor's first nightly, whose rollback floor is the release the running nightly sorts below."""
+        self.publish_kept("v1.3.0-nightly.1", prerelease=True, floor=floor)
+        self.tags([{"tag_name": "v1.3.0-nightly.1", "prerelease": True}, "v1.2.0",
+                   {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
+
+    def test_an_older_release_is_passed_over_for_a_nightly_whose_floor_the_running_nightly_contains(self):
+        self.nightly_then_release()
+        self.next_minor_nightly()
+        self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "behind", f"{self.RELEASE}...{self.NIGHTLY}": "ahead"})
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.3.0-nightly.1"])
+        self.assertIn(f"APP_IMAGE={IMAGE}:v1.3.0-nightly.1@{DIGEST}", (self.root / ".env").read_text())
+        state = (self.root / "auto-update.state").read_text()
+        self.assertNotIn("refused.", state)
+        self.assertNotIn("attempts.v1.2.0", state)
+
+    def test_a_floor_the_running_nightly_does_not_contain_still_blocks_the_nightly(self):
+        for status in ("behind", "diverged"):
+            with self.subTest(status=status):
+                self.setUp()
+                self.nightly_then_release()
+                self.next_minor_nightly()
+                self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "behind", f"{self.RELEASE}...{self.NIGHTLY}": status})
+                result = self.run_update()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("skipped; from=v1.2.0-nightly.3 to=v1.3.0-nightly.1 reason=rollback_floor_above_running", self.status())
+                self.assertEqual((self.root / ".env").read_text(), self.initial)
+                self.assertNotIn("docker pull", self.calls())
+
+    def test_a_nightly_floor_above_the_running_nightly_is_never_compared(self):
+        self.nightly_then_release()
+        self.next_minor_nightly(floor="v1.3.0-nightly.1")
+        self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "behind", f"{self.RELEASE}...{self.NIGHTLY}": "ahead"})
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reason=rollback_floor_above_running", self.status())
+        self.assertNotIn(f"/compare/{self.RELEASE}", self.calls())
+
+    def test_every_older_release_is_passed_over_in_one_run(self):
+        self.nightly_then_release()
+        self.publish_kept("v1.2.1", floor="v1.1.0", revision=self.RELEASE)
+        self.next_minor_nightly()
+        self.tags([{"tag_name": "v1.3.0-nightly.1", "prerelease": True}, "v1.2.1", "v1.2.0",
+                   {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
+        self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "behind", f"{self.RELEASE}...{self.NIGHTLY}": "ahead"})
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.3.0-nightly.1"])
+        self.assertIn("/releases/download/v1.2.1/release-manifest.txt", self.calls())
+        self.assertNotIn("attempts.v1.2.", (self.root / "auto-update.state").read_text())
+
+    def test_the_first_release_passed_over_is_reported(self):
+        for channel, first in (("prerelease", "v1.2.0"), ("stable", "v1.2.1")):
+            with self.subTest(channel=channel):
+                self.setUp()
+                self.nightly_then_release(channel=channel)
+                self.publish_kept("v1.2.1", floor="v1.1.0", revision=self.RELEASE)
+                self.tags(["v1.2.1", "v1.2.0", {"tag_name": "v1.2.0-nightly.3", "prerelease": True}, "v1.1.0"])
+                self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "behind"})
+                result = self.run_update()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"skipped; from=v1.2.0-nightly.3 to={first} reason=release_older_than_running", self.status())
+                self.assertEqual((self.root / ".env").read_text(), self.initial)
+                self.assertNotIn("docker pull", self.calls())
+
+    PINNED = f"{IMAGE}:v1.2.0-nightly.3@{DIGEST}"
+
+    def pruned_running_nightly(self):
+        """The running nightly's GitHub release is gone; the demo runs it by its digest pin."""
+        self.nightly_then_release()
+        self.initial = self.initial.replace(f"APP_IMAGE={IMAGE}:v1.2.0-nightly.3\n", f"APP_IMAGE={self.PINNED}\n")
+        (self.root / ".env").write_text(self.initial)
+        shutil.rmtree(self.release / "v1.2.0-nightly.3")
+        (self.release / "release-manifest.txt").unlink()
+
+    def test_a_pruned_running_nightly_is_read_from_its_image(self):
+        self.pruned_running_nightly()
+        self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "ahead"})
+        result = self.run_update(RUNNING_REVISION=self.NIGHTLY, RUNNING_MIGRATIONS="e" * 64)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.2.0"])
+        calls = self.calls().splitlines()
+        self.assertTrue(any(line.startswith(f"docker image inspect {self.PINNED} ") and "image.revision" in line for line in calls))
+        self.assertTrue(any(line.startswith("docker run ") and f" {self.PINNED} " in line for line in calls))
+
+    def test_a_pruned_running_nightly_with_the_release_migrations_needs_no_comparison(self):
+        self.pruned_running_nightly()
+        result = self.run_update(RUNNING_REVISION=self.NIGHTLY, RUNNING_MIGRATIONS="d" * 64)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.updated(result), ["v1.2.0"])
+        self.assertNotIn("/compare/", self.calls())
+
+    def test_a_pruned_running_nightly_without_a_valid_image_identity_skips(self):
+        for env in ({"RUNNING_MIGRATIONS": "e" * 64}, {"RUNNING_REVISION": "xyz", "RUNNING_MIGRATIONS": "e" * 64},
+                    {"RUNNING_REVISION": self.NIGHTLY}):
+            with self.subTest(env=env):
+                self.setUp()
+                self.pruned_running_nightly()
+                self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "ahead"})
+                result = self.run_update(**env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("reason=running_manifest_unavailable", self.status())
+                self.assertEqual((self.root / ".env").read_text(), self.initial)
+
+    def test_a_tampered_running_manifest_is_never_replaced_by_the_image(self):
+        self.nightly_then_release()
+        self.initial = self.initial.replace(f"APP_IMAGE={IMAGE}:v1.2.0-nightly.3\n", f"APP_IMAGE={self.PINNED}\n")
+        (self.root / ".env").write_text(self.initial)
+        manifest = self.release / "v1.2.0-nightly.3/release-manifest.txt"
+        manifest.write_text(manifest.read_text() + "tampered=1\n")
+        self.compare({f"{self.NIGHTLY}...{self.RELEASE}": "ahead"})
+        result = self.run_update(RUNNING_REVISION=self.NIGHTLY, RUNNING_MIGRATIONS="e" * 64)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reason=running_manifest_invalid", self.status())
+        self.assertNotIn("docker run", self.calls())
+
+
+class MigrationsDigestTests(unittest.TestCase):
+    def test_the_demo_reads_migrations_as_the_updater_does(self):
+        def run_lines(path, function):
+            lines = path.read_text().splitlines()
+            start = next(index for index, line in enumerate(lines) if line.startswith(f"{function}() {{"))
+            command = next(index for index in range(start, len(lines)) if "docker run" in lines[index])
+            return [line.lstrip(" ") for line in lines[command:command + 2]]
+        self.assertEqual(run_lines(HERE / "auto-update.sh", "demo_migrations_of"), run_lines(DEPLOY / "update.sh", "migrations_of"))

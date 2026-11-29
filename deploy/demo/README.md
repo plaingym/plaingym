@@ -215,13 +215,19 @@ running image couldn't restart on its migrated database; install it explicitly.
 A nightly built after a release's commit can sort below that release, so from a
 nightly, a release whose signed `migrations` differ from the nightly's and whose
 commit doesn't contain the nightly's (GitHub's commit comparison) is skipped with
-`release_older_than_running`. On `prerelease` the demo then stays on the nightly
-until an explicit update; prefer a later nightly, which contains the running
-one's commit, over the release, whose older code would run on the nightly's
-database. This check reads the running nightly's signed manifest, so it needs
-`prerelease-signing.pem` (`no_prerelease_key`), and skips with
-`running_manifest_unavailable` or `running_manifest_invalid` when that manifest
-can't be downloaded or verified, and with `release_compare_unavailable` or
+`release_older_than_running`: such a release is passed over for that run, with
+no attempt or refusal recorded, and the next candidate is taken; when none
+installs, the first one passed over is reported. From a nightly, a later
+nightly or release whose rollback floor sorts above the running nightly still
+installs when that floor is a release whose signed commit the running
+nightly's commit contains (GitHub's commit comparison). This check reads the
+running nightly's signed manifest, so it needs `prerelease-signing.pem`
+(`no_prerelease_key`). When that manifest or its signature can't be downloaded,
+as once the running nightly's GitHub release has been pruned, it reads the
+running image's revision label and migrations instead,
+skipping with `running_manifest_unavailable` only when that fails too; a
+manifest that downloads but can't be verified skips with
+`running_manifest_invalid`. It skips with `release_compare_unavailable` or
 `release_compare_invalid` when the comparison fails; each is tried again on a
 later night.
 Failed update attempts are limited to two per release, counting interrupted

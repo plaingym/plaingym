@@ -76,9 +76,13 @@ if a[:2]==['compose','version']:
 elif a[:2]==['image','inspect']:
     pin=a[2]; fmt=a[-1]
     if 'RepoDigests' in fmt: print('ghcr.io/example/app@sha256:'+('d' if os.environ.get('BAD_DIGEST') else 'a')*64)
+    elif 'image.revision' in fmt: print(os.environ.get('RUNNING_REVISION', ''))
     elif 'image.version' in fmt:
         print('1.2.3' if pin=='ghcr.io/example/app:v1.2.3' else ('9.0.0' if os.environ.get('BAD_LABEL') else pin.split(':v')[1].split('@')[0]))
     elif '.Id' in fmt: print('sha256:'+('c' if ':v0.2.0@' in pin else 'b')*64)
+elif a and a[0]=='run' and '--entrypoint' in a:
+    if 'RUNNING_MIGRATIONS' not in os.environ: sys.exit(1)
+    print(os.environ['RUNNING_MIGRATIONS']+'  -')
 elif a and a[0]=='compose':
     if 'config' in a:
         app=os.environ.get('BAD_COMPOSE_APP_IMAGE',os.environ['APP_IMAGE'])
