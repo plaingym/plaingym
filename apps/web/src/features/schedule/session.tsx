@@ -110,8 +110,9 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   const manager = roles.some(role => role === 'owner' || role === 'admin');
   const ownClass = !!staffProfileId && staffProfileId === session.coachId;
   const mayNotify = manager || (roles.includes('coach') && ownClass);
-  // The open cover request, and what this viewer may do about it. A started class can only have its request withdrawn.
-  const cover = session.coverRequest ?? null;
+  // The open cover request, and what this viewer may do about it. From the start there is none: the server answers none,
+  // and a dialog open across the start drops the one it read.
+  const cover = started ? null : session.coverRequest ?? null;
   const ownRequest = !!staffProfileId && staffProfileId === cover?.requestedBy.id;
   const offerAsk = manage && !cover && !started && session.status === 'scheduled' && !!session.coachId && (manager || ownClass);
   const offerTake = manage && !!cover && !started && session.status === 'scheduled' && !!staffProfileId && !ownRequest;

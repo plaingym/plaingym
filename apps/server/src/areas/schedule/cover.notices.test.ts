@@ -161,6 +161,75 @@ describe('the cover email', () => {
       [{ requestId: coverRequest!.id, kind: 'requested' }, 'completed'], [{ requestId: coverRequest!.id, kind: 'covered' }, 'completed']]);
     expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested']);
   });
+  describe('around a cancellation and a restore', () => {
+    const coverJobs = () => worker.jobs.filter(job => job.name === coverNoticeJob);
+    const kinds = async (sessionId: string) => (await sent(sessionId)).map(audit => (audit.after as { kind: string }).kind);
+    const cancel = async (id: string, revision: number) => service.changeSession(as('owner'), id, 'cancel', { revision });
+    const restore = async (id: string) => service.restoreSession(as('owner'), id, { revision: (await service.getSession(gymId, id)).revision });
+    /** Coach A asks, the request email goes, and coach B covers. */
+    async function coveredClass() {
+      const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+      await drain();
+      const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+      return { row, requestId: coverRequest!.id, covered };
+    }
+
+    it('sends the cover email a cancellation skipped once the class is restored, and only once', async () => {
+      const { row, requestId, covered } = await coveredClass();
+      await cancel(row.id, covered.revision);
+      await drain();
+      expect(email.messages).toHaveLength(1);
+      const before = coverJobs().length;
+      await restore(row.id);
+      expect(coverJobs().slice(before)).toEqual([expect.objectContaining({ payload: { requestId, kind: 'covered' },
+        options: expect.objectContaining({ idempotencyKey: `schedule.cover.covered:${requestId}:restored:1` }) })]);
+      await drain();
+      expect(email.messages).toHaveLength(2);
+      expect(email.messages[1]).toMatchObject({ to: 'coach.a@example.test', subject: 'Coach B is covering Evening Fundamentals on Mon, Mar 2, 2026' });
+      expect(await kinds(row.id)).toEqual(['requested', 'covered']);
+
+      const jobs = coverJobs().length;
+      await cancel(row.id, (await service.getSession(gymId, row.id)).revision);
+      await restore(row.id);
+      await drain();
+      expect(coverJobs()).toHaveLength(jobs);
+      expect(email.messages).toHaveLength(2);
+    });
+    it('sends one cover email when the class is cancelled and restored before the job runs', async () => {
+      const { row, covered } = await coveredClass();
+      await cancel(row.id, covered.revision);
+      await restore(row.id);
+      await drain();
+      expect(coverJobs().filter(job => (job.payload as { kind: string }).kind === 'covered').map(job => job.status)).toEqual(['completed', 'completed']);
+      expect(email.messages.filter(message => message.to === 'coach.a@example.test')).toHaveLength(1);
+      expect(email.messages).toHaveLength(2);
+      expect(await kinds(row.id)).toEqual(['requested', 'covered']);
+    });
+    it('queues nothing when the covering coach no longer has the class', async () => {
+      const { row, covered } = await coveredClass();
+      const swapped = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+      await cancel(row.id, swapped.revision);
+      await drain();
+      const jobs = coverJobs().length;
+      await restore(row.id);
+      expect(coverJobs()).toHaveLength(jobs);
+    });
+    it('queues no cover email for a request the cancellation withdrew', async () => {
+      const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
+      await cancel(row.id, asked.revision);
+      await restore(row.id);
+      expect(coverJobs().filter(job => (job.payload as { kind: string }).kind === 'covered')).toEqual([]);
+    });
+    it('queues nothing when the cover email already went', async () => {
+      const { row, covered } = await coveredClass();
+      await drain();
+      expect(await kinds(row.id)).toEqual(['requested', 'covered']);
+      await cancel(row.id, covered.revision);
+      const jobs = coverJobs().length;
+      await restore(row.id);
+      expect(coverJobs()).toHaveLength(jobs);
+    });
+  });
   it('goes to the coach who asked when a swap hands their class to another coach', async () => {
     const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
     await drain();

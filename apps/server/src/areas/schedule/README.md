@@ -161,10 +161,14 @@ of another session, or of another gym, is a 404. **Swap coach** and the full ses
 working on every session: a change of coach to a profile other than the requester's closes the open
 request as covered by the new coach (`schedule.cover.covered`, `by: 'swap'`), while a change to no
 coach, or back to the requester, leaves it open. Cancelling a session withdraws its open request
-(`reason: 'session_cancelled'`), and a restore doesn't reopen it. Every session response, lists
+(`reason: 'session_cancelled'`), and a restore doesn't reopen it. A restore of a class whose cover
+email hasn't gone (a cancellation before its job skips it) queues that email again (job key `schedule.cover.covered:<request
+ID>:restored:<round>`) while the covering coach still has the class; the email still goes at most
+once. Every session response, lists
 included, carries `coverRequest`: the open request (its ID, the requesting profile's ID and display
 name, the note and when it was made) until the session starts, otherwise `null`; from its start a
-session answers `null` even though its request stays open (a withdrawal still closes it). A list reads its page's requests in one query, and
+session answers `null`, and the nightly `schedule.materialize` run withdraws a started class's open
+request (`schedule.cover.withdrawn`, `reason: 'session_started'`). A list reads its page's requests in one query, and
 audit snapshots never include it. Materialization never creates or copies requests. Each new
 request, and each cover (by **Cover this class**, a swap or an update), queues a
 `schedule.cover.notice` job in its own transaction (`cover.notices.ts`, which the runtime
@@ -173,11 +177,12 @@ coach's login, in one message to them all, with the class, its date and time in 
 timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
 still open and the class scheduled and not started; a cover emails the requesting coach's login
 naming who covers it, but only while the class is still scheduled (one cancelled before the job
-runs sends nothing). Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
+runs sends nothing until a restore queues it again). Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
 ID>`), through the gym's own email settings, and writes `schedule.cover.notice_sent`; a gym with no
 email settings, or nobody to send to, sends nothing, and a withdrawal sends nothing.
 
-In the session dialog a class with an open request shows a **Needs cover** badge beside its status,
+In the session dialog a class with an open request shows, until it starts (a dialog open across the
+start drops it), a **Needs cover** badge beside its status,
 who asked and when (a date in the gym's timezone), and the note; the calendar marks a scheduled
 class with one the same way. **Ask for cover**, with an optional note for the other coaches, is
 offered on a scheduled class that has a coach, no request and hasn't started, to that coach, an

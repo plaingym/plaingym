@@ -22,10 +22,13 @@ export type CoverNoticeKind = typeof coverNoticeKinds[number];
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
 export const coverNoticePayload = z.object({ requestId: idSchema, kind: z.enum(coverNoticeKinds) });
 export type CoverNoticePayload = z.infer<typeof coverNoticePayload>;
-/** The job's idempotency key and the email's delivery key: one email of each kind per request, ever. */
+/**
+ * The email's delivery key, and the job's idempotency key except for a restore's job (`enqueue`'s round): one email of each
+ * kind per request, ever.
+ */
 export const coverNoticeKey = (kind: CoverNoticeKind, requestId: string) => `schedule.cover.${kind}:${requestId}`;
 export const coverNoticeMaxAttempts = 12;
-const sentAction = 'schedule.cover.notice_sent';
+export const coverNoticeSentAction = 'schedule.cover.notice_sent';
 
 export interface CoverNoticeOptions {
   jobs: Pick<Jobs, 'enqueue'>;
@@ -84,13 +87,13 @@ export function createCoverNotice(options: CoverNoticeOptions) {
     await tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.id, sessionId)).for('update');
     if (repair) {
       const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-        eq(auditEvents.gymId, gymId), eq(auditEvents.action, sentAction), eq(auditEvents.targetId, sessionId)));
+        eq(auditEvents.gymId, gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, sessionId)));
       if (rows.some(row => {
         const after = row.after as { requestId?: unknown; kind?: unknown } | null;
         return after?.requestId === notice.requestId && after.kind === notice.kind;
       })) return;
     }
-    await writeAudit(tx, { gymId, actorKind: 'system', action: sentAction, targetType: 'schedule', targetId: sessionId,
+    await writeAudit(tx, { gymId, actorKind: 'system', action: coverNoticeSentAction, targetType: 'schedule', targetId: sessionId,
       after: { requestId: notice.requestId, kind: notice.kind, recipients }, occurredAt: clock.now() });
   });
 
@@ -143,12 +146,16 @@ export function createCoverNotice(options: CoverNoticeOptions) {
   }
 
   return {
-    /** Enqueues the email in the cover change's own transaction, so both commit together or not at all. */
-    async enqueue(transaction: JobTransaction, payload: CoverNoticePayload) {
-      const notice = coverNoticePayload.parse(payload);
+    /**
+     * Enqueues the email in the cover change's own transaction, so both commit together or not at all. A restore passes
+     * its round, so a cover email a cancellation skipped is queued again under a job key of its own, while the shared
+     * delivery key still sends it at most once.
+     */
+    async enqueue(transaction: JobTransaction, payload: CoverNoticePayload, { round }: { round?: number } = {}) {
+      const notice = coverNoticePayload.parse(payload), key = coverNoticeKey(notice.kind, notice.requestId);
       const { timezone } = await readGymSettings(transaction.tx, transaction.gymId);
       await options.jobs.enqueue(coverNoticeJob, notice, { gymId: transaction.gymId, timezone,
-        idempotencyKey: coverNoticeKey(notice.kind, notice.requestId), maxAttempts: coverNoticeMaxAttempts }, transaction);
+        idempotencyKey: round === undefined ? key : `${key}:restored:${round}`, maxAttempts: coverNoticeMaxAttempts }, transaction);
     },
     send,
   };

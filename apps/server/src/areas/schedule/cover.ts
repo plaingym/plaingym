@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, gt, inArray } from 'drizzle-orm';
-import { forGym, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
+import { and, asc, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { forGym, auditEvents, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
   type ClassCoverRequest, type ClassSession, type CoverRequestAction, type RequestCoverRequest } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
-import { coverNotice, type CoverNotice } from './cover.notices.js';
+import { coverNotice, coverNoticeSentAction, type CoverNotice } from './cover.notices.js';
 import messages from '../../../../../locales/en/schedule/cover.json' with { type: 'json' };
 
 const t = createTranslator({ 'schedule/cover': messages });
@@ -31,7 +31,7 @@ function refuse(key: keyof typeof messages, reason: string): never {
 
 /**
  * The open cover requests of these sessions, by session ID, read with one query. A session that has started by `now`
- * answers none: nobody can cover it any more, though its request stays open until withdrawn.
+ * answers none: nobody can cover it any more. The nightly run (`closeStarted`) withdraws its request.
  */
 export async function openCoverRequests(tx: Transaction, sessionIds: readonly string[], now: Date): Promise<Map<string, ClassCoverRequest>> {
   if (!sessionIds.length) return new Map();
@@ -153,6 +153,46 @@ export function createCoverService(deps: CoverDependencies) {
       if (!request) return;
       await tx.update(classCoverRequests).set({ status: 'withdrawn', resolvedAt: clock.now() }).where(eq(classCoverRequests.id, request.id));
       await audit(tx, context, 'cover.withdrawn', sessionId, null, { requestId: request.id, reason: 'session_cancelled' });
+    },
+    /**
+     * The nightly run withdraws each request nobody took before its class started, answering how many it closed. Each
+     * closes under its session's lock, as every cover change does, so a withdrawal or a cover at the same time either
+     * committed first or waits.
+     */
+    async closeStarted(gymId: string, now: Date): Promise<number> {
+      const rows = await scope(gymId, tx => tx.select({ id: classCoverRequests.id, sessionId: classCoverRequests.sessionId })
+        .from(classCoverRequests)
+        .innerJoin(classSessions, and(eq(classSessions.gymId, classCoverRequests.gymId), eq(classSessions.id, classCoverRequests.sessionId)))
+        .where(and(eq(classCoverRequests.status, 'open'), lte(classSessions.startsAt, now))).orderBy(asc(classCoverRequests.id)));
+      let closed = 0;
+      for (const row of rows) closed += await scope(gymId, async tx => {
+        const [session] = await tx.select({ startsAt: classSessions.startsAt }).from(classSessions)
+          .where(eq(classSessions.id, row.sessionId)).for('update');
+        if (!session || session.startsAt > now) return 0;
+        const done = await tx.update(classCoverRequests).set({ status: 'withdrawn', resolvedAt: now })
+          .where(and(eq(classCoverRequests.id, row.id), eq(classCoverRequests.status, 'open'))).returning({ id: classCoverRequests.id });
+        if (!done.length) return 0;
+        await audit(tx, { gymId, actor: { kind: 'system' } }, 'cover.withdrawn', row.sessionId, null, { requestId: row.id, reason: 'session_started' });
+        return 1;
+      });
+      return closed;
+    },
+    /**
+     * A restore, under the session lock, queues again a cover email that hasn't gone (a cancellation skips it), only while
+     * the coach who covered still has the class.
+     */
+    async afterRestore(transaction: JobTransaction, row: SessionRow) {
+      const { tx } = transaction;
+      const [latest] = await tx.select().from(classCoverRequests).where(eq(classCoverRequests.sessionId, row.id))
+        .orderBy(desc(classCoverRequests.createdAt), desc(classCoverRequests.id)).limit(1);
+      if (!latest || latest.status !== 'covered' || latest.coveredBy !== row.coachId) return;
+      const sent = await tx.select({ after: auditEvents.after }).from(auditEvents)
+        .where(and(eq(auditEvents.gymId, transaction.gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, row.id)));
+      if (sent.some(({ after }) => {
+        const value = after as { requestId?: unknown; kind?: unknown } | null;
+        return value?.requestId === latest.id && value.kind === 'covered';
+      })) return;
+      await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: latest.id, kind: 'covered' }, { round: row.restoreCount });
     },
   };
 }

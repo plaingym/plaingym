@@ -458,6 +458,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
           await (options.restore ?? restoreNotice()).enqueue(transaction, { sessionId: id, memberIds: [...new Set(restored)].sort(),
             channels: value.channels ?? ['email', 'sms'], round: afterRow.restoreCount }, gym!.timezone);
         }
+        await cover.afterRestore(transaction, afterRow);
         const after = await sessionSnapshot(tx, afterRow);
         await audit(tx, context, 'session.restored', id, before, after);
         return { ...sessionResponse(after, rules, await openCoverRequest(tx, id, now)), restoredBookings: restored.length };
@@ -468,6 +469,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
       const ids = await scope(gymId, (tx) => tx.select({ id: classTemplates.id }).from(classTemplates).orderBy(asc(classTemplates.id)));
       // One template per transaction bounds locks and lets other gyms keep checking in.
       for (const { id } of ids) created += await scope(gymId, (tx) => materializeTemplate(tx, gymId, id, timezone, now));
+      await cover.closeStarted(gymId, now);
       return created;
     },
   };

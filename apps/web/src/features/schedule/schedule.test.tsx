@@ -889,15 +889,26 @@ describe('class cover', () => {
     expect((screen.getByLabelText('Note for the other coaches') as HTMLTextAreaElement).value).toBe('Draft');
     expect(onSaved).not.toHaveBeenCalled();
   });
-  it('shows a started class its request, which can only be withdrawn', () => {
+  it('shows a started class no request, even from a read before the start', () => {
     vi.setSystemTime(new Date('2026-03-04T15:00:00Z'));
+    // `asked` carries its request, as a read from before the start would.
     open(asked, 'admin', otherId);
-    expect(screen.getByText('Needs cover')).toBeDefined();
-    expect(screen.getByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeDefined();
-    expect(offered()).toEqual(['Withdraw request']);
-    open(asked, 'coach', otherId);
+    expect(screen.queryByText('Needs cover')).toBeNull();
+    expect(screen.queryByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeNull();
+    expect(offered()).toEqual([]);
+    open(asked, 'coach', coachId);
     expect(offered()).toEqual([]);
     open(upcoming, 'coach', coachId);
+    expect(offered()).toEqual([]);
+  });
+  it('drops the request from a dialog left open across the start', () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(Date.parse(asked.startsAt) - 5_000));
+    open(asked, 'admin', otherId);
+    expect(screen.getByText('Needs cover')).toBeDefined();
+    expect(offered()).toEqual(['Cover this class', 'Withdraw request']);
+    act(() => { vi.advanceTimersByTime(6_000); });
+    expect(screen.queryByText('Needs cover')).toBeNull();
+    expect(screen.queryByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeNull();
     expect(offered()).toEqual([]);
   });
   it.each([['week', WeekView], ['agenda', AgendaView]] as const)('marks a scheduled class needing cover on the %s calendar', (_name, View) => {

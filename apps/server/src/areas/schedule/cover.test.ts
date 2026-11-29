@@ -250,4 +250,36 @@ describe('a session that has started', () => {
     expect((await later.getSession(gymId, starting.id)).coverRequest).toBeNull();
     expect((await later.getSession(gymId, next.id)).coverRequest).toMatchObject({ id: request.id, note: 'Away' });
   });
+  it('is withdrawn by the nightly run once started, with one audit, and only while open', async () => {
+    const past = await at('2026-11-14T18:00:00Z'), request = await stored(past.id);
+    const edge = await at('2026-11-15T12:00:00Z'); await stored(edge.id);
+    const ahead = await at('2026-11-15T12:00:01Z'); await stored(ahead.id);
+    const done = await at('2026-11-14T20:00:00Z');
+    await factory('classCoverRequests', gymId, { sessionId: done.id, requestedBy: profile('coachA'), status: 'covered',
+      coveredBy: profile('coachB'), resolvedAt: new Date('2026-11-10T00:00:00Z') });
+    const withdrawn = (sessionId: string) => audits(sessionId, 'schedule.cover.withdrawn');
+
+    await later.materialize(gymId, 'America/New_York', now);
+    for (const row of [past, edge])
+      expect(await requests(row.id)).toMatchObject([{ status: 'withdrawn', resolvedAt: new Date('2026-11-15T12:00:00Z') }]);
+    expect(await requests(ahead.id)).toMatchObject([{ status: 'open', resolvedAt: null }]);
+    expect(await requests(done.id)).toMatchObject([{ status: 'covered', resolvedAt: new Date('2026-11-10T00:00:00Z') }]);
+    expect(await withdrawn(past.id)).toMatchObject([{ actorKind: 'system', after: { requestId: request.id, reason: 'session_started' } }]);
+    expect(await withdrawn(edge.id)).toHaveLength(1);
+    expect(await withdrawn(ahead.id)).toEqual([]);
+    expect(await withdrawn(done.id)).toEqual([]);
+
+    await later.materialize(gymId, 'America/New_York', now);
+    for (const [row, count] of [[past, 1], [edge, 1], [ahead, 0], [done, 0]] as const) expect(await withdrawn(row.id)).toHaveLength(count);
+  });
+  it('closes a request once when the nightly run meets a withdrawal', async () => {
+    const raced = await at('2026-11-14T18:00:00Z'), request = await stored(raced.id);
+    const [, withdrawal] = await Promise.allSettled([later.materialize(gymId, 'America/New_York', now),
+      later.withdrawCover(as('coachA'), raced.id, { requestId: request.id })]);
+    expect(await requests(raced.id)).toMatchObject([{ id: request.id, status: 'withdrawn' }]);
+    const closed = await audits(raced.id, 'schedule.cover.withdrawn');
+    expect(closed).toHaveLength(1);
+    expect(['withdrawn', 'session_started']).toContain((closed[0]!.after as { reason: string }).reason);
+    if (withdrawal.status === 'rejected') expect(withdrawal.reason).toMatchObject(refused('conflict', 'cover_not_open'));
+  });
 });
