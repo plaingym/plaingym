@@ -40,6 +40,7 @@ can change any match.
 | Date of birth | `YYYY-MM-DD` is safest. Day-first and month-first dates are understood when the file is consistent; otherwise the ambiguous cells are errors to fix. |
 | Status | Common labels are understood: prospect, trial, active, frozen (also "on hold", "paused", "suspended"), cancelled (also "inactive", "former", "expired") and visitor. Anything else is an error, never guessed. |
 | Household external ID, Household name, Billing day | Link relatives: give each family member the same household ID, or point relatives at the primary member's ID. Names or a shared email alone never join a family. |
+| How the household pays (`collection`) | Optional: `automatic` (the billing run charges the saved payment method) or `manual` (pays at the gym), in any letter case. Give a family one value; different values are errors. An empty cell keeps an existing household's setting, and a new household is automatic. As with Billing day, an existing household changes only when matched members are updated. |
 | External ID | Your old system's member ID, used inside the file for family links and duplicates. It isn't kept as a member ID. |
 | Email opt-out, Tags | Optional. Opt-out accepts yes/no, true/false, 1/0. |
 | Stripe customer ID, Stripe payment method ID | Optional, and only useful when your old system used **your own Stripe account** ([card-recollection.md](card-recollection.md#cards-already-in-your-stripe-account)). |

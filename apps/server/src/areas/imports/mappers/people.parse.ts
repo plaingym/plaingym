@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
-import { memberStatusSchema, type ImportColumnMapping, type ImportIssue, type ImportTargetField } from '@plaingym/shared/contracts';
+import { householdBillingSettingsSchema, memberStatusSchema, type ImportColumnMapping, type ImportIssue, type ImportTargetField } from '@plaingym/shared/contracts';
 import { t } from '../pipeline.messages.js';
 import { csvValue, duplicateKey, type CsvRow } from '../pipeline.csv.js';
 
 export type MemberStatus = z.infer<typeof memberStatusSchema>;
+/** How a household pays. */
+export type Collection = z.infer<typeof householdBillingSettingsSchema>['collection'];
 /** One source row mapped to people fields; null means the cell was empty, unmapped or invalid. */
 export interface Person {
   rowNumber: number; externalId: string | null; firstName: string | null; lastName: string | null; email: string | null;
   dateOfBirth: string | null; status: MemberStatus | null; phone: string | null; householdExternalId: string | null;
-  householdName: string | null; billingDay: number | null; emailOptOut: boolean | null; tags: string[];
+  householdName: string | null; billingDay: number | null; collection: Collection | null; emailOptOut: boolean | null; tags: string[];
   stripeCustomerId: string | null; stripePaymentMethodId: string | null; issues: ImportIssue[];
 }
 /** Fields this mapper writes. Medical notes and PINs are never imported. */
 export const peopleFields: ReadonlySet<ImportTargetField> = new Set<ImportTargetField>([
   'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'status', 'phone', 'householdExternalId',
-  'householdName', 'billingDay', 'emailOptOut', 'tags', 'stripeCustomerId', 'stripePaymentMethodId',
+  'householdName', 'billingDay', 'collection', 'emailOptOut', 'tags', 'stripeCustomerId', 'stripePaymentMethodId',
 ]);
 const maxLength: Partial<Record<ImportTargetField, number>> = { email: 320, phone: 64, tags: 2000 };
 const MAX_TEXT = 200, MAX_TAG = 100;
@@ -112,6 +114,7 @@ export function mapPerson(row: CsvRow, mapping: readonly ImportColumnMapping[], 
     dateOfBirth, status: parsed('status', (value) => Object.hasOwn(statuses, word(value)) ? statuses[word(value)] : undefined, 'invalidStatus'), phone: text('phone'),
     householdExternalId: text('householdExternalId'), householdName: text('householdName'),
     billingDay: parsed('billingDay', (value) => /^\d{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 31 ? Number(value) : undefined, 'invalidBillingDay'),
+    collection: parsed('collection', (value) => householdBillingSettingsSchema.shape.collection.safeParse(value.toLowerCase()).data, 'invalidCollection'),
     emailOptOut: parsed('emailOptOut', (value) => Object.hasOwn(booleans, value.toLowerCase()) ? booleans[value.toLowerCase()] : undefined, 'invalidBoolean'), tags,
     stripeCustomerId: parsed('stripeCustomerId', (value) => customerId.test(value) ? value : undefined, 'invalidCustomer'),
     stripePaymentMethodId: parsed('stripePaymentMethodId', (value) => paymentMethodId.test(value) ? value : undefined, 'invalidPaymentMethod'),

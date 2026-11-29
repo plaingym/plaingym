@@ -11,19 +11,20 @@ import { holdGymSettings, readGymSettings } from '../../settings/settings.js';
 import { t } from '../pipeline.messages.js';
 import { csvValue, type CsvRow } from '../pipeline.csv.js';
 import { ImportPreparationChanged, type CsvMapper, type MapperContext, type PlannedRow } from './registry.js';
-import { detectDateOrder, householdKey, knownKeys, lookupKeys, mapPerson, paymentMethodId, tagKey, type DateOrder, type MemberStatus, type Person } from './people.parse.js';
+import { detectDateOrder, householdKey, knownKeys, lookupKeys, mapPerson, paymentMethodId, tagKey, type Collection, type DateOrder, type MemberStatus, type Person } from './people.parse.js';
 
 /**
  * Household values shared by every row of a family, taken from its first row that has each one, and what finds the family's
  * existing members: its last names and lookup keys, each once, in row order.
  */
 interface Family {
-  key: string; name: string; email: string | null; phone: string | null; billingDay: number | null; stripeCustomerId: string | null;
-  lastNames: string[]; lookups: string[];
+  key: string; name: string; email: string | null; phone: string | null; billingDay: number | null; collection: Collection | null;
+  stripeCustomerId: string | null; lastNames: string[]; lookups: string[];
 }
 /** Issues the whole file decides for a row, besides an in-file duplicate, in the order they are reported. */
 const fileIssues = [
   { field: 'householdName', code: 'invalid_value', key: 'familyMismatch' }, { field: 'billingDay', code: 'invalid_value', key: 'familyMismatch' },
+  { field: 'collection', code: 'invalid_value', key: 'familyMismatch' },
   { field: 'stripeCustomerId', code: 'invalid_value', key: 'familyMismatch' }, { field: 'stripeCustomerId', code: 'conflict', key: 'usedByOtherFamily' },
   { field: 'stripePaymentMethodId', code: 'conflict', key: 'usedByOtherFamily' },
 ] as const;
@@ -51,7 +52,7 @@ function family(key: string, people: readonly Person[]): Family {
   const head = people[0]!;
   return { key, name: first((person) => person.householdName) ?? ([head.firstName, head.lastName].filter(Boolean).join(' ') || message('unnamedHousehold')),
     email: first((person) => person.email), phone: first((person) => person.phone), billingDay: first((person) => person.billingDay),
-    stripeCustomerId: first((person) => person.stripeCustomerId),
+    collection: first((person) => person.collection), stripeCustomerId: first((person) => person.stripeCustomerId),
     lastNames: unique(people.flatMap((person) => person.lastName ? [person.lastName] : [])), lookups: unique(people.flatMap(lookupKeys)) };
 }
 
@@ -110,15 +111,16 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
       const person = members[i]!, flag = (bit: number) => { index.issues[position]! |= 1 << bit; };
       if (shared && person.householdName !== null && person.householdName !== shared.name) flag(0);
       if (shared && person.billingDay !== null && person.billingDay !== shared.billingDay) flag(1);
-      if (shared && person.stripeCustomerId !== null && person.stripeCustomerId !== shared.stripeCustomerId) flag(2);
+      if (shared && person.collection !== null && person.collection !== shared.collection) flag(2);
+      if (shared && person.stripeCustomerId !== null && person.stripeCustomerId !== shared.stripeCustomerId) flag(3);
       // A Stripe customer or saved payment method belongs to one household.
       const claim = (owners: Map<string, string>, id: string | null, bit: number) => {
         if (id === null) return;
         const owner = owners.get(id);
         if (owner === undefined) owners.set(id, key); else if (owner !== key) flag(bit);
       };
-      claim(customers, person.stripeCustomerId, 3);
-      claim(methods, person.stripePaymentMethodId, 4);
+      claim(customers, person.stripeCustomerId, 4);
+      claim(methods, person.stripePaymentMethodId, 5);
     });
   }
   if (!fileIndexes.has(source)) fileIndexes.set(source, new Map());
@@ -234,7 +236,7 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
       dateOfBirth: person.dateOfBirth, status: person.status, phone: person.phone, emailOptOut: person.emailOptOut,
       tags: person.tags.length ? person.tags.join('; ') : null, householdExternalId: person.householdExternalId,
       householdName: family.name, householdEmail: family.email, householdPhone: family.phone, billingDay: family.billingDay,
-      stripeCustomerId: customer, stripePaymentMethodId: person.stripePaymentMethodId, householdId, familyKey: family.key,
+      collection: family.collection, stripeCustomerId: customer, stripePaymentMethodId: person.stripePaymentMethodId, householdId, familyKey: family.key,
     }).filter(([, value]) => value !== null));
     return { rowNumber: person.rowNumber, values, action: issues.length ? 'error' : 'create', duplicateIds: duplicates.map((member) => member.id), issues };
   });
@@ -250,6 +252,7 @@ function planned(row: PlannedRow) {
     tags: text('tags')?.split('; ') ?? [], householdExternalId: text('householdExternalId'), householdName: text('householdName')!,
     householdEmail: text('householdEmail'), householdPhone: text('householdPhone'),
     billingDay: typeof row.values.billingDay === 'number' ? row.values.billingDay : null,
+    collection: text('collection') as Collection | null,
     stripeCustomerId: text('stripeCustomerId'), stripePaymentMethodId: text('stripePaymentMethodId'), householdId: text('householdId'), familyKey: text('familyKey')!,
   };
 }
@@ -313,7 +316,8 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
       if (!householdId) {
         householdId = uuidv7();
         await tx.insert(households).values({ id: householdId, gymId: context.gymId, name: value.householdName, email: value.householdEmail,
-          phone: value.householdPhone, phoneE164: normalizePhone(value.householdPhone, country), stripeCustomerId: value.stripeCustomerId, ...(value.billingDay ? { billingDay: value.billingDay } : {}), createdAt: now });
+          phone: value.householdPhone, phoneE164: normalizePhone(value.householdPhone, country), stripeCustomerId: value.stripeCustomerId, ...(value.billingDay ? { billingDay: value.billingDay } : {}),
+          ...(value.collection ? { collection: value.collection } : {}), createdAt: now });
         await audit('household.created', 'household', householdId);
         created.set(family, householdId);
       }
@@ -323,14 +327,16 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         ...(value.emailOptOut !== null ? { emailOptOut: value.emailOptOut } : {}), createdAt: now });
       await audit('member.created', 'member', memberId);
     }
-    // Existing households gain a missing Stripe customer; an update also applies the billing day. Their billing phone,
-    // and with it the household's SMS consent, is never changed by an import.
-    const [home] = await tx.select({ customer: households.stripeCustomerId, billingDay: households.billingDay, revision: households.revision })
+    // Existing households gain a missing Stripe customer; an update also applies the billing day and how the household
+    // pays. Their billing phone, and with it the household's SMS consent, is never changed by an import.
+    const [home] = await tx.select({ customer: households.stripeCustomerId, billingDay: households.billingDay,
+      collection: households.collection, revision: households.revision })
       .from(households).where(eq(households.id, householdId)).for('update');
     if (!home) throw new Error('Import household is unavailable');
     if (value.stripeCustomerId && home.customer && home.customer !== value.stripeCustomerId) throw new Error('Household has another Stripe customer');
     const householdChanges = { ...(value.stripeCustomerId && !home.customer ? { stripeCustomerId: value.stripeCustomerId } : {}),
-      ...(row.action === 'update' && value.billingDay && value.billingDay !== home.billingDay ? { billingDay: value.billingDay } : {}) };
+      ...(row.action === 'update' && value.billingDay && value.billingDay !== home.billingDay ? { billingDay: value.billingDay } : {}),
+      ...(row.action === 'update' && value.collection && value.collection !== home.collection ? { collection: value.collection } : {}) };
     if (Object.keys(householdChanges).length) {
       const guard = revisionGuard(households.revision, home.revision);
       assertRevised(await tx.update(households).set({ ...householdChanges, revision: guard.next })

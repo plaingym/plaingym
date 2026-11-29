@@ -13,7 +13,7 @@ const params = z.strictObject({ id: idSchema });
 export const importMapperSchema = z.enum(['people', 'mat', 'memberships']);
 export const importTargetFieldSchema = z.enum([
   'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'status', 'phone',
-  'householdExternalId', 'householdName', 'billingDay', 'emailOptOut', 'tags', 'medicalNotes', 'emergencyContacts',
+  'householdExternalId', 'householdName', 'billingDay', 'collection', 'emailOptOut', 'tags', 'medicalNotes', 'emergencyContacts',
   'stripeCustomerId', 'stripePaymentMethodId', 'program', 'rank', 'subRank', 'promotedAt',
   'occurredAt', 'classTags', 'plan', 'amountCents', 'currency', 'interval', 'nextDueOn', 'commitmentEndsOn',
 ]);

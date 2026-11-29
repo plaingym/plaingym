@@ -10,6 +10,7 @@
   "invalidStatus": "Use prospect, trial, active, frozen, cancelled, or visitor.",
   "invalidBoolean": "Use yes or no.",
   "invalidBillingDay": "Use a day of the month from 1 to 31.",
+  "invalidCollection": "Use automatic or manual.",
   "invalidCustomer": "Use a Stripe customer ID, which starts with cus_.",
   "invalidPaymentMethod": "Use a Stripe payment method ID, such as one starting with pm_.",
   "duplicateInFile": "This person also appears in row {row}.",

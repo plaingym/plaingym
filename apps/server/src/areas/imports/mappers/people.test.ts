@@ -17,6 +17,7 @@ import { FakeUploads } from '../../../infra/storage/index.js';
 import { createSettingsService } from '../../settings/settings.js';
 import { autoMatch, csvLine, parseCsv } from '../pipeline.csv.js';
 import { createImportPipeline } from '../pipeline.js';
+import { exportCatalog } from '../export.catalog.js';
 import { createPeopleMapper, peopleMapper } from './people.js';
 import { familyExport, minimalExport } from './people.fixtures.js';
 import { ImportPreparationChanged, type MapperContext } from './registry.js';
@@ -593,6 +594,75 @@ describe('people mapper through the real import pipeline', () => {
     const [updated] = await database.forGym(gymA, (tx) => tx.select().from(households).where(eq(households.id, home.id)));
     expect(updated).toMatchObject({ billingDay: 12, revision: 5, name: 'Existing' });
     expect((await snapshot()).audits).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'household.updated', targetId: home.id })]));
+  });
+  async function collections(gymId = gymA) {
+    const rows = await database.forGym(gymId, tx => tx.select({ name: households.name, collection: households.collection }).from(households));
+    return Object.fromEntries(rows.map(row => [row.name, row.collection]));
+  }
+
+  it('sets how a new household pays from a matched collection column, in any case', async () => {
+    const source = await services().load('First Name,Last Name,Collection\nMo,Manual,manual\nAl,Auto,automatic\nPat,Padded, Manual \nEm,Empty,\n');
+    expect(source.plan.mapping).toContainEqual({ sourceColumn: 'Collection', targetField: 'collection' });
+    expect((await source.preview()).data[2]!.values).toMatchObject({ collection: 'manual' });
+    expect((await source.run()).job).toMatchObject({ status: 'succeeded', committedRows: 4, errorCount: 0 });
+    expect(await collections()).toEqual({ 'Mo Manual': 'manual', 'Al Auto': 'automatic', 'Pat Padded': 'manual', 'Em Empty': 'automatic' });
+  });
+  it('defaults new households to automatic collection when the column is unmapped', async () => {
+    const source = await services().load('First Name,Last Name,Collection\nMo,Manual,manual\n',
+      { mapping: [{ sourceColumn: 'First Name', targetField: 'firstName' }, { sourceColumn: 'Last Name', targetField: 'lastName' }] });
+    expect((await source.run()).job.committedRows).toBe(1);
+    expect(await collections()).toEqual({ 'Mo Manual': 'automatic' });
+  });
+  it('refuses a row with an unknown collection and imports the rest', async () => {
+    const source = await services().load('First Name,Last Name,Collection\nCas,Cash,cash\nMo,Manual,manual\n');
+    expect((await source.preview()).summary).toMatchObject({ create: 1, errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(1);
+    expect(result.issues).toEqual([expect.objectContaining({ rowNumber: 2, column: 'Collection', code: 'invalid_value' })]);
+    expect(await collections()).toEqual({ 'Mo Manual': 'manual' });
+    expect((await snapshot()).members.map(person => person.firstName)).toEqual(['Mo']);
+  });
+  it('shares one collection across a family and flags rows that disagree', async () => {
+    const source = await services().load('First Name,Last Name,Household External ID,Collection\n'
+      + 'Ari,Stone,stone,\nLea,Stone,stone,manual\nKai,Stone,stone,automatic\nBo,Stone,stone,MANUAL\n');
+    expect((await source.preview()).summary).toMatchObject({ create: 3, errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(3);
+    expect(result.issues).toEqual([expect.objectContaining({ rowNumber: 4, column: 'Collection', code: 'invalid_value',
+      message: 'Rows in the same household have different values for this field.' })]);
+    expect(await collections()).toEqual({ 'Ari Stone': 'manual' });
+  });
+  it.each([
+    ['automatic', 'Manual', 'manual', 5], ['manual', 'automatic', 'automatic', 5],
+    ['manual', '', 'manual', 4], ['manual', null, 'manual', 4],
+  ] as const)('updates an existing %s household from the cell %j', async (before, cell, after, revision) => {
+    const home = await factory('households', gymA, { collection: before, revision: 4 });
+    await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test' });
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', ...(cell === null ? [] : ['Collection'])])
+      + csvLine(['Jo', 'Fields', 'jo@example.test', ...(cell === null ? [] : [cell])]), { duplicatePolicy: 'update' });
+    expect((await source.run()).job).toMatchObject({ committedRows: 1, errorCount: 0 });
+    const [updated] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
+    expect(updated).toMatchObject({ collection: after, revision });
+    expect((await snapshot()).audits.filter(entry => entry.action === 'household.updated')).toHaveLength(revision - 4);
+  });
+  it('leaves an existing household\'s collection alone when a new relative joins it', async () => {
+    const home = await factory('households', gymA, { collection: 'automatic', revision: 4 });
+    await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test' });
+    const source = await services().load('First Name,Last Name,Email,Household External ID,Collection\n'
+      + 'Jo,Fields,jo@example.test,fields,\nLee,Fields,,fields,manual\n', { duplicatePolicy: 'skip' });
+    expect((await source.run()).job.committedRows).toBe(1);
+    const data = await snapshot();
+    expect(data.members.find(person => person.firstName === 'Lee')!.householdId).toBe(home.id);
+    expect(data.households).toEqual([expect.objectContaining({ collection: 'automatic', revision: 4 })]);
+  });
+  it('imports the collection values of a households export unchanged', async () => {
+    await factory('households', gymB, { name: 'Cash', collection: 'manual' });
+    await factory('households', gymB, { name: 'Card', collection: 'automatic' });
+    const exported = await exportCatalog.households.page(database.forGym, gymB, new Date('2099-01-01T00:00:00Z'));
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'collection'])
+      + exported.map(row => csvLine(['Payer', row.name, row.collection])).join(''));
+    expect((await source.run()).job).toMatchObject({ committedRows: 2, errorCount: 0 });
+    expect(await collections()).toEqual({ 'Payer Cash': 'manual', 'Payer Card': 'automatic' });
   });
   it('keeps explicit households separate and flags reused payment IDs within the file', async () => {
     const csv = csvLine(['First Name', 'Last Name', 'Household External ID', 'Stripe Customer ID', 'Stripe Payment Method ID'])

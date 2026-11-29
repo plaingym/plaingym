@@ -26,11 +26,21 @@ describe('people cell mapping', () => {
   it.each([
     { email: 'not-an-email' }, { status: 'unknown' }, { status: 'constructor' }, { status: '__proto__' },
     { emailOptOut: 'constructor' }, { emailOptOut: 'sometimes' }, { billingDay: '32' }, { billingDay: '1.5' },
+    { collection: 'cash' }, { collection: 'constructor' },
     { stripeCustomerId: 'pm_wrong' }, { stripePaymentMethodId: '4242424242424242' }, { firstName: 'x'.repeat(201) },
   ])('reports invalid cells without echoing their contents: %j', (values) => {
     const result = person(values);
     expect(result.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'invalid_value' })]));
     for (const value of Object.values(values)) expect(JSON.stringify(result.issues)).not.toContain(value);
+  });
+  it.each([
+    ['automatic', 'automatic'], ['manual', 'manual'], [' Manual ', 'manual'], ['AUTOMATIC', 'automatic'], ['   ', null],
+  ])('maps the collection cell %j to %j', (source, collection) => {
+    expect(person({ collection: source })).toMatchObject({ collection, issues: [] });
+  });
+  it('names the collection column and its accepted values for an unknown value', () => {
+    expect(person({ collection: 'cash' })).toMatchObject({ collection: null,
+      issues: [{ column: 'collection', code: 'invalid_value', message: 'Use automatic or manual.' }] });
   });
   it('rejects medical notes and fields belonging to other mappers', () => {
     const result = person({ medicalNotes: 'private diagnosis', emergencyContacts: 'private number', rank: 'advanced' });

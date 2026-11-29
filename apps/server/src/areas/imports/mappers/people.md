@@ -12,8 +12,9 @@ writes in chunks of at most 100 rows. Preview and dry runs do not change domain
 data. Importing stores processor references for later billing.
 
 Map the source columns to first and last name, optional contact details, birth
-date, status, email opt-out, tags, household references/name/billing day and Stripe
-IDs. Unknown statuses and invalid cells become errors instead of guessed values.
+date, status, email opt-out, tags, household references/name/billing day/collection
+and Stripe IDs. `collection` is how the household pays: `automatic` or `manual`, in
+any letter case. Unknown statuses and invalid cells become errors instead of guessed values.
 Birth dates accept ISO dates and unambiguous numeric dates. A consistently
 day-first or month-first date elsewhere in the file resolves ambiguous cells;
 otherwise change those cells to YYYY-MM-DD. Unmapped optional cells preserve
@@ -77,7 +78,9 @@ change source and contain the consent kind, time and source, never the phone.
 Other audit payloads contain only the import run ID, with no names, contact
 details or processor IDs. Existing household names and contact details, including the
 billing phone and its notices consent, are preserved; updates can change billing
-day or fill a missing customer ID. A customer or payment
+day and collection, or fill a missing customer ID. An empty or unmapped cell leaves
+either value as it is, and a new household then gets the default (billing day 1,
+automatic collection). A customer or payment
 method already owned by another household is rejected. Existing saved methods,
 including revoked methods, are preserved; new methods only become default if
 the household has no default. Stripe IDs remain case-sensitive. A new `pm_` ID
