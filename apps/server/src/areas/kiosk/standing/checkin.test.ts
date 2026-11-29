@@ -297,6 +297,12 @@ describe('kiosk name and PIN check-in', () => {
     expect(await service.memberStanding(gymC, frozen.id, true)).toMatchObject({ status: 'front_desk', reasons: expect.arrayContaining(['inactive']) });
     await expect(service.memberStanding(gymB, home.parent.id, true)).rejects.toMatchObject({ code: 'not_found' });
   });
+  it.each([['active', true], ['trial', true], ['visitor', true], ['frozen', false], ['cancelled', false], ['prospect', false]] as const)(
+    'answers a %s member by the portal booking rule (may check in: %s)', async (status, allowed) => {
+      const home = await family(), member = await factory('members', gymA, { householdId: home.id, firstName: 'Sam', lastName: 'Rivera', status });
+      const standing = await service.memberStanding(gymA, member.id, true);
+      expect(standing.reasons.includes('inactive')).toBe(!allowed);
+    });
   describe('a prospect member', () => {
     const balance = async (memberId: string) => (await database.forGym(gymA, (tx) => tx.select({ credits: classCreditEntries.credits })
       .from(classCreditEntries).where(eq(classCreditEntries.memberId, memberId)))).reduce((sum, row) => sum + row.credits, 0);

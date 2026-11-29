@@ -19,6 +19,7 @@ import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/inde
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
+import { promoteWaitlistForMember } from '../bookings/bookings.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
@@ -140,7 +141,7 @@ export function createMembersService(options: MembersOptions = {}) {
     async updateMember(context: MutationContext, id: string, input: c.UpdateMemberRequest, source: SmsSource = 'staff') {
       const { revision, ...changes } = c.updateMemberRequestSchema.parse(input);
       if (changes.photoKey) throw new AppError('invalid_request', 'Use the photo upload endpoint');
-      return scope(context.gymId, async (tx) => {
+      const { updated, statusChanged } = await scope(context.gymId, async (tx) => {
         const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
         const country = await phoneCountry(tx, context.gymId, [changes.phone === undefined ? before.phone : changes.phone]);
         const { changedPhone, phoneE164, changedNumber } = smsPhoneChange(before, changes.phone, country);
@@ -149,8 +150,12 @@ export function createMembersService(options: MembersOptions = {}) {
           ...(changedPhone ? { phoneE164, ...(changedNumber ? clearedMemberSms : {}) } : {}) })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         if (changedNumber) await auditSmsCleared(tx, context, 'member', id, before, source, clock.now());
-        await audit(tx, context, 'member.updated', 'member', id); return member(row, country);
+        await audit(tx, context, 'member.updated', 'member', id);
+        return { updated: member(row, country), statusChanged: changes.status !== undefined && changes.status !== before.status };
       });
+      // A status staff set may let the member book again.
+      if (statusChanged) await promoteWaitlistForMember(context.gymId, id, { scope, clock });
+      return updated;
     },
     async changeMemberSmsConsent(context: MutationContext, id: string, input: c.ChangeSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {
       const { kind, consent, revision } = c.changeSmsConsentRequestSchema.parse(input);

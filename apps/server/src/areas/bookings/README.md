@@ -15,7 +15,7 @@ a payer uses the household-member paths for other members, or when their login
 has no member profile of its own.
 
 For a new portal booking or waitlist entry, the member's status must be
-`active`, `trial` or `visitor` (the statuses the kiosk lets check in), or
+`active`, `trial` or `visitor`, or
 `prospect` while the member holds a usable class credit (`usableLots` from
 `areas/billing/packs`: a lot with credits left that hasn't expired) and is a
 pack holder (`isPackHolder`, so a pack refunded in full counts for nothing even
@@ -62,8 +62,22 @@ Promotion skips a waitlist entry the member made in the portal (`booked_by_kind`
 (not `active`, `trial` or `visitor`, and not a prospect with a usable credit from a
 pack not refunded in full) or for credits (they hold a class pack, have no active
 membership and have no usable credit); booking and promotion share one rule,
-`portalMayBook`. The skipped entry keeps its place in the queue, holds no free
-place, and the next member is promoted. A staff-made entry is promoted whatever
+`portalMayBook`, which the kiosk's inactive check calls too. The skipped entry keeps its place in the queue, holds no free
+place, and the next member is promoted. It is promoted when its member can book
+again, not only at the session's next booking change: after commit, a membership's
+activation or resume (`activate`, by staff, a paid invoice or the scheduled resume),
+a trial or active membership assigned from the catalog, a staff status change
+(`updateMember`), a drop-in visitor's admission, a pack sale's credit grant
+(`createPackCredits().grant`, run by the paid invoice's effect) and a staff credit
+adjustment that adds credits each call `promoteWaitlistForMember(gymId, memberId)`.
+It runs `promoteWaitlist` for every upcoming scheduled session where the member
+holds a portal waitlist entry, in start order; a failure is logged
+(`bookings.member_promotion_failed`) and never fails the caller. Its promotion
+notices go out through the recovery job, as for capacity changes and erasure. Any
+other change (an import, or a failed refund that restores a pack) and any failed
+promotion wait for the recovery job's reconciliation. A cancelled member's entries
+are not cancelled: they stay skipped while the member stays cancelled, and end with
+their sessions. A staff-made entry is promoted whatever
 the member's status, unless the member was erased. Promotion stops at the cancellation cutoff, so every promoted place can
 still be cancelled. `reconcileSessionBookings` reads the gym's current cutoff
 under the session lock and applies the same comparison as cancellation:

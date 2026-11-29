@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { FakeKioskStandingCheck } from '../../../core/interfaces/extensions.js';
 import { TestClock } from '../../../core/clock.js';
@@ -20,5 +21,12 @@ describe('kiosk standing providers', () => {
       { id: 'throws', check() { throw new Error('private provider details'); } },
     ]);
     expect(await standing.evaluate(context)).toEqual({ status: 'front_desk', reasons: ['unavailable', 'unavailable'] });
+  });
+  it('decides the inactive check by the portal booking rule instead of a copy of its statuses', async () => {
+    const source = await readFile(new URL('./standing.ts', import.meta.url), 'utf8');
+    const body = source.slice(source.indexOf('export function inactiveStanding'), source.indexOf('export function waiverStanding'));
+    expect(body).toMatch(/return portalMayBook\(tx, \{ id: context\.memberId, status: row\.status \}, context\.clock\.now\(\)\)/);
+    expect(source).toMatch(/import \{ portalMayBook \} from '\.\.\/\.\.\/bookings\/bookings\.rules\.js'/);
+    expect(source).not.toMatch(/'active', 'trial', 'visitor'|usableLots|isPackHolder/);
   });
 });

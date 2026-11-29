@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
-import { auditEvents, classBookings, classSessions, invoices, members as memberRows, uuidv7 } from '@plaingym/db';
+import { auditEvents, classBookings, classSessions, householdUsers, invoices, members as memberRows, uuidv7 } from '@plaingym/db';
 import { bookingRosterQuerySchema } from '@plaingym/shared/contracts';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
 import { createAttendanceService } from '../attendance/attendance.js';
-import { createBookingService, promoteWaitlist } from './bookings.js';
+import { createBookingService, promoteWaitlist, promoteWaitlistForMember } from './bookings.js';
+import { createBookingDelivery } from './bookings.delivery.js';
+import { createBookingJobs } from './bookings.jobs.js';
 import { createScheduleService } from '../schedule/schedule.js';
 import { createMembersService } from '../members/members.js';
+import { createMembershipService } from '../billing/memberships.js';
+import { createPackCredits } from '../billing/packs/credits.js';
+import { createCreditLedgerService } from '../billing/packs/ledger.service.js';
+import { createServerRegistry } from '../../core/registry.js';
+import { setLogSink } from '../../core/log.js';
+import { FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
-import { createSettingsService } from '../settings/settings.js';
+import { createGymSettingsAccessor, createSettingsService } from '../settings/settings.js';
 
 const db = useTestDatabase(), factory = createFactories(db), page = { limit: 50, offset: 0 };
 async function fixture(capacity: number | null = 1) {
@@ -462,10 +470,12 @@ describe('waitlist promotion and the portal status rule', () => {
   /** A payer login on the member's own household, booking through the portal. */
   async function portalBook(f: Fixture, memberId: string, sessionId = f.session.id) {
     const [member] = await db.forGym(f.gymId, tx => tx.select().from(memberRows).where(eq(memberRows.id, memberId)));
-    const user = await factory('authUser', f.gymId);
-    await factory('householdUsers', f.gymId, { householdId: member!.householdId, userId: user.id, memberId, scope: 'payer' });
-    const portal = { gymId: f.gymId, householdId: member!.householdId, userId: user.id };
-    return (await f.service.book({ gymId: f.gymId, actor: { kind: 'user', userId: user.id }, portal },
+    // A member has at most one login: reuse it for their later bookings.
+    const [login] = await db.forGym(f.gymId, tx => tx.select().from(householdUsers).where(eq(householdUsers.memberId, memberId)));
+    const userId = login?.userId ?? (await factory('authUser', f.gymId)).id;
+    if (!login) await factory('householdUsers', f.gymId, { householdId: member!.householdId, userId, memberId, scope: 'payer' });
+    const portal = { gymId: f.gymId, householdId: member!.householdId, userId };
+    return (await f.service.book({ gymId: f.gymId, actor: { kind: 'user', userId }, portal },
       { sessionId, memberId, allowWaitlist: true })).booking;
   }
   /** A prospect holding a pack sold on a paid invoice, with its usable credits. */
@@ -515,6 +525,119 @@ describe('waitlist promotion and the portal status rule', () => {
     await f.service.cancel(f.actor, booked.id);
     expect((await f.service.openPlaces(f.gymId, [f.session.id])).get(f.session.id)).toBe(0);
     expect((await promoteWaitlist(f.gymId, f.session.id, f.options)).map(row => row.id)).toEqual([waiting.id]);
+  });
+
+  describe('when a member can book again', () => {
+    /** A frozen membership for a member whose portal entries promotion now skips. */
+    async function frozenMember(f: Fixture, email?: string) {
+      const member = await factory('members', f.gymId, { status: 'active', ...(email ? { email } : {}) }), plan = await factory('plans', f.gymId);
+      const membership = await factory('memberships', f.gymId, { householdId: member.householdId, memberId: member.id, planId: plan.id,
+        status: 'frozen', startsOn: '2026-10-01', nextDueOn: '2026-11-01', frozenAt: new Date('2026-10-20T16:00:00Z') });
+      return { member, membership };
+    }
+    const memberships = (f: Fixture) => createMembershipService({ ...f.options, settings: createGymSettingsAccessor({ scope: db.forGym }) });
+    const resume = (f: Fixture, membership: { id: string; revision: number }) =>
+      memberships(f).activate({ gymId: f.gymId, actor: { kind: 'system' } }, { membershipId: membership.id, revision: membership.revision });
+    function delivery(f: Fixture) {
+      const email = new FakeEmail(), jobs = new FakeJobs(f.clock);
+      const service = createBookingDelivery({ ...f.options, jobs, mailer: async () => email });
+      createServerRegistry({ jobs: createBookingJobs(() => service) }).registerJobs(jobs, new Set());
+      const drain = async () => { for (let n = 0; n < 20; n++) if (!await jobs.runNext()) return; throw new Error('Unexpected job loop'); };
+      return { email, sweep: async () => { await service.sweep(f.gymId); await drain(); } };
+    }
+    const promotions = (f: Fixture, bookingId: string) => db.forGym(f.gymId, tx => tx.$count(auditEvents,
+      and(eq(auditEvents.targetId, bookingId), eq(auditEvents.action, 'booking.promoted'))));
+
+    it('promotes a frozen member\'s skipped entry when the membership resumes, and sends its notice once', async () => {
+      const f = await fixture(), booked = await f.book(), { member, membership } = await frozenMember(f, 'resumed@example.invalid');
+      const waiting = await portalBook(f, member.id);
+      await setStatus(f, member.id, 'frozen');
+      await f.service.cancel(f.actor, booked.id);
+      expect(await promoteWaitlist(f.gymId, f.session.id, f.options)).toEqual([]);
+      expect(await rowOf(f, waiting.id)).toMatchObject({ status: 'waitlisted' });
+      await resume(f, membership);
+      expect(await rowOf(f, waiting.id)).toMatchObject({ status: 'booked', waitlistPosition: null });
+      expect(await promotions(f, waiting.id)).toBe(1);
+      const notices = delivery(f);
+      await notices.sweep(); await notices.sweep();
+      expect(notices.email.messages.map(message => message.to)).toEqual(['resumed@example.invalid']);
+    });
+
+    it('promotes a prospect without credits when a pack sale grants credits', async () => {
+      const f = await fixture(), booked = await f.book(), { prospect, invoice } = await packProspect(f);
+      const waiting = await portalBook(f, prospect.id);
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'refunded' }).where(eq(invoices.id, invoice.id)));
+      await f.service.cancel(f.actor, booked.id);
+      expect(await promoteWaitlist(f.gymId, f.session.id, f.options)).toEqual([]);
+      const pack = await factory('classPacks', f.gymId);
+      const paid = await factory('invoices', f.gymId, { householdId: prospect.householdId, status: 'paid', paidAt: f.clock.now(), number: ++invoiceNumber });
+      await factory('classPackSales', f.gymId, { invoiceId: paid.id, householdId: prospect.householdId, memberId: prospect.id, packId: pack.id });
+      await createPackCredits({ ...f.options, settings: createGymSettingsAccessor({ scope: db.forGym }) }).grant(f.gymId, paid.id);
+      expect(await rowOf(f, waiting.id)).toMatchObject({ status: 'booked' });
+    });
+
+    it('promotes a member\'s entries in every session with a free place, and leaves full ones and other members alone', async () => {
+      const f = await fixture(), { member, membership } = await frozenMember(f);
+      const sessions = [f.session.id];
+      for (const startsAt of ['2026-10-31T18:00:00Z', '2026-11-01T18:00:00Z']) {
+        const session = await factory('classSessions', f.gymId, { startsAt: new Date(startsAt), endsAt: new Date(new Date(startsAt).getTime() + 3_600_000), capacity: 1 });
+        sessions.push(session.id);
+      }
+      const holders = [];
+      for (const sessionId of sessions) holders.push((await f.service.book(f.actor, { sessionId, memberId: f.other.id, allowWaitlist: true })).booking);
+      const entries = [];
+      for (const sessionId of sessions) entries.push(await portalBook(f, member.id, sessionId));
+      await setStatus(f, member.id, 'frozen');
+      // Another skipped member in the first session, behind this one.
+      const { member: second } = await frozenMember(f);
+      const behind = await portalBook(f, second.id);
+      await setStatus(f, second.id, 'frozen');
+      // The first two sessions free their place; the third stays full.
+      for (const holder of holders.slice(0, 2)) await f.service.cancel(f.actor, holder.id);
+      await resume(f, membership);
+      expect(await Promise.all(entries.map(async entry => (await rowOf(f, entry.id)).status))).toEqual(['booked', 'booked', 'waitlisted']);
+      expect(await rowOf(f, behind.id)).toMatchObject({ status: 'waitlisted' });
+    });
+
+    it('promotes a skipped entry when staff set the member active, or add credits to an empty pack holder', async () => {
+      const f = await fixture(2), held = [await f.book(), await f.book(f.other.id)];
+      const frozen = await factory('members', f.gymId, { status: 'active' }), entry = await portalBook(f, frozen.id);
+      await setStatus(f, frozen.id, 'frozen');
+      const { prospect, invoice } = await packProspect(f), credited = await portalBook(f, prospect.id);
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'refunded' }).where(eq(invoices.id, invoice.id)));
+      for (const booking of held) await f.service.cancel(f.actor, booking.id);
+      expect(await promoteWaitlist(f.gymId, f.session.id, f.options)).toEqual([]);
+      const [row] = await db.forGym(f.gymId, tx => tx.select().from(memberRows).where(eq(memberRows.id, frozen.id)));
+      await createMembersService(f.options).updateMember(f.actor, frozen.id, { revision: row!.revision, status: 'active' });
+      expect(await rowOf(f, entry.id)).toMatchObject({ status: 'booked' });
+      expect(await rowOf(f, credited.id)).toMatchObject({ status: 'waitlisted' });
+      await createCreditLedgerService(f.options).adjust(f.actor, { memberId: prospect.id, credits: 2, reason: 'Goodwill', adjustmentId: uuidv7() });
+      expect(await rowOf(f, credited.id)).toMatchObject({ status: 'booked' });
+    });
+
+    it('looks up the member\'s entries once and promotes nothing for a member resumed without any', async () => {
+      const f = await fixture(), booked = await f.book(), { member, membership } = await frozenMember(f);
+      // Someone else's skipped entry in a session with a free place is not this resume's business.
+      const { member: skipped } = await frozenMember(f), waiting = await portalBook(f, skipped.id);
+      await setStatus(f, skipped.id, 'frozen');
+      await f.service.cancel(f.actor, booked.id);
+      await resume(f, membership);
+      expect(await rowOf(f, waiting.id)).toMatchObject({ status: 'waitlisted' });
+      let transactions = 0;
+      const counted: typeof db.forGym = (gymId, fn) => { transactions++; return db.forGym(gymId, fn); };
+      expect(await promoteWaitlistForMember(f.gymId, member.id, { scope: counted, clock: f.clock })).toEqual([]);
+      expect(transactions).toBe(1);
+    });
+
+    it('logs a failed promotion and never fails the caller', async () => {
+      const f = await fixture(), lines: string[] = [];
+      const previous = setLogSink(line => lines.push(line));
+      try {
+        const failing: typeof db.forGym = async () => { throw new Error('database unavailable'); };
+        expect(await promoteWaitlistForMember(f.gymId, f.member.id, { scope: failing, clock: f.clock })).toEqual([]);
+      } finally { setLogSink(previous); }
+      expect(lines.map(line => (JSON.parse(line) as { event: string }).event)).toEqual(['bookings.member_promotion_failed']);
+    });
   });
 
   it('still books a prospect holding a usable credit from a pack and refuses a frozen member', async () => {

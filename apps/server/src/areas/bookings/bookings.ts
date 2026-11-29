@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, inArray, lt, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, ne } from 'drizzle-orm';
 import { classBookings, classSessions, forGym, householdUsers, members, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { attendanceSchema, bookingListQuerySchema, bookingRosterQuerySchema, classBookingSchema, createBookingRequestSchema,
   type BookingListQuery, type BookingRosterQuery, type ClassBooking, type CreateBookingRequest, type Pagination } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -64,6 +65,29 @@ export async function promoteWaitlist(gymId: string, sessionId: string, options:
     if (!session) notFound();
     return reconcileSessionBookings(tx, session, { gymId, actor: { kind: 'system' } }, clock.now());
   });
+}
+/**
+ * After commit, once a member may book in the portal again (a membership activates or resumes, staff change their
+ * status, credits are granted): reconciles every upcoming scheduled session where they hold a portal waitlist entry,
+ * in start order, so a skipped entry need not wait for that session's next booking change. A failure is logged and
+ * never fails the caller. The promotion notices go out like those of capacity edits and erasure, through the
+ * delivery's recovery sweep.
+ */
+export async function promoteWaitlistForMember(gymId: string, memberId: string, options: BookingOptions = {}) {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, promoted: BookingRow[] = [];
+  let sessionIds: string[];
+  try {
+    sessionIds = (await scope(gymId, tx => tx.selectDistinct({ id: classSessions.id, startsAt: classSessions.startsAt }).from(classBookings)
+      .innerJoin(classSessions, eq(classSessions.id, classBookings.sessionId)).where(and(eq(classBookings.memberId, memberId),
+        eq(classBookings.status, 'waitlisted'), eq(classBookings.bookedByKind, 'member'),
+        eq(classSessions.status, 'scheduled'), gt(classSessions.startsAt, clock.now())))
+      .orderBy(asc(classSessions.startsAt), asc(classSessions.id)))).map(row => row.id);
+  } catch (error) { logError('bookings.member_promotion_failed', { gymId, memberId }, error); return promoted; }
+  for (const sessionId of sessionIds) {
+    try { promoted.push(...await promoteWaitlist(gymId, sessionId, { scope, clock })); }
+    catch (error) { logError('bookings.member_promotion_failed', { gymId, memberId, sessionId }, error); }
+  }
+  return promoted;
 }
 
 export function createBookingService(options: BookingOptions = {}) {

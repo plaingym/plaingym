@@ -61,6 +61,8 @@ responses cannot repopulate a screen that was reset.
 `createStandingChecks` accepts providers implementing `KioskStandingCheck`.
 Inactive and missing-waiver checks are enabled, along with the billing and
 class-credit checks from the billing area. The inactive check (`inactiveStanding`)
+decides by the portal's booking rule (`portalMayBook` in `areas/bookings`), so
+check-in, portal booking and waitlist promotion agree: it
 passes an `active`, `trial` or `visitor` member who isn't erased, and a
 `prospect` who holds a usable class credit (`usableLots` from
 `areas/billing/packs`: a lot with credits left that hasn't expired) and is a

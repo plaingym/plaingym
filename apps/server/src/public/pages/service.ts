@@ -10,6 +10,7 @@ import { localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { readGymSettings } from '../../areas/settings/settings.js';
+import { promoteWaitlistForMember } from '../../areas/bookings/bookings.js';
 import { readGymAndModuleSettings } from '../../areas/settings/module-settings.js';
 import { recordLeadIntake } from '../../areas/leads/intake.js';
 import { signedLinkWaiversComplete, type WaiversService } from '../../areas/waivers/waivers.js';
@@ -190,7 +191,11 @@ export function createPublicPagesService(options: PublicPagesOptions) {
         await audit(tx, gymId, 'public.drop_in.received', id);
         return true;
       });
-      if (changed) await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, requestId);
+      if (changed) {
+        // A visitor may book in the portal, so any skipped portal waitlist entry of theirs can be promoted.
+        await promoteWaitlistForMember(gymId, id, { scope, clock });
+        await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, requestId);
+      }
       return received();
     },
   };

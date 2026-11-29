@@ -13,6 +13,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { logWarn } from '../../core/log.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { markLeadWon } from '../leads/stages.js';
+import { promoteWaitlistForMember } from '../bookings/bookings.js';
 import { catalogAudit, catalogMissing } from './catalog.js';
 import { addCalendarMonths, advanceDue, calendarDaysBetween, householdNextDate, trialEnd } from './memberships.calendar.js';
 import { cancelScheduledSwitchRequestSchema, checkSwitch, clearedSwitch, planSwitchedAction, recordedSwitch, refuse, rescheduledSwitch, sameSwitchRequest,
@@ -288,8 +289,12 @@ export function createMembershipService(options: MembershipOptions = {}) {
   }
   const service = {
     assign,
-    assignFromCatalog(context: MutationContext, input: c.AssignMembershipRequest) {
-      return assign(context, { ...c.assignMembershipRequestSchema.parse(input), id: uuidv7() }, true);
+    async assignFromCatalog(context: MutationContext, input: c.AssignMembershipRequest) {
+      const result = await assign(context, { ...c.assignMembershipRequestSchema.parse(input), id: uuidv7() }, true);
+      // A trial starting at assignment may let the member book again. `assign` alone also runs inside a caller's
+      // transaction (joining), so only this committed entry point promotes.
+      if (result.status === 'trial' || result.status === 'active') await promoteWaitlistForMember(context.gymId, result.memberId, { scope, clock });
+      return result;
     },
     async setDiscount(context: MutationContext, membershipId: string, input: c.SetMembershipDiscountRequest) {
       const request = c.setMembershipDiscountRequestSchema.parse(input), gym = await settings.get(context.gymId);
@@ -355,7 +360,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
     },
     async activate(context: MutationContext, request: MembershipEdit & { nextDueOn?: string | undefined }) {
       const gym = await settings.get(context.gymId);
-      return edit(context, request, 'activated', async (tx, before) => {
+      const after = await edit(context, request, 'activated', async (tx, before) => {
         if (!['pending', 'trial', 'frozen'].includes(before.status)) refuse('membership_status', 'Membership cannot be activated');
         // Take the member lock before lead work, matching attendance's member/lead lock order.
         const [member] = await tx.select({ status: members.status }).from(members).where(eq(members.id, before.memberId)).for('update');
@@ -384,6 +389,9 @@ export function createMembershipService(options: MembershipOptions = {}) {
             ...(frozenTrial && member?.status === 'frozen' ? { memberStatus: 'trial' } : {}) });
         return { status: 'active', nextDueOn: due, anniversaryOn, frozenAt: null, resumesOn: null };
       });
+      // Activation and resume, by staff, a paid invoice or the scheduled resume, may let the member book again.
+      await promoteWaitlistForMember(context.gymId, after.memberId, { scope, clock });
+      return after;
     },
     async freeze(context: MutationContext, request: MembershipEdit & { resumesOn?: string | null }) {
       const gym = await settings.get(context.gymId);

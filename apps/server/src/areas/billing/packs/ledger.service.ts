@@ -9,6 +9,7 @@ import type { CatalogOptions } from '../catalog.js';
 import { audit } from '../transitions/store.js';
 import { creditBalance, drawCredits, lockMemberCredits, remainingLots, usableCreditLots, type CreditEntry } from './ledger.js';
 import { lockAdjustment } from './ledger.store.js';
+import { promoteWaitlistForMember } from '../../bookings/bookings.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 
 const t = createTranslator({ 'billing/packs': messages });
@@ -46,7 +47,7 @@ export function createCreditLedgerService(options: CatalogOptions = {}) {
   return {
     async adjust(context: MutationContext, input: unknown) {
       const request = c.adjustClassCreditsRequestSchema.parse(input);
-      return scope(context.gymId, async tx => {
+      const result = await scope(context.gymId, async tx => {
         await lockAdjustment(tx, context.gymId, request.adjustmentId.toLowerCase());
         const member = await lockMemberCredits(tx, request.memberId);
         if (member.anonymizedAt) notFound();
@@ -84,6 +85,9 @@ export function createCreditLedgerService(options: CatalogOptions = {}) {
         if (databaseCode(error) === '23505' && adjustmentConstraint(error)) throw reused();
         throw error;
       });
+      // Added credits may let the member book again.
+      if (request.credits > 0) await promoteWaitlistForMember(context.gymId, request.memberId, { scope, clock });
+      return result;
     },
     async read(gymId: string, memberId: string, input: unknown) {
       const query = c.classCreditLedgerQuerySchema.parse(input);

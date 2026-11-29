@@ -21,6 +21,7 @@ const sourceScanningTests = [
   'apps/server/src/areas/billing/webhooks/inbox.reasons.test.ts',
   'apps/server/src/areas/bookings/bookings.notice-lock.test.ts',
   'apps/server/src/areas/bookings/bookings.retention.test.ts',
+  'apps/server/src/areas/kiosk/standing/standing.test.ts',
   'apps/web/src/features/portal/household/keys.test.ts',
   'apps/server/src/areas/imports/export.catalog.test.ts',
   'apps/server/src/areas/reports/local-midnight.test.ts',

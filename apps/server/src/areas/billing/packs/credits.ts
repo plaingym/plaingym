@@ -7,6 +7,7 @@ import { gymSettingsAccessor } from '../../settings/settings.js';
 import type { CatalogOptions } from '../catalog.js';
 import { audit, effect, hasCreditReversal, lockInvoice, recorded, systemContext as system } from '../transitions/store.js';
 import { markLeadWon } from '../../leads/stages.js';
+import { promoteWaitlistForMember } from '../../bookings/bookings.js';
 import { insertCreditMovements, lockMemberCredits } from './ledger.js';
 
 /** Audited once per sale whose credits weren't granted because its member was erased before it was paid. */
@@ -18,7 +19,7 @@ export function createPackCredits(options: CatalogOptions = {}) {
   return {
     async grant(gymId: string, invoiceId: string) {
       const gym = await settings.get(gymId);
-      await scope(gymId, async tx => {
+      const granted = await scope(gymId, async tx => {
         const invoice = await lockInvoice(tx, invoiceId);
         if (!['paid', 'partially_refunded'].includes(invoice.status)) return;
         const sale = (await tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, invoice.id)))[0];
@@ -46,7 +47,10 @@ export function createPackCredits(options: CatalogOptions = {}) {
         await audit(tx, system(gymId), clock, 'billing.credits.granted', 'class_credit_entry', entry.id, entry);
         // A paid pack is a purchase, like a membership that starts: the buyer's lead is won.
         await markLeadWon(tx, { gymId, memberId: sale.memberId, actor: { kind: 'system' }, now: clock.now() });
+        return sale.memberId;
       });
+      // New credits may let the member book again: a prospect, or a pack holder whose credits ran out.
+      if (granted) await promoteWaitlistForMember(gymId, granted, { scope, clock });
     },
     /** Called only by the durable full-refund effect; a later failed refund never cancels this reversal. */
     async reverse(gymId: string, invoiceId: string) {

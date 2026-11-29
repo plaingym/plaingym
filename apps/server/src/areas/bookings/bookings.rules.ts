@@ -35,7 +35,8 @@ export function cutoffPassed(session: Pick<SessionRow, 'startsAt'>, settings: Pi
 export function openPlaces(capacity: number, active: readonly Pick<BookingRow, 'status'>[], promotable: number) {
   return Math.max(0, capacity - active.filter(row => row.status === 'booked').length - promotable);
 }
-/** The statuses the kiosk lets check in; only these, or a prospect holding a usable class credit, may take a new place or waitlist entry through the portal. */
+/** Only these statuses, or a prospect holding a usable class credit, may take a new place or waitlist entry through the
+ * portal, or check in at the kiosk, whose status check (`inactiveStanding`) calls `portalMayBook`. */
 const portalBookableStatuses = new Set(['active', 'trial', 'visitor']);
 /** The portal's status rule, shared by booking and promotion: a bookable status, or a prospect holding an unspent,
  * unexpired class credit. A pack refunded in full counts for nothing, even before its credits are reversed. */

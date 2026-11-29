@@ -136,7 +136,10 @@ an eligible bank account when the gym has enabled bank payments.
   are promoted in order and told by email, if member emails are on. A place a member
   waitlisted for in the portal is skipped while the portal would refuse them a new
   booking (say they were since frozen, or their class credits ran out); they keep
-  their place in line and the next member is promoted. Promotion stops
+  their place in line and the next member is promoted. Once they can book again (their
+  membership is activated or resumed, staff change their status, or they get class credits),
+  their places in line are promoted where a place is free, without waiting for the class's
+  next booking change. Promotion stops
   at the cancellation cutoff, so the waitlist is frozen near class time and a freed place
   can be booked by staff or through the portal. The portal and staff booking forms
   stop offering the waitlist after the cutoff; the server also refuses joining it.
