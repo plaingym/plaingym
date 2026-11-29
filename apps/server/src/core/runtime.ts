@@ -72,6 +72,9 @@ import { configurePortalWaivers } from '../areas/portal/waivers.routes.js';
 import { createSignedLinkCheckout } from '../areas/billing/signed-link-checkout.js';
 import { configurePrivateBookings, createPrivateBookingService } from '../areas/privates/booking.js';
 import { createPrivateCancelLinks } from '../areas/privates/cancel-link.js';
+import { configurePrivateCancellation } from '../areas/privates/cancel.js';
+import { configurePrivateCancelNotices, createPrivateCancelNotices } from '../areas/privates/cancel.jobs.js';
+import { configurePortalPrivatePackSales } from '../areas/privates/portal-packs.routes.js';
 import { createPrivatePackCredits } from '../areas/privates/packs.credits.js';
 import { configurePrivatePackSales } from '../areas/privates/packs.routes.js';
 import { createPrivatePackSalesService } from '../areas/privates/packs.sales.js';
@@ -340,6 +343,9 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     // Ordinary installs can accept intake before SMTP is configured (the notice is then skipped); demos use the outbox.
     prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) });
   configurePublicStaffNotices(publicNotices);
+  // A cancelled private lesson emails the booker and the instructor from its own job; without SMTP neither is sent.
+  configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, clock,
+    prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) }));
   // The public drop-in page shows the price of the charge type the gym chose in settings.
   configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish, dropInFeeFor: createDropInFee() });
   // Normal installs use stored gym credentials; sandboxes resolve the shared test account.
@@ -462,7 +468,11 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePayments(payments);
   // A zero-total pack sale settles at once through the publishing transitions, so its credits are granted without waiting for the hourly sweep.
   configurePackSales(createPackSalesService({ clock, settings, transitions: billing.transitions }));
-  configurePrivatePackSales(createPrivatePackSalesService({ clock, settings, transitions: billing.transitions }));
+  const privatePackSales = createPrivatePackSalesService({ clock, settings, transitions: billing.transitions });
+  configurePrivatePackSales(privatePackSales);
+  configurePortalPrivatePackSales(privatePackSales);
+  // Cancelling a private lesson (the routes, its jobs and member erasure) queues refunds, voids and notices.
+  configurePrivateCancellation({ jobs: queue, payments });
   // Private lesson booking is one service for the staff routes and its jobs. A hold's invoice is voided through the payment
   // service, and a visitor's confirmation carries a cancel link signed with the install's key.
   const privateBookings = createPrivateBookingService({ jobs: queue, clock, settings, checkout, payments,

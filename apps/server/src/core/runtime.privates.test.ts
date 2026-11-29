@@ -17,8 +17,10 @@ import { StripePayments } from '../infra/payments/stripe.js';
 import * as paymentRoutes from '../areas/billing/payments.routes.js';
 import type { PaymentService } from '../areas/billing/payments.js';
 import { configuredPrivateBookings } from '../areas/privates/booking.js';
+import { cancelPrivateBooking } from '../areas/privates/cancel.js';
 import * as packRoutes from '../areas/privates/packs.routes.js';
 import type { PrivatePackSalesService } from '../areas/privates/packs.sales.js';
+import * as portalPackRoutes from '../areas/privates/portal-packs.routes.js';
 import { encryptSmtpConfig } from '../areas/settings/smtp.js';
 import * as stripeStep from '../areas/setup/stripe-step.js';
 import * as joinRoutes from '../public/pages/join.routes.js';
@@ -34,7 +36,7 @@ afterAll(async () => {
   vi.restoreAllMocks();
 });
 
-it('grants paid private lesson packs and confirms or refunds paid private bookings through the runtime', async () => {
+it('grants paid private lesson packs and confirms, refunds or cancels private bookings through the runtime', async () => {
   vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
   const register = PostgresJobs.prototype.handle;
   let queue: PostgresJobs | undefined;
@@ -44,11 +46,14 @@ it('grants paid private lesson packs and confirms or refunds paid private bookin
   });
   // The runtime's own services, captured where it hands them to the routes.
   let payments: PaymentService | undefined, packSales: PrivatePackSalesService | undefined;
+  let portalSales: PrivatePackSalesService | undefined;
   let joins: ReturnType<typeof joinRoutes.configureJoin> | undefined;
   const configurePayments = paymentRoutes.configurePayments, configurePackSales = packRoutes.configurePrivatePackSales,
-    configureJoin = joinRoutes.configureJoin;
+    configurePortalSales = portalPackRoutes.configurePortalPrivatePackSales, configureJoin = joinRoutes.configureJoin;
   vi.spyOn(paymentRoutes, 'configurePayments').mockImplementation(service => { payments = service; configurePayments(service); });
   vi.spyOn(packRoutes, 'configurePrivatePackSales').mockImplementation(service => { packSales = service; configurePackSales(service); });
+  vi.spyOn(portalPackRoutes, 'configurePortalPrivatePackSales')
+    .mockImplementation(service => { portalSales = service; configurePortalSales(service); });
   vi.spyOn(joinRoutes, 'configureJoin').mockImplementation(options => (joins = configureJoin(options)));
   const send = vi.spyOn(SmtpEmail.prototype, 'sendEmail').mockResolvedValue({ status: 'sent', messageId: 'privates' });
 
@@ -146,4 +151,18 @@ it('grants paid private lesson packs and confirms or refunds paid private bookin
   expect(await statusOf(late.booking.id)).toBe('released');
   expect(await db.forGym(gymId, tx => tx.select().from(refunds))).toMatchObject([{ reason: 'duplicate_payment' }]);
   expect(mail('student@example.invalid', 'Your private lesson payment was refunded')).toHaveLength(1);
+
+  // The portal sells packs through the same sale service as the staff routes.
+  expect(portalSales).toBe(packSales);
+
+  // A cancellation refunds through the runtime's payment service from its job and tells the booker and the instructor.
+  const cancelled = await cancelPrivateBooking({ gymId }, { bookingId: paid.booking.id, by: 'gym', actor: { kind: 'staff', userId: staff.id } });
+  expect(cancelled.outcome).toBe('refunded');
+  await drain();
+  expect(await statusOf(paid.booking.id)).toBe('cancelled');
+  expect(await db.forGym(gymId, tx => tx.select().from(refunds))).toHaveLength(2);
+  const cancellations = (to: string) => send.mock.calls.map(([message]) => message)
+    .filter(message => message.to === to && message.subject.startsWith('Private lesson cancelled:'));
+  expect(cancellations('student@example.invalid')).toHaveLength(1);
+  expect(cancellations('coach@example.invalid')).toHaveLength(1);
 });
