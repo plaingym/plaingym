@@ -264,7 +264,8 @@ student has an email address, and emails the instructor the student's first name
 has a login. A cancellation sends each of these once.
 
 Erasing a member cancels each of their upcoming private lessons, booked or waiting for its online payment, as **The gym
-cancelled**: the credit or payment comes back and the instructor's time is free again, and no email is sent about it.
+cancelled**: the credit or payment comes back as for any gym cancellation, the instructor's time is free again, and no
+email is sent about it.
 
 In the portal, a household sees its members' private lessons, but the price and how a lesson was paid only for the
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the

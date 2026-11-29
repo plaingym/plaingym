@@ -118,8 +118,9 @@ an eligible bank account when the gym has enabled bank payments.
 While the gym has private lessons on ([private-lessons.md](private-lessons.md)), the
 **Private lessons** page lists the upcoming and past private lessons of the
 household's members: a payer sees every member's, other adults only their own.
-**Cancel** is offered until a lesson's cancellation cutoff: a credit comes back,
-an unpaid invoice is voided and a payment is refunded in full. After the cutoff
+**Cancel** is offered until a lesson's cancellation cutoff: a credit comes back
+(not one whose pack has expired or was refunded), an unpaid invoice is voided and
+a payment is refunded in full. After the cutoff
 the page says to contact the gym, and a cancelled lesson says whether anything
 came back.
 
