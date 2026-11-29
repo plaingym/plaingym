@@ -27,4 +27,47 @@ describe.each(['fake', 'postgres'] as const)('%s retained recovery keys', kind =
       await expect(queue.existingJobs('recovery.fixture', keys, { gymId })).rejects.toThrow('transaction');
     });
   });
+
+  it('finds only the requested name and gym\'s jobs that still wait or run', async () => {
+    const queue = kind === 'fake' ? new FakeJobs() : new PostgresJobs({ database });
+    const options = { gymId, timezone: 'UTC', maxAttempts: 1 };
+    const later = new Date(Date.now() + 3_600_000);
+    // The fake changes a job's status only by running it, so its handler finishes, fails or holds each job.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    if (queue instanceof FakeJobs) {
+      queue.handle('recovery.fixture', async payload => {
+        const { outcome } = payload as { outcome: string };
+        if (outcome === 'failed') throw new Error('fixture failure');
+        if (outcome === 'running') await held;
+      });
+    }
+    const ids: Record<string, string> = {};
+    for (const outcome of ['done', 'failed', 'running']) {
+      ids[outcome] = (await queue.enqueue('recovery.fixture', { outcome }, { ...options, idempotencyKey: outcome })).jobId;
+    }
+    await queue.enqueue('recovery.fixture', { outcome: 'waiting' }, { ...options, idempotencyKey: 'waiting', runAt: later });
+    await queue.enqueue('recovery.other', {}, { ...options, idempotencyKey: 'other-name', runAt: later });
+    await queue.enqueue('recovery.fixture', {}, { ...options, gymId: otherGym, idempotencyKey: 'other-gym', runAt: later });
+    let running: Promise<boolean> | undefined;
+    if (queue instanceof FakeJobs) {
+      expect(await queue.runNext()).toBe(true);
+      expect(await queue.runNext()).toBe(true);
+      running = queue.runNext();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(queue.jobs.map(job => job.status)).toEqual(['completed', 'failed', 'running', 'queued', 'queued', 'queued']);
+    } else {
+      for (const [outcome, status] of [['done', 'succeeded'], ['failed', 'failed'], ['running', 'running']] as const) {
+        await database.forGym(gymId, tx => tx.update(jobRows).set({ status }).where(eq(jobRows.id, ids[outcome]!)));
+      }
+    }
+    const keys = ['waiting', 'running', 'done', 'failed', 'other-name', 'other-gym', 'missing'];
+    expect((await queue.unfinishedJobs('recovery.fixture', keys, { gymId })).sort()).toEqual(['running', 'waiting']);
+    expect(await queue.unfinishedJobs('recovery.fixture', [], { gymId })).toEqual([]);
+    await runInTransaction(async () => {
+      await expect(queue.unfinishedJobs('recovery.fixture', keys, { gymId })).rejects.toThrow('transaction');
+    });
+    release();
+    await running;
+  });
 });

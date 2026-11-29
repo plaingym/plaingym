@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, gt, not, notExists, type SQL } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- The scoped erasure query needs isolated JSON extraction and one aliased audit anti-join.
+// eslint-disable-next-line database/system-tables -- The scoped erasure queries need isolated JSON extraction and aliased audit reads.
 import { sql } from 'drizzle-orm';
 import { auditEvents, households, type Transaction } from '@plaingym/db';
 
@@ -139,4 +139,20 @@ export function erasuresToRedact(tx: Transaction, gymId: string, limit: number) 
     .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'household.anonymized'), sql`${customer} ~ '^cus_[A-Za-z0-9_]+$'`,
       not(handled), notExists(tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customer)))))
     .orderBy(asc(auditEvents.createdAt), asc(auditEvents.id)).limit(limit);
+}
+
+/** The job keys (`redactionJobKey`) of the gym's `redaction_queued` markers for this customer that name an erasure. */
+export function customerRedactionKeys(tx: Transaction, gymId: string, customerId: string) {
+  return tx.select({ key: redactionJobKey }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, redactionQueuedAction), sql`${auditEvents.after}->>'stripeCustomerId' = ${customerId}`,
+    sql`${auditEvents.after}->>'erasure' ~ '^[a-f0-9-]{36}$'`));
+}
+
+/** Whether a redaction of this customer was audited at or after the erasure (its `household.anonymized` audit). */
+export async function redactedSinceErasure(tx: Transaction, gymId: string, erasureId: string, customerId: string): Promise<boolean> {
+  const [row] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, customerRedactedAction), sql`${auditEvents.after}->>'stripeCustomerId' = ${customerId}`,
+    sql`${auditEvents.createdAt} >= (select erased.created_at from audit_events erased where erased.gym_id = ${gymId} and erased.id = ${erasureId})`))
+    .limit(1);
+  return row !== undefined;
 }

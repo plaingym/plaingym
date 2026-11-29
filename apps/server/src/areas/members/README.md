@@ -331,7 +331,7 @@ marker. A daily check job whose payload doesn't name its erasure (queued before 
 after an unlink, a gym-wide linked skip written at or after a marker naming the erasure counts as that marker's own, so
 the erasure is queued again under that skip's ID, and the reset sweep then leaves that marker's exhausted job (a
 linked skip settles the marker it is on, and a gym-wide one the markers written before it, for the reset sweep whether
-or not a household still links the customer), so one job redacts the customer. Any other marker whose job failed is still reset up to the cap. `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
+or not a household still links the customer), so one job redacts the customer. Any other marker whose job failed is still reset up to the cap. An erasure is queued again this way only while no `members.erasure.redact_customer` job of a marker for its customer is still pending or running (the queue's `unfinishedJobs`), and only while no redaction of its customer was audited at or after it, read after that check, so one job redacts the customer; a later run queues it once that job has finished without redacting. `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
 redaction runs, skipping, logging (`members.erasure.redaction_skipped_linked`) and auditing (the linked skip above) a
 customer a household links by then, and audits a redaction that succeeds. It also checks after the provider call and logs an error,
 `members.erasure.redaction_relinked`, if a household linked the customer during that call; the external call and a local link cannot be atomic.

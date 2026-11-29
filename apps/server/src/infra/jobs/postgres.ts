@@ -671,6 +671,17 @@ export class PostgresJobs implements Jobs, JobRecovery {
       .where(and(eq(jobs.name, name), inArray(jobs.idempotencyKey, [...keys.keys()]))));
     return rows.map(row => keys.get(row.key)!);
   }
+  /** Caller keys of this gym's jobs with this name that are pending or running. */
+  async unfinishedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }): Promise<string[]> {
+    assertNoTransaction('jobs.unfinishedJobs');
+    idSchema.parse(options.gymId);
+    if (!idempotencyKeys.length) return [];
+    const keys = new Map(idempotencyKeys.map(key => [hashKey(name, key), key]));
+    const rows = await this.#database.forGym(options.gymId, tx => tx.select({ key: jobs.idempotencyKey }).from(jobs)
+      .where(and(eq(jobs.name, name), inArray(jobs.idempotencyKey, [...keys.keys()]),
+        inArray(jobs.status, ['pending', 'running']))));
+    return rows.map(row => keys.get(row.key)!);
+  }
   /** Only rows marked failed: an expired final lease counts once a claim marks it failed. */
   async failedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }, transaction?: JobTransaction): Promise<FailedJob[]> {
     if (transaction) assertJobTransaction(transaction, options.gymId);

@@ -328,3 +328,7 @@ same default instead of maintaining a separate window.
 keys for that gym and job name, regardless of status. Both queues implement it;
 recovery sweeps use it to resolve durable markers after retention removes their jobs.
 Queue access stays inside infrastructure, and the method refuses transaction I/O.
+
+`JobRecovery.unfinishedJobs(name, keys, { gymId })` returns, the same way, only the
+keys whose job is still pending or running; the daily erasure check uses it so it
+never queues a second customer redaction beside one that hasn't finished.

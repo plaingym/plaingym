@@ -320,6 +320,7 @@ describe('recovery of exhausted customer redactions', () => {
     const handler = createErasureJobs({ redactCustomer: guardRedaction(redact, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
       .find(registration => registration.id === redactCustomerJob)!.handler;
     await handler(payload, { jobId: other!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
+    await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(eq(jobRows.id, other!.id)));
     expect(redact).not.toHaveBeenCalled();
     expect(await f.audits(customerRedactionSkippedAction)).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: second.id,
       after: { erasure: (second.after as { erasure: string }).erasure, reason: 'linked' } })]);
@@ -384,6 +385,7 @@ describe('recovery of exhausted customer redactions', () => {
     const handler = createErasureJobs({ redactCustomer: guardRedaction(async () => undefined, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
       .find(registration => registration.id === redactCustomerJob)!.handler;
     const skipAgain = async () => {
+      await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(and(eq(jobRows.name, redactCustomerJob), eq(jobRows.status, 'pending'))));
       await link(f.customerId);
       await handler({ customerId: f.customerId, erasure }, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
       await link(null);
@@ -497,6 +499,7 @@ describe('recovery of exhausted customer redactions', () => {
     const f = await linkable();
     await f.link(f.customerId);
     await f.run({ customerId: f.customerId, erasure: f.erasure, marker: f.marker.id });
+    await f.finish((await f.row()).id);
     await f.link(null);
     expect(await f.sweep()).toBe(1);
     const newer = (await f.audits(redactionQueuedAction)).find(marker => marker.id !== f.marker.id)!;
@@ -591,5 +594,88 @@ describe('recovery of exhausted customer redactions', () => {
     // Nor does the gym-wide skip release that marker: written before it, it isn't the marker's own, so no sweep queues the erasure again.
     expect(await queueEarlierRedactions({ gymId, timezone: 'UTC', jobs, clock, scope: database.forGym })).toBe(0);
     expect(await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, redactionQueuedAction)))).toHaveLength(1);
+  });
+  const redactionRows = (gymId: string) => database.forGym(gymId, tx => tx.select().from(jobRows).where(eq(jobRows.name, redactCustomerJob)));
+  /** The newest marker's own queue row, given a retry backoff: its job waits to run again. */
+  async function retrying(f: Awaited<ReturnType<typeof twoMarkers>>) {
+    const own = (await redactionRows(f.gymId)).find(row => (row.payload as { value: { marker?: string } }).value.marker === f.newer.id)!;
+    await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'pending', attempts: 3, runAt: new Date(f.recoveryClock.now().getTime() + 60_000) })
+      .where(eq(jobRows.id, own.id)));
+    return { id: own.id, value: (own.payload as { value: unknown }).value };
+  }
+  /** Two markers, an older job's linked skip on the newest one while its own job waits on a retry, then an unlink. */
+  async function waitingOnRetry() {
+    const f = await twoMarkers();
+    await f.finish((await f.row()).id);
+    // A job queued before payloads named their marker skips on the erasure's newest marker.
+    await f.run({ customerId: f.customerId, erasure: f.erasure });
+    expect(await f.added()).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: f.newer.id, after: { erasure: f.erasure, reason: 'linked' } })]);
+    const own = await retrying(f);
+    await f.link(null);
+    f.recoveryClock.advance(billingEmailResetDelayMs);
+    return { ...f, own };
+  }
+  it('queues nothing beside the newest marker\'s own job while it waits on a retry, and that job redacts the customer once', async () => {
+    const f = await waitingOnRetry();
+    expect(await f.sweep()).toBe(0);
+    expect(await f.audits(redactionQueuedAction)).toHaveLength(2);
+    expect((await redactionRows(f.gymId)).filter(row => row.status === 'pending').map(row => row.id)).toEqual([f.own.id]);
+    // The waiting job runs and redacts the customer; no later sweep queues the erasure again.
+    await f.run(f.own.value, f.own.id);
+    await f.finish(f.own.id);
+    expect(f.redact).toHaveBeenCalledTimes(1);
+    expect(f.redact).toHaveBeenCalledWith(f.gymId, f.customerId);
+    expect(await f.audits(customerRedactedAction)).toHaveLength(1);
+    expect(await f.sweep()).toBe(0);
+    expect(await f.audits(redactionQueuedAction)).toHaveLength(2);
+    expect(f.redact).toHaveBeenCalledTimes(1);
+  });
+  it('queues the erasure again once the newest marker\'s own job runs out of attempts after a gym-wide linked skip', async () => {
+    const f = await twoMarkers();
+    await f.finish((await f.row()).id);
+    // A job whose payload names no erasure skips on the gym, after the newest marker.
+    await f.run({ customerId: f.customerId });
+    const [gymSkip, ...others] = await f.added();
+    expect(others).toEqual([]);
+    expect(gymSkip).toMatchObject({ targetType: 'gym', targetId: f.gymId, after: { stripeCustomerId: f.customerId, reason: 'linked' } });
+    const own = await retrying(f);
+    await f.link(null);
+    // While the newest marker's own job waits, the sweep leaves the erasure to it.
+    expect(await f.sweep()).toBe(0);
+    expect(await f.audits(redactionQueuedAction)).toHaveLength(2);
+    // That job runs out of attempts without a redaction: the next sweep queues the erasure again and leaves the job.
+    await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'failed', attempts: 12, runAt: f.recoveryClock.now() }).where(eq(jobRows.id, own.id)));
+    f.recoveryClock.advance(billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(1);
+    expect((await redactionRows(f.gymId)).find(row => row.id === own.id)).toMatchObject({ status: 'failed' });
+    expect(await f.audits(customerRedactionResetAction)).toEqual([]);
+    const markers = await f.audits(redactionQueuedAction);
+    expect(markers).toHaveLength(3);
+    const newest = markers.find(marker => marker.id !== f.marker.id && marker.id !== f.newer.id)!;
+    expect(newest.after).toEqual({ stripeCustomerId: f.customerId, erasure: f.erasure, key: `redact-earlier:${f.erasure}:${gymSkip!.id}` });
+    const [next, ...more] = (await redactionRows(f.gymId)).filter(row => row.status === 'pending');
+    expect(more).toEqual([]);
+    const payload = (next!.payload as { value: unknown }).value;
+    expect(payload).toEqual({ customerId: f.customerId, erasure: f.erasure, marker: newest.id });
+    await f.run(payload, next!.id);
+    expect(f.redact).toHaveBeenCalledTimes(1);
+  });
+  it('queues nothing when the job it waited for redacts the customer between the erasure read and the job check', async () => {
+    const f = await waitingOnRetry();
+    const queue = new PostgresJobs({ database, clock: f.recoveryClock });
+    // The newest marker's own job runs and finishes just before the check reads the queue.
+    const racing = {
+      enqueue: queue.enqueue.bind(queue), failedJobs: queue.failedJobs.bind(queue), retryFailed: queue.retryFailed.bind(queue),
+      existingJobs: queue.existingJobs.bind(queue),
+      unfinishedJobs: async (name: string, keys: readonly string[], options: { gymId: string }) => {
+        await f.run(f.own.value, f.own.id);
+        await f.finish(f.own.id);
+        return queue.unfinishedJobs(name, keys, options);
+      },
+    };
+    expect(await queueEarlierRedactions({ gymId: f.gymId, timezone: 'UTC', jobs: racing, clock: f.recoveryClock, scope: database.forGym })).toBe(0);
+    expect(await f.audits(redactionQueuedAction)).toHaveLength(2);
+    expect((await redactionRows(f.gymId)).filter(row => row.status === 'pending')).toEqual([]);
+    expect(f.redact).toHaveBeenCalledTimes(1);
   });
 });
