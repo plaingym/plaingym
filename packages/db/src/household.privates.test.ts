@@ -49,7 +49,7 @@ it('pages only the grant\'s members\' private lessons, latest first, showing the
   expect(all.rows[0]).toEqual({ id: own.id, memberId: f.member.id, memberFirstName: 'Alex', memberLastName: 'Ng', instructorId: f.instructor.id,
     instructorDisplayName: 'Robin', lessonTypeId: f.type.id, lessonTypeName: 'One-to-one', startsAt: own.startsAt, endsAt: own.endsAt,
     status: 'confirmed', payment: 'invoice', amountCents: own.amountCents, currency: own.currency, invoiceId: invoice.id, holdExpiresAt: null,
-    ruleCutoffHours: 24, cutoffAt: new Date('2027-03-04T10:00:00Z'), cancelReturned: null, revision: 1 });
+    ruleCutoffHours: 24, cutoffAt: new Date('2027-03-04T10:00:00Z'), cancelReturned: null, revision: 1, paidHere: true });
   expect((await read(f.scope, [f.member.id], { from: new Date('2027-03-03T00:00:00Z') })).rows.map(row => row.id)).toEqual([own.id]);
   expect((await read(f.scope, [f.member.id], { status: 'cancelled' })).rows.map(row => row.id)).toEqual([earlier.id]);
   expect(await read(f.scope, [f.outsider.id])).toEqual({ rows: [], total: 0 });
@@ -76,8 +76,11 @@ it('hides the price, payment and invoice of a lesson another household paid for,
   await db.forGym(f.gymId, tx => tx.update(members).set({ householdId: f.home.id }).where(eq(members.id, mover.id)));
   const ownInvoice = await factory('invoices', f.gymId, { householdId: f.home.id });
   const own = await f.book(mover.id, f.home.id, '2027-03-08T10:00:00Z', { payment: 'invoice', invoiceId: ownInvoice.id, amountCents: 7000, currency: 'USD' });
-  expect((await read(f.scope, [mover.id])).rows.map(row => [row.id, row.payment, row.amountCents, row.currency, row.invoiceId])).toEqual([
-    [own.id, 'invoice', 7000, 'USD', ownInvoice.id], [paid.id, null, null, null, null]]);
+  expect((await read(f.scope, [mover.id])).rows.map(row => [row.id, row.payment, row.amountCents, row.currency, row.invoiceId, row.paidHere])).toEqual([
+    [own.id, 'invoice', 7000, 'USD', ownInvoice.id, true], [paid.id, null, null, null, null, false]]);
+  // The one-booking read shows it the same way.
+  expect(await db.forHousehold(f.scope, queries => queries.privateBooking(paid.id, [mover.id])))
+    .toMatchObject({ id: paid.id, payment: null, amountCents: null, currency: null, invoiceId: null, paidHere: false });
   // The mover's own member login reads the same blanks, and their new household's own price and payment.
   const moverLogin = await factory('authUser', f.gymId);
   await factory('householdUsers', f.gymId, { householdId: f.home.id, userId: moverLogin.id, scope: 'member', memberId: mover.id });
@@ -87,6 +90,27 @@ it('hides the price, payment and invoice of a lesson another household paid for,
   expect(await read(before, [mover.id])).toEqual({ rows: [], total: 0 });
   // The household that paid still sees its own members' lessons in full.
   expect((await read(before, [f.outsider.id])).rows).toMatchObject([{ id: outsiders.id, payment: outsiders.payment, amountCents: 4000, currency: 'USD' }]);
+});
+
+it('reads one of the grant\'s members\' private lessons by its ID, and nothing outside the grant', async () => {
+  const f = await fixture();
+  const invoice = await factory('invoices', f.gymId, { householdId: f.home.id });
+  const own = await f.book(f.member.id, f.home.id, '2027-03-05T10:00:00Z', { payment: 'invoice', invoiceId: invoice.id });
+  const siblings = await f.book(f.sibling.id, f.home.id, '2027-03-04T10:00:00Z');
+  const outsiders = await f.book(f.outsider.id, f.other.id, '2027-03-06T10:00:00Z');
+  const read = (scope: typeof f.scope, id: string, memberIds: string[]) => db.forHousehold(scope, queries => queries.privateBooking(id, memberIds));
+  const [listed] = (await db.forHousehold(f.scope, queries => queries.privateBookingPage({ memberIds: [f.member.id] }, page))).rows;
+  expect(await read(f.scope, own.id, [f.member.id, f.sibling.id])).toEqual(listed);
+  // Only the requested members: a sibling's lesson isn't found under the member's ID alone.
+  expect(await read(f.scope, siblings.id, [f.member.id])).toBeNull();
+  expect(await read(f.scope, outsiders.id, [f.member.id, f.outsider.id])).toBeNull();
+  expect(await read(f.scope, own.id, [])).toBeNull();
+  expect(await read(f.scope, uuidv7(), [f.member.id])).toBeNull();
+  // The adult member login reads their own lesson without the payer's invoice, and not the sibling's.
+  expect(await read({ ...f.scope, userId: f.adult.id }, own.id, [f.member.id])).toMatchObject({ id: own.id, invoiceId: null, paidHere: true });
+  expect(await read({ ...f.scope, userId: f.adult.id }, siblings.id, [f.sibling.id])).toBeNull();
+  expect(await read({ ...f.scope, householdId: f.other.id, userId: f.otherPayer.id }, own.id, [f.member.id])).toBeNull();
+  await expect(read({ ...f.scope, householdId: f.other.id }, own.id, [f.member.id])).rejects.toBeInstanceOf(HouseholdAccessError);
 });
 
 it('sums each lesson type\'s usable private credits for one granted member only', async () => {

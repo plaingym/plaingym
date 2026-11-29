@@ -60,9 +60,10 @@ export function createPortalPrivatePacksService(options: PortalPrivatePacksOptio
       const query = c.portalPrivatePacksQuerySchema.parse(input), resolved = await households.resolve(identity);
       const id = query.memberId ?? resolved.memberId;
       if (!id) notFound();
-      await member(identity, id, id === resolved.memberId ? 'bookings.self' : 'bookings.household');
+      const row = await member(identity, id, id === resolved.memberId ? 'bookings.self' : 'bookings.household');
       const credits = await read(identity, queries => queries.privateCreditLots(id, clock.now()));
-      const packs = await offered(identity.gymId);
+      // A cancelled member keeps their credits but is offered no packs: `buy` answers 404 for them.
+      const packs = row.status === 'cancelled' ? [] : await offered(identity.gymId);
       return c.portalPrivatePacksResponseSchema.shape.data.parse({ memberId: id,
         packs: packs.map(pack => ({ id: pack.id, lessonTypeId: pack.lessonTypeId, lessonTypeName: pack.lessonTypeName, name: pack.name,
           lessons: pack.lessons, amountCents: pack.amountCents, currency: pack.currency, expiryDays: pack.expiryDays })),

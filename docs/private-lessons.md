@@ -279,7 +279,8 @@ or payment error, say) is tried again in the background until it's cancelled; th
 
 In the portal, a household sees its members' private lessons, but the price and how a lesson was paid only for the
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the
-new one doesn't see what the old one paid.
+new one doesn't see what the old one paid. Cancelling such a lesson in the portal answers the outcome `cancelled`, never
+whether a credit or an invoice paid for it; the booking's `cancelReturned` still says whether what paid for it came back.
 
 <!-- section: portal -->
 ## Booking in the member portal
@@ -379,7 +380,7 @@ credits per lesson type, with the earliest day some of them expire.
 
 Both answer 404 while private lessons are off, for a member outside the login's household, for another
 gym's pack, and for a login without the permission; a purchase also answers 404 for a cancelled member, as
-the page leaves them out. A purchase answers `{ checkoutUrl, expiresAt, invoiceId }`, or 409 with reason
+the page leaves them out. A cancelled member's list still shows their credits but offers no packs. A purchase answers `{ checkoutUrl, expiresAt, invoiceId }`, or 409 with reason
 `billing_not_live` while billing is off, `pack_inactive` or `lesson_type_inactive` for an archived pack or
 lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for
 a price, or a total with tax, a card can't pay, and `request_id_reused` for a request ID already used for

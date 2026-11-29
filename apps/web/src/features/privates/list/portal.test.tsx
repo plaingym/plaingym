@@ -76,8 +76,8 @@ describe('portal private lessons', () => {
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. The credit had expired, so it wasn\'t returned.')).toBeDefined();
-    // Another household's lesson: the answer doesn't say whether a credit or an invoice paid for it.
-    client.cancel.mockResolvedValueOnce({ booking: { ...booking(2, 30, blank), status: 'cancelled', cancelReturned: true }, outcome: 'returned' } as never);
+    // Another household's lesson: the answer says only `cancelled`, and the screen reads what the booking recorded.
+    client.cancel.mockResolvedValueOnce({ booking: { ...booking(2, 30, blank), status: 'cancelled', cancelReturned: true }, outcome: 'cancelled' } as never);
     await userEvent.click(within(card('Lesson 2')).getByRole('button', { name: /Cancel/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. The credit or payment for it was returned.')).toBeDefined();
@@ -87,7 +87,7 @@ describe('portal private lessons', () => {
     const client = mount([booking(1, 48, blank), booking(2, -72, { status: 'cancelled', cancelReturned: false, ...blank })]);
     expect(within(await screen.findByText(/Lesson 2 with/).then(node => node.closest('li') as HTMLElement))
       .getByText('The credit or payment for it wasn\'t returned.')).toBeDefined();
-    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48, blank), status: 'cancelled', cancelReturned: false }, outcome: 'expired' } as never);
+    client.cancel.mockResolvedValueOnce({ booking: { ...booking(1, 48, blank), status: 'cancelled', cancelReturned: false }, outcome: 'cancelled' } as never);
     await userEvent.click(within(card('Lesson 1')).getByRole('button', { name: /Cancel/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. The credit or payment for it wasn\'t returned.')).toBeDefined();

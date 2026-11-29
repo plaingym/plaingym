@@ -94,8 +94,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `configurePrivatePackSales(service)` selects the sale service they use.
 * `portal-packs.ts`: `createPortalPrivatePacksService({ sales, billing })`. `list(identity, { memberId? })` checks the
   member through the household context (the login's own member with `bookings.self`, another with
-  `bookings.household`) and a `forHousehold` read, then returns the active packs whose price a card can pay and the
-  member's usable credits per lesson type (`privateCreditLots`). `buy(identity, packId, { requestId, memberId }, timezone)`
+  `bookings.household`) and a `forHousehold` read, then returns the active packs whose price a card can pay (none for a
+  `cancelled` member) and the member's usable credits per lesson type (`privateCreditLots`). `buy(identity, packId, { requestId, memberId }, timezone)`
   needs the payer and a member of the household who isn't `cancelled` (404 otherwise), refuses while billing is off
   (409 `billing_not_live`) and a price a card can't pay (409 `below_minimum` / `off_step`) before issuing anything,
   sells through `sell` with the request ID and the login's `householdId` (so a member moved or cancelled meanwhile, or
@@ -196,9 +196,11 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
   `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
-  members) and cancel (`by: 'booker'`, after the same household read finds the booking by its ID, 404 otherwise; the
-  answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show `payment`, `amountCents` and `currency`
-  only on bookings the reader's household paid for (null otherwise), and `invoiceId` only to that household's payer.
+  members) and cancel (`by: 'booker'`, after `privateBooking` through the household scope reads the one booking by its
+  ID, 404 otherwise; the answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show
+  `payment`, `amountCents` and `currency` only on bookings the reader's household paid for (null otherwise), and
+  `invoiceId` only to that household's payer. The cancel's `outcome` is the cancellation's for the household that paid
+  and `cancelled` for any other.
 * `portal-booking.ts` and `portal-booking.routes.ts`: the portal's options, open times and booking, all
   `bookings.self` and `moduleId: 'privates'`. The student is the login's own member, or with `memberId` another member
   the grant allows (`bookings.household`), read through the household scope and not `cancelled` (every other status

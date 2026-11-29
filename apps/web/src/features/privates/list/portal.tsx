@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { portalPrivatesListContracts, privateCancelDecision, type PrivateBooking, type PrivateCancelOutcome } from '@plaingym/shared/contracts';
+import { portalPrivatesListContracts, privateCancelDecision, type PortalPrivateCancelOutcome, type PrivateBooking } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
 import { t } from '../../../lib/i18n.js';
@@ -44,12 +44,13 @@ export const mayCancel = (booking: PrivateBooking, now: Date) => privateCancelDe
   endsAt: new Date(booking.endsAt), cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: true }, 'booker', now).refused === null;
 /**
  * What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as
- * one sentence. A lesson another household paid for shows no payment, so every outcome for it reads without one, never
- * saying whether it was a credit or an invoice. A credit kept may have come from a pack that expired or was refunded,
- * not a late cancellation, so it doesn't name the cutoff.
+ * one sentence. A lesson another household paid for shows no payment and its cancel answers only `cancelled`, so it
+ * reads from what the booking recorded, never saying whether it was a credit or an invoice. A credit kept may have come
+ * from a pack that expired or was refunded, not a late cancellation, so it doesn't name the cutoff.
  */
-function outcomeText(outcome: PrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
-  const kept = outcome === 'kept' || outcome === 'expired' || (outcome === 'recorded' && booking.cancelReturned === false);
+function outcomeText(outcome: PortalPrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
+  const recorded = outcome === 'recorded' || outcome === 'cancelled';
+  const kept = outcome === 'kept' || outcome === 'expired' || (recorded && booking.cancelReturned === false);
   if (booking.payment === null) return text(kept ? 'portalOutcome.keptUnknown' : 'portalOutcome.returnedUnknown');
   if (outcome === 'expired') return text('portalOutcome.expired');
   if (kept) return text(booking.payment === 'credit' ? 'portalOutcome.keptCredit' : 'portalOutcome.kept');

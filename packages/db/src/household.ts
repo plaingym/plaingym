@@ -171,6 +171,38 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
   const signaturePredicate = (requested: readonly string[], templateIds?: readonly string[]) => and(eq(waiverSignatures.gymId, grant.gymId),
     inArray(waiverSignatures.memberId, memberIds), inArray(waiverSignatures.memberId, [...requested]),
     templateIds ? inArray(waiverSignatures.templateId, [...templateIds]) : undefined);
+  const privateBookingPredicate = (requested: readonly string[], ...rest: (SQL | undefined)[]) => and(eq(privateBookings.gymId, grant.gymId),
+    inArray(privateBookings.memberId, memberIds), inArray(privateBookings.memberId, [...requested]), ...rest);
+  /**
+   * A household's private lesson rows: the price and how it was paid only for the household that paid, and the invoice,
+   * the payer's, only for a payer login of that household. `paidHere` says whether this household paid.
+   */
+  function privateBookingRows(where: SQL | undefined) {
+    const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
+    const invoiceId = grant.invoices.kind === 'all'
+      ? sql<string | null>`case when ${paidHere} then ${privateBookings.invoiceId} end`
+      : sql<string | null>`null::uuid`;
+    return tx.select({
+      id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
+      instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
+      lessonTypeId: privateBookings.lessonTypeId, lessonTypeName: privateLessonTypes.name,
+      startsAt: privateBookings.startsAt, endsAt: privateBookings.endsAt, status: privateBookings.status,
+      payment: sql<string | null>`case when ${paidHere} then ${privateBookings.payment} end`.as('payment'),
+      amountCents: sql<number | null>`case when ${paidHere} then ${privateBookings.amountCents} end`.mapWith(Number).as('amount_cents'),
+      currency: sql<string | null>`case when ${paidHere} then ${privateBookings.currency} end`.as('currency'),
+      invoiceId: invoiceId.as('invoice_id'),
+      holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
+      cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision,
+      paidHere: sql<boolean>`${paidHere}`.as('paid_here'),
+    }).from(privateBookings)
+      .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
+      .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
+      .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
+      .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+      .where(where);
+  }
+  const withPrivateCutoff = <Row extends { startsAt: Date; ruleCutoffHours: number }>(row: Row) =>
+    ({ ...row, cutoffAt: new Date(row.startsAt.getTime() - row.ruleCutoffHours * 3_600_000) });
   async function announcementMember(lock: boolean, now: () => Date) {
     requireAccess(scope.kind === 'signed_link' && grant.announcementMemberId !== null);
     // Lock the member before the link, as member erasure does (it revokes the member's links last), so the two can't deadlock.
@@ -350,33 +382,22 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     privateBookingPage: async (filter: { memberIds: readonly string[]; from?: Date | undefined; status?: string | undefined }, page: HouseholdPage) => {
       requireAccess(grant.memberActivity);
       if (!filter.memberIds.length) return { rows: [], total: 0 };
-      const where = and(eq(privateBookings.gymId, grant.gymId), inArray(privateBookings.memberId, memberIds),
-        inArray(privateBookings.memberId, [...filter.memberIds]),
+      const where = privateBookingPredicate(filter.memberIds,
         filter.from ? gte(privateBookings.startsAt, filter.from) : undefined,
         filter.status ? eq(privateBookings.status, filter.status) : undefined);
-      const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
-      const invoiceId = grant.invoices.kind === 'all'
-        ? sql<string | null>`case when ${paidHere} then ${privateBookings.invoiceId} end`
-        : sql<string | null>`null::uuid`;
-      const rows = await tx.select({
-        id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
-        instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
-        lessonTypeId: privateBookings.lessonTypeId, lessonTypeName: privateLessonTypes.name,
-        startsAt: privateBookings.startsAt, endsAt: privateBookings.endsAt, status: privateBookings.status,
-        payment: sql<string | null>`case when ${paidHere} then ${privateBookings.payment} end`.as('payment'),
-        amountCents: sql<number | null>`case when ${paidHere} then ${privateBookings.amountCents} end`.mapWith(Number).as('amount_cents'),
-        currency: sql<string | null>`case when ${paidHere} then ${privateBookings.currency} end`.as('currency'),
-        invoiceId: invoiceId.as('invoice_id'),
-        holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
-        cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision,
-      }).from(privateBookings)
-        .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
-        .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
-        .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
-        .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
-        .where(where).orderBy(desc(privateBookings.startsAt), desc(privateBookings.id)).limit(page.limit).offset(page.offset);
-      return { rows: rows.map(row => ({ ...row, cutoffAt: new Date(row.startsAt.getTime() - row.ruleCutoffHours * 3_600_000) })),
-        total: await countRows(tx, privateBookings, where) };
+      const rows = await privateBookingRows(where).orderBy(desc(privateBookings.startsAt), desc(privateBookings.id))
+        .limit(page.limit).offset(page.offset);
+      return { rows: rows.map(withPrivateCutoff), total: await countRows(tx, privateBookings, where) };
+    },
+    /**
+     * One of these members' private lessons by its ID, as `privateBookingPage` shows it, or null when it isn't theirs or
+     * the grant's.
+     */
+    privateBooking: async (id: string, filter: readonly string[]) => {
+      requireAccess(grant.memberActivity);
+      if (!filter.length) return null;
+      const [row] = await privateBookingRows(privateBookingPredicate(filter, eq(privateBookings.id, id)));
+      return row ? withPrivateCutoff(row) : null;
     },
     /**
      * One member's private lesson credits left, by lesson type: logged-in users' visible members only. A lot counts

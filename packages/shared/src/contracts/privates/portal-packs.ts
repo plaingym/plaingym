@@ -39,8 +39,10 @@ export const privatesPortalPacksContracts = {
   listPortalPrivatePacks: { method: 'get', path: '/api/portal/privates/packs', permission: { kind: 'member', capability: 'bookings.self' },
     query: portalPrivatePacksQuerySchema, response: portalAnswerSchema(portalPrivatePacksResponseSchema), successStatus: 200 },
   buyPortalPrivatePack: { method: 'post', path: '/api/portal/privates/packs/{packId}/buy', permission: { kind: 'member', capability: 'billing.manage' },
-    description: 'Issues the pack\'s invoice to the household once per `requestId` and starts Checkout for it. 409 `billing_not_live` '
-      + 'while the gym has billing off, `pack_inactive` for an archived pack, `below_minimum` or `off_step` for a price a card can\'t pay.',
+    description: 'Issues the pack\'s invoice to the household once per `requestId` and starts Checkout for it. 404 for a cancelled '
+      + 'member. 409 `billing_not_live` while the gym has billing off, `pack_inactive` or `lesson_type_inactive` for an archived pack '
+      + 'or lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for a price, or a '
+      + 'total with tax, a card can\'t pay, and `request_id_reused` for a request ID already used for another member or pack.',
     params: portalPrivatePackParamsSchema, body: portalBuyPrivatePackRequestSchema,
     response: portalAnswerSchema(portalBuyPrivatePackResponseSchema), successStatus: 200 },
 } as const satisfies Record<string, EndpointContract>;

@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, uuidv7 } from '@plaingym/db';
+import { attendances, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import { portalPrivatesListContracts, privatesListContracts } from '@plaingym/shared/contracts';
@@ -189,10 +189,9 @@ describe('private lesson portal routes', () => {
     const calls: string[] = [];
     // The household scope as the portal reads it, except that Robin's booking is missing from it.
     const householdScope = ((identity, fn) => db.forHousehold(identity, queries => fn({ ...queries,
-      privateBookingPage: async (filter, page) => {
+      privateBooking: async (id, memberIds) => {
         calls.push('household');
-        const read = await queries.privateBookingPage(filter, page);
-        return { ...read, rows: read.rows.filter(row => row.id !== robin.id) };
+        return id === robin.id ? null : queries.privateBooking(id, memberIds);
       } }))) as typeof db.forHousehold;
     const cancellation = { ...f.cancellation, cancel: async (...input: Parameters<typeof f.cancellation.cancel>) => {
       calls.push('cancel');
@@ -220,10 +219,53 @@ describe('private lesson portal routes', () => {
     expect(portalPrivatesListContracts.list.response.safeParse(list).success).toBe(true);
     const response = await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${moved.id}/cancel`, undefined, f.home.id);
     const body = await response.json();
-    expect(body).toMatchObject({ data: { outcome: 'returned', booking: { id: moved.id, status: 'cancelled', ...blank } } });
+    // The credit came back, but this household reads only that the lesson is cancelled.
+    expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { id: moved.id, status: 'cancelled', ...blank } } });
     expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
+    expect((await f.read.audits('privates.booking.cancelled'))[0]).toMatchObject({ after: { outcome: 'returned' } });
     // Staff still see what was paid.
     const staffView = await (await call(server(f, staff(f, 'owner')), 'get', moved.id)).json();
     expect(staffView).toMatchObject({ data: { id: moved.id, payment: 'credit', currency: moved.currency, amountCents: moved.amountCents } });
+  });
+  it('answers only cancelled for an invoiced lesson another household paid for, and the payer\'s own outcome otherwise', async () => {
+    const f = await cancelFixture(db), path = (id: string) => `/api/portal/privates/bookings/${id}/cancel`;
+    // The other household books Mo's lesson and is invoiced for it; then Mo moves to the payer's household.
+    const mover = await f.factory('members', f.gymId, { householdId: f.otherHome.id, firstName: 'Mo', lastName: 'Ved' });
+    const moved = await f.invoiceBooking('open', { memberId: mover.id, householdId: f.otherHome.id });
+    await db.forGym(f.gymId, tx => tx.update(members).set({ householdId: f.home.id }).where(eq(members.id, mover.id)));
+    const response = await send(server(f, payer(f)), 'POST', path(moved.id), undefined, f.home.id);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { data: { outcome: string } };
+    expect(body).toMatchObject({ data: { outcome: 'cancelled', booking: { id: moved.id, status: 'cancelled', payment: null, invoiceId: null } } });
+    expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
+    // The cancellation itself still voided the other household's invoice; only the answer is neutral.
+    expect((await f.read.audits('privates.booking.cancelled'))[0]).toMatchObject({ after: { outcome: 'voided' } });
+    // The household that paid for its own lessons still reads what the cancel did: an open invoice voided, a paid one refunded.
+    const open = await f.invoiceBooking('open', { instructorId: f.otherInstructor.id });
+    const paid = await f.invoiceBooking('paid', { memberId: f.sibling.id, startsAt: new Date(lessonStart.getTime() + hours(3)),
+      endsAt: new Date(lessonStart.getTime() + hours(4)) });
+    expect(await (await send(server(f, payer(f)), 'POST', path(open.id), undefined, f.home.id)).json())
+      .toMatchObject({ data: { outcome: 'voided', booking: { id: open.id, payment: 'invoice', invoiceId: open.invoiceId } } });
+    expect(await (await send(server(f, payer(f)), 'POST', path(paid.id), undefined, f.home.id)).json())
+      .toMatchObject({ data: { outcome: 'refunded', booking: { id: paid.id, payment: 'invoice', invoiceId: paid.invoiceId } } });
+  });
+  it('reads the one booking with a single household query, however many the household has', async () => {
+    const f = await cancelFixture(db), target = await f.creditBooking();
+    // 300 later lessons, all listed before the target, latest start first.
+    for (let start = 0; start < 300; start += 50) await Promise.all(Array.from({ length: 50 }, (_, index) => f.booking({
+      startsAt: new Date(lessonStart.getTime() + hours(2 * (start + index + 1))), endsAt: new Date(lessonStart.getTime() + hours(2 * (start + index + 1) + 1)) })));
+    const calls: string[] = [];
+    const householdScope = ((identity, fn) => db.forHousehold(identity, queries => fn({ ...queries,
+      privateBooking: async (...input: Parameters<typeof queries.privateBooking>) => { calls.push('privateBooking'); return queries.privateBooking(...input); },
+      privateBookingPage: async (...input: Parameters<typeof queries.privateBookingPage>) => { calls.push('privateBookingPage'); return queries.privateBookingPage(...input); },
+    }))) as typeof db.forHousehold;
+    const app = server(f, payer(f), ['privates'], { householdScope });
+    const path = (id: string) => `/api/portal/privates/bookings/${id}/cancel`;
+    expect((await send(app, 'POST', path(uuidv7()), undefined, f.home.id)).status).toBe(404);
+    expect(calls).toEqual(['privateBooking']);
+    const response = await send(app, 'POST', path(target.id), undefined, f.home.id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { outcome: 'returned', booking: { id: target.id, status: 'cancelled' } } });
+    expect(calls).toEqual(['privateBooking', 'privateBooking']);
   });
 });

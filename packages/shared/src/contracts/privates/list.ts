@@ -70,11 +70,17 @@ export type PrivateCancelRequest = z.infer<typeof privateCancelRequestSchema>;
 /**
  * What a cancellation did: the credit came back (`returned`), the payment is refunded in full (`refunded`), the unpaid
  * invoice was cancelled (`voided`), nothing came back (`kept`), or the credit's pack had expired, so it wasn't returned
- * (`expired`).
+ * (`expired`). `cancelled` is the household view of a lesson another household paid for: it says that the lesson is
+ * cancelled, never how it was paid (the booking's `cancelReturned` still says whether that came back), so only the
+ * portal answers it.
  */
-export const privateCancelOutcomes = ['returned', 'refunded', 'voided', 'kept', 'expired'] as const;
-export const privateCancelOutcomeSchema = z.enum(privateCancelOutcomes);
+export const privateCancelOutcomes = ['returned', 'refunded', 'voided', 'kept', 'expired', 'cancelled'] as const;
+/** What the cancellation did, as staff and the household that paid are told it: every outcome but `cancelled`. */
+export const privateCancelOutcomeSchema = z.enum(privateCancelOutcomes).exclude(['cancelled']);
 export type PrivateCancelOutcome = z.infer<typeof privateCancelOutcomeSchema>;
+/** The portal's answer: the household that paid reads what the cancellation did; any other household reads `cancelled`. */
+export const portalPrivateCancelOutcomeSchema = z.enum(privateCancelOutcomes);
+export type PortalPrivateCancelOutcome = z.infer<typeof portalPrivateCancelOutcomeSchema>;
 /** The outcome a cancellation would have that gives back (or not), from the booking's payment and its invoice's state. */
 export function privateCancelOutcomeFor(returns: boolean, payment: string, invoiceStatus: string | null): PrivateCancelOutcome {
   if (!returns) return 'kept';
@@ -100,7 +106,7 @@ export const portalPrivateBookingListQuerySchema = paginationSchema.extend({ mem
 export type PortalPrivateBookingListQuery = z.input<typeof portalPrivateBookingListQuerySchema>;
 export const portalPrivateBookingListResponseSchema = portalAnswerSchema(listResponseSchema(privateBookingSchema));
 export const portalPrivateCancelResponseSchema = portalAnswerSchema(z.strictObject({
-  data: z.strictObject({ booking: privateBookingSchema, outcome: privateCancelOutcomeSchema }),
+  data: z.strictObject({ booking: privateBookingSchema, outcome: portalPrivateCancelOutcomeSchema }),
 }));
 
 const teach = { kind: 'staff', capability: 'privates.teach' } as const;

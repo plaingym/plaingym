@@ -279,4 +279,21 @@ describe('portal private lesson pack routes', () => {
     const started = await bought(await buy(server, f.pack.id, f.payer.id));
     expect((await f.stored()).invoices).toMatchObject([{ id: started.data.invoiceId, householdId: f.household.id, status: 'open', amountCents: 35000 }]);
   });
+
+  it('offers a cancelled member no packs and still shows their credits', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const invoice = await factory('invoices', f.gymId, { householdId: f.household.id, number: 1, status: 'paid', amountCents: 35000, dueOn: '2027-02-01', paidAt: new Date('2027-02-01T12:00:00Z') });
+    const sale = await factory('privateLessonPackSales', f.gymId, { invoiceId: invoice.id, householdId: f.household.id, memberId: f.payer.id, packId: f.pack.id, lessonTypeId: f.type.id });
+    await factory('privateCreditEntries', f.gymId, { memberId: f.payer.id, lessonTypeId: f.type.id, credits: 4, saleId: sale.id });
+    const cancel = (memberId: string) => db.forGym(f.gymId, tx => tx.update(members).set({ status: 'cancelled' }).where(eq(members.id, memberId)));
+    // Staff cancel the payer's own member record and the child's: their pages keep the credits and offer nothing to buy.
+    await cancel(f.payer.id);
+    await cancel(f.child.id);
+    expect((await list(server)).body?.data).toEqual({ memberId: f.payer.id, packs: [],
+      credits: [{ lessonTypeId: f.type.id, lessonTypeName: 'One-to-one', balance: 4, soonestExpiry: null }] });
+    expect((await list(server, f.child.id)).body?.data).toEqual({ memberId: f.child.id, packs: [], credits: [] });
+    expect((await buy(server, f.pack.id, f.payer.id)).status).toBe(404);
+    // A member still active is offered the packs as before.
+    expect((await list(server, f.adult.id)).body?.data.packs).toMatchObject([{ id: f.pack.id }]);
+  });
 });

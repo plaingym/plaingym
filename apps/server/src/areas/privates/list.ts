@@ -8,7 +8,7 @@ import { AppError, canMember, canStaff, type Clock, type StaffRole } from '@plai
 import {
   portalPrivateBookingListQuerySchema, privateAttendanceRequestSchema, privateBookingListQuerySchema, privateBookingSchema,
   staffPrivateBookingSchema, type PortalPrivateBookingListQuery, type PrivateAttendanceRequest, type PrivateBooking,
-  type PrivateBookingListQuery, type PrivateCancelOutcome, type StaffPrivateBooking,
+  type PortalPrivateCancelOutcome, type PrivateBookingListQuery, type StaffPrivateBooking,
 } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound } from '../../core/interfaces/common.js';
@@ -145,19 +145,9 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
     if (memberId !== undefined && !allowed.includes(memberId)) notFound();
     return { context, memberIds: memberId === undefined ? allowed : [memberId] };
   }
-  /**
-   * One of these members' bookings, read through the household scope by its ID; a booking outside the grant is 404.
-   * TODO(CCR): a household query by booking ID would read the one row. Until then this pages the members' own list, latest
-   * start first, so a booking still cancellable (it starts later) is on the first page.
-   */
+  /** One of these members' bookings, read through the household scope by its ID; a booking outside the grant is 404. */
   async function householdBooking(identity: PortalIdentity, memberIds: readonly string[], bookingId: string) {
-    const limit = 100;
-    for (let offset = 0; ; offset += limit) {
-      const { rows } = await read(identity, queries => queries.privateBookingPage({ memberIds }, { limit, offset }));
-      const found = rows.find(row => row.id === bookingId);
-      if (found) return found;
-      if (rows.length < limit) notFound();
-    }
+    return (await read(identity, queries => queries.privateBooking(bookingId, memberIds))) ?? notFound();
   }
   return {
     async list(identity: PortalIdentity, input: PortalPrivateBookingListQuery) {
@@ -168,15 +158,17 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
     },
     /**
      * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the
-     * answer; the grant is checked again in the cancelling transaction.
+     * answer; the grant is checked again in the cancelling transaction. A household that didn't pay for the lesson reads
+     * only `cancelled`: what the cancellation did says how it was paid.
      */
-    async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: PrivateBooking; outcome: PrivateCancelOutcome }> {
+    async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: PrivateBooking; outcome: PortalPrivateCancelOutcome }> {
       const { memberIds } = await membersFor(identity);
       const found = await householdBooking(identity, memberIds, bookingId);
       const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId: found.id, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
       // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows them.
       const { status, cancelReturned, revision, holdExpiresAt } = result.booking;
-      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt }), outcome: result.outcome };
+      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt }),
+        outcome: found.paidHere ? result.outcome : 'cancelled' };
     },
   };
 }
