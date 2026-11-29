@@ -42,6 +42,7 @@ The full picture is in [`docs/architecture.md`](docs/architecture.md) and [`docs
 | :--- | :--- |
 | `/` | Public gym website (server-rendered) when the website module is enabled; otherwise redirects to `/portal` |
 | `/join`, `/trial`, `/drop-in` | Core public pages (always on, independent of the website module) |
+| `/privates` | Core public page for booking a private lesson (independent of the website module; only while the gym has private lessons on) |
 | `/l/*` | Signed-link pages: one purpose, one resource, expiring |
 | `/webhooks/stripe` | Stripe webhook inbox (signature-verified) |
 | `/portal` | Member portal (SPA, installable PWA): booking, QR check-in code, progress, invoices, waivers, household |

@@ -55,10 +55,12 @@ const demoOnly = /^\/api\/demo(\/|$)/;
 // the portal; other specs may turn it on meanwhile, when they answer as the rest do.
 const websiteModule = (entry: Entry) => /^\/website(\/|$)|^\/(coaches|contact|plans|programs|schedule|robots\.txt|sitemap\.xml)$/.test(entry.path);
 const websiteHome = 'GET /';
-// The private lesson type, instructor and booking routes likewise don't exist while a gym has private lessons off (404 for
-// everyone); route tests cover each role's access while they're on. The availability and pack routes exist either way.
+// The private lesson type, instructor and booking routes, and the public page `/privates` with its API, likewise don't exist
+// while a gym has private lessons off (404 for everyone); route tests cover each role's access while they're on. The
+// availability and pack routes exist either way.
 const privatesModule = (entry: Entry) =>
-  /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$|options$|open-times$|bookings$)/.test(entry.path);
+  /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$|options$|open-times$|bookings$)|^\/privates(\/|$)|^\/api\/public\/privates\//
+    .test(entry.path);
 // The portal's private lesson routes don't exist while a gym has private lessons off (404 for everyone, the demo's gyms
 // included); route tests cover each role's access while they're on. Staff keep their private lesson list either way.
 const portalPrivates = (entry: Entry) => /^\/api\/portal\/privates(\/|$)/.test(entry.path);

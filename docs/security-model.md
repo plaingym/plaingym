@@ -646,6 +646,21 @@ Details: `apps/server/src/infra/auth/README.md`.
   same public admission and exactly matching applicant and contact details.
   An unrelated staff image cannot extend an expired admission or sign for an
   enrolled household. Unsigned expired admissions still fail before signing.
+* **Public private lesson booking (`/privates`).** Its routes exist only while the gym has private
+  lessons on (404 otherwise) and answer `no-store`. A booking spends the submission budget `/trial`
+  and `/drop-in` share (ten per gym and address per 15 minutes, before validation); its waiver
+  images come through `POST /drop-in/signatures` and its admission budget. Requests over 1 MiB get
+  413, names with control characters or line breaks are refused, and a new prospect spends one
+  participant of the per-gym intake ceiling (a drop-in admission already did). The page never
+  looks up or changes a household by email: a known address gets the same status, body and headers
+  and a new prospect household. A request ID replays only for the same visitor's details. Open times
+  name only the gym's instructors and prices, never a booking. The booking cookie (HttpOnly,
+  `SameSite=Lax`, two hours, signed for the gym) names only the visitor's own booking, for its
+  return page and for releasing its own hold; a `GET` never releases. The cancel link's token is an
+  HMAC over the gym and one booking made on this page; another gym's token, a tampered one, or one
+  for a booking made elsewhere answers 404. The token has no expiry of its own: the booking's
+  cancellation cutoff is what stops it working, after which the page says to contact the gym. Its
+  page sends only the origin as `Referer`, so the token never leaves the page.
 * **Body limits** per route, applied before parsing. Routes allowing more than
   1 MiB require a valid `Content-Length` for a body and refuse transfer encoding
   before buffering (including join forms, signatures and CSV uploads).

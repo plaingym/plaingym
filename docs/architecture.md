@@ -47,7 +47,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `apps/server/src/core/` | Server composition: the app factory, tenant resolution, CSRF, CSP, rate limits, the route and job registries, and `runtime.ts`, which wires every area to real infrastructure. |
 | `apps/server/src/areas/` | One folder per feature area: `members`, `staff`, `ranks`, `schedule`, `bookings`, `attendance`, `kiosk`, `portal`, `imports`, `billing`, `waivers`, `links`, `announcements`, `dashboard`, `reports`, `leads`, `health`, `settings`, `setup`, `public`. Each exports its routes and jobs. |
 | `apps/server/src/infra/` | The only code that talks to outside systems: `auth` (Better Auth), `jobs` (the PostgreSQL queue), `email` (SMTP), `sms` (Twilio REST), `payments` (Stripe), `storage` (local disk and S3), `pdf`, `age` (backup encryption). |
-| `apps/server/src/public/` | Server-rendered public pages (`/join`, `/trial`, `/drop-in`) and signed-link pages (`/l/*`). |
+| `apps/server/src/public/` | Server-rendered public pages (`/join`, `/trial`, `/drop-in`, `/privates`) and signed-link pages (`/l/*`). |
 | `apps/server/src/modules/` | Optional feature modules a gym can switch off; today the public website. |
 | `apps/server/src/cli/` | `gym-app` commands: setup link, owner password reset, gym creation (multi-gym mode), migrate, restore, webhook replay. |
 | `apps/server/src/demo/` | Demo mode: sandbox gyms with sample data. Not loaded unless `DEMO_MODE=true`. |
@@ -66,6 +66,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `/` | The gym's public website when the website module is on; otherwise a redirect to `/portal`. |
 | `/programs`, `/schedule`, `/plans`, `/coaches`, `/contact`, `/sitemap.xml`, `/robots.txt`, `/website/*` | The rest of the public website, its search-engine files, theme and photos. Only while the website module is on; 404 otherwise. |
 | `/join`, `/trial`, `/drop-in` | Public sign-up, trial and drop-in pages. Always on. |
+| `/privates` | Public private lesson booking, with its return, released and signed cancel link pages. Only while the gym has private lessons on; 404 otherwise. |
 | `/l/*` | Signed-link pages: pay an invoice, update a card, sign a waiver, onboarding, announcement preferences. |
 | `/webhooks/stripe` | The Stripe webhook inbox. |
 | `/admin` | Staff admin. |

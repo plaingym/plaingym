@@ -73,7 +73,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       logError('public.intake.notification_failed', { gymId, kind: intake.kind, requestId: requestId ?? null }, error);
     }
   }
-  function applicant(input: c.PublicTrialRequest, timezone: string) {
+  function applicant(input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, timezone: string) {
     if (input.member.dateOfBirth > localDate(clock.now(), timezone)
       || [input.member.firstName, input.member.lastName, input.contact.name].some(s => s.length > 200)
       || input.contact.email.length > 254 || (input.contact.phone?.length ?? 0) > 100
@@ -85,7 +85,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     await writeAudit(tx, { gymId, actorKind: 'system', action, targetType: 'member', targetId: id, occurredAt: clock.now() });
   }
   /** Public callers never select an existing household, even when the address matches. */
-  async function intake(gymId: string, input: c.PublicTrialRequest, action: string, source: c.LeadSource) {
+  async function intake(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, source: c.LeadSource) {
     return scope(gymId, async tx => {
       const now = clock.now(), householdId = uuidv7(now.getTime()), id = uuidv7(now.getTime());
       await tx.insert(households).values({ id: householdId, gymId, name: input.contact.name, email: input.contact.email,
@@ -116,8 +116,69 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       || active.some(t => !accepted.some(a => a.templateId === t.id && a.templateVersion === t.version)))
       throw new AppError('conflict', 'Review all current waivers before submitting');
   }
+  /** A new prospect household, member and lead from a public request, after one participant of the intake ceiling. */
+  async function prospect(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, timezone: string,
+    record: { action: string; source: c.LeadSource }) {
+    applicant(input, timezone);
+    await reservePublicIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
+    return intake(gymId, input, record.action, record.source);
+  }
+  /**
+   * Finishes a public admission from `POST /drop-in/signatures`: checks the applicant and signers, that every current
+   * template is accepted, and that the images are this admission's own for exactly these details; signs each waiver and
+   * makes the prospect a visitor once, audited `action`. The drop-in staff notice follows unless `notice` is false.
+   * A replay reuses the signatures and visitor. Returns the member's ID.
+   */
+  async function completeAdmission(gymId: string, input: Pick<c.PublicDropInRequest, 'contact' | 'member' | 'waivers'>,
+    request: { timezone: string; ipAddress: string; requestId?: string | undefined; action?: string; notice?: boolean }) {
+    const { timezone, ipAddress } = request;
+    applicant(input, timezone);
+    checkSigners(input.waivers);
+    await current(gymId, input.waivers);
+    const id = input.waivers[0]!.signatureImageKey.split('/')[2];
+    if (!id || !c.idSchema.safeParse(id).success
+      || input.waivers.some(w => !w.signatureImageKey.startsWith(`${gymId}/waivers/${id}/signatures/`))) return missing();
+    // A leaked staff image key cannot enroll, edit, or sign for an existing member.
+    await scope(gymId, async tx => {
+      const [m] = await tx.select().from(members).where(eq(members.id, id));
+      const [admission] = await tx.select({ id: auditEvents.id, occurredAt: auditEvents.occurredAt }).from(auditEvents)
+        .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, 'public.drop_in.admitted'))).limit(1);
+      if (!m || !admission || m.anonymizedAt || !['prospect', 'visitor'].includes(m.status)) return missing();
+      if (m.status === 'prospect' && admission.occurredAt.getTime() + dropInAdmissionWindowMs <= clock.now().getTime()) {
+        // Only the same partly signed admission may continue after expiry, using one of its already signed
+        // images. An unrelated staff image or another prospect's key cannot extend the admission window.
+        const signed = await tx.select({ key: waiverSignatures.signatureImageKey, hash: waiverSignatures.signatureImageHash })
+          .from(waiverSignatures).where(eq(waiverSignatures.memberId, id));
+        if (!signed.some(s => input.waivers.some(w => w.signatureImageKey === s.key && w.signatureImageHash === s.hash))) return missing();
+      }
+      const [home] = await tx.select().from(households).where(eq(households.id, m.householdId));
+      if (!home || home.email !== input.contact.email || home.name !== input.contact.name
+        || home.phone !== (input.contact.phone ?? null) || !isDeepStrictEqual(c.readHouseholdAddress(home.address), input.contact.address ?? {})
+        || m.firstName !== input.member.firstName || m.lastName !== input.member.lastName || m.dateOfBirth !== input.member.dateOfBirth) return missing();
+    });
+    for (const acceptance of input.waivers) {
+      await options.waivers.sign(mutation(gymId), { ...acceptance, memberId: id }, { timezone, ipAddress });
+    }
+    const changed = await scope(gymId, async tx => {
+      const [m] = await tx.select().from(members).where(eq(members.id, id)).for('update');
+      if (!m || m.anonymizedAt || !['prospect', 'visitor'].includes(m.status)) return missing();
+      if (!await signedLinkWaiversComplete(tx, [id])) throw new AppError('conflict', 'Review all current waivers before submitting');
+      if (m.status === 'visitor') return false;
+      await tx.update(members).set({ status: 'visitor', revision: m.revision + 1 }).where(eq(members.id, id));
+      await audit(tx, gymId, request.action ?? 'public.drop_in.received', id);
+      return true;
+    });
+    if (changed) {
+      // A visitor may book in the portal, so any skipped portal waitlist entry of theirs can be promoted.
+      await promoteWaitlistForMember(gymId, id, { scope, clock });
+      if (request.notice !== false) await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, request.requestId);
+    }
+    return id;
+  }
   return {
-    templates, required,
+    templates, required, prospect, completeAdmission,
+    /** The applicant bounds every public intake applies (dates, lengths, no line breaks), before anything is read. */
+    checkApplicant: applicant,
     cleanup: options.uploadsFor ? createDropInCleanup({ scope, clock, uploadsFor: options.uploadsFor }) : undefined,
     document: (gymId: string, templateId: string) => options.waivers.document(gymId, templateId, true),
     async config(gymId: string) {
@@ -135,9 +196,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       return serveGymImage(await options.uploadsFor(gymId), gymId, key);
     },
     async trial(gymId: string, body: unknown, timezone: string, requestId?: string) {
-      const input = c.publicTrialRequestSchema.parse(body); applicant(input, timezone);
-      await reservePublicIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
-      const id = await intake(gymId, input, 'public.trial.received', 'trial_form');
+      const id = await prospect(gymId, c.publicTrialRequestSchema.parse(body), timezone, { action: 'public.trial.received', source: 'trial_form' });
       await notifyStaff(gymId, { kind: 'trial', memberId: id }, requestId);
       return received();
     },
@@ -156,47 +215,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       return { data };
     },
     async dropIn(gymId: string, body: unknown, timezone: string, ipAddress: string, requestId?: string) {
-      const input = c.publicDropInRequestSchema.parse(body); applicant(input, timezone);
-      checkSigners(input.waivers);
-      await current(gymId, input.waivers);
-      const id = input.waivers[0]!.signatureImageKey.split('/')[2];
-      if (!id || !c.idSchema.safeParse(id).success
-        || input.waivers.some(w => !w.signatureImageKey.startsWith(`${gymId}/waivers/${id}/signatures/`))) return missing();
-      // A leaked staff image key cannot enroll, edit, or sign for an existing member.
-      await scope(gymId, async tx => {
-        const [m] = await tx.select().from(members).where(eq(members.id, id));
-        const [admission] = await tx.select({ id: auditEvents.id, occurredAt: auditEvents.occurredAt }).from(auditEvents)
-          .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, 'public.drop_in.admitted'))).limit(1);
-        if (!m || !admission || m.anonymizedAt || !['prospect', 'visitor'].includes(m.status)) return missing();
-        if (m.status === 'prospect' && admission.occurredAt.getTime() + dropInAdmissionWindowMs <= clock.now().getTime()) {
-          // Only the same partly signed admission may continue after expiry, using one of its already signed
-          // images. An unrelated staff image or another prospect's key cannot extend the admission window.
-          const signed = await tx.select({ key: waiverSignatures.signatureImageKey, hash: waiverSignatures.signatureImageHash })
-            .from(waiverSignatures).where(eq(waiverSignatures.memberId, id));
-          if (!signed.some(s => input.waivers.some(w => w.signatureImageKey === s.key && w.signatureImageHash === s.hash))) return missing();
-        }
-        const [home] = await tx.select().from(households).where(eq(households.id, m.householdId));
-        if (!home || home.email !== input.contact.email || home.name !== input.contact.name
-          || home.phone !== (input.contact.phone ?? null) || !isDeepStrictEqual(c.readHouseholdAddress(home.address), input.contact.address ?? {})
-          || m.firstName !== input.member.firstName || m.lastName !== input.member.lastName || m.dateOfBirth !== input.member.dateOfBirth) return missing();
-      });
-      for (const acceptance of input.waivers) {
-        await options.waivers.sign(mutation(gymId), { ...acceptance, memberId: id }, { timezone, ipAddress });
-      }
-      const changed = await scope(gymId, async tx => {
-        const [m] = await tx.select().from(members).where(eq(members.id, id)).for('update');
-        if (!m || m.anonymizedAt || !['prospect', 'visitor'].includes(m.status)) return missing();
-        if (!await signedLinkWaiversComplete(tx, [id])) throw new AppError('conflict', 'Review all current waivers before submitting');
-        if (m.status === 'visitor') return false;
-        await tx.update(members).set({ status: 'visitor', revision: m.revision + 1 }).where(eq(members.id, id));
-        await audit(tx, gymId, 'public.drop_in.received', id);
-        return true;
-      });
-      if (changed) {
-        // A visitor may book in the portal, so any skipped portal waitlist entry of theirs can be promoted.
-        await promoteWaitlistForMember(gymId, id, { scope, clock });
-        await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, requestId);
-      }
+      await completeAdmission(gymId, c.publicDropInRequestSchema.parse(body), { timezone, ipAddress, requestId });
       return received();
     },
   };

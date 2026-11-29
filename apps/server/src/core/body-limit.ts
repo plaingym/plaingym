@@ -14,14 +14,15 @@ export interface BodyLimits {
 }
 /** Photos are the largest JSON bodies (720 kB); a CSV upload carries its multipart framing. Join's form and admission
  * carry a family's signature images (4 MiB, checked again by join itself). The native join form gets twice that here,
- * so join's own check answers a declared oversized length with its page. Large routes require a declared length. */
+ * so join's own check answers a declared oversized length with its page. Large routes require a declared length.
+ * The public private lesson booking keeps its own 1 MiB check, which answers 413, so it gets twice that here. */
 const join = 4 * 1024 * 1024;
 /** Violation reports are a few hundred bytes each; the public report route takes a handful per request. */
 export const cspReportBytes = 16 * 1024;
 export const defaultBodyLimits: BodyLimits = {
   default: 1024 * 1024,
   routes: { '/api/auth/*': 64 * 1024, '/api/imports/uploads': MAX_CSV_BYTES + 1024 * 1024,
-    '/join': 2 * join, '/join/signatures': join, [cspReportPath]: cspReportBytes },
+    '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
 };
 
 /**

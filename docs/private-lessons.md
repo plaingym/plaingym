@@ -297,6 +297,47 @@ repeated request, with `checkoutUrl` while the time is held for an online paymen
 `bookings.household` for another member of the household. They exist only while private lessons are on.
 
 <!-- section: public-page -->
+## Booking on the public page
+
+`/privates` lets anyone book a private lesson, member or not, without signing in. Like `/join`, `/trial` and `/drop-in`
+it doesn't need the public website, and it exists only while private lessons are on. It follows the device's light or
+dark setting and works on a phone.
+
+The page lists the lesson types with every instructor's price. The booker picks a lesson type and a day, and then one
+of that day's open times (inside the minimum notice and the booking window); each time lists every instructor who is
+free then, by name and price. They enter their name, email and phone (optional) and the student's name and date of
+birth: their own, or for a child, the child's. When the gym asks for waivers at booking, they review and sign each of
+the gym's current waivers on the page, as on `/drop-in`, before booking. A time someone else took a moment earlier is
+refused with "That time was just taken. Pick another."
+
+* With no lesson type that has an instructor with availability (or with waivers asked for and none to sign), the page
+  says "Contact the gym to book a private lesson."
+* While only members may book, the page says "Sign in to the member portal to book a private lesson" and books nothing.
+
+The booker pays as the gym's payment rule says: online through a Stripe Checkout that holds the time for 35 minutes, at
+the gym ("Pay at the gym"), or their choice of the two. While billing isn't live, every booking is paid at the gym. After
+paying online the booker comes back to a page that says the payment is being confirmed and then shows the booked lesson.
+If they leave the Checkout without paying, the page says the time stays held until the hold ends, and **Release this
+time now** frees it at once.
+
+Every booking makes a new visitor record, as `/drop-in` and `/trial` do: with waivers asked for, the signed drop-in
+admission becomes a visitor; otherwise a new prospect with a household and a lead from "Private lesson". The page never
+looks up an existing household by email, so a member who books here appears as a new person for staff to match, and an
+email the gym already has gets exactly the same answer as a new one. Bookings from one address are limited like the
+other public forms (ten in 15 minutes).
+
+The booker's confirmation email carries a link to cancel. Before the cancellation cutoff the link's page shows the lesson
+and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back (refunded in
+full, or the open invoice voided). The link works for that one lesson only and has no expiry of its own; after the
+cutoff its page says "Contact the gym to change this lesson."
+
+### API
+
+`GET /api/public/privates/options` (what the page offers), `GET /api/public/privates/open-times` (a lesson type's open
+starts between two local dates, at most 31 days apart, with each free instructor's price) and
+`POST /api/public/privates/bookings` (201, or 200 with the first booking for a repeated request; 409 with
+`members_only`, `waivers_required`, `time_taken`, `payment_mode` and the other booking refusals) are public and exist
+only while private lessons are on.
 
 <!-- section: portal-packs -->
 ## Buying a pack in the portal

@@ -166,6 +166,33 @@ Drop-in and join cleanup share the durable claim/storage/completion helper in
 (the next candidate retries a failed one) and retaining staff work
 under the same household/member locks as the eligibility checks.
 
+`/privates` (`privates.ts`, `privates.page.ts`, `privates.routes.ts`,
+`privates.browser.ts`) books a private lesson for anyone, member or not, and
+exists only while the gym has private lessons on (404 otherwise). It lists the
+lesson types with every instructor's price, loads a day's open times
+(`GET /api/public/privates/open-times`), and books through the private lesson
+booking service as a visitor (`booker.kind: 'public'`). With waivers asked for,
+the page runs the drop-in waiver review and `POST /drop-in/signatures`, and the
+booking carries those images: every current template must be accepted (else
+409 `waivers_required`, nothing held), and `completeAdmission` (the helper
+`/drop-in` also finishes with) signs them and makes the admission a visitor,
+audited `public.privates.received`, without the drop-in staff notice.
+Otherwise `prospect` makes a new prospect household and member with a
+`private_lesson` lead, as the trial intake does. It follows the intake rules
+above: the shared submission budget, the per-gym participant ceiling, 1 MiB
+requests (413 above), the applicant bounds, `no-store`, and no answer that
+tells a known email apart. The start is checked open before any record is
+made, and the same request ID returns the first booking only for the same
+details. A signed booking cookie (two hours, like `/join`'s) lets
+`/privates/return` show "confirming" until the payment is recorded and lets
+`POST /privates/release` free the visitor's own hold at once;
+`/privates/released`, where Checkout returns on cancel, never releases on a
+`GET`. `/privates/cancel/{token}` checks the booking confirmation's cancel
+link, shows the lesson and cancels it as its booker before the cutoff;
+afterwards it says to contact the gym. `privates.test.ts` covers these against
+PostgreSQL; `privates.mobile-check.mjs` renders the pages in Edge at 360 and
+1280 px, light and dark, for touch targets and axe.
+
 Composition requires the runtime to call `configurePublicPages` with its existing
 waivers, `uploads.forGym`, gym mail and staff recipients. The fee resolver should
 read an explicitly selected charge type; there is no implicit name-based mapping.

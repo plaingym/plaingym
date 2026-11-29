@@ -113,7 +113,8 @@ export function intakePage(input: IntakePageInput) {
         ...['failed', 'conflict', 'signatureRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key)))));
   return publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}), script: !input.state });
 }
-function waiverForm(template: WaiverTemplate, i: number, t: Translator) {
+/** One template's review and signature fields, as `/drop-in` shows them (also on `/privates`). */
+export function waiverForm(template: WaiverTemplate, i: number, t: Translator) {
   const text = pageText(t), prefix = 'waiver-' + i;
   return h('fieldset', { class: panel, 'data-waiver': true, 'data-template': template.id, 'data-version': template.version },
     h('legend', { class: 'text-lg font-semibold' }, template.name),
