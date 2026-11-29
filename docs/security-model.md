@@ -316,7 +316,8 @@ with a discount other than the stored one, or `POST /api/households` with one
 above 0, answers 403 for front desk and writes nothing. Front desk can still
 change the billing day by sending the stored discount, and the billing form shows
 the discount read-only to them. The `household.billing.updated` audit holds the
-billing day and discount before and after the change.
+billing day, discount and collection (whether the household pays at the gym) before
+and after the change.
 
 | Card import route | Required capability | Owner | Admin | Coach | Front desk |
 | :--- | :--- | :---: | :---: | :---: | :---: |

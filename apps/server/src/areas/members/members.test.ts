@@ -264,7 +264,7 @@ async function requestFor(definition: ReturnType<typeof createMembersRoutes>[num
       : definition.path === '/api/member-tags' ? { name: uuidv7() }
       : definition.path.endsWith('/medical-notes') ? { revision: 1, medicalNotes: 'Updated medical' }
       : definition.path.endsWith('/anonymize') ? { revision: 1 }
-      : definition.path.endsWith('/billing-settings') ? { revision: 1, billingDay: 31, familyDiscountBasisPoints: 0 }
+      : definition.path.endsWith('/billing-settings') ? { revision: 1, billingDay: 31, familyDiscountBasisPoints: 0, collection: 'automatic' }
       : definition.path.endsWith('/pin') ? { revision: 1, pin: '1234' }
       : definition.path.endsWith('/pin-lock/clear') ? { revision: 1 }
       : definition.path.endsWith('/sms-consent') ? { revision: 1, consent: false, ...(definition.path.includes('/members/') ? { kind: 'notices' } : {}) }
@@ -407,7 +407,7 @@ describe('members and households', () => {
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect((await send(staff('owner'), `/api/members/${person.id}`, 'PATCH', { revision: 1, firstName: 'Stale' })).status).toBe(409);
     await service.updateHousehold(context(), home.id, { revision: 1, name: 'Changed' });
-    await expect(service.updateHouseholdBilling(context(), home.id, { revision: 1, billingDay: 2, familyDiscountBasisPoints: 0 })).rejects.toBeInstanceOf(RevisionConflictError);
+    await expect(service.updateHouseholdBilling(context(), home.id, { revision: 1, billingDay: 2, familyDiscountBasisPoints: 0, collection: 'automatic' })).rejects.toBeInstanceOf(RevisionConflictError);
     const audits = await database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, person.id)));
     expect(audits).toHaveLength(1); expect(audits[0]!.occurredAt).toEqual(clock.now());
     expect(JSON.stringify(audits)).not.toMatch(/firstName|medical|Stale/);
@@ -890,32 +890,32 @@ describe('household family discount', () => {
 
   it('refuses front desk a discount change and writes nothing', async () => {
     const home = await factory('households', gymA);
-    const response = await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 10000 });
+    const response = await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 10000 });
     expect(response.status).toBe(403);
     expect(await billing(home.id)).toEqual({ billingDay: 1, familyDiscountBasisPoints: 0, revision: 1 });
     expect(await billingAudits(home.id)).toEqual([]);
   });
   it('lets front desk change the billing day with the stored discount unchanged', async () => {
     const home = await factory('households', gymA);
-    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 0 })).status).toBe(200);
+    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 0 })).status).toBe(200);
     expect(await billing(home.id)).toEqual({ billingDay: 5, familyDiscountBasisPoints: 0, revision: 2 });
   });
   it('treats lowering a stored discount as a change', async () => {
     const kept = await factory('households', gymA, { familyDiscountBasisPoints: 1500 });
-    expect((await send(staff('front_desk'), settings(kept.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 1500 })).status).toBe(200);
+    expect((await send(staff('front_desk'), settings(kept.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 1500 })).status).toBe(200);
     const lowered = await factory('households', gymA, { familyDiscountBasisPoints: 1500 });
-    expect((await send(staff('front_desk'), settings(lowered.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 0 })).status).toBe(403);
+    expect((await send(staff('front_desk'), settings(lowered.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 0 })).status).toBe(403);
     expect(await billing(lowered.id)).toEqual({ billingDay: 1, familyDiscountBasisPoints: 1500, revision: 1 });
   });
   it.each(['admin', 'owner'] as const)('lets %s change both and audits before and after', async (role) => {
     const home = await factory('households', gymA);
-    const response = await send(staff(role), settings(home.id), 'PATCH', { revision: 1, billingDay: 7, familyDiscountBasisPoints: 2500 });
+    const response = await send(staff(role), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:7, familyDiscountBasisPoints: 2500 });
     expect(response.status).toBe(200);
     expect(await billing(home.id)).toEqual({ billingDay: 7, familyDiscountBasisPoints: 2500, revision: 2 });
     const audits = await billingAudits(home.id);
     expect(audits).toHaveLength(1);
-    expect(audits[0]!.before).toEqual({ billingDay: '1', familyDiscountBasisPoints: '0' });
-    expect(audits[0]!.after).toEqual({ billingDay: '7', familyDiscountBasisPoints: '2500' });
+    expect(audits[0]!.before).toEqual({ billingDay: '1', familyDiscountBasisPoints: '0', collection: 'automatic' });
+    expect(audits[0]!.after).toEqual({ billingDay: '7', familyDiscountBasisPoints: '2500', collection: 'automatic' });
   });
   it('refuses front desk a household created with a discount', async () => {
     const name = 'Family ' + uuidv7();
@@ -930,13 +930,55 @@ describe('household family discount', () => {
   it('answers a stale revision with 409 for front desk sending the stored discount', async () => {
     const home = await factory('households', gymA);
     await service.updateHousehold(context(), home.id, { revision: 1, name: 'Changed' });
-    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 0 })).status).toBe(409);
+    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 0 })).status).toBe(409);
     expect(await billing(home.id)).toEqual({ billingDay: 1, familyDiscountBasisPoints: 0, revision: 2 });
   });
   it('answers 409, not 403, when an admin changed the discount since front desk loaded the form', async () => {
     const home = await factory('households', gymA, { familyDiscountBasisPoints: 1500 });
-    expect((await send(staff('admin'), settings(home.id), 'PATCH', { revision: 1, billingDay: 1, familyDiscountBasisPoints: 1000 })).status).toBe(200);
-    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, billingDay: 5, familyDiscountBasisPoints: 1500 })).status).toBe(409);
+    expect((await send(staff('admin'), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:1, familyDiscountBasisPoints: 1000 })).status).toBe(200);
+    expect((await send(staff('front_desk'), settings(home.id), 'PATCH', { revision: 1, collection: 'automatic', billingDay:5, familyDiscountBasisPoints: 1500 })).status).toBe(409);
     expect(await billing(home.id)).toEqual({ billingDay: 1, familyDiscountBasisPoints: 1000, revision: 2 });
+  });
+});
+
+describe('household collection', () => {
+  const settings = (id: string) => `/api/households/${id}/billing-settings`;
+  const stored = (gymId: string, id: string) => database.forGym(gymId, async tx => (await tx.select({ collection: households.collection,
+    revision: households.revision }).from(households).where(eq(households.id, id)))[0]);
+  const body = (collection: string, revision = 1) => ({ revision, billingDay: 1, familyDiscountBasisPoints: 0, collection });
+
+  it('saves pays at the gym, answers it back and audits it before and after', async () => {
+    const home = await factory('households', gymA);
+    const response = await send(staff('front_desk'), settings(home.id), 'PATCH', body('manual'));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ id: home.id, collection: 'manual', revision: 2 });
+    expect(await stored(gymA, home.id)).toEqual({ collection: 'manual', revision: 2 });
+    expect((await (await send(staff('front_desk'), settings(home.id))).json()).data.collection).toBe('manual');
+    const audits = await database.forGym(gymA, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, home.id), eq(auditEvents.action, 'household.billing.updated'))));
+    expect(audits.map(row => [row.before, row.after])).toEqual([[
+      { billingDay: '1', familyDiscountBasisPoints: '0', collection: 'automatic' },
+      { billingDay: '1', familyDiscountBasisPoints: '0', collection: 'manual' }]]);
+  });
+  it('refuses an unknown collection and a stale revision, and writes nothing', async () => {
+    const home = await factory('households', gymA);
+    expect((await send(staff('owner'), settings(home.id), 'PATCH', body('other'))).status).toBe(400);
+    expect((await send(staff('owner'), settings(home.id), 'PATCH', { revision: 1, billingDay: 1, familyDiscountBasisPoints: 0 })).status).toBe(400);
+    await service.updateHousehold(context(), home.id, { revision: 1, name: 'Changed' });
+    expect((await send(staff('owner'), settings(home.id), 'PATCH', body('manual'))).status).toBe(409);
+    expect(await stored(gymA, home.id)).toEqual({ collection: 'automatic', revision: 2 });
+  });
+  it("answers 404 to gym A's staff for gym B's household", async () => {
+    const foreign = await factory('households', gymB);
+    expect((await send(staff('owner'), settings(foreign.id), 'PATCH', body('manual'))).status).toBe(404);
+    expect((await send(staff('owner'), settings(foreign.id))).status).toBe(404);
+    expect(await stored(gymB, foreign.id)).toEqual({ collection: 'automatic', revision: 1 });
+  });
+  it('creates a household as automatic unless it names pays at the gym', async () => {
+    const plain = await (await send(staff('front_desk'), '/api/households', 'POST', { name: 'Family ' + uuidv7() })).json();
+    expect((await service.getHouseholdBilling(gymA, plain.data.id)).collection).toBe('automatic');
+    const cash = await (await send(staff('front_desk'), '/api/households', 'POST', { name: 'Family ' + uuidv7(), collection: 'manual' })).json();
+    expect((await service.getHouseholdBilling(gymA, cash.data.id)).collection).toBe('manual');
+    expect((await send(staff('front_desk'), '/api/households', 'POST', { name: 'Family ' + uuidv7(), collection: 'other' })).status).toBe(400);
   });
 });

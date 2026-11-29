@@ -131,9 +131,12 @@ export function createGoLiveService(options: {
       const people = await tx.select({ id: members.id }).from(members).where(and(eq(members.status, 'active'), isNull(members.anonymizedAt)));
       const [member] = await tx.select({ id: members.id }).from(members).where(isNull(members.anonymizedAt)).limit(1);
       const [template] = await tx.select({ id: classTemplates.id }).from(classTemplates).limit(1);
-      const billable = await tx.selectDistinct({ householdId: memberships.householdId, customerId: households.stripeCustomerId }).from(memberships)
+      // A household that pays at the gym needs no saved card.
+      const billable = (await tx.selectDistinct({ householdId: memberships.householdId, customerId: households.stripeCustomerId,
+        collection: households.collection }).from(memberships)
         .innerJoin(households, eq(households.id, memberships.householdId))
-        .where(and(inArray(memberships.status, ['active', 'trial', 'pending']), gt(memberships.amountCents, 0)));
+        .where(and(inArray(memberships.status, ['active', 'trial', 'pending']), gt(memberships.amountCents, 0))))
+        .filter(home => home.collection !== 'manual');
       const cards = await tx.select({ householdId: paymentMethods.householdId, expiryYear: paymentMethods.expiryYear, expiryMonth: paymentMethods.expiryMonth }).from(paymentMethods)
         .where(and(eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt)));
       const currentWaivers = await tx.selectDistinctOn([waiverTemplates.name]).from(waiverTemplates)

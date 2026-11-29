@@ -133,6 +133,14 @@ for (const width of [360, 1280]) {
       await family.fill('.5'); await page.getByRole('button', { name: 'Save billing settings', exact: true }).click();
       await expect(family).toHaveAttribute('aria-invalid', 'false');
       await check(page, info, 'household-decimal-' + width);
+      const billing = () => owner.json<{ data: { familyDiscountBasisPoints: number; collection: string } }>('/api/households/' + home.id + '/billing-settings');
+      await expect.poll(async () => (await billing()).data.familyDiscountBasisPoints).toBe(50);
+      await expect(page.getByRole('button', { name: 'Save billing settings', exact: true })).toBeEnabled();
+      await page.getByRole('combobox', { name: 'How this household pays', exact: true }).selectOption('manual');
+      await expect(page.getByText("The daily billing run won't charge this household. Record each payment on its invoice.", { exact: true })).toBeVisible();
+      await check(page, info, 'household-manual-' + width);
+      await page.getByRole('button', { name: 'Save billing settings', exact: true }).click();
+      await expect.poll(async () => (await billing()).data.collection).toBe('manual');
     } finally { await context.close(); }
   });
 }

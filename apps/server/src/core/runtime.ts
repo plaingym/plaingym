@@ -447,8 +447,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
       if (failures.length) throw failures[0];
     },
     staffRecipients: (gymId) => accounts.staffEmails(gymId, ['owner', 'admin']) });
+  // Without a Stripe key the daily run holds no overdue invoice: every household pays at the gym.
   const runner = createChargeRunner({ settings, transitions: billing.transitions,
-    jobs: queue, payments: requirePayments, clock, disputeAlerts: alerts });
+    jobs: queue, payments: requirePayments, clock, disputeAlerts: alerts,
+    paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) });
   billing.attachRetry(runner.retry);
   // Only daily is monitored. Retry, assignment callbacks and staff collection keep the original runner.
   const monitored = monitorChargeRunner(runner, { clock, settings });
@@ -495,7 +497,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // The dashboard reads the same services as portal progress, with the ranks criteria registry and clock.
   configureDashboard({ members: createMembersService({ clock }), ranks, notSeen: createNotSeenRead() }, [
     createDisputeAlertProvider(), createCheckoutDebitReviewProvider(), createPinLimitWidgetProvider(),
-    createPortalConfirmationWidgetProvider(), createSkippedCollectionsProvider({ settings }),
+    createPortalConfirmationWidgetProvider(),
+    createSkippedCollectionsProvider({ settings, paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) }),
     createFollowUpsDueProvider({ settings })]);
   configurePaymentDelivery({ notifications: billing.notifications, detachCard,
     adoptCustomer: async (gymId, customerId) => (await requirePayments(gymId)).adoptCustomer(customerId) });

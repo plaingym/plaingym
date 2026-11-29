@@ -87,7 +87,7 @@ export function billingSeed(options: {
         if (!household) continue;
         const billing = await people.getHouseholdBilling(gymId, household.id);
         if (billing.billingDay !== billingDay) await people.updateHouseholdBilling(actor, household.id,
-          { familyDiscountBasisPoints: billing.familyDiscountBasisPoints, billingDay, revision: billing.revision });
+          { familyDiscountBasisPoints: billing.familyDiscountBasisPoints, collection: billing.collection, billingDay, revision: billing.revision });
         const existing = (await lifecycle.list(gymId, { ...page, householdId: household.id })).data;
         const members = (await people.listMembers(gymId, { ...page, householdId: household.id })).data;
         for (const person of home.members) {

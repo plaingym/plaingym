@@ -4,8 +4,9 @@ import { AppError, canStaff, createTranslator } from '@plaingym/shared';
 import { addDays, localDate } from '@plaingym/shared/time';
 import { cardChargeIssue, formatMinorUnits } from '@plaingym/shared/money';
 import { locales } from '@plaingym/shared/locales';
-import { forGym, invoices } from '@plaingym/db';
-import { and, asc, count, eq, gt, inArray, lte, or } from 'drizzle-orm';
+import { forGym, households, invoices } from '@plaingym/db';
+import { and, asc, count, eq, exists, gt, inArray, lte, or } from 'drizzle-orm';
+import { logWarn } from '../../core/log.js';
 import type { BillingDashboardWidget } from '@plaingym/shared/contracts';
 import type { DashboardWidgetProvider } from '../../core/interfaces/extensions.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -19,21 +20,37 @@ export const createBillingWidgetRegistry = () => createWidgetRegistry(billingDas
 export interface BillingDashboardServices {
   scope?: typeof forGym;
   settings: GymSettingsAccessor;
+  /**
+   * Whether the gym has a Stripe key saved. While it answers false, every household pays at the gym, so the manual
+   * payment list names every due invoice. Absent, or a throw, counts as a key saved.
+   */
+  paymentsConfigured?: (gymId: string) => Promise<boolean>;
 }
 
 /** Uses the dashboard's existing shortlist extension; collection and email behavior stay with billing. */
 export function createSkippedCollectionsProvider(services: BillingDashboardServices):
 DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>> {
   const t = createTranslator(locales.en ?? {});
+  async function stripeSaved(gymId: string) {
+    try { return await services.paymentsConfigured?.(gymId) ?? true; }
+    catch (error) {
+      logWarn('dashboard.billing.payments_read_failed', { gymId }, error);
+      return true;
+    }
+  }
   return { id: 'billing.skipped-collections', permission: 'billing.read', order: 45, schema: extensionDashboardWidgetSchema,
     async read(context) {
       if (!canStaff(context.roles, 'billing.read')) throw new AppError('forbidden', 'Access denied');
       const gym = await services.settings.get(context.gymId), today = localDate(context.clock.now(), gym.timezone);
+      const stripe = gym.billingEnabled && await stripeSaved(context.gymId);
       const { rows, total } = gym.billingEnabled ? await (services.scope ?? forGym)(context.gymId, async tx => {
+        // Without a Stripe key every household pays at the gym, so every due invoice is listed.
         const filter = and(eq(invoices.gymId, context.gymId), eq(invoices.currency, gym.currency),
           inArray(invoices.status, ['open', 'past_due']), gt(invoices.amountCents, 0), eq(invoices.needsReview, false),
           lte(invoices.dueOn, today), or(eq(invoices.kind, 'cycle'), assignmentInvoiceCondition(tx)),
-          skippedAmountCondition(gym.currency));
+          stripe ? or(skippedAmountCondition(gym.currency), exists(tx.select({ id: households.id }).from(households)
+            .where(and(eq(households.gymId, invoices.gymId), eq(households.id, invoices.householdId),
+              eq(households.collection, 'manual'))))) : undefined);
         const [result] = await tx.select({ total: count() }).from(invoices).where(filter);
         const rows = await tx.select({ id: invoices.id, number: invoices.number, amountCents: invoices.amountCents, currency: invoices.currency })
           .from(invoices).where(filter).orderBy(asc(invoices.dueOn), asc(invoices.id)).limit(20);
@@ -43,7 +60,7 @@ DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>>
       return { id: 'billing.skipped-collections', titleKey: 'dashboard/billing:skippedCollections', status: 'ready', kind: 'count', count: total,
         items: rows.map(row => ({ href: `/admin/billing/invoices/${row.id}`,
           label: t('dashboard/billing:skippedCollection', { number: row.number ?? '', amount: formatMinorUnits(row.amountCents, row.currency),
-            reason: t('dashboard/billing:' + cardChargeIssue(row.amountCents, row.currency)) }) })) };
+            reason: t('dashboard/billing:' + (cardChargeIssue(row.amountCents, row.currency) ?? 'manual')) }) })) };
     },
   };
 }

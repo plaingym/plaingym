@@ -1,11 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Billing dashboard
 
-`createSkippedCollectionsProvider({ settings })` supplies the admin dashboard's
+`createSkippedCollectionsProvider({ settings, paymentsConfigured })` supplies the admin dashboard's
 `billing.skipped-collections` shortlist through the existing count/items extension.
 Register it with `configureDashboard` alongside the other alert providers. It requires
-`billing.read`, lists up to 20 due open/past-due cycle or membership-assignment invoices below the card minimum
-or off the currency step, and links each to its invoice for a manual payment. It counts
+`billing.read`, lists up to 20 due open/past-due cycle or membership-assignment invoices below the card minimum,
+off the currency step, or of a household that pays at the gym (`households.collection = 'manual'`, reason
+"pays at the gym"), and links each to its invoice for a manual payment. While the optional
+`paymentsConfigured(gymId)` answers false (no Stripe key), every household pays at the gym, so every due invoice
+is listed; a resolver that throws, or none passed, counts as a key saved. An invoice with both reasons is listed
+once, with its amount reason. It counts
 all matches in SQL with a capped row query, excludes zero and review-required invoices, hides when empty or billing
 is disabled, and sends no email.
 

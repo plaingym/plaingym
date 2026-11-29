@@ -12,7 +12,7 @@ are on **Settings → Go live**.
 
 | Switch | While off | When turned on |
 | :--- | :--- | :--- |
-| **Billing** | No new card charges: no automatic collection, no retries, no staff card charges, no pay links. Cash and check payments and refunds are still recorded. Payments already started at Stripe still finish. | The daily charge run collects what is due, retries failures and staff can charge cards. |
+| **Billing** | No new card charges: no automatic collection, no retries, no staff card charges, no pay links, and no monthly invoices. Cash and check payments and refunds are still recorded. Payments already started at Stripe still finish. | The daily charge run makes each monthly invoice, collects what is due, retries failures and staff can charge cards. |
 | **Member emails** | No receipts, payment reminders, card-expiry notices, campaign links or other emails to members. Staff invitations, sign-in links and security emails to owners continue. | Those emails go out. |
 | **Member texts** | No member texts. Owner provider tests still work. | Texts require a saved provider, consent and a slot under the daily cap; see [turning on member texts](self-hosting.md#turning-on-member-texts). |
 
@@ -54,7 +54,7 @@ Work down the **Readiness checklist** on **Settings → Go live**. Each line say
 | Members | Members are in the app ([importing.md](importing.md)). |
 | Schedule | Your classes are added. |
 | Payments | A Stripe key is configured. A test key counts too, so check that it is your **live** key (step 1 below). If it says Stripe could not be checked, the saved keys can't be read: check them in **Settings → Integrations → Payments**. Until then billing can't be switched on and Online joining stays *Needs attention*. |
-| Saved cards | Every household with a paid membership has a usable default payment method ([card-recollection.md](card-recollection.md)). |
+| Saved cards | Every household with a paid membership has a usable default payment method ([card-recollection.md](card-recollection.md)), except households that pay at the gym ([Taking cash and checks](#taking-cash-and-checks)). |
 | Waivers | Active members have signed every current waiver. After a switch, send a **Sign waivers** campaign ([card-recollection.md](card-recollection.md#re-signing-waivers-after-a-switch)). |
 | Online joining | Billing is on, Stripe is connected, one to eight waivers or agreements are current, and at least one active plan is priced in the gym's currency, so /join can take members. It stays *Needs attention* while billing is off, so it clears only when you switch billing on in §3. |
 | Email delivery | Email is set up and a test message arrived. |
@@ -120,7 +120,8 @@ early messages **Not spam**.
    changed, reload and review again.
 4. Confirm. The next daily charge run collects each membership due, in the gym's
    timezone, at its due date and amount. Dates up to seven days overdue are charged
-   on that run; older ones are held for your review.
+   on that run; older ones are held for your review (except for households that pay
+   at the gym; see [Taking cash and checks](#taking-cash-and-checks)).
 
 The local card minimum check assumes the gym's currency is its Stripe account's
 settlement currency. If Stripe converts the charge, its settlement-currency minimum
@@ -140,6 +141,26 @@ pay links, the portal and online joining explain this instead of opening Checkou
   marked "Stripe test mode" can't be refunded.
 * Replaying a missed Stripe event: `sudo docker compose exec -T app gym-app replay
   --gym <gym-id> <event-id>` ([self-hosting.md](self-hosting.md#day-to-day)).
+
+## Taking cash and checks
+
+A gym that takes cash, checks or other payments at the desk still turns **Billing** on
+in **Settings → Go live**, even with no Stripe key: while it is off, no monthly invoices
+are made. Without a key the **Payments** and **Online joining** items stay *Needs
+attention*, which doesn't block turning billing on.
+
+* A new membership starts **Pending**. Recording its first invoice's payment activates
+  it, or use **Confirm activation** on the member's membership tab. A membership whose first
+  period is a whole one gets its first invoice from the daily run on its billing date.
+* When the gym also takes cards, set **How this household pays** to **Pays at the gym
+  (cash, check or other)** in each cash household's billing settings. The daily run,
+  retries and new memberships never charge that household's saved card, and its overdue
+  invoices aren't held for review. Staff can still charge its saved card from an invoice.
+* With no Stripe key, every household is treated that way for overdue holds and the
+  list below; their saved setting doesn't change.
+* Who owes is on the dashboard's **Collections needing manual payment** list and on the
+  **Invoices** list with the **Status** filter set to open or past due.
+* Record each payment on its invoice.
 
 ## Turning billing off again
 

@@ -221,7 +221,8 @@ async function billing(scope: typeof forGym, clock: Clock, gymId: string, househ
     const people = createMembersService({ scope, clock: at }), lifecycle = createMembershipService({ scope, clock: at, settings });
     const current = await people.getHouseholdBilling(gymId, householdId);
     if (current.billingDay !== calendar.billingDay) await people.updateHouseholdBilling(actor, householdId,
-      { familyDiscountBasisPoints: current.familyDiscountBasisPoints, billingDay: calendar.billingDay, revision: current.revision });
+      { familyDiscountBasisPoints: current.familyDiscountBasisPoints, collection: current.collection, billingDay: calendar.billingDay,
+        revision: current.revision });
     if (!(await lifecycle.list(gymId, { ...page, householdId })).data.some(row => row.memberId === memberId)) {
       at.set(zonedInstant(calendar.startsOn, '12:00', gym.timezone, { gap: 'shift' })!);
       await lifecycle.assign(actor, { id: uuidv7(), householdId, memberId, planId: plan.id, startsOn: calendar.startsOn,

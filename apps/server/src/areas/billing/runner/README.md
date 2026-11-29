@@ -95,6 +95,15 @@ confirms a held invoice and audits the payment that cleared it. Merely rerunning
 the daily catch-up sweep does not confirm it.
 The daily due query filters cycle and assignment invoices in SQL with the same
 assignment predicate as the overdue query.
+
+A household whose `collection` is `manual` (**Pays at the gym** in its billing
+settings) owes its invoices in person, so none of its invoices is held: neither
+by the overdue query nor as a cycle issued more than seven days late. Switched
+back to `automatic`, its overdue invoices are held on the next daily run, before
+collection. While the optional `paymentsConfigured(gymId)` answers false (the
+gym has no Stripe key), the run holds no invoice of any household; a resolver
+that throws, or none passed, counts as a key saved, and the run holds invoices as
+before. The runtime passes the payments resolver's answer, as for go-live.
 Zero-value invoices settle through `InvoiceTransitions.settleZero`. They require
 no saved card, attempt, provider resolution, customer adoption or Checkout calls.
 Billing enablement and review holds still apply. Settlement records no payment
@@ -129,7 +138,12 @@ The default mode is automatic; the retry callback selects `{ mode: 'retry' }`.
 Skip reasons include `billing_disabled`, `not_payable`, `needs_review`,
 `pending_attempt`, `no_saved_card`, `already_attempted`, `outside_retry_window`,
 `not_auto_collectable`, `not_due`, `checkout_changed`, `reservation_lost`,
-`action_required`, `collection_changed`, `below_minimum` and `off_step`. A card charge Stripe would
+`action_required`, `collection_changed`, `below_minimum`, `off_step` and `manual_collection`.
+`manual_collection` skips a nonzero invoice of a household that pays at the gym in
+automatic and retry mode, and so in `collectAssigned`, before the amount and
+saved-card checks: no attempt is reserved, and staff record its payment. A staff
+charge (`mode: 'staff'`) still charges its saved method, and a $0 invoice still
+settles, since neither is automatic collection. A card charge Stripe would
 refuse reserves no attempt and reaches no provider: `below_minimum` when the total is under
 Stripe's minimum charge for its currency (`minimumChargeAmount` from `@plaingym/shared/money`:
 $0.50, ¥50, ...; currencies without a fixed minimum are left to Stripe), and `off_step` when

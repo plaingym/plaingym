@@ -28,7 +28,8 @@ Reads return only switches, revision, and the contract's complete readiness chec
 Readiness checks are scoped to the gym: setup completion, non-erased members, class
 templates, payment configuration, SMTP, and backup configuration. Paid active,
 trial and pending memberships need a linked customer and an unrevoked default card
-(a known past expiry month needs attention). Active members need signatures on
+(a known past expiry month needs attention), except in a household that pays at the gym
+(`collection: manual`), which needs no card. Active members need signatures on
 every current, non-retired waiver/agreement family. An older signed version does
 not satisfy the current version, and a retired latest version never revives an old
 template. With no applicable memberships or waivers those checks are not applicable.

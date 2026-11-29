@@ -128,7 +128,13 @@ describe('household, tag and login contracts', () => {
   });
   it('validates household billing bounds and requires a revision on later changes', () => {
     expect(createHouseholdRequestSchema.parse({ name: 'Family', billingDay: 31, familyDiscountBasisPoints: 10_000 }).billingDay).toBe(31);
-    expect(householdBillingSettingsSchema.parse({ id, revision: 1, billingDay: 1, familyDiscountBasisPoints: 0 }).billingDay).toBe(1);
+    expect(householdBillingSettingsSchema.parse({ id, revision: 1, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'automatic' }).billingDay).toBe(1);
+    expect(householdBillingSettingsSchema.safeParse({ id, revision: 1, billingDay: 1, familyDiscountBasisPoints: 0 }).success).toBe(false);
+    expect(updateHouseholdBillingSettingsRequestSchema.parse({ revision: 1, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'manual' })
+      .collection).toBe('manual');
+    expect(updateHouseholdBillingSettingsRequestSchema.safeParse({ revision: 1, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'other' })
+      .success).toBe(false);
+    expect(createHouseholdRequestSchema.parse({ name: 'Family' }).collection).toBeUndefined();
     for (const billingDay of [0, 32, 1.5, '1']) {
       expect(createHouseholdRequestSchema.safeParse({ name: 'Family', billingDay }).success).toBe(false);
     }

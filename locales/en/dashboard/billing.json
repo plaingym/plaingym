@@ -4,6 +4,7 @@
   "skippedCollection": "Invoice {number}: {amount} — {reason}. Record a manual payment.",
   "below_minimum": "below the card minimum",
   "off_step": "amount is off the currency step",
+  "manual": "pays at the gym",
   "title": "Billing overview",
   "mrr": "Monthly recurring revenue",
   "past_due": "Past due",

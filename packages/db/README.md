@@ -238,6 +238,11 @@ unique index (`private_credit_entries_reverse_sale_key`) for a plain index on a 
 invoice lock. It replaces the ledger's kind, sign and source checks with wider ones and changes no
 existing row.
 
+Migration `0050_household_collection.sql` adds `households.collection` (not null, default
+`automatic`, checked as `automatic` or `manual`): how the household pays. A `manual` household pays at
+the gym, so the billing run never charges it and staff record each payment. Existing households
+start as `automatic`, as they are billed today.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

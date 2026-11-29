@@ -40,7 +40,7 @@ beforeEach(() => {
   bootstrap(['front_desk']);
   vi.mocked(memberRequest).mockImplementation(async (_schema, path) => {
     if (path.endsWith('/medical-notes')) return { data: { id: memberId, medicalNotes: 'Private medical note', revision: 1 } };
-    if (path.endsWith('/billing-settings')) return { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 0, revision: 1 } };
+    if (path.endsWith('/billing-settings')) return { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'automatic', revision: 1 } };
     // The Portal access tab, shown to managers, lists the household's logins and invitations.
     if (path.includes('/portal-logins') || path.endsWith('/portal-invitations')) return { data: [], pagination: { limit: 20, offset: 0, total: 0 } };
     if (path.includes('/households/')) return { data: household() };
@@ -69,7 +69,7 @@ describe('member admin UI', () => {
   it('shows the family discount read-only without plan management and saves the stored one with the edited day', async () => {
     const fallback = vi.mocked(memberRequest).getMockImplementation()!;
     vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => path.endsWith('/billing-settings')
-      ? { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 1500, revision: 1 } } : fallback(schema, path, method, ...rest));
+      ? { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 1500, collection: 'automatic', revision: 1 } } : fallback(schema, path, method, ...rest));
     view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing={false}/>);
     const field = await screen.findByLabelText('Family discount (%)') as HTMLInputElement;
     const note = screen.getByText('Only an owner or admin can change the family discount.');
@@ -78,7 +78,23 @@ describe('member admin UI', () => {
     fireEvent.change(screen.getByLabelText('Billing day (1–31)'), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save billing settings' }));
     await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), `/api/households/${homeId}/billing-settings`, 'PATCH',
-      { revision: 1, billingDay: 5, familyDiscountBasisPoints: 1500 }));
+      { revision: 1, billingDay: 5, familyDiscountBasisPoints: 1500, collection: 'automatic' }));
+  });
+  it.each([360, 1280])('saves pays at the gym with the billing day and discount at %s px', async (width) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);
+    const how = await screen.findByRole('combobox', { name: 'How this household pays' }) as HTMLSelectElement;
+    expect(how.value).toBe('automatic');
+    expect([...how.options].map(option => option.textContent)).toEqual(['Card on file, charged automatically', 'Pays at the gym (cash, check or other)']);
+    // The shared select is the 44 px input height and fills its column, so it never widens the page.
+    expect(how.className).toMatch(/\bh-11\b/); expect(how.className).toMatch(/\bw-full\b/);
+    const help = "The daily billing run won't charge this household. Record each payment on its invoice.";
+    expect(screen.queryByText(help)).toBeNull();
+    fireEvent.change(how, { target: { value: 'manual' } });
+    expect(how.getAttribute('aria-describedby')).toBe(screen.getByText(help).id);
+    fireEvent.click(screen.getByRole('button', { name: 'Save billing settings' }));
+    await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), `/api/households/${homeId}/billing-settings`, 'PATCH',
+      { revision: 1, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'manual' }));
   });
   it('leaves the family discount editable with plan management and shows no managers-only note', async () => {
     view(<HouseholdDetails householdId={homeId} gymId={homeId} pricing/>);

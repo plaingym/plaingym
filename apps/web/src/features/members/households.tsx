@@ -10,7 +10,7 @@ import { Label } from '../../components/ui/label.js';
 import { PhoneInput } from '../../components/ui/phone-input.js';
 import { useBootstrap } from '../../app/context.js';
 import { t } from '../../lib/i18n.js';
-import { CheckboxField } from '../../components/ui/select.js';
+import { CheckboxField, Select } from '../../components/ui/select.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { Autocomplete } from '../../components/ui/autocomplete.js';
 import { useDialogSaved } from '../../components/ui/dialog.js';
@@ -133,9 +133,11 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
 }
 /** Without `pricing` the discount is read-only and a save sends the stored one, so only the billing day changes. */
 function BillingForm({ billing, pricing }: { billing: c.HouseholdBillingSettings; pricing: boolean }) {
-  const draft = useDraft({ day: String(billing.billingDay), discount: basisPointsToPercent(billing.familyDiscountBasisPoints) }), state = useMemberSave();
+  const draft = useDraft({ day: String(billing.billingDay), discount: basisPointsToPercent(billing.familyDiscountBasisPoints),
+    collection: billing.collection }), state = useMemberSave();
   const [discountError, setDiscountError] = useState(false);
   const describedBy = pricing ? (discountError ? `discount-error-${billing.id}` : undefined) : `discount-note-${billing.id}`;
+  const collectionHelp = `collection-help-${billing.id}`;
   // The household revision also changes with contact and PIN saves; draft.changes() catches real conflicts.
   return <form className="space-y-3 border-t border-border pt-4" onSubmit={(event) => { event.preventDefault();
     let familyDiscountBasisPoints = billing.familyDiscountBasisPoints;
@@ -145,10 +147,15 @@ function BillingForm({ billing, pricing }: { billing: c.HouseholdBillingSettings
     }
     setDiscountError(false);
     void state.save(async () => {
-    const { day } = { ...draft.values, ...draft.changes() };
-    await memberRequest(c.householdBillingSettingsResponseSchema, `/api/households/${billing.id}/billing-settings`, 'PATCH', c.updateHouseholdBillingSettingsRequestSchema.parse({ revision: billing.revision, billingDay: Number(day), familyDiscountBasisPoints }));
+    const { day, collection } = { ...draft.values, ...draft.changes() };
+    await memberRequest(c.householdBillingSettingsResponseSchema, `/api/households/${billing.id}/billing-settings`, 'PATCH', c.updateHouseholdBillingSettingsRequestSchema.parse({ revision: billing.revision, billingDay: Number(day), familyDiscountBasisPoints, collection }));
   }, draft.reset); }}>
     <ErrorMessage error={state.error}/><Field name="billingDay" type="number" value={draft.values.day} onChange={(value) => draft.set('day', value)}/>
+    <Label className="grid gap-2">{text('collection')}<Select value={draft.values.collection} aria-describedby={draft.values.collection === 'manual' ? collectionHelp : undefined}
+      onChange={event => draft.set('collection', event.target.value as c.HouseholdBillingSettings['collection'])}>
+      {(['automatic', 'manual'] as const).map(value => <option key={value} value={value}>{text('collection.' + value)}</option>)}
+    </Select></Label>
+    {draft.values.collection === 'manual' && <p id={collectionHelp} className="text-sm text-muted-foreground">{text('collectionManualHelp')}</p>}
     <Label className="grid gap-2">{text('discount')}<Input type="text" inputMode="decimal" required readOnly={!pricing} aria-invalid={discountError} aria-describedby={describedBy}
       value={draft.values.discount} onChange={event => { draft.set('discount', event.target.value); setDiscountError(false); }}/></Label>
     {!pricing && <p id={`discount-note-${billing.id}`} className="text-sm text-muted-foreground">{text('discountManagersOnly')}</p>}

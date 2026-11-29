@@ -187,6 +187,8 @@ describe('export schema coverage and secret exclusions', () => {
         expect(schema).toContain(column);
       }
     }
+    // How a household pays moves with the gym's data.
+    expect(Object.keys(exportCatalog.households.columns)).toContain('collection');
   });
   it('covers every domain table and every contract dataset exactly once', () => {
     const schemaRoot = new URL('packages/db/src/schema/', root);

@@ -75,8 +75,13 @@ async function priced(tx: Transaction, row: typeof memberships.$inferSelect,
     description: plan.name, taxRates: taxes, ...(price ? { discount: price } : {}),
     ...(anniversaryOn === null ? {} : { annualAnchorOn: anniversaryOn }) };
 }
-/** One household/date per transaction; the household lock also serializes assignment. */
-export async function generateCycle(tx: Transaction, gym: GymSettings, clock: Clock, householdId: string, today: string) {
+/**
+ * One household/date per transaction; the household lock also serializes assignment. A cycle issued more than seven
+ * days late is held for review, as the daily run's overdue hold would hold it, unless the household pays at the gym or
+ * `holdLate` is false (the gym has no Stripe key).
+ */
+export async function generateCycle(tx: Transaction, gym: GymSettings, clock: Clock, householdId: string, today: string,
+  holdLate = true) {
   const home = (await tx.select().from(households).where(eq(households.id, householdId)).for('update'))[0];
   if (!home) return false;
   const rows = await tx.select().from(memberships).where(and(eq(memberships.householdId, householdId),
@@ -99,7 +104,8 @@ export async function generateCycle(tx: Transaction, gym: GymSettings, clock: Cl
   if (!result.nextDueDates.length) return false;
   if (result.invoice) {
     const calculated = previous ? { ...result.invoice, kind: 'one_off' as const, periodStartsOn: null, periodEndsOn: null } : result.invoice;
-    const invoiceId = await issue(tx, system(gym.gymId), clock, calculated, !!previous || dueOn < addDays(today, -7), pricingSnapshot);
+    const late = holdLate && home.collection !== 'manual' && dueOn < addDays(today, -7);
+    const invoiceId = await issue(tx, system(gym.gymId), clock, calculated, !!previous || late, pricingSnapshot);
     if (previous) await audit(tx, system(gym.gymId), clock, cycleConflictAction, 'invoice', invoiceId,
       { cycleInvoiceId: previous.id, dueOn, periodStartsOn: result.invoice.periodStartsOn, periodEndsOn: result.invoice.periodEndsOn });
   }

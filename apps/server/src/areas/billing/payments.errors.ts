@@ -11,6 +11,8 @@ const skipMessages = {
   action_required: 'The existing card payment needs authentication', collection_changed: 'Invoice, customer or saved card changed before confirmation',
   below_minimum: 'Invoice is below the smallest card charge Stripe takes in its currency; record a manual payment',
   off_step: 'Invoice amount is finer than a card charge in its currency allows; record a manual payment',
+  // Only automatic collection skips these; a staff charge still uses the saved method.
+  manual_collection: 'The household pays at the gym; record a manual payment',
 } satisfies Record<SkipReason, string>;
 export function chargeSkipped(reason: SkipReason): never { return paymentConflict(reason, skipMessages[reason]); }
 export function paymentConflict(reason: string, message: string): never { throw new AppError('conflict', message, { reason: [reason] }); }

@@ -42,7 +42,7 @@ const householdFields = { id: households.id, name: households.name, email: house
   // Only whether a PIN is set; the hash itself never leaves the database.
   pinSet: sql<boolean>`(${households.pinHash} is not null)` };
 const billingFields = { id: households.id, billingDay: households.billingDay,
-  familyDiscountBasisPoints: households.familyDiscountBasisPoints, revision: households.revision };
+  familyDiscountBasisPoints: households.familyDiscountBasisPoints, collection: households.collection, revision: households.revision };
 const tagFields = { id: memberTags.id, name: memberTags.name, color: memberTags.color, revision: memberTags.revision, createdAt: memberTags.createdAt };
 const linkFields = { id: memberTagLinks.id, memberId: memberTagLinks.memberId, tagId: memberTagLinks.tagId, createdAt: memberTagLinks.createdAt };
 const member = (row: Record<string, unknown>, country?: string | null) => c.memberSchema.parse({
@@ -483,8 +483,8 @@ export function createMembersService(options: MembersOptions = {}) {
         const guard = revisionGuard(households.revision, revision);
         const row = assertRevised(await tx.update(households).set({ ...changes, revision: guard.next }).where(and(eq(households.id, id), guard.matches)).returning(billingFields));
         await audit(tx, context, 'household.billing.updated', 'household', id,
-          { billingDay: String(before.billingDay), familyDiscountBasisPoints: String(before.familyDiscountBasisPoints) },
-          { billingDay: String(row.billingDay), familyDiscountBasisPoints: String(row.familyDiscountBasisPoints) });
+          { billingDay: String(before.billingDay), familyDiscountBasisPoints: String(before.familyDiscountBasisPoints), collection: before.collection },
+          { billingDay: String(row.billingDay), familyDiscountBasisPoints: String(row.familyDiscountBasisPoints), collection: row.collection });
         return c.householdBillingSettingsSchema.parse(row);
       });
     },

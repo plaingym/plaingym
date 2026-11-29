@@ -9,7 +9,7 @@ import type { BillingInvoiceTransitions } from '../transitions/index.js';
 import type { JobContext, Jobs } from '../../../infra/jobs/index.js';
 import { PaymentMethodUnusable, type Payments } from '../../../infra/payments/index.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
-import { logError, logInfo } from '../../../core/log.js';
+import { logError, logInfo, logWarn } from '../../../core/log.js';
 import { assignmentInvoices, audit, generateCycle, latestAttempt, system } from './store.js';
 import { stripeSwitchSnapshot, stripeWriteCurrent, stripeWriteScope, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 import { customerAdoptedAction, recordCustomerAdoption } from '../customer-adoption.js';
@@ -44,6 +44,11 @@ export interface RunnerOptions {
   transitions: BillingInvoiceTransitions;
   jobs: Pick<Jobs, 'enqueue'>;
   payments(gymId: string): Promise<Payments>;
+  /**
+   * Whether the gym has a Stripe key saved. While it answers false, the daily run holds no overdue invoice: staff collect
+   * every household's payments at the gym. Absent, or a throw, counts as a key saved.
+   */
+  paymentsConfigured?: (gymId: string) => Promise<boolean>;
   /** Publishes owner alerts for disputes that restore reconciliation records. */
   disputeAlerts?: DisputeRefundOptions['disputeAlerts'];
   /** Must exceed the provider's entire request/retry timeout. Default: fifteen minutes. */
@@ -52,6 +57,15 @@ export interface RunnerOptions {
 export function createChargeRunner(options: RunnerOptions) {
   const scope = stripeWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
   const reconciliation = createReconciliation({ ...options, scope, clock });
+  /** A resolver that throws, or none, counts as a Stripe key saved, so the run holds overdue invoices as before. */
+  async function paymentsConfigured(gymId: string) {
+    if (!options.paymentsConfigured) return true;
+    try { return await options.paymentsConfigured(gymId); }
+    catch (error) {
+      logWarn('billing.runner.payments_read_failed', { gymId }, error);
+      return true;
+    }
+  }
   /**
    * `switched` is the gym's switch snapshot (`stripeSwitchSnapshot`) as read before the provider was resolved. A switch
    * holds the gym row for its whole save, so the reservation waits for one in progress; if one committed since, the
@@ -251,6 +265,7 @@ export function createChargeRunner(options: RunnerOptions) {
   async function daily(gymId: string, run: { continues?: string; runId?: string } = {}) {
     const gym = await options.settings.get(gymId);
     if (!gym.billingEnabled) return { generatedPeriods: 0, attempted: 0, errors: [] as CollectionError[], stopped: false };
+    const stripe = await paymentsConfigured(gymId);
     const now = localDate(clock.now(), gym.timezone);
     // A continuation delayed past local midnight finishes its own day; that day's 09:00 run collects the next one.
     const today = run.continues && run.continues < now ? run.continues : now;
@@ -258,14 +273,17 @@ export function createChargeRunner(options: RunnerOptions) {
       .where(and(inArray(memberships.status, ['active', 'frozen']), lte(memberships.nextDueOn, today))));
     let generatedPeriods = 0;
     for (const home of homes) {
-      while (await scope(gymId, tx => generateCycle(tx, gym, clock, home.id, today))) generatedPeriods++;
+      while (await scope(gymId, tx => generateCycle(tx, gym, clock, home.id, today, stripe))) generatedPeriods++;
     }
-    // Also hold invoices issued before the outage, e.g. a gym that was missing its saved card.
+    // Also hold invoices issued before the outage, e.g. a gym that was missing its saved card. A household that pays at
+    // the gym owes its invoices in person, so none of its invoices is held; with no Stripe key, every household does.
     const needsOverdueReview = (tx: Transaction) => and(eq(invoices.status, 'open'), eq(invoices.needsReview, false),
       lt(invoices.dueOn, addDays(today, -7)), or(eq(invoices.kind, 'cycle'), assignmentInvoiceCondition(tx)),
+      notExists(tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, invoices.gymId),
+        eq(households.id, invoices.householdId), eq(households.collection, 'manual')))),
       notExists(tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, invoices.gymId),
         eq(auditEvents.action, 'billing.invoice.review_released'), eq(auditEvents.targetId, invoices.id)))));
-    const overdue = await scope(gymId, tx => tx.select({ id: invoices.id }).from(invoices).where(needsOverdueReview(tx)));
+    const overdue = stripe ? await scope(gymId, tx => tx.select({ id: invoices.id }).from(invoices).where(needsOverdueReview(tx))) : [];
     for (const bill of overdue) await scope(gymId, async tx => {
       const changed = await tx.update(invoices).set({ needsReview: true }).where(and(eq(invoices.id, bill.id),
         needsOverdueReview(tx))).returning();

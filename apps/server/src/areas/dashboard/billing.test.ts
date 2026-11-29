@@ -107,6 +107,45 @@ describe('billing dashboard through production route composition and PostgreSQL'
     const disabled = createSkippedCollectionsProvider({ ...services, settings: { async get(gymId) { return { ...await settings.get(gymId), billingEnabled: false }; } } });
     expect(await disabled.read(context)).toBeNull();
   });
+  describe('households that pay at the gym', () => {
+    const cycle = { kind: 'cycle', currency: 'USD', periodStartsOn: '2026-10-01', periodEndsOn: '2026-11-01', dueOn: '2026-10-31' };
+    const context = (f: Awaited<ReturnType<typeof fixture>>) => ({ gymId: f.gymId, roles: ['owner'] as const, clock });
+    const noKey = { ...services, paymentsConfigured: async () => false };
+    it('lists a due manual invoice, and every due invoice while the gym has no Stripe key', async () => {
+      const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
+      const owed = await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8000 });
+      const card = await f.invoice({ ...cycle, amountCents: 8000 });
+      await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8000, dueOn: '2026-11-01' }); // Not due yet.
+      await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8000, status: 'paid', dueOn: '2026-10-30' });
+      await f.invoice({ householdId: cash.id, amountCents: 8000, dueOn: '2026-10-30' }); // A charge, not a cycle or assignment.
+      expect(await createSkippedCollectionsProvider(services).read(context(f))).toMatchObject({ count: 1,
+        items: [{ href: `/admin/billing/invoices/${owed.id}`, label: expect.stringContaining('— pays at the gym.') }] });
+      const all = await createSkippedCollectionsProvider(noKey).read(context(f));
+      expect(all?.count).toBe(2);
+      expect(all?.items?.map(item => item.href).sort()).toEqual([owed.id, card.id].map(id => `/admin/billing/invoices/${id}`).sort());
+      expect(all?.items?.every(item => item.label.includes('— pays at the gym.'))).toBe(true);
+      // A resolver that throws counts as a key saved, as it does for the daily run.
+      const unreadable = createSkippedCollectionsProvider({ ...services, paymentsConfigured: async () => { throw new Error('unreadable'); } });
+      expect((await unreadable.read(context(f)))?.items?.map(item => item.href)).toEqual([`/admin/billing/invoices/${owed.id}`]);
+    });
+    it('lists a manual invoice below the card minimum once, with that reason', async () => {
+      const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
+      const small = await f.invoice({ ...cycle, householdId: cash.id, amountCents: 30 });
+      for (const provider of [createSkippedCollectionsProvider(services), createSkippedCollectionsProvider(noKey)])
+        expect(await provider.read(context(f))).toMatchObject({ count: 1,
+          items: [{ href: `/admin/billing/invoices/${small.id}`, label: expect.stringContaining('— below the card minimum.') }] });
+    });
+    it('caps the list at 20 while counting all 25, and hides it while billing is off', async () => {
+      const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
+      for (let day = 1; day <= 25; day++)
+        await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8000, dueOn: `2026-10-${String(day).padStart(2, '0')}` });
+      const widget = await createSkippedCollectionsProvider(services).read(context(f));
+      expect(widget?.count).toBe(25); expect(widget?.items).toHaveLength(20);
+      const off = { async get(gymId: string) { return { ...await settings.get(gymId), billingEnabled: false }; } };
+      expect(await createSkippedCollectionsProvider({ ...services, settings: off }).read(context(f))).toBeNull();
+      expect(await createSkippedCollectionsProvider({ ...noKey, settings: off }).read(context(f))).toBeNull();
+    });
+  });
   it('normalizes annual MRR once, excludes frozen/trial/cancelled dues and estimates household cycles', async () => {
     const f = await fixture();
     await f.membership(); await f.membership({ interval: 'annual', amountCents: 12001 });

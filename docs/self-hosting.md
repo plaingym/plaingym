@@ -29,8 +29,9 @@ For building images and the installer's internals, see
 * **An email sending service** (Postmark, Brevo, Amazon SES or similar), for sign-in
   links, receipts and reminders. Optional: without email, staff sign in with
   passwords and the app sends nothing.
-* **A Stripe account**, to take online payments. Optional: without it, billing stays
-  off and staff record cash and checks.
+* **A Stripe account**, to take online payments. Optional: without it, staff record
+  cash and checks; billing still needs to be turned on for monthly invoices
+  ([going-live.md](going-live.md#taking-cash-and-checks)).
 * **An S3-compatible bucket for backups** (Cloudflare R2, Backblaze B2, AWS S3,
   MinIO or similar), with an access key that can read, write, list and delete in
   it. Strongly recommended: updates take a backup first and refuse to run

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, gyms, memberships, paymentMethods, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, households, memberships, paymentMethods, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { goLiveChecklistResponseSchema, updateGoLiveRequestSchema } from '@plaingym/shared/contracts';
@@ -102,6 +102,17 @@ describe('go-live billing readiness', () => {
       await db.forGym(f.gymId, tx => tx.update(paymentMethods).set(change).where(eq(paymentMethods.id, card.id)));
       expect(status(await f.service.checklist(f.gymId), 'cards_collected')).toBe('needs_attention');
     }
+  });
+  it('leaves households that pay at the gym out of saved cards', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(households).set({ collection: 'manual' }).where(eq(households.id, f.household.id)));
+    await f.makeMembership({ amountCents: 10000 });
+    expect(status(await f.service.checklist(f.gymId), 'stripe_ready')).toBe('ready');
+    expect(status(await f.service.checklist(f.gymId), 'cards_collected')).toBe('not_applicable');
+    const card = await factory('households', f.gymId), person = await factory('members', f.gymId, { householdId: card.id });
+    await factory('memberships', f.gymId, { householdId: card.id, memberId: person.id, planId: f.plan.id, status: 'active',
+      amountCents: 10000, nextDueOn: '2026-10-25' });
+    expect(status(await f.service.checklist(f.gymId), 'cards_collected')).toBe('needs_attention');
   });
   it('uses the real per-gym webhook accessor', async () => {
     const f = await fixture(), b = await fixture();

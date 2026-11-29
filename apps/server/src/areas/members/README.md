@@ -86,7 +86,13 @@ append-only log. Normal member projections exclude medical notes and check-in
 credentials. Medical writes require both `members.manage` and `medical.read`.
 Changing a household's family discount, or creating a household with one, also
 requires `plans.manage` (the routes pass it as `mayChangeDiscount`), and the
-`household.billing.updated` audit holds the billing day and discount before and after.
+`household.billing.updated` audit holds the billing day, discount and collection before and after.
+
+A household's `collection` (in its billing settings, under `households.manage`) is
+`automatic` (the default: the billing run charges its saved card) or `manual` (**Pays
+at the gym**: the daily run, retries and assignment collection never charge it, and staff
+record each payment; a staff charge still uses its saved card). `POST /api/households`
+takes it optionally; the billing settings save always sends it.
 
 SMS consent belongs to `phone_e164`. Staff, portal and people-import phone edits
 use `smsPhoneChange` in `member-write.ts`. Reformatting the same normalized number

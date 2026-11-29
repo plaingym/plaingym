@@ -15,7 +15,7 @@ export { assignmentInvoiceCondition, isAssignmentInvoice } from '../assignment-i
 export type ChargeMode = 'automatic' | 'retry' | 'staff';
 export type SkipReason = 'billing_disabled' | 'not_payable' | 'needs_review' | 'pending_attempt' | 'no_saved_card'
   | 'already_attempted' | 'outside_retry_window' | 'not_auto_collectable' | 'not_due' | 'checkout_changed'
-  | 'reservation_lost' | 'action_required' | 'collection_changed' | 'below_minimum' | 'off_step';
+  | 'reservation_lost' | 'action_required' | 'collection_changed' | 'below_minimum' | 'off_step' | 'manual_collection';
 export const skipped = (reason: SkipReason) => ({ status: 'skipped' as const, reason });
 export type Skipped = ReturnType<typeof skipped>;
 export interface Eligible {
@@ -46,10 +46,12 @@ export async function eligibility(tx: Transaction, gym: GymSettings, clock: Cloc
   } else if (mode === 'automatic' && attempts.some(row => !abandonedAttempt(row))) return skipped('already_attempted');
   const latest = attempts.at(-1);
   if (invoice.amountCents === 0) return { status: 'eligible', invoice, latest, payment: null };
+  const home = (await tx.select().from(households).where(eq(households.id, invoice.householdId)))[0]!;
+  // A household that pays at the gym: staff record its payments, and only a staff charge uses its saved method.
+  if (mode !== 'staff' && home.collection === 'manual') return skipped('manual_collection');
   // Stripe refuses these, so no attempt is reserved: the invoice stays open for a manual payment.
   const issue = cardChargeIssue(invoice.amountCents, invoice.currency);
   if (issue) return skipped(issue);
-  const home = (await tx.select().from(households).where(eq(households.id, invoice.householdId)))[0]!;
   const method = (await tx.select().from(paymentMethods).where(and(eq(paymentMethods.householdId, home.id),
     eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt))))[0];
   if (!home.stripeCustomerId || !method) return skipped('no_saved_card');

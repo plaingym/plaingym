@@ -344,6 +344,13 @@
       "when": 1795925740595,
       "tag": "0049_private_credit_reinstate",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795931878906,
+      "tag": "0050_household_collection",
+      "breakpoints": true
     }
   ]
 }

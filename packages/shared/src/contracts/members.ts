@@ -125,6 +125,9 @@ export const householdBillingSettingsSchema = z.strictObject({
   id: idSchema,
   billingDay: z.int32().min(1).max(31),
   familyDiscountBasisPoints: z.int32().min(0).max(10_000),
+  collection: z.enum(['automatic', 'manual']).describe('How the household pays. `automatic`: the billing run charges its saved '
+    + 'payment method. `manual`: it pays at the gym, staff record each payment on its invoice, and only a staff charge '
+    + 'uses a saved payment method.'),
   revision: revisionSchema,
 });
 const householdEditableFieldsSchema = householdSchema.pick({
@@ -134,6 +137,7 @@ export const createHouseholdRequestSchema = householdEditableFieldsSchema.partia
   name: nameSchema,
   billingDay: householdBillingSettingsSchema.shape.billingDay.optional(),
   familyDiscountBasisPoints: householdBillingSettingsSchema.shape.familyDiscountBasisPoints.optional(),
+  collection: householdBillingSettingsSchema.shape.collection.optional(),
 });
 export const updateHouseholdRequestSchema = householdEditableFieldsSchema.partial().extend({
   revision: revisionSchema,
