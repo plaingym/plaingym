@@ -240,9 +240,12 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   lesson not paid with a credit, a student of the paying household who isn't its payer get the neutral `cancelled`
   result: the email says only that the lesson is cancelled. Not the payer means a member-scope portal login of their
   own, or no login while the household has a login that may manage billing and the student's email (trimmed, any case)
-  is none of those logins' account emails (`loginEmails` of `infra/auth/portal-invitations.ts`). The payer's emails, a
-  credit-paid lesson's, and those of a student without a login whose household has no such login or whose address is
-  one of theirs are built from the outcome. And the instructor's
+  is none of those logins' account emails (`loginEmails` of `infra/auth/portal-invitations.ts`, read once with each
+  login's scope) and isn't the household's billing address (`households.email`, where its invoice emails go). The
+  payer's emails, a credit-paid lesson's, and those of a student without a login whose household has no such login or
+  whose address is one of theirs or the billing address are built from the outcome. A payer whose portal login isn't
+  linked to their member record, with a member email that is neither their login's nor the billing address, reads the
+  neutral result; the portal's invoice shows what happened. And the instructor's
   staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.

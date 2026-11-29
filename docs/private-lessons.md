@@ -309,9 +309,12 @@ what came back. Only the payer sees invoices, so an adult member who isn't the p
 invoice paid for, also reads `cancelled`, never whether the invoice was voided or refunded. The cancellation email of a
 lesson not paid with a credit says only that the lesson is cancelled to a student who isn't the payer: one with a
 member-only portal login, or one with no login while the household has a payer login and the student's email address
-(ignoring case and spaces around it) is none of its payer logins' addresses. A student with no login whose household
-has no payer login, or whose address is a payer login's (often a child's), and the payer read what happens to the
-payment. A student since moved to another household reads only that the lesson is cancelled, whatever paid for it.
+(ignoring case and spaces around it) is neither one of its payer logins' addresses nor the household's billing email
+address. A student with no login whose household has no payer login, or whose address is a payer login's (often a
+child's) or the household's billing address, and the payer read what happens to the payment. A payer whose portal login
+isn't linked to their member record, and whose member email is neither their login's address nor the billing address,
+reads only that the lesson is cancelled; the invoice in the portal shows what happened to it. A student since moved to
+another household reads only that the lesson is cancelled, whatever paid for it.
 
 For a lesson paid with a credit, staff and the household that paid also read when the credit's pack expires
 (`creditExpiresAt`), whether the pack stands refunded (`creditWithheld`, so cancelling keeps the credit), and

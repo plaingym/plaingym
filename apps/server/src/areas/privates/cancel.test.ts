@@ -4,12 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { attendances, members, payments as paymentRows, privateBookingRefunds, privateCreditEntries, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
+import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
   createPrivateCancellation, privateBookingCancelled, privateCancelNoticeJob, privateCancelReason, privateCancelTerms, privateRefundJob,
   privateRefundOwedAction, privateVoidJob,
 } from './cancel.js';
+import { createPrivateCancelNotices } from './cancel.jobs.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
 import { usablePrivateLots } from './credits.js';
 
@@ -428,6 +430,66 @@ describe('cancellation notices', () => {
     expect(louTexts.filter(text => text.includes('Your private lesson credit has been returned.'))).toHaveLength(1);
     expect(bookerTexts(f, 'MIA@Example.Invalid')).toEqual([expect.stringContaining('Your payment will be refunded in full.')]);
     expect(bookerTexts(f, 'nia@example.invalid')).toEqual([expect.stringContaining('Its invoice has been cancelled, so nothing is owed.')]);
+  });
+  const neutral = (texts: string[]) => {
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain('is cancelled.');
+    expect(texts[0]).not.toMatch(/invoice|refund|owed|payment|credit/i);
+  };
+  /**
+   * A household whose billing address is Pat's (in other case and with spaces), with Max, and one payer login linked to
+   * no member, whose account email is neither's: an open invoice lesson for each, both cancelled by the booker. Account
+   * emails are unique across the file's gyms, so each test names its own.
+   */
+  async function billingAddressHousehold(f: CancelFixture, login = 'pat.login@example.invalid') {
+    const home = await f.factory('households', f.gymId, { email: 'pat@example.invalid' });
+    const pat = await f.factory('members', f.gymId, { householdId: home.id, firstName: 'Pat', lastName: 'Fox', email: ' PAT@Example.Invalid ' });
+    const max = await f.factory('members', f.gymId, { householdId: home.id, firstName: 'Max', lastName: 'Fox', email: 'max@example.invalid' });
+    const user = await f.factory('authUser', f.gymId, { email: login });
+    await f.factory('householdUsers', f.gymId, { householdId: home.id, userId: user.id, scope: 'payer' });
+    const patOpen = await f.invoiceBooking('open', { memberId: pat.id, householdId: home.id });
+    const maxOpen = await f.invoiceBooking('open', { memberId: max.id, householdId: home.id,
+      startsAt: new Date(lessonStart.getTime() + hours(2)), endsAt: new Date(lessonStart.getTime() + hours(3)) });
+    return { home, patOpen, maxOpen };
+  }
+  it('tells a student without a login whose email is the household\'s billing address what happened to the payment', async () => {
+    const f = await cancelFixture(db), { patOpen, maxOpen } = await billingAddressHousehold(f);
+    for (const row of [patOpen, maxOpen]) await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateCancelNoticeJob);
+    expect(bookerTexts(f, 'PAT@Example.Invalid')).toEqual([expect.stringContaining('Its invoice has been cancelled, so nothing is owed.')]);
+    neutral(bookerTexts(f, 'max@example.invalid'));
+  });
+  it('tells a student without a login only that the lesson is cancelled when the household has no billing address', async () => {
+    const f = await cancelFixture(db), home = await f.factory('households', f.gymId);
+    const quinn = await f.factory('members', f.gymId, { householdId: home.id, firstName: 'Quinn', lastName: 'Ray', email: 'quinn@example.invalid' });
+    const user = await f.factory('authUser', f.gymId, { email: 'quinn.login@example.invalid' });
+    await f.factory('householdUsers', f.gymId, { householdId: home.id, userId: user.id, scope: 'payer' });
+    const row = await f.invoiceBooking('open', { memberId: quinn.id, householdId: home.id });
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateCancelNoticeJob);
+    neutral(bookerTexts(f, 'quinn@example.invalid'));
+  });
+  it('tells a student with a member login only that the lesson is cancelled, also at the billing address', async () => {
+    const f = await cancelFixture(db);
+    await db.forGym(f.gymId, tx => tx.update(members).set({ email: 'payer@example.invalid' }).where(eq(members.id, f.sibling.id)));
+    const row = await f.invoiceBooking('paid', { memberId: f.sibling.id });
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateCancelNoticeJob);
+    neutral(bookerTexts(f, 'payer@example.invalid'));
+  });
+  it('reads the household\'s logins once for a student without a login, and not at all for a credit lesson', async () => {
+    const f = await cancelFixture(db), { home, patOpen } = await billingAddressHousehold(f, 'pat.payer@example.invalid');
+    const credit = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(4)), endsAt: new Date(lessonStart.getTime() + hours(5)) });
+    for (const row of [patOpen, credit]) await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    const spy = vi.fn(createPortalInvitationStore(() => db.system.db).loginEmails);
+    const notices = createPrivateCancelNotices({ scope: db.forGym, clock: f.clock, settings: createGymSettingsAccessor({ scope: db.forGym }),
+      accounts: { userEmail: async () => null }, loginEmails: spy, prepare: async () => ({ email: f.email, gymName: 'Test Gym' }) });
+    for (const job of f.jobs.jobs.filter(row => row.name === privateCancelNoticeJob))
+      await notices.send(job.payload, { jobId: job.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(f.gymId, home.id);
+    expect(bookerTexts(f, 'PAT@Example.Invalid')).toEqual([expect.stringContaining('Its invoice has been cancelled, so nothing is owed.')]);
+    expect(bookerTexts(f)).toEqual([expect.stringContaining('Your private lesson credit has been returned.')]);
   });
   it('says only what\'s left of a card payment is refunded when staff refunded part of it before the cancellation', async () => {
     const f = await cancelFixture(db), row = await f.invoiceBooking('paid');

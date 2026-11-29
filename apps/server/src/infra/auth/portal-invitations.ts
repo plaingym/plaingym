@@ -157,9 +157,9 @@ export function createPortalInvitationStore(database = systemDatabase) {
         return rows.length;
       });
     },
-    /** A staff-authorized household listing may display the linked identity's email. */
+    /** A staff-authorized household listing may display the linked identity's email and its scope. */
     async loginEmails(gymId: string, householdId: string) {
-      return forGym(gymId, tx => tx.select({ id: householdUsers.id, email: authUser.email }).from(householdUsers)
+      return forGym(gymId, tx => tx.select({ id: householdUsers.id, email: authUser.email, scope: householdUsers.scope }).from(householdUsers)
         .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.householdId, householdId)));
     },
     /** Whether `email` belongs to a staff login in this gym. */

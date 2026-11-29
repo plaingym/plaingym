@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray } from 'drizzle-orm';
 import {
-  forGym, householdUsers, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, refunds, staffProfiles,
+  forGym, households, householdUsers, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, refunds, staffProfiles,
 } from '@plaingym/db';
 import { canMember, type Clock, type MemberRole } from '@plaingym/shared';
 import {
@@ -25,7 +25,7 @@ import {
 
 export interface PrivateCancelNoticesOptions {
   accounts: Pick<AccountService, 'userEmail'>;
-  /** The account email of each of a household's portal logins, by login ID (the household user row). */
+  /** The account email and scope of each of a household's portal logins, by login ID (the household user row). */
   loginEmails?: ReturnType<typeof createPortalInvitationStore>['loginEmails'];
   /** The gym's SMTP transport (or the demo outbox) and name; null when the gym has no SMTP yet, which skips the notices. */
   prepare(gymId: string): Promise<{ email: Email; gymName: string } | null>;
@@ -89,28 +89,30 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
    * Whether the student's email says only that the lesson is cancelled, as the portal answers them: they're no longer in
    * the household that paid (whatever paid it), or a lesson not paid with a credit and they aren't its payer. A student
    * with their own portal login is the payer when that login may manage billing. One without a login is known not to be
-   * when the household has a login that may manage billing and the student's email is none of those logins' account
-   * emails (trimmed, any case); with no such login, or the address of one (often a child's), they read the real result.
+   * when the household has a login that may manage billing and the student's email is neither one of those logins'
+   * account emails nor the household's billing address (trimmed, any case); the billing address already receives the
+   * household's invoice emails. With no such login, or one of those addresses (a payer login's is often a child's), they
+   * read the real result. The household's logins, their scopes and account emails, are read once.
    */
   async function neutralResult(gymId: string, row: { booking: typeof privateBookings.$inferSelect; studentHouseholdId: string;
-    studentScope: string | null; memberEmail: string | null }) {
+    studentScope: string | null; memberEmail: string | null; householdEmail: string | null }) {
     if (row.studentHouseholdId !== row.booking.householdId) return true;
     if (row.booking.payment === 'credit') return false;
     if (row.studentScope !== null) return !canMember(row.studentScope as MemberRole, 'billing.manage');
     const householdId = row.booking.householdId;
-    const payers = new Set((await scope(gymId, tx => tx.select({ id: householdUsers.id, scope: householdUsers.scope }).from(householdUsers)
-      .where(and(eq(householdUsers.gymId, gymId), eq(householdUsers.householdId, householdId)))))
-      .filter(login => canMember(login.scope as MemberRole, 'billing.manage')).map(login => login.id));
-    if (!payers.size) return false;
+    const payers = (await loginEmails(gymId, householdId)).filter(login => canMember(login.scope as MemberRole, 'billing.manage'));
+    if (!payers.length) return false;
     const own = row.memberEmail?.trim().toLowerCase();
-    return !(await loginEmails(gymId, householdId)).some(login => payers.has(login.id) && login.email.trim().toLowerCase() === own);
+    if (!own) return true;
+    if (own === row.householdEmail?.trim().toLowerCase()) return false;
+    return !payers.some(login => login.email.trim().toLowerCase() === own);
   }
   async function send(payload: unknown, context: JobContext) {
     const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;
     const [row] = await scope(gymId, tx => tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
       erased: members.anonymizedAt, lessonType: privateLessonTypes.name, instructor: staffProfiles.displayName,
       instructorUserId: staffProfiles.userId, invoiceStatus: invoices.status, studentHouseholdId: members.householdId,
-      studentScope: householdUsers.scope }).from(privateBookings)
+      studentScope: householdUsers.scope, householdEmail: households.email }).from(privateBookings)
       .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
       // The student's own portal login, if any (at most one per member).
       .leftJoin(householdUsers, and(eq(householdUsers.gymId, privateBookings.gymId), eq(householdUsers.memberId, privateBookings.memberId)))
@@ -118,6 +120,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
       .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
       .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
+      .leftJoin(households, and(eq(households.gymId, privateBookings.gymId), eq(households.id, privateBookings.householdId)))
       .where(and(eq(privateBookings.id, notice.bookingId), eq(privateBookings.status, 'cancelled'))));
     if (!row) return;
     const prepared = await options.prepare(gymId);
