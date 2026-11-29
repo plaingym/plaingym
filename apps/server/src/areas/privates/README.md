@@ -147,19 +147,29 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `returnPrivateCredit` (`returned`, `kept` when its pack was refunded, or `expired` when its pack has expired); an unpaid invoice is voided after commit with
   reason "Private lesson cancelled" (`voided`; job `privates.booking.void` retries it and refunds instead when the
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
-  (`refunded`), which refunds each payment's still unrefunded amount through the payment service (resending a refund of
-  its own still pending under the same key) and then sets `completed_at`, so a retry refunds only what's left. Otherwise
+  (`refunded`), which refunds each card or bank-debit payment's still unrefunded amount through the payment service
+  (resending a refund of its own still pending under the same key) and then sets `completed_at`, so a retry refunds only
+  what's left. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
+  `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
+  `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff. Otherwise
   `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
   Wiring: `configurePrivateCancellation({ jobs, payments })`.
-* `erasure.ts`: `cancelForErasedMember(gymId, memberId, { userId })`, called by the member erasure route after commit:
-  cancels each of the member's held or confirmed bookings that starts later with `erasure: true`, as the erasing staff
-  member. A failed one is logged (`members.erasure.private_cancel_failed`) and the others go on.
+* `erasure.ts`: `queueErasedMemberCancellations`, called in the member erasure's transaction, queues one
+  `privates.erasure.cancel` job per held or confirmed booking of the member that starts later (keyed
+  `privates.erasure.cancel:<bookingId>`, payload the booking and the erasing staff user, 25 attempts, a minute after the
+  erasure). `cancelForErasedMember(gymId, memberId, { userId })`, called by the member erasure route after commit, is
+  their head start: it cancels each such booking with `erasure: true`, as the erasing staff member; a failed one is
+  logged (`members.erasure.private_cancel_failed`) and the others go on. The job runs the same cancellation; it does
+  nothing for a booking no longer held or confirmed or whose member isn't erased, and finishes without retrying when the
+  cancellation refuses (the lesson has ended since). It has no `moduleId`.
 * `cancel.jobs.ts`: the refund and void jobs, and `privates.booking.cancel_notice` (notices lane, keyed
   `privates.booking.cancelled:<bookingId>`): the student's email through `MemberEmail` (the member-email switch and their
-  preferences; none without their own address) saying what happens to the credit or payment, and the instructor's
-  staff notice (their login's address; first name and time only). Each recipient has its own delivery key, so a retry
+  preferences; none without their own address, and none once they're erased) saying what happens to the credit or
+  payment (a credit kept although the terms gave it back, because its pack was refunded, reads "The credit stays used."
+  without naming the cutoff; a refund of a manual payment says the gym refunds it in person), and the instructor's
+  staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
 * `list.ts` and `list.routes.ts`: the staff list (`from`, `to` at most 92 days apart, `instructorId?`, `status?`),
@@ -167,7 +177,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
   `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). These staff routes stay
   while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
-  members) and cancel (`by: 'booker'`) are `moduleId: 'privates'`; both show `payment`, `amountCents` and `currency`
+  members) and cancel (`by: 'booker'`, after the same household read finds the booking by its ID, 404 otherwise; the
+  answer is that read with the cancellation's changes) are `moduleId: 'privates'`; both show `payment`, `amountCents` and `currency`
   only on bookings the reader's household paid for (null otherwise), and `invoiceId` only to that household's payer.
 * `portal-booking.ts` and `portal-booking.routes.ts`: the portal's options, open times and booking, all
   `bookings.self` and `moduleId: 'privates'`. The student is the login's own member, or with `memberId` another member

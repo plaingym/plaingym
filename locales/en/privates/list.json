@@ -100,11 +100,15 @@
   "emailRefunded": "Your payment will be refunded in full.",
   "emailVoided": "Its invoice has been cancelled, so nothing is owed.",
   "emailKeptCredit": "The cancellation came after the cutoff, so the credit stays used.",
+  "emailKeptCreditUsed": "The credit stays used.",
+  "emailRefundedInPerson": "The gym will refund your payment in person.",
+  "emailRefundedPartlyInPerson": "Your card or bank payment will be refunded in full, and the gym will refund the rest of your payment in person.",
   "emailKeptOwed": "The cancellation came after the cutoff, so the lesson's invoice is still owed.",
   "emailKeptPaid": "The cancellation came after the cutoff, so the payment is not refunded.",
   "emailExpired": "The credit had expired, so it wasn't returned.",
   "emailFooter": "You're receiving this because a private lesson was booked for you at {gym}.",
   "staffSubject": "Private lesson cancelled: {name}, {when}",
   "staffBody": "The private lesson with {name} on {when} is cancelled.",
-  "staffFooter": "You're receiving this because you teach this private lesson."
+  "staffFooter": "You're receiving this because you teach this private lesson.",
+  "staffStudentFallback": "a student"
 }

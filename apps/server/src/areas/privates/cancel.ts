@@ -15,6 +15,8 @@ import { notFound, type MutationContext } from '../../core/interfaces/common.js'
 import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { logError } from '../../core/log.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
+import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
+import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
 import type { PaymentService } from '../billing/payments.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
@@ -25,6 +27,8 @@ export const privateBookingCancelled = 'privates.booking.cancelled';
 export const privateRefundJob = 'privates.booking.refund';
 export const privateVoidJob = 'privates.booking.void';
 export const privateCancelNoticeJob = 'privates.booking.cancel_notice';
+/** The audit of a cancelled booking's manual payment left for staff to hand back. */
+export const privateRefundOwedAction = 'privates.booking.refund_owed';
 /** The reason on the voided invoice and on each refund a cancellation makes. */
 export const privateCancelReason = 'Private lesson cancelled';
 export const privateRefundKey = (bookingId: string) => `privates.booking.refund:${bookingId}`;
@@ -199,9 +203,11 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   }
 
   /**
-   * Refunds every payment of a cancelled booking's invoice in full, once: each payment's refund is what is still
-   * unrefunded after the invoice's existing refunds, so a retry after a crash refunds only what's left. A refund of ours
-   * still pending (its reservation committed, the processor call unanswered) is sent again under its own key first.
+   * Refunds every card and bank-debit payment of a cancelled booking's invoice in full through the processor, once: each
+   * payment's refund is what is still unrefunded after the invoice's existing refunds, so a retry after a crash refunds
+   * only what's left. A refund of ours still pending (its reservation committed, the processor call unanswered) is sent
+   * again under its own key first. A cash, check or other manual payment is left as paid, since no money would move:
+   * completing the command queues one billing alert telling staff what to hand back.
    */
   async function settleRefund(gymId: string, bookingId: string) {
     const [command] = await scope(gymId, tx => tx.select().from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId)));
@@ -214,7 +220,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     // A bank debit that failed leaves the invoice unpaid: nothing to refund, so it is voided.
     if (['open', 'past_due', 'draft'].includes(invoice.status)) await service.voidInvoice(context, command.invoiceId, { reason: privateCancelReason });
     const paidRows = await scope(gymId, tx => tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)));
-    for (const payment of paidRows) {
+    for (const payment of paidRows.filter(row => !isManualPayment(row.method))) {
       const existing = () => scope(gymId, tx => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.id)));
       // Only one the processor never answered for: a refund it holds as pending settles through its webhook.
       for (const pending of (await existing()).filter(row => row.status === 'pending' && row.processorId === null && row.reason === privateCancelReason))
@@ -223,8 +229,19 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const left = payment.amountCents - kept;
       if (left > 0) await service.refund(context, payment.id, { amountCents: left, currency: payment.currency, reason: privateCancelReason });
     }
-    await scope(gymId, tx => tx.update(privateBookingRefunds).set({ completedAt: clock.now() })
-      .where(and(eq(privateBookingRefunds.id, command.id), isNull(privateBookingRefunds.completedAt))));
+    await withJobTransaction(scope, gymId, async transaction => {
+      const { tx } = transaction;
+      const [completed] = await tx.update(privateBookingRefunds).set({ completedAt: clock.now() })
+        .where(and(eq(privateBookingRefunds.id, command.id), isNull(privateBookingRefunds.completedAt))).returning({ id: privateBookingRefunds.id });
+      if (!completed) return;
+      const owed = await manualPaymentsOwed(tx, command.invoiceId);
+      if (owed.amountCents <= 0) return;
+      const { timezone } = await readPrivateLessonRules(tx, gymId);
+      await writeAudit(tx, { gymId, actorKind: 'system', action: privateRefundOwedAction, targetType: 'private_booking', targetId: bookingId,
+        after: { invoiceId: command.invoiceId, amountCents: owed.amountCents, currency: owed.currency }, occurredAt: clock.now() });
+      await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId } satisfies AlertPayload, { gymId, timezone,
+        idempotencyKey: privateRefundOwedKey(bookingId), maxAttempts: refundOwedAlertMaxAttempts }, transaction);
+    });
   }
 
   return { cancel, settleVoid, settleRefund };

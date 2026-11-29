@@ -274,8 +274,11 @@ Last, it cancels each of the member's private lessons that starts later and is h
 or confirmed, as the gym's cancellation by the erasing staff member
 (`cancelForErasedMember` in `areas/privates/erasure.ts`): the credit comes back, an
 unpaid invoice is voided or a paid one refunded, and no email goes to the erased
-member. A lesson whose cancellation fails is logged
-(`members.erasure.private_cancel_failed`, identifiers only) and the others go on.
+member. This is a head start: the erasure's transaction queues one
+`privates.erasure.cancel` job per such lesson, keyed by booking, which runs the same
+cancellation a minute later and does nothing for one already cancelled. A lesson
+whose head start fails is logged (`members.erasure.private_cancel_failed`,
+identifiers only), the others go on, and its job tries again.
 The request succeeds once the erasure commits. The release job checks that every
 key carries the job's gym prefix and retries a storage failure; marking a file
 deleted again is harmless. The

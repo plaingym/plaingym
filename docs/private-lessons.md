@@ -254,18 +254,24 @@ gym's current rules. Coaches can't cancel.
 
 When it comes back, a credit goes back to the pack it came from, once (if that pack was refunded, the credit stays
 used; if that pack has expired, the credit isn't returned, and the answer and the student's email say so); an unpaid
-invoice is voided; a paid invoice is refunded in full, once, to the payments that paid it, and a refund
-that fails is tried again until all of it is back. When it doesn't come back, the credit stays used, an unpaid invoice
+invoice is voided; a paid invoice's card and bank payments are refunded in full, once, to the payments that paid them,
+and a refund that fails is tried again until all of it is back. A cash, check or other payment recorded by staff can't
+be refunded automatically, so it stays recorded as paid: the student's email says the gym will refund it in person, and
+owners, admins and front desk get one email ("Cash or check owed back for a cancelled private lesson") naming the
+lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
+needs the gym's email settings, and isn't sent once the refund is recorded. When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of
 these will happen before staff confirm.
 
 Each cancellation emails the student what happens to the credit or payment, when the gym sends member emails and the
 student has an email address, and emails the instructor the student's first name and the time, when the instructor
-has a login. A cancellation sends each of these once.
+has a login. A cancellation sends each of these once. An erased student gets no email, and their instructor's email
+says "a student" instead of a name.
 
 Erasing a member cancels each of their upcoming private lessons, booked or waiting for its online payment, as **The gym
-cancelled**: the credit or payment comes back as for any gym cancellation, the instructor's time is free again, and no
-email is sent about it.
+cancelled**: the credit or payment comes back as for any gym cancellation, the instructor's time is free again, the
+instructor is told, and the student gets no email. A lesson whose cancellation fails during the erasure (a database
+or payment error, say) is tried again in the background until it's cancelled; the erasure itself isn't affected.
 
 In the portal, a household sees its members' private lessons, but the price and how a lesson was paid only for the
 lessons that household paid for (and the invoice only to its payer), so after a member moves to another household, the

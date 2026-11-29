@@ -14,6 +14,7 @@ import { createMembersRoutes } from '../members/members.routes.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { privateBookingCancelled, privateCancelNoticeJob, privateRefundJob, type PrivateCancellation } from './cancel.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
+import { createErasureCancelJobs, privateErasureCancelJob, privateErasureCancelKey } from './erasure.js';
 import { reservePrivateTime } from './reserve.js';
 
 const database = useTestDatabase();
@@ -21,7 +22,7 @@ const billingEmailSecret = 'fixture-private-lesson-erasure-key';
 const at = (offset: number) => ({ startsAt: new Date(lessonStart.getTime() + hours(offset)), endsAt: new Date(lessonStart.getTime() + hours(offset + 1)) });
 
 /** The members routes as staff (the gym's owner) mount them, erasing through this file's database. */
-function eraser(f: CancelFixture, privateCancellation: Pick<PrivateCancellation, 'cancel'> = f.cancellation) {
+function eraser(f: CancelFixture, privateCancellation: Pick<PrivateCancellation, 'cancel'> = f.cancellation, jobs = new FakeJobs(f.clock)) {
   const server = new OpenAPIHono<RequestEnvironment>();
   server.use('*', async (ctx, next) => {
     ctx.set('context', { gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set() },
@@ -30,7 +31,7 @@ function eraser(f: CancelFixture, privateCancellation: Pick<PrivateCancellation,
   });
   server.onError(errorHandler);
   const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret });
-  createServerRegistry({ routes: createMembersRoutes(service, undefined, { clock: f.clock, scope: database.forGym, jobs: new FakeJobs(f.clock),
+  createServerRegistry({ routes: createMembersRoutes(service, undefined, { clock: f.clock, scope: database.forGym, jobs,
     privateCancellation }) }).mount(server, authorize, new Set());
   return (memberId: string) => server.request(`/api/members/${memberId}/anonymize`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
@@ -108,6 +109,54 @@ describe('erasing a member with private lessons', () => {
     // Logged with identifiers only.
     expect(logs.filter(entry => entry.event === 'members.erasure.private_cancel_failed').map(entry => entry.bookingId)).toEqual([rows.open.id]);
     expect(JSON.stringify(logs)).not.toMatch(/lock timeout/);
+  });
+
+  it('queues one cancellation job per upcoming lesson with the erasure, which cancels one the head start failed and leaves the rest', async () => {
+    const f = await cancelFixture(database, { timezone: 'UTC' }), rows = await lessons(f), jobs = new FakeJobs(f.clock);
+    const failing: Pick<PrivateCancellation, 'cancel'> = { cancel: async (context, input) => {
+      if (input.bookingId === rows.open.id) throw new Error('lock timeout');
+      return f.cancellation.cancel(context, input);
+    } };
+    const previous = setLogSink(() => {});
+    try { expect((await eraser(f, failing, jobs)(f.member.id)).status).toBe(200); } finally { setLogSink(previous); }
+    expect((await f.read.booking(rows.open.id)).status).toBe('confirmed');
+    const queued = jobs.jobs.filter(job => job.name === privateErasureCancelJob);
+    expect(queued.map(job => (job.payload as { bookingId: string }).bookingId).sort()).toEqual([rows.credit.id, rows.open.id, rows.paid.id, rows.held.id].sort());
+    for (const job of queued) expect(job).toMatchObject({ payload: { userId: f.staffUser.id },
+      options: { idempotencyKey: privateErasureCancelKey((job.payload as { bookingId: string }).bookingId), maxAttempts: 25 } });
+
+    const [handler] = createErasureCancelJobs({ cancellation: () => f.cancellation, scope: database.forGym });
+    const before = Object.fromEntries(await Promise.all([rows.credit, rows.paid, rows.held].map(async row => [row.id, await f.read.booking(row.id)])));
+    // Each job runs twice, as on a retry.
+    for (let attempt = 1; attempt <= 2; attempt++) for (const job of queued)
+      await handler!.handler(job.payload, { jobId: job.id, gymId: f.gymId, timezone: 'UTC', attempt, clock: f.clock });
+    expect(await f.read.booking(rows.open.id)).toMatchObject({ status: 'cancelled', cancelledByKind: 'gym', cancelReturned: true });
+    expect((await f.read.invoice(rows.open.invoiceId!)).status).toBe('void');
+    // The bookings the head start cancelled are as it left them, and each booking has one cancellation.
+    for (const row of [rows.credit, rows.paid, rows.held]) expect(await f.read.booking(row.id)).toEqual(before[row.id]);
+    const audits = await f.read.audits(privateBookingCancelled);
+    expect(audits.map(audit => audit.targetId).sort()).toEqual([rows.credit.id, rows.open.id, rows.paid.id, rows.held.id].sort());
+    expect(audits.find(audit => audit.targetId === rows.open.id)).toMatchObject({ actorUserId: f.staffUser.id, after: { by: 'gym' } });
+    expect(f.jobs.jobs.filter(job => job.name === privateCancelNoticeJob && (job.payload as { bookingId: string }).bookingId === rows.open.id))
+      .toMatchObject([{ payload: { memberNotice: false } }]);
+  });
+
+  it('leaves a queued cancellation of a booking already cancelled or a member not erased alone, and finishes one the lesson\'s end refuses', async () => {
+    const f = await cancelFixture(database), [handler] = createErasureCancelJobs({ cancellation: () => f.cancellation, scope: database.forGym });
+    const cancelled = await f.booking({ payment: 'credit', status: 'cancelled', cancelledAt: fixtureNow, cancelledByKind: 'staff' });
+    const kept = await f.creditBooking({ memberId: f.sibling.id });
+    const run = (bookingId: string) => handler!.handler({ bookingId, userId: f.staffUser.id },
+      { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+    await run(cancelled.id);
+    expect(await f.read.booking(cancelled.id)).toEqual(cancelled);
+    // Kim isn't erased: the job never cancels her lesson.
+    await run(kept.id);
+    expect((await f.read.booking(kept.id)).status).toBe('confirmed');
+    await database.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: fixtureNow }).where(eq(members.id, f.sibling.id)));
+    f.clock.set(new Date(lessonStart.getTime() + hours(2)));
+    await expect(run(kept.id)).resolves.toBeUndefined();
+    expect((await f.read.booking(kept.id)).status).toBe('confirmed');
+    expect(await f.read.audits(privateBookingCancelled)).toEqual([]);
   });
 });
 

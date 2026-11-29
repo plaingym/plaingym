@@ -3,6 +3,7 @@ import type { EmailTemplate } from '../../core/registry.js';
 import { createElement } from 'react';
 import { createTranslator, type Translator } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { zonedInstant } from '@plaingym/shared/time';
 import { EmailButton, EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 
@@ -10,7 +11,9 @@ export const templates: readonly EmailTemplate[] = [];
 
 const fallback = createTranslator(locales.en ?? {});
 type AlertContent = { kind: 'cardExpiry'; dueOn: string; expiryMonth: number; expiryYear: number }
-  | { kind: 'dispute'; number: number | string; disputeId: string; status: string };
+  | { kind: 'dispute'; number: number | string; disputeId: string; status: string }
+  | { kind: 'privateRefundOwed'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
+    amountCents: number; currency: string };
 export function renderBillingAlert(input: AlertContent & {
   url: string; timezone: string; gymName?: string; locale?: string;
 }, translator?: Translator) {
@@ -25,7 +28,11 @@ export function renderBillingAlert(input: AlertContent & {
     expiry: new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: input.timezone })
       .format(zonedInstant(`${input.expiryYear}-${String(input.expiryMonth).padStart(2, '0')}-01`,
         '12:00', input.timezone, { gap: 'shift' })!),
-  } : { number: input.number, disputeId: input.disputeId, status: input.status };
+  } : input.kind === 'dispute' ? { number: input.number, disputeId: input.disputeId, status: input.status } : {
+    number: input.number, lessonType: input.lessonType, amount: formatMinorUnits(input.amountCents, input.currency, language),
+    student: input.student ?? t('billing/alerts:privateRefundOwedStudentFallback'),
+    when: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt),
+  };
   const subjectKey = `billing/alerts:${input.kind}Subject`;
   return renderEmail({ gymName: input.gymName?.trim() || t('billing/alerts:gymNameFallback'), language, t,
     subjectKey, subjectValues: values, footerKey: 'billing/alerts:footer',

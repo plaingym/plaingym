@@ -18,6 +18,7 @@ import { testModeDispute, unalertedDisputes } from './disputes.query.js';
 import type { CardExpirySms } from './sms.js';
 import { trustedBillingOrigin } from '../transitions/notifications.js';
 import { cardForCycle, smsCardKey } from './cards.query.js';
+import { privateRefundOwed, privateRefundOwedKey, refundOwedRoles } from './refund-owed.js';
 export { needsCardExpiryAlert } from './cards.query.js';
 
 export const sendAlertJob = 'billing.alerts.send';
@@ -28,12 +29,16 @@ export const disputeAlertMaxAttempts = 18;
 export { terminalDisputeStatuses } from '@plaingym/shared/contracts';
 const cardPayload = z.object({ kind: z.literal('card_expiry'), paymentMethodId: idSchema, cycle: dateSchema });
 const disputePayload = z.object({ kind: z.literal('dispute'), invoiceId: idSchema, disputeId: z.string().min(1) });
+/** A cancelled private lesson whose cash, check or other manual payment the gym owes back in person. */
+const refundOwedPayload = z.object({ kind: z.literal('private_refund_owed'), bookingId: idSchema });
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
-export const alertPayloadSchema = z.discriminatedUnion('kind', [cardPayload, disputePayload]);
+export const alertPayloadSchema = z.discriminatedUnion('kind', [cardPayload, disputePayload, refundOwedPayload]);
+export const refundOwedAlertMaxAttempts = 18;
+export { privateRefundOwedKey } from './refund-owed.js';
 /** Job idempotency keys and durable send-state keys: both are kept permanently. */
 const cardKey = (paymentMethodId: string, cycle: string) => `billing.alert.card_expiry:${paymentMethodId}:${cycle}`;
 const disputeKey = (disputeId: string) => `billing.alert.dispute:${disputeId}`;
-type AlertPayload = z.infer<typeof alertPayloadSchema>;
+export type AlertPayload = z.infer<typeof alertPayloadSchema>;
 
 
 export interface BillingAlertsOptions {
@@ -202,6 +207,17 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
         return;
       }
       await audit(gymId, work.kind, work.paymentMethodId, { cycle: work.cycle, linkId: created.link.id });
+    } else if (work.kind === 'private_refund_owed') {
+      // Read when it sends: a refund staff have recorded meanwhile leaves nothing owed, and nothing is sent.
+      const owed = await scope(gymId, tx => privateRefundOwed(tx, work.bookingId));
+      if (!owed || owed.amountCents <= 0 || !owed.currency) return;
+      const staff = [...new Set((await options.accounts.staffEmails(gymId, refundOwedRoles)).map(recipient))];
+      if (!staff.length) throw new Error('No staff email configured for refund alerts');
+      const prepared = await options.prepare(gymId);
+      const message = await renderBillingAlert({ ...prepared, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
+        student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt, amountCents: owed.amountCents, currency: owed.currency,
+        url: new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href }, prepared.t);
+      await sendToStaff(gymId, privateRefundOwedKey(work.bookingId), work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, staff, message);
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.
       const [invoice] = await scope(gymId, tx => tx.select().from(invoices)
@@ -213,25 +229,31 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       const message = await renderBillingAlert({ ...prepared, kind: 'dispute', timezone: gym.timezone, number: invoice.number ?? invoice.id,
         disputeId: work.disputeId, status: invoice.disputeStatus ?? 'unknown',
         url: new URL('/admin/billing/invoices/' + invoice.id, trustedBillingOrigin(prepared.origin)).href }, prepared.t);
-      const identity = { disputeId: work.disputeId };
-      let result;
-      try {
-        // One SMTP message addresses all owners; a partial acceptance is unknown and never resent.
-        result = await deliveries.send(gymId, disputeKey(work.disputeId), prepared.email, { to: owners.join(', '), ...message });
-      } catch (error) {
-        if (deliveryAcceptance(error) === 'not_accepted') throw error;
-        // Possibly delivered: never resent. The uncertain audit stops the scan from finding it again.
-        await auditOnce(gymId, work.kind, invoice.id, identity, 'uncertain');
-        return;
-      }
-      if (result.status === 'skipped') {
-        // The recorded state outlived its audit (a crash in between): repair it so the scan stops.
-        await auditOnce(gymId, work.kind, invoice.id, identity, result.state === 'accepted' ? 'sent' : 'uncertain');
-        return;
-      }
-      if (result.status === 'suppressed') throw new Error('Dispute owner email was suppressed');
-      await audit(gymId, work.kind, invoice.id, identity);
+      await sendToStaff(gymId, disputeKey(work.disputeId), work.kind, invoice.id, { disputeId: work.disputeId }, prepared.email, owners, message);
     }
+  }
+  /**
+   * One SMTP message addresses every staff recipient; a partial acceptance is unknown and never resent. `identity` names
+   * the dispute or booking in the invoice's outcome audit.
+   */
+  async function sendToStaff(gymId: string, key: string, kind: Exclude<AlertPayload['kind'], 'card_expiry'>, invoiceId: string,
+    identity: Record<string, string>, email: Email, to: string[], message: Awaited<ReturnType<typeof renderBillingAlert>>) {
+    let result;
+    try {
+      result = await deliveries.send(gymId, key, email, { to: to.join(', '), ...message });
+    } catch (error) {
+      if (deliveryAcceptance(error) === 'not_accepted') throw error;
+      // Possibly delivered: never resent. The uncertain audit stops the scan from finding it again.
+      await auditOnce(gymId, kind, invoiceId, identity, 'uncertain');
+      return;
+    }
+    if (result.status === 'skipped') {
+      // The recorded state outlived its audit (a crash in between): repair it so the scan stops.
+      await auditOnce(gymId, kind, invoiceId, identity, result.state === 'accepted' ? 'sent' : 'uncertain');
+      return;
+    }
+    if (result.status === 'suppressed') throw new Error('Staff alert email was suppressed');
+    await audit(gymId, kind, invoiceId, identity);
   }
   return { cardExpiry, disputes, publishDispute, send, sendSms };
 }

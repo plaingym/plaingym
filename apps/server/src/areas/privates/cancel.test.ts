@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { attendances, privateBookingRefunds, privateCreditEntries, uuidv7 } from '@plaingym/db';
+import { attendances, members, payments as paymentRows, privateBookingRefunds, privateCreditEntries, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
+import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
+import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
   createPrivateCancellation, privateBookingCancelled, privateCancelNoticeJob, privateCancelReason, privateCancelTerms, privateRefundJob,
-  privateVoidJob,
+  privateRefundOwedAction, privateVoidJob,
 } from './cancel.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
 import { usablePrivateLots } from './credits.js';
@@ -73,6 +75,57 @@ describe('cancelling a private lesson', () => {
     expect(refund).toHaveBeenCalledTimes(1);
     expect(await f.read.refunds(row.invoiceId!)).toHaveLength(1);
     expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+  });
+  it('before the cutoff leaves a cash payment as paid, tells the booker the gym refunds it in person and alerts staff once', async () => {
+    const f = await cancelFixture(db), row = await f.invoiceBooking('open');
+    await f.payments.manualPayment(f.context, row.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'cash', reference: null, paidAt: fixtureNow.toISOString() });
+    expect((await f.read.invoice(row.invoiceId!)).status).toBe('paid');
+    const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    expect(result.outcome).toBe('refunded');
+    const refund = vi.spyOn(f.payments, 'refund');
+    // Run again, as on a retry: the completed command records nothing and queues no second alert.
+    await f.run(privateRefundJob, 2);
+    expect(refund).not.toHaveBeenCalled();
+    expect(await f.read.refunds(row.invoiceId!)).toEqual([]);
+    expect((await f.read.invoice(row.invoiceId!)).status).toBe('paid');
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(await f.read.audits(privateRefundOwedAction)).toMatchObject([{ targetId: row.id,
+      after: { invoiceId: row.invoiceId, amountCents: 8000, currency: 'USD' } }]);
+    const queued = f.jobs.jobs.filter(job => job.name === sendAlertJob);
+    expect(queued).toMatchObject([{ payload: { kind: 'private_refund_owed', bookingId: row.id } }]);
+
+    // The billing alert reaches the staff who record payments, once, naming the lesson and the amount.
+    const roles: unknown[] = [];
+    const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings: createGymSettingsAccessor({ scope: db.forGym }),
+      accounts: { staffEmails: async (_gymId, wanted) => { roles.push(wanted); return ['desk@example.invalid']; } },
+      prepare: async () => ({ email: f.email, origin: 'https://gym.example.com', gymName: 'Test Gym' }) });
+    for (let attempt = 1; attempt <= 2; attempt++)
+      await alerts.send(queued[0]!.payload, { jobId: queued[0]!.id, gymId: f.gymId, timezone: 'UTC', attempt, clock: f.clock });
+    expect(roles[0]).toEqual(['owner', 'admin', 'front_desk']);
+    const sent = f.email.messages.filter(message => message.to === 'desk@example.invalid');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.subject).toBe('Cash or check owed back for a cancelled private lesson');
+    expect(flat(sent[0]!.text)).toContain('The private lesson for Robin Lee, One-to-one on');
+    expect(flat(sent[0]!.text)).toContain('$80.00 of it was paid by cash, check or another way');
+    expect(await f.read.audits('billing.alert.private_refund_owed.sent')).toMatchObject([{ targetId: row.invoiceId, after: { bookingId: row.id } }]);
+
+    await f.run(privateCancelNoticeJob);
+    const booker = f.email.messages.filter(message => message.to === 'robin@example.invalid').map(message => flat(message.text));
+    expect(booker).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
+    expect(booker[0]).not.toContain('refunded in full');
+  });
+  it('sends no alert once staff have recorded the cash refund', async () => {
+    const f = await cancelFixture(db), row = await f.invoiceBooking('open');
+    await f.payments.manualPayment(f.context, row.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'check', reference: '1001', paidAt: fixtureNow.toISOString() });
+    const [payment] = await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, row.invoiceId!)));
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: link });
+    await f.run(privateRefundJob);
+    await f.payments.refund(f.context, payment!.id, { amountCents: 8000, currency: 'USD', reason: 'Handed back' });
+    const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings: createGymSettingsAccessor({ scope: db.forGym }),
+      accounts: { staffEmails: async () => ['desk@example.invalid'] }, prepare: async () => ({ email: f.email, origin: 'https://gym.example.com' }) });
+    const [queued] = f.jobs.jobs.filter(job => job.name === sendAlertJob);
+    await alerts.send(queued!.payload, { jobId: queued!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+    expect(f.email.messages.filter(message => message.to === 'desk@example.invalid')).toEqual([]);
   });
   it('resends its own refund still pending after a lost answer under the same key, and never refunds twice', async () => {
     const f = await cancelFixture(db), row = await f.invoiceBooking('paid');
@@ -246,6 +299,40 @@ describe('cancellation notices', () => {
     expect(texts.some(text => text.includes('the lesson\'s invoice is still owed'))).toBe(true);
     // Sam has no login address, so only Ana's lesson sends an instructor notice.
     expect(f.email.messages.filter(message => message.to === 'ana@example.invalid')).toHaveLength(1);
+  });
+  it('says only that the credit stays used when it was kept before the cutoff or by the gym, because its pack was refunded', async () => {
+    const f = await cancelFixture(db);
+    const refundedPack = async (overrides = {}) => {
+      const row = await f.creditBooking(overrides);
+      const [use] = await f.read.credits(row.id);
+      const [lot] = await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, use!.lotId!)));
+      await f.factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1, lotId: lot!.id, saleId: lot!.saleId });
+      return row;
+    };
+    const early = await refundedPack(), byGym = await refundedPack({ instructorId: f.otherInstructor.id });
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: early.id, by: 'booker', actor: link })).outcome).toBe('kept');
+    at(f, hours(10));
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: byGym.id, by: 'gym', actor: staff(f) })).outcome).toBe('kept');
+    // A late cancellation by staff that keeps the payment still names the cutoff.
+    const late = await f.creditBooking({ instructorId: f.otherInstructor.id, startsAt: new Date(lessonStart.getTime() + hours(2)),
+      endsAt: new Date(lessonStart.getTime() + hours(3)) });
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: late.id, by: 'staff', actor: staff(f) })).outcome).toBe('kept');
+    await f.run(privateCancelNoticeJob);
+    const texts = f.email.messages.filter(message => message.to === 'robin@example.invalid').map(message => flat(message.text));
+    expect(texts).toHaveLength(3);
+    expect(texts.filter(text => text.includes('The credit stays used.'))).toHaveLength(2);
+    expect(texts.filter(text => text.includes('The cancellation came after the cutoff, so the credit stays used.'))).toHaveLength(1);
+  });
+  it('tells the instructor of an erased student\'s lesson about "a student", and sends the student nothing', async () => {
+    const f = await cancelFixture(db), row = await f.creditBooking();
+    await db.forGym(f.gymId, tx => tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, anonymizedAt: fixtureNow })
+      .where(eq(members.id, f.member.id)));
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'gym', actor: staff(f) });
+    await f.run(privateCancelNoticeJob, 2);
+    expect(f.email.messages.map(message => message.to)).toEqual(['ana@example.invalid']);
+    const [notice] = f.email.messages;
+    expect(flat(notice!.text)).toContain('The private lesson with a student on');
+    expect(notice!.subject + notice!.text).not.toContain('Anonymized');
   });
   it('suppresses the booker email under the member-email switch, and still tells the instructor', async () => {
     const f = await cancelFixture(db, { memberEmailsEnabled: false }), row = await f.creditBooking();

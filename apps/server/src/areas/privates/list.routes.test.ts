@@ -11,15 +11,15 @@ import type { Principal } from '../../core/context.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { createPortalAuthorization } from '../portal/auth.permissions.js';
 import { cancelFixture, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
-import { createPortalPrivatesService, createPrivatesListService, privateBookingMarked } from './list.js';
+import { createPortalPrivatesService, createPrivatesListService, privateBookingMarked, type PortalPrivatesOptions } from './list.js';
 import { createPrivatesListRoutes } from './list.routes.js';
 
 const db = useTestDatabase();
 const range = '?from=2027-03-01T00:00:00Z&to=2027-03-31T00:00:00Z';
-function server(f: CancelFixture, principal: Principal, modules: readonly string[] = ['privates']) {
+function server(f: CancelFixture, principal: Principal, modules: readonly string[] = ['privates'], portal: PortalPrivatesOptions = {}) {
   const households = createMemberHouseholdContext(db.forGym);
   const routes = createPrivatesListRoutes({ list: createPrivatesListService({ scope: db.forGym, clock: f.clock }),
-    portal: createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, cancellation: () => f.cancellation }),
+    portal: createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, cancellation: () => f.cancellation, ...portal }),
     cancellation: () => f.cancellation });
   return createApp({ clock: f.clock, skipSetup: true, origin: 'http://localhost', contributions: { routes },
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set(modules) } }); await next(); },
@@ -183,6 +183,33 @@ describe('private lesson portal routes', () => {
     expect(late.status).toBe(409);
     expect(await late.json()).toMatchObject({ error: { details: { reason: ['past_cutoff'] } } });
     expect((await f.read.booking(kim.id)).status).toBe('confirmed');
+  });
+  it('confirms the booking through the household scope before cancelling, and answers from that read', async () => {
+    const f = await cancelFixture(db), robin = await f.creditBooking(), kim = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id });
+    const calls: string[] = [];
+    // The household scope as the portal reads it, except that Robin's booking is missing from it.
+    const householdScope = ((identity, fn) => db.forHousehold(identity, queries => fn({ ...queries,
+      privateBookingPage: async (filter, page) => {
+        calls.push('household');
+        const read = await queries.privateBookingPage(filter, page);
+        return { ...read, rows: read.rows.filter(row => row.id !== robin.id) };
+      } }))) as typeof db.forHousehold;
+    const cancellation = { ...f.cancellation, cancel: async (...input: Parameters<typeof f.cancellation.cancel>) => {
+      calls.push('cancel');
+      return f.cancellation.cancel(...input);
+    } };
+    const app = server(f, payer(f), ['privates'], { householdScope, cancellation: () => cancellation });
+    const path = (id: string) => `/api/portal/privates/bookings/${id}/cancel`;
+    expect((await send(app, 'POST', path(robin.id), undefined, f.home.id)).status).toBe(404);
+    expect(calls).toEqual(['household']);
+    expect((await f.read.booking(robin.id)).status).toBe('confirmed');
+    const response = await send(app, 'POST', path(kim.id), undefined, f.home.id);
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(['household', 'household', 'cancel']);
+    const body = await response.json();
+    expect(body).toMatchObject({ data: { outcome: 'returned', booking: { id: kim.id, memberFirstName: 'Kim', instructorDisplayName: 'Sam Coach',
+      status: 'cancelled', cancelReturned: true, revision: kim.revision + 1 } } });
+    expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
   });
   it('shows no price or payment of a lesson another household paid for, in the list and the cancel answer', async () => {
     // Booked and paid by the other household before Robin moved in.

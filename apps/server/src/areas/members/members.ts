@@ -20,6 +20,7 @@ import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
 import { promoteWaitlistForMember } from '../bookings/bookings.js';
+import { queueErasedMemberCancellations } from '../privates/erasure.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
@@ -248,6 +249,9 @@ export function createMembersService(options: MembersOptions = {}) {
           .where(and(eq(memberships.memberId, id), isNotNull(memberships.switchOverrideReason)));
         // Only upcoming places are freed; bookings for sessions that have started stay as history.
         const freedSessionIds = await freeUpcomingPlaces(tx, id, now, context);
+        // Upcoming private lessons are cancelled after commit, each by its own job queued here so a failure is retried.
+        if (context.actor.kind === 'user') await queueErasedMemberCancellations(transaction, id,
+          { jobs: cleanup.jobs, timezone: cleanup.timezone, userId: context.actor.userId, now });
         await unlinkStaffProfiles(tx, id);
         // An erased member is never billed again: their memberships end with the erasure, in the same transaction.
         const open = await tx.select({ id: memberships.id, revision: memberships.revision }).from(memberships)

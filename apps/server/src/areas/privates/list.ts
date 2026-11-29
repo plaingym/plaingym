@@ -14,7 +14,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { notFound } from '../../core/interfaces/common.js';
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
-import { householdReader } from '../portal/household.js';
+import { householdReader, type HouseholdQueries } from '../portal/household.js';
 import { privateCutoffAt, runtimeCancellation, type PrivateCancellation } from './cancel.js';
 
 export const privateBookingMarked = 'privates.booking.marked';
@@ -120,15 +120,13 @@ export type PrivatesListService = ReturnType<typeof createPrivatesListService>;
 const bookingKeys = Object.keys(privateBookingSchema.shape);
 /** Only the fields a household sees. */
 const householdFields = (value: object) => Object.fromEntries(bookingKeys.map(key => [key, (value as Record<string, unknown>)[key]]));
+type HouseholdRow = Awaited<ReturnType<HouseholdQueries['privateBookingPage']>>['rows'][number];
 /**
- * A household's view of a booking, as `privateBookingPage` reads it: the price and payment only for the household that
+ * A household's view of a booking as `privateBookingPage` reads it: the price and payment only for the household that
  * paid, and the invoice, the payer's, only for a payer login of that household.
  */
-function portalView(booking: StaffPrivateBooking, reader: { householdId: string; payer: boolean }, paidBy: string): PrivateBooking {
-  const paidHere = reader.householdId === paidBy;
-  return privateBookingSchema.parse({ ...householdFields(booking), invoiceId: paidHere && reader.payer ? booking.invoiceId : null,
-    ...(paidHere ? {} : { payment: null, amountCents: null, currency: null }) });
-}
+const householdView = (row: HouseholdRow): PrivateBooking => privateBookingSchema.parse(householdFields({ ...row,
+  startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString() }));
 
 export interface PortalPrivatesOptions {
   scope?: typeof forGym; households?: MemberHouseholdContext; householdScope?: typeof forHousehold;
@@ -137,7 +135,7 @@ export interface PortalPrivatesOptions {
 /** The portal's private lessons: read through the household scope, and only the grant's members. */
 export function createPortalPrivatesService(options: PortalPrivatesOptions = {}) {
   const households = options.households ?? createMemberHouseholdContext(options.scope);
-  const read = householdReader(options.householdScope ?? forHousehold), scope = options.scope ?? forGym;
+  const read = householdReader(options.householdScope ?? forHousehold);
   const cancellation = options.cancellation ?? runtimeCancellation;
   /** The members this login may see the privates of: their own, and every visible one when they may see the household's. */
   async function membersFor(identity: PortalIdentity, memberId?: string) {
@@ -147,22 +145,38 @@ export function createPortalPrivatesService(options: PortalPrivatesOptions = {})
     if (memberId !== undefined && !allowed.includes(memberId)) notFound();
     return { context, memberIds: memberId === undefined ? allowed : [memberId] };
   }
+  /**
+   * One of these members' bookings, read through the household scope by its ID; a booking outside the grant is 404.
+   * TODO(CCR): a household query by booking ID would read the one row. Until then this pages the members' own list, latest
+   * start first, so a booking still cancellable (it starts later) is on the first page.
+   */
+  async function householdBooking(identity: PortalIdentity, memberIds: readonly string[], bookingId: string) {
+    const limit = 100;
+    for (let offset = 0; ; offset += limit) {
+      const { rows } = await read(identity, queries => queries.privateBookingPage({ memberIds }, { limit, offset }));
+      const found = rows.find(row => row.id === bookingId);
+      if (found) return found;
+      if (rows.length < limit) notFound();
+    }
+  }
   return {
     async list(identity: PortalIdentity, input: PortalPrivateBookingListQuery) {
       const query = portalPrivateBookingListQuerySchema.parse(input);
       const { memberIds } = await membersFor(identity, query.memberId);
       const { rows, total } = await read(identity, queries => queries.privateBookingPage({ memberIds }, query));
-      const data = rows.map(row => privateBookingSchema.parse(householdFields({ ...row,
-        startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString() })));
-      return { data, pagination: { limit: query.limit, offset: query.offset, total } };
+      return { data: rows.map(householdView), pagination: { limit: query.limit, offset: query.offset, total } };
     },
-    /** The booker cancels, only before the booking's cutoff; the grant is checked again in the cancelling transaction. */
+    /**
+     * The booker cancels, only before the booking's cutoff. The household scope confirms the booking first and gives the
+     * answer; the grant is checked again in the cancelling transaction.
+     */
     async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: PrivateBooking; outcome: PrivateCancelOutcome }> {
-      const { context, memberIds } = await membersFor(identity);
-      const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
-      const booking = await scope(identity.gymId, tx => readStaffBooking(tx, result.booking.id));
-      return { booking: portalView(booking, { householdId: identity.householdId, payer: context.role === 'payer' }, result.booking.householdId),
-        outcome: result.outcome };
+      const { memberIds } = await membersFor(identity);
+      const found = await householdBooking(identity, memberIds, bookingId);
+      const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId: found.id, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
+      // What the cancellation changed, over the household's own read: its price and invoice fields stay as that read shows them.
+      const { status, cancelReturned, revision, holdExpiresAt } = result.booking;
+      return { booking: householdView({ ...found, status, cancelReturned, revision, holdExpiresAt }), outcome: result.outcome };
     },
   };
 }

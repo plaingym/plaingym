@@ -64,8 +64,19 @@ The send job reloads the default card, expiry, cycle, household address, opt-out
 deliverability, and the member-email switch before sending. Signed update-card
 links expire seven days after the billing date; undelivered links are revoked.
 
-Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>` and
-`billing.alert.dispute:<disputeId>`. The queue hashes each together with the job
+The third alert kind, `private_refund_owed` (`refund-owed.ts`), tells staff that a cancelled private lesson's cash,
+check or other manual payment is owed back: the private lesson refund (`areas/privates/cancel.ts`) refunds only card
+and bank-debit payments through the processor and queues this alert, payload `{ kind, bookingId }`, in the
+transaction that completes its refund command. Its send reloads the booking (still cancelled with its payment given
+back) and the amount still owed: each manual payment of the invoice less its refunds that weren't released, so a
+refund staff recorded meanwhile sends nothing. One message, outside the member-email switch, addresses the
+deduplicated staff who record payments (`owner`, `admin`, `front_desk`) with the student (or "a student" once erased),
+lesson type, time, amount and invoice number, linking to `/admin/billing/invoices/<invoiceId>`. It has 18 attempts,
+and its outcome audits (`billing.alert.private_refund_owed.sent` or `.uncertain`) target the invoice with the booking
+ID, under the same delivery rules as a dispute's.
+
+Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
+`billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job
 name and enforces its existing gym-scoped unique constraint. The send job uses the
 same key for durable send state (`infra/email/README.md`), whose rows are permanent:
 **keep these keys under any queue-retention policy**, and never prune their

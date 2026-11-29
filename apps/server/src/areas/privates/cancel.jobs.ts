@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq } from 'drizzle-orm';
-import { forGym, invoices, members, privateBookings, privateInstructors, privateLessonTypes, staffProfiles } from '@plaingym/db';
+import { forGym, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, staffProfiles } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import { privateCancelEffect, returnedInvoiceOutcome, type PrivateCancelledByKind } from '@plaingym/shared/contracts';
+import {
+  privateCancelEffect, returnedInvoiceOutcome, type PrivateCancelledByKind, type PrivateCancelOutcome,
+} from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { logInfo } from '../../core/log.js';
@@ -10,11 +12,12 @@ import type { JobRegistration } from '../../core/registry.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
 import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
 import type { JobContext } from '../../infra/jobs/index.js';
-import { renderPrivateCancellation, renderPrivateCancellationStaffNotice } from '../../emails/privates/cancel.js';
+import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type PrivateCancelEmailResult } from '../../emails/privates/cancel.js';
+import { isManualPayment } from '../billing/alerts/refund-owed.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
-  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateRefundJob, privateVoidJob,
-  runtimeCancellation, type PrivateCancellation,
+  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelTerms, privateRefundJob,
+  privateVoidJob, runtimeCancellation, type PrivateCancellation,
 } from './cancel.js';
 
 export interface PrivateCancelNoticesOptions {
@@ -29,13 +32,32 @@ export interface PrivateCancelNoticesOptions {
 /**
  * The two notices of one cancellation: the booker's email (the student's own address, through `MemberEmail`, so the
  * member-email switch and their preferences apply) and the instructor's staff notice (their login's address, outside
- * that switch, with the student's first name and the time only; an instructor without a login gets none). Each
+ * that switch, with the student's first name, "a student" once they're erased, and the time only; an instructor without
+ * a login gets none). An erased student gets no email. Each
  * recipient has its own delivery key, so a retried job never sends one twice.
  */
 export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? createGymSettingsAccessor({ scope });
   const deliveries = createEmailDeliveries({ scope, clock });
+  /**
+   * What the booker's email says happened. A credit kept although the cancellation's terms gave it back (its pack was
+   * refunded) doesn't blame the cutoff. A refund names what the gym hands back in person: the invoice's cash, check or
+   * other manual payments, which no processor refunds.
+   */
+  async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
+    invoiceStatus: string | null): Promise<PrivateCancelEmailResult> {
+    const effect = privateCancelEffect(outcome, booking.payment, invoiceStatus);
+    if (effect === 'kept_credit' && booking.cancelledAt && booking.cancelledByKind) {
+      const terms = privateCancelTerms({ ...booking, status: 'confirmed' }, booking.cancelledByKind as PrivateCancelledByKind, booking.cancelledAt);
+      return !terms.refused && terms.returns ? 'kept_credit_used' : effect;
+    }
+    if (effect !== 'refunded' || !booking.invoiceId) return effect;
+    const methods = (await scope(gymId, tx => tx.select({ method: payments.method }).from(payments)
+      .where(eq(payments.invoiceId, booking.invoiceId!)))).map(row => row.method);
+    if (!methods.some(isManualPayment)) return effect;
+    return methods.every(isManualPayment) ? 'refunded_in_person' : 'refunded_partly_in_person';
+  }
   async function send(payload: unknown, context: JobContext) {
     const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;
     const [row] = await scope(gymId, tx => tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
@@ -47,8 +69,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
       .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
       .where(and(eq(privateBookings.id, notice.bookingId), eq(privateBookings.status, 'cancelled'))));
-    // An erased student has nothing left to tell anyone.
-    if (!row || row.erased) return;
+    if (!row) return;
     const prepared = await options.prepare(gymId);
     if (!prepared) { logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_mailer' }); return; }
     const { timezone } = await settings.get(gymId), key = privateCancelNoticeKey(notice.bookingId);
@@ -58,19 +79,20 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       ? returnedInvoiceOutcome(row.invoiceStatus) : notice.outcome;
     let failure: unknown;
     const attempt = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (error) { failure ??= error; } };
-    if (notice.memberNotice === false) logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'erasure' });
+    // An erased student gets no email, whether or not the cancellation came from their erasure; their instructor is still told.
+    if (notice.memberNotice === false || row.erased) logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'erasure' });
     else if (row.memberEmail) {
       const to = row.memberEmail.trim();
       await attempt(async () => deliveries.send(gymId, key + ':booker',
         new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),
         { to, ...await renderPrivateCancellation({ gymName: prepared.gymName, lessonType: row.lessonType, instructor: row.instructor,
           startsAt: row.booking.startsAt, timezone, by: row.booking.cancelledByKind as PrivateCancelledByKind,
-          result: privateCancelEffect(outcome, row.booking.payment, row.invoiceStatus) }) }));
+          result: await emailResult(gymId, row.booking, outcome, row.invoiceStatus) }) }));
     } else logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_member_email' });
     const instructorEmail = row.instructorUserId ? await options.accounts.userEmail(gymId, row.instructorUserId) : null;
     if (instructorEmail) await attempt(async () => deliveries.send(gymId, key + ':instructor', prepared.email,
-      { to: instructorEmail.trim(), ...await renderPrivateCancellationStaffNotice({ gymName: prepared.gymName, firstName: row.firstName,
-        startsAt: row.booking.startsAt, timezone }) }));
+      { to: instructorEmail.trim(), ...await renderPrivateCancellationStaffNotice({ gymName: prepared.gymName,
+        firstName: row.erased ? null : row.firstName, startsAt: row.booking.startsAt, timezone }) }));
     if (failure !== undefined) throw failure;
   }
   return { send };

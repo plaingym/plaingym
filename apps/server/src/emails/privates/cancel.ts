@@ -8,10 +8,17 @@ import { EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 
 export const templates: readonly EmailTemplate[] = [];
 
-/** What the cancellation did, as the booker's email says it. */
-const resultKeys: Record<PrivateCancelEffect, string> = {
+/**
+ * What the cancellation did, as the booker's email says it. Beyond the effect: a credit kept before the cutoff (its pack
+ * was refunded) is `kept_credit_used`, and a refund of a cash, check or other manual payment, which the gym hands back
+ * itself, is `refunded_in_person` (all of it) or `refunded_partly_in_person` (beside a card or bank-debit refund).
+ */
+export type PrivateCancelEmailResult = PrivateCancelEffect | 'kept_credit_used' | 'refunded_in_person' | 'refunded_partly_in_person';
+const resultKeys: Record<PrivateCancelEmailResult, string> = {
   returned: 'privates/list:emailReturned', refunded: 'privates/list:emailRefunded', voided: 'privates/list:emailVoided',
   expired: 'privates/list:emailExpired', kept_credit: 'privates/list:emailKeptCredit', kept_owed: 'privates/list:emailKeptOwed', kept_paid: 'privates/list:emailKeptPaid',
+  kept_credit_used: 'privates/list:emailKeptCreditUsed', refunded_in_person: 'privates/list:emailRefundedInPerson',
+  refunded_partly_in_person: 'privates/list:emailRefundedPartlyInPerson',
 };
 const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const when = (startsAt: Date, timezone: string) =>
@@ -20,7 +27,7 @@ const when = (startsAt: Date, timezone: string) =>
 /** The booker's email: which lesson is cancelled, who cancelled it, and what happens to the credit or payment. */
 export function renderPrivateCancellation(input: {
   gymName: string; lessonType: string; instructor: string; startsAt: Date; timezone: string;
-  by: PrivateCancelledByKind; result: PrivateCancelEffect;
+  by: PrivateCancelledByKind; result: PrivateCancelEmailResult;
 }) {
   const t = createTranslator(locales.en ?? {});
   const gymName = oneLine(input.gymName) || t('privates/list:emailGym');
@@ -34,11 +41,12 @@ export function renderPrivateCancellation(input: {
   });
 }
 
-/** The instructor's staff notice: the student's first name and the time only. */
-export function renderPrivateCancellationStaffNotice(input: { gymName: string; firstName: string; startsAt: Date; timezone: string }) {
+/** The instructor's staff notice: the student's first name ("a student" for an erased one, `null`) and the time only. */
+export function renderPrivateCancellationStaffNotice(input: { gymName: string; firstName: string | null; startsAt: Date; timezone: string }) {
   const t = createTranslator(locales.en ?? {});
   const gymName = oneLine(input.gymName) || t('privates/list:emailGym');
-  const values = { name: oneLine(input.firstName), when: when(input.startsAt, input.timezone) };
+  const name = input.firstName === null ? '' : oneLine(input.firstName);
+  const values = { name: name || t('privates/list:staffStudentFallback'), when: when(input.startsAt, input.timezone) };
   return renderEmail({ gymName, language: 'en', t, subjectKey: 'privates/list:staffSubject', subjectValues: values,
     footerKey: 'privates/list:staffFooter',
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
