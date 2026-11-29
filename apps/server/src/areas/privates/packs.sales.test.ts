@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- PostgreSQL lock probes make the continued-sale race deterministic.
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { auditEvents, invoiceLineItems, invoices, members, privateLessonPackSales, privateLessonPacks, privateLessonTypes, taxRates,
   uuidv7 } from '@plaingym/db';
 // Test-only app-role pool, so the racing sales don't queue behind the lock holder for the test pool's two connections.
@@ -179,4 +179,60 @@ describe('private lesson pack sale', () => {
     expect(records).toBe(1);
     expect(stored.invoices.filter(row => row.id === first.id)).toHaveLength(1);
   });
+
+  it.each(['an unpaid sale', 'no sale'])('records one request ID sent at once for two members of a household whose second member has %s',
+    async secondHas => {
+      const f = await packsFixture(database);
+      const second = await f.factory('members', f.gymId, { householdId: f.home.id });
+      const portal = { householdId: f.home.id, continueUnpaid: true };
+      await f.sales.sell(f.context, f.pack.id, { memberId: f.member.id, dueOn: '2027-03-01' }, { ...portal, requestId: uuidv7() });
+      if (secondHas === 'an unpaid sale') {
+        await f.sales.sell(f.context, f.pack.id, { memberId: second.id, dueOn: '2027-03-01' }, { ...portal, requestId: uuidv7() });
+      }
+      const invoicesBefore = (await rows(f.gymId)).invoices.length;
+      const locked = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      const holder = database.forGym(f.gymId, async tx => {
+        await tx.select().from(members).where(inArray(members.id, [f.member.id, second.id])).for('update');
+        locked.resolve();
+        await release.promise;
+      });
+      await locked.promise;
+      const connection = openConnection(database.appUrl, 4), sales = createPrivatePackSalesService({ ...f.base, scope: scopedDatabase(connection.db).forGym });
+      // One request ID sent at once for each member: each would wait on its own member row, so only the request's lock orders them.
+      const requestId = uuidv7(), memberIds = [f.member.id, second.id];
+      const sells = Promise.allSettled(memberIds.map(memberId => sales.sell(f.context, f.pack.id, { memberId, dueOn: '2027-03-01' },
+        { ...portal, requestId })));
+      try {
+        await expect.poll(async () => {
+          // eslint-disable-next-line database/system-tables -- The gym connections are busy; inspect their waits from the system pool.
+          const blocked = await database.system.db.execute<{ count: number }>(sql`select count(*)::int as count from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`);
+          return blocked[0]!.count;
+        }, { timeout: 10_000, interval: 10 }).toBe(2);
+      } finally {
+        release.resolve();
+        await holder;
+      }
+      const settled = await sells.finally(() => connection.close());
+      // Whichever went first keeps the request ID; the other finds it on the first's sale and is refused, recording nothing.
+      const won = settled.findIndex(result => result.status === 'fulfilled');
+      expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      expect(settled.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason))
+        .toMatchObject([{ details: { reason: ['request_id_reused'] } }]);
+      const records = async () => {
+        const stored = await rows(f.gymId);
+        return { invoices: stored.invoices.length, ids: stored.sales.filter(row => row.requestId === requestId).length
+          + stored.audits.filter(row => row.action === 'privates.pack.continued' && (row.after as { requestId: string }).requestId === requestId).length };
+      };
+      const after = await records();
+      expect(after.ids).toBe(1);
+      if (secondHas === 'an unpaid sale') expect(after.invoices).toBe(invoicesBefore);
+      // Otherwise the first member continues its unpaid sale, and only the second member's sale issues an invoice.
+      else expect(after.invoices).toBe(invoicesBefore + (won === 1 ? 1 : 0));
+      // A retry of the send that went through answers its invoice and records nothing more.
+      const invoice = (settled[won] as PromiseFulfilledResult<Awaited<ReturnType<typeof sales.sell>>>).value;
+      const retry = await f.sales.sell(f.context, f.pack.id, { memberId: memberIds[won]!, dueOn: '2027-03-01' }, { ...portal, requestId });
+      expect(retry.id).toBe(invoice.id);
+      expect(await records()).toEqual(after);
+    });
 });

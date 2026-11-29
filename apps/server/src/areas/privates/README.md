@@ -19,6 +19,8 @@ Every private lesson write takes its locks in this order, and skips the ones it 
 5. the instructor (`FOR UPDATE` on the `private_instructors` row),
 6. the booking.
 
+A pack sale with a `requestId` takes that ID's transaction advisory lock (`lockPackRequest`) before all of these.
+
 Every booking of an instructor locks the instructor row before it checks the time, so two bookings of one
 instructor never overlap.
 
@@ -67,6 +69,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   settled through the given transitions' `settleZero` after commit (the hourly sweep recovers a failed one). A
   `requestId` makes a retry find the first sale's invoice, whatever its status, also for a request that continued an
   earlier sale (found by its `privates.pack.continued` audit; 409 `request_id_reused` for another member or pack).
+  Every sale with a `requestId` takes a transaction advisory lock on the gym and that ID first, so two sends of one
+  ID at once, for one member or two, decide one after the other and the ID is recorded on one sale.
   A household buying for its own member (the portal) also gives `householdId`: the sale then answers 404 when the
   locked member is in another household or `cancelled` (and when a replayed sale, or the sale a replayed request
   continued, belongs to another household), and

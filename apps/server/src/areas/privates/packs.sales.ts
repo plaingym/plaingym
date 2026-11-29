@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- One isolated JSON text extraction finds a continued sale's audit by its request ID, inside forGym only.
+// eslint-disable-next-line database/system-tables -- One isolated JSON text extraction finds a continued sale's audit by its request ID, and one advisory lock serializes a request ID, inside forGym only.
 import { sql } from 'drizzle-orm';
 import { auditEvents, databaseCode, forGym, households, invoices, members, paymentAttempts, privateLessonPackSales, privateLessonPacks,
   privateLessonPackTaxRates, uuidv7, type Transaction } from '@plaingym/db';
@@ -59,6 +59,12 @@ async function continuedSaleId(tx: Transaction, gymId: string, requestId: string
   return audit?.saleId;
 }
 
+/** Serializes every sale of this gym that names this request ID, before its first lookup, so one ID is recorded once. */
+async function lockPackRequest(tx: Transaction, gymId: string, requestId: string) {
+  // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and request ID bound as data.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'privates.pack.request:' + gymId + ':' + requestId}, 0))`);
+}
+
 export interface PrivatePackSalesOptions extends CatalogSettingsOptions {
   /** The runtime's publishing transitions, so a zero-total sale's paid effect is queued at once. */
   transitions?: Pick<InvoiceTransitions, 'settleZero'>;
@@ -77,7 +83,8 @@ export interface PrivatePackSaleRequest {
    * answer that sale's invoice instead of selling again (409 `payment_processing` while a payment of it is in flight, 409
    * `invoice_held` while it is held for review), and record the request ID on that sale with a `privates.pack.continued`
    * audit, so its retry finds that invoice also once it is paid. Decided with the member row locked `FOR UPDATE`, so two
-   * purchases at once leave one unpaid sale, and two sends of one request write one audit.
+   * purchases at once leave one unpaid sale, and every send of one request ID, for any member, decides after the one before
+   * it, so the ID is recorded once.
    */
   continueUnpaid?: boolean;
 }
@@ -107,10 +114,12 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
   const scope = memberWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
   const settings = options.settings ?? gymSettingsAccessor;
   const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
+  /** A request ID's sends take its advisory lock first (`lockPackRequest`). */
   async function issue(context: MutationContext, packId: string, request: c.SellPrivatePackRequest,
     sale: { requestId: string | undefined; householdId: string | undefined; continueUnpaid: boolean }, currency: string) {
     const { requestId, householdId } = sale, continues = sale.continueUnpaid && householdId !== undefined && requestId !== undefined;
     return scope(context.gymId, async tx => {
+      if (requestId) await lockPackRequest(tx, context.gymId, requestId);
       if (requestId) {
         const existing = await replayed(tx, context.gymId, requestId, request.memberId, packId, householdId);
         // A household's retry answers as its first call did: another household's invoice is not its own.
@@ -135,8 +144,8 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
       if (!type.active) paymentConflict('lesson_type_inactive', t('privates/packs:lessonTypeInactive'));
       if (pack.currency !== currency) paymentConflict('currency_mismatch', t('privates/packs:currencyMismatch'));
       if (continues) {
-        // A send of this request that waited here on the member lock finds what the one before it recorded (its sale, or the
-        // sale it continued) and answers alike, also once that invoice was paid meanwhile, so one request ID never sells twice.
+        // Rechecked under the member lock: a send of this request that waited on its lock finds what the one before it recorded
+        // (its sale, or the sale it continued) and answers alike, also once that invoice was paid meanwhile.
         const recorded = await replayed(tx, context.gymId, requestId!, request.memberId, pack.id, householdId);
         if (recorded) return { invoice: recorded, replay: true };
         // A purchase left at Checkout leaves its invoice unpaid: buying again pays that one, so nothing is issued twice.
@@ -146,7 +155,7 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
             paymentConflict('payment_processing', portalText('privates/portal-packs:processing'));
           if (earlier.invoice.needsReview) paymentConflict('invoice_held', portalText('privates/portal-packs:held'));
           // The continuing request ID is recorded on the sale, so its retry finds this invoice also once it is paid. Checked
-          // above under the member lock, it has no sale or audit yet, so this writes the one audit of the request.
+          // above under the request's and the member's locks, it has no sale or audit yet, so this writes its one audit.
           await catalogAudit(tx, context, clock, privatePackContinued, 'private_lesson_pack_sale', earlier.saleId, undefined,
             { requestId, invoiceId: earlier.invoice.id });
           return { invoice: presentInvoice(earlier.invoice), replay: true };
@@ -174,7 +183,7 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
         householdId: sale.householdId === undefined ? undefined : c.idSchema.parse(sale.householdId), continueUnpaid: sale.continueUnpaid === true };
       const { currency } = await settings.get(context.gymId);
       const issued = await issue(context, id, request, parsed, currency).catch(async (error: unknown) => {
-        // Two sends of one request at once: the one that lost the request key finds the other's sale.
+        // A fallback: sends of one request take its lock first, but one that still lost the request key finds the other's sale.
         if (!parsed.requestId || databaseCode(error) !== '23505') throw error;
         return issue(context, id, request, parsed, currency);
       });
