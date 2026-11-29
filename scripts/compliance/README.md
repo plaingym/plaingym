@@ -80,7 +80,9 @@ who must sign does so by replying with the signing phrase on the pull request;
 the signing comment mentions everyone still unsigned. GitHub lists at most 250
 commits: a pull request with more than 250 passes without listing them only when
 its author is exempt and its head branch is in this repository (the maintainer
-submits those commits). Otherwise, from a fork too, it needs a maintainer.
+submits those commits). Otherwise, from a fork too, it needs a maintainer. Give
+`write` access to this repository only to maintainers: that way a branch here holds
+only commits a maintainer pushed or merged, which the skip relies on.
 
 The `CLA` status is written on the pull request's head commit, which other open
 pull requests can share. It is green only when every open pull request into this

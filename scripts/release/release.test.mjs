@@ -342,7 +342,15 @@ test('preflight refusals leave the repository unchanged', () => {
     const changelog = readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8');
     unchanged(() => release(f.options), /Create next from origin\/next before adding the patch changelog\./);
     assert.equal(readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8'), changelog);
-    f.run('branch', 'next', 'origin/next'); f.run('checkout', 'next');
+    // A local next doesn't help a clone that never fetched origin's.
+    f.run('branch', 'next', 'origin/next');
+    const refspec = f.run('config', '--get', 'remote.origin.fetch');
+    f.run('config', 'remote.origin.fetch', '+refs/heads/release/*:refs/remotes/origin/release/*');
+    f.run('update-ref', '-d', 'refs/remotes/origin/next');
+    unchanged(() => release(f.options), /Fetch next from origin before adding the patch changelog\./);
+    assert.equal(readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8'), changelog);
+    f.run('config', 'remote.origin.fetch', refspec); f.run('fetch', 'origin');
+    f.run('checkout', 'next');
     f.write('feature', 'feature'); f.commit('feat: feature'); f.publishFixture();
     unchanged(() => release({ ...f.options, version: '1.0.1' }), /at least 1.1.0/);
     f.write('packages/db/src/migrations/0001_next.sql', 'alter table example add column value text;\n');

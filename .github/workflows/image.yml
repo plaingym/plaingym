@@ -148,10 +148,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Before the first release: the code this branch left main at, or the code main held before this push.
+          # Before the first release: the code this branch left next at (main while there is no next, and for next
+          # itself), or the code main held before this push.
           base=$BEFORE
           if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}"; then
-            base=$(git merge-base origin/main HEAD)
+            against=origin/main
+            if [ "$GITHUB_REF" != refs/heads/main ] && [ "$GITHUB_REF" != refs/heads/next ] &&
+              git rev-parse --verify --quiet refs/remotes/origin/next >/dev/null; then against=origin/next; fi
+            base=$(git merge-base "$against" HEAD)
           fi
           node deploy/release/previous-code.mjs "$IMAGE" "$base"
       - name: Export tested image

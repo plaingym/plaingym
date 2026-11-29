@@ -273,8 +273,9 @@ tag back: when it carries no SSH, OpenPGP or X.509 signature (Git can exit succe
 unsigned tag when the signer couldn't run), it deletes the tag and the release commit
 and stops, so fix the signing setup and run it again. A patch also adds the same section
 to `next` in `docs: changelog for vX.Y.Z`, without changing `next`'s package versions.
-It needs a local `next` branch (create one from `origin/next` if the clone has none), and
-its `next` checkout must be clean and level with origin too. Review both branches and
+It needs `origin/next` (a clone whose fetch settings leave `next` out gets it with
+`git fetch origin '+refs/heads/next:refs/remotes/origin/next'`) and a local `next` branch
+(create one from `origin/next` if the clone has none), and its `next` checkout must be clean and level with origin too. Review both branches and
 the tag, then push the refs printed by the command. The Release workflow takes its
 GitHub release notes from that exact changelog section.
 

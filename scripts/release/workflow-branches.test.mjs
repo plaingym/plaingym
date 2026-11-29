@@ -72,15 +72,24 @@ test('Memory reuses only a run whose memory job passed', () => {
     assert.ok(step.includes(needed), needed);
 });
 
+test('the memory job keeps the name the reuse lookup looks for', () => {
+  const job = block(read('memory.yml').split('\n'), '  memory:');
+  assert.ok(job.length, 'memory.yml has a memory job');
+  // A display name or a matrix would rename the job in the API, so every lookup would miss and measure again.
+  assert.deepEqual(job.filter((line) => /^ {4}(?:name|strategy):/.test(line)), []);
+});
+
 describe('Memory\'s reuse lookup', { skip: process.platform === 'win32' }, () => {
   /** Runs the lookup in bash against a stand-in `gh`: `runs` lists earlier run IDs, `jobs` answers for one of them. */
   const lookup = (runs, jobs) => {
     const lines = reuseJob(read('memory.yml'));
+    // The options below are the ones Actions gives a step that names bash; without that line it runs without pipefail.
+    assert.ok(lines.includes('        shell: bash'), 'the lookup step names its shell');
     const script = block(lines, '        run: |').join('\n').replace(/\$\{\{[^}]*\}\}/g, '0');
     assert.ok(script.includes('gh api'), 'the reuse job has a lookup script');
     const gh = `gh() { case "$2" in */workflows/*) ${runs} ;; */runs/*/jobs*) id=\${2%/jobs*}; id=\${id##*/}; ${jobs} ;; esac; }`;
     const command = `GITHUB_OUTPUT=$(mktemp)\n${gh}\n${script}\ncat "$GITHUB_OUTPUT"\nrm "$GITHUB_OUTPUT"\n`;
-    return execFileSync('bash', ['-euo', 'pipefail', '-c', command], { encoding: 'utf8' }).trim();
+    return execFileSync('bash', ['-eo', 'pipefail', '-c', command], { encoding: 'utf8' }).trim();
   };
 
   test('passes when any earlier run measured the commit', () => {
@@ -96,26 +105,43 @@ describe('Memory\'s reuse lookup', { skip: process.platform === 'win32' }, () =>
   });
 });
 
-/** Repo compliance's lines from `migration_base=$base` up to, not including, the append-only migration check. */
-function migrationBaseLines() {
-  const lines = read('compliance.yml').split('\n');
-  const start = lines.findIndex((line) => line.trim() === 'migration_base=$base');
-  const end = lines.findIndex((line, index) => index > start && line.includes('node scripts/release/check-migrations.mjs'));
-  assert.ok(start >= 0 && end > start, 'compliance.yml sets migration_base before the append-only migration check');
+/** A workflow script's lines from the one reading `first` up to, not including, the one that runs `command`. */
+function linesBefore(file, first, command) {
+  const lines = read(file).split('\n');
+  const start = lines.findIndex((line) => line.trim() === first);
+  const end = lines.findIndex((line, index) => index > start && line.includes(command));
+  assert.ok(start >= 0 && end > start, `${file} runs ${command} after ${first}`);
   return lines.slice(start, end).join('\n');
 }
 
-describe('Repo compliance compares migrations with next where a branch left it', { skip: process.platform === 'win32' }, () => {
+describe('the workflows compare a branch with next where it left it', { skip: process.platform === 'win32' }, () => {
   let cwd = '', a = '', b = '', c = '';
   const run = (...args) => git(args, cwd);
   const write = (path, text) => writeFileSync(join(cwd, path), text);
   const commit = (subject) => { run('add', '-A'); run('commit', '-m', subject); return run('rev-parse', 'HEAD'); };
   const entry = (idx, tag, when) => ({ idx, tag, when });
   const writeJournal = (...entries) => write(`${migrations}/meta/_journal.json`, `${JSON.stringify({ version: '7', entries })}\n`);
-  /** Runs the workflow's lines in bash with `head` at C and prints the migration base they choose. */
-  const migrationBase = (ref, base) => execFileSync('bash', ['-euo', 'pipefail', '-c',
-    `head=${c}\nbase=${base}\n${migrationBaseLines()}\necho "$migration_base"\n`],
-  { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_REF: ref } }).trim();
+  const zeros = '0'.repeat(40), gone = '1'.repeat(40);
+  /** Runs a workflow script in bash, as the runner would, and gives the one line it prints. */
+  const bash = (script, env) => execFileSync('bash', ['-euo', 'pipefail', '-c', script],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }).trim();
+  /** Runs the workflow's lines with `head` at C and prints the migration base they choose. */
+  const migrationBase = (ref, base) => bash(`head=${c}\nbase=${base}\n${
+    linesBefore('compliance.yml', 'migration_base=$base', 'node scripts/release/check-migrations.mjs')}\necho "$migration_base"\n`,
+  { GITHUB_REF: ref });
+  /** The base Repo compliance checks C's commits from, given the push's earlier tip or a pull request's base. */
+  const commitBase = (ref, before, prBase = '') => bash(`${
+    linesBefore('compliance.yml', 'head=${PR_HEAD:-$GITHUB_SHA}', 'node scripts/release/check-commits.mjs')}\necho "$base"\n`,
+  { GITHUB_REF: ref, GITHUB_SHA: c, BEFORE: before, PR_BASE: prBase, PR_HEAD: '' });
+  /** The base Image checks hands the previous code check, with C checked out. */
+  const previousCodeBase = (ref, before) => bash(`${
+    linesBefore('image.yml', 'base=$BEFORE', 'node deploy/release/previous-code.mjs')}\necho "$base"\n`,
+  { GITHUB_REF: ref, BEFORE: before });
+  const withoutNext = (check) => {
+    run('update-ref', '-d', 'refs/remotes/origin/next');
+    try { check(); }
+    finally { run('update-ref', 'refs/remotes/origin/next', b); }
+  };
 
   before(() => {
     cwd = mkdtempSync(join(tmpdir(), 'compliance-next-'));
@@ -147,9 +173,35 @@ describe('Repo compliance compares migrations with next where a branch left it',
   });
 
   test('without next on origin, a task ref compares with its merge base with main', () => {
-    run('update-ref', '-d', 'refs/remotes/origin/next');
-    try { assert.equal(migrationBase('refs/heads/task/r1-x', a), a); }
-    finally { run('update-ref', 'refs/remotes/origin/next', b); }
+    withoutNext(() => assert.equal(migrationBase('refs/heads/task/r1-x', a), a));
+  });
+
+  test('a new or force-pushed branch has its commits checked from where it left next', () => {
+    for (const ref of ['refs/heads/task/r1-x', 'refs/heads/integration/r1'])
+      for (const before of ['', zeros, gone]) assert.equal(commitBase(ref, before), b, `${ref} ${before}`);
+  });
+
+  test('the commit check keeps an earlier tip or a pull request base it has', () => {
+    assert.equal(commitBase('refs/heads/task/r1-x', a), a);
+    assert.equal(commitBase('refs/heads/next', b), b);
+    assert.equal(commitBase('refs/pull/1/merge', '', a), a);
+  });
+
+  test('the commit check compares next and main themselves, or any branch without next, with main', () => {
+    for (const ref of ['refs/heads/next', 'refs/heads/main']) assert.equal(commitBase(ref, zeros), a, ref);
+    withoutNext(() => assert.equal(commitBase('refs/heads/task/r1-x', zeros), a));
+  });
+
+  test('the previous code check starts a branch from where it left next', () => {
+    for (const ref of ['refs/heads/task/r1-x', 'refs/heads/integration/r1', 'refs/pull/1/merge'])
+      for (const before of ['', a]) assert.equal(previousCodeBase(ref, before), b, `${ref} ${before}`);
+  });
+
+  test('the previous code check keeps main\'s earlier tip, and compares next or a branch without next with main', () => {
+    assert.equal(previousCodeBase('refs/heads/main', b), b);
+    for (const before of ['', zeros, gone]) assert.equal(previousCodeBase('refs/heads/main', before), a, before);
+    assert.equal(previousCodeBase('refs/heads/next', b), a);
+    withoutNext(() => assert.equal(previousCodeBase('refs/heads/task/r1-x', ''), a));
   });
 
   test('a branch cannot edit a migration that landed on next', () => {

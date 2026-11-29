@@ -166,6 +166,9 @@ export function release({ cwd = process.cwd(), version: explicit, notesFile, rol
   assertWorkflowsPassed({ cwd, repo, head, gh, limit: previous ? run('rev-parse', `${previous}^{commit}`) : run('rev-list', '--max-parents=0', 'HEAD').split('\n')[0] });
   let nextPath;
   if (isPatch) {
+    // A clone that fetches only some branches can hold a local next with nothing to compare it with.
+    try { run('rev-parse', '--verify', '--quiet', 'refs/remotes/origin/next'); }
+    catch { throw new Error('Fetch next from origin before adding the patch changelog.'); }
     // A clone made before next existed, or one that only fetched it, has no local branch to commit the changelog on.
     try { run('rev-parse', '--verify', '--quiet', 'refs/heads/next'); }
     catch { throw new Error('Create next from origin/next before adding the patch changelog.'); }

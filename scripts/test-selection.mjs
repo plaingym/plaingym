@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Where the branch left next (main while there is no next), or null when none of the branches exists. `next` is read
- * as origin has it, before either `main`.
+ * as origin has it, then as the local branch (a clone whose remote for this repository isn't `origin`), before either
+ * `main`.
  * @param {(...args: string[]) => string} git runs a Git command and throws when it fails
  * @returns {string | null}
  */
 export function branchBase(git) {
-  for (const ref of ['origin/next', 'main', 'origin/main']) {
+  for (const ref of ['origin/next', 'next', 'main', 'origin/main']) {
     try { return git('merge-base', 'HEAD', ref); } catch { /* try the next ref */ }
   }
   return null;

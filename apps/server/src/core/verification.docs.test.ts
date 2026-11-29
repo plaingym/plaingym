@@ -60,19 +60,22 @@ describe('verification discovery', () => {
     }
   });
   it.each([
-    { existing: ['origin/next', 'main', 'origin/main'], expected: 'origin/next' },
+    { existing: ['origin/next', 'next', 'main', 'origin/main'], expected: 'origin/next' },
+    { existing: ['next', 'main', 'origin/main'], expected: 'next' },
     { existing: ['main', 'origin/main'], expected: 'main' },
     { existing: ['origin/main'], expected: 'origin/main' },
     { existing: [], expected: null },
-  ] as { existing: string[]; expected: string | null }[])('takes the first of origin/next, main and origin/main: $existing', ({ existing, expected }) => {
+  ] as { existing: string[]; expected: string | null }[])('takes the first of origin/next, next, main and origin/main: $existing', ({ existing, expected }) => {
     const git = vi.fn((...args: string[]) => {
       if (!existing.includes(args[2]!)) throw new Error(`unknown revision ${args[2]}`);
       return `base of ${args[2]}`;
     });
     expect(branchBase(git)).toBe(expected && `base of ${expected}`);
-    const order = ['origin/next', 'main', 'origin/main'];
+    const order = ['origin/next', 'next', 'main', 'origin/main'];
     const tried = expected === null ? order : order.slice(0, order.indexOf(expected) + 1);
     expect(git.mock.calls).toEqual(tried.map(ref => ['merge-base', 'HEAD', ref]));
+  });
+  it('selects the tests verification runs from that base', () => {
     expect(read('scripts/verify.mjs')).toContain('branchBase(git)');
   });
   it('requires file-reading tests to declare how selected verification covers them', async () => {

@@ -29,9 +29,13 @@ jobs:
           set -euo pipefail
           head=${PR_HEAD:-$GITHUB_SHA}
           base=${PR_BASE:-$BEFORE}
-          # A new branch has no earlier tip, and a force-pushed branch's old tip isn't in this clone.
+          # A new branch has no earlier tip, and a force-pushed branch's old tip isn't in this clone: check what it adds
+          # since it left next (main while there is no next, and for main and next themselves).
           if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}"; then
-            base=$(git merge-base origin/main "$head")
+            against=origin/main
+            if [ "$GITHUB_REF" != refs/heads/main ] && [ "$GITHUB_REF" != refs/heads/next ] &&
+              git rev-parse --verify --quiet refs/remotes/origin/next >/dev/null; then against=origin/next; fi
+            base=$(git merge-base "$against" "$head")
           fi
           node scripts/release/check-commits.mjs "$base" "$head"
           migration_base=$base
