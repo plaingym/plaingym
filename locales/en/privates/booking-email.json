@@ -1,0 +1,20 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "gym": "Your gym",
+  "invoiceDescription": "{type} with {instructor}, {when}",
+  "confirmedSubject": "Your private lesson is booked",
+  "confirmedBody": "{type} with {instructor} on {when}.",
+  "paid": "Paid.",
+  "paidWithCredit": "Paid with a private lesson credit.",
+  "payAtGym": "Pay at the gym.",
+  "cancelHint": "If you can't make it, you can cancel the lesson before the gym's cancellation cutoff.",
+  "cancelButton": "Cancel this lesson",
+  "confirmedFooter": "You're receiving this because a private lesson was booked with {gym}.",
+  "instructorSubject": "New private lesson booked",
+  "instructorBody": "{name} booked a private lesson with you on {when}.",
+  "instructorFooter": "You're receiving this because you teach private lessons at {gym}.",
+  "lateRefundSubject": "Your private lesson payment was refunded",
+  "lateRefundBody": "Your payment arrived after the time was released, so it has been refunded in full.",
+  "lateRefundDetail": "The lesson was {type} with {instructor} on {when}. Book again to choose a new time.",
+  "lateRefundFooter": "You're receiving this because you paid for a private lesson with {gym}."
+}

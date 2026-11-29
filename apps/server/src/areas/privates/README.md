@@ -102,5 +102,29 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `privates.time_off.*`). Time off never changes a booking: it is saved and its response lists the held or
   confirmed bookings it overlaps in `conflicts`. `GET /api/privates/availability/instructors` lists the
   instructors the caller may open, with their own (`self`) and whether they manage anyone's.
+* `booking.ts`: `createPrivateBookingService`, the one booking service every surface calls (`docs/private-lessons.md`,
+  Booking a private lesson). `book(context, request, booker)` replays a request ID it already booked, then pays with
+  a credit (`lockMemberPrivateCredits`, `reservePrivateTime`, `spendPrivateCredit` in one transaction; 409
+  `insufficient_credits`), at the gym (an open one-off invoice through `issueOneOff`, settled with `settleZero` after
+  commit when its total is zero), or online. `pay: 'online'` is 409 `payment_mode` for staff and in the `gym` mode, and
+  is paid at the gym while billing isn't live; a `gym` booking by a member or visitor is 409 `payment_mode` in the
+  `online` mode while billing is live. Online, one transaction holds the time (`held` for 35 minutes), issues the
+  invoice and a `pay_invoice` signed link whose token is never shown; `startCheckout` then starts the signed-link
+  Checkout outside any transaction with the caller's fixed return paths, extends the hold to the session's expiry and
+  queues `privates.hold.release` at its end. A Checkout that can't start releases the hold at once: 503
+  `checkout_unavailable`; a retried request whose Checkout can't resume gets the same 503 but keeps its hold until
+  the release job, since its first session may be open. `releaseHold` voids the invoice through the payment service (which releases the Checkout at
+  the provider first) and only then moves a still-held booking to `released`; a void refused with 409 (the Checkout
+  completed, a payment processing) keeps it held for the paid hook, and the `privates.hold.sweep` job retries every
+  five minutes. `afterInvoicePaid` (the transitions' paid-invoice hook) confirms a held booking once; `afterCheckout`
+  (the signed-link Checkout's completion hook) queues the late-refund email for a released booking whose void invoice
+  received a payment, which the transitions refund as a duplicate. The runtime shares one service through
+  `configurePrivateBookings`.
+* `booking.notices.ts`: the jobs `privates.booking.confirmed:<bookingId>` (the booker's confirmation through
+  `MemberEmail`, with the cancel link for a visitor, and the instructor's staff notice at their login) and
+  `privates.booking.late_refund:<bookingId>`, each with its own send state per recipient. Jobs carry the booking ID
+  only.
+* `booking.routes.ts` and `booking.jobs.ts`: the staff routes (options, open times, booking; `privates.book`, module
+  `privates`) and the booking jobs, which run whether or not private lessons are on, so a hold is always released.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.

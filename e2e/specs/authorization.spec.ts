@@ -55,9 +55,10 @@ const demoOnly = /^\/api\/demo(\/|$)/;
 // the portal; other specs may turn it on meanwhile, when they answer as the rest do.
 const websiteModule = (entry: Entry) => /^\/website(\/|$)|^\/(coaches|contact|plans|programs|schedule|robots\.txt|sitemap\.xml)$/.test(entry.path);
 const websiteHome = 'GET /';
-// The private lesson type and instructor routes likewise don't exist while a gym has private lessons off (404 for everyone);
-// route tests cover each role's access while they're on. The availability routes exist either way.
-const privatesModule = (entry: Entry) => /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$)/.test(entry.path);
+// The private lesson type, instructor and booking routes likewise don't exist while a gym has private lessons off (404 for
+// everyone); route tests cover each role's access while they're on. The availability and pack routes exist either way.
+const privatesModule = (entry: Entry) =>
+  /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$|options$|open-times$|bookings$)/.test(entry.path);
 // The Stripe webhook inbox is unavailable until the gym sets up payments, whoever calls it.
 const paymentsUnconfigured = new Set(['POST /webhooks/stripe']);
 // Public portal routes that act for the signed-in user (choosing a household, completing a claim): anonymous callers get 401.
@@ -337,6 +338,8 @@ test('a household login cannot reach staff routes', async ({ sandboxes }) => {
   for (const entry of staff) {
     const path = entry.path.replace(/\{[^}]+\}/g, missingId);
     const response = await member.request(path, entry.method, entry.method === 'GET' ? undefined : 'invalid');
+    // A private lesson route doesn't exist while the sandbox gym has private lessons off.
+    if (privatesModule(entry) && response.status === 404) continue;
     // Website preparation stays a staff operation even when the public site is off.
     expect.soft([401, 403], `${key(entry)}: ${response.text}`).toContain(response.status);
   }

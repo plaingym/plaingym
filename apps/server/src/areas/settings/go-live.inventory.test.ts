@@ -41,6 +41,7 @@ const boundaries = {
   'infra/auth/email-change.ts': 'security: a login asked for its own sign-in email change link and notice; exempt',
   'areas/staff/profiles.invitations.ts': 'staff invitations are exempt',
   'areas/members/household-users.invitations.ts': 'staff-initiated portal invitations use the gym SMTP mailer outside the transaction',
+  'areas/privates/booking.notices.ts': 'booker confirmations and late-refund notices go through MemberEmail, which reloads memberEmailsEnabled and the member opt-out before gym SMTP; the instructor notice is a staff notice to their login and exempt',
   'public/pages/notifications.ts': 'staff-only owner/admin runtime recipients are exempt; visitor confirmations require memberEmailsEnabled',
   'demo/runtime.ts': 'security: sandbox login links use the demo outbox',
 };
@@ -72,6 +73,7 @@ const emailPaths = [
   ['class-cancellation notice recheck of the switch', 'areas/announcements/cancellation.test.ts', 'rechecks address groups and the go-live switch after mailer preparation'],
   ['class-restore notice switches and preferences', 'areas/announcements/restored.test.ts', 'suppresses a channel that is switched off or that the member opted out of'],
   ['runtime public intake staff recipients', 'core/runtime.public-pages.test.ts', 'sends public intake notices only to owner/admin staff even with member emails disabled'],
+  ['private lesson booking confirmations and instructor notices', 'areas/privates/booking.test.ts', 'confirmation while member emails are off; the instructor is still told'],
 ] as const;
 
 describe('go-live switch test inventory', () => {

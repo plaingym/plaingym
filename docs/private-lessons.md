@@ -169,6 +169,63 @@ These routes answer while private lessons are off. Archive and restore a pack wi
 a currency other than the gym's 409 `currency_mismatch`, and a stale `revision` 409.
 
 <!-- section: booking -->
+## Booking a private lesson
+
+Owners, admins and front desk staff book from **Book a private lesson** in the admin menu, which is there
+only while private lessons are on. They pick the member, a lesson type, a date, and one of the open times;
+each time lists every free instructor with their price. Staff may book inside the minimum notice and
+beyond the booking window, but never a time that has passed. Coaches can't book. A time someone else
+took a moment earlier is refused with "That time was just taken. Pick another."
+
+Every booking is paid one of three ways:
+
+* **With a private lesson credit** of the lesson's type, when the member has one: one credit is spent and
+  the lesson is booked. A member with only class pack credits can't pay this way.
+* **At the gym:** the lesson is booked with an open invoice on the student's household, due today, at the
+  instructor's price plus the lesson type's taxes, described as "<type> with <instructor>, <date and
+  time>". A lesson with a price of zero is settled at once.
+* **Online:** the time is held while the booker pays through a Stripe Checkout that lasts 35 minutes.
+
+Staff book with a credit or at the gym. For bookings members and visitors make, the gym's payment rule
+decides what they may choose: **Online** takes payment online, **Online or at the gym** lets the booker
+choose, and **At the gym** never takes payment online. While billing isn't live (the billing switch is
+off, or the gym has no Stripe keys), a booking that would pay online is booked with an open invoice
+instead, whatever the rule says.
+
+A booking request carries its own ID, so sending the same request again returns the first booking: one
+lesson, one credit spent or one invoice.
+
+### The hold while paying online
+
+A held time counts as taken. When the Checkout is paid, the lesson is booked. When the hold ends unpaid,
+the invoice is voided, which first closes the Checkout at Stripe, and only then is the time offered again;
+nothing else is written. If the Checkout was completed or a bank payment is still processing at that
+moment, the time stays held until the payment settles, and the app checks again every five minutes. If
+the Checkout can't start at all, the time is released at once and the booker is asked to try again
+later. A retried request whose Checkout can't be reopened gets the same answer but keeps its hold until it
+ends, since the booker may still be paying in the Checkout the first request opened.
+
+A payment that reaches Stripe after the time was released is refunded in full automatically. The booker
+gets an email saying "Your payment arrived after the time was released, so it has been refunded in full",
+and the owners and admins get the duplicate payment notice. The lesson is not booked.
+
+### Emails
+
+When a lesson is booked, the booker gets a confirmation naming the lesson type, the instructor, the local
+date and time, and whether it was paid, paid with a credit, or is to be paid at the gym. It goes to the
+student's own email or, when the student has none, to the household member whose email is the
+household's billing email (a parent booking for a child; with no such member there is none), and follows the
+member email switch and each member's opt-out. A visitor's confirmation also carries a link to cancel the
+lesson. The instructor gets a notice at their login email with only the student's first name and the
+time; it is a staff notice, so the member email switch doesn't stop it. An instructor without a login
+gets none.
+
+### API
+
+`GET /api/privates/options?memberId=` (the active lesson types with their instructors' prices and the
+member's credits of each type), `GET /api/privates/open-times` (a lesson type's open starts between two
+local dates, at most 31 days apart) and `POST /api/privates/bookings` (201, or 200 with the first booking
+for a repeated request) need the `privates.book` permission and exist only while private lessons are on.
 
 <!-- section: list-and-cancelling -->
 
