@@ -322,14 +322,16 @@ erasure) skipped its customer as linked after it (the same audit on
 the gym, with the customer ID, settling every earlier marker for the customer), or its job is gone from the queue (the
 same audit with `reason: 'missing_job'` on the marker, written by the run that finds it gone). Another daily check job's
 linked skip settles only that job's marker, so an exhausted marker for the same customer is still reset, and redacts
-the customer once no household links it. A linked skip settles only while a household of the gym still links the
-customer: once a household lets it go without an erasure, an exhausted marker the skip settled is reset again, and an
-erasure whose marker its own job's skip settled is queued again, with a new marker whose `after.key` names the new job's
+the customer once no household links it. A linked skip on a marker settles it only while a household of the gym still
+links the customer: once a household lets it go without an erasure, an exhausted marker a skip on that marker settled is reset
+again, and an erasure whose marker its own job's skip settled is queued again, with a new marker whose `after.key` names the new job's
 key, `redact-earlier:<erasure audit ID>:<skip audit ID>` (the first job finished and keeps its key). Each job's linked
 skip settles the marker its payload names; one queued before payloads named their marker settles its erasure's newest
 marker. A daily check job whose payload doesn't name its erasure (queued before payloads did) skips on the gym instead;
 after an unlink, a gym-wide linked skip written at or after a marker naming the erasure counts as that marker's own, so
-the erasure is queued again under that skip's ID. A marker whose job failed is still reset up to the cap. `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
+the erasure is queued again under that skip's ID, and the reset sweep then leaves that marker's exhausted job (a
+gym-wide linked skip settles the markers written before it for the reset sweep whether or not a household still links
+the customer), so one job redacts the customer. Any other marker whose job failed is still reset up to the cap. `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the
 redaction runs, skipping, logging (`members.erasure.redaction_skipped_linked`) and auditing (the linked skip above) a
 customer a household links by then, and audits a redaction that succeeds. It also checks after the provider call and logs an error,
 `members.erasure.redaction_relinked`, if a household linked the customer during that call; the external call and a local link cannot be atomic.

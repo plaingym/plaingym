@@ -175,11 +175,13 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * (`erasuresToRedact`). Also resets, through JobRecovery with a durable cap and backoff, exhausted billing email clears
  * and exhausted `redact-earlier:<erasure>` customer redactions. A marker whose customer was redacted after it needs none,
  * nor does one whose customer a redaction skipped as linked after it (`members.erasure.customer_redaction_skipped`,
- * `linked`) while a household still links the customer, or whose job the queue no longer holds (the same audit on the
- * marker, `missing_job`): neither can settle. Once no household links the customer, a linked skip no longer settles: an
- * exhausted marker is reset again, and an erasure whose marker's own job skipped is queued again with a new marker and
- * key (`redact-earlier:<erasure>:<skip audit ID>`, in the marker's `after.key`), since its first job finished and keeps
- * its key. Each is reset after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
+ * `linked`; one on the marker only while a household still links the customer), or whose job the queue no longer holds (the same audit on the
+ * marker, `missing_job`): neither can settle. Once no household links the customer, a linked skip on a marker no longer
+ * settles it, so an exhausted marker is reset again, and an erasure whose marker a linked skip released (one on the
+ * marker, or one on the gym for the customer written at or after it) is queued again with a new marker and key
+ * (`redact-earlier:<erasure>:<skip audit ID>`, in the marker's `after.key`), since its first job keeps its key. A skip on
+ * the gym settles the markers written before it for the reset sweep for good, so their exhausted jobs are left and only
+ * the new job redacts the customer. Each is reset after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. Returns the number of customer redactions queued plus email clears and
  * customer redactions reset (each capped at `batch`).
  */
@@ -273,9 +275,10 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
  * check stops resetting what it settles: the marker of the daily check's job that skipped (`job.marker`, which its
  * payload names beside `job.erasure`, the erasure its key names; a job queued before payloads named their marker settles
  * the erasure's newest marker), or, for a redaction with no marker (the erasure's own attempt and job, or a daily check
- * job queued before its payload named the erasure), every earlier marker for the customer. Either settles only while a
- * household still links the customer, so a household that lets it go without an erasure makes its redaction due again
- * (the daily check resets or queues it again). A redaction that succeeds is audited
+ * job queued before its payload named the erasure), every earlier marker for the customer. Either holds only while a
+ * household still links the customer, so a household that lets it go without an erasure makes its redaction due again:
+ * the daily check resets a marker the skip was on, and queues again the erasure of every marker either skip released
+ * (a skip on the gym keeps the reset sweep off the markers before it, so one job redacts the customer). A redaction that succeeds is audited
  * (`members.erasure.customer_redacted`), so the daily check doesn't queue that erasure again. The check and the call
  * can't share a transaction (no network call runs in one).
  */

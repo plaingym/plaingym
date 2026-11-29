@@ -24,13 +24,15 @@ export const customerRedactionAbandonedAction = 'members.erasure.customer_redact
  * customer a household links (target: the `redaction_queued` marker of the daily check's job that skipped, with
  * `after.erasure`; or, for a redaction with no marker, the gym, with `after.stripeCustomerId`, settling every earlier
  * marker for the customer), and `reason: 'missing_job'` (target: the marker) when the daily check found the marker's job
- * gone from the queue. A linked skip settles only while a household of the gym still links the customer.
+ * gone from the queue. A linked skip on a marker settles it only while a household of the gym still links the
+ * customer. A gym-wide one settles the markers written before it for the reset sweep for good: while a household links
+ * the customer a reset would only skip again, and once none does the erasure query queues their erasures again.
  */
 export const customerRedactionSkippedAction = 'members.erasure.customer_redaction_skipped';
 
 /**
- * Inside a marker's subquery: a household of the gym links `customer` today. A linked skip settles a marker only while
- * this holds, so a household that lets go of the customer without an erasure makes the marker's redaction due again.
+ * Inside a marker's subquery: a household of the gym links `customer` today. A linked skip on a marker settles it only
+ * while this holds, so a household that lets go of the customer without an erasure makes the marker's redaction due again.
  */
 const stillLinked = (gymId: string, customer: SQL) => sql`exists (select 1 from households linked
   where linked.gym_id = ${gymId} and linked.stripe_customer_id = ${customer})`;
@@ -73,7 +75,9 @@ export function billingEmailResets(tx: Transaction, gymId: string, markerId: str
  * The gym's `redaction_queued` markers naming an erasure whose customer redaction may still need a reset: no
  * `customer_redacted` or customer-wide linked `customer_redaction_skipped` audit for the marker's customer at or after the
  * marker, and neither abandoned nor skipped (a linked skip of its own job, or a missing job) on the marker itself. A
- * linked skip counts only while a household of the gym still links the customer. In ID order, after `afterId`, each with
+ * linked skip on the marker counts only while a household of the gym still links the customer; a customer-wide one
+ * (on the gym) counts whether or not one does, since once none does `erasuresToRedact` queues the marker's erasure again
+ * under that skip's ID, and a reset beside it would redact the customer twice. In ID order, after `afterId`, each with
  * its job's key (`redactionJobKey`).
  */
 export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {
@@ -83,8 +87,8 @@ export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit:
     afterId ? gt(auditEvents.id, afterId) : undefined,
     sql`${erasure} ~ '^[a-f0-9-]{36}$'`,
     sql`not exists (select 1 from audit_events settled where settled.gym_id = ${gymId}
-      and (settled.action = ${customerRedactedAction} or (settled.action = ${customerRedactionSkippedAction} and settled.after->>'reason' = 'linked'
-        and ${stillLinked(gymId, customer)}))
+      and (settled.action = ${customerRedactedAction} or (settled.action = ${customerRedactionSkippedAction}
+        and settled.target_type = 'gym' and settled.after->>'reason' = 'linked'))
       and settled.after->>'stripeCustomerId' = ${customer}
       and settled.created_at >= ${auditEvents.createdAt})`,
     sql`not exists (select 1 from audit_events ended where ended.gym_id = ${gymId}
@@ -118,8 +122,8 @@ export function billingEmailErasuresToRetry(tx: Transaction, gymId: string, limi
  * customer at or after the marker, as a job queued before its payload named the erasure writes) handles the erasure only
  * while a household links the customer: once none does, the erasure is due again, and `released` names the newest such
  * skip, which the check puts in the new job's key (`redact-earlier:<erasure>:<skip>`) since the first job's key stays
- * taken. The isolated SQL
- * fragments extract the audit JSON's customer and erasure, and alias the marker audits apart from the erasure's own
+ * taken. For a skip on the gym, the reset sweep (`customerRedactionsToRetry`) leaves the marker's exhausted job alone,
+ * so the new job is the only one that redacts the customer. The isolated SQL fragments extract the audit JSON's customer and erasure, and alias the marker audits apart from the erasure's own
  * row; the anti-joins and the limit run in the database, so a run reads only what it queues.
  */
 export function erasuresToRedact(tx: Transaction, gymId: string, limit: number) {

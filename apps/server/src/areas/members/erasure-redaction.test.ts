@@ -398,7 +398,7 @@ describe('recovery of exhausted customer redactions', () => {
     expect(new Set(keys).size).toBe(3);
     expect(await f.sweep()).toBe(0);
   });
-  it('settles every earlier marker for the customer on a linked skip by a redaction with no marker, while linked', async () => {
+  it('settles every earlier marker on a linked skip by a redaction with no marker, then queues the erasure again and leaves the exhausted job', async () => {
     const f = await queued(), erasure = (f.marker.after as { erasure: string }).erasure;
     await f.fail();
     const live = await factory('households', f.gymId);
@@ -414,16 +414,34 @@ describe('recovery of exhausted customer redactions', () => {
     expect(await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).toEqual([]);
     f.recoveryClock.advance(billingEmailResetDelayMs);
     expect(await f.sweep()).toBe(0);
-    // The household lets go of the customer without an erasure: the skip no longer settles the exhausted marker, and the
-    // next sweep resets it. The gym-wide skip came after the marker, so it also releases the marker's erasure, which is
-    // queued again under the skip's ID (a repeat redaction is harmless).
+    // The household lets go of the customer without an erasure. The gym-wide skip came after the marker, so it releases
+    // the marker's erasure, which is queued again under the skip's ID; it still settles the marker for the reset sweep,
+    // so the exhausted job is left and one job redacts the customer.
     await link(null);
     const [skip] = await f.audits(customerRedactionSkippedAction);
-    expect(await f.sweep()).toBe(2);
-    expect(await f.row()).toMatchObject({ status: 'pending', attempts: 0 });
-    expect(await f.audits(customerRedactionResetAction)).toEqual([expect.objectContaining({ targetId: f.marker.id, after: expect.objectContaining({ erasure }) })]);
+    expect(await f.sweep()).toBe(1);
+    expect(await f.row()).toMatchObject({ status: 'failed' });
+    expect(await f.audits(customerRedactionResetAction)).toEqual([]);
+    const key = `redact-earlier:${erasure}:${skip!.id}`;
     expect((await f.audits(redactionQueuedAction)).map(marker => (marker.after as { key?: string }).key ?? '').sort())
-      .toEqual(['', `redact-earlier:${erasure}:${skip!.id}`]);
+      .toEqual(['', key]);
+    const again = (await f.audits(redactionQueuedAction)).find(marker => marker.id !== f.marker.id)!;
+    const [next, ...more] = (await database.forGym(f.gymId, tx => tx.select().from(jobRows).where(eq(jobRows.name, redactCustomerJob))))
+      .filter(row => row.status === 'pending');
+    expect(more).toEqual([]);
+    expect((next!.payload as { value: unknown }).value).toEqual({ customerId: f.customerId, erasure, marker: again.id });
+    expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).toEqual([again.id]);
+    // A second sweep queues and resets nothing: the new marker handles the erasure.
+    expect(await f.sweep()).toBe(0);
+    // Once the new job runs out of attempts, the sweep resets it, not the first one.
+    await database.forGym(f.gymId, tx => tx.update(jobRows).set({ status: 'failed', attempts: 12, runAt: f.recoveryClock.now() })
+      .where(eq(jobRows.id, next!.id)));
+    f.recoveryClock.advance(billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(1);
+    const [reset] = await database.forGym(f.gymId, tx => tx.select().from(jobRows).where(eq(jobRows.id, next!.id)));
+    expect(reset).toMatchObject({ status: 'pending', attempts: 0 });
+    expect(await f.row()).toMatchObject({ status: 'failed' });
+    expect(await f.audits(customerRedactionResetAction)).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: again.id })]);
   });
   /** The sweep's first marker and job, a household that can link its customer, and a guarded redaction job handler. */
   async function linkable() {
