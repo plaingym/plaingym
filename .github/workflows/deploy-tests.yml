@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The deploy shell tests (deploy/test/*.sh) for a task branch that changes deploy/, so a failure shows on that
+# branch. Image checks runs the same tests where it builds the image; no image is built here.
+name: Deploy tests
+on:
+  push:
+    branches: ['task/**']
+    paths: ['deploy/**']
+permissions:
+  contents: read
+concurrency:
+  group: deploy-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+      - name: Test update orchestration
+        run: sudo sh deploy/test/update.sh
+      - name: Test automatic patch updates
+        run: sudo sh deploy/test/patch.sh
+      - name: Test updates across a rollback floor
+        run: sudo sh deploy/test/floor.sh
+      - name: Test key rotation orchestration
+        run: sudo sh deploy/test/rotate-key.sh
+      - name: Test the release scripts
+        run: sh deploy/test/release.sh
+      - name: Test rollback by digest
+        run: sudo sh deploy/test/rollback.sh
+      - name: Test install and bootstrap checks
+        run: sudo sh deploy/test/install.sh

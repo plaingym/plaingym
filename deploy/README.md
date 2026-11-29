@@ -908,6 +908,11 @@ sudo sh deploy/test/rotate-key.sh
 node deploy/test/smoke.mjs IMAGE
 ```
 
+Image checks runs the shell tests in `deploy/test/` on both CPU architectures
+(the release and rollback tests on amd64 only) where it builds the image. A push
+to a `task/**` branch that changes a file under `deploy/` runs them all once, on
+amd64 and with no image build, in the **Deploy tests** workflow.
+
 ## Releases
 
 Use `pnpm release` (or `pnpm release 1.0.0` for the first public release) to prepare

@@ -1,12 +1,139 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { retryableRequest, retryNetworkChange } from './retry.mjs';
+import { openHealthPage, retryableRequest, retryNetworkChange, watchRequests } from './retry.mjs';
 
 const failure = (path = '/api/members') => ({ path, method: 'GET', error: 'net::ERR_NETWORK_CHANGED' });
 function state(extra = {}) {
   return { method: 'GET', path: '/api/members', failedRequests: [], errors: [], pause: async () => {}, ...extra };
 }
+const origin = 'https://gym.localhost';
+const closed = 'net::ERR_CONNECTION_CLOSED';
+
+/** A watched page whose requests the test sends, answers and fails, emitting Playwright's events. */
+function walk() {
+  const page = new EventEmitter(), mainFrame = {};
+  page.mainFrame = () => mainFrame;
+  const options = state({ path: '/admin' });
+  const pending = watchRequests(page, options);
+  const send = (path, { navigation = false, frame = mainFrame } = {}) => {
+    const request = { url: () => origin + path, method: () => 'GET', isNavigationRequest: () => navigation, frame: () => frame };
+    page.emit('request', request);
+    return request;
+  };
+  const answer = (request, status = 200) => {
+    const response = { url: request.url, status: () => status, ok: () => status < 400, request: () => request };
+    page.emit('response', response);
+    page.emit('requestfinished', request);
+    return response;
+  };
+  const fail = (request, errorText) => {
+    request.failure = () => ({ errorText });
+    page.emit('requestfailed', request);
+  };
+  const open = (path = '/admin') => answer(send(path, { navigation: true }));
+  const waiting = () => [...pending].map(request => new URL(request.url()).pathname);
+  const unrecovered = (first = 0) => options.failedRequests.slice(first).filter(entry => !entry.recovered);
+  return { page, options, send, answer, fail, open, waiting, unrecovered };
+}
+
+test('a request left pending by an abandoned load attempt does not fail the next attempt', async () => {
+  const { options, send, answer, fail, open, waiting, unrecovered } = walk();
+  let calls = 0;
+  await retryNetworkChange(async firstFailure => {
+    if (++calls === 1) {
+      open();
+      send('/api/demo');
+      fail(send('/assets/page.js'), 'net::ERR_NETWORK_CHANGED');
+      throw new Error('page assertion timed out');
+    }
+    assert.deepEqual(waiting(), ['/api/demo']);
+    const navigation = send('/admin', { navigation: true });
+    // The abandoned document is still there while the navigation is on its way.
+    send('/api/session');
+    answer(navigation);
+    answer(send('/assets/page.js'));
+    answer(send('/api/demo'));
+    assert.deepEqual(waiting(), []);
+    assert.deepEqual(unrecovered(firstFailure), []);
+  }, options);
+  assert.equal(calls, 2);
+  assert.deepEqual(unrecovered(), []);
+});
+test('only a new main document drops the requests the page is waiting for', () => {
+  const { send, answer, open, waiting } = walk();
+  open();
+  send('/api/health');
+  answer(send('/frame', { navigation: true, frame: {} }));
+  answer(send('/assets/page.js'));
+  assert.deepEqual(waiting(), ['/api/health']);
+});
+for (const [name, breakRequest, expected] of [
+  ['transport error', ({ fail }, request) => fail(request, 'net::ERR_CONNECTION_RESET'), { method: 'GET', error: 'net::ERR_CONNECTION_RESET' }],
+  ['closed connection', ({ fail }, request) => fail(request, closed), { method: 'GET', error: closed }],
+  ['HTTP error', ({ answer }, request) => answer(request, 500), { status: 500 }],
+]) test(`a request failing on the loaded page still fails the walk: ${name}`, async () => {
+  const page = walk();
+  let calls = 0;
+  await assert.rejects(retryNetworkChange(async firstFailure => {
+    calls++;
+    page.open();
+    breakRequest(page, page.send('/api/dashboard'));
+    assert.deepEqual(page.unrecovered(firstFailure), [], 'page requests succeed');
+  }, page.options), /page requests succeed/);
+  assert.equal(calls, 1);
+  assert.deepEqual(page.unrecovered(), [{ path: '/api/dashboard', ...expected }]);
+});
+
+/** A first navigation that ends with the given errors in turn, then answers. */
+function healthNavigation(errors, { event = true } = {}) {
+  const watched = walk();
+  let calls = 0;
+  watched.page.goto = async url => {
+    assert.equal(url, `${origin}/healthz`);
+    const request = watched.send('/healthz', { navigation: true });
+    const error = errors[calls++];
+    if (!error) return watched.answer(request);
+    if (event) watched.fail(request, error);
+    throw new Error(`page.goto: ${error} at ${url}`);
+  };
+  return { ...watched, calls: () => calls, run: () => openHealthPage(watched.page, origin, watched.options) };
+}
+for (const event of [true, false]) {
+  test(`a first health navigation closed once is retried and passes${event ? '' : ' without its requestfailed event'}`, async () => {
+    const navigation = healthNavigation([closed], { event });
+    await navigation.run();
+    assert.equal(navigation.calls(), 2);
+    assert.deepEqual(navigation.options.failedRequests,
+      [{ path: '/healthz', method: 'GET', error: closed, navigation: true, recovered: true }]);
+  });
+}
+test('a health page that never loads still fails the walk', async () => {
+  const navigation = healthNavigation([closed, closed, closed, closed]);
+  await assert.rejects(navigation.run(), /ERR_CONNECTION_CLOSED/);
+  assert.equal(navigation.calls(), 3);
+  assert.equal(navigation.unrecovered().length, 3);
+});
+test('the first health navigation retries no other transport error', async () => {
+  const navigation = healthNavigation(['net::ERR_CONNECTION_REFUSED']);
+  await assert.rejects(navigation.run(), /ERR_CONNECTION_REFUSED/);
+  assert.equal(navigation.calls(), 1);
+});
+test('a closed connection is retried for no other request', async () => {
+  for (const [path, navigation] of [['/healthz', false], ['/admin', true], ['/api/health', false]]) {
+    for (const event of [true, false]) {
+      let calls = 0;
+      const options = state({ path, navigation });
+      await assert.rejects(retryNetworkChange(async () => {
+        calls++;
+        if (event) options.failedRequests.push({ path, method: 'GET', error: closed, ...(navigation && { navigation }) });
+        throw new Error(closed);
+      }, options), /ERR_CONNECTION_CLOSED/);
+      assert.equal(calls, 1, `${path} ${event}`);
+    }
+  }
+});
 test('retries navigation errors without waiting for a requestfailed event', async () => {
   const options = state({ path: '/healthz' });
   let calls = 0;

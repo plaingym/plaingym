@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
-import { retryableRequest, retryNetworkChange } from './retry.mjs';
+import { openHealthPage, retryNetworkChange, watchRequests } from './retry.mjs';
 
 const pageExpect = expect.configure({ timeout: 15_000 });
 
@@ -18,27 +18,7 @@ export async function readPages({ loopback, port, ids, password, signatureHash, 
     context.setDefaultTimeout(15_000);
     context.setDefaultNavigationTimeout(30_000);
     page = await context.newPage();
-    const pending = new Set();
-    page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) pending.add(request); });
-    page.on('requestfinished', request => pending.delete(request));
-    page.on('requestfailed', request => {
-      pending.delete(request);
-      const url = new URL(request.url());
-      const path = url.pathname + url.search;
-      // Asset GETs can fail during the same network transition and prevent the SPA from mounting.
-      failedRequests.push({ path, method: request.method(), error: request.failure()?.errorText });
-    });
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('response', response => {
-      const url = new URL(response.url());
-      const path = url.pathname + url.search;
-      if (response.status() >= 400) failedRequests.push({ path, status: response.status() });
-      if (response.ok()) {
-        for (const failure of failedRequests) {
-          if (failure.path === path && failure.method === response.request().method() && retryableRequest(failure)) failure.recovered = true;
-        }
-      }
-    });
+    const pending = watchRequests(page, { failedRequests, errors });
     const retry = (method, path, operation) => retryNetworkChange(operation, { method, path, failedRequests, errors });
     const read = path => retry('GET', path, () => page.evaluate(async path => {
       const response = await fetch(path, { signal: AbortSignal.timeout(15_000) });
@@ -46,10 +26,7 @@ export async function readPages({ loopback, port, ids, password, signatureHash, 
     }, path));
     // A static same-origin document cannot redirect while the login cookie is being established.
     // The login SPA may observe the new session and navigate, aborting a concurrent fixture read.
-    await retry('GET', '/healthz', async () => {
-      const response = await page.goto(origin + '/healthz');
-      assert.equal(response.status(), 200, 'initial health navigation succeeds');
-    });
+    await openHealthPage(page, origin, { failedRequests, errors });
     // Fetch in the browser so DNS, TLS, Origin, and secure session cookies all match the running install.
     const login = await retry('POST', '/api/auth/sign-in/email', () => page.evaluate(async ({ password }) => {
       const response = await fetch('/api/auth/sign-in/email', { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json' },

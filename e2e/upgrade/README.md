@@ -97,12 +97,16 @@ The visitor request budget is raised to the End-to-end stack's value for repeate
 page walks; every page API request must still succeed.
 Chromium can invalidate connections when Docker creates a bridge. Explicit fixture
 GETs (including the initial `/healthz` navigation), sign-in and page loads share
-one helper and retry `ERR_NETWORK_CHANGED` at most twice. It checks both rejection
-text and request events, including events delivered just after a fetch rejects.
+one helper and retry `ERR_NETWORK_CHANGED` at most twice. The initial `/healthz`
+navigation, and no other request, also retries `ERR_CONNECTION_CLOSED`. The helper
+checks both rejection text and request events, including events delivered just
+after a fetch rejects.
 Sign-in is the only POST allowed to retry; page reloads are allowed only when
 every new failure is an eligible transport error. All page assertions wait up to
-15 seconds. Each failed URL and method
-must subsequently succeed, and the report records recovered requests.
+15 seconds, including the one for the loaded page's API requests to end. When a new
+document replaces the page, the walk stops waiting for the old one's requests, which
+may never report an end; their reported failures still count. Each failed URL and
+method must subsequently succeed, and the report records recovered requests.
 An HTTP error, timeout, another transport error, or an unrecovered request fails.
 The runner removes its containers, volumes and networks on success or failure and
 reports anything left. The caller owns the image passed to it; the workflow removes

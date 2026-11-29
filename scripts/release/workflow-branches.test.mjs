@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -64,6 +64,18 @@ test('release and upgrade run on next; the other workflows keep their triggers',
   const cla = read('cla.yml');
   assert.ok(!pushesOnNext(`# Checked again on the next run.\n${cla}`));
   assert.ok(pushesOnNext(cla.replace('\non:\n', '\non:\n  push:\n    branches: [next]\n')));
+});
+
+test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, without an image build', () => {
+  const text = read('deploy-tests.yml');
+  assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']", "    paths: ['deploy/**']"]);
+  const commands = (file) => read(file).split('\n').map((line) => line.trim())
+    .filter((line) => /^run: (?:sudo )?sh deploy\/test\/[\w-]+\.sh$/.test(line));
+  assert.deepEqual(commands('deploy-tests.yml'), commands('image.yml'));
+  const scripts = readdirSync(join(root, 'deploy/test')).filter((name) => name.endsWith('.sh')).sort();
+  assert.deepEqual(commands('deploy-tests.yml').map((line) => line.split('/').at(-1)).sort(), scripts);
+  assert.doesNotMatch(text, /docker\/|build-image|docker build/);
+  assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
 });
 
 test('Memory reuses only a run whose memory job passed', () => {
