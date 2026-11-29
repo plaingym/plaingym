@@ -102,10 +102,16 @@ So are a join or drop-in waiver signer's name (over 200 characters is also refus
 and a guardian's relationship (over 100), and the drop-in step checks them before
 it signs anything. Both drop-in forms and the private lesson page check their
 signers before admitting, so a refused signer leaves no admission behind: the
-native `POST /drop-in` form checks them itself, and the browser drop-in form and
-the private lesson page send them to `POST /drop-in/signatures` as `signers`
-(one per signature, in order), which refuses a bad one with 400 before it
-records or reserves anything. `signers` is optional: an admission without it (a
+native `POST /drop-in` form checks them itself and passes them to the admission,
+and the browser drop-in form and the private lesson page send them to
+`POST /drop-in/signatures` as `signers` (one per signature, in order), which
+refuses a bad one with 400 before it records or reserves anything. The admission
+also refuses a `self` signer for a visitor under 18 by the gym's local date
+(the admission requires a birthday) with the guardian error, "A guardian must sign for this
+member", before it records or reserves anything. The browser drop-in and private
+lesson forms show a message naming the signer fields for either refusal (and for
+the same refusals from the signing step), instead of the generic failure.
+`signers` is optional: an admission without it (a
 drop-in or private lesson page loaded before the field existed) is admitted as
 before, and its signers are checked when it is used. The staff notice
 collapses any run of whitespace in a stored value to one space, so each value

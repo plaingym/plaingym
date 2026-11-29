@@ -26,7 +26,10 @@ function load(values: Record<string, string>, answers: ((path: string) => { stat
     querySelector: (selector: string) => selector === '[data-privates-submit]' ? submit : null,
     querySelectorAll: (selector: string) => selector === 'canvas' ? pads.map(pad => pad.pad) : selector === '[data-waiver]' ? waivers : [],
     addEventListener: (_name: string, listener: Listener) => { onSubmit = listener; } };
-  const document = { querySelector: (selector: string) => selector === '[data-privates-form]' ? form : null,
+  // Each hidden message span answers with its own key, so the feedback shows which message the script chose.
+  const message = (selector: string) => /^\[data-message="(\w+)"\]$/.exec(selector)?.[1];
+  const document = { querySelector: (selector: string) => selector === '[data-privates-form]' ? form
+    : message(selector) ? { textContent: message(selector) } : null,
     getElementById: (id: string) => elements[id] ?? null, createElement: () => ({ textContent: '' }) };
   class FormData { get(name: string) { return values[name] ?? null; } }
   const reads: string[] = [], posts: { path: string; body: Record<string, unknown> }[] = [];
@@ -39,7 +42,7 @@ function load(values: Record<string, string>, answers: ((path: string) => { stat
   const assign = vi.fn();
   new Function('document', 'window', 'fetch', 'FormData', privatesBrowserScript)(document, { location: { assign } }, fetch, FormData);
   for (const pad of pads) pad.draw();
-  return { reads, posts, assign, submit: () => onSubmit!({ preventDefault() {} }) };
+  return { reads, posts, assign, feedback: elements.feedback!, submit: () => onSubmit!({ preventDefault() {} }) };
 }
 
 const visitor = { contactName: 'Alex Contact', email: 'visitor@example.invalid', firstName: 'New', lastName: 'Visitor', dateOfBirth: '1990-01-02',
@@ -94,5 +97,20 @@ describe('the private lesson booking script', () => {
     expect(page.posts[1]!.body.signers).toEqual(corrected);
     expect(waiverSigners(page.posts[2]!)).toEqual(corrected);
     expect(page.assign).toHaveBeenCalledWith('/privates/return');
+  });
+
+  it('names the signer fields when the admission refuses a signer', async () => {
+    const page = load(visitor, () => ({ status: 400, body: { error: { code: 'invalid_request', message: 'Invalid signer' } } }));
+    await page.submit();
+    expect(page.feedback.textContent).toBe('signerRefused');
+  });
+
+  it('names the guardian rule when the booking refuses a signer, and keeps the admission it has', async () => {
+    const page = load(visitor, path => path === '/drop-in/signatures' ? { status: 200, body: images }
+      : { status: 400, body: { error: { code: 'invalid_request', message: 'A guardian must sign for this member' } } });
+    await page.submit();
+    expect(page.feedback.textContent).toBe('guardianRequired');
+    await page.submit();
+    expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures', '/api/public/privates/bookings', '/api/public/privates/bookings']);
   });
 });

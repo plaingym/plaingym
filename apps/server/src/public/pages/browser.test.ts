@@ -23,7 +23,9 @@ function load(values: Record<string, string>, answers: ((path: string) => { stat
     querySelector: (selector: string) => selector === 'button[type=submit]' ? submit : null,
     querySelectorAll: (selector: string) => selector === 'canvas' ? pads.map(pad => pad.pad) : selector === '[data-waiver]' ? waivers : [],
     addEventListener: (_name: string, listener: Listener) => { onSubmit = listener; } };
-  const document = { querySelector: (selector: string) => selector === '[data-public-form]' ? form : null, getElementById: () => feedback };
+  // Each hidden message span answers with its own key, so the feedback shows which message the script chose.
+  const document = { querySelector: (selector: string) => selector === '[data-public-form]' ? form
+    : /^\[data-message="(\w+)"\]$/.exec(selector) ? { textContent: /^\[data-message="(\w+)"\]$/.exec(selector)![1] } : null, getElementById: () => feedback };
   class FormData { get(name: string) { return values[name] ?? null; } }
   const posts: { path: string; body: Record<string, unknown> }[] = [];
   const fetch = vi.fn(async (path: string, init: { body: string }) => {
@@ -64,5 +66,27 @@ describe('the browser drop-in script', () => {
     expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures', '/api/public/drop-in', '/api/public/drop-in']);
     expect((page.posts[2]!.body.waivers as { signer: unknown }[])[0]).toMatchObject({ signer: { kind: 'self', name: 'Corrected Visitor' } });
     expect(page.assign).toHaveBeenCalledWith('/drop-in/received');
+  });
+  it.each([
+    ['Invalid signer', 'signerRefused'],
+    ["Check the signer's name and relationship.", 'signerRefused'],
+    ['A guardian must sign for this member', 'guardianRequired'],
+    ['Invalid request', 'failed'],
+  ])('shows the message for an admission refused with %s', async (said, key) => {
+    const page = load(visitor, () => ({ status: 400, body: { error: { code: 'invalid_request', message: said } } }));
+    await page.submit();
+    expect(page.feedback.textContent).toBe(key);
+    expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures']);
+  });
+  it('names the guardian rule when the drop-in refuses a signer after the admission', async () => {
+    const page = load(visitor, path => path === '/drop-in/signatures' ? { status: 200, body: images }
+      : { status: 400, body: { error: { code: 'invalid_request', message: 'A guardian must sign for this member' } } });
+    await page.submit();
+    expect(page.feedback.textContent).toBe('guardianRequired');
+  });
+  it('still shows the conflict message for a 409', async () => {
+    const page = load(visitor, () => ({ status: 409, body: { error: { code: 'conflict', message: 'Changed' } } }));
+    await page.submit();
+    expect(page.feedback.textContent).toBe('conflict');
   });
 });

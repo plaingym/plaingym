@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { publicCopyScript } from '../../demo/copy.page.js';
+import { waiverValidation } from '../../areas/waivers/messages.js';
+/** The 400 messages of a refused waiver signer, by the message key that names the signer fields for them. */
+const signerRefusals = { signerRefused: ['Invalid signer', waiverValidation('signerDetails')], guardianRequired: [waiverValidation('guardian')] };
 /**
- * The message key for a refused public form post, shared by the join and drop-in scripts. A 429 is worth retrying at
- * once only for a momentarily full queue (the busy reason, `core/errors.ts`); any other is a limit for now.
+ * The message key for a refused public form post, shared by the join, drop-in and private lesson scripts. A 400 for a
+ * refused signer, by its message, maps to `signerRefused` or `guardianRequired` (a page without a span for them shows
+ * `failed`); any other 400 is `failed`. A 429 is worth retrying at once only for a momentarily full queue (the busy
+ * reason, `core/errors.ts`); any other is a limit for now.
  */
 export const refusalScript = publicCopyScript + String.raw`
   async function refusal(response) {
     if (await demoCopyPrompt(response)) return 'failed';
+    if (response.status === 400) {
+      const said = (await response.clone().json().catch(() => null))?.error?.message;
+      for (const [key, texts] of Object.entries(${JSON.stringify(signerRefusals)})) if (texts.includes(said)) return key;
+      return 'failed';
+    }
     if (response.status === 409) return 'conflict';
     if (response.status !== 429) return 'failed';
     const reason = (await response.json().catch(() => null))?.error?.details?.reason;

@@ -19,6 +19,7 @@ import { createPublicPrivatesService, privatesContinuations, privatesVisitorCook
 import { createPublicPrivatesRoutes } from './privates.routes.js';
 import { createPublicIntakeCeiling } from '../../core/rate-limit-intake.js';
 import type { SharedRateLimitStore } from '../../core/rate-limit.js';
+import pagesText from '../../../../../locales/en/public/pages.json' with { type: 'json' };
 
 const db = useTestDatabase(), png = demoSignaturePng();
 beforeEach(() => clearJobs(db));
@@ -191,6 +192,33 @@ describe('waivers at booking', () => {
     const images = (await valid.json() as { data: Record<string, unknown>[] }).data;
     const response = await f.book(f.request({ waivers: images.map((image, i) => ({ ...image, signer: signers[i], consent: true })) }));
     expect(response.status, await response.clone().text()).toBe(201);
+  });
+
+  it('refuses an admission with a self signer for a student who needs a guardian before admitting anything, so the guardian retry still books', async () => {
+    // Room for exactly one participant, so an admission the refusal left behind would block the valid retry.
+    const f = await publicFixture({ waivers: true, templates: 2, reserveIntake: createPublicIntakeCeiling({ participants: 1 }) });
+    const member = { ...f.student, dateOfBirth: '2015-06-01' };
+    const admission = { contact: f.contact, member, honeypot: '',
+      signatures: f.templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64: png.toString('base64') })) };
+    const before = await f.people();
+    const refused = await f.call('/drop-in/signatures', { method: 'POST', body: { ...admission,
+      signers: [{ kind: 'self', name: 'Alex Visitor' }, { kind: 'self', name: 'Alex Visitor' }] } });
+    expect(refused.status).toBe(400); expect(await refused.text()).toContain('A guardian must sign for this member');
+    const after = await f.people();
+    for (const table of ['members', 'homes', 'leads', 'signatures', 'audits'] as const) expect(after[table]).toHaveLength(before[table].length);
+    const signers = [0, 1].map(() => ({ kind: 'guardian', name: 'Parent', relationship: 'Mother' }));
+    const valid = await f.call('/drop-in/signatures', { method: 'POST', body: { ...admission, signers } });
+    expect(valid.status, await valid.clone().text()).toBe(200);
+    const images = (await valid.json() as { data: Record<string, unknown>[] }).data;
+    const response = await f.book(f.request({ member, waivers: images.map((image, i) => ({ ...image, signer: signers[i], consent: true })) }));
+    expect(response.status, await response.clone().text()).toBe(201);
+  });
+
+  it('names the signer refusals on the private lesson page', async () => {
+    const f = await publicFixture({ waivers: true, templates: 1 }), html = await (await f.call('/privates')).text();
+    const escaped = (key: 'signerRefused' | 'guardianRequired') => pagesText[key].replaceAll('&', '&amp;').replaceAll("'", '&#39;');
+    expect(html).toContain(`data-message="signerRefused">${escaped('signerRefused')}</span>`);
+    expect(html).toContain(`data-message="guardianRequired">${escaped('guardianRequired')}</span>`);
   });
 
   it('keeps the source of an admission\'s lead that staff changed before the booking', async () => {

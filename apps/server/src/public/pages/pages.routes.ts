@@ -131,7 +131,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
             if (!(file instanceof File) || !file.size || file.size > 256 * 1024 || value(`waiver-${i}-consent`) !== 'on') throw new AppError('invalid_request', 'Signature and consent required');
             return { templateId: value(`waiver-${i}-template`), templateVersion: Number(value(`waiver-${i}-version`)), pngBase64: Buffer.from(await file.arrayBuffer()).toString('base64') };
           }));
-          const images = await config.service.admit(context.gym.gymId, { ...input, signatures }, context.gym.timezone);
+          const images = await config.service.admit(context.gym.gymId, { ...input, signatures, signers }, context.gym.timezone);
           await config.service.dropIn(context.gym.gymId, { ...input, waivers: images.data.map((image, i) => ({ ...image,
             signer: signers[i], consent: true })) }, context.gym.timezone, context.clientIp ?? 'unknown', context.requestId);
         }

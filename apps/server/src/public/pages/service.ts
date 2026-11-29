@@ -14,7 +14,8 @@ import { readGymSettings } from '../../areas/settings/settings.js';
 import { readGymAndModuleSettings } from '../../areas/settings/module-settings.js';
 import { recordLeadIntake } from '../../areas/leads/intake.js';
 import { signedLinkWaiversComplete, type WaiversService } from '../../areas/waivers/waivers.js';
-import { validateSignatureImage } from '../../areas/waivers/snapshot.js';
+import { needsGuardian, validateSignatureImage } from '../../areas/waivers/snapshot.js';
+import { waiverValidation } from '../../areas/waivers/messages.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs } from './pages.cleanup.js';
@@ -59,7 +60,7 @@ export async function serveGymImage(uploads: Uploads, gymId: string, key: string
  * Each signer's name and a guardian's relationship, with the bounds the join form applies, checked before
  * anything is read or signed. A line break would otherwise be stored in the signature. The native drop-in form
  * runs it before admitting, and admission runs it on the signers the browser drop-in sends with it, so a refused
- * signer leaves no admission behind.
+ * signer leaves no admission behind. Admission also refuses a `self` signer for a visitor who needs a guardian.
  */
 export function checkSigners(waivers: readonly { signer: c.WaiverSigner }[]) {
   const bad = (value: string, max: number) => value.trim().length > max || hasControlCharacter(value);
@@ -275,8 +276,11 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     },
     async admit(gymId: string, body: unknown, timezone: string) {
       const input = c.publicAdmissionSchema.parse(body); applicant(input, timezone);
-      // Signers sent with the admission are refused here, before anything is reserved or written.
+      // Signers sent with the admission, and the guardian rule for them, are refused here, before anything is
+      // reserved or written.
       if (input.signers) checkSigners(input.signers.map(signer => ({ signer })));
+      if (input.signers && needsGuardian(input.member.dateOfBirth, clock.now(), timezone) && input.signers.some(signer => signer.kind !== 'guardian'))
+        throw new AppError('invalid_request', waiverValidation('guardian'));
       await current(gymId, input.signatures);
       const images = input.signatures.map(s => Buffer.from(s.pngBase64, 'base64'));
       images.forEach(validateSignatureImage);

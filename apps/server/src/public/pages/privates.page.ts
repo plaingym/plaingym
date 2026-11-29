@@ -94,8 +94,10 @@ export function privatesPage(input: PrivatesPageInput) {
     h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
     h('button', { type: 'submit', class: button, hidden: true, disabled: true, 'data-privates-submit': true }, text('submit')),
     ...['busy', 'failed', 'timeTaken', 'timeUnavailable', 'membersOnly', 'waiversRequired', 'paymentMode', 'checkoutUnavailable', 'limited',
-      'intakeLimited', 'retry', 'conflict', 'signatureRequired', 'chooseDate', 'chooseTime', 'loadingTimes', 'noTimes', 'timesFailed']
-      .map(key => h('span', { hidden: true, 'data-message': key }, ['conflict', 'signatureRequired'].includes(key) ? pages(key) : text(key))));
+      'intakeLimited', 'retry', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'chooseDate', 'chooseTime', 'loadingTimes',
+      'noTimes', 'timesFailed']
+      .map(key => h('span', { hidden: true, 'data-message': key },
+        ['conflict', 'signatureRequired', 'signerRefused', 'guardianRequired'].includes(key) ? pages(key) : text(key))));
   return layout(input, title, h('div', { class: 'space-y-6' }, h('p', null, text('intro')), prices, form, pageScript()));
 }
 
