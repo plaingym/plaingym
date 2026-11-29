@@ -166,6 +166,20 @@ included, carries `coverRequest`: the open request (its ID, the requesting profi
 name, the note and when it was made) or `null`. A list reads its page's requests in one query, and
 audit snapshots never include it. Materialization never creates or copies requests.
 
+In the session dialog a class with an open request shows a **Needs cover** badge beside its status,
+who asked and when (a date in the gym's timezone), and the note; the calendar marks a scheduled
+class with one the same way. **Ask for cover**, with an optional note for the other coaches, is
+offered on a scheduled class that has a coach, no request and hasn't started, to that coach, an
+admin or an owner. **Cover this class** is offered on a request before the start to a viewer with
+`schedule.manage` and a staff profile other than the requester's. **Withdraw request** is offered to
+the requester, an admin or an owner, also after the start. Front desk sees none of these buttons.
+Each success shows the answered session. A `cover_not_open` refusal says another coach took the
+class or the request was withdrawn and reads the session again, and a `session_started` one says the
+session has started and hides **Ask for cover** and **Cover this class**.
+`/admin/schedule?session=<id>`, or `/admin/schedule#session-<id>` (the form the dashboard tile
+links), opens that class's week and dialog; a class that can't be read leaves this week with "That
+class wasn't found." Closing the dialog drops the link from the address.
+
 The existing area route/job barrels load `schedule.routes.ts` and
 `schedule.jobs.ts`. Notification delivery uses the announcements area's
 cancellation and restore notices, which the runtime configures (see its README); ordinary

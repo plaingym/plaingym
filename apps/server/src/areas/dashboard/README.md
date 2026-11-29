@@ -18,6 +18,11 @@ A provider error fails the request; no internal error text is rendered by the pa
 The billing endpoint and panel use the same registry (see `billing.README.md`).
 `leads.ts` provides the `leads.follow-ups-due` extension widget for staff with
 `leads.manage` (see `areas/leads/README.md`).
+`cover.ts` provides `schedule.cover-requests` for staff with `schedule.manage`: the
+count of open cover requests on scheduled classes that haven't started, with up to
+20 of them, soonest first, each labelled with the class's name and local start and
+linking to `/admin/schedule#session-<id>`, which opens the class (see
+`areas/schedule/README.md`).
 
 Mat widgets use area services and indexed last-visit reads. Active membership means member status
 `active`. Not-seen includes active members whose last visit (class or open mat) was

@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states
 import { DashboardWidgets } from './widgets.js';
 import { BillingDashboardPanel, billingWidgetViews } from './billing.widgets.js';
 import { leadsWidgetViews } from './leads.widgets.js';
+import { scheduleWidgetViews } from './schedule.widgets.js';
 import { GettingStarted } from './getting-started.js';
 
 const label = (key: string) => t('dashboard/dashboard:' + key);
@@ -30,7 +31,7 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
     {query.data && !query.isError && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0)) && <GettingStarted gymId={gymId} roles={roles}/>}
     {query.isPending ? <LoadingState label={label('loading')}/> : query.isError ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : query.data.widgets.length === 0 ? <EmptyState title={label('empty')} description={label('emptyHelp')}/>
-      : <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={[...billingWidgetViews, ...leadsWidgetViews]}/>}
+      : <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews]}/>}
     {canStaff(roles, 'billing.read') && <BillingDashboardPanel timezone={timezone} gymId={gymId} roles={roles}/>}
   </Page>;
 }

@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createWebRegistries, type StaffRole } from '@plaingym/shared';
 import type { ClassSession, ClassTemplate } from '@plaingym/shared/contracts';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import type { ScheduleOptions } from './session.js';
 import { api } from '../../lib/api.js';
 import { useBootstrap } from '../../app/context.js';
@@ -15,6 +15,7 @@ import { createRegistries, type ExtensionView } from '../../lib/registries.js';
 import { usePublishSessionCounts, useSessionChanged, useSessionCounts } from '../../lib/session-summary.js';
 import { SchedulePage, SessionDetail, SessionForm, SessionPanels } from './page.js';
 import { ClassEditor } from './editor.js';
+import { AgendaView, WeekView } from './views.js';
 import { calendarDate, calendarInstant, localTime, shiftDate, weekStart } from './calendar.js';
 vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
 vi.mock('../../lib/api.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../../lib/api.js')>(), api: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() } }));
@@ -716,5 +717,188 @@ describe('weekly class capacity and the coach hint', () => {
     expect(screen.queryByText(coachesHelpAsk)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Open Staff' })).toBeNull();
     expect(screen.getAllByLabelText('Coach').find(element => element.tagName === 'SELECT')!.hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+describe('class cover', () => {
+  const coachId = '00000000-0000-7000-8000-000000000003', otherId = '00000000-0000-7000-8000-000000000004';
+  const requestId = '00000000-0000-7000-8000-000000000005';
+  // Starts the evening after the test clock's day.
+  const upcoming: ClassSession = { ...session, startsAt: '2026-03-03T23:00:00Z', endsAt: '2026-03-04T00:00:00Z',
+    cancelBefore: '2026-03-03T22:00:00Z', coachId, coverRequest: null };
+  // 02:00 UTC on 2 March is still 1 March in the gym's timezone.
+  const request = { id: requestId, requestedBy: { id: coachId, name: 'Sam Coach' }, note: 'Away at a seminar.\nThanks!', createdAt: '2026-03-02T02:00:00Z' };
+  const asked: ClassSession = { ...upcoming, coverRequest: request };
+  const names = ['Ask for cover', 'Cover this class', 'Withdraw request'] as const;
+  const offered = () => names.filter(name => screen.queryByRole('button', { name }));
+  type Post = Awaited<ReturnType<typeof api.POST>>;
+  type Get = Awaited<ReturnType<typeof api.GET>>;
+  const answers = (data: ClassSession) => vi.mocked(api.POST).mockResolvedValue({ response: new Response(), data: { data } } as Post);
+  const refuses = (reason: string) => vi.mocked(api.POST).mockResolvedValue({ response: new Response(null, { status: 409 }),
+    error: { error: { code: 'conflict', details: { reason: [reason] } } } } as Post);
+  /** The dialog's content as the page holds it: each saved answer becomes the shown session. */
+  function Detail({ initial, roles, onSaved }: { initial: ClassSession; roles: StaffRole[]; onSaved: (next: ClassSession) => void }) {
+    const [value, setValue] = useState(initial);
+    return <SessionDetail session={value} options={options} roles={roles} enabledModules={[]} registries={createRegistries()}
+      onSaved={next => { setValue(next); onSaved(next); }}/>;
+  }
+  function open(value: ClassSession, role: StaffRole, staffProfileId: string | null, onSaved = vi.fn()) {
+    cleanup(); bootstrap([role], id, staffProfileId);
+    render(<Detail initial={value} roles={[role]} onSaved={onSaved}/>);
+    return onSaved;
+  }
+
+  it('lets the session coach ask with a note, then shows the request', async () => {
+    answers(asked);
+    const onSaved = open(upcoming, 'coach', coachId);
+    expect(offered()).toEqual(['Ask for cover']);
+    expect(screen.queryByText('Needs cover')).toBeNull();
+    const note = screen.getByLabelText('Note for the other coaches');
+    expect(note.getAttribute('maxlength')).toBe('500');
+    fireEvent.change(note, { target: { value: request.note } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for cover' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(asked));
+    expect(api.POST).toHaveBeenCalledWith('/api/schedule/sessions/{id}/cover-request', { params: { path: { id } }, body: { note: request.note } });
+    expect(screen.getByRole('status').textContent).toBe('Cover requested. Other coaches can now take this class.');
+    expect(screen.getByText('Needs cover')).toBeDefined();
+    expect(screen.getByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeDefined();
+    const shown = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === request.note);
+    expect(shown.className).toContain('whitespace-pre-wrap');
+    expect(offered()).toEqual(['Withdraw request']);
+  });
+  it('asks without a note when the box is blank', async () => {
+    answers({ ...asked, coverRequest: { ...request, note: null } });
+    const onSaved = open(upcoming, 'owner', null);
+    fireEvent.change(screen.getByLabelText('Note for the other coaches'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for cover' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.POST).toHaveBeenCalledWith('/api/schedule/sessions/{id}/cover-request', { params: { path: { id } }, body: {} });
+  });
+  it.each([
+    ['the session coach', 'coach', coachId, ['Ask for cover'], ['Withdraw request']],
+    ['another coach', 'coach', otherId, [], ['Cover this class']],
+    ['a coach without a profile', 'coach', null, [], []],
+    ['an admin with a profile', 'admin', otherId, ['Ask for cover'], ['Cover this class', 'Withdraw request']],
+    ['an admin without a profile', 'admin', null, ['Ask for cover'], ['Withdraw request']],
+    ['an owner who asked', 'owner', coachId, ['Ask for cover'], ['Withdraw request']],
+    ['front desk', 'front_desk', otherId, [], []],
+    ['front desk as the session coach', 'front_desk', coachId, [], []],
+  ] as const)('offers %s the cover actions their role allows', (_who, role, profileId, before, after) => {
+    open(upcoming, role, profileId);
+    expect(offered()).toEqual(before);
+    open(asked, role, profileId);
+    expect(offered()).toEqual(after);
+    // Everyone who can open the class sees that it needs cover.
+    expect(screen.getByText('Needs cover')).toBeDefined();
+  });
+  it('offers no request on a class without a coach or a cancelled one', () => {
+    open({ ...upcoming, coachId: null }, 'owner', null);
+    expect(offered()).toEqual([]);
+    open({ ...upcoming, status: 'cancelled' }, 'owner', null);
+    expect(offered()).toEqual([]);
+    // Cancelling withdraws the request, so a cancelled class answered with one still can't be taken.
+    open({ ...asked, status: 'cancelled' }, 'coach', otherId);
+    expect(offered()).toEqual([]);
+  });
+  it.each([
+    ['Cover this class', '/api/schedule/sessions/{id}/cover', otherId, "You're now coaching this class."],
+    ['Withdraw request', '/api/schedule/sessions/{id}/cover-request/withdraw', coachId, 'Cover request withdrawn.'],
+  ])('%s names the open request and reports success', async (button, path, profileId, notice) => {
+    const next = { ...upcoming, coachId: otherId, revision: 5 };
+    answers(next);
+    const onSaved = open(asked, 'coach', profileId);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(next));
+    expect(api.POST).toHaveBeenCalledWith(path, { params: { path: { id } }, body: { requestId } });
+    expect(screen.getByRole('status').textContent).toBe(notice);
+    expect(screen.queryByText('Needs cover')).toBeNull();
+  });
+  it.each([['Cover this class', otherId], ['Withdraw request', coachId]])('%s explains a request that is no longer open and reads the session again', async (button, profileId) => {
+    refuses('cover_not_open');
+    const taken = { ...upcoming, coachId: otherId, revision: 5 };
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: taken } } as Get);
+    const onSaved = open(asked, 'coach', profileId);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(taken));
+    expect(screen.getByRole('status').textContent).toBe('Another coach took this class, or the request was withdrawn.');
+    expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } } });
+    expect(screen.queryByText('Needs cover')).toBeNull();
+  });
+  it.each([[upcoming, 'Ask for cover', coachId], [asked, 'Cover this class', otherId]])('hides asking and covering once the server says the class started (%#)', async (value, button, profileId) => {
+    refuses('session_started');
+    const onSaved = open(value, 'coach', profileId);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('This session has started and cannot be cancelled.'));
+    expect(offered()).toEqual([]);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+  it('shows the usual conflict message for any other refusal and keeps the typed note', async () => {
+    refuses('cover_already_requested');
+    const onSaved = open(upcoming, 'coach', coachId);
+    fireEvent.change(screen.getByLabelText('Note for the other coaches'), { target: { value: 'Draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for cover' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('This record changed or is in use. Reload before trying again.'));
+    expect((screen.getByLabelText('Note for the other coaches') as HTMLTextAreaElement).value).toBe('Draft');
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+  it('shows a started class its request, which can only be withdrawn', () => {
+    vi.setSystemTime(new Date('2026-03-04T15:00:00Z'));
+    open(asked, 'admin', otherId);
+    expect(screen.getByText('Needs cover')).toBeDefined();
+    expect(screen.getByText('Sam Coach asked for cover on Mar 1, 2026.')).toBeDefined();
+    expect(offered()).toEqual(['Withdraw request']);
+    open(asked, 'coach', otherId);
+    expect(offered()).toEqual([]);
+    open(upcoming, 'coach', coachId);
+    expect(offered()).toEqual([]);
+  });
+  it.each([['week', WeekView], ['agenda', AgendaView]] as const)('marks a scheduled class needing cover on the %s calendar', (_name, View) => {
+    render(<View week="2026-03-02" today="2026-03-02" options={options} onOpen={vi.fn()}
+      sessions={[{ ...asked, name: 'Waiting class' }, { ...upcoming, id: otherId, name: 'Covered class' },
+        { ...asked, id: requestId, name: 'Cancelled class', status: 'cancelled' }]}/>);
+    const chip = (name: RegExp) => screen.getByRole('button', { name }).textContent;
+    expect(chip(/Waiting class/)).toContain('Needs cover');
+    expect(chip(/Covered class/)).not.toContain('Needs cover');
+    expect(chip(/Cancelled class/)).not.toContain('Needs cover');
+  });
+  describe('a link to one class', () => {
+    const later: ClassSession = { ...asked, name: 'Later class', startsAt: '2026-03-24T22:00:00Z', endsAt: '2026-03-24T23:00:00Z', cancelBefore: '2026-03-24T21:00:00Z' };
+    const week = () => (screen.getByLabelText('Week of') as HTMLInputElement).value;
+    const address = () => window.location.pathname + window.location.search + window.location.hash;
+    function serve(found: boolean) {
+      const load = vi.mocked(api.GET).getMockImplementation()!;
+      vi.mocked(api.GET).mockImplementation((...args) => (args[0] as string) === '/api/schedule/sessions/{id}'
+        ? Promise.resolve((found ? { response: new Response(), data: { data: later } } : { response: new Response(null, { status: 404 }) }) as Get)
+        : load(...args));
+    }
+    afterEach(() => window.history.replaceState(null, '', '/'));
+    it.each([`/admin/schedule?session=${id}`, `/admin/schedule#session-${id}`])('opens the class\'s week and dialog from %s, and forgets it on closing', async link => {
+      window.history.replaceState(null, '', link); serve(true);
+      render(<SchedulePage/>);
+      expect(await screen.findByRole('dialog', { name: 'Later class' })).toBeDefined();
+      expect(week()).toBe('2026-03-23');
+      expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', expect.objectContaining({ params: { path: { id } } }));
+      const listed = (vi.mocked(api.GET).mock.calls as unknown as [string, { params: { query: { from: string } } }][])
+        .filter(([path]) => path === '/api/schedule/sessions').map(([, init]) => init.params.query.from);
+      expect(listed).toEqual(['2026-03-23T04:00:00.000Z']);
+      expect(screen.queryByText("That class wasn't found.")).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(address()).toBe('/admin/schedule');
+      expect(week()).toBe('2026-03-23');
+    });
+    it('shows this week and says when the class is not found', async () => {
+      window.history.replaceState(null, '', `/admin/schedule?session=${otherId}`); serve(false);
+      render(<SchedulePage/>);
+      expect(await screen.findByText("That class wasn't found.")).toBeDefined();
+      expect(week()).toBe('2026-03-02');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(await screen.findByRole('button', { name: /Evening class/ })).toBeDefined();
+    });
+    it('reads no single class without a link', async () => {
+      render(<SchedulePage/>);
+      await screen.findByRole('button', { name: /Evening class/ });
+      expect((vi.mocked(api.GET).mock.calls as unknown as [string][]).map(([path]) => path)).not.toContain('/api/schedule/sessions/{id}');
+      expect(week()).toBe('2026-03-02');
+    });
   });
 });

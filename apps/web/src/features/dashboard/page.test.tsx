@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { StaffRole } from '@plaingym/shared';
 import type { MatDashboardWidget } from '@plaingym/shared/contracts';
@@ -65,6 +65,25 @@ describe('dashboard page', () => {
     bootstrap(['front_desk']); start();
     await screen.findByRole('heading', { name: 'Active members' });
     expect(screen.queryByRole('heading', { name: 'Promotion ready' })).toBeNull();
+  });
+  it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows %s the classes needing cover only with schedule management', async role => {
+    bootstrap([role]);
+    const classHref = '/admin/schedule#session-' + memberId;
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, widgets: [widgets[0]!,
+      { id: 'schedule.cover-requests', titleKey: 'schedule/schedule:coverTile.title', status: 'ready', kind: 'count', count: 21,
+        items: [{ label: 'Fundamentals · 2026-12-03 18:00', href: classHref }] },
+    ] } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    await screen.findByRole('heading', { name: 'Active members' });
+    if (role === 'front_desk') {
+      expect(screen.queryByRole('region', { name: 'Classes needing cover' })).toBeNull();
+      return;
+    }
+    const card = within(screen.getByRole('region', { name: 'Classes needing cover' }));
+    expect(card.getByText('Classes whose coach asked for cover. Open one to take it.')).toBeDefined();
+    expect(card.getByRole('link', { name: 'Fundamentals · 2026-12-03 18:00' }).getAttribute('href')).toBe(classHref);
+    expect(card.getByText('Showing 1 of 21.')).toBeDefined();
+    expect(card.getByRole('link', { name: 'Schedule' }).getAttribute('href')).toBe('/admin/schedule');
   });
   it('denies portal-only identities before fetching', () => {
     bootstrap([]); start();

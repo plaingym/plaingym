@@ -24,6 +24,12 @@ export function check(response: Response) {
   if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'error');
 }
 export function message(error: unknown): string { return text(error instanceof Error && error.message === 'conflict' ? 'conflict' : 'error'); }
+export async function readSession(id: string, signal?: AbortSignal): Promise<ClassSession> {
+  const result = await api.GET('/api/schedule/sessions/{id}', { params: { path: { id } }, ...(signal ? { signal } : {}) });
+  check(result.response);
+  return parseResponse(classSessionResponseSchema, result.data).data;
+}
+const coverSaved = { ask: 'coverRequested', take: 'coverTaken', withdraw: 'coverWithdrawn' } as const;
 export function sessionTimes(session: ClassSession, timezone: string) {
   return `${timeLabel(session.startsAt, timezone)}–${timeLabel(session.endsAt, timezone)}`;
 }
@@ -92,8 +98,15 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   const markSaved = useDialogSaved();
   const notify = useCallback(() => setChanged((value) => value + 1), []);
   const manage = canStaff(roles, 'schedule.manage'), notes = canStaff(roles, 'class_notes.manage');
-  const mayNotify = roles.some(role => role === 'owner' || role === 'admin')
-    || (roles.includes('coach') && !!staffProfileId && staffProfileId === session.coachId);
+  const manager = roles.some(role => role === 'owner' || role === 'admin');
+  const ownClass = !!staffProfileId && staffProfileId === session.coachId;
+  const mayNotify = manager || (roles.includes('coach') && ownClass);
+  // The open cover request, and what this viewer may do about it. A started class can only have its request withdrawn.
+  const cover = session.coverRequest ?? null;
+  const ownRequest = !!staffProfileId && staffProfileId === cover?.requestedBy.id;
+  const offerAsk = manage && !cover && !started && session.status === 'scheduled' && !!session.coachId && (manager || ownClass);
+  const offerTake = manage && !!cover && !started && session.status === 'scheduled' && !!staffProfileId && !ownRequest;
+  const offerWithdraw = manage && !!cover && (manager || ownRequest);
   const offerNotice = mayNotify && !started && session.status !== 'cancelled' && counts !== null;
   // With nobody left to notify both boxes are off and locked, whatever was ticked before the counts changed.
   const reachable = offerNotice && counts.booked + counts.waitlisted > 0;
@@ -169,6 +182,30 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       if (kind === 'capacity' || kind === 'cancel') setChanged((value) => value + 1);
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
+  async function changeCover(kind: keyof typeof coverSaved, event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const formElement = event?.currentTarget;
+    const coverNote = formElement ? String(new FormData(formElement).get('coverNote') ?? '').trim() : '';
+    const params = { path: { id: session.id } }, body = { requestId: cover?.id ?? '' };
+    setBusy(true); setNotice('');
+    try {
+      const result = kind === 'ask' ? await api.POST('/api/schedule/sessions/{id}/cover-request', { params, body: coverNote ? { note: coverNote } : {} })
+        : kind === 'take' ? await api.POST('/api/schedule/sessions/{id}/cover', { params, body })
+        : await api.POST('/api/schedule/sessions/{id}/cover-request/withdraw', { params, body });
+      const error = result.error as { error?: { details?: { reason?: unknown } } } | undefined;
+      const reasons = result.response.status === 409 ? error?.error?.details?.reason : undefined;
+      if (Array.isArray(reasons) && reasons.includes('session_started')) {
+        setServerStartedAt(session.startsAt); setNotice(text('sessionStarted')); return;
+      }
+      if (Array.isArray(reasons) && reasons.includes('cover_not_open')) {
+        setNotice(text('coverNotOpen'));
+        onSaved(await readSession(session.id));
+        setChanged(value => value + 1); return;
+      }
+      check(result.response); if (formElement) markSaved(formElement);
+      onSaved(parseResponse(classSessionResponseSchema, result.data).data); setNotice(text(coverSaved[kind]));
+    } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
+  }
   async function restore(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget, params = { path: { id: session.id } };
@@ -208,7 +245,8 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       <div><dt className="text-sm text-muted-foreground">{text('when')}</dt><dd className="font-medium">{when}</dd>
         <dd>{sessionTimes(session, options.timezone)} · {options.timezone}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('status')}</dt><dd className="flex flex-wrap gap-2 pt-1">
-        <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge><Badge tone="muted">{text(session.kind)}</Badge></dd></div>
+        <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge><Badge tone="muted">{text(session.kind)}</Badge>
+        {cover && <Badge tone="warning">{text('needsCover')}</Badge>}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd>{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('capacity')}</dt><dd>{session.capacity ?? text('unlimited')}</dd></div>
       {counts && <div className="sm:col-span-2"><dt className="text-sm text-muted-foreground">{text('bookings')}</dt>
@@ -216,6 +254,21 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         {counts.stale && <dd className="text-sm text-muted-foreground"><p role="status">{text('staleCounts')}</p></dd>}</div>}
       {session.notes && <div className="sm:col-span-2"><dt className="text-sm text-muted-foreground">{text('notes')}</dt><dd><p className="whitespace-pre-wrap">{session.notes}</p></dd></div>}
     </dl>
+    {(cover || offerAsk) && <div className="space-y-3">
+      {cover && <div className="space-y-1">
+        <p className="font-medium">{t('schedule/schedule:coverAskedBy', { coach: cover.requestedBy.name,
+          date: dateFormatter('date', options.timezone).format(new Date(cover.createdAt)) })}</p>
+        {cover.note && <p className="whitespace-pre-wrap">{cover.note}</p>}
+      </div>}
+      {offerAsk && <form onSubmit={(event) => void changeCover('ask', event)} className="space-y-3">
+        <Field label={text('coverNote')}><Textarea name="coverNote" maxLength={500} disabled={busy}/></Field>
+        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{text('askForCover')}</Button>
+      </form>}
+      {(offerTake || offerWithdraw) && <div className="flex flex-col gap-2 sm:flex-row">
+        {offerTake && <Button disabled={busy} onClick={() => void changeCover('take')}>{text('coverClass')}</Button>}
+        {offerWithdraw && <Button variant="outline" disabled={busy} onClick={() => void changeCover('withdraw')}>{text('withdrawCover')}</Button>}
+      </div>}
+    </div>}
     {notice && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</p>}
     {manage && <div className="space-y-4">
       <Button variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>{text('editSession')}</Button>

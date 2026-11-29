@@ -120,5 +120,18 @@
   "coachesHelpPending": "Coaches come from staff profiles.",
   "coachesHelp": "Coaches come from staff profiles. Add one in Staff → Staff profiles, and link it to a login to coach from your own account.",
   "coachesHelpAsk": "Coaches come from staff profiles. Ask an owner or admin to add one.",
-  "coachesLink": "Open Staff"
+  "coachesLink": "Open Staff",
+  "needsCover": "Needs cover",
+  "coverAskedBy": "{coach} asked for cover on {date}.",
+  "coverNote": "Note for the other coaches",
+  "askForCover": "Ask for cover",
+  "coverClass": "Cover this class",
+  "withdrawCover": "Withdraw request",
+  "coverRequested": "Cover requested. Other coaches can now take this class.",
+  "coverTaken": "You're now coaching this class.",
+  "coverWithdrawn": "Cover request withdrawn.",
+  "coverNotOpen": "Another coach took this class, or the request was withdrawn.",
+  "sessionNotFound": "That class wasn't found.",
+  "coverTile.title": "Classes needing cover",
+  "coverTile.help": "Classes whose coach asked for cover. Open one to take it."
 }

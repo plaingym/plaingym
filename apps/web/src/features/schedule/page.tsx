@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { wallTimeLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { classSessionListResponseSchema, classTagListResponseSchema, classTemplateListResponseSchema, type ClassSession, type ClassTag, type ClassTemplate } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -16,7 +16,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states
 import { StackedItem, StackedList } from '../../components/ui/table.js';
 import { calendarDate, calendarInstant, shiftDate, weekStart } from './calendar.js';
 import { ClassEditor } from './editor.js';
-import { Field, SessionDetail, check, message, text, type ScheduleOptions } from './session.js';
+import { Field, SessionDetail, check, message, readSession, text, type ScheduleOptions } from './session.js';
 import { AgendaView, WeekView, dayLabel, useWideScreen } from './views.js';
 
 export { SessionDetail, SessionForm, SessionPanels, type ScheduleOptions } from './session.js';
@@ -32,6 +32,19 @@ async function allPages<T>(load: (offset: number) => Promise<{ data: T[]; pagina
     if (offset + page.data.length >= page.pagination.total || !page.data.length) return rows;
   }
 }
+/** The session a link to this page names: `?session=<id>`, or the dashboard tile's `#session-<id>`. */
+function linkedSessionId() {
+  // TODO(CCR): dashboard widget links can't carry a query string, so the cover tile links the fragment form.
+  return new URLSearchParams(window.location.search).get('session') || /^#session-(.+)$/.exec(window.location.hash)?.[1];
+}
+/** Drops the session link from the address, so a reload doesn't open the dialog again. */
+function dropSessionLink() {
+  if (!linkedSessionId()) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('session');
+  if (url.hash.startsWith('#session-')) url.hash = '';
+  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+}
 function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | undefined; roles: readonly StaffRole[]; enabledModules: readonly string[] }) {
   const allowed = canStaff(roles, 'bookings.manage'), manage = canStaff(roles, 'schedule.manage');
   const [options, setOptions] = useState<ScheduleOptions>(), [week, setWeek] = useState('');
@@ -41,14 +54,23 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
   const [programId, setProgramId] = useState(''), [tagId, setTagId] = useState(''), [coachId, setCoachId] = useState('');
   const wideScreen = useWideScreen(), [layout, setLayout] = useState<'week' | 'agenda'>('week'), [filtersOpen, setFiltersOpen] = useState(false);
   const view = wideScreen ? layout : 'agenda';
+  // The session named by the address on load, until it has been read once.
+  const link = useRef(linkedSessionId());
   useEffect(() => {
     if (!allowed) return;
-    const controller = new AbortController();
+    const controller = new AbortController(), signal = controller.signal;
     setFailed(false);
-    void api.GET('/api/schedule/options', { signal: controller.signal }).then((result) => {
-      check(result.response); if (!result.data || controller.signal.aborted) return;
-      setOptions(result.data.data); setWeek((current) => current || weekStart(calendarDate(new Date(), result.data.data.timezone)));
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    void api.GET('/api/schedule/options', { signal }).then(async (result) => {
+      check(result.response); if (!result.data || signal.aborted) return;
+      const next = result.data.data;
+      // Read before the first week is chosen, so the page opens on the linked session's week. Null: it wasn't found.
+      const linked = link.current ? await readSession(link.current, signal).catch(() => null) : undefined;
+      if (signal.aborted) return;
+      link.current = undefined;
+      if (linked) setSelected(linked);
+      else if (linked === null) setNotice(text('sessionNotFound'));
+      setOptions(next); setWeek((current) => current || weekStart(calendarDate(linked ? new Date(linked.startsAt) : new Date(), next.timezone)));
+    }).catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [allowed, gymId, refresh]);
   useEffect(() => {
@@ -123,7 +145,7 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
           : view === 'week' ? <WeekView week={week} today={today} sessions={sessions} options={options} onOpen={setSelected}/>
           : <AgendaView week={week} today={today} sessions={sessions} options={options} onOpen={setSelected}/>}
       </PageSection>
-      {selected && <Dialog title={selected.name} description={dayLabel(calendarDate(new Date(selected.startsAt), options.timezone))} closeLabel={text('closeDialog')} size="wide" onClose={() => setSelected(undefined)}>
+      {selected && <Dialog title={selected.name} description={dayLabel(calendarDate(new Date(selected.startsAt), options.timezone))} closeLabel={text('closeDialog')} size="wide" onClose={() => { dropSessionLink(); setSelected(undefined); }}>
         <SessionDetail key={selected.id} session={selected} options={options} roles={roles} enabledModules={enabledModules} tags={tags} siblings={sessions}
           onSaved={(next) => {
             setSelected(next); setSessions((rows) => rows.map((row) => row.id === next.id ? next : row));

@@ -25,6 +25,7 @@ function SessionButton({ session, options, onOpen, compact = false }: { session:
     <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-sm')}>{session.name}</span>
     {coach && !compact && <span className="text-sm text-muted-foreground">{coach}</span>}
     <span className="flex flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'}>{text(session.status)}</Badge>
+      {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning">{text('needsCover')}</Badge>}
       {session.kind === 'open_mat' && <Badge tone="muted">{text('open_mat')}</Badge>}</span>
   </button>;
 }
