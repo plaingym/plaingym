@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { git, root } from './version.mjs';
-import { compare, release, proposal, changelogSection, insertSection, pushPathFilter, skippedByFilter, unreleasedNotes } from './release.mjs';
+import { assertWorkflowsPassed, compare, release, proposal, changelogSection, insertSection, pushPathFilter, skippedByFilter, unreleasedNotes, WorkflowNotPassedError } from './release.mjs';
 import { expectedSourceLocation, repositoryRoot } from '../../deploy/test/source-link.mjs';
 
 const pinnedNodeImage = /(?<![\w-])node:[^\s"'`@]+-bookworm-slim@sha256:[0-9a-f]{64}/g;
@@ -127,6 +127,44 @@ test('a release accepts the nearest checked commit only across commits the workf
   } finally { f.close(); }
 });
 
+test('each commit is judged by the path filters of its own workflow file, not the running checkout\'s', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'workflow-filters-'));
+  try {
+    const run = (...args) => git(args, directory);
+    run('init', '-q', '-b', 'next');
+    for (const [key, value] of [['user.name', 'Release'], ['user.email', 'release@example.test'], ['commit.gpgsign', 'false']]) run('config', key, value);
+    const write = (path, value) => { mkdirSync(dirname(join(directory, path)), { recursive: true }); writeFileSync(join(directory, path), value); };
+    const commit = (subject) => { run('add', '-A'); run('commit', '-q', '-m', subject); return run('rev-parse', 'HEAD'); };
+    // The checkout's CI (this repository's) skips only Markdown; that filter must not judge the commits below.
+    const checkout = pushPathFilter(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+    assert.deepEqual(checkout.ignored, ['**/*.md']);
+    const ci = (ignored) => `name: CI\non:\n  push:\n    paths-ignore: [${ignored.map((glob) => `'${glob}'`).join(', ')}]\n  workflow_dispatch:\n`;
+    write('.github/workflows/ci.yml', ci(['**/*.md']));
+    write('apps/server/src/app.ts', 'one\n');
+    const base = commit('feat: first');
+    // next ignores docs/ as well: a docs/ text change has no CI run, and only next's filter says CI skipped it.
+    write('.github/workflows/ci.yml', ci(['**/*.md', 'docs/**']));
+    const widened = commit('ci: skip docs');
+    write('docs/notes.txt', 'notes\n');
+    const notes = commit('docs: notes');
+    const ran = new Map([[widened, [['CI']]]]);
+    const gh = (args) => JSON.stringify((ran.get(args[5]) ?? []).map(([workflowName, conclusion = 'success']) => ({ workflowName, conclusion, status: 'completed', createdAt: '2026-01-01' })));
+    const check = (head) => assertWorkflowsPassed({ cwd: directory, repo: 'example/app', head, gh, limit: base, workflows: { CI: 'ci.yml' } });
+    assert.equal(skippedByFilter(checkout, ['docs/notes.txt']), false);
+    check(notes);
+    // next stops skipping Markdown: a Markdown-only commit then needs its own CI run, though the checkout's filter skips it.
+    write('.github/workflows/ci.yml', ci(['docs/**']));
+    const narrowed = commit('ci: run on Markdown');
+    write('README.md', 'readme\n');
+    const readme = commit('docs: readme');
+    ran.set(narrowed, [['CI']]);
+    assert.equal(skippedByFilter(checkout, ['README.md']), true);
+    assert.throws(() => check(readme), (error) => error instanceof WorkflowNotPassedError && /CI has not passed/.test(error.message));
+    ran.set(readme, [['CI']]);
+    check(readme);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('notes under Unreleased reach the release, with and without a notes file, and leave Unreleased empty', () => {
   const f = fixture();
   try {
@@ -204,6 +242,8 @@ function fixture() {
   write('deploy/release/rollback-floor.txt', '0.4.0\n');
   write('packages/db/src/migrations/meta/_journal.json', '{"entries":[0]}\n');
   write('packages/db/src/migrations/0000_first.sql', 'create table example ();\n');
+  // The required workflows' path filters are read from each commit judged.
+  for (const file of ['ci.yml', 'compliance.yml', 'image.yml']) write(`.github/workflows/${file}`, readFileSync(join(root, '.github/workflows', file), 'utf8'));
   commit('feat: first');
   run('clone', '--bare', cwd, origin); run('remote', 'add', 'origin', origin); run('fetch', 'origin');
   // Releases are made on next, which starts at main's commit.

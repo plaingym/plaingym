@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { git, releasePattern, root } from './version.mjs';
+import { git, releasePattern } from './version.mjs';
 import { checkCommits } from './check-commits.mjs';
 import { checkMigrations } from './check-migrations.mjs';
 
@@ -76,7 +76,8 @@ export const defaultGh = (args, cwd) => execFileSync('gh', args, { cwd, encoding
 export class WorkflowNotPassedError extends Error {}
 /**
  * Each required workflow passed on HEAD or, when its path filters skipped HEAD, on the nearest commit it ran on. Every
- * commit in between must be one those filters skip, or the workflow never saw that change.
+ * commit in between must be one those filters skip, or the workflow never saw that change. A commit's filters are
+ * read from that commit (`git show`), the workflow file GitHub ran for its push, never from the running checkout.
  */
 export function assertWorkflowsPassed({ cwd, repo, head, gh, limit, workflows = requiredWorkflows }) {
   const run = (...args) => git(args, cwd);
@@ -86,14 +87,14 @@ export function assertWorkflowsPassed({ cwd, repo, head, gh, limit, workflows = 
     return runsOf.get(commit);
   };
   for (const [name, file] of Object.entries(workflows)) {
-    const filter = pushPathFilter(readFileSync(join(root, '.github/workflows', file), 'utf8'));
+    const filter = (commit) => pushPathFilter(git(['show', `${commit}:.github/workflows/${file}`], cwd, { raw: true }));
     for (let commit = head; ; commit = run('rev-parse', `${commit}^`)) {
       const latest = runs(commit).filter((item) => item.workflowName === name).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
       if (latest) {
         if (latest.status !== 'completed' || latest.conclusion !== 'success') throw new WorkflowNotPassedError(`${name} has not passed for ${commit}`);
         break;
       }
-      if (commit === limit || !skippedByFilter(filter, run('diff', '--name-only', `${commit}^`, commit).split('\n').filter(Boolean)))
+      if (commit === limit || !skippedByFilter(filter(commit), run('diff', '--name-only', `${commit}^`, commit).split('\n').filter(Boolean)))
         throw new WorkflowNotPassedError(`${name} has not passed for ${head}`);
     }
   }

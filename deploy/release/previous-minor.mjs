@@ -59,32 +59,36 @@ export async function smokePublished(image, previous, repository, run = runChild
 
 /**
  * A nightly prerelease's rollback floor (scripts/release/prerelease.mjs, chooseFloor): the previous nightly when its
- * image passes the smoke test on the schema this nightly migrated to, else the nightly itself. A failure only raises
- * the floor, so it is reported as a warning rather than stopping the prerelease.
+ * image passes the smoke test on the schema this nightly migrated to, else the nightly itself. The first nightly has
+ * no previous one, so its candidate is `base`, the newest release merged into next (the release the nightly's version
+ * follows). A failure only raises the floor, so it is reported as a warning rather than stopping the prerelease.
  */
-export async function prereleaseFloor(image, tag, previous, { smoke = smokePublished, log = console.log } = {}) {
+export async function prereleaseFloor(image, tag, previous, { base, smoke = smokePublished, log = console.log } = {}) {
   if (!nightlyPattern.test(tag ?? '') || (previous && !nightlyPattern.test(previous))) throw new Error('Prerelease versions are vX.Y.0-nightly.N');
-  if (!previous) {
-    log(`::notice::${tag} is the first prerelease; it is its own rollback floor.`);
-    return chooseFloor(tag, previous, false);
+  const candidate = previous ?? base;
+  if (!candidate) {
+    log(`::notice::${tag} is the first prerelease and names no base release; it is its own rollback floor.`);
+    return chooseFloor(tag, undefined, false);
   }
+  // The floor is never above the nightly: a base must be a release below it.
+  if (!previous && (!/^v\d+\.\d+\.\d+$/.test(candidate) || compare(candidate, tag) >= 0)) throw new Error(`The base release ${candidate} is not a release below ${tag}`);
   let passed = false;
   try {
-    await smoke(image, previous, process.env.GITHUB_REPOSITORY ?? 'plaingym/plaingym');
+    await smoke(image, candidate, process.env.GITHUB_REPOSITORY ?? 'plaingym/plaingym');
     passed = true;
   } catch (error) {
     if (interruptExitCode(error) !== undefined) throw error;
-    log(`::warning::${previous} did not pass on ${tag}'s schema (${error.message}); ${tag} is its own rollback floor.`);
+    log(`::warning::${candidate} did not pass on ${tag}'s schema (${error.message}); ${tag} is its own rollback floor.`);
   }
-  return chooseFloor(tag, previous, passed);
+  return chooseFloor(tag, candidate, passed);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   holdInterrupts();
   try {
-    const [image, tag, mode, previous] = process.argv.slice(2);
+    const [image, tag, mode, previous, base] = process.argv.slice(2);
     if (mode === '--prerelease') {
-      const floor = await prereleaseFloor(image, tag, previous || undefined, { log: console.error });
+      const floor = await prereleaseFloor(image, tag, previous || undefined, { base: base || undefined, log: console.error });
       // An interrupt held while the last child ran, or one only recorded by cleanup, ends the run with no floor.
       if (process.exitCode !== 130 && process.exitCode !== 143) console.log(`floor=${floor}`);
     } else await previousMinor(image, tag);

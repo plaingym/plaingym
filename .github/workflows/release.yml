@@ -46,6 +46,8 @@ jobs:
       # A prerelease, only from main (prerelease.yml).
       prerelease: ${{ steps.prerelease.outputs.publish }}
       previous: ${{ steps.prerelease.outputs.previous }}
+      # The newest release merged into next: the first nightly's rollback floor when its image passes.
+      base: ${{ steps.prerelease.outputs.base }}
       # The commit built: next's head for a prerelease run on main, the run's own commit otherwise.
       commit: ${{ steps.prerelease.outputs.commit || github.sha }}
     steps:
@@ -175,18 +177,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.version }}
         run: node deploy/release/previous-minor.mjs "$IMAGE" "$RELEASE_TAG"
-      # The previous prerelease is the rollback floor only when its image runs on this one's schema.
+      # The previous prerelease (for the first one, the base release) is the rollback floor only when its image runs on
+      # this one's schema.
       - name: Run the previous prerelease on the new schema
         if: matrix.arch == 'amd64' && inputs.prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.version }}
           PREVIOUS: ${{ needs.prepare.outputs.previous }}
+          BASE: ${{ needs.prepare.outputs.base }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/floor"
-          node deploy/release/previous-minor.mjs "$IMAGE" "$RELEASE_TAG" --prerelease "$PREVIOUS" > "$RUNNER_TEMP/floor/prerelease-floor.txt"
+          node deploy/release/previous-minor.mjs "$IMAGE" "$RELEASE_TAG" --prerelease "$PREVIOUS" "$BASE" > "$RUNNER_TEMP/floor/prerelease-floor.txt"
           cat "$RUNNER_TEMP/floor/prerelease-floor.txt"
       - if: matrix.arch == 'amd64' && inputs.prerelease
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -368,6 +372,16 @@ jobs:
           case "$release_error" in *"(HTTP 404)"*) ;; *) echo "::error::Could not check whether $VERSION is released."; exit 1 ;; esac
           drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == env.VERSION) | .id') || { echo "::error::Could not check whether $VERSION has a draft release."; exit 1; }
           if [ -n "$drafts" ]; then echo "::error::A draft release for $VERSION exists (a night stopped while uploading its files). Delete it in the repository's Releases, then run Prerelease again."; exit 1; fi
+          # main's publishing scripts pack next's deploy files against main's release contract, so next's deploy/lib.sh,
+          # read as text and never sourced, must list the same host files, host and manifest formats and image patterns.
+          contract_lines='^host_files=|host_format|plaingym-release-manifest/|^[a-z_]+_pattern='
+          next_lib=$(git show "$COMMIT":deploy/lib.sh) || { echo "::error::Could not read deploy/lib.sh at $COMMIT."; exit 1; }
+          main_contract=$(grep -E "$contract_lines" deploy/lib.sh || true)
+          next_contract=$(printf '%s\n' "$next_lib" | grep -E "$contract_lines" || true)
+          case "$main_contract" in *host_files=*) ;; *) echo '::error::Could not read the release contract from deploy/lib.sh.'; exit 1 ;; esac
+          if [ "$next_contract" != "$main_contract" ]; then
+            echo '::error::next changes the release contract (deploy/lib.sh); promote it to main before nightlies can carry it.'; exit 1
+          fi
           trap 'rm -f "$RUNNER_TEMP/key.pem"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')

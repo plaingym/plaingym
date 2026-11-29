@@ -167,10 +167,13 @@ releases with the running image's major version. It installs the **next** newer
 version, then the next, in order while each update succeeds and the nightly window
 remains open, and never moves to a lower version: a demo on `v1.1.1` takes
 `v1.2.0-nightly.1`, each later nightly in turn, then `v1.2.0`, never an older
-stable release. The first nightly prerelease is its own rollback floor
-(`deploy/README.md`, "Prereleases"), so a demo on a stable release moves onto it
-only with an explicit update (below); later nightlies follow automatically while
-each one's floor is the nightly before it.
+stable release. The first nightly prerelease's rollback floor is its base release
+(the newest release merged into `next`) when that release's image passes on the
+nightly's schema (`deploy/README.md`, "Prereleases"), so a demo on that release
+follows it without an explicit update; when it doesn't pass, the first nightly is
+its own floor and the demo moves onto it only with an explicit update (below).
+Later nightlies follow automatically while each one's floor is the nightly before
+it.
 `DEMO_RELEASE_CHANNEL=stable` applies the newest eligible stable patch **or
 minor** release as a single update. The updater reads release pages until the
 end of the history or the 1,000-entry safety cap, on both channels. When the cap

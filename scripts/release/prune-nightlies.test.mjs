@@ -38,18 +38,23 @@ test('only the nightlies beyond the 14 highest are deleted, never a release, a d
   assert.throws(() => planPrune({ releases, versions: [], keep: 0 }), /at least one/);
 });
 
-/** gh's answers: the release list, package versions in pages, and deletes that fail when `failing` names them. */
-function fakeGh({ pages, failing = [] }) {
+/** Every tag of `releases`, as the tags API lists them in pages. */
+const tagPages = (list = releases) => [list.filter((release) => !release.isDraft).map((release) => ({ name: release.tagName }))];
+
+/** gh's answers: the release list, tags and package versions in pages, and deletes that fail when `failing` names them. */
+function fakeGh({ pages, tags = tagPages(), list = releases, failing = [] }) {
   const calls = [];
   const gh = (args) => {
     calls.push(args);
     if (args[0] === 'release' && args[1] === 'list') {
       assert.deepEqual([...args.slice(0, 3), args[3].toLowerCase(), ...args.slice(4)],
         ['release', 'list', '-R', 'example/app', '--limit', '1000', '--json', 'tagName,isDraft,isPrerelease']);
-      return JSON.stringify(releases);
+      return JSON.stringify(list);
     }
     if (args[0] === 'api' && args[1] === '--paginate') {
-      assert.deepEqual(args, ['api', '--paginate', '--slurp', '/orgs/example/packages/container/app/versions?per_page=100']);
+      assert.deepEqual(args.slice(0, 3), ['api', '--paginate', '--slurp']);
+      if (/^\/repos\/example\/app\/tags\?per_page=100$/i.test(args[3])) return JSON.stringify(tags);
+      assert.equal(args[3], '/orgs/example/packages/container/app/versions?per_page=100');
       return JSON.stringify(pages);
     }
     if (failing.some((name) => args.includes(name))) throw Object.assign(new Error('Command failed'), { stderr: 'HTTP 403: Resource not accessible by integration\n' });
@@ -57,6 +62,8 @@ function fakeGh({ pages, failing = [] }) {
   };
   return { gh, calls };
 }
+const versionDelete = (id) => `/orgs/example/packages/container/app/versions/${id}`;
+const deletesOf = (calls) => calls.filter((args) => args.includes('delete') || args.includes('DELETE'));
 
 test('package versions from every page are deleted only when all their tags belong to deleted nightlies', () => {
   const pages = [
@@ -69,26 +76,56 @@ test('package versions from every page are deleted only when all their tags belo
   const result = pruneNightlies({ repo: 'example/App', gh, log: (line) => lines.push(line) });
   assert.equal(result.failed, 0);
   assert.deepEqual(result.versions.map(({ id }) => id), [1, 2, 7]);
-  const deletes = calls.filter((args) => args.includes('delete') || args.includes('DELETE'));
-  assert.deepEqual(deletes, [
+  // Every image goes before any release, so a release is only deleted once its images are.
+  assert.deepEqual(deletesOf(calls), [
+    ...[1, 2, 7].map((id) => ['api', '-X', 'DELETE', versionDelete(id)]),
     ...range(1, 1, 6).map((tag) => ['release', 'delete', tag, '-R', 'example/App', '--yes']),
-    ...[1, 2, 7].map((id) => ['api', '-X', 'DELETE', `/orgs/example/packages/container/app/versions/${id}`]),
   ]);
   // The old nightlies' tags stay: no call deletes a tag with its release or pushes one away.
   assert.ok(calls.every((args) => !args.includes('--cleanup-tag') && !args.includes('push')));
-  assert.match(lines.at(-1), /^::notice::Kept 14 nightlies \(v1\.1\.0-nightly\.7 to v1\.2\.0-nightly\.8\); 6 older releases and 3 package versions to delete, 0 failed\.$/);
+  assert.match(lines.at(-1), /^::notice::Kept 14 nightlies \(v1\.1\.0-nightly\.7 to v1\.2\.0-nightly\.8\); 6 older releases \(0 left for an image\) and 3 package versions to delete, 0 failed\.$/);
 });
 
-test('one failing delete leaves the others tried and fails the run', () => {
-  const pages = [[version(1, 'v1.1.0-nightly.1')], [version(2, 'v1.1.0-nightly.2-arm64')], []];
+test('a failed image delete keeps its nightly\'s release, and the next run deletes both', () => {
+  const pages = [[version(1, 'v1.1.0-nightly.1')], [version(2, 'v1.1.0-nightly.2-arm64'), version(3, 'v1.1.0-nightly.2-amd64')], []];
   const lines = [];
-  const { gh, calls } = fakeGh({ pages, failing: ['v1.1.0-nightly.2'] });
+  const { gh, calls } = fakeGh({ pages, failing: [versionDelete(2)] });
   const result = pruneNightlies({ repo: 'example/app', gh, log: (line) => lines.push(line) });
   assert.equal(result.failed, 1);
-  assert.equal(calls.filter((args) => args[1] === 'delete' || args[1] === '-X').length, 8);
-  assert.ok(lines.includes('::error::Could not delete the v1.1.0-nightly.2 release: HTTP 403: Resource not accessible by integration'));
+  assert.ok(lines.includes('::error::Could not delete package version 2 (v1.1.0-nightly.2-arm64): HTTP 403: Resource not accessible by integration'));
+  // Every other delete is still tried; only the release of the nightly whose image is left stays.
+  assert.ok(lines.includes('Deleted package version 3 (v1.1.0-nightly.2-amd64).'));
   assert.ok(lines.includes('Deleted the v1.1.0-nightly.3 release.'));
-  assert.ok(lines.includes('Deleted package version 2 (v1.1.0-nightly.2-arm64).'));
+  assert.ok(lines.includes('::warning::Kept the v1.1.0-nightly.2 release: an image of it is not deleted yet, so the next run tries again.'));
+  assert.deepEqual(deletesOf(calls).filter((args) => args[0] === 'release').map((args) => args[2]), range(1, 1, 6).filter((tag) => tag !== 'v1.1.0-nightly.2'));
+  assert.match(lines.at(-1), /6 older releases \(1 left for an image\) and 3 package versions to delete, 1 failed\.$/);
+  // The next night still lists that release and its image, and deletes both, the image first.
+  const remaining = releases.filter((release) => !range(1, 1, 6).includes(release.tagName) || release.tagName === 'v1.1.0-nightly.2');
+  const again = fakeGh({ pages: [[version(2, 'v1.1.0-nightly.2-arm64')]], list: remaining });
+  const second = pruneNightlies({ repo: 'example/app', gh: again.gh, log: () => {} });
+  assert.equal(second.failed, 0);
+  assert.deepEqual(deletesOf(again.calls), [['api', '-X', 'DELETE', versionDelete(2)], ['release', 'delete', 'v1.1.0-nightly.2', '-R', 'example/app', '--yes']]);
+});
+
+test('images a nightly whose release is already gone left behind are found from its tag, never one with a stable tag', () => {
+  // An earlier run deleted the v1.1.0-nightly.1 to .6 releases; their tags stay. .2's arm64 image and .4's index were left.
+  const remaining = releases.filter((release) => !range(1, 1, 6).includes(release.tagName));
+  const tags = [[...tagPages(remaining)[0], ...range(1, 1, 6).map((name) => ({ name }))]];
+  const pages = [[version(1, 'v1.1.0-nightly.2-arm64'), version(2, 'v1.1.0-nightly.4', 'v1.2.0'), version(3, 'v1.1.0-nightly.4-amd64')],
+    [version(4, 'v1.1.0-nightly.7'), version(5, 'v1.0.0'), version(6, 'v0.5.0')]];
+  const { gh, calls } = fakeGh({ pages, tags, list: remaining });
+  const result = pruneNightlies({ repo: 'example/app', gh, log: () => {} });
+  assert.equal(result.failed, 0);
+  assert.deepEqual(result.releases, []);
+  assert.deepEqual(result.leftover, range(1, 1, 6));
+  // The version also tagged v1.2.0 stays, as do kept nightlies' and stable releases' images; no release is deleted.
+  assert.deepEqual(deletesOf(calls), [1, 3].map((id) => ['api', '-X', 'DELETE', versionDelete(id)]));
+  // A left-over tag counts only below the 14 kept, and only without any release: a draft's tag, a tag above the lowest
+  // kept nightly, or fewer than 14 kept nightlies leave its images alone.
+  const plan = (input) => planPrune({ versions: [version(9, 'v1.1.0-nightly.2'), version(10, 'v1.3.0-nightly.1')], ...input });
+  assert.deepEqual(plan({ releases: remaining, tags: ['v1.1.0-nightly.2', 'v1.3.0-nightly.1', 'v1.2.0-nightly.9', 'v1.0.0'] }).versions.map(({ id }) => id), [9]);
+  assert.deepEqual(plan({ releases: [...remaining, { tagName: 'v1.1.0-nightly.2', isDraft: true, isPrerelease: true }], tags: ['v1.1.0-nightly.2'] }).versions, []);
+  assert.deepEqual(plan({ releases: remaining.slice(2), tags: ['v1.1.0-nightly.2'] }).versions, []);
 });
 
 test('a failed list deletes nothing', () => {
@@ -99,4 +136,22 @@ test('a failed list deletes nothing', () => {
   assert.throws(() => pruneNightlies({ repo: 'example', gh, log: () => {} }), /OWNER\/REPO/);
   const notPages = (args) => args[0] === 'api' ? JSON.stringify([{ id: 1 }]) : JSON.stringify(releases);
   assert.throws(() => pruneNightlies({ repo: 'example/app', gh: notPages, log: () => {} }), /not a list of pages/);
+  // The tags listed but the package versions failed: still nothing deleted.
+  const versionsFail = [];
+  const failing = (args) => {
+    versionsFail.push(args);
+    if (args[0] === 'release') return JSON.stringify(releases);
+    if (args[3].includes('/tags')) return JSON.stringify(tagPages());
+    throw new Error('HTTP 502');
+  };
+  assert.throws(() => pruneNightlies({ repo: 'example/app', gh: failing, log: () => {} }), /HTTP 502/);
+  assert.equal(versionsFail.length, 3);
+  assert.ok(versionsFail.every((args) => !args.includes('delete') && !args.includes('DELETE')));
+  // A release list as long as its limit may be cut off, so it counts as a failed list.
+  const full = Array.from({ length: 1000 }, (_, index) => ({ tagName: `v1.0.${index}`, isDraft: false, isPrerelease: false }));
+  const truncated = [];
+  assert.throws(() => pruneNightlies({ repo: 'example/app', gh: (args) => { truncated.push(args); return JSON.stringify(full); }, log: () => {} }), /1000-entry limit/);
+  assert.equal(truncated.length, 1);
+  const nameless = (args) => args[0] === 'release' ? JSON.stringify(releases) : JSON.stringify([[{ commit: {} }]]);
+  assert.throws(() => pruneNightlies({ repo: 'example/app', gh: nameless, log: () => {} }), /no names/);
 });

@@ -36,6 +36,8 @@ function fixture() {
   write('package.json', '{\n  "version": "1.0.0"\n}\n');
   write('packages/db/src/migrations/0000_first.sql', 'create table a ();\n');
   write('apps/server/src/app.ts', 'one\n');
+  // CI's and Repo compliance's path filters are read from each commit judged.
+  for (const file of ['ci.yml', 'compliance.yml']) write(`.github/workflows/${file}`, readFileSync(join(root, '.github/workflows', file), 'utf8'));
   commit('feat: first');
   return { directory, run, write, commit, cleanup: () => rmSync(directory, { recursive: true, force: true }) };
 }
@@ -85,7 +87,7 @@ test('main publishes next\'s head as the next nightly only when next moved and C
     assert.deepEqual([first.version, first.buildVersion, first.publish, first.build, first.previous, first.base, first.commit],
       ['v1.1.0-nightly.1', '1.1.0-nightly.1', true, true, undefined, 'v1.0.0', head]);
     assert.notEqual(first.commit, mainOnly);
-    assert.equal(planOutputs(first), `build=true\npublish=true\nprevious=\ncommit=${head}\nversion=v1.1.0-nightly.1\nbuild_version=1.1.0-nightly.1\nimage_tag=1.1.0-nightly.1`);
+    assert.equal(planOutputs(first), `build=true\npublish=true\nprevious=\ncommit=${head}\nversion=v1.1.0-nightly.1\nbuild_version=1.1.0-nightly.1\nimage_tag=1.1.0-nightly.1\nbase=v1.0.0`);
     // Any other ref is a dry run of that ref's own commit, with build metadata, that never publishes and needs no CI.
     f.run('checkout', '-q', '-b', 'task/r1-x', head);
     f.write('apps/server/src/app.ts', 'task\n');
@@ -313,6 +315,50 @@ test('the prerelease publish refuses lookup errors, existing releases and image 
   const guardEnd = nightly.indexOf('\n          done', guard);
   assert.ok(guardEnd > guard && key > guardEnd && push > key,
     'key.pem is written after the image guard and before publish.sh');
+  // next's release contract is read from its commit as text, compared with the checkout's, and a difference stops
+  // the job before the key is written.
+  const nextLib = nightly.indexOf('next_lib=$(git show "$COMMIT":deploy/lib.sh)');
+  const contractError = nightly.indexOf("::error::next changes the release contract (deploy/lib.sh); promote it to main before nightlies can carry it.");
+  assert.ok(nextLib >= 0 && contractError > nextLib && key > contractError, 'the release contract check runs before key.pem is written');
+  assert.ok(nightly.includes("contract_lines='^host_files=|host_format|plaingym-release-manifest/|^[a-z_]+_pattern='"));
+  assert.ok(nightly.includes('main_contract=$(grep -E "$contract_lines" deploy/lib.sh || true)'));
+  assert.ok(nightly.includes('next_contract=$(printf \'%s\\n\' "$next_lib" | grep -E "$contract_lines" || true)'));
+  assert.doesNotMatch(nightly, /(?:source|\.) (?:<\(|"?\$next_lib|"?\$RUNNER_TEMP\/[^ ]*lib\.sh)/);
+});
+
+test('the prerelease publish refuses a next whose release contract differs from the checkout\'s', (t) => {
+  const bash = spawnSync('bash', ['--version'], { encoding: 'utf8', timeout: 5_000 });
+  if (bash.error?.code === 'ENOENT') return t.skip('bash is unavailable');
+  if (process.platform === 'win32' && !/msys|cygwin/i.test(bash.stdout ?? '')) return t.skip('bash is not Git Bash');
+  const release = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
+  const check = job(release, 'publish-prerelease').match(/^ {10}contract_lines=.*\n[\s\S]*?^ {10}fi$/m);
+  assert.ok(check, 'the release contract check');
+  const lib = readFileSync(join(root, 'deploy/lib.sh'), 'utf8');
+  const f = fixture();
+  t.after(f.cleanup);
+  const commitLib = (text, message) => { f.write('deploy/lib.sh', text); return f.commit(message); };
+  const same = commitLib(lib, 'chore: lib');
+  const comment = commitLib(`${lib}# A comment changes no contract.\n`, 'chore: comment');
+  const hostFile = commitLib(lib.replace(/^host_files='/m, "host_files='extra.sh "), 'feat: host file');
+  const pattern = commitLib(lib.replace(/^caddy_image_pattern='\^caddy:2/m, "caddy_image_pattern='^caddy:3"), 'feat: caddy 3');
+  const format = commitLib(lib.replace('    plaingym-release-manifest/2)', '    plaingym-release-manifest/3)'), 'feat: format 3');
+  f.run('rm', '-q', 'deploy/lib.sh');
+  const missing = f.commit('chore: no lib');
+  const run = (commit, checkout = lib) => {
+    f.write('deploy/lib.sh', checkout);
+    return spawnSync('bash', ['-euo', 'pipefail', '-c', check[0]], { cwd: f.directory, env: { ...process.env, COMMIT: commit }, encoding: 'utf8', timeout: 10_000 });
+  };
+  for (const commit of [same, comment]) assert.equal(run(commit).status, 0, run(commit).stdout + run(commit).stderr);
+  for (const commit of [hostFile, pattern, format]) {
+    const result = run(commit);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^::error::next changes the release contract \(deploy\/lib\.sh\); promote it to main before nightlies can carry it\.$/m);
+  }
+  assert.match(run(missing).stdout, /Could not read deploy\/lib\.sh at /);
+  // A checkout whose contract can't be found never passes, even against an equally empty next.
+  const empty = run(missing, '#!/bin/sh\n');
+  assert.equal(empty.status, 1);
+  assert.match(run(same, '#!/bin/sh\n').stdout, /Could not read the release contract from deploy\/lib\.sh\./);
 });
 
 test('the prerelease image guard accepts missing manifests and refuses a credential helper error', (t) => {

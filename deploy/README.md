@@ -1108,7 +1108,10 @@ changes, not for a gym's live data.
 * **Rollback floor.** The build runs the previous nightly's image (the newest nightly
   merged into `next`), with its own smoke test, on the database the new image migrated
   (`release/previous-minor.mjs --prerelease`). When it passes, the previous nightly is the
-  floor; otherwise, and for the first nightly, the nightly itself.
+  floor; otherwise the nightly itself. The first nightly has no previous one, so the build
+  runs the base release's image instead (the newest release merged into `next`, which the
+  nightly's version follows): when it passes, that release is the floor, so an install on
+  it can follow the nightly; otherwise the nightly itself.
 * **What is published.** `ghcr.io/OWNER/app:vX.Y.0-nightly.N` (and its `-amd64` and
   `-arm64` images), and a GitHub release marked as a prerelease, never as latest, with
   `release-manifest.txt`, its signature and `plaingym-deploy-vX.Y.0-nightly.N.tar.gz`, but
@@ -1117,15 +1120,24 @@ changes, not for a gym's live data.
   or released is never pushed again. Its notes say what it is, its migrations and
   rollback floor, and list the commits since the previous nightly. A tag created this way
   doesn't start the Release workflow's tag run.
+* **The release contract.** Before it writes the signing key, the publish step reads
+  `deploy/lib.sh` from `next`'s commit as text (never running it) and compares its host
+  file list (`host_files`), host and manifest formats and image patterns with `main`'s,
+  which its publishing scripts use. If `next` changes any of them, it fails with "next
+  changes the release contract" and publishes nothing until that change is promoted to
+  `main`.
 * **The last 14 kept.** After each run on `main`, whether or not it published, the
   workflow's `prune` job (`scripts/release/prune-nightlies.mjs`) keeps the 14 highest
   nightlies (published releases GitHub marks as prereleases, with a
-  `vX.Y.0-nightly.N` tag) and deletes each older one's GitHub release, and each
-  `ghcr.io/OWNER/app` package version whose tags all belong to those nightlies (`TAG`,
-  `TAG-amd64`, `TAG-arm64`). It keeps each older nightly's tag, so an install still on
-  one keeps its source-code link. It never deletes a tag, a stable release or image, a
-  draft, or a `v0.Y.Z` prerelease. A failed delete doesn't stop the others; the job then
-  fails. Deleting needs the `app` package to give this repository's Actions the Admin
+  `vX.Y.0-nightly.N` tag). For the older ones it deletes each `ghcr.io/OWNER/app` package
+  version whose tags all belong to those nightlies (`TAG`, `TAG-amd64`, `TAG-arm64`)
+  first, then each one's GitHub release, only once all its images are deleted, so a
+  failed image delete keeps the release and the next night tries both again. It keeps
+  each older nightly's tag, so an install still on one keeps its source-code link, and
+  from those tags (below the 14 kept, with no release left) it also finds and deletes
+  images an earlier run left behind. It never deletes a tag, a stable release or image
+  (nor a version that also carries a stable tag), a draft, or a `v0.Y.Z` prerelease. A
+  failed delete doesn't stop the others; the job then fails. Deleting needs the `app` package to give this repository's Actions the Admin
   role.
 * **A night that stops after pushing images.** If a run pushes
   `ghcr.io/OWNER/app:vX.Y.0-nightly.N` but fails before creating the release, later runs

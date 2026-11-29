@@ -46,7 +46,7 @@ test('a prerelease keeps the previous one as its floor only when that image pass
   const passes = async (image, previous) => { smoked.push([image, previous]); };
   const fails = async () => { throw new Error('schema mismatch'); };
   assert.equal(await prereleaseFloor('plaingym:new', 'v1.1.0-nightly.1', undefined, { smoke: () => assert.fail('no previous to run'), log }), 'v1.1.0-nightly.1');
-  assert.match(logs.pop(), /first prerelease/);
+  assert.match(logs.pop(), /first prerelease and names no base release/);
   assert.equal(await prereleaseFloor('plaingym:new', 'v1.1.0-nightly.2', 'v1.1.0-nightly.1', { smoke: passes, log }), 'v1.1.0-nightly.1');
   // The previous nightly may be of the minor before, once that minor is released and merged into next.
   assert.equal(await prereleaseFloor('plaingym:new', 'v1.2.0-nightly.1', 'v1.1.0-nightly.9', { smoke: passes, log }), 'v1.1.0-nightly.9');
@@ -57,6 +57,28 @@ test('a prerelease keeps the previous one as its floor only when that image pass
   for (const [tag, previous] of [['v1.0.0', undefined], ['v0.5.1', undefined], ['v0.6.0', 'v0.5.1'], ['v1.1.0-nightly.2', 'v0.5.1'],
     ['v1.1.0-nightly.2', 'v1.1.0'], ['1.1.0-nightly.2', undefined], ['v1.1.0-nightly.2+0.gabc1234', undefined], ['v1.1.1-nightly.1', undefined]])
     await assert.rejects(prereleaseFloor('plaingym:new', tag, previous, { smoke: passes, log }), /vX\.Y\.0-nightly\.N/);
+});
+
+test('the first nightly takes the base release as its floor only when the base image passes on the new schema', async () => {
+  const logs = [];
+  const log = (line) => logs.push(line);
+  const smoked = [];
+  const passes = async (image, candidate) => { smoked.push([image, candidate]); };
+  assert.equal(await prereleaseFloor('plaingym:new', 'v1.2.0-nightly.1', undefined, { base: 'v1.1.3', smoke: passes, log }), 'v1.1.3');
+  assert.deepEqual(smoked, [['plaingym:new', 'v1.1.3']]);
+  assert.deepEqual(logs, []);
+  assert.equal(await prereleaseFloor('plaingym:new', 'v1.2.0-nightly.1', undefined, { base: 'v1.1.3', smoke: () => { throw new Error('schema mismatch'); }, log }), 'v1.2.0-nightly.1');
+  assert.match(logs.pop(), /^::warning::v1\.1\.3 did not pass on v1\.2\.0-nightly\.1's schema \(schema mismatch\); v1\.2\.0-nightly\.1 is its own rollback floor\.$/);
+  // A previous nightly wins over the base; the base is only the first nightly's candidate.
+  assert.equal(await prereleaseFloor('plaingym:new', 'v1.2.0-nightly.2', 'v1.2.0-nightly.1', { base: 'v1.1.3', smoke: passes, log }), 'v1.2.0-nightly.1');
+  assert.deepEqual(smoked.at(-1), ['plaingym:new', 'v1.2.0-nightly.1']);
+  // An interrupt is rethrown, never turned into a floor.
+  const interrupted = Object.assign(new Error('pull'), { status: 130 });
+  await assert.rejects(prereleaseFloor('plaingym:new', 'v1.2.0-nightly.1', undefined, { base: 'v1.1.3', smoke: async () => { throw interrupted; }, log }),
+    (error) => error === interrupted);
+  // The floor is never above the nightly: a base that isn't a release below it is refused before anything runs.
+  for (const base of ['v1.2.0', 'v1.3.0', 'v1.1.0-nightly.4', '1.1.3', 'v1.1'])
+    await assert.rejects(prereleaseFloor('plaingym:new', 'v1.2.0-nightly.1', undefined, { base, smoke: () => assert.fail('must not run'), log }), /not a release below/);
 });
 
 test('an interrupted pull is rethrown instead of raising the floor', async () => {

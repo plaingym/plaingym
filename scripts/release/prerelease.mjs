@@ -108,7 +108,8 @@ export function prereleaseNotes({ cwd = process.cwd(), previous, commit, floor }
 /** GitHub output lines for the workflow's prepare step. */
 export function planOutputs(plan) {
   const lines = { build: String(plan.build), publish: String(plan.publish), previous: plan.previous ?? '', commit: plan.commit ?? '' };
-  if (plan.build) Object.assign(lines, { version: plan.version, build_version: plan.buildVersion, image_tag: plan.buildVersion.replace(/\+/g, '_') });
+  // The base release is the first nightly's rollback floor candidate (deploy/release/previous-minor.mjs).
+  if (plan.build) Object.assign(lines, { version: plan.version, build_version: plan.buildVersion, image_tag: plan.buildVersion.replace(/\+/g, '_'), base: plan.base ?? '' });
   return Object.entries(lines).map(([key, value]) => `${key}=${value}`).join('\n');
 }
 
