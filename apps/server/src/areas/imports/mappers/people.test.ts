@@ -713,6 +713,41 @@ describe('people mapper through the real import pipeline', () => {
     expect((await snapshot()).households.find(home => home.billingDay !== 1)).toMatchObject({ billingDay: 12 });
     expect(await householdAudits()).toHaveLength(1);
   });
+  it.each([
+    { refusal: 'a cell error', committed: 1, issue: { rowNumber: 2, column: 'Collection', code: 'invalid_value' },
+      rows: csvLine(['Jo', 'Fields', 'jo@example.test', '12', 'cash']) },
+    { refusal: 'a repeat of an earlier row', committed: 2, issue: { rowNumber: 3, code: 'duplicate' },
+      rows: csvLine(['Jo', 'Fields', 'jo@example.test', '', '']) + csvLine(['Jo', 'Fields', 'jo@example.test', '12', 'manual']) },
+  ])('accepts a later update row of an existing household after a first row the file refuses for $refusal', async ({ rows, committed, issue }) => {
+    const home = await fieldsHousehold();
+    const source = await services().load(csvLine(valuesHeader) + rows + leeRow('15', 'automatic'), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(committed);
+    expect(result.issues).toEqual([expect.objectContaining(issue)]);
+    const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
+    expect(saved).toMatchObject({ billingDay: 15, collection: 'automatic', revision: 5 });
+  });
+  it('keeps a household\'s first row through a run that changes the detail it matched by', async () => {
+    const home = await factory('households', gymA, { billingDay: 9, collection: 'automatic', revision: 4 });
+    const jo = await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test',
+      dateOfBirth: '2010-05-01' });
+    await factory('members', gymA, { householdId: home.id, firstName: 'Lee', lastName: 'Fields', email: 'lee@example.test' });
+    const filler = (from: number) => Array.from({ length: 99 }, (_, i) =>
+      csvLine([`Person${from + i}`, `Family${from + i}`, '', '', ''])).join('');
+    // Rows 2, 102 and 202 are in three chunks: the second changes the email the first matched Jo by, matching Jo by birth date.
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Date of Birth', 'Billing Day'])
+      + csvLine(['Jo', 'Fields', 'jo@example.test', '', '12']) + filler(0)
+      + csvLine(['Jo', 'Fields', 'new@example.test', '2010-05-01', '']) + filler(99)
+      + csvLine(['Lee', 'Fields', 'lee@example.test', '', '15']), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ create: 198, update: 2, errors: 1 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(200);
+    expect(result.issues).toEqual([mismatch(202, 'Billing Day')]);
+    const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
+    expect(saved).toMatchObject({ billingDay: 12 });
+    expect((await snapshot()).members.find(person => person.id === jo.id)).toMatchObject({ email: 'new@example.test' });
+  });
   it('leaves rows that disagree about an existing household alone when matches are skipped', async () => {
     await fieldsHousehold();
     const source = await services().load(csvLine(valuesHeader) + joRow + leeRow('15', 'automatic'), { duplicatePolicy: 'skip' });

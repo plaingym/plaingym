@@ -47,8 +47,16 @@ interface FileIndex {
   earlier: Map<number, number>;
   /** What each row writes as its household's value, its family's shared one: 0 for none, a billing day, or a collection code. */
   writes: Record<HouseholdValue, Uint8Array>;
-  /** Lookup key → the first position with that key whose row writes the value. Empty for an unmapped column, or unless matches are updated. */
+  /**
+   * Lookup key → the first position with that key whose row writes the value and has no error the file decides. Empty for an
+   * unmapped column, or unless matches are updated.
+   */
   firstWith: Record<HouseholdValue, Map<string, number>>;
+  /**
+   * During a run, household ID → the first position a chunk of this run found for each value. The run's own updates can change
+   * the details a member was matched by, so a later chunk never takes a later first row than an earlier chunk found.
+   */
+  runFirst: Record<HouseholdValue, Map<string, number>>;
 }
 type Reader = Pick<Transaction, 'select'>;
 const message = (key: string, values?: Record<string, string | number>) => t('imports/people:' + key, values);
@@ -105,7 +113,7 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
   });
   const index: FileIndex = { dateOrder, familyOf: new Int32Array(people.length).fill(-1), families: [], issues: new Uint8Array(people.length), earlier,
     writes: { billingDay: new Uint8Array(people.length), collection: new Uint8Array(people.length) },
-    firstWith: { billingDay: new Map(), collection: new Map() } };
+    firstWith: { billingDay: new Map(), collection: new Map() }, runFirst: { billingDay: new Map(), collection: new Map() } };
   const customers = new Map<string, string>(), methods = new Map<string, string>();
   for (const [key, positions] of groups) {
     const members = positions.map((position) => people[position]!);
@@ -134,13 +142,15 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
     });
   }
   // Only update rows write an existing household's values, so other policies never read `firstWith`.
+  // A row the file refuses (a cell error, a repeated identity, a family disagreement) is never a household's first row.
   const mapped = updates ? householdValues.filter((field) => plan.mapping.some((item) => item.targetField === field)) : [];
   people.forEach((person, position) => {
     const shared = index.familyOf[position]!, home = shared < 0 ? person : index.families[shared]!;
     index.writes.billingDay[position] = home.billingDay ?? 0;
     index.writes.collection[position] = home.collection ? collectionCodes[home.collection] : 0;
     const written = mapped.filter((field) => index.writes[field][position]);
-    if (!written.length) return;
+    const refused = person.issues.length > 0 || earlier.has(position) || index.issues[position] !== 0;
+    if (!written.length || refused) return;
     for (const key of lookupKeys(person)) for (const field of written)
       if (!index.firstWith[field].has(key)) index.firstWith[field].set(key, position);
   });
@@ -179,11 +189,12 @@ function matches(found: Map<string, Existing[]>, person: Person): Existing[] {
 /**
  * What a chunk needs of its rows' households, in one statement at most: each one's Stripe customer and, for each household in
  * `writing`, the first row of the file that writes each value to one of its members. Members this run created don't count:
- * their rows joined the household, writing nothing to it, and a later chunk must report what the preview reported. When
- * members are read and no row has a Stripe value to check (`checksCustomers`), the statement leaves the households out.
+ * their rows joined the household, writing nothing to it, and a later chunk must report what the preview reported. During a
+ * run, a household's first row is never later than the one an earlier chunk of the run found (`runFirst`). When members are
+ * read and no row has a Stripe value to check (`checksCustomers`), the statement leaves the households out.
  */
-async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writing, checksCustomers, runId }:
-  { householdIds: string[]; writing: string[]; checksCustomers: boolean; runId: string }) {
+async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writing, checksCustomers, runId, preview }:
+  { householdIds: string[]; writing: string[]; checksCustomers: boolean; runId: string; preview: boolean }) {
   const householdCustomers = new Map<string, string | null>();
   const first = { billingDay: new Map<string, number>(), collection: new Map<string, number>() };
   if (!householdIds.length) return { householdCustomers, first };
@@ -210,6 +221,13 @@ async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writi
       const position = file.firstWith[field].get(key);
       if (position !== undefined && position < (first[field].get(id) ?? Infinity)) first[field].set(id, position);
     }
+  }
+  // During a run, a household keeps the first row an earlier chunk found: the run's own updates may have changed the details it matched.
+  for (const id of writing) for (const field of householdValues) {
+    const position = Math.min(first[field].get(id) ?? Infinity, file.runFirst[field].get(id) ?? Infinity);
+    if (preview || position === Infinity) continue;
+    first[field].set(id, position);
+    file.runFirst[field].set(id, position);
   }
   return { householdCustomers, first };
 }
@@ -252,7 +270,7 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
     && householdValues.some((field) => file.writes[field][position]));
   const { householdCustomers, first } = await readHouseholds(tx, file, {
     householdIds: unique(targets.flatMap((target) => target.householdId ? [target.householdId] : [])),
-    writing: unique(writers.map((target) => target.householdId!)), runId: context.runId,
+    writing: unique(writers.map((target) => target.householdId!)), runId: context.runId, preview: context.preview === true,
     checksCustomers: chunk.some(({ person, family }) => family.stripeCustomerId !== null || person.stripePaymentMethodId !== null),
   });
   const methodIds = [...new Set(chunk.flatMap(({ person }) => person.stripePaymentMethodId ? [person.stripePaymentMethodId] : []))];

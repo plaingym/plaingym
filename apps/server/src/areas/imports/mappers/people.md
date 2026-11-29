@@ -83,14 +83,19 @@ either value as it is, and a new household then gets the default (billing day 1,
 automatic collection). When update rows for members of one existing household write
 different billing days (or collections), each row that differs from the first of them
 in the file is an error, as in one family, wherever the rows are; a row writes its
-family's shared value, and an empty value is never compared. The first row counts
-even when it is refused for another reason. Members the run itself added don't
-count. A relative joining an existing household shows no billing day or collection
-in the preview, since joining doesn't change them. A customer or payment
-method already owned by another household is rejected. Existing saved methods,
-including revoked methods, are preserved; new methods only become default if
-the household has no default. Stripe IDs remain case-sensitive. A new `pm_` ID
-produces a row error when the gym has no Stripe connection.
+family's shared value, and an empty value is never compared. A row the file itself
+refuses (an invalid cell, a repeat of an earlier row, or a disagreement within its
+family) is never the first; a row refused for what only the database decides (it
+matches several members, or its Stripe customer or payment method is another
+household's) still is. During a run, each household keeps the first row an earlier
+chunk found, even after the run's own updates changed the details that row matched
+by. Members the run itself added don't count. A relative joining an existing
+household shows no billing day or collection in the preview, since joining doesn't
+change them. A customer or payment method already owned by another household is
+rejected. Existing saved methods, including revoked methods, are preserved; new
+methods only become default if the household has no default. Stripe IDs remain
+case-sensitive. A new `pm_` ID produces a row error when the gym has no Stripe
+connection.
 
 For a verified bank account, the type must match the gym's currency (US bank
 account for USD or Canadian bank account for CAD) and the Stripe customer must
