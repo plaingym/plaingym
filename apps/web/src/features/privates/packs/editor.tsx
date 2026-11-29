@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { createPrivatePackRequestSchema, updatePrivatePackRequestSchema, type PrivatePack, type PrivatePackLessonTypeOption,
+import { createPrivatePackRequestSchema, updatePrivatePackRequestSchema, type PrivateLessonType, type PrivatePack,
   type TaxRate } from '@plaingym/shared/contracts';
 import { amountInputStep, minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
 import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
@@ -15,7 +15,7 @@ import { failure, text } from './messages.js';
 
 /** Creates or edits a pack. The lesson type list offers active types, and the pack's own type even when it is archived. */
 export function PrivatePackEditor({ record, currency, taxes, lessonTypes, client, close, saved }: {
-  record?: PrivatePack; currency: string; taxes: TaxRate[]; lessonTypes: PrivatePackLessonTypeOption[] | null; client: PrivatePacksClient;
+  record?: PrivatePack; currency: string; taxes: TaxRate[]; lessonTypes: Pick<PrivateLessonType, 'id' | 'name' | 'active'>[] | null; client: PrivatePacksClient;
   close(): void; saved(): void;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [stale, setStale] = useState(false);

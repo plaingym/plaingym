@@ -386,17 +386,22 @@ only while private lessons are on.
 ## Buying a pack in the portal
 
 While private lessons are on, the member portal has a **Private lesson packs** page. It lists the packs the
-gym sells online (active packs whose price a card can pay: a pack that costs nothing, or less than the
-smallest card charge in the gym's currency, is sold only at the desk) and the chosen member's private lesson
-credits per lesson type, with the earliest day some of them expire.
+gym sells online, each at its total with tax, and the chosen member's private lesson credits per lesson
+type, with the earliest day some of them expire. A pack is listed only when it can be bought: active, of an
+active lesson type, in the gym's currency, linking only active tax rates, and with a price and total a card
+can pay (a pack that costs nothing, or less than the smallest card charge in the gym's currency, is sold
+only at the desk).
 
 * **Who.** The household's payer sees and buys for any member of the household; an adult member with their
   own login sees their own credits and the packs, and asks the payer to buy.
 * **A purchase** is the same sale as staff make: a one-off invoice to the household, due the day it's
   bought, with the pack's name and taxes. The page then opens Stripe Checkout for that invoice, as the
   portal's **Billing** page does, and the member gets the credits once it's paid. Each purchase carries a
-  request ID, so a retried purchase finds the same sale and invoice instead of making another. An invoice
-  left unpaid stays open on the **Billing** page.
+  request ID, so a retried purchase finds the same sale and invoice instead of making another. Leaving
+  Checkout returns to the packs page; the invoice stays open on the **Billing** page, and buying the same
+  pack for the same member again pays that invoice rather than issuing another (while a payment of it is
+  still processing, the purchase is refused). A pack sold at the desk is its own sale: buying it in the
+  portal issues a new one.
 * **While billing is off** (Settings → Go live), a purchase is refused and the page asks the member to have
   the gym sell them a pack.
 
@@ -410,6 +415,8 @@ gym's pack, and for a login without the permission; a purchase also answers 404 
 the page leaves them out. A cancelled member's list still shows their credits but offers no packs. A purchase answers `{ checkoutUrl, expiresAt, invoiceId }`, or 409 with reason
 `billing_not_live` while billing is off, `pack_inactive` or `lesson_type_inactive` for an archived pack or
 lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for
-a price, or a total with tax, a card can't pay, and `request_id_reused` for a request ID already used for
-another member or pack. A refused purchase issues no invoice, including when staff move the member to
+a price, or a total with tax, a card can't pay, `request_id_reused` for a request ID already used for
+another member or pack, and `payment_processing` while a payment of the member's unpaid purchase of the
+pack is processing. Each listed pack carries `amountCents` (its price) and `totalCents` (what its invoice
+charges with its taxes). A refused purchase issues no invoice, including when staff move the member to
 another household or cancel them while it runs.

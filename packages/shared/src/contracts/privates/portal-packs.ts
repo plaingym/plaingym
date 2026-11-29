@@ -4,10 +4,13 @@ import type { EndpointContract } from '../definition.js';
 import { amountCentsSchema, currencySchema, idSchema, instantSchema } from '../common.js';
 import { portalAnswerSchema } from '../portal.js';
 
-/** A pack the portal offers: active, and priced so a card can pay it. Taxes, if any, are added on the invoice. */
+/**
+ * A pack the portal offers: active, of an active lesson type, in the gym's currency, linking only active tax rates, and
+ * priced so a card can pay it. `amountCents` is the price; `totalCents` is what its invoice charges with those taxes.
+ */
 export const portalPrivatePackSchema = z.strictObject({
   id: idSchema, lessonTypeId: idSchema, lessonTypeName: z.string(), name: z.string(), lessons: z.int32(),
-  amountCents: amountCentsSchema.positive(), currency: currencySchema, expiryDays: z.int32().nullable(),
+  amountCents: amountCentsSchema.positive(), totalCents: amountCentsSchema.positive(), currency: currencySchema, expiryDays: z.int32().nullable(),
 });
 /** A member's usable private lesson credits of one lesson type; `soonestExpiry` is the earliest a lot of them expires. */
 export const portalPrivateCreditSchema = z.strictObject({
@@ -39,8 +42,10 @@ export const privatesPortalPacksContracts = {
   listPortalPrivatePacks: { method: 'get', path: '/api/portal/privates/packs', permission: { kind: 'member', capability: 'bookings.self' },
     query: portalPrivatePacksQuerySchema, response: portalAnswerSchema(portalPrivatePacksResponseSchema), successStatus: 200 },
   buyPortalPrivatePack: { method: 'post', path: '/api/portal/privates/packs/{packId}/buy', permission: { kind: 'member', capability: 'billing.manage' },
-    description: 'Issues the pack\'s invoice to the household once per `requestId` and starts Checkout for it. 404 for a cancelled '
-      + 'member. 409 `billing_not_live` while the gym has billing off, `pack_inactive` or `lesson_type_inactive` for an archived pack '
+    description: 'Issues the pack\'s invoice to the household once per `requestId` and starts Checkout for it. While an earlier '
+      + 'portal sale of the same pack to the same member is still unpaid, starts Checkout for that sale\'s invoice instead, or answers 409 '
+      + '`payment_processing` while a payment of it is processing. Cancelling Checkout returns to the portal\'s packs page. 404 for a '
+      + 'cancelled member. 409 `billing_not_live` while the gym has billing off, `pack_inactive` or `lesson_type_inactive` for an archived pack '
       + 'or lesson type, `tax_rate_inactive` for a pack linking a turned-off tax rate, `below_minimum` or `off_step` for a price, or a '
       + 'total with tax, a card can\'t pay, and `request_id_reused` for a request ID already used for another member or pack.',
     params: portalPrivatePackParamsSchema, body: portalBuyPrivatePackRequestSchema,

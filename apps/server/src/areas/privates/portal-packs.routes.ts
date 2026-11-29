@@ -18,7 +18,8 @@ const gated = (registration: RouteRegistration): RouteRegistration => Object.ass
 
 /**
  * The portal's private lesson pack routes. A buy answers the Checkout's URL and sets the same return cookie as the portal
- * billing page's Checkout, so Stripe's return comes back to the portal. Every answer is `Cache-Control: no-store`.
+ * billing page's Checkout, so Stripe's return comes back to the portal; cancelling Checkout returns to the packs page.
+ * Every answer is `Cache-Control: no-store`.
  */
 export function createPortalPrivatePackRoutes(service?: PortalPrivatePacksService, receipts?: () => ReturnType<typeof checkoutReceipts>) {
   const fallback = createPrivatePackSalesService(), billing = createConfiguredPortalBilling();
@@ -26,8 +27,9 @@ export function createPortalPrivatePackRoutes(service?: PortalPrivatePacksServic
   const { listPortalPrivatePacks: list, buyPortalPrivatePack: buy } = contracts;
   return [
     gated(route({ ...list, request: { query: list.query }, responses: ok('Private lesson packs and the member\'s private credits', list.response) }, async c => {
+      const context = c.get('context');
       c.header('Cache-Control', 'no-store');
-      return c.json({ data: await packs.list(portalIdentity(c.get('context')), c.req.valid('query')) }, 200);
+      return c.json({ data: await packs.list(portalIdentity(context), c.req.valid('query'), context.gym.timezone) }, 200);
     })),
     gated(route({ ...buy, middleware: rateLimit({ limit: 10 }), request: { params: buy.params, body: { required: true, content: { 'application/json': { schema: buy.body } } } },
       responses: ok('Checkout for the pack\'s invoice', buy.response) }, async c => {

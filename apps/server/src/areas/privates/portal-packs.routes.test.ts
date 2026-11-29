@@ -2,8 +2,8 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
-import { auditEvents, invoices, members, privateCreditEntries, privateLessonPackSales, privateLessonPacks, signedLinks, taxRates,
-  uuidv7 } from '@plaingym/db';
+import { auditEvents, households, invoices, members, privateCreditEntries, privateLessonPackSales, privateLessonPacks, privateLessonTypes, signedLinks,
+  taxRates, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
@@ -50,14 +50,16 @@ async function fixture(gym: { billingEnabled?: boolean; currency?: string } = {}
   const transitions = createInvoiceTransitions(base), credits = createPrivatePackCredits(base);
   const sales = createPrivatePackSalesService({ ...base, transitions }), paymentsFor = async () => fake;
   /** Runs after the portal's own checks and before the sale, as staff changing the member meanwhile would. */
-  const hooks = { beforeSale: async (): Promise<unknown> => undefined };
+  const hooks = { beforeSale: async (): Promise<unknown> => undefined, settings: {} as { currency?: string } };
   const racedSales: typeof sales = { async sell(...args) { await hooks.beforeSale(); return sales.sell(...args); } };
+  /** The gym settings the portal reads, with `hooks.settings` laid over them. */
+  const portalSettings = { get: async (gymId: string) => ({ ...await settings.get(gymId), ...hooks.settings }) };
   const checkout = createSignedLinkCheckout({ scope: db.forGym, clock, paymentsFor, originFor: async () => origin });
   const households = createMemberHouseholdContext(db.forGym);
   const billing = createPortalBillingService({ households, householdScope: db.forHousehold, clock, links: createSignedLinksService({ scope: db.forGym, clock }),
     checkout: () => checkout, uploadsFor: () => async () => uploads });
-  const service = createPortalPrivatePacksService({ households, householdScope: db.forHousehold, clock, catalog: createPrivatePackCatalogService(base),
-    settings, sales: () => racedSales, billing: () => billing });
+  const service = createPortalPrivatePacksService({ households, householdScope: db.forHousehold, scope: db.forGym, clock,
+    catalog: createPrivatePackCatalogService(base), settings: portalSettings, sales: () => racedSales, billing: () => billing });
   const mounted = createPortalPrivatePackRoutes(service, () => receipts);
   // The shared webhook inbox records the Checkout's payment through the invoice transitions; their effects grant the credits.
   const jobs = new FakeJobs(clock), inbox = createWebhookInbox({ scope: db.forGym, system: db.forSystem, clock, jobs, gymSettings: settings, paymentsFor });
@@ -171,7 +173,7 @@ describe('portal private lesson pack routes', () => {
     await grant(f.outsider.id, f.otherHousehold.id, 9);
     const payer = await list(f.app(payerPrincipal(f)));
     expect(payer.body).toMatchObject({ householdId: f.household.id, data: { memberId: f.payer.id, credits: [],
-      packs: [{ id: f.pack.id, name: 'Five privates', lessons: 5, amountCents: 35000, currency: 'USD', expiryDays: 90, lessonTypeName: 'One-to-one' }] } });
+      packs: [{ id: f.pack.id, name: 'Five privates', lessons: 5, amountCents: 35000, totalCents: 35000, currency: 'USD', expiryDays: 90, lessonTypeName: 'One-to-one' }] } });
     expect(payer.body?.data.packs).toHaveLength(1);
     expect((await list(f.app(payerPrincipal(f)), f.adult.id)).body?.data.credits).toMatchObject([{ balance: 3 }]);
     const adult = f.app(adultPrincipal(f));
@@ -295,5 +297,83 @@ describe('portal private lesson pack routes', () => {
     expect((await buy(server, f.pack.id, f.payer.id)).status).toBe(404);
     // A member still active is offered the packs as before.
     expect((await list(server, f.adult.id)).body?.data.packs).toMatchObject([{ id: f.pack.id }]);
+  });
+
+  it('continues a purchase left at Checkout with its own invoice, returns a cancel to the packs page, and sells anew once paid', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), create = vi.spyOn(f.fake, 'createCheckout');
+    const sessionOf = (response: Response) =>
+      receipts.open(/plaingym_link_checkout=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')?.[1], f.clock.now(), { gymId: f.gymId })!.sessionId;
+    const firstResponse = await buy(server, f.pack.id, f.child.id), abandoned = sessionOf(firstResponse);
+    const first = await bought(firstResponse);
+    expect(create.mock.calls[0]![0]).toMatchObject({ successUrl: origin + '/l/return', cancelUrl: origin + '/portal/privates/packs' });
+    // The payer cancels at Checkout and buys the same pack for the same member again, with a new request ID.
+    const againResponse = await buy(server, f.pack.id, f.child.id), resumed = sessionOf(againResponse);
+    const again = await bought(againResponse);
+    expect(again.data.invoiceId).toBe(first.data.invoiceId);
+    expect(resumed).not.toBe(abandoned);
+    // The abandoned Checkout is expired before the new one starts, so only one session can take the payment.
+    expect(await f.fake.readPaymentObject({ kind: 'checkout', id: abandoned })).toMatchObject({ status: 'found', value: { object: { status: 'expired' } } });
+    let rows = await f.stored();
+    expect(rows.invoices).toMatchObject([{ id: first.data.invoiceId, status: 'open', amountCents: 35000 }]);
+    expect(rows.sales).toHaveLength(1);
+    expect(rows.audits.filter(row => row.action === 'billing.invoice.issued')).toHaveLength(1);
+    expect(rows.links.filter(link => link.purpose === 'pay_invoice' && !link.revokedAt)).toHaveLength(1);
+    // Another member, or another pack, is its own purchase.
+    const other = await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Ten privates', lessons: 10, amountCents: 60000 });
+    const payer = await bought(await buy(server, f.pack.id, f.payer.id));
+    const ten = await bought(await buy(server, other.id, f.child.id));
+    expect(new Set([first.data.invoiceId, payer.data.invoiceId, ten.data.invoiceId]).size).toBe(3);
+    // Once that invoice is paid, the next purchase issues a new sale and invoice.
+    await f.webhook(f.fake.completeCheckout(resumed));
+    expect((await f.stored()).invoices.find(row => row.id === first.data.invoiceId)).toMatchObject({ status: 'paid' });
+    const next = await bought(await buy(server, f.pack.id, f.child.id));
+    expect(next.data.invoiceId).not.toBe(first.data.invoiceId);
+    // While a payment of the open sale's invoice is processing, a purchase is refused and writes nothing.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'processing' }).where(eq(invoices.id, next.data.invoiceId)));
+    rows = await f.stored();
+    const processing = await buy(server, f.pack.id, f.child.id);
+    expect(processing.status).toBe(409);
+    expect(await processing.json()).toMatchObject({ error: { details: { reason: ['payment_processing'] } } });
+    const after = await f.stored();
+    expect([after.invoices.length, after.sales.length, after.links.length]).toEqual([rows.invoices.length, rows.sales.length, rows.links.length]);
+    // Another household's open sale of the same pack is never continued by this one.
+    const customer = 'cus_' + uuidv7();
+    await db.forGym(f.gymId, tx => tx.update(households).set({ email: 'other@example.test', stripeCustomerId: customer }).where(eq(households.id, f.otherHousehold.id)));
+    f.fake.seedCustomer({ id: customer, email: 'other@example.test' });
+    const outsider = await bought(await buy(f.app(otherPayerPrincipal(f)), f.pack.id, f.outsider.id));
+    expect([first.data.invoiceId, payer.data.invoiceId, ten.data.invoiceId, next.data.invoiceId]).not.toContain(outsider.data.invoiceId);
+    expect((await f.stored()).invoices.find(row => row.id === outsider.data.invoiceId)).toMatchObject({ householdId: f.otherHousehold.id });
+  });
+
+  it('refuses to continue a purchase left at Checkout once its pack is archived, and writes nothing', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const first = await bought(await buy(server, f.pack.id, f.child.id));
+    await db.forGym(f.gymId, tx => tx.update(privateLessonPacks).set({ active: false }).where(eq(privateLessonPacks.id, f.pack.id)));
+    const before = await f.stored(), again = await buy(server, f.pack.id, f.child.id);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: { details: { reason: ['pack_inactive'] } } });
+    const after = await f.stored();
+    expect([after.invoices.length, after.sales.length, after.links.length]).toEqual([before.invoices.length, before.sales.length, before.links.length]);
+    expect(after.invoices).toMatchObject([{ id: first.data.invoiceId, status: 'open' }]);
+  });
+
+  it('lists only packs a household can buy, each with its taxed total, which its invoice charges', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const rate = await factory('taxRates', f.gymId, { name: 'VAT', rateMillionths: 100_000 });
+    await factory('privateLessonPackTaxRates', f.gymId, { packId: f.pack.id, taxRateId: rate.id });
+    const off = await factory('taxRates', f.gymId, { name: 'Old tax', rateMillionths: 50_000 });
+    const stale = await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Old tax pack', amountCents: 20000 });
+    await factory('privateLessonPackTaxRates', f.gymId, { packId: stale.id, taxRateId: off.id });
+    await db.forGym(f.gymId, tx => tx.update(taxRates).set({ active: false }).where(eq(taxRates.id, off.id)));
+    const retired = await factory('privateLessonTypes', f.gymId, { name: 'Retired' });
+    await factory('privateLessonPacks', f.gymId, { lessonTypeId: retired.id, name: 'Retired pack', amountCents: 20000 });
+    await db.forGym(f.gymId, tx => tx.update(privateLessonTypes).set({ active: false }).where(eq(privateLessonTypes.id, retired.id)));
+    expect((await list(server)).body?.data.packs).toEqual([{ id: f.pack.id, lessonTypeId: f.type.id, lessonTypeName: 'One-to-one',
+      name: 'Five privates', lessons: 5, amountCents: 35000, totalCents: 38500, currency: 'USD', expiryDays: 90 }]);
+    const started = await bought(await buy(server, f.pack.id, f.payer.id));
+    expect((await f.stored()).invoices).toMatchObject([{ id: started.data.invoiceId, amountCents: 38500 }]);
+    // A pack in another currency than the gym's is never offered.
+    f.hooks.settings = { currency: 'EUR' };
+    expect((await list(server)).body?.data.packs).toEqual([]);
   });
 });

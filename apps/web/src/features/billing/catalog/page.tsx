@@ -37,6 +37,9 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
     [...controls ?? []].find(control => !control.closest('[hidden]'))?.focus();
   }, [priceChange]);
   const data = useQuery({ queryKey: key, queryFn: () => loadCatalog(client) });
+  /** The private lesson type and pack settings list the rates they can carry, so a rate change refreshes them too. */
+  const taxesChanged = () => Promise.all([['privates', gymId, 'catalog'], ['privates', gymId, 'packs']]
+    .map(queryKey => cache.invalidateQueries({ queryKey })));
   async function run(work: () => Promise<void>) {
     setBusy(true); setMessage('');
     try { await work(); } catch (error) { setMessage(saveError(error, editor === 'new')); } finally { setBusy(false); }
@@ -77,6 +80,7 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
       throw error;
     }
     setEditor(null); await cache.invalidateQueries({ queryKey: key });
+    if (kind === 'taxes') await taxesChanged();
   });
   const confirmArchive = () => run(async () => {
     if (!archive) return;
@@ -86,6 +90,7 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
       throw error;
     }
     setArchive(null); setEditor(null); await cache.invalidateQueries({ queryKey: key });
+    await taxesChanged();
   });
   const reloadEditor = () => run(async () => {
     if (!editor || editor === 'new') return;

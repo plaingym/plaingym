@@ -9,7 +9,7 @@ import { ShellServicesContext } from '../../../app/context.js';
 import { createShellServices } from '../../../app/services.js';
 import { ApiError } from '../../../lib/api.js';
 import { createRegistries } from '../../../lib/registries.js';
-import { privatePacksClient, type PrivatePacksClient } from './api.js';
+import { createPrivatePacksClient, privatePacksClient, type PrivatePacksClient } from './api.js';
 import { PrivatePackEditor } from './editor.js';
 import { PrivateCreditsPanel, PrivateCreditsTab } from './member-tab.js';
 import { PrivatePacksSettings } from './section.js';
@@ -50,6 +50,21 @@ it('registers the pack catalog only while private lessons are on, and the credit
     .toMatchObject({ permission: { kind: 'staff', capability: 'privates.manage' } });
   expect(registries.memberTabs.forModules(new Set()).find(row => row.id === 'memberTabs.privates.packs'))
     .toMatchObject({ permission: { kind: 'staff', capability: 'billing.read' } });
+});
+
+it('reads the lesson types from the catalog\'s list route, every page of it', async () => {
+  const type = (n: number) => ({ id: id(n), name: 'Type ' + n, description: null, durationMinutes: 60, active: n % 2 === 0, taxRateIds: [],
+    instructors: [], currency: 'USD', revision: 1 });
+  const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(String(input), 'http://localhost');
+    const offset = Number(url.searchParams.get('offset'));
+    return Response.json({ data: offset === 0 ? Array.from({ length: 100 }, (_, n) => type(100 + n)) : [type(300)],
+      pagination: { limit: 100, offset, total: 101 } });
+  });
+  const types = await createPrivatePacksClient(fetcher as typeof fetch).lessonTypes();
+  expect(types).toHaveLength(101);
+  expect(types[100]).toMatchObject({ id: id(300), name: 'Type 300', active: true });
+  expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(['/api/privates/lesson-types?offset=0&limit=100', '/api/privates/lesson-types?offset=100&limit=100']);
 });
 
 it('lists packs with their lesson type, and archived ones only when asked', async () => {

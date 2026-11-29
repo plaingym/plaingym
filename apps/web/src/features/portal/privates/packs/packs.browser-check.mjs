@@ -15,8 +15,8 @@ const gym = { id: id(1), name: 'A long gym name that must fit on a phone', timez
 const userId = id(2), household = id(3), payer = id(4), child = id(5), type = id(6);
 const session = { userId, displayName: 'A person with a very long display name that must truncate', roles: [], member: true };
 const packs = [
-  { id: id(7), lessonTypeId: type, lessonTypeName: 'One-to-one technique session', name: 'Ten private lessons with any instructor who teaches this type', lessons: 10, amountCents: 65000, currency: 'USD', expiryDays: 180 },
-  { id: id(8), lessonTypeId: type, lessonTypeName: 'One-to-one technique session', name: 'Single', lessons: 1, amountCents: 7500, currency: 'USD', expiryDays: null },
+  { id: id(7), lessonTypeId: type, lessonTypeName: 'One-to-one technique session', name: 'Ten private lessons with any instructor who teaches this type', lessons: 10, amountCents: 65000, totalCents: 70200, currency: 'USD', expiryDays: 180 },
+  { id: id(8), lessonTypeId: type, lessonTypeName: 'One-to-one technique session', name: 'Single', lessons: 1, amountCents: 7500, totalCents: 7500, currency: 'USD', expiryDays: null },
 ];
 const credits = [{ lessonTypeId: type, lessonTypeName: 'One-to-one technique session', balance: 7, soonestExpiry: '2027-06-01T00:00:00.000Z' }];
 let role = 'payer', refuse = false;

@@ -13,7 +13,7 @@ import { registration } from './registrations.js';
 
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const gymId = id(1), userId = id(2), householdId = id(3), payer = id(4), child = id(5), packId = id(6), typeId = id(7), invoiceId = id(8);
-const pack = { id: packId, lessonTypeId: typeId, lessonTypeName: 'One-to-one', name: 'Five privates', lessons: 5, amountCents: 35000, currency: 'USD', expiryDays: 90 };
+const pack = { id: packId, lessonTypeId: typeId, lessonTypeName: 'One-to-one', name: 'Five privates', lessons: 5, amountCents: 35000, totalCents: 38500, currency: 'USD', expiryDays: 90 };
 const data = (memberId: string, extra: Partial<PortalPrivatePacks> = {}): PortalPrivatePacks => ({ memberId, packs: [pack], credits: [], ...extra });
 type Buy = (body: { requestId: string; memberId: string }) => Response;
 function mount({ role = 'payer', read = (memberId: string) => data(memberId), buy, noMembers = false }: {
@@ -51,7 +51,10 @@ it('lists the packs with their terms and the chosen member\'s credits, and reads
   expect(await screen.findByText('Five privates')).toBeTruthy();
   expect(screen.getByText('5 lessons of One-to-one')).toBeTruthy();
   expect(screen.getByText('Use within 90 days of payment')).toBeTruthy();
-  expect(screen.getByText('$350.00')).toBeTruthy();
+  // The price shown is the taxed total the invoice charges, not the pack's price before tax.
+  expect(screen.getByText('$385.00')).toBeTruthy();
+  expect(screen.queryByText('$350.00')).toBeNull();
+  expect(screen.getByText('Prices include any tax. The credits are added once the invoice is paid.')).toBeTruthy();
   expect(screen.getByText('No private lesson credits')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Packs for'), { target: { value: child } });
   expect(await screen.findByText('3 lessons left')).toBeTruthy();
@@ -87,6 +90,12 @@ it('tells the payer to ask the gym when a pack\'s tax rate was turned off', asyn
   mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Tax rate off.', details: { reason: ['tax_rate_inactive'] } }, requestId: 'r' }, { status: 409 }) });
   fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Ask the gym to sell you a pack.');
+});
+
+it('says a payment of the pack is still processing rather than starting another', async () => {
+  mount({ buy: () => Response.json({ error: { code: 'conflict', message: 'Processing.', details: { reason: ['payment_processing'] } }, requestId: 'r' }, { status: 409 }) });
+  fireEvent.click(await screen.findByRole('button', { name: 'Buy Five privates for Pat Rivera' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('A payment for this pack is still processing. Check Billing before buying it again.');
 });
 
 it('says there is no member to show, rather than loading forever, when the household lists none', async () => {

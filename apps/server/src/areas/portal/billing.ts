@@ -16,6 +16,7 @@ import { renderPdf, type PdfInput } from '../../infra/pdf/index.js';
 import { DemoUploads } from '../../demo/uploads.js';
 import { formatCount } from '../../infra/pdf/count.js';
 import type { CheckoutSession } from '../../infra/payments/index.js';
+import type { CheckoutReturn } from '../billing/signed-link-checkout.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { householdReader, type HouseholdQueries } from './household.js';
 import { createSignedLinksService } from '../links/service.js';
@@ -25,7 +26,9 @@ import messages from '../../../../../locales/en/portal/billing.json' with { type
 type InvoiceRow = Awaited<ReturnType<HouseholdQueries['invoicePage']>>['rows'][number];
 type LineRow = Awaited<ReturnType<HouseholdQueries['invoiceLines']>>[number];
 /** The signed-link Checkout service (C2.4), shared with `/l/*`: customer creation, card-saving policy and recovery. */
-export interface PortalCheckout { start(gymId: string, linkId: string): Promise<{ session: CheckoutSession; expiresAt: string }> }
+export interface PortalCheckout {
+  start(gymId: string, linkId: string, renewed?: boolean, flow?: CheckoutReturn): Promise<{ session: CheckoutSession; expiresAt: string }>;
+}
 export interface PortalBillingOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold; clock?: Clock;
   links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'revoke' | 'list'>;
@@ -64,13 +67,17 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       return portalInvoiceDetailSchema.parse({ invoice: invoice(row), lines: (await queries.invoiceLines(row.id)).map(line) });
     });
   }
-  /** Mints a single-use link for this household, never shown to anyone, and starts the shared Checkout for it. */
-  async function checkout(identity: PortalIdentity, request: { purpose: 'pay_invoice'; invoiceId: string } | { purpose: 'update_card' }): Promise<PortalCheckoutStart> {
+  /**
+   * Mints a single-use link for this household, never shown to anyone, and starts the shared Checkout for it. A `flow`
+   * gives the Checkout its own return pages; without one, Stripe returns to `/l/return`.
+   */
+  async function checkout(identity: PortalIdentity, request: { purpose: 'pay_invoice'; invoiceId: string } | { purpose: 'update_card' },
+    flow?: CheckoutReturn): Promise<PortalCheckoutStart> {
     const created = await links.create({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } },
       { householdId: identity.householdId, expiresAt: new Date(clock.now().getTime() + checkoutLinkLifetimeMs).toISOString(), ...request });
     const system = { gymId: identity.gymId, actor: { kind: 'system' as const } };
     let started: Awaited<ReturnType<PortalCheckout['start']>>;
-    try { started = await options.checkout().start(identity.gymId, created.link.id); }
+    try { started = flow ? await options.checkout().start(identity.gymId, created.link.id, false, flow) : await options.checkout().start(identity.gymId, created.link.id); }
     catch (error) {
       await links.revoke(system, created.link.id).catch(() => undefined);
       throw error;
@@ -131,14 +138,17 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       if (!url) throw new AppError('unavailable', 'Receipt is not available');
       return { url, expiresAt: new Date(clock.now().getTime() + 300_000).toISOString() };
     },
-    /** Invoice state changes only through the invoice transitions, when the Checkout's payment is recorded. */
-    async pay(identity: PortalIdentity, invoiceId: string) {
+    /**
+     * Invoice state changes only through the invoice transitions, when the Checkout's payment is recorded. A caller with
+     * its own page passes a `flow` naming its return pages.
+     */
+    async pay(identity: PortalIdentity, invoiceId: string, flow?: CheckoutReturn) {
       const { invoice: row } = await detail(identity, invoiceId);
       if (!['open', 'past_due'].includes(row.status)) throw new AppError('conflict', 'Invoice cannot be paid');
       if (row.amountCents === 0) throw new AppError('conflict', 'No payment is needed');
       const issue = cardChargeIssue(row.amountCents, row.currency);
       if (issue) throw new AppError('conflict', 'Contact the gym to arrange a manual payment; this invoice cannot be paid by card', { reason: [issue] });
-      return checkout(identity, { purpose: 'pay_invoice', invoiceId: row.id });
+      return checkout(identity, { purpose: 'pay_invoice', invoiceId: row.id }, flow);
     },
     async paymentMethods(identity: PortalIdentity) {
       await payer(identity);

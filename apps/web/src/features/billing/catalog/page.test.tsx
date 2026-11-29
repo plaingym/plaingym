@@ -414,8 +414,20 @@ describe('catalog and member billing screens', () => {
     expect(within(panel).getByRole('heading', { name: 'Private lesson packs' })).toBeTruthy();
     expect(within(panel).getByText('One-to-one')).toBeTruthy();
     expect(within(panel).getByText('Five lessons (Inactive)')).toBeTruthy();
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
     fireEvent.click(within(panel).getByRole('button', { name: 'Remove and archive — items: 2' }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updateTaxRate', expect.objectContaining({ active: false, detach: true }), { taxRateId: tax.id }));
+    // The private lesson type and pack settings list the rates they can carry, so they read them again.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['privates', id(1), 'packs'] }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['privates', id(1), 'catalog'] });
+    invalidate.mockRestore();
+  });
+  it('refreshes the private lesson settings when a tax rate is saved', async () => {
+    const api = client(); answering(api, { chargeTypes: [], packs: [], privateLessonTypes: [], privateLessonPacks: [], plans: [], memberships: 0 });
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    await archiveFromEditor(api);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['privates', id(1), 'packs'] }));
+    invalidate.mockRestore();
   });
   it('closes the confirmation and reloads when the rate changed before confirming', async () => {
     const api = client(); answering(api, usage); await archiveFromEditor(api);

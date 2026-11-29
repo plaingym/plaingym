@@ -66,14 +66,6 @@ export const privateCreditsResponseSchema = z.strictObject({
   pagination: paginationMetaSchema,
 });
 
-/**
- * The fields the pack editor reads from each lesson type of the lesson type catalog (`GET /api/privates/lesson-types`, on
- * while the gym has private lessons on), ignoring the rest.
- */
-export const privatePackLessonTypeOptionSchema = z.looseObject({ id: idSchema, name: z.string(), active: z.boolean() });
-export const privatePackLessonTypeOptionsResponseSchema = listResponseSchema(privatePackLessonTypeOptionSchema);
-export type PrivatePackLessonTypeOption = z.infer<typeof privatePackLessonTypeOptionSchema>;
-
 export const privatePackParamsSchema = z.strictObject({ packId: idSchema });
 export const privateCreditsParamsSchema = z.strictObject({ memberId: idSchema });
 

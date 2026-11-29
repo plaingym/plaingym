@@ -25,6 +25,7 @@ const refused = (error: unknown, reason: string) => error instanceof ApiError &&
 /** Refusals a retry can't fix: only the gym can sell the pack then. */
 const askGym = ['billing_not_live', 'below_minimum', 'off_step', 'pack_inactive', 'lesson_type_inactive', 'currency_mismatch', 'tax_rate_inactive'];
 function failureText(error: unknown) {
+  if (refused(error, 'payment_processing')) return text('processing');
   if (askGym.some(reason => refused(error, reason))) return text('askGym');
   return text(unavailable(error) ? 'unavailable' : 'failed');
 }
@@ -87,7 +88,7 @@ export function PortalPrivatePacksPage({ client = portalClient, navigate = leave
                 <p className="text-sm text-muted-foreground">{terms.expiry}</p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <span className="font-semibold tabular-nums">{money(pack.amountCents, pack.currency)}</span>
+                <span className="font-semibold tabular-nums">{money(pack.totalCents, pack.currency)}</span>
                 {payer && <Button disabled={buy.isPending} aria-label={text('buyFor', { pack: pack.name, member: member?.name ?? '' })}
                   onClick={() => buy.mutate(pack.id)}>{text('buy')}</Button>}
               </div>
