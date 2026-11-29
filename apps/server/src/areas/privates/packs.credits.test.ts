@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { invoices, leads, members, uuidv7 } from '@plaingym/db';
+import { invoices, leads, members, privateBookings, privateLessonPackSales, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { drawCredits, lockMemberCredits, usableLots } from '../billing/packs/ledger.js';
-import { effectCreated, lockInvoice, type TransitionEffect } from '../billing/transitions/store.js';
+import { effectDismissed } from '../billing/transitions/effects.js';
+import { audit, effectCreated, lockInvoice, systemContext, type TransitionEffect } from '../billing/transitions/store.js';
 import { lockMemberPrivateCredits, privateCreditReturnWithheld, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
 import { packsFixture, type PacksFixture } from './packs.fixture.test-helper.js';
 import { privateCreditsNotGranted, privateCreditsReinstated, privateCreditsReversed, reinstatePrivateCredits } from './packs.credits.js';
-import { createPrivatePackReversal } from './packs.jobs.js';
+import { createPrivatePackReversal, reinstateCandidates, reversalCandidates } from './packs.jobs.js';
 
 const database = useTestDatabase();
 
@@ -240,6 +241,110 @@ describe('private lesson pack credits', () => {
     expect(await giveBack()).toBe(true);
     await f.run('staff_notice');
     expect(await balance(f)).toBe(5);
+  });
+
+  it('marks a withheld lesson returned once its credit comes back, without telling the member again', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    const [booking] = await spend(f, 1);
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    // Cancelled while the reversal stands, as the cancellation records it: the credit is withheld and kept.
+    await database.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      expect(await returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking!.id, now: f.clock.now() })).toBe(false);
+      await tx.update(privateBookings).set({ status: 'cancelled', cancelledAt: f.clock.now(), cancelledByKind: 'booker', cancelReturned: false })
+        .where(eq(privateBookings.id, booking!.id));
+    });
+    const read = async () => (await database.forGym(f.gymId, tx => tx.select().from(privateBookings).where(eq(privateBookings.id, booking!.id))))[0]!;
+    const before = await read();
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    await f.run('staff_notice');
+    expect(await read()).toMatchObject({ status: 'cancelled', cancelReturned: true, revision: before.revision + 1 });
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { returned: 1, bookingIds: [booking!.id] } }]);
+    // The reinstatement tells staff only: no member notice goes out, and a replay changes nothing.
+    await f.run('staff_notice');
+    await reverse(f);
+    expect(await read()).toMatchObject({ cancelReturned: true, revision: before.revision + 1 });
+    expect(f.notifications.receipt).not.toHaveBeenCalled();
+    expect(f.notifications.dunning).not.toHaveBeenCalled();
+    expect(f.notifications.staffNotice.mock.calls.map(([notice]) => notice.reason)).toEqual(['refund_failed']);
+    expect(await balance(f)).toBe(5);
+  });
+
+  it('puts the credits back in the reversal sweep when the failed refund\'s notice was dismissed', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    await spend(f, 1);
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    expect(await status(f, invoice.id)).toBe('paid');
+    // Staff dismissed the notice before its effect ever ran.
+    const failed = (await f.audits(effectCreated)).filter(row => (row.after as TransitionEffect).notice === 'refund_failed');
+    expect(failed).toHaveLength(1);
+    await database.forGym(f.gymId, tx => audit(tx, systemContext(f.gymId), f.clock, effectDismissed, 'invoice_effect', failed[0]!.targetId,
+      { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' }));
+    await f.run('staff_notice');
+    expect(await balance(f)).toBe(0);
+    expect(await database.forGym(f.gymId, tx => reinstateCandidates(tx))).toMatchObject({ due: [expect.any(String)] });
+    expect(await reverse(f)).toBe(0);
+    expect(await balance(f)).toBe(4);
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate')).toMatchObject([{ credits: 4 }]);
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ actorKind: 'system', after: { refundId: refund.refundId, credits: 4 } }]);
+    // Once put back, the sale leaves the sweep's query: another run puts nothing back twice.
+    expect(await database.forGym(f.gymId, tx => reinstateCandidates(tx))).toEqual({ last: undefined, due: [] });
+    await reverse(f);
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate')).toHaveLength(1);
+    expect(await balance(f)).toBe(4);
+    expect(staffNotices(f, 'refund_failed')).toEqual([]);
+  });
+
+  it('names the credits on the reversed refund\'s notice only, whoever put them back', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    await spend(f, 1);
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    // A second refund that never succeeded fails while the reversal stands, then the first fails too: the second's notice
+    // runs first, with the invoice paid again.
+    f.clock.advance(60_000);
+    const never = { ...refund, refundId: uuidv7(), amountCents: 1000, status: 'failed' as const, processorId: 're_' + uuidv7() };
+    await f.transitions.refund(f.context, never);
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    await f.run('staff_notice');
+    await f.run('staff_notice');
+    const notices = staffNotices(f, 'refund_failed');
+    expect(notices).toHaveLength(2);
+    const of = (refundId: string) => notices.find(notice => (notice.refund as { id: string }).id === refundId)!;
+    expect(notices[0]).toBe(of(never.refundId));
+    expect(of(never.refundId)).not.toHaveProperty('privateCredits');
+    expect(of(refund.refundId)).toMatchObject({ reversed: true, privateCredits: { credits: 4, reinstated: true, expired: false } });
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { refundId: refund.refundId, credits: 4 } }]);
+    expect(await balance(f)).toBe(4);
+    // Put back by the sweep before the notice ran: the reversed refund's notice still names them.
+    const g = await packsFixture(database), bought = await cardBought(g), other = processorRefund(bought.invoice, bought.paymentId);
+    await g.transitions.refund(g.context, other);
+    await createPrivatePackReversal(g.base).run(g.gymId);
+    g.clock.advance(60_000);
+    await g.transitions.refund(g.context, { ...other, status: 'failed' });
+    await createPrivatePackReversal(g.base).run(g.gymId);
+    await g.run('staff_notice');
+    expect(staffNotices(g, 'refund_failed')).toMatchObject([{ reversed: true, privateCredits: { credits: 5, reinstated: true } }]);
+    expect((await g.ledger()).filter(row => row.kind === 'reinstate')).toHaveLength(1);
+  });
+
+  it('leaves settled sales out of the reversal sweep\'s query', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    await f.transitions.refund(f.context, processorRefund(invoice, paymentId));
+    const [sale] = await database.forGym(f.gymId, tx => tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)));
+    expect(await database.forGym(f.gymId, tx => reversalCandidates(tx))).toEqual({ last: sale!.id, due: [sale!.id] });
+    expect(await reverse(f)).toBe(1);
+    // Its reversal stands and the invoice stays refunded: the query no longer returns the sale at all.
+    expect(await database.forGym(f.gymId, tx => reversalCandidates(tx))).toEqual({ last: undefined, due: [] });
+    expect(await database.forGym(f.gymId, tx => reinstateCandidates(tx))).toEqual({ last: undefined, due: [] });
   });
 
   it('grants the pack when a full refund that ran before the grant fails', async () => {

@@ -274,10 +274,11 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const reversedCredits = sale && work.notice === 'refund_failed'
         ? (await tx.select({ credits: classCreditEntries.credits }).from(classCreditEntries).where(and(
           eq(classCreditEntries.saleId, sale.id), eq(classCreditEntries.kind, 'reverse')))).reduce((total, row) => total - row.credits, 0) : 0;
-      // A private lesson pack's standing reversal is put back here, under the invoice lock. The notice names its credits
-      // only when this refund is the one that was reversed (it succeeded first) or this refund put them back.
+      // A private lesson pack's standing reversal is put back here, under the invoice lock, unless the reversal sweep did
+      // first. The notice names its credits only when this refund is the one that was reversed (it succeeded first) and,
+      // once they are back, the one they were put back for: another failed refund's notice names none.
       const reinstated = work.notice === 'refund_failed' ? await reinstatePrivateCredits(tx, gymId, clock, invoice, refund?.id) : undefined;
-      const privateCredits = reinstated && (reinstated.reinstated || reversed) ? reinstated : undefined;
+      const privateCredits = reinstated && reversed ? reinstated : undefined;
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
       const retryStopped = work.kind === 'retry' && await recorded(tx, retriesStopped, invoice.id);

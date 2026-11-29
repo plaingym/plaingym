@@ -81,15 +81,21 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   which the invoice transitions' `refund_failed` staff notice effect calls under the invoice lock, writes for a sale
   standing reversed whose invoice is `paid` or `partially_refunded` again one `reinstate` of what that `reverse` took
   (none for a member erased since), a `return` for each lesson whose credit was withheld meanwhile (unless the lot has
-  expired), and audits `privates.credits.reinstated` with the refund. It answers the credits, whether they are back
-  and whether the lot had expired; a replay for the same refund answers as the first run did, and writes nothing.
-  A booking's credit returns to a reinstated lot. `expire(gymId, memberId)` writes
+  expired; the booking then reads `cancelReturned: true`, with a new revision and no second member email), and audits
+  `privates.credits.reinstated` with the refund it was put back for: the first of the invoice's refunds audited
+  `billing.refund.reversed` since the reversal and not named by an earlier reinstatement. It answers, for the notice of
+  `refundId`, what the standing reversal took and that it stays, or what was put back when the reinstatement is that
+  refund's (a replay answers the same and writes nothing), or nothing. `reinstate(gymId, saleId)` does the same for the
+  reversal sweep, so a notice effect that never runs can't leave the credits taken. A booking's credit returns to a
+  reinstated lot. `expire(gymId, memberId)` writes
   one `expire` per lot past its expiry with credits left. `read` returns the usable balance per lesson type, the
   usable lots in spending order and a page of entries, each with its sale's invoice.
 * `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
   the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of
-  candidates (refunded sales with no standing reversal and work left; lots past expiry with no `expire` entry and
-  credits left) and takes one short transaction per sale or member. A partial refund changes nothing.
+  candidates (refunded sales with no standing reversal and work left, the standing reversals filtered in the query;
+  then sales whose reversal stands though their invoice is `paid` or `partially_refunded` again and whose member isn't
+  erased, which it puts back; lots past expiry with no `expire` entry and credits left) and takes one short
+  transaction per sale or member. A partial refund changes nothing.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
   `configurePrivatePackSales(service)` selects the sale service they use.
 * `portal-packs.ts`: `createPortalPrivatePacksService({ sales, billing })`. `list(identity, { memberId? })` checks the

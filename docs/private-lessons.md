@@ -151,9 +151,12 @@ Packs are a catalog of their own, apart from class packs. Owners and admins set 
   back; credits already used or expired stay used, and a lesson cancelled while they stay taken back gets
   no credit back. A partial refund changes no credits. A pack refunded in full before its credits were
   added doesn't add them. When that refund later fails, so the invoice is paid again, the credits it took
-  back are put back on the pack (with those of lessons cancelled meanwhile), or the pack's credits are
-  added if they never were, and the failed-refund email to staff names what was put back, or says those
-  credits had expired and can't be used. A later full refund takes them back again.
+  back are put back on the pack (with those of lessons cancelled meanwhile, which then read as returned;
+  the member isn't emailed again), or the pack's credits are added if they never were, and that refund's
+  failed-refund email to staff names what was put back, or says those credits had expired and can't be
+  used; another failed refund's email names none. If the email's work never runs, credits the refund
+  took back are still put back within 15 minutes (a pack whose credits were never added waits for that
+  email). A later full refund takes them back again.
 
 The **Private lessons** tab lists the member's credits per lesson type, where they come from (with each
 pack's invoice and expiry), and their history, newest first. It stays while private lessons are off, so
