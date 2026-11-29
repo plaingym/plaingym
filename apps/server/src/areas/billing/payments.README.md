@@ -36,7 +36,8 @@ sessions outside transactions, applying outcomes through reconciliation and the
 invoice transitions. Reconciliation clears an expired Checkout reference under
 the invoice lock, so cash works immediately without a webhook. A cancellation or
 expiry that reveals success pays the invoice and refuses cash as already paid.
-Pending and processing attempts block cash. Unavailable Stripe blocks any required release.
+Pending and processing attempts block cash, and an expiry that finds a bank debit
+left the invoice processing refuses cash and void with `pending_attempt`. Unavailable Stripe blocks any required release.
 The `checkout.session.expired` webhook also clears the session and reservation of
 the open or past-due invoice that stores that exact session; an older session's
 event leaves a newer one in place. That webhook can clear the session between
@@ -90,7 +91,7 @@ processing and is ignored. The invoice detail (`GET /api/billing/invoices/{invoi
 carries `debitFlagged`, true only for a `processing` invoice whose latest
 processing intent the sweep flagged, and the admin invoice page offers **Stop
 waiting for this bank debit** only then. After a release, the page says so when
-the household has no active default payment method left.
+the household has no active default payment method left that the billing run can charge.
 
 They may also void an open or past-due invoice through
 `POST /api/billing/invoices/{invoiceId}/void` (`refunds.create`) with a required

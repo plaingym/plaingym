@@ -1337,6 +1337,29 @@ describe('one-off collection and payment durability', () => {
     const detail = await f.service.getInvoice(f.gymId, f.invoice.id);
     expect(detail.invoice.status).toBe('paid'); expect(detail.payments).toHaveLength(0);
   });
+  /** A bank debit completes between the provider expiry and the read, leaving the invoice processing. */
+  function debitRace(f: Fixture, session: 'kept' | 'cleared', reconciled: boolean) {
+    const expire = f.provider.expireCheckout.bind(f.provider);
+    vi.spyOn(f.provider, 'expireCheckout').mockImplementationOnce(async id => {
+      const result = await expire(id);
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'processing',
+        ...(session === 'cleared' ? { checkoutSessionId: null, checkoutExpiresAt: null } : {}) }).where(eq(invoices.id, f.invoice.id)));
+      return result;
+    });
+    if (!reconciled) vi.spyOn(f.provider, 'readPaymentObject')
+      .mockImplementationOnce(async reference => ({ status: 'unknown', reference }));
+  }
+  it.each([['kept', false], ['cleared', false], ['kept', true], ['cleared', true]] as const)(
+    'refuses the void and cash as a pending attempt when a bank debit landed before the read (session %s, reconciled %s)',
+    async (session, reconciled) => {
+      for (const act of [voidIt, cashIt]) {
+        const f = await fixture(); await reservedCheckout(f); debitRace(f, session, reconciled);
+        await expect(act(f)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['pending_attempt'] } });
+        expect((await invoiceRow(f)).status).toBe('processing');
+        expect((await f.service.getInvoice(f.gymId, f.invoice.id)).payments).toHaveLength(0);
+        expect(await auditRows(f, 'billing.invoice.voided')).toHaveLength(0);
+      }
+    });
   it('answers a void of an already void invoice with no provider call', async () => {
     const f = await fixture(); await voidIt(f);
     const calls = (['cancelCharge', 'expireCheckout', 'readPaymentObject', 'findCharge'] as const).map(name => vi.spyOn(f.provider, name));

@@ -61,12 +61,17 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           method: form.get('method'), reference: form.get('reference') || null, paidAt: new Date().toISOString() }, { invoiceId });
         creditChanged = true;
       }
-      if (action.kind === 'releaseHold') { await client.releaseHold(invoiceId); setMessage(text(allCards.data === false ? 'holdReleasedNoCard' : 'holdReleased')); }
+      if (action.kind === 'releaseHold') {
+        await client.releaseHold(invoiceId);
+        // A card list that can't be read says nothing about the saved method, so the message doesn't either.
+        const left = allCards.data ?? (homeId ? await client.activeDefaultCard(homeId).catch(() => undefined) : undefined);
+        setMessage(text(left === true ? 'holdReleased' : left === false ? 'holdReleasedNoCard' : 'holdReleasedNeutral'));
+      }
       if (action.kind === 'releaseProcessing') {
         await client.releaseProcessing(invoiceId);
         // A debit that failed on an unusable bank account revokes that method, which may have been the only one.
-        const left = homeId ? await client.activeDefaultCard(homeId).catch(() => true) : true;
-        setMessage(text(left ? 'processingReleased' : 'processingReleasedNoMethod'));
+        const left = homeId ? await client.activeDefaultCard(homeId).catch(() => undefined) : undefined;
+        setMessage(text(left === true ? 'processingReleased' : left === false ? 'processingReleasedNoMethod' : 'processingReleasedNeutral'));
       }
       if (action.kind === 'voidInvoice') {
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });

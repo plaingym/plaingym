@@ -236,7 +236,8 @@ completes only once every waiver is signed, and the method is checked again
 under the link lock, with no provider call; otherwise the link stays open
 (`areas/links/campaigns.README.md`) and the page reads itself again: when it
 still offers the method it says `keepUnsigned` (sign the documents below, then
-keep again); when it no longer does, it removes the keep button and says
+keep again); when it no longer does, it redraws the card panel from the page
+it read (its help text, method rows and buttons, with no keep offer) and says
 `keepGone` (use a different card); when it finds the link completed meanwhile,
 it shows the completed message.
 

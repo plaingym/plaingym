@@ -122,6 +122,7 @@ export function createChargeRunner(options: RunnerOptions) {
       if (invoice.checkoutSessionId) {
         const released = await releaseCheckout(gymId, invoiceId, invoice.checkoutSessionId, provider, reconciliation, scope, context);
         if (released === 'paid') return skipped('not_payable');
+        if (released === 'processing') return skipped('pending_attempt');
         if (released === 'changed') return skipped('checkout_changed');
       }
       const reservation = await reserve(context, invoiceId, mode, null, request.mode === 'retry' ? request.jobId : undefined, switched);

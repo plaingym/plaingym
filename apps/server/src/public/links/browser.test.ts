@@ -154,6 +154,31 @@ it('removes the keep button and says so when a refused keep finds the method no 
   expect(document.querySelector('[data-keep-card]')).toBeNull();
   expect(document.querySelector('[data-checkout]')).not.toBeNull();
 });
+it('redraws the card panel from the fresh page when a refused keep finds the method gone', async () => {
+  const f = fixture('onboarding'); f.location.href = 'https://gym.test/l/token';
+  document.body.insertAdjacentHTML('beforeend', '<section data-card-panel><h2>Card</h2><p>Keep the saved payment method or use another.</p>'
+    + '<p data-card-status>Card ending in 4242</p><div data-card-actions><button class="primary" data-keep-card>Keep this card</button>'
+    + '<button class="secondary" data-checkout>Use a different card</button></div></section>');
+  f.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: { completed: false } })))
+    .mockResolvedValueOnce(new Response('<main><section data-card-panel><h2>Card</h2><p>Add a payment method.</p>'
+      + '<p data-card-status>No payment method on file</p><button class="primary" data-checkout>Add a payment method</button></section></main>'));
+  linkBrowser(); await vi.advanceTimersByTimeAsync(0);
+  document.querySelector<HTMLButtonElement>('[data-keep-card]')!.click(); await vi.advanceTimersByTimeAsync(0);
+  expect(f.feedback.textContent).toBe('keepGone');
+  const panel = document.querySelector('[data-card-panel]')!;
+  expect(panel.textContent).not.toContain('Keep the saved payment method');
+  expect(document.querySelector('[data-keep-card]')).toBeNull();
+  expect([...panel.querySelectorAll('[data-card-status]')].map(row => row.textContent)).toEqual(['No payment method on file']);
+  const checkout = [...panel.querySelectorAll<HTMLButtonElement>('[data-checkout]')];
+  expect(checkout.map(button => [button.className, button.textContent])).toEqual([['primary', 'Add a payment method']]);
+  expect(document.querySelectorAll('[data-card-panel]')).toHaveLength(1);
+  expect(document.activeElement).toBe(checkout[0]);
+  // The redrawn button still starts Checkout.
+  f.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: { url: 'https://checkout.test/session' } })));
+  checkout[0]!.click(); await vi.advanceTimersByTimeAsync(0);
+  expect(f.fetch.mock.calls.at(-1)![0]).toBe('/api/links/onboarding/checkout');
+  expect(f.location.assign).toHaveBeenCalledWith('https://checkout.test/session');
+});
 it('shows the link done when a refused keep finds it completed meanwhile', async () => {
   const f = fixture('onboarding'); f.location.href = 'https://gym.test/l/token';
   document.body.insertAdjacentHTML('beforeend', cardPanel);

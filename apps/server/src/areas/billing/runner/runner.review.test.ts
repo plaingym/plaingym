@@ -141,6 +141,24 @@ describe('runner review regression cases with PostgreSQL', () => {
     expect(rows.attempts.filter(row => row.invoiceId === bill.id)).toHaveLength(0);
     expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid' });
   });
+  it.each([['kept', false], ['cleared', false], ['kept', true], ['cleared', true]] as const)(
+    'skips as a pending attempt when a bank debit landed between the Checkout expiry and the read (session %s, reconciled %s)',
+    async (session, reconciled) => {
+      const f = await fixture(), bill = await oneOff(f, 'membership'); await checkout(f, bill.id);
+      const expire = f.provider.expireCheckout.bind(f.provider);
+      vi.spyOn(f.provider, 'expireCheckout').mockImplementationOnce(async id => {
+        const result = await expire(id);
+        await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'processing',
+          ...(session === 'cleared' ? { checkoutSessionId: null, checkoutExpiresAt: null } : {}) }).where(eq(invoices.id, bill.id)));
+        return result;
+      });
+      if (!reconciled) vi.spyOn(f.provider, 'readPaymentObject')
+        .mockImplementationOnce(async reference => ({ status: 'unknown', reference }));
+      expect(await f.runner.charge(f.gymId, bill.id)).toEqual({ status: 'skipped', reason: 'pending_attempt' });
+      const rows = await f.read();
+      expect(rows.attempts.filter(row => row.invoiceId === bill.id)).toHaveLength(0);
+      expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'processing' });
+    });
   it.each(['paid', 'void'])('keeps a %s historical cycle unchanged while holding the late membership and advancing to the next cycle', async status => {
     const f = await fixture({ now: '2028-04-01T17:00:00Z' }); const old = await invoice(f);
     await db.forGym(f.gymId, tx => tx.update(invoices).set({ status }).where(eq(invoices.id, old.id)));

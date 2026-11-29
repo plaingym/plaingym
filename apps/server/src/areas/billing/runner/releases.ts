@@ -16,7 +16,7 @@ export async function releaseActionNeeded(gymId: string, intentId: string, provi
 }
 
 export async function releaseCheckout(gymId: string, invoiceId: string, sessionId: string, provider: Payments,
-  reconciliation: Reconciliation, scope: typeof forGym, context: MutationContext): Promise<'released' | 'paid' | 'changed'> {
+  reconciliation: Reconciliation, scope: typeof forGym, context: MutationContext): Promise<'released' | 'paid' | 'changed' | 'processing'> {
   const expiry = await provider.expireCheckout(sessionId);
   if (!await reconciliation.checkout(gymId, sessionId, provider, context)) {
     const current = await scope(gymId, async tx => (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)))[0]);
@@ -26,11 +26,14 @@ export async function releaseCheckout(gymId: string, invoiceId: string, sessionI
       && ['open', 'past_due'].includes(current.status)) return 'released';
     // A payment that landed between the expiry and this read answers as paid, as the reconciled branch does.
     if (current && ['paid', 'partially_refunded', 'refunded'].includes(current.status)) return 'paid';
+    // A bank debit that completed in that window leaves the invoice processing: it waits for the debit to settle.
+    if (current?.status === 'processing') return 'processing';
     if (current?.checkoutSessionId !== sessionId) return 'changed';
     throw new Error('Checkout must be reconciled before collecting payment');
   }
   const current = await scope(gymId, async tx => (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)))[0]);
   if (current && ['paid', 'partially_refunded', 'refunded'].includes(current.status)) return 'paid';
+  if (current?.status === 'processing') return 'processing';
   if (current?.checkoutSessionId) return 'changed';
   return 'released';
 }

@@ -67,9 +67,11 @@ invoice collectible again only when the flagged debit failed or was cancelled;
 a refusal (debit still open, paid, processing or not flagged, or Stripe
 unreachable or with no record of the debit, no Stripe key saved, or a key that
 can't read it) shows its reason in the form; a debit Stripe has no record of
-can't be released here. After a release the page says so, and says when the
-household has no active default payment method left (a failed debit on an
-unusable account removes that bank account). Server routes enforce the same permissions. A
+can't be released here. After a release, or after a review hold is released, the
+page says so, and says when the household has no active default payment method the
+billing run can charge (a failed debit on an unusable account removes that bank
+account, and a default that can't be the default doesn't count); when the method
+list can't be read, it says only that the release happened. Server routes enforce the same permissions. A
 failed charge reports that the invoice remains open; unresolved outcomes tell
 staff to check the invoice before collecting another payment. A refund that
 comes back failed or canceled shows an error above the invoice saying nothing was

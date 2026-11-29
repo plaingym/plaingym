@@ -311,7 +311,8 @@ Failure never resets the anchor. Other Checkout
 creators must honor pending attempts under the same invoice lock. A changed
 Checkout ID fails the reservation check. Completed or uncertain expiry forces
 reconciliation; if it reveals a paid invoice, the caller gets a `not_payable`
-skip. A still-unresolved session throws. Before a retry or explicit staff attempt
+skip, and if a bank debit left the invoice processing, a `pending_attempt` skip
+(staff void and cash refuse the same way). A still-unresolved session throws. Before a retry or explicit staff attempt
 replaces an action-needed PaymentIntent, the runner cancels the old intent and
 applies its result. If confirmation already won, that success settles the invoice
 and no new intent is created. Unknown cancellation outcomes block the new attempt.

@@ -152,6 +152,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
           if (loaded.invoice.checkoutSessionId) {
             const released = await releaseCheckout(context.gymId, invoiceId, loaded.invoice.checkoutSessionId, provider, reconciliation, scope, context);
             if (released === 'paid') paymentConflict('not_payable', 'Only unpaid invoices can be voided');
+            if (released === 'processing') chargeSkipped('pending_attempt');
             if (released === 'changed') chargeSkipped('checkout_changed');
           }
         } catch (error) {
@@ -329,6 +330,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
           if (loaded.invoice.checkoutSessionId) {
             const released = await releaseCheckout(context.gymId, invoiceId, loaded.invoice.checkoutSessionId, provider, reconciliation, scope, context);
             if (released === 'paid') paymentConflict('already_paid', 'Invoice is already paid');
+            if (released === 'processing') chargeSkipped('pending_attempt');
             if (released === 'changed') chargeSkipped('checkout_changed');
           }
         } catch (error) {

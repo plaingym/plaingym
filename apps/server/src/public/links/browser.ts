@@ -84,10 +84,11 @@ export function linkBrowser() {
     }
     say('incomplete');
   }
-  document.querySelectorAll<HTMLButtonElement>('[data-checkout]').forEach(button => button.addEventListener('click', () => {
+  const bindCheckout = (button: HTMLButtonElement) => button.addEventListener('click', () => {
     void busy(button, async () => { const result = await call('/checkout');
       if (tablet) location.replace(String(result.data.url)); else location.assign(String(result.data.url)); });
-  }));
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-checkout]').forEach(bindCheckout);
   // Keeping the saved default method completes an onboarding link once every waiver is signed; otherwise it stays open.
   const keep = document.querySelector<HTMLButtonElement>('[data-keep-card]');
   keep?.addEventListener('click', () => { void busy(keep, async () => {
@@ -101,7 +102,14 @@ export function linkBrowser() {
     // The link was completed meanwhile (another tab or a card confirmation): show it done, not a refusal.
     if (updated.body.dataset.state === 'alreadyDone') { done(); return; }
     if (updated.querySelector('[data-keep-card]')) { say('keepUnsigned'); return; }
-    keep.remove();
+    // The method is gone: show the card panel as a fresh page draws it, with no keep offer.
+    const card = document.querySelector('[data-card-panel]'), fresh = updated.querySelector('[data-card-panel]');
+    if (card && fresh) {
+      card.replaceWith(fresh);
+      fresh.querySelectorAll<HTMLButtonElement>('[data-checkout]').forEach(bindCheckout);
+      // The pressed keep button is gone with the old panel, so focus moves to the panel's Checkout button.
+      fresh.querySelector<HTMLButtonElement>('[data-checkout]')?.focus();
+    } else keep.remove();
     say('keepGone');
   }); });
   const complete = document.querySelector<HTMLButtonElement>('[data-complete]');

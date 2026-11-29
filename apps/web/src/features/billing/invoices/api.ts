@@ -34,7 +34,8 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
     activeDefaultCard: async (householdId: string) => {
       for (let offset = 0; ; ) {
         const page = await client.call('listPaymentMethods', undefined, { householdId }, { limit: 100, offset });
-        if (page.data.some(card => card.isDefault && !card.revokedAt)) return true;
+        // Only a default the billing run can charge counts: one that can't be the default is skipped by the run.
+        if (page.data.some(card => card.isDefault && !card.revokedAt && card.canBeDefault !== false)) return true;
         offset += page.data.length;
         if (offset >= page.pagination.total) return false;
         if (!page.data.length) throw new Error('Incomplete card list');

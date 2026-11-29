@@ -208,15 +208,22 @@ it('keeps the refund dialog open with the refusal when a refund is already pendi
 
 const processing: InvoiceDetail ={ ...detail, invoice: { ...invoice, status: 'processing' }, debitFlagged: true };
 function startProcessing(refund: boolean, release?: () => Response,
-  { shown = processing, cards = () => [{ ...card, isDefault: true }] }: { shown?: InvoiceDetail; cards?: () => MaskedPaymentMethod[] } = {}) {
+  { shown = processing, cards = () => [{ ...card, isDefault: true }] }: { shown?: InvoiceDetail; cards?: () => MaskedPaymentMethod[] | null } = {}) {
   const calls: string[] = [];
   const processingClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
     if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
-    if (url.pathname.endsWith('/payment-methods')) return Response.json(page(cards()));
+    if (url.pathname.endsWith('/payment-methods')) {
+      const listed = cards();
+      return listed ? Response.json(page(listed)) : Response.json({ error: { code: 'unavailable', message: 'Down' } }, { status: 503 });
+    }
     if (url.pathname === `/api/billing/invoices/${invoice.id}/release-processing` && init?.method === 'POST') {
       calls.push(url.pathname);
       return release?.() ?? Response.json({ data: { ...invoice, status: 'open' } });
+    }
+    if (url.pathname === `/api/billing/invoices/${invoice.id}/release-hold` && init?.method === 'POST') {
+      calls.push(url.pathname);
+      return Response.json({ data: { ...invoice, needsReview: false } });
     }
     return fetcher(path);
   });
@@ -262,6 +269,37 @@ it('says when a bank debit release left the household without an active default 
     + 'so send a pay link, record a payment or void it.');
   expect(screen.queryByText(/Collect it/)).toBeNull();
   expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/release-processing`]);
+});
+
+const bank: MaskedPaymentMethod = { ...card, type: 'us_bank_account', brand: null, bankName: 'Test Bank', expiryMonth: null, expiryYear: null, isDefault: true };
+const releasedTexts = {
+  releaseProcessing: {
+    button: 'Stop waiting for this bank debit', shown: processing, path: 'release-processing',
+    usable: 'The invoice no longer waits for the bank debit. Collect it, send a pay link or void it.',
+    none: 'The invoice no longer waits for the bank debit. This household has no active default payment method, so send a pay link, record a payment or void it.',
+    neutral: 'Stopped waiting for this bank debit.',
+  },
+  releaseHold: {
+    button: 'Release review hold', shown: { ...detail, invoice: { ...invoice, needsReview: true } }, path: 'release-hold',
+    usable: 'Review hold released. The next billing run will charge the saved payment method unless you charge it now or record a payment first.',
+    none: 'Review hold released. This household has no active default payment method, so the billing run won’t charge it. Send a pay link or record a payment.',
+    neutral: 'Review hold released.',
+  },
+};
+it.each([
+  ...(['releaseProcessing', 'releaseHold'] as const).flatMap(kind => [
+    [kind, 'a default the billing run cannot charge', (): MaskedPaymentMethod[] | null => [{ ...bank, canBeDefault: false }], 'none'],
+    [kind, 'a usable default', (): MaskedPaymentMethod[] | null => [{ ...bank, canBeDefault: true }], 'usable'],
+    [kind, 'a failed method lookup', (): MaskedPaymentMethod[] | null => null, 'neutral'],
+  ] as const),
+])('after %s, a household with %s gets the matching released message', async (kind, _name, cards, expected) => {
+  const texts = releasedTexts[kind];
+  const calls = startProcessing(true, undefined, { shown: texts.shown, cards });
+  fireEvent.click(await screen.findByRole('button', { name: texts.button }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  await screen.findByText(texts[expected]);
+  for (const other of (['usable', 'none', 'neutral'] as const).filter(name => name !== expected)) expect(screen.queryByText(texts[other])).toBeNull();
+  expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/${texts.path}`]);
 });
 
 it('shows why a bank debit release was refused in the form', async () => {
