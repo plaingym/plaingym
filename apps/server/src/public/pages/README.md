@@ -111,6 +111,9 @@ also refuses a `self` signer for a visitor under 18 by the gym's local date
 member", before it records or reserves anything. The browser drop-in and private
 lesson forms show a message naming the signer fields for either refusal (and for
 the same refusals from the signing step), instead of the generic failure.
+Both scripts also refuse a signer whose name, or a guardian's relationship, is
+empty or only spaces before posting anything, with the same message naming the
+signer fields.
 `signers` is optional: an admission without it (a
 drop-in or private lesson page loaded before the field existed) is admitted as
 before, and its signers are checked when it is used. The staff notice

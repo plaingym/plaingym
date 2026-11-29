@@ -84,6 +84,34 @@ describe('the browser drop-in script', () => {
     await page.submit();
     expect(page.feedback.textContent).toBe('guardianRequired');
   });
+  it.each([
+    ['an empty guardian relationship', { 'waiver-1-relationship': '' }],
+    ['a guardian relationship of only spaces', { 'waiver-1-relationship': '   ' }],
+    ['a signer name of only spaces', { 'waiver-0-name': '  ' }],
+  ])('names the signer fields for %s and posts nothing', async (_case, blank) => {
+    const page = load({ ...visitor, ...blank }, () => ({ status: 200, body: images }));
+    await page.submit();
+    expect(page.feedback.textContent).toBe('signerRefused');
+    expect(page.posts).toEqual([]);
+  });
+  it('posts once the blank relationship is filled in', async () => {
+    const values: Record<string, string> = { ...visitor, 'waiver-1-relationship': '' };
+    const page = load(values, path => ({ status: 200, body: path === '/drop-in/signatures' ? images : { data: { status: 'received' } } }));
+    await page.submit();
+    expect(page.feedback.textContent).toBe('signerRefused');
+    expect(page.posts).toEqual([]);
+    values['waiver-1-relationship'] = 'Mother';
+    await page.submit();
+    expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures', '/api/public/drop-in']);
+    expect(page.assign).toHaveBeenCalledWith('/drop-in/received');
+  });
+  it('never reads the relationship of a signer signing for themselves', async () => {
+    const page = load({ ...visitor, 'waiver-0-relationship': '' }, path => ({ status: 200, body: path === '/drop-in/signatures' ? images : { data: { status: 'received' } } }));
+    await page.submit();
+    expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures', '/api/public/drop-in']);
+    expect(page.posts[0]!.body.signers).toEqual(signers);
+    expect(page.assign).toHaveBeenCalledWith('/drop-in/received');
+  });
   it('still shows the conflict message for a 409', async () => {
     const page = load(visitor, () => ({ status: 409, body: { error: { code: 'conflict', message: 'Changed' } } }));
     await page.submit();

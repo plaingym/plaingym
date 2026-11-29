@@ -126,6 +126,9 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
         const signers = waiverFields.map((_waiver, i) => value('waiver-' + i + '-kind') === 'guardian'
           ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
           : { kind: 'self', name: value('waiver-' + i + '-name') });
+        // A blank name or guardian relationship would be refused by the contract with the generic message: name the
+        // signer fields instead, before anything is posted.
+        if (signers.some(signer => !signer.name.trim() || (signer.kind === 'guardian' && !signer.relationship.trim()))) throw new Error('signerRefused');
         // The signers go with the admission so a refused one leaves nothing behind; the key leaves them out, so
         // correcting only a signer reuses the admission already made.
         const admission = { ...common, honeypot: value('website'), signatures }, key = JSON.stringify(admission);
