@@ -118,6 +118,9 @@ describe('portal private lesson pack routes', () => {
       expect(route.moduleId, route.id).toBe('privates');
       expect(isPortalRoute(route), route.id).toBe(true);
     }
+    // The published description names every refusal a continued purchase can meet.
+    expect(contracts.buyPortalPrivatePack.description).toContain('invoice_held');
+    expect(contracts.buyPortalPrivatePack.description).toContain('still pending');
   });
 
   it('buys for the payer and for a child: one open invoice each, a Checkout, and the same invoice for a repeated request', async () => {
@@ -421,6 +424,84 @@ describe('portal private lesson pack routes', () => {
       expect([200, 404, 409], await response.clone().text()).toContain(response.status);
       if (response.status === 200) expect((await bought(response)).data.invoiceId).toBe(rows.sales[0]!.invoiceId);
     }
+  });
+
+  it('records a continuing request ID on the continued sale, so its retry finds that invoice also once it is paid', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), r1 = uuidv7(), r2 = uuidv7();
+    const sessionOf = (response: Response) =>
+      receipts.open(/plaingym_link_checkout=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')?.[1], f.clock.now(), { gymId: f.gymId })!.sessionId;
+    const continued = () => db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'privates.pack.continued')));
+    const counts = async () => {
+      const rows = await f.stored();
+      return [rows.invoices.length, rows.sales.length, rows.links.length, (await continued()).length];
+    };
+    const first = await bought(await buy(server, f.pack.id, f.child.id, r1));
+    // The payer leaves Checkout and buys again with a new request ID: it continues the first sale and records that ID on it.
+    const second = await bought(await buy(server, f.pack.id, f.child.id, r2));
+    expect(second.data.invoiceId).toBe(first.data.invoiceId);
+    const [sale] = (await f.stored()).sales;
+    expect(await continued()).toMatchObject([{ targetType: 'private_lesson_pack_sale', targetId: sale!.id,
+      after: { requestId: r2, invoiceId: first.data.invoiceId } }]);
+    // Sent again while that invoice is open, it answers the same invoice and records nothing more.
+    const retried = await buy(server, f.pack.id, f.child.id, r2), latest = sessionOf(retried);
+    expect((await bought(retried)).data.invoiceId).toBe(first.data.invoiceId);
+    expect(await continued()).toHaveLength(1);
+    // Its ID for another pack, or for another member of the household, is refused and writes nothing.
+    const other = await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Ten privates', lessons: 10, amountCents: 60000 });
+    let before = await counts();
+    for (const [packId, memberId] of [[other.id, f.child.id], [f.pack.id, f.payer.id]] as const) {
+      const reused = await buy(server, packId, memberId, r2);
+      expect(reused.status).toBe(409);
+      expect(await reused.json()).toMatchObject({ error: { details: { reason: ['request_id_reused'] } } });
+    }
+    expect(await counts()).toEqual(before);
+    // Another household's payer sending it for its own member finds nothing of this household's: 404, writing nothing.
+    const customer = 'cus_' + uuidv7();
+    await db.forGym(f.gymId, tx => tx.update(households).set({ email: 'other@example.test', stripeCustomerId: customer }).where(eq(households.id, f.otherHousehold.id)));
+    f.fake.seedCustomer({ id: customer, email: 'other@example.test' });
+    expect((await buy(f.app(otherPayerPrincipal(f)), f.pack.id, f.outsider.id, r2)).status).toBe(404);
+    expect(await counts()).toEqual(before);
+    // Once the invoice is paid (another tab), both request IDs sent again answer alike and sell nothing more.
+    await f.webhook(f.fake.completeCheckout(latest));
+    expect((await f.stored()).invoices.find(row => row.id === first.data.invoiceId)).toMatchObject({ status: 'paid' });
+    before = await counts();
+    const answers = [];
+    for (const requestId of [r1, r2]) {
+      const response = await buy(server, f.pack.id, f.child.id, requestId);
+      answers.push({ status: response.status, body: response.status === 200 ? undefined : (await response.json() as { error?: { details?: unknown } }).error?.details });
+    }
+    expect(answers[1]).toEqual(answers[0]);
+    expect(await counts()).toEqual(before);
+    const rows = await f.stored();
+    expect(rows.sales.filter(row => row.packId === f.pack.id && row.memberId === f.child.id)).toHaveLength(1);
+    expect(rows.invoices).toHaveLength(1);
+    // A new request then sells anew.
+    const next = await bought(await buy(server, f.pack.id, f.child.id, uuidv7()));
+    expect(next.data.invoiceId).not.toBe(first.data.invoiceId);
+    expect((await f.stored()).sales).toHaveLength(2);
+  });
+
+  it('records one continuing request ID when two sends of it continue the same sale at once', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), r2 = uuidv7();
+    const first = await bought(await buy(server, f.pack.id, f.child.id));
+    const sold = vi.spyOn(f.sales, 'sell');
+    let arrived = 0, release = () => {};
+    const both = new Promise<void>(resolve => { release = resolve; });
+    f.hooks.beforeSale = async () => { if (++arrived === 2) release(); await both; };
+    const responses = await Promise.all([buy(server, f.pack.id, f.child.id, r2), buy(server, f.pack.id, f.child.id, r2)]);
+    f.hooks.beforeSale = async () => {};
+    // Both sales answer the first invoice. The two Checkout starts for it then race in the portal billing, which keeps one
+    // session usable: the other start answers 404, 409 or 503 (its session expired by the other), and nothing is issued twice.
+    const invoices = await Promise.all(sold.mock.results.map(result => result.value as Promise<{ id: string }>));
+    expect(invoices.map(invoice => invoice.id)).toEqual([first.data.invoiceId, first.data.invoiceId]);
+    expect(responses.some(response => response.status === 200)).toBe(true);
+    for (const response of responses) {
+      expect([200, 404, 409, 503], await response.clone().text()).toContain(response.status);
+      if (response.status === 200) expect((await bought(response)).data.invoiceId).toBe(first.data.invoiceId);
+    }
+    const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'privates.pack.continued')));
+    expect(audits).toMatchObject([{ after: { requestId: r2, invoiceId: first.data.invoiceId } }]);
+    expect((await f.stored()).sales).toHaveLength(1);
   });
 
   it('lists only packs a household can buy, each with its taxed total, which its invoice charges', async () => {

@@ -420,7 +420,8 @@ only at the desk).
 * **A purchase** is the same sale as staff make: a one-off invoice to the household, due the day it's
   bought, with the pack's name and taxes. The page then opens Stripe Checkout for that invoice, as the
   portal's **Billing** page does, and the member gets the credits once it's paid. Each purchase carries a
-  request ID, so a retried purchase finds the same sale and invoice instead of making another. Leaving
+  request ID, so a retried purchase finds the same sale and invoice instead of making another, also when
+  it continued an earlier purchase whose invoice was paid meanwhile. Leaving
   Checkout returns to the packs page; the invoice stays open on the **Billing** page, and buying the same
   pack for the same member again pays that invoice rather than issuing another, also when two tabs buy it
   at once. The payer's page then shows that pack at the amount of that invoice, which is what Checkout

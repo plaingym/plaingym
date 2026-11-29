@@ -10,7 +10,7 @@ import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { packsFixture } from './packs.fixture.test-helper.js';
-import { createPrivatePackSalesService } from './packs.sales.js';
+import { createPrivatePackSalesService, unpaidPortalSales } from './packs.sales.js';
 
 const database = useTestDatabase();
 const rows = (gymId: string) => database.forGym(gymId, async tx => ({ invoices: await tx.select().from(invoices),
@@ -83,6 +83,21 @@ describe('private lesson pack sale', () => {
     const stored = await rows(f.gymId);
     expect(stored.sales).toMatchObject([{ requestId, invoiceId: first.id }]);
     expect(stored.invoices).toHaveLength(1);
+    // A staff sale with a request ID continues nothing, so it records no continuing request.
+    expect(stored.audits.filter(row => row.action === 'privates.pack.continued')).toEqual([]);
+  });
+
+  it('finds the household\'s unpaid portal sale with its ID, and records a continuing request on it once', async () => {
+    const f = await packsFixture(database), input = { memberId: f.member.id, dueOn: '2027-03-01' };
+    const portal = { householdId: f.home.id, continueUnpaid: true };
+    const first = await f.sales.sell(f.context, f.pack.id, input, { ...portal, requestId: uuidv7() });
+    const [sale] = (await rows(f.gymId)).sales;
+    const unpaid = await database.forGym(f.gymId, tx => unpaidPortalSales(tx, { householdId: f.home.id, memberId: f.member.id, packIds: [f.pack.id] }));
+    expect(unpaid.get(f.pack.id)).toMatchObject({ saleId: sale!.id, invoice: { id: first.id }, pendingAttempt: false });
+    const requestId = uuidv7();
+    for (let n = 0; n < 2; n++) expect((await f.sales.sell(f.context, f.pack.id, input, { ...portal, requestId })).id).toBe(first.id);
+    expect((await rows(f.gymId)).audits.filter(row => row.action === 'privates.pack.continued'))
+      .toMatchObject([{ targetId: sale!.id, after: { requestId, invoiceId: first.id } }]);
   });
 
   it('decides a household\'s continued sale with the member locked, so two at once leave one unpaid sale', async () => {
@@ -124,5 +139,44 @@ describe('private lesson pack sale', () => {
     const g = await packsFixture(database), separate = await race(g, undefined);
     expect(separate[1].id).not.toBe(separate[0].id);
     expect((await rows(g.gymId)).sales).toHaveLength(2);
+  });
+
+  it('rechecks a continuing request ID under the member lock, so a send waiting there never records it twice', async () => {
+    const f = await packsFixture(database), input = { memberId: f.member.id, dueOn: '2027-03-01' };
+    const portal = { householdId: f.home.id, continueUnpaid: true };
+    const first = await f.sales.sell(f.context, f.pack.id, input, { ...portal, requestId: uuidv7() });
+    const other = await f.factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, amountCents: 60000, lessons: 10 });
+    const locked = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const holder = database.forGym(f.gymId, async tx => {
+      await tx.select().from(members).where(eq(members.id, f.member.id)).for('update');
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const connection = openConnection(database.appUrl, 4), sales = createPrivatePackSalesService({ ...f.base, scope: scopedDatabase(connection.db).forGym });
+    // One request ID sent at once to continue the pack's unpaid sale and to buy another pack: both pass the first lookup.
+    const requestId = uuidv7();
+    const sells = Promise.allSettled([f.pack.id, other.id].map(packId => sales.sell(f.context, packId, input, { ...portal, requestId })));
+    try {
+      await expect.poll(async () => {
+        // eslint-disable-next-line database/system-tables -- The gym connections are busy; inspect their waits from the system pool.
+        const blocked = await database.system.db.execute<{ count: number }>(sql`select count(*)::int as count from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        return blocked[0]!.count;
+      }, { timeout: 10_000, interval: 10 }).toBe(2);
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    const settled = await sells.finally(() => connection.close());
+    // Whichever went first keeps the request ID; the other finds it and is refused, recording nothing.
+    expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(settled.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason))
+      .toMatchObject([{ details: { reason: ['request_id_reused'] } }]);
+    const stored = await rows(f.gymId);
+    const records = stored.sales.filter(row => row.requestId === requestId).length
+      + stored.audits.filter(row => row.action === 'privates.pack.continued' && (row.after as { requestId: string }).requestId === requestId).length;
+    expect(records).toBe(1);
+    expect(stored.invoices.filter(row => row.id === first.id)).toHaveLength(1);
   });
 });

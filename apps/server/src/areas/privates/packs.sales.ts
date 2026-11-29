@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { databaseCode, forGym, households, invoices, members, paymentAttempts, privateLessonPackSales, privateLessonPacks,
+import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- One isolated JSON text extraction finds a continued sale's audit by its request ID, inside forGym only.
+import { sql } from 'drizzle-orm';
+import { auditEvents, databaseCode, forGym, households, invoices, members, paymentAttempts, privateLessonPackSales, privateLessonPacks,
   privateLessonPackTaxRates, uuidv7, type Transaction } from '@plaingym/db';
 import { AppError, createTranslator } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -28,22 +30,33 @@ const unpaid = ['open', 'past_due', 'processing'];
  * invoice is still `pending`. Keyed by pack ID; packs without one are left out.
  */
 export async function unpaidPortalSales(tx: Transaction, query: { householdId: string; memberId: string; packIds: readonly string[] }) {
-  const found = new Map<string, { invoice: typeof invoices.$inferSelect; pendingAttempt: boolean }>();
+  const found = new Map<string, { saleId: string; invoice: typeof invoices.$inferSelect; pendingAttempt: boolean }>();
   if (!query.packIds.length) return found;
-  const rows = await tx.select({ packId: privateLessonPackSales.packId, invoice: invoices }).from(privateLessonPackSales)
+  const rows = await tx.select({ saleId: privateLessonPackSales.id, packId: privateLessonPackSales.packId, invoice: invoices }).from(privateLessonPackSales)
     .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
     .where(and(eq(privateLessonPackSales.householdId, query.householdId), eq(invoices.householdId, query.householdId),
       eq(privateLessonPackSales.memberId, query.memberId), inArray(privateLessonPackSales.packId, [...query.packIds]),
       isNotNull(privateLessonPackSales.requestId), inArray(invoices.status, unpaid)))
     .orderBy(desc(privateLessonPackSales.createdAt), desc(privateLessonPackSales.id));
-  const latest = new Map<string, typeof invoices.$inferSelect>();
-  for (const row of rows) if (!latest.has(row.packId)) latest.set(row.packId, row.invoice);
+  const latest = new Map<string, { saleId: string; invoice: typeof invoices.$inferSelect }>();
+  for (const row of rows) if (!latest.has(row.packId)) latest.set(row.packId, { saleId: row.saleId, invoice: row.invoice });
   if (!latest.size) return found;
   const pending = new Set((await tx.select({ invoiceId: paymentAttempts.invoiceId }).from(paymentAttempts)
-    .where(and(inArray(paymentAttempts.invoiceId, [...latest.values()].map(invoice => invoice.id)), eq(paymentAttempts.status, 'pending'))))
+    .where(and(inArray(paymentAttempts.invoiceId, [...latest.values()].map(sale => sale.invoice.id)), eq(paymentAttempts.status, 'pending'))))
     .map(row => row.invoiceId));
-  for (const [packId, invoice] of latest) found.set(packId, { invoice, pendingAttempt: pending.has(invoice.id) });
+  for (const [packId, sale] of latest) found.set(packId, { ...sale, pendingAttempt: pending.has(sale.invoice.id) });
   return found;
+}
+
+/** The audit a purchase that continued an earlier portal sale writes on that sale, recording its own request ID. */
+export const privatePackContinued = 'privates.pack.continued';
+
+/** The sale a purchase with this request ID continued (its `privates.pack.continued` audit), if one did. */
+async function continuedSaleId(tx: Transaction, gymId: string, requestId: string) {
+  const [audit] = await tx.select({ saleId: auditEvents.targetId }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, privatePackContinued), eq(auditEvents.targetType, 'private_lesson_pack_sale'),
+    sql`${auditEvents.after}->>'requestId' = ${requestId}`)).orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id)).limit(1);
+  return audit?.saleId;
 }
 
 export interface PrivatePackSalesOptions extends CatalogSettingsOptions {
@@ -62,16 +75,26 @@ export interface PrivatePackSaleRequest {
   /**
    * With both `householdId` and `requestId`: while the household's latest portal sale of the pack to the member is unpaid,
    * answer that sale's invoice instead of selling again (409 `payment_processing` while a payment of it is in flight, 409
-   * `invoice_held` while it is held for review). Decided with the member row locked `FOR UPDATE`, so two purchases at once
-   * leave one unpaid sale.
+   * `invoice_held` while it is held for review), and record the request ID on that sale with a `privates.pack.continued`
+   * audit, so its retry finds that invoice also once it is paid. Decided with the member row locked `FOR UPDATE`, so two
+   * purchases at once leave one unpaid sale, and two sends of one request write one audit.
    */
   continueUnpaid?: boolean;
 }
 
-/** The sale with this request ID, when it was made for the same member and pack; 409 `request_id_reused` otherwise. */
-async function replayed(tx: Transaction, requestId: string, memberId: string, packId: string) {
-  const [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.requestId, requestId));
+/**
+ * The sale with this request ID, or the one a purchase with it continued, when it was made for the same member and pack
+ * (409 `request_id_reused` otherwise): its invoice, whatever its status, so a retry answers as its first call did. A
+ * household's request finds only its own sales: another household's answers 404, telling it nothing.
+ */
+async function replayed(tx: Transaction, gymId: string, requestId: string, memberId: string, packId: string, householdId: string | undefined) {
+  let [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.requestId, requestId));
+  if (!sale) {
+    const continued = await continuedSaleId(tx, gymId, requestId);
+    if (continued) [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.id, continued));
+  }
   if (!sale) return undefined;
+  if (householdId && sale.householdId !== householdId) notFound();
   if (sale.memberId !== memberId || sale.packId !== packId) paymentConflict('request_id_reused', t('privates/packs:requestReused'));
   return presentInvoice((await tx.select().from(invoices).where(eq(invoices.id, sale.invoiceId)))[0]!);
 }
@@ -89,7 +112,7 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
     const { requestId, householdId } = sale, continues = sale.continueUnpaid && householdId !== undefined && requestId !== undefined;
     return scope(context.gymId, async tx => {
       if (requestId) {
-        const existing = await replayed(tx, requestId, request.memberId, packId);
+        const existing = await replayed(tx, context.gymId, requestId, request.memberId, packId, householdId);
         // A household's retry answers as its first call did: another household's invoice is not its own.
         if (existing && householdId && existing.householdId !== householdId) notFound();
         if (existing) return { invoice: existing, replay: true };
@@ -112,12 +135,20 @@ export function createPrivatePackSalesService(options: PrivatePackSalesOptions =
       if (!type.active) paymentConflict('lesson_type_inactive', t('privates/packs:lessonTypeInactive'));
       if (pack.currency !== currency) paymentConflict('currency_mismatch', t('privates/packs:currencyMismatch'));
       if (continues) {
+        // A send of this request that waited here on the member lock finds what the one before it recorded (its sale, or the
+        // sale it continued) and answers alike, also once that invoice was paid meanwhile, so one request ID never sells twice.
+        const recorded = await replayed(tx, context.gymId, requestId!, request.memberId, pack.id, householdId);
+        if (recorded) return { invoice: recorded, replay: true };
         // A purchase left at Checkout leaves its invoice unpaid: buying again pays that one, so nothing is issued twice.
         const earlier = (await unpaidPortalSales(tx, { householdId: householdId!, memberId: request.memberId, packIds: [pack.id] })).get(pack.id);
         if (earlier) {
           if (earlier.invoice.status === 'processing' || earlier.pendingAttempt)
             paymentConflict('payment_processing', portalText('privates/portal-packs:processing'));
           if (earlier.invoice.needsReview) paymentConflict('invoice_held', portalText('privates/portal-packs:held'));
+          // The continuing request ID is recorded on the sale, so its retry finds this invoice also once it is paid. Checked
+          // above under the member lock, it has no sale or audit yet, so this writes the one audit of the request.
+          await catalogAudit(tx, context, clock, privatePackContinued, 'private_lesson_pack_sale', earlier.saleId, undefined,
+            { requestId, invoiceId: earlier.invoice.id });
           return { invoice: presentInvoice(earlier.invoice), replay: true };
         }
       }

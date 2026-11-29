@@ -65,9 +65,11 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   one-off invoice through billing's `issueOneOff` with the pack's name and taxes. The sale row keeps the lesson
   type, lessons and expiry; invoice, lines, sale and audits (`privates.pack.sold`) commit together. A zero total is
   settled through the given transitions' `settleZero` after commit (the hourly sweep recovers a failed one). A
-  `requestId` makes a retry find the first sale's invoice (409 `request_id_reused` for another member or pack).
+  `requestId` makes a retry find the first sale's invoice, whatever its status, also for a request that continued an
+  earlier sale (found by its `privates.pack.continued` audit; 409 `request_id_reused` for another member or pack).
   A household buying for its own member (the portal) also gives `householdId`: the sale then answers 404 when the
-  locked member is in another household or `cancelled` (and when a replayed sale billed another household), and
+  locked member is in another household or `cancelled` (and when a replayed sale, or the sale a replayed request
+  continued, belongs to another household), and
   refuses an issued total, taxes included, that a card can't pay (409 `below_minimum` / `off_step`), all before
   anything commits. Staff sales leave it out. With both, `continueUnpaid` (the portal's `buy`) locks the member
   `FOR UPDATE` instead and may answer the household's unpaid portal sale of the pack instead of selling; see
@@ -122,7 +124,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   offers, `continueUnpaid`: with the member row locked `FOR UPDATE`, the sale reads the household's latest portal sale
   (one with a request ID) of the same pack to the same member (`unpaidPortalSales`) and, while its invoice is `open`,
   `past_due` or `processing`, answers that invoice instead of selling again, so two purchases at once leave one unpaid
-  sale. It refuses, writing nothing, with 409 `payment_processing` while that invoice is `processing` or has a
+  sale. A continuing purchase records its request ID on that sale with one `privates.pack.continued` audit (`after:
+  { requestId, invoiceId }`, written once per request ID: under the lock it first looks the request ID up again, and
+  answers what an earlier send recorded), so its retry finds that sale's invoice also once it is paid.
+  It refuses, writing nothing, with 409 `payment_processing` while that invoice is `processing` or has a
   `pending` payment attempt, and 409 `invoice_held` while it is held for review. A pack no longer offered sells without
   the option, so the sale refuses it. It starts the portal billing's Checkout (`pay` with `portalPackCheckout`), whose
   cancel returns to `/portal/privates/packs`. For the payer, `list` gives a pack with such an unpaid sale that invoice's
