@@ -70,6 +70,11 @@ import { configurePortalProgress } from '../areas/portal/progress.routes.js';
 import { configurePortalBilling } from '../areas/portal/billing.routes.js';
 import { configurePortalWaivers } from '../areas/portal/waivers.routes.js';
 import { createSignedLinkCheckout } from '../areas/billing/signed-link-checkout.js';
+import { configurePrivateBookings, createPrivateBookingService } from '../areas/privates/booking.js';
+import { createPrivateCancelLinks } from '../areas/privates/cancel-link.js';
+import { createPrivatePackCredits } from '../areas/privates/packs.credits.js';
+import { configurePrivatePackSales } from '../areas/privates/packs.routes.js';
+import { createPrivatePackSalesService } from '../areas/privates/packs.sales.js';
 import { createMemberPhotoJobs } from '../areas/members/members.jobs.js';
 import { createSmsResolver } from '../areas/settings/sms.js';
 import { createSmsPhoneDigest } from '../infra/sms/index.js';
@@ -408,6 +413,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     paymentsFor, invitations: portalInvitations, accounts, jobs: queue, ...(demo ? { testCardHint: demo.joinTestCardHint } : {}),
     key: new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym public join v1', 32)) });
   demo?.service.setJoinReadiness(join);
+  const privatePackCredits = createPrivatePackCredits({ clock, settings });
   const billing = composeBillingWebhooks({ inbox, jobs: queue, recovery: queue, settings, paymentsFor, clock, prepare: gymMail, disputeAlerts: alerts,
     sms: createTransitionSmsNotifications({ settings, resolver: smsResolver, prepare: smsPrepare, clock }),
     async afterCheckoutRecorded(gymId, linkId, sessionId) {
@@ -416,9 +422,20 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
       catch (error) { if (!(error instanceof AppError && error.code === 'not_found')) throw error; }
       // A paid join activates its people and sends the portal sign-in link once.
       await join.afterCheckout(gymId, linkId);
+      // A private lesson payment that arrived after its time was released is told to the booker once.
+      await privateBookings.afterCheckout(gymId, linkId);
     },
-    // A join also completes when staff record cash or a check, or a later pay link settles its invoice.
-    afterInvoicePaid: (gymId, invoiceId) => join.afterInvoicePaid(gymId, invoiceId),
+    // A join also completes when staff record cash or a check, or a later pay link settles its invoice. A private
+    // lesson pack grants its credits and a held private lesson is confirmed the same way. Each hook is idempotent and
+    // runs even when another fails; the first failure then retries the effect.
+    async afterInvoicePaid(gymId, invoiceId) {
+      const failures: unknown[] = [];
+      for (const hook of [() => join.afterInvoicePaid(gymId, invoiceId), () => privatePackCredits.grant(gymId, invoiceId),
+        () => privateBookings.afterInvoicePaid(gymId, invoiceId)]) {
+        try { await hook(); } catch (error) { failures.push(error); }
+      }
+      if (failures.length) throw failures[0];
+    },
     staffRecipients: (gymId) => accounts.staffEmails(gymId, ['owner', 'admin']) });
   const runner = createChargeRunner({ settings, transitions: billing.transitions,
     jobs: queue, payments: requirePayments, clock, disputeAlerts: alerts });
@@ -445,6 +462,15 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePayments(payments);
   // A zero-total pack sale settles at once through the publishing transitions, so its credits are granted without waiting for the hourly sweep.
   configurePackSales(createPackSalesService({ clock, settings, transitions: billing.transitions }));
+  configurePrivatePackSales(createPrivatePackSalesService({ clock, settings, transitions: billing.transitions }));
+  // Private lesson booking is one service for the staff routes and its jobs. A hold's invoice is voided through the payment
+  // service, and a visitor's confirmation carries a cancel link signed with the install's key.
+  const privateBookings = createPrivateBookingService({ jobs: queue, clock, settings, checkout, payments,
+    paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)), transitions: billing.transitions, accounts,
+    // Without SMTP a booking sends no email; demos use the outbox.
+    mail: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId),
+    cancelLinks: createPrivateCancelLinks(new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym private lesson cancel v1', 32))) });
+  configurePrivateBookings(privateBookings);
   configureBillingDashboard({ settings });
   // The dashboard reads the same services as portal progress, with the ranks criteria registry and clock.
   configureDashboard({ members: createMembersService({ clock }), ranks, notSeen: createNotSeenRead() }, [
