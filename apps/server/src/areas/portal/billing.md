@@ -26,7 +26,9 @@ Payers can start Stripe Checkout with
 household header and the existing signed-link Checkout runtime configuration.
 Each start keeps only the login's newest link for that invoice, or for the card,
 usable; a start whose link a simultaneous start revoked answers 409 with reason
-`checkout_in_progress`, and the page asks the payer to try again.
+`checkout_in_progress`, and the page asks the payer to try again. When both
+starts got the same Checkout from Stripe, that start leaves it open, so the
+other tab's payment page still works.
 Credit reads require no additional runtime wiring and offer no purchase or
 adjustment action.
 

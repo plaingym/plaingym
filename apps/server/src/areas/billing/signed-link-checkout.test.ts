@@ -1162,3 +1162,87 @@ describe('a link restart racing the expired Checkout webhook', () => {
     expect(await f.audits('billing.checkout.expired')).toHaveLength(0);
   });
 });
+
+describe('a start whose link a simultaneous start revoked', () => {
+  /**
+   * Link B's start reserves and calls the provider; link A's start reads B's reservation and gets the same session. B's
+   * start stores it and returns; A's start waits before its last transaction until `release()`.
+   */
+  async function interleaved() {
+    const f = await fixture('pay_invoice');
+    const b = await f.links.create(f.context, { purpose: 'pay_invoice', householdId: f.household.id,
+      invoiceId: f.invoice.id, expiresAt: f.created.link.expiresAt });
+    const create = f.fake.createCheckout.bind(f.fake);
+    const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+    const firstIn = Promise.withResolvers<void>(), secondIn = Promise.withResolvers<void>();
+    let calls = 0;
+    const created = vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const call = ++calls, session = await create(request);
+      if (call === 1) { firstIn.resolve(); await first.promise; }
+      else if (call === 2) { secondIn.resolve(); await second.promise; }
+      return session;
+    });
+    const winner = f.checkout.start(f.gymId, b.link.id);
+    await firstIn.promise;
+    const loser = f.checkout.start(f.gymId, f.linkId);
+    // The assertions below attach their own handlers; this one only keeps an early rejection from going unhandled.
+    loser.catch(() => undefined);
+    await secondIn.promise;
+    first.resolve();
+    const won = await winner;
+    const expire = vi.spyOn(f.fake, 'expireCheckout');
+    return { f, b, won, loser, created, expire, release: () => second.resolve() };
+  }
+  const stored = async (f: Awaited<ReturnType<typeof fixture>>) =>
+    (await db.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, f.invoice.id))))[0]!;
+  const status = async (f: Awaited<ReturnType<typeof fixture>>, id: string) => {
+    const found = await f.fake.readPaymentObject({ kind: 'checkout', id });
+    return found.status === 'found' && found.value.kind === 'checkout' ? found.value.object.status : null;
+  };
+  async function released(run: Awaited<ReturnType<typeof interleaved>>) {
+    expect((await stored(run.f)).checkoutSessionId).toBe(run.won.session.id);
+    run.release();
+    await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
+    expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(run.won.session.id);
+  }
+  it('leaves open the session the other start stored', async () => {
+    const run = await interleaved(), { f, b, won } = run;
+    await f.links.revoke(f.context, f.linkId);
+    await released(run);
+    expect(await f.fake.readPaymentObject({ kind: 'checkout', id: won.session.id })).toMatchObject({ value: { object: { status: 'open' } } });
+    expect(run.expire).not.toHaveBeenCalled();
+    expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
+    const started = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.checkout.started')));
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({ targetId: b.link.id, after: { sessionId: won.session.id } });
+  });
+  it('expires the session when the link was not revoked but the household’s customer changed', async () => {
+    const run = await interleaved(), { f, won } = run;
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_other' }).where(eq(households.id, f.household.id)));
+    await released(run);
+    expect(run.expire).toHaveBeenCalledTimes(1);
+    expect(run.expire).toHaveBeenCalledWith(won.session.id);
+    expect(await status(f, won.session.id)).toBe('expired');
+  });
+  it('expires the session when the invoice was voided meanwhile', async () => {
+    const run = await interleaved(), { f, won } = run;
+    await f.links.revoke(f.context, f.linkId);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'void' }).where(eq(invoices.id, f.invoice.id)));
+    expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
+    run.release();
+    await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
+    expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
+    expect(await status(f, won.session.id)).toBe('expired');
+  });
+  it('expires the session when the invoice no longer stores it', async () => {
+    const run = await interleaved(), { f, won } = run;
+    await f.links.revoke(f.context, f.linkId);
+    expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
+    // As reconciliation does: it clears the stored session.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: null }).where(eq(invoices.id, f.invoice.id)));
+    run.release();
+    await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
+    expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
+    expect(await status(f, won.session.id)).toBe('expired');
+  });
+});

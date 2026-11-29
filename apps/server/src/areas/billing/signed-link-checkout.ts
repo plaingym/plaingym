@@ -361,7 +361,16 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         }
       });
     } catch (error) {
-      await provider.expireCheckout(session.id).catch(() => undefined);
+      const invoiceId = prepared.invoice?.id;
+      // A simultaneous start of another link that read the same reservation got this session from the provider, stored it
+      // and revoked this link: it is that start's payment page, so it stays open. This start's own write rolled back.
+      const kept = invoiceId !== undefined && error instanceof AppError && error.code === 'not_found' && await scope(gymId, async tx => {
+        const [link] = await tx.select({ revokedAt: signedLinks.revokedAt }).from(signedLinks).where(eq(signedLinks.id, linkId)).for('update');
+        const [invoice] = await tx.select({ status: invoices.status, checkoutSessionId: invoices.checkoutSessionId }).from(invoices)
+          .where(eq(invoices.id, invoiceId)).for('update');
+        return !!link?.revokedAt && !!invoice && ['open', 'past_due'].includes(invoice.status) && invoice.checkoutSessionId === session.id;
+      }).catch(() => false);
+      if (!kept) await provider.expireCheckout(session.id).catch(() => undefined);
       throw error;
     }
     // Persist the replayed session before handing it over. The existing path confirms
