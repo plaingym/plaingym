@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, inArray, type SQL } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { advisoryLockNamespace, advisoryLocks, jobs, jobScheduleCursors, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- regression fixtures suspend and delete gyms around real queue claims
 import { gyms } from '@plaingym/db';
@@ -576,6 +576,22 @@ describe('worker leases, caps, and lifecycle', () => {
         .filter((entry) => entry.event === name);
       return { lines, events, restore: () => setLogSink(previous) };
     }
+    /**
+     * How far the database's clock runs ahead of this process's `Date.now()`, in milliseconds: the database's time
+     * against the middle of the call that read it, from the quickest of five calls, so a slow call under load doesn't
+     * skew it.
+     */
+    async function databaseOffset() {
+      let best = { window: Infinity, offset: 0 };
+      for (let n = 0; n < 5; n++) {
+        const before = Date.now();
+        const [found] = await database.forSystem((tx) =>
+          tx.execute<{ ms: number }>(sql`select (extract(epoch from statement_timestamp()) * 1000)::float8 as ms`));
+        const after = Date.now();
+        if (after - before < best.window) best = { window: after - before, offset: Number(found!.ms) - (before + after) / 2 };
+      }
+      return best.offset;
+    }
     const firstLease = Date.parse('2026-01-01T00:00:00.900Z');
     /**
      * A queue whose system database sends every call made while a handler runs (its renewals) through `script`, with
@@ -705,6 +721,8 @@ describe('worker leases, caps, and lifecycle', () => {
       } finally { released.resolve(); await active; }
     });
     it('renews once per tick with a healthy database and logs nothing', async () => {
+      // The worker's clock is in step with the database's, so no renewal sees them apart.
+      clock = new TestClock(new Date(Date.now() + await databaseOffset()));
       const { q, state, started, released } = scriptedQueue(900);
       const log = capture();
       const { jobId } = await q.enqueue('work', {}, options);
@@ -1330,6 +1348,61 @@ describe('worker leases, caps, and lifecycle', () => {
       expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
       expect(log.events('jobs.heartbeat_failed')).toEqual([]);
       expect(log.events('jobs.lease_lost')).toEqual([]);
+    });
+    describe('clock skew', () => {
+      /** A worker clock that keeps time with the database's clock, `offsetMs` from it; `shift` moves it on. */
+      async function workerClock(offsetMs: number) {
+        const base = await databaseOffset() + offsetMs;
+        let shifted = 0;
+        return { now: () => new Date(Date.now() + base + shifted), shift(ms: number) { shifted += ms; } };
+      }
+      /** A queue with a 900 ms lease (a renewal each 300 ms) whose `run(count)` runs one job for `count` renewals. */
+      function skewQueue(workerClock: { now(): Date }) {
+        const state = { running: false, renewals: 0 };
+        const forSystem: typeof database.forSystem = (fn) => state.running
+          ? database.forSystem(fn).finally(() => { state.renewals++; }) : database.forSystem(fn);
+        const q = new PostgresJobs({ database: { ...database, forSystem }, clock: workerClock, leaseMs: 900 });
+        let held = latch();
+        q.handle('work', async () => { state.running = true; await held.promise; state.running = false; });
+        return {
+          async run(count: number) {
+            held = latch();
+            const from = state.renewals, { jobId } = await q.enqueue('work', {}, options);
+            const active = q.runNext();
+            try { await until(async () => state.renewals >= from + count); } finally { held.resolve(); await active; }
+            expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
+          },
+        };
+      }
+      const skews = (log: ReturnType<typeof capture>) => log.lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((entry) => entry.event === 'jobs.clock_skew');
+      it('warns once with the skew when the worker clock runs a minute behind the database', async () => {
+        const { run } = skewQueue(await workerClock(-60_000)), log = capture();
+        try { await run(1); } finally { log.restore(); }
+        expect(skews(log)).toEqual([{ time: expect.any(String), level: 'warn', event: 'jobs.clock_skew', skewMs: 60_000 }]);
+        expect(log.lines.filter((line) => !line.includes('jobs.clock_skew'))).toEqual([]);
+      });
+      it('warns with a negative skew when the worker clock runs a minute ahead of the database', async () => {
+        const { run } = skewQueue(await workerClock(60_000)), log = capture();
+        try { await run(1); } finally { log.restore(); }
+        expect(skews(log)).toEqual([expect.objectContaining({ level: 'warn', skewMs: -60_000 })]);
+      });
+      it('warns at most once per ten minutes of the worker clock', async () => {
+        const worker = await workerClock(-60_000), { run } = skewQueue(worker), log = capture();
+        try {
+          await run(3);
+          expect(skews(log)).toHaveLength(1);
+          // Ten minutes on, the worker clock runs nine minutes ahead of the database's.
+          worker.shift(600_000);
+          await run(1);
+        } finally { log.restore(); }
+        expect(skews(log)).toEqual([expect.objectContaining({ skewMs: 60_000 }), expect.objectContaining({ skewMs: -540_000 })]);
+      });
+      it('logs nothing for a worker clock a few seconds off', async () => {
+        const ahead = skewQueue(await workerClock(3000)), behind = skewQueue(await workerClock(-3000)), log = capture();
+        try { await ahead.run(2); await behind.run(2); } finally { log.restore(); }
+        expect(log.lines).toEqual([]);
+      });
     });
   });
   it('marks an expired final attempt failed instead of leaving it running forever', async () => {

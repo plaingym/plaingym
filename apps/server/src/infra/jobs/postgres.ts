@@ -9,7 +9,7 @@ import type { JobStatsQuery, JobStats } from '../../core/interfaces/job-stats.js
 import type { Id } from '@plaingym/shared/contracts';
 import { instantSchema, idSchema } from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
-import { describeError, logError } from '../../core/log.js';
+import { describeError, logError, logWarn } from '../../core/log.js';
 import type { Jobs, JobOptions, JobHandler, HandleOptions, JobContext, JobRecovery, FailedJob } from './index.js';
 import { assertJobTransaction, type JobTransaction } from './transaction.js';
 import { cronOccurrences, occurrenceKey, validateCron } from './cron.js';
@@ -127,6 +127,17 @@ const day = 86_400_000;
  * it is abandoned (`#abandonAt`, which drops it sooner when the lease is nearly over).
  */
 const abandonMargin = 250;
+/** How far the database's clock may differ from the worker's before a renewal logs `jobs.clock_skew`. */
+const skewLimitMs = 10_000;
+/** The shortest time, on the worker's clock, between two `jobs.clock_skew` warnings from one worker. */
+const skewWarnEveryMs = 600_000;
+/**
+ * How far the database's time `database` lies outside the worker's times `before` and `after` around the call that
+ * read it: negative when the database's clock is behind the worker's, positive when ahead, 0 when within them.
+ */
+function clockSkew(before: number, after: number, database: number): number {
+  return database < before ? database - before : database > after ? database - after : 0;
+}
 function positive(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
   return value;
@@ -186,6 +197,8 @@ export class PostgresJobs implements Jobs, JobRecovery {
   readonly #systemHandlers = new Map<string, SystemJobHandler>();
   readonly #schedules = new Map<string, string>();
   #retentionDay: string | undefined;
+  /** When, on the worker's clock, this worker last logged `jobs.clock_skew`. */
+  #skewWarnedAt: number | undefined;
   #started = false;
   constructor(options: PostgresJobsOptions = {}) {
     this.#eligibleGym = options.eligibleGym;
@@ -343,7 +356,8 @@ export class PostgresJobs implements Jobs, JobRecovery {
   }
   /** Extends this worker's live lease; `false` when no row matched: the lease expired or another worker holds it. */
   async #renew(row: Row, connected?: () => void): Promise<boolean> {
-    return this.#database.forSystem(async (tx) => {
+    let skew: { ms: number; at: number } | undefined;
+    const matched = await this.#database.forSystem(async (tx) => {
       connected?.();
       // Read once the connection is ours, so a slow wait for one never extends the lease from a stale time. No renewal
       // leaves less than a full lease from the time it read. It leaves no more than the later of two leases from that
@@ -358,9 +372,37 @@ export class PostgresJobs implements Jobs, JobRecovery {
         ${until.toISOString()}::timestamptz), greatest(${cap.toISOString()}::timestamptz,
         statement_timestamp() + ${this.#leaseMs}::integer * interval '1 millisecond'))` }).where(and(
         eq(jobs.id, row.id), eq(jobs.lockToken, row.lockToken!), eq(jobs.status, 'running'), sql`${jobs.lockedUntil} > ${now.toISOString()}`))
-        .returning({ id: jobs.id });
+        .returning({ id: jobs.id, databaseMs: sql<number>`(extract(epoch from statement_timestamp()) * 1000)::float8` });
+      const databaseMs = renewed[0]?.databaseMs;
+      if (databaseMs !== undefined) skew = this.#readSkew(now.getTime(), databaseMs);
       return renewed.length > 0;
     });
+    // Logged once the renewal has committed, so the warning never holds the row lock or follows a failed commit.
+    if (skew) this.#warnSkew(skew);
+    return matched;
+  }
+  /**
+   * How far the database's time for a renewal (`statement_timestamp()`) lies outside the worker's clock read before the
+   * update (`before`) and just after it returned (`at`); `undefined` when the clock can't be read. Never throws.
+   */
+  #readSkew(before: number, databaseMs: number): { ms: number; at: number } | undefined {
+    try {
+      const at = this.clock.now().getTime();
+      return { ms: clockSkew(before, at, Number(databaseMs)), at };
+    } catch { return undefined; }
+  }
+  /**
+   * Logs `jobs.clock_skew` when a renewal's skew is more than `skewLimitMs`, at most once per `skewWarnEveryMs` of the
+   * worker's clock. A database clock ahead of the worker's lengthens the lease a renewal can leave. The check never
+   * throws, so it never changes the renewal.
+   */
+  #warnSkew(skew: { ms: number; at: number }): void {
+    try {
+      if (!(Math.abs(skew.ms) > skewLimitMs)) return;
+      if (this.#skewWarnedAt !== undefined && Math.abs(skew.at - this.#skewWarnedAt) < skewWarnEveryMs) return;
+      this.#skewWarnedAt = skew.at;
+      logWarn('jobs.clock_skew', { skewMs: Math.sign(skew.ms) * Math.round(Math.abs(skew.ms) / 1000) * 1000 });
+    } catch { /* A failed check leaves the renewal as it was. */ }
   }
   /**
    * Starts one renewal call, limited in the database to `#renewLimit` by a statement timeout. The record notes in real

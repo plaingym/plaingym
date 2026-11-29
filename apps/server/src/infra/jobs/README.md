@@ -80,7 +80,14 @@ ends within a lease of that arrival. An end written while the worker's clock
 ran ahead comes back to two leases with the next renewal, so a worker that dies
 after that renewal holds the job for at most two leases (plus however far the
 database's clock runs ahead of the worker's). The handler itself gets no
-signal either way. A claim reads its time inside its own transaction, so its
+signal either way. Each renewal that matches its row also reads the database's
+time for its update and compares it with the worker's clock read before the
+update and after it returns: when the two clocks differ by more than 10
+seconds, the worker logs a `jobs.clock_skew` warning once the renewal has
+committed, with `skewMs`, the difference rounded to the nearest second
+(positive when the database's clock is ahead), at most once per 10 minutes of
+the worker's clock. The check never changes or delays the renewal, and only a
+job that runs past its first renewal tick is checked. A claim reads its time inside its own transaction, so its
 lease runs a full 30 seconds (by default) from when the claim had its
 connection, and the heartbeat counts its first tick from the same moment, not
 from the commit.
