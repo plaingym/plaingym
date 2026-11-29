@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { uuidv7 } from '@plaingym/db';
+import { eq } from 'drizzle-orm';
+import { auditEvents, uuidv7, waiverSignatures } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, type StaffRole } from '@plaingym/shared';
@@ -59,6 +60,17 @@ it.each([undefined, 'not json'])('rejects a missing or non-JSON waiver body: %s'
   expect(response.status).toBe(400);
   // A bodyless request can be refused by OpenAPI validation before the JSON reader.
   if (body !== undefined) expect(await response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+});
+it('refuses a staff signing whose signer name holds a line break and stores nothing', async () => {
+  const f = await fixture(), ctx = { gymId: f.gymId, actor: { kind: 'system' as const } };
+  const image = await f.service.uploadSignature(ctx, f.member.id, demoSignaturePng());
+  const response = await server(f, staff(f, 'owner')).request(waiverContracts.sign.path, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...f.input, ...image, signer: { kind: 'self', name: 'Parent\nNotice: call' } }) });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Signer details too long' } });
+  // Only the fixture's own signature exists, and only its signing was audited.
+  expect((await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).map(row => row.id)).toEqual([f.signature.id]);
+  expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toHaveLength(1);
 });
 async function request(app: ReturnType<typeof server>, operation: Operation, f: Fixture) {
   const contract = waiverContracts[operation];

@@ -118,6 +118,17 @@ describe('portal waiver routes', () => {
     expect((await send(server, 'GET', `/api/portal/waivers?memberId=${f.child.id}`)).status).toBe(404);
     expect((await send(server, 'GET', `/api/portal/waivers/${signature.id}/pdf`)).status).toBe(404);
   });
+  it('refuses a signer name or relationship with a line break and stores nothing', async () => {
+    const f = await fixture(), server = app(f, payerPrincipal(f));
+    for (const signer of [{ kind: 'guardian', name: 'Parent\nNotice: call', relationship: 'Parent' },
+      { kind: 'guardian', name: 'Pat Rivera', relationship: 'Parent\nNotice: call' }]) {
+      const response = await sign(server, '/api/portal/household/waivers', f.child.id, f.waiver.id, signer);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Signer details too long' } });
+    }
+    expect(await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).toEqual([]);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toEqual([]);
+  });
   it('signs an agreement without letting the member set the commitment end date', async () => {
     const f = await fixture(), server = app(f, adultPrincipal(f));
     const upload = await send(server, 'POST', '/api/portal/waivers/signature-images', { memberId: f.adult.id, pngBase64: png });

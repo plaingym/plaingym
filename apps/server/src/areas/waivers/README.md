@@ -33,7 +33,13 @@ glyphs in member/signer names render as visible replacements; they do not preven
 signing. The stored names and hash are unchanged.
 
 Members under 18 on the gym's local signing date require a named guardian and
-relationship. An unknown birthday also requires a guardian. An agreement can
+relationship. An unknown birthday also requires a guardian. Every signing path
+(staff, portal, signed link and the public forms) refuses a signer name over 200
+characters or a guardian relationship over 100, and either one holding a control
+character, a line break or a bidirectional override or isolate, before it stores
+a signature. The browser drop-in form admits its visitor in an earlier step, so
+a signer refused there leaves that admission until the nightly cleanup; the
+native form checks its signers before admitting. An agreement can
 capture `commitmentEndsOn`, an optional local calendar date, in the snapshot;
 this records the agreement and does not mutate or enforce a membership term.
 

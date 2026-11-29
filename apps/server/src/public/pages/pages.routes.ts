@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { AppError, createTranslator, type Translator } from '@plaingym/shared';
-import { publicContracts as contracts, paginationSchema, publicTrialRequestSchema, waiverDocumentReadContracts } from '@plaingym/shared/contracts';
+import { publicContracts as contracts, paginationSchema, publicTrialRequestSchema, waiverDocumentReadContracts, waiverSignerSchema } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { joinPhone } from '@plaingym/shared/phone-countries';
 import { rateLimit } from '../../core/rate-limit.js';
@@ -12,7 +12,7 @@ import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { readSharedStylesheet } from '../links/assets.js';
-import { createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
+import { checkSigners, createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
 import { intakePage, publicPageDirectives, themeCss } from './page.js';
 import { publicBrowserScript } from './browser.js';
 import { configureDropInCleanup } from './pages.jobs.js';
@@ -121,6 +121,11 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
         if (kind === 'trial') await config.service.trial(context.gym.gymId, input, context.gym.timezone, context.requestId);
         else {
           const templates = await config.service.required(context.gym.gymId);
+          // Check the signers before admitting, so a refused name or relationship leaves no admission behind.
+          const signers = templates.map((_template, i) => waiverSignerSchema.parse(value(`waiver-${i}-kind`) === 'guardian'
+            ? { kind: 'guardian', name: value(`waiver-${i}-name`), relationship: value(`waiver-${i}-relationship`) }
+            : { kind: 'self', name: value(`waiver-${i}-name`) }));
+          checkSigners(signers.map(signer => ({ signer })));
           const signatures = await Promise.all(templates.map(async (_template, i) => {
             const file = fields.get(`waiver-${i}-image`);
             if (!(file instanceof File) || !file.size || file.size > 256 * 1024 || value(`waiver-${i}-consent`) !== 'on') throw new AppError('invalid_request', 'Signature and consent required');
@@ -128,8 +133,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
           }));
           const images = await config.service.admit(context.gym.gymId, { ...input, signatures }, context.gym.timezone);
           await config.service.dropIn(context.gym.gymId, { ...input, waivers: images.data.map((image, i) => ({ ...image,
-            signer: value(`waiver-${i}-kind`) === 'guardian' ? { kind: 'guardian', name: value(`waiver-${i}-name`), relationship: value(`waiver-${i}-relationship`) }
-              : { kind: 'self', name: value(`waiver-${i}-name`) }, consent: true })) }, context.gym.timezone, context.clientIp ?? 'unknown', context.requestId);
+            signer: signers[i], consent: true })) }, context.gym.timezone, context.clientIp ?? 'unknown', context.requestId);
         }
         return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, state: 'received' }), 200);
       } catch (error) {

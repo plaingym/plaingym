@@ -560,6 +560,37 @@ describe('core public pages through the production registrations', () => {
     expect(dropIn.status).toBe(200); expect(await dropIn.text()).toContain('Request received');
     expect((await f.rows()).members.filter(m => m.status === 'visitor')).toHaveLength(1);
   });
+  it('refuses a native drop-in with a control character in a signer name before admitting anything', async () => {
+    const f = await fixture(), input = body(), store = createIntakeRateLimitStore(db.forSystem);
+    const fields = { firstName: input.member.firstName, lastName: input.member.lastName, dateOfBirth: input.member.dateOfBirth, contactName: input.contact.name, email: input.contact.email, honeypot: '' };
+    const templates = await f.service.required(f.gymId);
+    const form = (name: string) => {
+      const data = new FormData(); for (const [key, value] of Object.entries(fields)) data.set(key, value);
+      for (const [i, t] of templates.entries()) {
+        data.set(`waiver-${i}-template`, t.id); data.set(`waiver-${i}-version`, String(t.version)); data.set(`waiver-${i}-kind`, 'self');
+        data.set(`waiver-${i}-name`, i === 0 ? name : 'New Visitor'); data.set(`waiver-${i}-consent`, 'on');
+        data.set(`waiver-${i}-image`, new File([new Uint8Array(png)], 'signature.png', { type: 'image/png' }));
+      }
+      return data;
+    };
+    // Leave room for exactly one more participant, so an admission the refusal left behind would block the valid retry.
+    const now = f.clock.now().getTime(), start = Math.floor(now / publicIntakeLimits.windowMs) * publicIntakeLimits.windowMs;
+    await store.reserve({ gymId: f.gymId, now, buckets: [{ routeKey: 'public.intake.participants', amount: publicIntakeLimits.participants - 1,
+      limit: publicIntakeLimits.participants, start, resetAt: start + publicIntakeLimits.windowMs }] });
+    const reset = configureSharedRateLimits(store), before = await f.rows();
+    try {
+      for (const name of ['New\tVisitor', 'Parent\nNotice: call', '']) {
+        const refused = await f.server.request(origin + '/drop-in', { method: 'POST', headers: { origin }, body: form(name) });
+        expect(refused.status).toBe(400); expect(refused.headers.get('content-type')).toContain('text/html');
+        expect(await refused.text()).not.toContain('Request received');
+      }
+      const after = await f.rows();
+      for (const table of ['members', 'homes', 'leads', 'signatures', 'audits'] as const) expect(after[table]).toHaveLength(before[table].length);
+      expect(await f.uploads.get(f.gymId)!.list(f.gymId + '/waivers/')).toEqual([]);
+      const valid = await f.server.request(origin + '/drop-in', { method: 'POST', headers: { origin }, body: form('New Visitor') });
+      expect(valid.status).toBe(200); expect(await valid.text()).toContain('Request received');
+    } finally { reset(); }
+  });
   it.each(['/trial', '/drop-in'])('renders an HTML 400 for non-form, unparseable and invalid bodies on %s', async path => {
     const f = await fixture(), before = await f.rows();
     for (const [contentType, payload] of [['application/json', '{}'], ['text/plain', 'invalid'],

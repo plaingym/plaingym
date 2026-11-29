@@ -177,6 +177,15 @@ describe('signed-link pages through production registrations', () => {
     expect((await f.links.resolve(f.gymId, f.link.token)).status).toBe('used');
     expect(await (await f.app().request('/l/' + f.link.token)).text()).toContain('Already done');
   });
+  it('refuses a signer name with a line break, stores nothing and keeps the link active', async () => {
+    const f = await fixture('sign_waiver');
+    const response = await f.request(f.path, 'POST', { ...await signatureInput(f), signer: { kind: 'guardian', name: 'Parent\nNotice: call', relationship: 'Parent' } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Signer details too long' } });
+    expect(await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).toEqual([]);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toEqual([]);
+    expect((await f.links.resolve(f.gymId, f.link.token)).status).toBe('active');
+  });
   it('concurrent signing of two documents persists exactly two signatures and one consumption', async () => {
     const f = await fixture('sign_waiver');
     const agreement = await factory('waiverTemplates', f.gymId, { name: 'Agreement', kind: 'agreement' });

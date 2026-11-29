@@ -92,10 +92,13 @@ The trial, drop-in and join JSON routes take an optional contact `address` only 
 the household address shape: `line1`, `line2`, `city` and `region` up to 200
 characters, `postalCode` up to 20, and `countryCode` as two capital letters; any
 other key is refused with 400. The native forms send no address. Applicant and
-contact names and the phone number are refused when they hold a control character
-or a line or paragraph separator. So are a join or drop-in waiver signer's name
-(over 200 characters is also refused) and a guardian's relationship (over 100),
-and the drop-in step checks them before it signs anything. The staff notice
+contact names and the phone number are refused when they hold a control character,
+a line or paragraph separator, or a bidirectional embedding, override or isolate
+(U+202A to U+202E, U+2066 to U+2069); right-to-left text without them is accepted.
+So are a join or drop-in waiver signer's name (over 200 characters is also refused)
+and a guardian's relationship (over 100), and the drop-in step checks them before
+it signs anything. The native `POST /drop-in` form checks its signers before it
+admits, so a refused signer leaves no admission behind. The staff notice
 collapses any run of whitespace in a stored value to one space, so each value
 stays on its own line.
 Staff reads show a stored household address that doesn't parse as empty rather
