@@ -99,7 +99,8 @@ try {
   sql('CREATE DATABASE smoke_restore OWNER maintenance');
   compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'smoke_restore', '-v', 'ON_ERROR_STOP=1',
     '-qc', 'DROP SCHEMA public']);
-  // Copies of restoreOverrides and of the pg_dump and pg_restore arguments (apart from the database) in
+  // Copies of restoreOverrides, of the pg_dump and pg_restore arguments (apart from the database) and of the fixed
+  // connection variables tool() sets (in `connection` below), all in
   // apps/server/src/areas/health/backups.database.ts, which this script can't import;
   // packages/db/src/catalog.test.ts fails when they differ.
   const restoreOverrides = { default_transaction_read_only: 'off', statement_timeout: '0', lock_timeout: '0',

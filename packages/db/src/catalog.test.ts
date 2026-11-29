@@ -73,6 +73,39 @@ it('keeps the image smoke test dump and restore arguments in step with the app',
       `Copy the ${tool} arguments into ${list} in deploy/test/smoke.mjs`).toEqual(expected);
   }
 });
+/** How the smoke test's `connection` string differs from the variables the app's `tool()` connects pg_dump and pg_restore with. */
+function connectionDrift(app: string, smoke: string): string[] {
+  const tool = /async tool\(([\s\S]*?)const command = this\.tools\(/.exec(app)?.[1] ?? '';
+  const names = new Set([...tool.matchAll(/\b(PG[A-Z_]+):/g)].map((match) => match[1]!));
+  if (!names.size) return ['Find the variables of tool() in apps/server/src/areas/health/backups.database.ts'];
+  const connection = /const connection = '([^']*)'/.exec(smoke)?.[1] ?? '';
+  const copied = new Map([...connection.matchAll(/\b(PG[A-Z_]+)=("[^"]*"|\S+)/g)].map((match) => [match[1]!, match[2]!]));
+  // The smoke sets the database and options in its dump and restore commands; inside the Compose network it uses
+  // the default port and no TLS.
+  const elsewhere = ['PGDATABASE', 'PGOPTIONS', 'PGPORT', 'PGSSLMODE'];
+  return [
+    ...[...tool.matchAll(/\b(PG[A-Z_]+): '([^']*)'/g)].filter((match) => copied.get(match[1]!) !== match[2])
+      .map((match) => `Set ${match[1]}=${match[2]} in the connection in deploy/test/smoke.mjs`),
+    ...[...names].filter((name) => !copied.has(name) && !elsewhere.includes(name))
+      .map((name) => `Add ${name} to the connection in deploy/test/smoke.mjs`),
+  ];
+}
+it('keeps the image smoke test\'s connection variables in step with the app', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const smoke = read('../../../deploy/test/smoke.mjs');
+  const app = read('../../../apps/server/src/areas/health/backups.database.ts');
+  expect(connectionDrift(app, smoke)).toEqual([]);
+  const changed = (source: string, from: string, to: string) => {
+    expect(source).toContain(from);
+    return source.replace(from, to);
+  };
+  const reports = (name: string) => expect.arrayContaining([expect.stringContaining(name)]);
+  expect(connectionDrift(changed(app, "PGCONNECT_TIMEOUT: '10'", "PGCONNECT_TIMEOUT: '20'"), smoke))
+    .toEqual(reports('PGCONNECT_TIMEOUT'));
+  expect(connectionDrift(changed(app, "PGUSER: 'maintenance',", "PGUSER: 'maintenance', PGAPPNAME: 'plaingym',"), smoke))
+    .toEqual(reports('PGAPPNAME'));
+  expect(connectionDrift(app, changed(smoke, 'PGUSER=maintenance', 'PGUSER=postgres'))).toEqual(reports('PGUSER'));
+});
 it('detects policy, FORCE, unregistered table and privilege drift', async () => {
   const maintenance = openConnection(database.maintenanceUrl, 1);
   try {

@@ -98,9 +98,79 @@ test('release and upgrade run on next; the other workflows keep their triggers',
   assert.ok(!pushesOnNext('name: Example\non: pull_request # not on push\n'));
 });
 
+/** Whether a comment line ends `block(lines, header)` before a line that is still indented under the header. */
+function cutByComment(lines, header) {
+  const start = lines.findIndex((line) => line === header);
+  if (start < 0) return false;
+  const depth = (line) => line.length - line.trimStart().length;
+  const comment = (line) => line.trim().startsWith('#');
+  const kept = start + 1 + block(lines, header).length;
+  const end = lines.findIndex((line, index) => index > start && line.trim() && !comment(line) && depth(line) <= depth(header));
+  return lines.slice(kept, end < 0 ? undefined : end).some((line) => line.trim() && !comment(line));
+}
+
+/**
+ * Why a workflow's triggers aren't in the shape `onBlock`, `pushList` and `pushesOnNext` read: one `on:` line, trigger keys
+ * indented 2 spaces and push filters indented 4, with any list on the filter's line. Without this, another shape could read as
+ * no push, or as an unfiltered one. Empty when the shape is readable.
+ */
+function triggerShapeProblems(text) {
+  const problems = [];
+  const indent = (line) => line.length - line.trimStart().length;
+  const content = (lines) => lines.filter((line) => line.trim() && !line.trim().startsWith('#'));
+  const onLines = text.split('\n').filter((line) => /^['"]?on['"]?[ \t]*:/.test(line));
+  if (onLines.length !== 1 || onLines[0] !== 'on:') problems.push(`needs one line reading on:, has ${JSON.stringify(onLines)}`);
+  const on = onBlock(text);
+  // `block` stops at a comment line as at any other, so a comment indented too little would hide the lines after it.
+  for (const [lines, header] of [[text.split('\n'), 'on:'], [on, '  push:']])
+    if (cutByComment(lines, header)) problems.push(`a comment line ends ${header.trim()} before its last line`);
+  const triggers = content(on);
+  if (!triggers.length || indent(triggers[0]) !== 2) problems.push('on: has no trigger indented 2 spaces first');
+  for (const line of triggers) {
+    const depth = indent(line);
+    if (depth === 2 ? !/^ {2}[a-z_]+:$/.test(line) : depth < 4) problems.push(`unreadable trigger line: ${line}`);
+  }
+  const filters = content(block(on, '  push:'));
+  if (filters.length && indent(filters[0]) !== 4) problems.push(`push filters aren't indented 4 spaces: ${filters[0]}`);
+  // A quoted list item may hold brackets, as a tag pattern does. `pushList` strips single quotes only, so double quotes are refused.
+  for (const line of filters)
+    if (indent(line) === 4 && !/^ {4}[a-z-]+:( \[(?:'[^']*'|[^\]{}'"])*\])?$/.test(line)) problems.push(`unreadable push filter: ${line}`);
+  return problems;
+}
+
+test('every workflow writes its triggers in the shape the push checks read', () => {
+  const files = readdirSync(join(root, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(files.includes('cla.yml'));
+  for (const file of files) assert.deepEqual(triggerShapeProblems(read(file)), [], file);
+});
+
+test('a trigger written in another shape is reported', () => {
+  const cla = read('cla.yml');
+  const inserted = (trigger) => ['\non:\n', `\non:\n${trigger}`];
+  for (const [from, to] of [
+    ['\non:\n', '\n"on":\n'], ['\non:\n', "\n'on':\n"], ['\non:\n', '\non: \n'],
+    ['  pull_request_target:', '    pull_request_target:'], ['  pull_request_target:', '   pull_request_target:'],
+    ['\non:\n', '\non: { push: { branches: [main] } }\n'],
+    inserted('  push: { branches: [main] }\n'), inserted('  push:\n      branches: [main]\n'),
+    inserted('  push:\n    { branches: [main] }\n'), inserted('  push:\n    branches: [main] # [next]\n'),
+    inserted('# Pushes\n'), inserted('  push:\n    branches: ["next"]\n'),
+    ['  issue_comment:', '# Pushes too\n  push:\n    branches: [next]\n  issue_comment:'],
+    ['  issue_comment:', '  push:\n  # Filters\n    branches: [main]\n  issue_comment:'],
+  ]) {
+    assert.ok(cla.includes(from), from);
+    assert.notDeepEqual(triggerShapeProblems(cla.replace(from, to)), [], to);
+  }
+});
+
 test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, without an image build', () => {
   const text = read('deploy-tests.yml');
-  assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']", "    paths: ['deploy/**']"]);
+  assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']",
+    "    paths: ['deploy/**', 'scripts/release/version*.mjs', 'scripts/release/shellcheck.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']"]);
+  const checks = (file) => block(read(file).split('\n'), '      - name: Check scripts and configuration');
+  assert.ok(checks('deploy-tests.yml').length, 'deploy-tests.yml checks scripts and configuration');
+  assert.deepEqual(checks('deploy-tests.yml'), checks('image.yml'));
+  for (const file of ['deploy-tests.yml', 'image.yml'])
+    assert.ok(read(file).split('\n').some((line) => line.trim() === 'run: node --test deploy/release/*.test.mjs'), file);
   const commands = (file) => read(file).split('\n').map((line) => line.trim())
     .filter((line) => /^run: (?:sudo )?sh deploy\/test\/[\w-]+\.sh$/.test(line));
   assert.deepEqual(commands('deploy-tests.yml'), commands('image.yml'));
