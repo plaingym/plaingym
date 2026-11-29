@@ -66,16 +66,17 @@ export function PrivateLessonSettings() {
   const [draft, setDraft] = useState<{ form: Form; base: string; epoch: number } | null>(null);
   const [invalid, setInvalid] = useState<readonly NumberField[]>([]), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const shown = useMemo(() => message ? { kind: message === text('saved') ? 'status' as const : 'alert' as const, text: message } : null, [message]);
-  // When the rules couldn't be read after a stale save: the time of the values still held, so any later read ends it, and
-  // what to say about the save then.
-  const [unread, setUnread] = useState<{ at: number; say: 'conflict' | 'conflictKept' } | null>(null);
+  // When the rules couldn't be read after a stale or timed-out save: the time of the values still held, so any later read
+  // ends it, and what to say about the save then.
+  const [unread, setUnread] = useState<{ at: number; say: 'conflict' | 'conflictKept' | 'timeout' } | null>(null);
   const stale = query.isError && query.dataUpdatedAt === unread?.at;
   // The failure shows at the top of the section: bring it into view for a reader down at the Save button.
   const staleBox = useRevealed<HTMLDivElement>(stale);
-  // A later read worked. Its values may have replaced the typed ones, so say the save was refused.
+  // A later read worked. Its values may have replaced the typed ones, so say what became of the save.
   useEffect(() => {
     if (!unread || query.dataUpdatedAt === unread.at) return;
     setUnread(null); setMessage(text(unread.say));
+    void cache.invalidateQueries({ queryKey: bootstrapKey });
   }, [unread, query.dataUpdatedAt]);
   // The rules are read apart from the gym settings: read them again while the shared revision is past theirs, including
   // when a read that started before the revision moved answers after it.
@@ -115,7 +116,11 @@ export function PrivateLessonSettings() {
         const reread = await query.refetch({ cancelRefetch: false });
         const say = result.moved ? 'conflict' : 'conflictKept';
         if (reread.isError) setUnread({ at: reread.dataUpdatedAt, say });
-        else setMessage(text(say));
+        else {
+          setMessage(text(say));
+          // The change made elsewhere may be the switch, which the admin menu follows.
+          void cache.invalidateQueries({ queryKey: bootstrapKey });
+        }
         return;
       }
       if (result.status >= 300) { setMessage(text('error')); return; }
@@ -123,9 +128,13 @@ export function PrivateLessonSettings() {
       // The switch adds or removes what the admin app shows for private lessons.
       void cache.invalidateQueries({ queryKey: bootstrapKey });
     } catch (error) {
-      setMessage(text(error instanceof SaveTimeoutError ? 'timeout' : 'error'));
-      // A timed-out save may still have gone through, with the switch: read the rules and the shell summary again.
-      if (error instanceof SaveTimeoutError) { void query.refetch(); void cache.invalidateQueries({ queryKey: bootstrapKey }); }
+      if (!(error instanceof SaveTimeoutError)) { setMessage(text('error')); return; }
+      // A timed-out save may still have gone through, with the switch: read the shell summary and the rules again. The
+      // form stays disabled until the rules are in, as after a stale save.
+      void cache.invalidateQueries({ queryKey: bootstrapKey });
+      const reread = await query.refetch({ cancelRefetch: false });
+      if (reread.isError) setUnread({ at: reread.dataUpdatedAt, say: 'timeout' });
+      else setMessage(text('timeout'));
     }
     finally { setBusy(false); }
   }
@@ -148,7 +157,8 @@ export function PrivateLessonSettings() {
     <FormMessage message={shown}/>
     {/* When only the rules failed to read again, retrying them keeps every section's unsaved input. */}
     {failed && <div ref={staleBox} tabIndex={-1} className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <ErrorState message={text(stale ? 'conflictReloadFailed' : 'error')} onRetry={gym.failed ? reload : () => void query.refetch()}/>
+      <ErrorState message={text(!stale ? 'error' : unread?.say === 'timeout' ? 'timeoutReloadFailed' : 'conflictReloadFailed')}
+        onRetry={gym.failed ? reload : () => void query.refetch()}/>
     </div>}
     <form noValidate onSubmit={(event) => void save(event)} aria-label={text('title')}>
       <fieldset disabled={busy || stale} className="grid min-w-0 gap-4">

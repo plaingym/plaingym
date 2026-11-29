@@ -278,6 +278,99 @@ describe('private lesson settings', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: bootstrapKey });
     } finally { timers.restore(); }
   });
+  it('reads the shell summary again once a stale save shows a switch changed elsewhere', async () => {
+    const answered = Promise.withResolvers<void>(), invalidate = vi.spyOn(cache, 'invalidateQueries');
+    let holding = false;
+    client.GET.mockImplementation(async (url: string) => {
+      if (url === path && holding) await answered.promise;
+      return reply(200, { data: url === path ? stored.rules : stored.gym });
+    });
+    const user = userEvent.setup(); start();
+    await field('Booking window (days ahead)');
+    move({ enabled: true }); holding = true;
+    await user.click(saveButton());
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: bootstrapKey });
+    answered.resolve();
+    expect((await screen.findByRole('alert')).textContent).toBe(conflict);
+    await vi.waitFor(() => expect(box('Private lessons on').checked).toBe(true));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: bootstrapKey });
+  });
+  it('reads the shell summary again once a retry loads the rules after a stale save', async () => {
+    const invalidate = vi.spyOn(cache, 'invalidateQueries');
+    let failing = false;
+    client.GET.mockImplementation(async (url: string) => url === path && failing ? reply(500)
+      : reply(200, { data: url === path ? stored.rules : stored.gym }));
+    const user = userEvent.setup(); start();
+    await field('Booking window (days ahead)');
+    move({ enabled: true }); failing = true;
+    await user.click(saveButton());
+    await screen.findByText('Someone else changed these settings, and the latest values couldn\'t be loaded.');
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: bootstrapKey });
+    failing = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(box('Private lessons on').checked).toBe(true));
+    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: bootstrapKey }));
+  });
+  it('keeps the fields disabled after a save that times out until the latest values are in', async () => {
+    const timers = holdTimeouts(), answered = Promise.withResolvers<void>();
+    let holding = false;
+    client.GET.mockImplementation(async (url: string) => {
+      if (url === path && holding) await answered.promise;
+      return reply(200, { data: url === path ? stored.rules : stored.gym });
+    });
+    try {
+      client.PATCH.mockImplementation(stalledRequests().answer);
+      const user = userEvent.setup(); start();
+      const days = await field('Booking window (days ahead)');
+      const before = timers.held();
+      await user.click(saveButton());
+      await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+      expect(timers.held()).toBeGreaterThan(before);
+      move({ windowDays: 90 }); holding = true;
+      timers.expire();
+      await vi.waitFor(() => expect(reads()).toBeGreaterThan(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(screen.queryByText(/took too long/)).toBeNull();
+      expect(days.matches(':disabled')).toBe(true);
+      answered.resolve();
+      expect((await screen.findByRole('alert')).textContent).toContain('took too long');
+      await vi.waitFor(() => expect(days.value).toBe('90'));
+      await vi.waitFor(() => expect(days.matches(':disabled')).toBe(false));
+    } finally { timers.restore(); }
+  });
+  it('says the latest values couldn\'t be loaded when the read after a timed-out save fails, until a retry succeeds', async () => {
+    const timers = holdTimeouts();
+    let failing = false;
+    client.GET.mockImplementation(async (url: string) => url === path && failing ? reply(500)
+      : reply(200, { data: url === path ? stored.rules : stored.gym }));
+    try {
+      client.PATCH.mockImplementation(stalledRequests().answer);
+      const user = userEvent.setup(); start();
+      const days = await field('Booking window (days ahead)');
+      const before = timers.held();
+      await user.click(saveButton());
+      await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+      expect(timers.held()).toBeGreaterThan(before);
+      move({ windowDays: 90 }); failing = true;
+      timers.expire();
+      const unread = 'The save took too long to answer and may still have gone through, and the latest values couldn\'t be loaded.';
+      expect(await screen.findByText(unread)).toBeDefined();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
+      expect(screen.queryByText(/before saving again/)).toBeNull();
+      expect(days.matches(':disabled')).toBe(true);
+      expect(saveButton().matches(':disabled')).toBe(true);
+      failing = false;
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await vi.waitFor(() => expect(days.value).toBe('90'));
+      await vi.waitFor(() => expect(saveButton().matches(':disabled')).toBe(false));
+      expect(days.matches(':disabled')).toBe(false);
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'The save took too long to answer and may still have gone through. Check the private lesson settings shown before saving again.');
+      expect(screen.queryByText(unread)).toBeNull();
+    } finally { timers.restore(); }
+  });
   it('reads again when its first read answers after another section has saved', async () => {
     const answered = Promise.withResolvers<void>(), old = stored.rules;
     let reads = 0;

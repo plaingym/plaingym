@@ -67,8 +67,10 @@ A change applies to new bookings only. Turning private lessons off keeps every e
 and credit with the rules each booking kept, and turning them on again changes none of them.
 
 If the settings changed since the page read them, the save is refused and the page shows the latest
-values. While it can't load them, it says so, offers to try again and takes no changes. Each save is
-recorded in the audit log with the settings before and after it.
+values. While it can't load them, it says so, offers to try again and takes no changes. A save that
+takes too long to answer may still have gone through, so the page loads the saved values in the same
+way before it takes changes again. Each save is recorded in the audit log with the settings before and
+after it.
 
 <!-- section: lesson-types -->
 ## Lesson types, instructors and prices
