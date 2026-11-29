@@ -122,7 +122,10 @@ export const retentionJob = 'jobs.retention';
 export const defaultSucceededRetentionDays = 14;
 const hour = 3_600_000;
 const day = 86_400_000;
-/** How long past its statement timeout a connected renewal that hasn't settled is waited for before it is abandoned. */
+/**
+ * How long past the limits of its update and its commit a connected renewal that hasn't settled is waited for before
+ * it is abandoned (`#abandonAt`, which drops it sooner when the lease is nearly over).
+ */
 const abandonMargin = 250;
 function positive(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
@@ -149,7 +152,10 @@ type Renewal = {
   connectedAt: number | null;
   settled: boolean;
   onConnected?: (() => void) | undefined;
+  onSettled?: (() => void) | undefined;
 };
+/** A claimed row, and the real time from `performance.now()` at which its claim read the time its lease starts from. */
+type Claim = { row: Row; claimedAt: number };
 
 export class PostgresJobs implements Jobs, JobRecovery {
   readonly #eligibleGym: PostgresJobsOptions['eligibleGym'];
@@ -297,11 +303,12 @@ export class PostgresJobs implements Jobs, JobRecovery {
    * `batch: false` leaves batch-lane jobs for later, and `notices: false` notices-lane jobs, when this process has no
    * slot free for that lane.
    */
-  async #claim({ batch, notices }: { batch: boolean; notices: boolean } = { batch: true, notices: true }): Promise<Row | undefined> {
+  async #claim({ batch, notices }: { batch: boolean; notices: boolean } = { batch: true, notices: true }): Promise<Claim | undefined> {
     assertNoTransaction('jobs.claim');
     return this.#database.forSystem(async (tx) => {
-      // Read once the connection is ours, as a renewal does, so a slow wait for one never shortens the new lease.
-      const now = this.clock.now();
+      // Read once the connection is ours, as a renewal does, so a slow wait for one never shortens the new lease. The
+      // heartbeat counts the lease in real time from the same moment, not from when this transaction commits.
+      const now = this.clock.now(), claimedAt = performance.now();
       // Serialize only the short cap check + claim across processes. A second worker
       // skips this tick rather than waiting with a pooled connection held.
       const lock = await tx.execute<{ acquired: boolean }>(sql`select pg_try_advisory_xact_lock(${advisoryLockNamespace}::int, ${advisoryLocks.jobClaims}::int) as acquired`);
@@ -331,7 +338,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
       const [claimed] = await tx.update(jobs).set({ status: 'running', attempts: candidate.attempts + 1,
         lockedUntil: new Date(now.getTime() + this.#leaseMs), lockToken: uuidv7(), lastError: null })
         .where(eq(jobs.id, candidate.id)).returning();
-      return claimed;
+      return claimed && { row: claimed, claimedAt };
     });
   }
   /** Extends this worker's live lease; `false` when no row matched: the lease expired or another worker holds it. */
@@ -356,31 +363,42 @@ export class PostgresJobs implements Jobs, JobRecovery {
       record.connectedAt = performance.now();
       record.onConnected?.();
     })).then((renewed) => renewed, (error: unknown) => ({ failed: error }))
-      .finally(() => { record.settled = true; });
+      .finally(() => { record.settled = true; record.onSettled?.(); });
     return record;
   }
   /**
    * When a call that hasn't settled is abandoned. One that has its connection is abandoned `abandonMargin` after its
-   * statement timeout has passed, so no second call starts while this one may still be in the database, and a hung
-   * socket is retried soon after its limit. One that never got a connection (queued in a full pool, or stuck setting
-   * up its transaction on a dead socket, which looks the same from here) is abandoned once its connection wait and
-   * its limit have passed, so a dead socket is retried on another connection; but not while `stranded`, an earlier
-   * call of the same run abandoned the same way, is still unsettled (the heartbeat clears it once a later call has had
-   * a connection). A full pool's queue then holds at most two of a job's calls, and the pool serves it in order, so a
-   * third could connect no sooner.
+   * whole transaction could have ended: the statement timeout limits its update and then its commit to `#renewLimit`
+   * each, so no second call starts while this one may still be in the database (a slow commit holds the row lock a
+   * second call would wait on, with a second connection), and a hung socket is retried after that. A call that
+   * connected late in its connection wait would leave its retry no time before the lease ends (`renewedAt` plus
+   * `#leaseMs`), so it is abandoned sooner: in time for a retry after `#retryWait` to have its whole `#renewLimit`
+   * inside the lease, though never sooner than `abandonMargin` after its update's limit. Only then, near the lease's
+   * end, may a second call start while this one could still be committing. One that never got a connection (queued
+   * in a full pool, or stuck setting up its transaction on a dead socket, which looks the same from here) is
+   * abandoned once its connection wait and its limit have passed, so a dead socket is retried on another connection;
+   * but not while `stranded`, an earlier call of the same run abandoned the same way, is still unsettled (the
+   * heartbeat clears it once a later call has had a connection). A full pool's queue then holds at most two of a
+   * job's calls, and the pool serves it in order, so a third could connect no sooner.
    */
-  #abandonAt(record: Renewal, stranded: Renewal | null): number {
-    if (record.connectedAt !== null) return record.connectedAt + this.#renewLimit + abandonMargin;
+  #abandonAt(record: Renewal, stranded: Renewal | null, renewedAt: number): number {
+    if (record.connectedAt !== null) {
+      const inTime = renewedAt + this.#leaseMs - this.#renewLimit - this.#retryWait;
+      return Math.min(record.connectedAt + 2 * this.#renewLimit + abandonMargin,
+        Math.max(record.connectedAt + this.#renewLimit + abandonMargin, inTime));
+    }
     return stranded && !stranded.settled ? Infinity : record.startedAt + this.#acquireLimit + this.#renewLimit;
   }
   /**
    * Waits for a renewal call in real time: up to `#acquireLimit` from its start while it waits for a connection, up to
-   * `#renewLimit` once it has one, and, once that time has passed, until the call is abandoned (`#abandonAt`; for a
-   * call kept while `stranded` is unsettled, until it connects or `stranded` settles). A deadline answers `late`, an
-   * abort `'aborted'`; the call itself goes on either way, and the heartbeat waits for it again next time.
+   * `#renewLimit` once it has one, and, once that time has passed, until the call is abandoned (`#abandonAt`, from the
+   * lease `renewedAt` began; for a call kept while `stranded` is unsettled, until it connects or `woken` answers). A
+   * deadline answers `late`, an abort `'aborted'`, and `woken` (the heartbeat's, once an abandoned call settles, the
+   * only way `renewedAt` moves during the wait) `'woken'`; the call itself goes on either way, and the heartbeat waits
+   * for it again next time.
    */
-  async #boundedRenew(record: Renewal, stranded: Renewal | null, signal: AbortSignal)
-    : Promise<boolean | 'aborted' | { failed: unknown } | { late: Error }> {
+  async #boundedRenew(record: Renewal, stranded: Renewal | null, renewedAt: number, signal: AbortSignal,
+    woken: Promise<'woken'>): Promise<boolean | 'aborted' | 'woken' | { failed: unknown } | { late: Error }> {
     if (signal.aborted) return 'aborted';
     let timer: ReturnType<typeof setTimeout> | undefined, onAbort: (() => void) | undefined, done = false;
     try {
@@ -392,19 +410,17 @@ export class PostgresJobs implements Jobs, JobRecovery {
             if (done) return;
             const now = performance.now();
             let at = record.connectedAt === null ? record.startedAt + this.#acquireLimit : record.connectedAt + this.#renewLimit;
-            if (at <= now) at = this.#abandonAt(record, stranded);
+            if (at <= now) at = this.#abandonAt(record, stranded, renewedAt);
             // A call kept while `stranded` is unsettled is waited for until it connects (`arm` runs again then), it
-            // settles, or `stranded` settles (`arm` runs again, and the call can then be abandoned).
-            if (at === Infinity) {
-              if (stranded && !stranded.settled) void stranded.result.then(arm);
-              return;
-            }
+            // settles, or `stranded` settles (`woken` answers, and the heartbeat waits again with `stranded` settled).
+            if (at === Infinity) return;
             timer = setTimeout(() => resolve({ late: new Error(record.connectedAt === null
               ? 'Lease renewal could not get a connection' : 'Lease renewal timed out') }), Math.max(0, at - now));
           };
           record.onConnected = arm;
           arm();
         }),
+        woken,
         new Promise<'aborted'>((resolve) => {
           onAbort = () => resolve('aborted');
           signal.addEventListener('abort', onAbort, { once: true });
@@ -417,70 +433,132 @@ export class PostgresJobs implements Jobs, JobRecovery {
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }
   }
-  async #execute(row: Row): Promise<void> {
+  async #execute({ row, claimedAt }: Claim): Promise<void> {
     const heartbeatAbort = new AbortController();
     const heartbeat = (async () => {
       // Real time, not the injected clock: the loop waits in real time while the lease is written with the clock.
-      // Ticks count from when the last renewal that worked got its connection. A renewal that fails or runs out of
-      // time (a dropped connection, a saturated pool, a hung socket) is retried after `#retryWait`, sooner when the
-      // lease is nearly over; only a lost lease or the handler's end stops the loop. The loop waits on one call at a
-      // time: a retry waits again for a call that hasn't settled until it is abandoned (`#abandonAt`). An abandoned
-      // call that never got a connection may still get one later, so it is kept as `stranded`, and while it is
-      // unsettled, and no later call has had a connection, no other call without a connection is abandoned: at most
-      // two of the run's calls wait in the pool's queue.
+      // Ticks count from when the claim read its time, then from when the last renewal that worked got its
+      // connection. A renewal that fails or runs out of time (a dropped connection, a saturated pool, a hung socket)
+      // is retried after `#retryWait`, sooner when the lease is nearly over; only a lost lease or the handler's end
+      // stops the loop. The loop waits on one call at a time: a retry waits again for a call that hasn't settled until
+      // it is abandoned (`#abandonAt`). An abandoned call that never got a connection may still get one later, so it
+      // is kept as `stranded`, and while it is unsettled, and no later call has had a connection, no other call
+      // without a connection is abandoned: at most two of the run's calls wait in the pool's queue. An abandoned call
+      // that settles later is still heard: a renewal moves the lease the loop counts from, and a lost lease stops it.
       const { signal } = heartbeatAbort;
-      let renewedAt = performance.now(), failing = false, reported = false;
+      let renewedAt = claimedAt, failing = false, reported = false, lost = false, ended = false;
       let current: Renewal | null = null, stranded: Renewal | null = null;
+      const idle = () => {};
+      /** Ends the loop's current wait early; set by each wait. */
+      let wakeUp = idle;
       const report = (error: unknown) => {
         failing = true;
         if (reported) return;
         reported = true;
         logError('jobs.heartbeat_failed', { jobId: row.id, gymId: row.gymId }, error);
       };
-      while (!signal.aborted) {
-        const now = performance.now(), left = renewedAt + this.#leaseMs - now;
-        const wait = failing ? (left > 0 ? Math.min(this.#retryWait, left) : this.#retryWait) : renewedAt + this.#tick - now;
-        if (wait > 0) {
-          try { await delay(wait, undefined, { signal }); }
-          catch { break; }
-        }
-        if (signal.aborted) break;
-        if (current && !current.settled && performance.now() >= this.#abandonAt(current, stranded)) {
-          if (current.connectedAt === null) stranded = current;
+      const lose = () => {
+        if (lost) return;
+        lost = true;
+        logError('jobs.lease_lost', { jobId: row.id, gymId: row.gymId });
+      };
+      /** Drops a call that hasn't settled, and listens once for what it answers. */
+      const abandon = (record: Renewal) => {
+        if (record.connectedAt === null) stranded = record;
+        void record.result.then((result) => {
+          if (ended) return;
+          if (result === true) {
+            const at = record.connectedAt ?? record.startedAt;
+            if (at > renewedAt) { renewedAt = at; failing = false; }
+          } else if (result === false) lose();
+          wakeUp();
+        });
+      };
+      /**
+       * Waits `ms` in real time, until the handler ends, or until woken: by an abandoned call that settles, or by the
+       * call kept from an earlier try (`current`) settling. True when woken.
+       */
+      const pause = (ms: number) => new Promise<boolean>((resolve) => {
+        const kept = current;
+        const timer = setTimeout(() => end(false), ms);
+        const end = (woken: boolean) => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', aborted);
+          wakeUp = idle;
+          if (kept) kept.onSettled = undefined;
+          resolve(woken);
+        };
+        const aborted = () => end(false);
+        wakeUp = () => end(true);
+        if (kept && !kept.settled) kept.onSettled = wakeUp;
+        signal.addEventListener('abort', aborted, { once: true });
+      });
+      let skipWait = false;
+      /** When the retry is due, fixed once per retry so a wake that leaves the heartbeat failing doesn't delay it. */
+      let retryAt: number | null = null;
+      try {
+        while (!signal.aborted) {
+          // An abandoned call can report a lost lease between waits, when nothing is listening to wake.
+          if (lost) return;
+          if (!skipWait) {
+            const now = performance.now(), left = renewedAt + this.#leaseMs - now;
+            const wait = failing ? (retryAt ??= now + (left > 0 ? Math.min(this.#retryWait, left) : this.#retryWait)) - now
+              : renewedAt + this.#tick - now;
+            // Woken by an abandoned call: wait again from what it answered. Woken by the kept call: read its answer.
+            if (wait > 0 && await pause(wait) && !lost && !current?.settled) continue;
+          }
+          retryAt = null;
+          skipWait = false;
+          if (lost) return;
+          if (signal.aborted) break;
+          if (current && !current.settled && performance.now() >= this.#abandonAt(current, stranded, renewedAt)) {
+            abandon(current);
+            current = null;
+          }
+          const record: Renewal = current ??= this.#startRenewal(row);
+          const woken = new Promise<'woken'>((resolve) => { wakeUp = () => resolve('woken'); });
+          let result = await this.#boundedRenew(record, stranded, renewedAt, signal, woken);
+          wakeUp = idle;
+          if (lost) return;
+          if (result === 'aborted') break;
+          // A later call got a connection while `stranded` had none, so `stranded` isn't queued for the pool (it holds
+          // a dead socket) and no longer keeps the next call without a connection from being abandoned.
+          // (`abandon` sets `stranded`, which the compiler can't see from here.)
+          if (record.connectedAt !== null && (stranded as Renewal | null)?.connectedAt === null) stranded = null;
+          if (result === 'woken') {
+            // An abandoned call settled. If it renewed the lease after this call started, this call is a retry that
+            // is no longer needed now, so the loop waits for the next tick (and reads this call's answer if it comes
+            // first); otherwise it waits for this call again at once, `stranded` perhaps settled.
+            if (!record.settled) { skipWait = renewedAt <= record.startedAt; continue; }
+            result = await record.result;
+          }
+          if (typeof result === 'object' && 'late' in result) { report(result.late); continue; }
           current = null;
+          if (result === true) {
+            renewedAt = Math.max(renewedAt, record.connectedAt ?? record.startedAt);
+            failing = false;
+          } else if (result === false) { lose(); return; }
+          else report(result.failed);
         }
-        const record: Renewal = current ??= this.#startRenewal(row);
-        const result = await this.#boundedRenew(record, stranded, signal);
-        if (result === 'aborted') break;
-        // A later call got a connection while `stranded` had none, so `stranded` isn't queued for the pool (it holds a
-        // dead socket) and no longer keeps the next call without a connection from being abandoned.
-        if (record.connectedAt !== null && stranded?.connectedAt === null) stranded = null;
-        if (typeof result === 'object' && 'late' in result) { report(result.late); continue; }
-        current = null;
-        if (result === true) { renewedAt = record.connectedAt ?? record.startedAt; failing = false; }
-        else if (result === false) {
-          logError('jobs.lease_lost', { jobId: row.id, gymId: row.gymId });
-          return;
-        } else report(result.failed);
-      }
-      // The handler has ended. A call in flight that may be about to extend a nearly expired lease gets up to
-      // `#renewLimit` to settle, so the lease-fenced acknowledgement can still match; any other call is abandoned, as
-      // is one whose lease has already run out (in real time), since it can no longer match. What the wait sees is
-      // logged as the loop logs it.
-      const pending = current as Renewal | null;
-      const leaseLeft = renewedAt + this.#leaseMs - performance.now();
-      if (pending && !pending.settled && leaseLeft > 0 && leaseLeft < this.#renewLimit
-        && performance.now() < this.#abandonAt(pending, stranded)) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let result: Awaited<Renewal['result']> | 'late';
-        try {
-          result = await Promise.race([pending.result,
-            new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), this.#renewLimit); })]);
-        } finally { clearTimeout(timer); }
-        if (result === false) logError('jobs.lease_lost', { jobId: row.id, gymId: row.gymId });
-        else if (result === 'late') report(new Error('Lease renewal did not settle before the acknowledgement'));
-        else if (result !== true) report(result.failed);
-      }
+        // The handler has ended. A call in flight that may be about to extend a nearly expired lease gets up to
+        // `#renewLimit` to settle, so the lease-fenced acknowledgement can still match; any other call is abandoned,
+        // as is one whose lease has already run out (in real time), since it can no longer match. What the wait sees
+        // is logged as the loop logs it. Calls abandoned earlier are no longer heard once the heartbeat has ended.
+        const pending = current as Renewal | null;
+        const leaseLeft = renewedAt + this.#leaseMs - performance.now();
+        if (pending && !pending.settled && leaseLeft > 0 && leaseLeft < this.#renewLimit
+          && performance.now() < this.#abandonAt(pending, stranded, renewedAt)) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let result: Awaited<Renewal['result']> | 'late';
+          try {
+            result = await Promise.race([pending.result,
+              new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), this.#renewLimit); })]);
+          } finally { clearTimeout(timer); }
+          if (result === false) lose();
+          else if (result === 'late') report(new Error('Lease renewal did not settle before the acknowledgement'));
+          else if (result !== true) report(result.failed);
+        }
+      } finally { ended = true; wakeUp = idle; }
     })();
     // Keep a rejection observed immediately; acknowledgement remains lease-fenced.
     const heartbeatResult = heartbeat.catch(() => undefined);
@@ -527,9 +605,9 @@ export class PostgresJobs implements Jobs, JobRecovery {
   /** Runs one due job; useful for deterministic command-line drains and tests. */
   async runNext(): Promise<boolean> {
     this.#assertCanClaim();
-    const row = await this.#claim();
-    if (!row) return false;
-    await this.#execute(row);
+    const claim = await this.#claim();
+    if (!claim) return false;
+    await this.#execute(claim);
     return true;
   }
   /** Caller keys retained for this gym and name, regardless of queue status. */
@@ -775,13 +853,13 @@ export class PostgresJobs implements Jobs, JobRecovery {
             // Across gyms, batch and notice jobs could otherwise fill every slot and hold up the others' webhooks and
             // promotions: with two or more slots, together they leave one for the default lane.
             const shared = concurrency < 2 || batchRunning + noticesRunning < concurrency - 1;
-            const row = await this.#claim({ batch: shared && batchRunning < batchSlots,
+            const claim = await this.#claim({ batch: shared && batchRunning < batchSlots,
               notices: shared && noticesRunning < noticeSlots });
-            if (!row) break;
-            const batch = this.#batch.has(row.name), notice = this.#notices.has(row.name);
+            if (!claim) break;
+            const batch = this.#batch.has(claim.row.name), notice = this.#notices.has(claim.row.name);
             if (batch) batchRunning++;
             if (notice) noticesRunning++;
-            const execute = () => this.#execute(row);
+            const execute = () => this.#execute(claim);
             const task = (options.around ? options.around(execute) : execute()).catch(report).finally(() => {
               running.delete(task);
               if (batch) batchRunning--;
