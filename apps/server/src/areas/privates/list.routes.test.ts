@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import '@hono/zod-openapi';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { attendances, uuidv7 } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import type { StaffRole } from '@plaingym/shared';
+import { portalPrivatesListContracts, privatesListContracts } from '@plaingym/shared/contracts';
+import { createApp } from '../../core/app.js';
+import type { Principal } from '../../core/context.js';
+import { createMemberHouseholdContext } from '../members/household-users.context.js';
+import { createPortalAuthorization } from '../portal/auth.permissions.js';
+import { cancelFixture, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
+import { createPortalPrivatesService, createPrivatesListService, privateBookingMarked } from './list.js';
+import { createPrivatesListRoutes } from './list.routes.js';
+
+const db = useTestDatabase();
+const range = '?from=2027-03-01T00:00:00Z&to=2027-03-31T00:00:00Z';
+function server(f: CancelFixture, principal: Principal, modules: readonly string[] = ['privates']) {
+  const households = createMemberHouseholdContext(db.forGym);
+  const routes = createPrivatesListRoutes({ list: createPrivatesListService({ scope: db.forGym, clock: f.clock }),
+    portal: createPortalPrivatesService({ scope: db.forGym, households, householdScope: db.forHousehold, cancellation: () => f.cancellation }),
+    cancellation: () => f.cancellation });
+  return createApp({ clock: f.clock, skipSetup: true, origin: 'http://localhost', contributions: { routes },
+    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set(modules) } }); await next(); },
+    session: async (c, next) => { c.set('context', { ...c.get('context'), principal }); await next(); },
+    authorize: createPortalAuthorization(households) });
+}
+type App = ReturnType<typeof server>;
+const send = (app: App, method: string, path: string, body?: unknown, household?: string) => app.request(path, { method,
+  headers: { 'content-type': 'application/json', origin: 'http://localhost', ...(household ? { 'x-portal-household': household } : {}) },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const staff = (f: CancelFixture, role: StaffRole, userId = f.staffUser.id): Principal => ({ kind: 'staff', gymId: f.gymId, userId, roles: [role] });
+const payer = (f: CancelFixture): Principal => ({ kind: 'member', userId: f.payerUser.id,
+  scope: { gymId: f.gymId, householdId: f.home.id, memberId: f.member.id, role: 'payer' } });
+const sibling = (f: CancelFixture): Principal => ({ kind: 'member', userId: f.siblingUser.id,
+  scope: { gymId: f.gymId, householdId: f.home.id, memberId: f.sibling.id, role: 'member' } });
+const otherPayer = (f: CancelFixture): Principal => ({ kind: 'member', userId: f.otherUser.id,
+  scope: { gymId: f.gymId, householdId: f.otherHome.id, memberId: f.outsider.id, role: 'payer' } });
+const started = (f: CancelFixture) => f.clock.set(new Date(lessonStart.getTime() + hours(0.5)));
+type Operation = keyof typeof privatesListContracts;
+/** Calls one staff operation on a booking. */
+function call(app: App, operation: Operation, bookingId: string, revision = 1) {
+  const path = privatesListContracts[operation].path.replace('{bookingId}', bookingId);
+  if (operation === 'list') return app.request(path + range);
+  if (operation === 'get') return app.request(path);
+  return send(app, 'POST', path, operation === 'cancel' ? { by: 'staff', revision } : { status: 'attended', revision });
+}
+const ids = async (response: Response) => ((await response.json()) as { data: { id: string }[] }).data.map(row => row.id).sort();
+
+describe('private lesson staff routes', () => {
+  for (const operation of Object.keys(privatesListContracts) as Operation[]) {
+    for (const role of ['owner', 'admin', 'coach', 'front_desk'] as const) it(`${operation} enforces ${role}`, async () => {
+      const f = await cancelFixture(db), row = await f.creditBooking();
+      started(f);
+      const response = await call(server(f, staff(f, role, role === 'coach' ? f.coachUser.id : f.staffUser.id)), operation, row.id);
+      const allowed = operation !== 'cancel' || role !== 'coach';
+      expect(response.status, await response.clone().text()).toBe(allowed ? 200 : 403);
+      if (allowed) {
+        expect(privatesListContracts[operation].response.safeParse(await response.json()).success).toBe(true);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+      }
+    });
+    it(`${operation} denies anonymous, member and device identities before validation`, async () => {
+      const f = await cancelFixture(db);
+      for (const [principal, status] of [[{ kind: 'anonymous' }, 401], [{ kind: 'kiosk', gymId: f.gymId, deviceId: uuidv7() }, 403], [payer(f), 403]] as const) {
+        const path = privatesListContracts[operation].path.replace('{bookingId}', 'not-an-id');
+        const response = operation === 'list' || operation === 'get' ? await server(f, principal).request(path) : await send(server(f, principal), 'POST', path, { invalid: true });
+        expect(response.status, `${operation} as ${principal.kind}`).toBe(status);
+      }
+    });
+  }
+  it('keeps listing, marking and cancelling while private lessons are off, and the portal routes are gone', async () => {
+    const f = await cancelFixture(db, { privateLessonsEnabled: false }), row = await f.creditBooking();
+    const marked = await f.creditBooking({ instructorId: f.otherInstructor.id });
+    const app = server(f, staff(f, 'owner'), []);
+    expect((await call(app, 'list', row.id)).status).toBe(200);
+    expect((await call(app, 'get', row.id)).status).toBe(200);
+    const cancelled = await call(app, 'cancel', row.id);
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toMatchObject({ data: { outcome: 'returned', booking: { id: row.id, status: 'cancelled', cancelReturned: true } } });
+    started(f);
+    expect((await call(app, 'attendance', marked.id)).status).toBe(200);
+    const portal = server(f, payer(f), []);
+    expect((await portal.request(portalPrivatesListContracts.list.path)).status).toBe(404);
+    expect((await send(portal, 'POST', portalPrivatesListContracts.cancel.path.replace('{bookingId}', marked.id), undefined, f.home.id)).status).toBe(404);
+  });
+  it('shows a coach only the privates they teach, lets them mark those and never cancel; front desk cancels anyone\'s', async () => {
+    const f = await cancelFixture(db), own = await f.creditBooking(), theirs = await f.invoiceBooking('open', { instructorId: f.otherInstructor.id });
+    const coach = server(f, staff(f, 'coach', f.coachUser.id));
+    expect(await ids(await call(coach, 'list', own.id))).toEqual([own.id]);
+    expect((await call(coach, 'get', theirs.id)).status).toBe(404);
+    started(f);
+    expect((await call(coach, 'attendance', theirs.id)).status).toBe(404);
+    expect((await call(coach, 'attendance', own.id)).status).toBe(200);
+    expect((await call(coach, 'cancel', own.id)).status).toBe(403);
+    // A coach who doesn't teach privates sees none.
+    expect(await ids(await call(server(f, staff(f, 'coach')), 'list', own.id))).toEqual([]);
+    expect((await call(server(f, staff(f, 'coach')), 'get', own.id)).status).toBe(404);
+    const desk = server(f, staff(f, 'front_desk'));
+    expect(await ids(await call(desk, 'list', own.id))).toEqual([own.id, theirs.id].sort());
+    const response = await call(desk, 'cancel', theirs.id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { outcome: 'kept', booking: { id: theirs.id, cancelledByKind: 'staff', invoiceStatus: 'open' } } });
+  });
+  it('filters the list by date range, instructor and status, earliest first', async () => {
+    const f = await cancelFixture(db), first = await f.creditBooking();
+    const later = await f.creditBooking({ instructorId: f.otherInstructor.id, startsAt: new Date(lessonStart.getTime() + hours(48)),
+      endsAt: new Date(lessonStart.getTime() + hours(49)) });
+    const app = server(f, staff(f, 'owner'));
+    const page = await (await app.request('/api/privates/bookings' + range)).json() as { data: { id: string }[]; pagination: { total: number } };
+    expect(page.data.map(row => row.id)).toEqual([first.id, later.id]);
+    expect(page.pagination.total).toBe(2);
+    expect(await ids(await app.request(`/api/privates/bookings${range}&instructorId=${f.otherInstructor.id}`))).toEqual([later.id]);
+    expect(await ids(await app.request(`/api/privates/bookings?from=2027-03-10T00:00:00Z&to=2027-03-11T00:00:00Z`))).toEqual([first.id]);
+    expect(await ids(await app.request(`/api/privates/bookings${range}&status=cancelled`))).toEqual([]);
+    expect((await app.request('/api/privates/bookings?from=2027-03-10T00:00:00Z&to=2027-03-09T00:00:00Z')).status).toBe(400);
+    expect((await app.request('/api/privates/bookings?from=2027-01-01T00:00:00Z&to=2027-06-01T00:00:00Z')).status).toBe(400);
+    // 92 whole days in New York across the autumn clock change are an hour longer; a 93rd day is still refused.
+    expect((await app.request('/api/privates/bookings?from=2027-10-01T04:00:00Z&to=2028-01-01T05:00:00Z')).status).toBe(200);
+    expect((await app.request('/api/privates/bookings?from=2027-10-01T04:00:00Z&to=2028-01-02T05:00:00Z')).status).toBe(400);
+  });
+  it('marks only a started lesson, attended and then no-show, without class attendance', async () => {
+    const f = await cancelFixture(db), row = await f.creditBooking(), app = server(f, staff(f, 'coach', f.coachUser.id));
+    const early = await call(app, 'attendance', row.id);
+    expect(early.status).toBe(409);
+    expect(await early.json()).toMatchObject({ error: { details: { reason: ['not_started'] } } });
+    started(f);
+    const attended = await call(app, 'attendance', row.id);
+    expect(await attended.json()).toMatchObject({ data: { status: 'attended', revision: 2 } });
+    expect((await call(app, 'attendance', row.id, 1)).status).toBe(409);
+    const noShow = await send(app, 'POST', `/api/privates/bookings/${row.id}/attendance`, { status: 'no_show', revision: 2 });
+    expect(await noShow.json()).toMatchObject({ data: { status: 'no_show', revision: 3 } });
+    expect(await f.read.audits(privateBookingMarked)).toMatchObject([{ after: { status: 'attended' } }, { after: { status: 'no_show' } }]);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(attendances).where(eq(attendances.memberId, f.member.id)))).toEqual([]);
+    const cancelled = await f.booking({ instructorId: f.otherInstructor.id, payment: 'credit', status: 'cancelled', cancelledAt: lessonStart });
+    const refused = await call(server(f, staff(f, 'owner')), 'attendance', cancelled.id);
+    expect(await refused.json()).toMatchObject({ error: { details: { reason: ['not_markable'] } } });
+  });
+  it('answers 404 for another gym\'s booking on every route', async () => {
+    const a = await cancelFixture(db), b = await cancelFixture(db), theirs = await b.creditBooking();
+    started(a);
+    const app = server(a, staff(a, 'owner'));
+    for (const operation of ['get', 'attendance', 'cancel'] as const) expect((await call(app, operation, theirs.id)).status, operation).toBe(404);
+    expect(await ids(await call(app, 'list', theirs.id))).toEqual([]);
+    expect((await send(server(a, payer(a)), 'POST', `/api/portal/privates/bookings/${theirs.id}/cancel`, undefined, a.home.id)).status).toBe(404);
+    expect((await b.read.booking(theirs.id)).status).toBe('confirmed');
+  });
+});
+
+describe('private lesson portal routes', () => {
+  it('lists only the login\'s household members, and the invoice only to the payer', async () => {
+    const f = await cancelFixture(db), robin = await f.invoiceBooking('open');
+    const kim = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id });
+    const outsider = await f.creditBooking({ memberId: f.outsider.id, householdId: f.otherHome.id });
+    const own = await server(f, payer(f)).request('/api/portal/privates/bookings');
+    const body = await own.json() as { householdId: string; data: { id: string; invoiceId: string | null }[] };
+    expect(body.householdId).toBe(f.home.id);
+    expect(body.data.map(row => row.id).sort()).toEqual([robin.id, kim.id].sort());
+    expect(body.data.find(row => row.id === robin.id)?.invoiceId).toBe(robin.invoiceId);
+    expect(portalPrivatesListContracts.list.response.safeParse(body).success).toBe(true);
+    const member = await (await server(f, sibling(f)).request('/api/portal/privates/bookings')).json() as typeof body;
+    expect(member.data.map(row => row.id)).toEqual([kim.id]);
+    expect((await server(f, sibling(f)).request(`/api/portal/privates/bookings?memberId=${f.member.id}`)).status).toBe(404);
+    expect(await ids(await server(f, payer(f)).request(`/api/portal/privates/bookings?memberId=${f.sibling.id}`))).toEqual([kim.id]);
+    expect(await ids(await server(f, otherPayer(f)).request('/api/portal/privates/bookings'))).toEqual([outsider.id]);
+    expect((await server(f, otherPayer(f)).request(`/api/portal/privates/bookings?memberId=${f.member.id}`)).status).toBe(404);
+  });
+  it('lets the booker cancel before the cutoff with the outcome, and never another household\'s booking', async () => {
+    const f = await cancelFixture(db), robin = await f.creditBooking(), kim = await f.creditBooking({ memberId: f.sibling.id, instructorId: f.otherInstructor.id });
+    const path = (id: string) => `/api/portal/privates/bookings/${id}/cancel`;
+    expect((await send(server(f, otherPayer(f)), 'POST', path(robin.id), undefined, f.otherHome.id)).status).toBe(404);
+    expect((await send(server(f, sibling(f)), 'POST', path(robin.id), undefined, f.home.id)).status).toBe(404);
+    expect((await send(server(f, payer(f)), 'POST', path(robin.id))).status).toBe(409);
+    const response = await send(server(f, payer(f)), 'POST', path(robin.id), undefined, f.home.id);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ householdId: f.home.id, data: { outcome: 'returned', booking: { id: robin.id, status: 'cancelled', cancelReturned: true } } });
+    expect(portalPrivatesListContracts.cancel.response.safeParse(body).success).toBe(true);
+    expect(await f.read.audits('privates.booking.cancelled')).toMatchObject([{ actorUserId: f.payerUser.id, after: { by: 'booker' } }]);
+    f.clock.set(new Date(lessonStart.getTime() - hours(10)));
+    const late = await send(server(f, sibling(f)), 'POST', path(kim.id), undefined, f.home.id);
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: { details: { reason: ['past_cutoff'] } } });
+    expect((await f.read.booking(kim.id)).status).toBe('confirmed');
+  });
+});

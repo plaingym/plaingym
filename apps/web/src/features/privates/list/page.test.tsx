@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { StaffRole } from '@plaingym/shared';
+import type { StaffPrivateBooking } from '@plaingym/shared/contracts';
+import { visibleAdminNavigation } from '../../../app/admin-shell.js';
+import { ApiError } from '../../../lib/api.js';
+import { createRegistries } from '../../../lib/registries.js';
+import { cancelPreview, type PrivateLessonsClient } from './api.js';
+import { PrivateLessonsWorkspace } from './page.js';
+import { registration } from './registrations.js';
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const id = (n: number) => `0194a000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const now = new Date('2027-03-08T12:00:00Z');
+const hours = (count: number) => count * 3_600_000;
+function booking(n: number, extra: Partial<StaffPrivateBooking> = {}): StaffPrivateBooking {
+  const startsAt = extra.startsAt ?? new Date(now.getTime() + hours(48)).toISOString();
+  return { id: id(n), memberId: id(100 + n), memberFirstName: 'Robin', memberLastName: 'Lee' + n, instructorId: id(200), instructorDisplayName: 'Ana Coach',
+    lessonTypeId: id(300), lessonTypeName: 'One-to-one', startsAt, endsAt: new Date(Date.parse(startsAt) + hours(1)).toISOString(),
+    status: 'confirmed', payment: 'credit', amountCents: 8000, currency: 'USD', invoiceId: null, holdExpiresAt: null,
+    cutoffAt: new Date(Date.parse(startsAt) - hours(24)).toISOString(), cancelReturned: null, revision: 1, lateCancelKeeps: true,
+    invoiceStatus: null, cancelledAt: null, cancelledByKind: null, ...extra };
+}
+function fixture(rows: StaffPrivateBooking[]) {
+  const client = {
+    list: vi.fn(async () => ({ rows, total: rows.length })),
+    mark: vi.fn(async (row: StaffPrivateBooking, status: 'attended' | 'no_show') => ({ ...row, status, revision: row.revision + 1 })),
+    cancel: vi.fn(async (row: StaffPrivateBooking) => ({ booking: { ...row, status: 'cancelled' as const, cancelReturned: true }, outcome: 'returned' as const })),
+  };
+  return client as unknown as PrivateLessonsClient & typeof client;
+}
+function mount(client: PrivateLessonsClient, roles: readonly StaffRole[] = ['owner'], at = now) {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+    <PrivateLessonsWorkspace timezone="UTC" roles={roles} client={client} now={() => at} />
+  </QueryClientProvider>);
+}
+const item = (name: string) => screen.getByText('Student: ' + name).closest('li') as HTMLElement;
+
+describe('private lessons list', () => {
+  it('lists the range\'s lessons and narrows them to one instructor', async () => {
+    const client = fixture([booking(1), booking(2, { instructorId: id(201), instructorDisplayName: 'Sam Coach', memberFirstName: 'Kim' })]);
+    mount(client);
+    expect(await screen.findByText('Student: Robin Lee1')).toBeDefined();
+    expect(screen.getByText('One-to-one with Sam Coach')).toBeDefined();
+    const [from, to] = client.list.mock.calls[0]! as unknown as [string, string];
+    expect([from, to]).toEqual(['2027-03-08T00:00:00.000Z', '2027-03-15T00:00:00.000Z']);
+    await userEvent.selectOptions(screen.getByLabelText('Instructor'), 'Sam Coach');
+    expect(screen.queryByText('Student: Robin Lee1')).toBeNull();
+    expect(screen.getByText('Student: Kim Lee2')).toBeDefined();
+  });
+  it('refuses a range longer than the server reads, and shows an empty range', async () => {
+    mount(fixture([]));
+    expect(await screen.findByText('No private lessons in these dates')).toBeDefined();
+    await userEvent.clear(screen.getByLabelText('To'));
+    await userEvent.type(screen.getByLabelText('To'), '2027-12-31');
+    expect(screen.getByText(/at most 92 days later/)).toBeDefined();
+  });
+  it('marks only a started lesson, attended or no-show', async () => {
+    const started = booking(1, { startsAt: new Date(now.getTime() - hours(0.5)).toISOString() }), later = booking(2);
+    const client = fixture([started, later]);
+    mount(client);
+    await screen.findByText('Student: Robin Lee1');
+    expect(within(item('Robin Lee2')).queryByRole('button', { name: /attended/ })).toBeNull();
+    await userEvent.click(within(item('Robin Lee1')).getByRole('button', { name: 'Mark Robin Lee1 attended' }));
+    expect(client.mark).toHaveBeenCalledWith(started, 'attended');
+    expect(await screen.findByText('Saved: Attended.')).toBeDefined();
+    client.mark.mockRejectedValueOnce(new ApiError(409, 'conflict', ['not_started']));
+    await userEvent.click(within(item('Robin Lee1')).getByRole('button', { name: 'Mark Robin Lee1 no-show' }));
+    expect(await screen.findByText('This lesson hasn\'t started yet.')).toBeDefined();
+  });
+  it('offers cancel only to staff who may book, and shows the outcome before confirming', async () => {
+    const client = fixture([booking(1)]);
+    mount(client, ['coach']);
+    await screen.findByText('Student: Robin Lee1');
+    expect(screen.queryByRole('button', { name: /Cancel the lesson/ })).toBeNull();
+    cleanup();
+    mount(client, ['front_desk'], new Date(now.getTime() + hours(30)));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/The credit stays used/)).toBeDefined();
+    await userEvent.click(within(dialog).getByRole('radio', { name: /The gym cancelled/ }));
+    expect(within(dialog).getByText('The credit will be returned.')).toBeDefined();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel the lesson' }));
+    expect(client.cancel).toHaveBeenCalledWith(booking(1), 'gym');
+    expect(await screen.findByText('Lesson cancelled. The credit is returned.')).toBeDefined();
+    // Once for each mount, and again after the cancellation.
+    await waitFor(() => expect(client.list).toHaveBeenCalledTimes(3));
+  });
+  it('explains a refused cancellation in the dialog', async () => {
+    const client = fixture([booking(1)]);
+    client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict', ['ended']));
+    mount(client);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the lesson for Robin Lee1' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
+    expect(await within(screen.getByRole('dialog')).findByText('This lesson has already ended.')).toBeDefined();
+  });
+  it('previews each outcome from the booking\'s own rules and its invoice', () => {
+    const late = new Date(now.getTime() + hours(30));
+    expect(cancelPreview(booking(1), 'staff', now)).toBe('returned');
+    expect(cancelPreview(booking(1, { payment: 'invoice', invoiceStatus: 'open' }), 'staff', now)).toBe('voided');
+    expect(cancelPreview(booking(1, { payment: 'invoice', invoiceStatus: 'paid' }), 'staff', now)).toBe('refunded');
+    expect(cancelPreview(booking(1, { payment: 'invoice', invoiceStatus: 'open' }), 'staff', late)).toBe('kept_owed');
+    expect(cancelPreview(booking(1, { payment: 'checkout', invoiceStatus: 'paid' }), 'staff', late)).toBe('kept_paid');
+    expect(cancelPreview(booking(1, { lateCancelKeeps: false }), 'staff', late)).toBe('returned');
+    expect(cancelPreview(booking(1), 'gym', late)).toBe('returned');
+    expect(cancelPreview(booking(1), 'staff', new Date(now.getTime() + hours(49)))).toBeNull();
+  });
+  it('shows what a past cancellation did', async () => {
+    mount(fixture([booking(1, { status: 'cancelled', cancelReturned: false, cancelledByKind: 'staff', payment: 'invoice', invoiceStatus: 'open' }),
+      booking(2, { status: 'cancelled', cancelReturned: true, cancelledByKind: 'gym', payment: 'invoice', invoiceStatus: 'refunded' })]));
+    expect(await screen.findByText('The invoice is still owed.')).toBeDefined();
+    expect(screen.getByText('Cancelled by the gym')).toBeDefined();
+    expect(screen.getByText('The payment is refunded in full.')).toBeDefined();
+  });
+  it('is listed for every staff role that teaches, and the portal page only with private lessons on', () => {
+    const registries = createRegistries();
+    for (const role of ['owner', 'admin', 'coach', 'front_desk'] as const)
+      expect(visibleAdminNavigation(registries.adminNav.all(), { userId: id(1), displayName: 'Staff', roles: [role], member: false }, [])
+        .some(entry => entry.id === 'adminNav.privates'), role).toBe(true);
+    expect(registration.portalNav?.[0]).toMatchObject({ moduleId: 'privates', permission: { kind: 'member', capability: 'bookings.self' }, href: '/portal/privates' });
+  });
+});

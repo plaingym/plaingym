@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { and, asc, eq, gte, lt, type SQL } from 'drizzle-orm';
+import {
+  auditActor, forGym, forHousehold, invoices, members, privateBookings, privateInstructors, privateLessonTypes, RevisionConflictError,
+  staffProfiles, writeAudit, type Transaction,
+} from '@plaingym/db';
+import { AppError, canMember, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
+import {
+  portalPrivateBookingListQuerySchema, privateAttendanceRequestSchema, privateBookingListQuerySchema, privateBookingSchema,
+  staffPrivateBookingSchema, type PortalPrivateBookingListQuery, type PrivateAttendanceRequest, type PrivateBooking,
+  type PrivateBookingListQuery, type PrivateCancelOutcome, type StaffPrivateBooking,
+} from '@plaingym/shared/contracts';
+import { clock as defaultClock } from '../../core/clock.js';
+import { notFound } from '../../core/interfaces/common.js';
+import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
+import { createMemberHouseholdContext } from '../members/household-users.context.js';
+import { householdReader } from '../portal/household.js';
+import { privateCutoffAt, runtimeCancellation, type PrivateCancellation } from './cancel.js';
+
+export const privateBookingMarked = 'privates.booking.marked';
+/** A signed-in staff member. Without `privates.book` they reach only the bookings they teach. */
+export interface PrivatesViewer { readonly gymId: string; readonly userId: string; readonly roles: readonly StaffRole[] }
+
+const iso = (value: Date | null) => value?.toISOString() ?? null;
+const instructorProfiles = and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId));
+function staffBookingQuery(tx: Transaction) {
+  return tx.select({ booking: privateBookings, memberFirstName: members.firstName, memberLastName: members.lastName,
+    instructorDisplayName: staffProfiles.displayName, lessonTypeName: privateLessonTypes.name, invoiceStatus: invoices.status })
+    .from(privateBookings)
+    .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
+    .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
+    .innerJoin(staffProfiles, instructorProfiles)
+    .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+    .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)));
+}
+type StaffRow = Awaited<ReturnType<ReturnType<typeof staffBookingQuery>['where']>>[number];
+function staffView(row: StaffRow): StaffPrivateBooking {
+  const { booking } = row;
+  return staffPrivateBookingSchema.parse({ id: booking.id, memberId: booking.memberId, memberFirstName: row.memberFirstName,
+    memberLastName: row.memberLastName, instructorId: booking.instructorId, instructorDisplayName: row.instructorDisplayName,
+    lessonTypeId: booking.lessonTypeId, lessonTypeName: row.lessonTypeName, startsAt: booking.startsAt.toISOString(),
+    endsAt: booking.endsAt.toISOString(), status: booking.status, payment: booking.payment, amountCents: booking.amountCents,
+    currency: booking.currency, invoiceId: booking.invoiceId, holdExpiresAt: iso(booking.holdExpiresAt),
+    cutoffAt: privateCutoffAt(booking).toISOString(), cancelReturned: booking.cancelReturned, revision: booking.revision,
+    lateCancelKeeps: booking.ruleLateCancelKeeps, invoiceStatus: row.invoiceStatus, cancelledAt: iso(booking.cancelledAt),
+    cancelledByKind: booking.cancelledByKind });
+}
+/** One booking as staff see it, inside the caller's transaction. */
+export async function readStaffBooking(tx: Transaction, bookingId: string): Promise<StaffPrivateBooking> {
+  const [row] = await staffBookingQuery(tx).where(eq(privateBookings.id, bookingId));
+  return staffView(row ?? notFound());
+}
+/** The instructor row of the viewer's own staff profile, or null when they don't teach privates. */
+async function ownInstructor(tx: Transaction, viewer: PrivatesViewer) {
+  const [row] = await tx.select({ id: privateInstructors.id }).from(privateInstructors).innerJoin(staffProfiles, instructorProfiles)
+    .where(eq(staffProfiles.userId, viewer.userId));
+  return row?.id ?? null;
+}
+/** The bookings the viewer may reach: all with `privates.book`, otherwise only their own instructor's (none without one). */
+async function reach(tx: Transaction, viewer: PrivatesViewer): Promise<SQL | undefined | false> {
+  if (canStaff(viewer.roles, 'privates.book')) return undefined;
+  const own = await ownInstructor(tx, viewer);
+  return own ? eq(privateBookings.instructorId, own) : false;
+}
+
+export interface PrivatesListOptions { scope?: typeof forGym; clock?: Clock }
+export function createPrivatesListService(options: PrivatesListOptions = {}) {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  /** A booking the viewer may reach, locked when `lock`; others are 404 whether or not they exist. */
+  async function reachable(tx: Transaction, viewer: PrivatesViewer, bookingId: string, lock = false) {
+    const allowed = await reach(tx, viewer);
+    if (allowed === false) notFound();
+    const query = tx.select().from(privateBookings).where(and(eq(privateBookings.id, bookingId), allowed));
+    const [row] = lock ? await query.for('update') : await query;
+    return row ?? notFound();
+  }
+  return {
+    /** Bookings starting in [from, to), earliest first. */
+    async list(viewer: PrivatesViewer, input: PrivateBookingListQuery) {
+      const query = privateBookingListQuerySchema.parse(input);
+      return scope(viewer.gymId, async tx => {
+        const allowed = await reach(tx, viewer), page = { limit: query.limit, offset: query.offset };
+        if (allowed === false) return { data: [], pagination: { ...page, total: 0 } };
+        const where = and(allowed, gte(privateBookings.startsAt, new Date(query.from)), lt(privateBookings.startsAt, new Date(query.to)),
+          query.instructorId ? eq(privateBookings.instructorId, query.instructorId) : undefined,
+          query.status ? eq(privateBookings.status, query.status) : undefined);
+        const rows = await staffBookingQuery(tx).where(where).orderBy(asc(privateBookings.startsAt), asc(privateBookings.id))
+          .limit(query.limit).offset(query.offset);
+        return { data: rows.map(staffView), pagination: { ...page, total: await tx.$count(privateBookings, where) } };
+      });
+    },
+    async get(viewer: PrivatesViewer, bookingId: string) {
+      return scope(viewer.gymId, async tx => readStaffBooking(tx, (await reachable(tx, viewer, bookingId)).id));
+    },
+    /**
+     * Marks a started private lesson attended or no-show, from confirmed or from the other mark. A private lesson is never
+     * class attendance: no `attendances` row is written, so class counts and rank criteria don't change.
+     */
+    async mark(viewer: PrivatesViewer, bookingId: string, input: PrivateAttendanceRequest) {
+      const request = privateAttendanceRequestSchema.parse(input);
+      return scope(viewer.gymId, async tx => {
+        const booking = await reachable(tx, viewer, bookingId, true), now = clock.now();
+        if (!['confirmed', 'attended', 'no_show'].includes(booking.status))
+          throw new AppError('conflict', 'Only a confirmed private lesson can be marked', { reason: ['not_markable'] });
+        if (now < booking.startsAt) throw new AppError('conflict', 'This lesson has not started yet', { reason: ['not_started'] });
+        if (booking.revision !== request.revision) throw new RevisionConflictError();
+        await tx.update(privateBookings).set({ status: request.status, markedAt: now, markedBy: viewer.userId, revision: booking.revision + 1 })
+          .where(eq(privateBookings.id, booking.id));
+        await writeAudit(tx, { gymId: viewer.gymId, ...auditActor({ kind: 'user', userId: viewer.userId }), action: privateBookingMarked,
+          targetType: 'private_booking', targetId: booking.id, before: { status: booking.status }, after: { status: request.status }, occurredAt: now });
+        return readStaffBooking(tx, booking.id);
+      });
+    },
+    /** The viewer's read of a booking after a change, as the routes answer it. */
+    view: (gymId: string, bookingId: string) => scope(gymId, tx => readStaffBooking(tx, bookingId)),
+  };
+}
+export type PrivatesListService = ReturnType<typeof createPrivatesListService>;
+
+const bookingKeys = Object.keys(privateBookingSchema.shape);
+/** Only the fields a household sees. */
+const householdFields = (value: object) => Object.fromEntries(bookingKeys.map(key => [key, (value as Record<string, unknown>)[key]]));
+/** A household's view of a booking: the invoice is the payer's, so only a payer login of the household that paid sees it. */
+function portalView(booking: StaffPrivateBooking, payerOf: string | null, paidBy: string): PrivateBooking {
+  return privateBookingSchema.parse({ ...householdFields(booking), invoiceId: payerOf !== null && payerOf === paidBy ? booking.invoiceId : null });
+}
+
+export interface PortalPrivatesOptions {
+  scope?: typeof forGym; households?: MemberHouseholdContext; householdScope?: typeof forHousehold;
+  cancellation?: () => PrivateCancellation;
+}
+/** The portal's private lessons: read through the household scope, and only the grant's members. */
+export function createPortalPrivatesService(options: PortalPrivatesOptions = {}) {
+  const households = options.households ?? createMemberHouseholdContext(options.scope);
+  const read = householdReader(options.householdScope ?? forHousehold), scope = options.scope ?? forGym;
+  const cancellation = options.cancellation ?? runtimeCancellation;
+  /** The members this login may see the privates of: their own, and every visible one when they may see the household's. */
+  async function membersFor(identity: PortalIdentity, memberId?: string) {
+    const context = await households.resolve(identity);
+    const mayHousehold = canMember(context.role, 'bookings.household');
+    const allowed = context.visibleMemberIds.filter(id => id === context.memberId || mayHousehold);
+    if (memberId !== undefined && !allowed.includes(memberId)) notFound();
+    return { context, memberIds: memberId === undefined ? allowed : [memberId] };
+  }
+  return {
+    async list(identity: PortalIdentity, input: PortalPrivateBookingListQuery) {
+      const query = portalPrivateBookingListQuerySchema.parse(input);
+      const { memberIds } = await membersFor(identity, query.memberId);
+      const { rows, total } = await read(identity, queries => queries.privateBookingPage({ memberIds }, query));
+      const data = rows.map(row => privateBookingSchema.parse(householdFields({ ...row,
+        startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), holdExpiresAt: iso(row.holdExpiresAt), cutoffAt: row.cutoffAt.toISOString() })));
+      return { data, pagination: { limit: query.limit, offset: query.offset, total } };
+    },
+    /** The booker cancels, only before the booking's cutoff; the grant is checked again in the cancelling transaction. */
+    async cancel(identity: PortalIdentity, bookingId: string): Promise<{ booking: PrivateBooking; outcome: PrivateCancelOutcome }> {
+      const { context, memberIds } = await membersFor(identity);
+      const result = await cancellation().cancel({ gymId: identity.gymId }, { bookingId, by: 'booker', actor: { kind: 'portal', identity, memberIds } });
+      const booking = await scope(identity.gymId, tx => readStaffBooking(tx, result.booking.id));
+      return { booking: portalView(booking, context.role === 'payer' ? identity.householdId : null, result.booking.householdId), outcome: result.outcome };
+    },
+  };
+}
+export type PortalPrivatesService = ReturnType<typeof createPortalPrivatesService>;

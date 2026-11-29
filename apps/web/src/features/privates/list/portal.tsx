@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { portalPrivatesListContracts, privateCancelDecision, type PrivateBooking, type PrivateCancelOutcome } from '@plaingym/shared/contracts';
+import { useBootstrap } from '../../../app/context.js';
+import { ApiError } from '../../../lib/api.js';
+import { instantLabel, timeLabel } from '../../../lib/instant.js';
+import { Alert } from '../../../components/ui/alert.js';
+import { Button } from '../../../components/ui/button.js';
+import { Dialog, DialogActions, DialogCancel, useDialogOperation } from '../../../components/ui/dialog.js';
+import { Page, PageHeader, PageSection } from '../../../components/ui/page.js';
+import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
+import { Badge } from '../../../components/ui/table.js';
+import { usePortalScope, type PortalScope } from '../../portal/household/api.js';
+import { PortalRecovery } from '../../portal/household/recovery.js';
+import { listCap } from './api.js';
+import { text } from './text.js';
+
+type ListAnswer = ReturnType<typeof portalPrivatesListContracts.list.response.parse>;
+type CancelAnswer = ReturnType<typeof portalPrivatesListContracts.cancel.response.parse>;
+/** The portal's calls, each checked to answer for the open household. */
+export interface PortalPrivatesClient {
+  list(scope: PortalScope): Promise<PrivateBooking[]>;
+  cancel(scope: PortalScope, bookingId: string): Promise<CancelAnswer['data']>;
+}
+export const portalPrivatesClient: PortalPrivatesClient = {
+  async list(scope) {
+    const rows: PrivateBooking[] = [];
+    for (let offset = 0; offset < listCap; offset += 100) {
+      const page: ListAnswer = scope.own(await scope.call(portalPrivatesListContracts.list, undefined, undefined, { limit: 100, offset }));
+      rows.push(...page.data);
+      if (offset + page.data.length >= page.pagination.total || !page.data.length) break;
+    }
+    return rows;
+  },
+  async cancel(scope, bookingId) {
+    return scope.own(await scope.call(portalPrivatesListContracts.cancel, undefined, { bookingId })).data;
+  },
+};
+
+/** Whether the booker may cancel now: only a booked lesson, only before its cutoff. The server decides. */
+export const mayCancel = (booking: PrivateBooking, now: Date) => privateCancelDecision({ status: booking.status, startsAt: new Date(booking.startsAt),
+  endsAt: new Date(booking.endsAt), cutoffAt: new Date(booking.cutoffAt), lateCancelKeeps: true }, 'booker', now).refused === null;
+/** What a cancellation did, as the household is told it: the invoice's state isn't theirs to read, so a payment reads as one sentence. */
+function outcomeText(outcome: PrivateCancelOutcome | 'recorded', booking: PrivateBooking) {
+  if (outcome === 'kept' || (outcome === 'recorded' && booking.cancelReturned === false)) return text('portalOutcome.kept');
+  return text(booking.payment === 'credit' ? 'portalOutcome.returned' : 'portalOutcome.returnedPayment');
+}
+const upcomingStatuses = new Set(['held', 'confirmed']);
+
+export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => new Date() }: { client?: PortalPrivatesClient; now?: () => Date }) {
+  const bootstrap = useBootstrap(), timezone = bootstrap.data?.gym.timezone ?? 'UTC', scope = usePortalScope(), cache = useQueryClient();
+  const key = [...scope.key, 'privates'] as const;
+  const list = useQuery({ queryKey: key, enabled: scope.ready, staleTime: 0, queryFn: () => client.list(scope) });
+  const [cancelling, setCancelling] = useState<PrivateBooking | null>(null), [notice, setNotice] = useState('');
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
+  if (!list.data) return list.isPending || scope.settling ? <LoadingState />
+    : <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />;
+  const at = now(), members = new Set(list.data.map(row => row.memberId)).size;
+  const upcoming = list.data.filter(row => upcomingStatuses.has(row.status) && Date.parse(row.endsAt) > at.getTime())
+    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  const past = list.data.filter(row => !upcoming.includes(row));
+  const card = (booking: PrivateBooking) => <li key={booking.id} className="space-y-2 rounded-xl border border-border p-4">
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 space-y-1">
+        <p className="font-semibold">{text('when', { start: instantLabel(booking.startsAt, timezone), end: timeLabel(booking.endsAt, timezone) })}</p>
+        <p>{text('with', { lessonType: booking.lessonTypeName, instructor: booking.instructorDisplayName })}</p>
+        {members > 1 && <p className="text-sm">{text('memberNamed', { name: booking.memberFirstName })}</p>}
+      </div>
+      <Badge tone={booking.status === 'cancelled' ? 'destructive' : booking.status === 'attended' ? 'success' : 'default'}>{text('status.' + booking.status)}</Badge>
+    </div>
+    {booking.status === 'cancelled' && booking.cancelReturned !== null && <p className="text-sm text-muted-foreground">{outcomeText('recorded', booking)}</p>}
+    {booking.status === 'confirmed' && Date.parse(booking.startsAt) > at.getTime() && (mayCancel(booking, at)
+      ? <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Button variant="outline" aria-label={text('cancelNamed', { name: booking.memberFirstName })} onClick={() => { setNotice(''); setCancelling(booking); }}>{text('cancel')}</Button>
+        <span className="text-sm text-muted-foreground">{text('cutoff', { when: instantLabel(booking.cutoffAt, timezone) })}</span></div>
+      : <p className="text-sm text-muted-foreground">{text('portalCutoffPassed')}</p>)}
+  </li>;
+  return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
+    <PageHeader title={text('portalTitle')} description={text('portalHelp')} />
+    {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm">{notice}</p>}
+    <PageSection title={text('upcoming')}>
+      {upcoming.length ? <ul className="space-y-3">{upcoming.map(card)}</ul> : <EmptyState title={text('noUpcoming')} />}
+    </PageSection>
+    <PageSection title={text('past')}>
+      {past.length ? <ul className="space-y-3">{past.map(card)}</ul> : <EmptyState title={text('noPast')} />}
+    </PageSection>
+    {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} onClose={() => setCancelling(null)}
+      cancel={() => client.cancel(scope, cancelling.id)}
+      onDone={result => { setCancelling(null); setNotice(text('portalCancelled', { outcome: outcomeText(result.outcome, result.booking) })); void cache.invalidateQueries({ queryKey: key }); }} />}
+  </PortalRecovery></Page>;
+}
+
+function KeepOpen({ busy }: { busy: boolean }) { useDialogOperation(busy); return null; }
+function PortalCancelDialog({ booking, timezone, cancel, onClose, onDone }: {
+  booking: PrivateBooking; timezone: string; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
+}) {
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  async function submit() {
+    if (saving) return;
+    setSaving(true); setError('');
+    try { onDone(await cancel()); }
+    catch (failure) {
+      const code = failure instanceof ApiError ? failure.reason[0] : undefined;
+      setError(text(code === 'past_cutoff' ? 'portalCutoffPassed' : code === 'not_cancellable' ? 'cancelNotCancellable' : 'cancelFailed'));
+      setSaving(false);
+    }
+  }
+  return <Dialog title={text('portalCancelTitle', { lessonType: booking.lessonTypeName, when: instantLabel(booking.startsAt, timezone) })}
+    closeLabel={text('close')} onClose={onClose} dismissible={!saving}>
+    <KeepOpen busy={saving} />
+    <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
+      <p className="text-sm">{text(booking.payment === 'credit' ? 'portalPreview.credit' : 'portalPreview.payment')}</p>
+      <DialogActions>
+        <Button type="submit" variant="destructive" disabled={saving}>{saving ? text('cancelling') : text('confirmCancel')}</Button>
+        <DialogCancel variant="outline" disabled={saving}>{text('keep')}</DialogCancel>
+      </DialogActions>
+    </form>
+  </Dialog>;
+}
+/** The registered portal page, with the production client. */
+export function PortalPrivatesView() { return <PortalPrivatesPage />; }

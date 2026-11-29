@@ -55,8 +55,10 @@ const secrets = (target: Household) => [target.householdId, ...target.members.fl
 async function sweepPortal(own: Household, target: Household, sessionId: string, results: string[]) {
   const foreign = target.members[0]!, image = signaturePng().toString('base64');
   // Every member, and one of each other resource: receipts and invoice Checkout allow ten requests a minute per address.
+  // A private lesson booking route takes the other household's class booking ID too: the demo's gyms have private lessons off,
+  // so it answers 404 to everyone, and its route tests cover cross-household cancels while they're on.
   const values: Record<string, string[]> = { memberId: target.members.map(member => member.id), invoiceId: target.invoiceIds.slice(0, 1),
-    signatureId: target.signatureIds.slice(0, 1), id: target.bookingIds.slice(0, 1) };
+    signatureId: target.signatureIds.slice(0, 1), id: target.bookingIds.slice(0, 1), bookingId: target.bookingIds.slice(0, 1) };
   const signing = { templateId: target.template.id, templateVersion: target.template.version, signer: { kind: 'self', name: 'Cross household' },
     signatureImageKey: 'cross-household', signatureImageHash: '0'.repeat(64), consent: true };
   const bodies: Record<string, unknown> = {
@@ -102,7 +104,9 @@ async function sweepReads(own: Household, target: Household) {
     const response = await own.client.request(entry.path.replace(/\{(\w+)\}/g, (_, name: string) => ids[name]!) + query);
     // The self routes answer 404 to a payer login that has no member profile of its own.
     // An invoice that isn't paid yet has no receipt (409), and which of the household's invoices comes first isn't fixed.
-    expect(entry.path.endsWith('/receipt') ? [200, 404, 409, 503] : entry.path.includes('{') ? [200, 404, 503] : entry.path === '/api/portal/bookings' || entry.path.startsWith('/api/portal/waivers') ? [200, 404] : [200, 503],
+    // The private lesson list doesn't exist while the gym has private lessons off.
+    expect(entry.path.endsWith('/receipt') ? [200, 404, 409, 503] : entry.path.includes('{') ? [200, 404, 503]
+      : entry.path === '/api/portal/bookings' || entry.path.startsWith('/api/portal/waivers') || entry.path.startsWith('/api/portal/privates/') ? [200, 404] : [200, 503],
       `${key(entry)}: ${response.text}`).toContain(response.status);
     if (response.status === 200 && !entry.path.includes('/bookings')) expect((response.body as { householdId: string }).householdId, key(entry)).toBe(own.householdId);
     for (const secret of secrets(target)) expect(response.text, `${key(entry)} leaks`).not.toContain(secret);

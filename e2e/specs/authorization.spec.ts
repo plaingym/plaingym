@@ -59,6 +59,9 @@ const websiteHome = 'GET /';
 // everyone); route tests cover each role's access while they're on. The availability and pack routes exist either way.
 const privatesModule = (entry: Entry) =>
   /^\/api\/privates\/(lesson-types(\/|$)|instructors$|instructors\/\{staffProfileId\}$|options$|open-times$|bookings$)/.test(entry.path);
+// The portal's private lesson routes don't exist while a gym has private lessons off (404 for everyone, the demo's gyms
+// included); route tests cover each role's access while they're on. Staff keep their private lesson list either way.
+const portalPrivates = (entry: Entry) => /^\/api\/portal\/privates(\/|$)/.test(entry.path);
 // The Stripe webhook inbox is unavailable until the gym sets up payments, whoever calls it.
 const paymentsUnconfigured = new Set(['POST /webhooks/stripe']);
 // Public portal routes that act for the signed-in user (choosing a household, completing a claim): anonymous callers get 401.
@@ -560,7 +563,7 @@ test('a payer household login reaches every portal route', async ({ sandboxes })
   for (const entry of inventory.filter(item => item.permission.kind === 'member')) {
     const response = await member.request(entry.path.replace(/\{[^}]+\}/g, missingId), entry.method,
       entry.method === 'GET' ? undefined : 'invalid');
-    const reached = /\{[^}]+\}/.test(entry.path) ? [200, 400, 403, 404] : [200, 400];
+    const reached = /\{[^}]+\}/.test(entry.path) || portalPrivates(entry) ? [200, 400, 403, 404] : [200, 400];
     expect(stripeCheckout.has(key(entry)) ? [...reached, 503] : reached, `${key(entry)}: ${response.text}`).toContain(response.status);
   }
 });

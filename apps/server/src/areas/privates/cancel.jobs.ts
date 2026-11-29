@@ -1,4 +1,104 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { and, eq } from 'drizzle-orm';
+import { forGym, invoices, members, privateBookings, privateInstructors, privateLessonTypes, staffProfiles } from '@plaingym/db';
+import type { Clock } from '@plaingym/shared';
+import { privateCancelEffect, returnedInvoiceOutcome, type PrivateCancelledByKind } from '@plaingym/shared/contracts';
+import { clock as defaultClock } from '../../core/clock.js';
+import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
+import type { AccountService } from '../../infra/auth/accounts.js';
+import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
+import type { JobContext } from '../../infra/jobs/index.js';
+import { renderPrivateCancellation, renderPrivateCancellationStaffNotice } from '../../emails/privates/cancel.js';
+import { createGymSettingsAccessor } from '../settings/settings.js';
+import {
+  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateRefundJob, privateVoidJob,
+  runtimeCancellation, type PrivateCancellation,
+} from './cancel.js';
 
-export const jobs: readonly JobRegistration[] = [];
+export interface PrivateCancelNoticesOptions {
+  accounts: Pick<AccountService, 'userEmail'>;
+  /** The gym's SMTP transport (or the demo outbox) and name; null when the gym has no SMTP yet, which skips the notices. */
+  prepare(gymId: string): Promise<{ email: Email; gymName: string } | null>;
+  scope?: typeof forGym;
+  clock?: Clock;
+  settings?: GymSettingsAccessor;
+}
+
+/**
+ * The two notices of one cancellation: the booker's email (the student's own address, through `MemberEmail`, so the
+ * member-email switch and their preferences apply) and the instructor's staff notice (their login's address, outside
+ * that switch, with the student's first name and the time only; an instructor without a login gets none). Each
+ * recipient has its own delivery key, so a retried job never sends one twice.
+ */
+export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions) {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const settings = options.settings ?? createGymSettingsAccessor({ scope });
+  const deliveries = createEmailDeliveries({ scope, clock });
+  async function send(payload: unknown, context: JobContext) {
+    const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;
+    const [row] = await scope(gymId, tx => tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
+      erased: members.anonymizedAt, lessonType: privateLessonTypes.name, instructor: staffProfiles.displayName,
+      instructorUserId: staffProfiles.userId, invoiceStatus: invoices.status }).from(privateBookings)
+      .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
+      .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
+      .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
+      .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+      .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
+      .where(and(eq(privateBookings.id, notice.bookingId), eq(privateBookings.status, 'cancelled'))));
+    // An erased student has nothing left to tell anyone.
+    if (!row || row.erased) return;
+    const prepared = await options.prepare(gymId);
+    if (!prepared) { logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_mailer' }); return; }
+    const { timezone } = await settings.get(gymId), key = privateCancelNoticeKey(notice.bookingId);
+    // A returned payment reads from the invoice as it is now: a void left to its job becomes a refund when the invoice
+    // was paid meanwhile, and a refund waiting on a bank debit becomes a void when the debit failed.
+    const outcome = (notice.outcome === 'voided' || notice.outcome === 'refunded') && row.invoiceStatus
+      ? returnedInvoiceOutcome(row.invoiceStatus) : notice.outcome;
+    let failure: unknown;
+    const attempt = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (error) { failure ??= error; } };
+    if (row.memberEmail) {
+      const to = row.memberEmail.trim();
+      await attempt(async () => deliveries.send(gymId, key + ':booker',
+        new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),
+        { to, ...await renderPrivateCancellation({ gymName: prepared.gymName, lessonType: row.lessonType, instructor: row.instructor,
+          startsAt: row.booking.startsAt, timezone, by: row.booking.cancelledByKind as PrivateCancelledByKind,
+          result: privateCancelEffect(outcome, row.booking.payment, row.invoiceStatus) }) }));
+    } else logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_member_email' });
+    const instructorEmail = row.instructorUserId ? await options.accounts.userEmail(gymId, row.instructorUserId) : null;
+    if (instructorEmail) await attempt(async () => deliveries.send(gymId, key + ':instructor', prepared.email,
+      { to: instructorEmail.trim(), ...await renderPrivateCancellationStaffNotice({ gymName: prepared.gymName, firstName: row.firstName,
+        startsAt: row.booking.startsAt, timezone }) }));
+    if (failure !== undefined) throw failure;
+  }
+  return { send };
+}
+export type PrivateCancelNotices = ReturnType<typeof createPrivateCancelNotices>;
+
+let notices: PrivateCancelNotices | undefined;
+/** Composition supplies the notices before the worker starts. */
+export function configurePrivateCancelNotices(value: PrivateCancelNotices) { notices = value; }
+/**
+ * The cancellation's jobs. They run whether or not the gym has private lessons on: staff can cancel while they're off,
+ * and a cancellation's refund, void and notices still finish.
+ */
+export function createPrivateCancelJobs(options: {
+  cancellation?: () => PrivateCancellation; notices?: () => PrivateCancelNotices | undefined;
+} = {}): readonly JobRegistration[] {
+  const cancellation = options.cancellation ?? runtimeCancellation, read = options.notices ?? (() => notices);
+  return [
+    { id: privateRefundJob, async handler(payload, context) {
+      await cancellation().settleRefund(context.gymId, privateBookingJobPayload.parse(payload).bookingId);
+    } },
+    { id: privateVoidJob, async handler(payload, context) {
+      await cancellation().settleVoid(context.gymId, privateBookingJobPayload.parse(payload).bookingId);
+    } },
+    { id: privateCancelNoticeJob, lane: 'notices', async handler(payload, context) {
+      const configured = read();
+      if (!configured) throw new Error('Private lesson cancellation notices are not configured');
+      await configured.send(payload, context);
+    } },
+  ];
+}
+export const jobs: readonly JobRegistration[] = createPrivateCancelJobs();

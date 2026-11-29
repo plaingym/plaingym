@@ -126,5 +126,31 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   only.
 * `booking.routes.ts` and `booking.jobs.ts`: the staff routes (options, open times, booking; `privates.book`, module
   `privates`) and the booking jobs, which run whether or not private lessons are on, so a hold is always released.
+* `cancel.ts`: `cancelPrivateBooking(context, { bookingId, by, actor, revision? })` (the routes and the signed cancel link
+  call it). `privateCancelTerms` decides from the booking's own `rule_*` columns (`privateCancelDecision` in the shared
+  contracts, which the screens use for their preview): only `confirmed` cancels (`held` → 409 `held`, others
+  `not_cancellable`); the booker (`by: 'booker'`, portal or link) only before `starts_at − rule_cutoff_hours` (409
+  `past_cutoff`); staff and `gym` until `ends_at` (409 `ended`). It gives back when `by` is `gym`, before the cutoff, or
+  before the start when `rule_late_cancel_keeps` is false. One transaction locks the invoice, the member and the booking;
+  a portal actor's grant is checked again after the member lock (404 otherwise). Giving back: a credit through
+  `returnPrivateCredit` (`returned`, or `kept` when its pack was refunded); an unpaid invoice is voided after commit with
+  reason "Private lesson cancelled" (`voided`; job `privates.booking.void` retries it and refunds instead when the
+  invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
+  (`refunded`), which refunds each payment's still unrefunded amount through the payment service (resending a refund of
+  its own still pending under the same key) and then sets `completed_at`, so a retry refunds only what's left. Otherwise
+  `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
+  `privates.booking.cancelled` with the outcome. Wiring: `configurePrivateCancellation({ jobs, payments })`.
+* `cancel.jobs.ts`: the refund and void jobs, and `privates.booking.cancel_notice` (notices lane, keyed
+  `privates.booking.cancelled:<bookingId>`): the student's email through `MemberEmail` (the member-email switch and their
+  preferences; none without their own address) saying what happens to the credit or payment, and the instructor's
+  staff notice (their login's address; first name and time only). Each recipient has its own delivery key, so a retry
+  sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
+  `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
+* `list.ts` and `list.routes.ts`: the staff list (`from`, `to` at most 92 days apart, `instructorId?`, `status?`),
+  detail and attendance (`attended` or `no_show`, from `confirmed` or the other mark, only after `starts_at`, else 409
+  `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
+  `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). These staff routes stay
+  while private lessons are off. The portal's list (`privateBookingPage` through the household scope, only the grant's
+  members) and cancel (`by: 'booker'`) are `moduleId: 'privates'`.
 * `routes.ts` and `jobs.ts` collect one part file each per screen or surface, so each can change on its own.
   A route or job registered with `moduleId: 'privates'` exists only while the gym has private lessons on.

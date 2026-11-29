@@ -43,6 +43,7 @@ const boundaries = {
   'areas/members/household-users.invitations.ts': 'staff-initiated portal invitations use the gym SMTP mailer outside the transaction',
   'areas/privates/booking.notices.ts': 'booker confirmations and late-refund notices go through MemberEmail, which reloads memberEmailsEnabled and the member opt-out before gym SMTP; the instructor notice is a staff notice to their login and exempt',
   'public/pages/notifications.ts': 'staff-only owner/admin runtime recipients are exempt; visitor confirmations require memberEmailsEnabled',
+  'areas/privates/cancel.jobs.ts': 'the student\'s cancellation email goes through MemberEmail (memberEmailsEnabled); the instructor\'s staff notice is exempt',
   'demo/runtime.ts': 'security: sandbox login links use the demo outbox',
 };
 

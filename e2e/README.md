@@ -289,8 +289,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
   without widening a list. Only the demo routes, the single-gym setup wizard, the install's own release state and
-  the private lesson type, instructor and booking routes (off on the sweep's gyms; their route tests cover cross-gym
-  access)
+  the private lesson type, instructor and booking routes (private lessons are off on the sweep's gyms, which hold no
+  private lesson to aim at; their route tests cover cross-gym access)
   are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,

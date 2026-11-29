@@ -229,6 +229,10 @@ and `privates.teach` for an instructor's own lessons. Private lesson rows have f
 composite references, and the private credit ledger is append-only like the class credit ledger.
 An instructor's availability windows and time off are changed only by that instructor (matched by their
 staff profile's user) or by staff with `privates.manage`, and read only by them or staff with `privates.book`.
+A staff member without `privates.book` reaches only the private lessons whose instructor is their own
+staff profile; any other answers 404. The portal reads private lessons through the household scope,
+only for the login's own members, and a portal cancellation checks the login's grant again in the
+cancelling transaction.
 
 `leads.manage` grants owners, admins and front desk access to lead details and
 contact history. Coaches cannot access leads or contact notes. Lead rows and
