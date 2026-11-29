@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
-import { auditEvents, members, privateBookings, privateCreditEntries, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { auditEvents, invoices, members, privateBookings, privateCreditEntries, privateLessonPackSales, uuidv7, writeAudit,
+  type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { notFound } from '../../core/interfaces/common.js';
 
@@ -78,6 +79,13 @@ export async function saleReversal(tx: Transaction, saleId: string) {
     reverse: reverses[0], reverses: reverses.length };
 }
 
+/** Whether the sale's invoice is refunded in full. */
+async function saleRefunded(tx: Transaction, saleId: string) {
+  const [row] = await tx.select({ status: invoices.status }).from(privateLessonPackSales)
+    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId)).where(eq(privateLessonPackSales.id, saleId));
+  return row?.status === 'refunded';
+}
+
 async function returnWithheld(tx: Transaction, bookingId: string) {
   return (await tx.select({ id: auditEvents.id }).from(auditEvents)
     .where(and(eq(auditEvents.action, privateCreditReturnWithheld), eq(auditEvents.targetId, bookingId)))).length > 0;
@@ -85,7 +93,8 @@ async function returnWithheld(tx: Transaction, bookingId: string) {
 
 /**
  * Returns the credit a booking spent to the lot it came from: true when it came back, false when that lot's sale was
- * reversed and not put back (a refund took the money back, so the credit stays spent), `'expired'` when that lot has
+ * reversed and not put back, or its invoice is refunded in full (a refund took the money back, so the credit stays
+ * spent), `'expired'` when that lot has
  * expired at `now` (a credit given back to it could never be used, so nothing is written), and null when the booking
  * spent none. Call it holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
  * call writes nothing and gives the first answer.
@@ -98,8 +107,9 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
   const [lot] = await tx.select({ saleId: privateCreditEntries.saleId, expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
     .where(and(eq(privateCreditEntries.id, use.lotId!), eq(privateCreditEntries.memberId, use.memberId), isNull(privateCreditEntries.lotId)));
   // A reversal put back after its refund failed no longer takes the money back, so the credit returns. While it stands,
-  // the credit is withheld, once per booking: a later reinstatement gives it back.
-  if (lot?.saleId && (await saleReversal(tx, lot.saleId)).standing) {
+  // or while the sale's invoice is refunded in full (a reversal that found nothing left writes no entry), the credit is
+  // withheld, once per booking: a later reinstatement, or the failed refund's notice, gives it back.
+  if (lot?.saleId && ((await saleReversal(tx, lot.saleId)).standing || await saleRefunded(tx, lot.saleId))) {
     if (!await returnWithheld(tx, input.bookingId)) await writeAudit(tx, { gymId: input.gymId, actorKind: 'system',
       action: privateCreditReturnWithheld, targetType: 'private_booking', targetId: input.bookingId,
       after: { lotId: use.lotId, saleId: lot.saleId }, occurredAt: input.now, createdAt: input.now });

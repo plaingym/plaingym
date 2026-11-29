@@ -47,8 +47,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `usablePrivateLots` orders a member's lots of one lesson type as they are spent (earliest expiry, oldest,
   ID, never-expiring last; a lot is unusable from its exact expiry). `spendPrivateCredit` (with the member
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
-  `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed (and
-  audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
+  `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed or its
+  invoice is `refunded` (and audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
   expired, and `null` when the booking spent nothing. `saleReversal` says whether a sale stands reversed: more
   `reverse` than `reinstate` entries, read holding the member's credit lock, which every writer of them takes
   (after the invoice lock).
@@ -87,17 +87,23 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `privates.credits.reinstated` with the refund it was put back for: the first of the invoice's refunds audited
   `billing.refund.reversed` since the reversal and not named by an earlier reinstatement. It answers, for the notice of
   `refundId`, what the standing reversal took and that it stays, or what was put back when the reinstatement is that
-  refund's (a replay answers the same and writes nothing), or nothing. `reinstate(gymId, saleId)` does the same for the
-  reversal sweep, so a notice effect that never runs can't leave the credits taken. A booking's credit returns to a
+  refund's (a replay answers the same and writes nothing), or nothing. With no reversal standing and the invoice paid
+  again, it instead returns each withheld lesson's credit (unless the lot has expired) and audits
+  `privates.credits.withheld_returned` on the sale. `reinstate(gymId, saleId)` does either for the
+  reversal sweep, so a notice effect that never runs can't leave the credits taken or withheld. A booking's credit returns to a
   reinstated lot. `expire(gymId, memberId)` writes
   one `expire` per lot past its expiry with credits left. `read` returns the usable balance per lesson type, the
   usable lots in spending order and a page of entries, each with its sale's invoice.
 * `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
   the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of
-  candidates (refunded sales with no standing reversal and work left, the standing reversals filtered in the query;
-  then sales whose reversal stands though their invoice is `paid` or `partially_refunded` again and whose member isn't
-  erased, which it puts back; lots past expiry with no `expire` entry and credits left) and takes one short
-  transaction per sale or member. A partial refund changes nothing.
+  candidates, filtered in the query (refunded sales with no standing reversal and work left: credits left on the lot or
+  no `privates.credits.reversed` audit yet; then sales whose invoice is `paid` or `partially_refunded` again and
+  whose member isn't erased, with a standing reversal or a withheld credit not yet returned to an unexpired lot,
+  which it puts back; then sales of such an invoice with no
+  `grant`, no standing reversal and a member not erased, which it grants; lots past expiry with no `expire` entry and
+  credits left) and takes one short transaction per sale or member. A sale that throws is logged
+  (`privates.packs.sweep_failed`) and skipped, so later sales and passes still run; the run then fails with the first
+  error. A partial refund changes nothing.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
   `configurePrivatePackSales(service)` selects the sale service they use.
 * `portal-packs.ts`: `createPortalPrivatePacksService({ sales, billing })`. `list(identity, { memberId? })` checks the

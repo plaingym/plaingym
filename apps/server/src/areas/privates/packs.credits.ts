@@ -18,6 +18,11 @@ export const privateCreditsNotGranted = 'privates.credits.not_granted';
 export const privateCreditsReversed = 'privates.credits.reversed';
 /** Audited on the sale each time a failed full refund's standing reversal is put back on its lot. */
 export const privateCreditsReinstated = 'privates.credits.reinstated';
+/**
+ * Audited on the sale when a failed full refund that reversed nothing gives back the credits of lessons cancelled while
+ * its invoice was refunded.
+ */
+export const privateCreditsWithheldReturned = 'privates.credits.withheld_returned';
 /** The invoice transitions' audit of a refund that failed after it was reported successful. */
 const refundReversed = 'billing.refund.reversed';
 type Lot = PrivateCreditEntry & { remaining: number; expired: boolean };
@@ -76,15 +81,20 @@ export async function reinstatePrivateCredits(tx: Transaction, gymId: string, cl
 
 /**
  * Puts back the sale's standing reversal when its invoice is paid again and its member isn't erased. Takes the member
- * lock; the caller holds the invoice lock. Answers nothing when no reversal stands.
+ * lock; the caller holds the invoice lock. Answers nothing when no reversal stands; with the invoice paid again it then
+ * gives back the credits withheld while the invoice was refunded (`returnUnreversed`).
  */
 async function putBack(tx: Transaction, gymId: string, clock: Clock, invoice: InvoiceRow, sale: PackSale)
   : Promise<{ credits: number; reinstated: boolean; expired?: boolean; refundId?: string | null } | undefined> {
   const member = await lockMemberPrivateCredits(tx, sale.memberId);
   const reversal = await saleReversal(tx, sale.id);
-  if (!reversal.standing) return undefined;
+  const paidAgain = ['paid', 'partially_refunded'].includes(invoice.status) && !member.anonymizedAt;
+  if (!reversal.standing) {
+    if (paidAgain) await returnUnreversed(tx, gymId, clock, invoice, sale);
+    return undefined;
+  }
   const reverse = reversal.reverse!, credits = reversal.outstanding, lotId = reverse.lotId!;
-  if (!['paid', 'partially_refunded'].includes(invoice.status) || member.anonymizedAt) return { credits, reinstated: false };
+  if (!paidAgain) return { credits, reinstated: false };
   const now = clock.now();
   const [lot] = await tx.select({ expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
     .where(eq(privateCreditEntries.id, lotId));
@@ -97,6 +107,21 @@ async function putBack(tx: Transaction, gymId: string, clock: Clock, invoice: In
   await audit(tx, system(gymId), clock, privateCreditsReinstated, 'private_lesson_pack_sale', sale.id,
     { invoiceId: invoice.id, refundId, lotId, entryId: entry!.id, credits, returned: bookingIds.length, bookingIds, expired });
   return { credits, reinstated: true, expired, refundId };
+}
+
+/**
+ * With no reversal standing and the invoice paid again, gives back the credit of each lesson cancelled while the
+ * invoice was refunded in full (a reversal that found nothing left took nothing to put back), unless the lot has
+ * expired, and audits `privates.credits.withheld_returned` when it gave any back.
+ */
+async function returnUnreversed(tx: Transaction, gymId: string, clock: Clock, invoice: InvoiceRow, sale: PackSale) {
+  const [lot] = await tx.select({ id: privateCreditEntries.id, expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
+    .where(and(eq(privateCreditEntries.saleId, sale.id), eq(privateCreditEntries.kind, 'grant')));
+  const now = clock.now();
+  if (!lot || (lot.expiresAt && lot.expiresAt <= now)) return;
+  const bookingIds = await returnWithheldCredits(tx, gymId, lot.id, now);
+  if (bookingIds.length) await audit(tx, system(gymId), clock, privateCreditsWithheldReturned, 'private_lesson_pack_sale', sale.id,
+    { invoiceId: invoice.id, lotId: lot.id, returned: bookingIds.length, bookingIds });
 }
 
 /**

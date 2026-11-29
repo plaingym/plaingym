@@ -89,6 +89,23 @@ describe('private lesson pack jobs', () => {
     expect((await f.ledger()).filter(row => row.kind === 'expire')).toHaveLength(1);
   });
 
+  it('leaves a used-up lot out of the expiry query until a credit is given back to it', async () => {
+    const f = await packsFixture(database);
+    const usedUp = await lot(f, '2027-03-01T17:00:00Z', 2, 1);
+    const booking = await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id });
+    await database.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      await spendPrivateCredit(tx, { gymId: f.gymId, memberId: f.member.id, lessonTypeId: f.type.id, bookingId: booking.id, now: f.clock.now() });
+    });
+    const cutoff = new Date('2027-03-05T05:00:00Z');
+    expect(await database.forGym(f.gymId, tx => expiryCandidates(tx, cutoff))).toEqual({ last: undefined, members: [] });
+    await database.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      expect(await returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking.id, now: new Date('2027-03-02T12:00:00Z') })).toBe(true);
+    });
+    expect(await database.forGym(f.gymId, tx => expiryCandidates(tx, cutoff))).toEqual({ last: usedUp.id, members: [f.member.id] });
+  });
+
   it('pages expiry candidates after a cursor', async () => {
     const f = await packsFixture(database);
     const a = await lot(f, '2027-03-01T17:00:00Z', 1, 1), b = await lot(f, '2027-03-01T18:00:00Z', 1, 2);

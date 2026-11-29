@@ -476,9 +476,10 @@ those credits, which staff add back by adjustment if the payer is still owed the
 pack. For a private lesson pack sale whose credits a reversal took back, the
 effect first puts the standing reversal back on the lot (`reinstatePrivateCredits`,
 when the invoice is no longer refunded in full and the member isn't erased; a replay
-writes nothing, and the private pack reversal sweep does the same if the effect never
-runs), then grants a pack whose credits were never granted
-(`createPrivatePackCredits().grant`, once). The email says how many private credits
+writes nothing), or, when the refund took nothing back, returns the credits of lessons
+cancelled while the invoice was refunded, then grants a pack whose credits were never
+granted (`createPrivatePackCredits().grant`, once). The private pack reversal sweep
+does all three within 15 minutes if the effect never runs. The email says how many private credits
 were taken back and whether they were put back, or that they had expired, only when
 this refund is the one that was reversed and, once they are back, the one they were
 put back for; another failed refund's email names none. A class pack paid

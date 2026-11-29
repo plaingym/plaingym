@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, notInArray, sum } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or, sum } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Self-join aliases of private_credit_entries for a correlated lot remainder; no raw SQL.
+import { alias } from 'drizzle-orm/pg-core';
 import { auditEvents, forGym, invoices, members, privateCreditEntries, privateLessonPackSales, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
+import { logError } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import type { CatalogOptions } from '../billing/catalog.js';
-import { createPrivatePackCredits, privateCreditsReversed } from './packs.credits.js';
+import { privateCreditReturnWithheld } from './credits.js';
+import { createPrivatePackCredits, privateCreditsReversed, type PrivatePackCredits } from './packs.credits.js';
 
 const pageSize = 100;
+const lot = alias(privateCreditEntries, 'lot'), movement = alias(privateCreditEntries, 'movement');
+const returned = alias(privateCreditEntries, 'returned');
 
-/** What is left of each lot, by lot ID. */
-async function remainders(tx: Transaction, lots: readonly { id: string; credits: number }[]) {
-  if (!lots.length) return new Map<string, number>();
-  const moved = await tx.select({ lotId: privateCreditEntries.lotId, credits: sum(privateCreditEntries.credits) }).from(privateCreditEntries)
-    .where(inArray(privateCreditEntries.lotId, lots.map(lot => lot.id))).groupBy(privateCreditEntries.lotId);
-  const totals = new Map(moved.map(row => [row.lotId!, Number(row.credits)]));
-  return new Map(lots.map(lot => [lot.id, lot.credits + (totals.get(lot.id) ?? 0)]));
-}
+/**
+ * Whether the lot `of` has credits left: its own entry plus every entry on it (through the primary key and
+ * `private_credit_entries_lot_idx`), summed above zero.
+ */
+const hasCreditsLeft = (tx: Transaction, of: typeof privateCreditEntries | typeof lot) => gt(tx.select({ credits: sum(movement.credits) })
+  .from(movement).where(and(eq(movement.gymId, of.gymId), or(eq(movement.id, of.id), eq(movement.lotId, of.id)))), 0);
 
 /**
  * The sales whose reversal stands: more `reverse` than `reinstate` entries (`private_credit_entries_refund_sale_idx`).
@@ -28,83 +32,117 @@ const standingSales = (tx: Transaction) => tx.select({ saleId: privateCreditEntr
   .groupBy(privateCreditEntries.saleId).having(lt(sum(privateCreditEntries.credits), 0));
 
 /**
- * A page of sales, after `cursor`, whose invoice is refunded in full and whose reversal doesn't stand (a settled sale
- * drops out in the query), and of those the ones with work left: credits left on their lot, or no reversal audit yet. A
- * credit given back to a lot after a reversal that found none left, or a reversal put back after its refund failed,
- * makes its sale due again.
+ * A page of sales, after `cursor`, whose invoice is refunded in full, whose reversal doesn't stand, and that have work
+ * left: credits left on their lot, or no reversal audit yet. A sale with the audit and nothing left is settled and
+ * drops out in the query: while its invoice stays refunded no credit comes back to its lot (`returnPrivateCredit`
+ * refuses one). A reversal put back after its refund failed, then refunded in full again, leaves credits on the lot, so
+ * the sale is due again.
  */
 export async function reversalCandidates(tx: Transaction, cursor?: string) {
+  const audited = tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, privateLessonPackSales.gymId),
+    eq(auditEvents.action, privateCreditsReversed), eq(auditEvents.targetId, privateLessonPackSales.id)));
+  const left = tx.select({ id: lot.id }).from(lot).where(and(eq(lot.gymId, privateLessonPackSales.gymId),
+    eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant'), hasCreditsLeft(tx, lot)));
   const sales = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales)
     .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
     .where(and(eq(invoices.status, 'refunded'), notInArray(privateLessonPackSales.id, standingSales(tx)),
-      cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
-    .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
-  if (!sales.length) return { last: undefined, due: [] };
-  const ids = sales.map(sale => sale.id);
-  const grants = await tx.select({ id: privateCreditEntries.id, saleId: privateCreditEntries.saleId, credits: privateCreditEntries.credits })
-    .from(privateCreditEntries).where(and(inArray(privateCreditEntries.saleId, ids), eq(privateCreditEntries.kind, 'grant')));
-  const left = await remainders(tx, grants);
-  const audited = new Set((await tx.select({ id: auditEvents.targetId }).from(auditEvents)
-    .where(and(eq(auditEvents.action, privateCreditsReversed), inArray(auditEvents.targetId, ids)))).map(row => row.id));
-  const due = ids.filter(id => {
-    const grant = grants.find(row => row.saleId === id);
-    return (grant !== undefined && left.get(grant.id)! > 0) || !audited.has(id);
-  });
-  return { last: sales.at(-1)!.id, due };
-}
-
-/**
- * A page of sales, after `cursor`, whose reversal stands though their invoice is paid again (`paid` or
- * `partially_refunded`: its full refund failed) and whose member isn't erased: each is put back.
- */
-export async function reinstateCandidates(tx: Transaction, cursor?: string) {
-  const sales = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales)
-    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
-    .innerJoin(members, eq(members.id, privateLessonPackSales.memberId))
-    .where(and(inArray(invoices.status, ['paid', 'partially_refunded']), isNull(members.anonymizedAt),
-      inArray(privateLessonPackSales.id, standingSales(tx)), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
+      or(notExists(audited), exists(left)), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
     .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
   return { last: sales.at(-1)?.id, due: sales.map(sale => sale.id) };
 }
 
 /**
- * A page of lots, after `cursor`, past their expiry at `cutoff` with no `expire` entry, and the members of those with credits
- * left. A used-up lot never gets an expiry entry, so it stays in the scan; a credit given back to it later is still found.
+ * A page of sales, after `cursor`, whose invoice is paid (`paid` or `partially_refunded`) but whose credits were never
+ * granted, with no standing reversal and a member who isn't erased: a full refund that ran before the grant and then
+ * failed leaves only the failed refund's staff notice effect to grant them, and that effect may never run (exhausted
+ * and dismissed, say). Each is granted once (`grant` is idempotent).
  */
-export async function expiryCandidates(tx: Transaction, cutoff: Date, cursor?: string) {
-  const lots = await tx.select({ id: privateCreditEntries.id, memberId: privateCreditEntries.memberId, credits: privateCreditEntries.credits })
-    .from(privateCreditEntries).where(and(isNull(privateCreditEntries.lotId), lte(privateCreditEntries.expiresAt, cutoff),
-      cursor ? gt(privateCreditEntries.id, cursor) : undefined,
-      notInArray(privateCreditEntries.id, tx.select({ lotId: privateCreditEntries.lotId }).from(privateCreditEntries)
-        .where(eq(privateCreditEntries.kind, 'expire')))))
-    .orderBy(asc(privateCreditEntries.id)).limit(pageSize);
-  if (!lots.length) return { last: undefined, members: [] };
-  const left = await remainders(tx, lots);
-  return { last: lots.at(-1)!.id, members: [...new Set(lots.filter(lot => left.get(lot.id)! > 0).map(lot => lot.memberId))] };
+export async function grantCandidates(tx: Transaction, cursor?: string) {
+  const granted = tx.select({ id: lot.id }).from(lot).where(and(eq(lot.gymId, privateLessonPackSales.gymId),
+    eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant')));
+  const sales = await tx.select({ id: privateLessonPackSales.id, invoiceId: privateLessonPackSales.invoiceId }).from(privateLessonPackSales)
+    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
+    .innerJoin(members, eq(members.id, privateLessonPackSales.memberId))
+    .where(and(inArray(invoices.status, ['paid', 'partially_refunded']), isNull(members.anonymizedAt), notExists(granted),
+      notInArray(privateLessonPackSales.id, standingSales(tx)), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
+    .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
+  return { last: sales.at(-1)?.id, due: sales.map(sale => sale.invoiceId) };
 }
 
 /**
- * Reverses every fully refunded sale's credits left, then puts back every standing reversal whose refund failed, one
- * short transaction (invoice lock, then member lock) per sale. Answers how many sales it reversed.
+ * A page of sales, after `cursor`, whose invoice is paid again (`paid` or `partially_refunded`: its full refund failed)
+ * and whose member isn't erased, with work left: a reversal that stands, or a lesson cancelled while the invoice was
+ * refunded whose withheld credit (`privates.credits.return_withheld`) hasn't come back to the sale's lot, unexpired at
+ * `now`. Each is put back (`reinstate`), so a failed refund's staff notice effect that never ran can't leave either taken.
  */
-export function createPrivatePackReversal(options: CatalogOptions = {}) {
-  const scope = options.scope ?? forGym, credits = createPrivatePackCredits(options);
+export async function reinstateCandidates(tx: Transaction, now: Date, cursor?: string) {
+  const withheld = tx.select({ id: movement.id }).from(lot)
+    .innerJoin(movement, and(eq(movement.gymId, lot.gymId), eq(movement.lotId, lot.id), eq(movement.kind, 'use')))
+    .where(and(eq(lot.gymId, privateLessonPackSales.gymId), eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant'),
+      or(isNull(lot.expiresAt), gt(lot.expiresAt, now)),
+      exists(tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, movement.gymId),
+        eq(auditEvents.action, privateCreditReturnWithheld), eq(auditEvents.targetId, movement.bookingId)))),
+      notExists(tx.select({ id: returned.id }).from(returned).where(and(eq(returned.gymId, movement.gymId),
+        eq(returned.lotId, lot.id), eq(returned.kind, 'return'), eq(returned.bookingId, movement.bookingId))))));
+  const sales = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales)
+    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
+    .innerJoin(members, eq(members.id, privateLessonPackSales.memberId))
+    .where(and(inArray(invoices.status, ['paid', 'partially_refunded']), isNull(members.anonymizedAt),
+      or(inArray(privateLessonPackSales.id, standingSales(tx)), exists(withheld)), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
+    .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
+  return { last: sales.at(-1)?.id, due: sales.map(sale => sale.id) };
+}
+
+/**
+ * A page of lots, after `cursor`, past their expiry at `cutoff` with no `expire` entry and with credits left, and their
+ * members. A used-up lot drops out in the query; a credit given back to it later brings it back.
+ */
+export async function expiryCandidates(tx: Transaction, cutoff: Date, cursor?: string) {
+  const lots = await tx.select({ id: privateCreditEntries.id, memberId: privateCreditEntries.memberId })
+    .from(privateCreditEntries).where(and(isNull(privateCreditEntries.lotId), lte(privateCreditEntries.expiresAt, cutoff),
+      cursor ? gt(privateCreditEntries.id, cursor) : undefined,
+      notInArray(privateCreditEntries.id, tx.select({ lotId: privateCreditEntries.lotId }).from(privateCreditEntries)
+        .where(eq(privateCreditEntries.kind, 'expire'))), hasCreditsLeft(tx, privateCreditEntries)))
+    .orderBy(asc(privateCreditEntries.id)).limit(pageSize);
+  return { last: lots.at(-1)?.id, members: [...new Set(lots.map(row => row.memberId))] };
+}
+
+/** One pass of the sweep: pages of work, each item in its own call, an item that throws logged and skipped. */
+type Page = { last: string | undefined; due: readonly string[] };
+async function sweep(gymId: string, pass: string, scope: typeof forGym, page: (tx: Transaction, cursor?: string) => Promise<Page>,
+  each: (id: string) => Promise<number | void>, failures: unknown[]) {
+  let cursor: string | undefined, done = 0;
+  for (;;) {
+    const next = await scope(gymId, tx => page(tx, cursor));
+    if (!next.last) return done;
+    for (const id of next.due) {
+      try { done += (await each(id)) ?? 0; } catch (error) {
+        logError('privates.packs.sweep_failed', { gymId, pass, id }, error);
+        failures.push(error);
+      }
+    }
+    cursor = next.last;
+  }
+}
+
+/**
+ * Reverses every fully refunded sale's credits left, puts back every standing reversal whose refund failed (and the
+ * credits withheld while that invoice was refunded), and grants every paid sale whose credits were never granted, one
+ * short transaction (invoice lock, then member lock) per sale. A sale that throws is logged and skipped, so it never
+ * stops the others or a later pass; the run then fails with the first error, so the job records it. Answers how many
+ * sales it reversed.
+ */
+export function createPrivatePackReversal(options: CatalogOptions = {}, credits: PrivatePackCredits = createPrivatePackCredits(options)) {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return {
     async run(gymId: string) {
-      let cursor: string | undefined, reversed = 0;
-      for (;;) {
-        const page = await scope(gymId, tx => reversalCandidates(tx, cursor));
-        if (!page.last) break;
-        for (const saleId of page.due) reversed += await credits.reverse(gymId, saleId);
-        cursor = page.last;
-      }
-      cursor = undefined;
-      for (;;) {
-        const page = await scope(gymId, tx => reinstateCandidates(tx, cursor));
-        if (!page.last) return reversed;
-        for (const saleId of page.due) await credits.reinstate(gymId, saleId);
-        cursor = page.last;
-      }
+      const failures: unknown[] = [], now = clock.now();
+      const reversed = await sweep(gymId, 'reverse', scope, reversalCandidates, saleId => credits.reverse(gymId, saleId), failures);
+      await sweep(gymId, 'reinstate', scope, (tx, cursor) => reinstateCandidates(tx, now, cursor),
+        saleId => credits.reinstate(gymId, saleId), failures);
+      await sweep(gymId, 'grant', scope, grantCandidates, invoiceId => credits.grant(gymId, invoiceId), failures);
+      if (failures.length) throw failures[0];
+      return reversed;
     },
   };
 }
