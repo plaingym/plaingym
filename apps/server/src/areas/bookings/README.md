@@ -64,10 +64,14 @@ pack not refunded in full) or for credits (they hold a class pack, have no activ
 membership and have no usable credit); booking and promotion share one rule,
 `portalMayBook`, which the kiosk's inactive check calls too. The skipped entry keeps its place in the queue, holds no free
 place, and the next member is promoted. It is promoted when its member can book
-again, not only at the session's next booking change: after commit, a membership's
-activation or resume (`activate`, by staff, a paid invoice or the scheduled resume),
-a trial or active membership assigned from the catalog, a staff status change
-(`updateMember`), a drop-in visitor's admission, a pack sale's credit grant
+again, not only at the session's next booking change: after commit, a pending
+membership's activation (by staff or a paid invoice) or a frozen one's resume (by
+staff or the scheduled resume) through `activate`, which also promotes a trial turning
+active only when staff set its member to a status the portal refuses (a trial member
+can already book) and leaves promotion to the recovery job when its scope joins a
+caller's open transaction, a trial or active membership assigned from the catalog, a staff status
+change to one the portal accepts (`updateMember`, through `portalMayBook`; never a freeze
+or cancellation), a pack sale's credit grant
 (`createPackCredits().grant`, run by the paid invoice's effect) and a staff credit
 adjustment that adds credits each call `promoteWaitlistForMember(gymId, memberId)`.
 It runs `promoteWaitlist` for every upcoming scheduled session where the member

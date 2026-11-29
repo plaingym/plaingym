@@ -11,7 +11,6 @@ import { localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { readGymSettings } from '../../areas/settings/settings.js';
-import { promoteWaitlistForMember } from '../../areas/bookings/bookings.js';
 import { readGymAndModuleSettings } from '../../areas/settings/module-settings.js';
 import { recordLeadIntake } from '../../areas/leads/intake.js';
 import { signedLinkWaiversComplete, type WaiversService } from '../../areas/waivers/waivers.js';
@@ -243,11 +242,9 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       if (request.source && request.source !== 'drop_in') await relabelLead(tx, gymId, id, request.source, clock.now());
       return true;
     });
-    if (changed) {
-      // A visitor may book in the portal, so any skipped portal waitlist entry of theirs can be promoted.
-      await promoteWaitlistForMember(gymId, id, { scope, clock });
-      if (request.notice !== false) await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, request.requestId);
-    }
+    // The member is this admission's own new prospect, so it normally holds no portal waitlist entry; the recovery job
+    // promotes any it gained while a partly signed admission waited.
+    if (changed && request.notice !== false) await notifyStaff(gymId, { kind: 'drop-in', memberId: id }, request.requestId);
     return id;
   }
   return {

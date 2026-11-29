@@ -5,6 +5,7 @@ import { forGym, memberships, households, members, plans, auditEvents,
 import { AppError, type Clock } from '@plaingym/shared';
 import { z } from 'zod';
 import { addDays, isCalendarDate, localDate } from '@plaingym/shared/time';
+import { isInTransaction } from '@plaingym/shared/transaction';
 import * as c from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { MembershipLifecycle, AssignMembership, MembershipEdit, UpdateMembership } from '../../core/interfaces/membership-lifecycle.js';
@@ -14,6 +15,7 @@ import { logWarn } from '../../core/log.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { markLeadWon } from '../leads/stages.js';
 import { promoteWaitlistForMember } from '../bookings/bookings.js';
+import { portalMayBook } from '../bookings/bookings.rules.js';
 import { catalogAudit, catalogMissing } from './catalog.js';
 import { addCalendarMonths, advanceDue, calendarDaysBetween, householdNextDate, trialEnd } from './memberships.calendar.js';
 import { cancelScheduledSwitchRequestSchema, checkSwitch, clearedSwitch, planSwitchedAction, recordedSwitch, refuse, rescheduledSwitch, sameSwitchRequest,
@@ -360,10 +362,15 @@ export function createMembershipService(options: MembershipOptions = {}) {
     },
     async activate(context: MutationContext, request: MembershipEdit & { nextDueOn?: string | undefined }) {
       const gym = await settings.get(context.gymId);
+      let promote = false;
       const after = await edit(context, request, 'activated', async (tx, before) => {
         if (!['pending', 'trial', 'frozen'].includes(before.status)) refuse('membership_status', 'Membership cannot be activated');
         // Take the member lock before lead work, matching attendance's member/lead lock order.
         const [member] = await tx.select({ status: members.status }).from(members).where(eq(members.id, before.memberId)).for('update');
+        // Activating a pending membership or resuming a frozen one may let the member book again. A trial turning
+        // active does only when staff set its member to a status the portal refuses; a trial member can already book.
+        promote = before.status !== 'trial'
+          || (member !== undefined && !await portalMayBook(tx, { id: before.memberId, status: member.status }, clock.now()));
         let due = request.nextDueOn ?? before.nextDueOn;
         c.dateSchema.parse(due);
         if (due < before.startsOn) refuse('billing_before_start', 'Billing cannot start before membership starts');
@@ -389,8 +396,10 @@ export function createMembershipService(options: MembershipOptions = {}) {
             ...(frozenTrial && member?.status === 'frozen' ? { memberStatus: 'trial' } : {}) });
         return { status: 'active', nextDueOn: due, anniversaryOn, frozenAt: null, resumesOn: null };
       });
-      // Activation and resume, by staff, a paid invoice or the scheduled resume, may let the member book again.
-      await promoteWaitlistForMember(context.gymId, after.memberId, { scope, clock });
+      // Staff or a paid invoice activate a pending membership; staff or the scheduled resume resume a frozen one.
+      // Promotion runs after commit, so a scope that joins a caller's open transaction leaves it to the recovery sweep.
+      if (promote && !isInTransaction())
+        await promoteWaitlistForMember(context.gymId, after.memberId, { scope, clock });
       return after;
     },
     async freeze(context: MutationContext, request: MembershipEdit & { resumesOn?: string | null }) {
