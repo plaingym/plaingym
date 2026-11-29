@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { auditEvents, classSessions, uuidv7 } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import type { StaffRole } from '@plaingym/shared';
+import { assertNoTransaction } from '@plaingym/shared/transaction';
+import { TestClock } from '../../core/clock.js';
+import { createServerRegistry } from '../../core/registry.js';
+import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { coverNoticeJob, createCoverNotice, createCoverNoticeJobs, type CoverNotice } from './cover.notices.js';
+import { createScheduleService } from './schedule.js';
+
+const database = useTestDatabase(), factory = createFactories(database);
+const gymId = uuidv7(), otherGymId = uuidv7(), origin = 'https://gym.example.test';
+const startsAt = new Date('2026-03-02T18:00:00Z'), endsAt = new Date('2026-03-02T19:00:00Z');
+type Name = 'owner' | 'admin' | 'coachA' | 'coachB' | 'coachC';
+interface Person { userId: string | null; profileId: string | null; email: string | null; role: StaffRole | null; gymId: string }
+const people = {} as Record<Name, Person>;
+const others: Person[] = [];
+let program: string;
+async function person(gym: string, role: StaffRole | null, name: string | null, email: string | null): Promise<Person> {
+  const user = email ? await factory('authUser', gym, { email }) : null;
+  if (user && role) await factory('staffRoles', gym, { userId: user.id, role });
+  const profile = name ? await factory('staffProfiles', gym, { userId: user?.id ?? null, displayName: name }) : null;
+  return { userId: user?.id ?? null, profileId: profile?.id ?? null, email, role, gymId: gym };
+}
+beforeAll(async () => {
+  await factory('gyms', gymId, { timezone: 'America/New_York' });
+  await factory('gyms', otherGymId, { timezone: 'UTC' });
+  program = (await factory('programs', gymId)).id;
+  people.owner = await person(gymId, 'owner', 'Olive Owner', 'owner@example.test');
+  people.admin = await person(gymId, 'admin', null, 'admin@example.test');
+  people.coachA = await person(gymId, 'coach', 'Coach A', 'coach.a@example.test');
+  people.coachB = await person(gymId, 'coach', 'Coach B', 'coach.b@example.test');
+  people.coachC = await person(gymId, null, 'Coach C', null);
+  // Another gym's staff, never named or mailed by this gym's notice.
+  others.push(await person(otherGymId, 'coach', 'Other Coach', 'other.coach@example.test'));
+});
+const everyone = () => [...Object.values(people), ...others];
+/** Login emails as the account service reads them, one gym at a time, outside any transaction. */
+const accounts = {
+  async staffEmails(gym: string, roles: readonly StaffRole[]) {
+    assertNoTransaction('test.staffEmails');
+    // The admin's address appears twice, the second time in another case and padded, as a second role could list it.
+    const rows = everyone().filter(row => row.gymId === gym && row.email && row.role && roles.includes(row.role)).map(row => row.email!);
+    return gym === gymId ? [...rows, ' Admin@Example.TEST '] : rows;
+  },
+  async userEmail(gym: string, userId: string) {
+    assertNoTransaction('test.userEmail');
+    return everyone().find(row => row.gymId === gym && row.userId === userId)?.email ?? null;
+  },
+};
+let clock: TestClock, worker: FakeJobs, email: FakeEmail, mailer: boolean, notice: CoverNotice, service: ReturnType<typeof createScheduleService>;
+beforeEach(() => {
+  clock = new TestClock('2026-03-01T00:00:00Z'); worker = new FakeJobs(clock); email = new FakeEmail(); mailer = true;
+  notice = createCoverNotice({ jobs: worker, accounts, scope: database.forGym, clock,
+    prepare: async () => mailer ? { email, origin, gymName: 'Harbor Gym' } : null });
+  createServerRegistry({ jobs: createCoverNoticeJobs(() => notice) }).registerJobs(worker, new Set());
+  service = createScheduleService({ scope: database.forGym, clock, coverNotice: notice });
+});
+const as = (name: Name) => ({ gymId, actor: { kind: 'user' as const, userId: people[name].userId! } });
+async function session(coach: Name = 'coachA') {
+  const row = await factory('classSessions', gymId, { name: 'Evening Fundamentals', startsAt, endsAt, coachId: people[coach].profileId });
+  await factory('classSessionPrograms', gymId, { sessionId: row.id, programId: program });
+  return row;
+}
+const drain = async () => { while (await worker.runNext()) { /* run every due job */ } };
+const sent = (sessionId: string) => database.forGym(gymId, tx => tx.select().from(auditEvents)
+  .where(and(eq(auditEvents.targetId, sessionId), eq(auditEvents.action, 'schedule.cover.notice_sent'))));
+const recipients = (to: string) => to.split(', ').sort();
+
+describe('the request email', () => {
+  it('reaches the other coaches, admins and owners once, with the class, its local time, the note and the link', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, { note: 'Away at a seminar' });
+    expect(worker.jobs).toEqual([expect.objectContaining({ name: coverNoticeJob, payload: { requestId: coverRequest!.id, kind: 'requested' },
+      options: expect.objectContaining({ gymId, timezone: 'America/New_York', idempotencyKey: `schedule.cover.requested:${coverRequest!.id}` }) })]);
+    await drain();
+    expect(email.messages).toHaveLength(1);
+    const [message] = email.messages;
+    // The owner, the admin (once, whatever the case) and coach B; never coach A, coach C (no login) or another gym's staff.
+    expect(recipients(message!.to)).toEqual(['admin@example.test', 'coach.b@example.test', 'owner@example.test']);
+    expect(message!.subject).toMatch(/^Cover needed: Evening Fundamentals on Mon, Mar 2, 2026 at 1:00\sPM$/u);
+    for (const part of [message!.text, message!.html]) {
+      expect(part).toContain('Coach A asked for someone to cover Evening Fundamentals');
+      expect(part).toContain('Their note: Away at a seminar');
+      expect(part).toContain(`${origin}/admin/schedule?session=${row.id}`);
+      expect(part).not.toContain('other.coach@example.test');
+    }
+    expect((await sent(row.id)).map(audit => audit.after)).toEqual([{ requestId: coverRequest!.id, kind: 'requested', recipients: 3 }]);
+  });
+  it('sends one message when the same job runs twice', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const context = { jobId: 'again', gymId, timezone: 'America/New_York', attempt: 2, clock };
+    await notice.send({ requestId: coverRequest!.id, kind: 'requested' }, context);
+    await Promise.all([notice.send({ requestId: coverRequest!.id, kind: 'requested' }, context),
+      notice.send({ requestId: coverRequest!.id, kind: 'requested' }, context)]);
+    expect(email.messages).toHaveLength(1);
+    expect(await sent(row.id)).toHaveLength(1);
+  });
+  it('sends nothing for a request withdrawn, or a session cancelled, before its job runs', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await service.withdrawCover(as('coachA'), row.id, { requestId: coverRequest!.id });
+    const cancelled = await session(), asked = await service.requestCover(as('coachA'), cancelled.id, {});
+    await service.changeSession(as('owner'), cancelled.id, 'cancel', { revision: asked.revision });
+    await drain();
+    expect(email.messages).toEqual([]);
+    expect(worker.jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+    expect([...await sent(row.id), ...await sent(cancelled.id)]).toEqual([]);
+  });
+  it('sends nothing once the class has started', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    clock.set(startsAt);
+    await drain();
+    expect(email.messages).toEqual([]);
+    expect(await sent(row.id)).toEqual([]);
+    expect(coverRequest).not.toBeNull();
+  });
+});
+
+describe('the cover email', () => {
+  it('tells the coach who asked who covers the class', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    await drain();
+    expect(email.messages).toHaveLength(2);
+    const message = email.messages[1]!;
+    expect(message.to).toBe('coach.a@example.test');
+    expect(message.subject).toBe('Coach B is covering Evening Fundamentals on Mon, Mar 2, 2026');
+    expect(message.text).toMatch(/Coach B is covering Evening Fundamentals on Mon, Mar 2, 2026 at 1:00\sPM/u);
+    expect(message.text).toContain(`${origin}/admin/schedule?session=${row.id}`);
+    expect((await sent(row.id)).map(audit => audit.after)).toEqual([
+      { requestId: coverRequest!.id, kind: 'requested', recipients: 3 }, { requestId: coverRequest!.id, kind: 'covered', recipients: 1 }]);
+  });
+  it('sends nothing, without an error, when the coach who asked has no login', async () => {
+    const row = await session('coachC'), { coverRequest } = await service.requestCover(as('admin'), row.id, {});
+    await drain();
+    await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    await drain();
+    // The request email still reaches everyone with a login; the cover email has nobody to go to.
+    expect(email.messages.map(message => recipients(message.to))).toEqual([
+      ['admin@example.test', 'coach.a@example.test', 'coach.b@example.test', 'owner@example.test']]);
+    expect(worker.jobs.map(job => [job.payload, job.status])).toEqual([
+      [{ requestId: coverRequest!.id, kind: 'requested' }, 'completed'], [{ requestId: coverRequest!.id, kind: 'covered' }, 'completed']]);
+  });
+  it('goes to the coach who asked when a swap hands their class to another coach', async () => {
+    const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachB.profileId, revision: asked.revision });
+    await drain();
+    expect(email.messages.map(message => [message.to, message.subject])).toEqual([
+      [expect.any(String), expect.stringMatching(/^Cover needed/u)],
+      ['coach.a@example.test', 'Coach B is covering Evening Fundamentals on Mon, Mar 2, 2026']]);
+  });
+  it('goes to the coach who asked when a full update gives their class another coach, and drops the request email it overtook', async () => {
+    const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
+    await service.updateSession(as('owner'), row.id, { name: row.name, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(),
+      coachId: people.coachB.profileId, capacity: null, notes: null, kind: 'class', programIds: [program], tagIds: [], revision: asked.revision });
+    await drain();
+    // The request was covered before its own email went, so only the cover email is sent.
+    expect(email.messages.map(message => message.to)).toEqual(['coach.a@example.test']);
+    expect(worker.jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+  });
+});
+
+describe('sending', () => {
+  it('completes without sending or retrying when the gym has no email settings', async () => {
+    mailer = false;
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    await drain();
+    expect(email.messages).toEqual([]);
+    expect(worker.jobs.map(job => [job.status, job.attempt])).toEqual([['completed', 1], ['completed', 1]]);
+    expect(await sent(row.id)).toEqual([]);
+  });
+  it('retries a refusal before acceptance, and never resends a message that may have been accepted', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    email.respondNext(new DeliveryError('not_accepted', 'Connection refused'));
+    await drain();
+    expect(worker.jobs[0]).toMatchObject({ status: 'queued', attempt: 1 });
+    expect(email.messages).toEqual([]);
+    clock.advance(1000);
+    await drain();
+    expect(worker.jobs[0]).toMatchObject({ status: 'completed', attempt: 2 });
+    expect(email.messages).toHaveLength(1);
+
+    await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    email.respondNext(new Error('Connection reset after DATA'));
+    await drain();
+    expect(worker.jobs[1]).toMatchObject({ status: 'completed', attempt: 1 });
+    await notice.send({ requestId: coverRequest!.id, kind: 'covered' }, { jobId: 'again', gymId, timezone: 'America/New_York', attempt: 2, clock });
+    expect(email.messages).toHaveLength(1);
+    expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested']);
+  });
+  it('commits the job with the change: a refused cover leaves no job', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await expect(service.coverSession(as('coachA'), row.id, { requestId: coverRequest!.id })).rejects.toMatchObject({ code: 'conflict' });
+    expect(worker.jobs.map(job => (job.payload as { kind: string }).kind)).toEqual(['requested']);
+    const [stored] = await database.forGym(gymId, tx => tx.select().from(classSessions).where(eq(classSessions.id, row.id)));
+    expect(stored!.coachId).toBe(people.coachA.profileId);
+  });
+});

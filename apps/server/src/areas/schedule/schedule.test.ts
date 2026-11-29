@@ -21,7 +21,7 @@ import type { CancellationNotice } from '../announcements/cancellation.js';
 import type { RestoreNotice } from '../announcements/restored.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
-const clock = new TestClock('2026-03-01T00:00:00Z'), service = createScheduleService({ scope: database.forGym, clock });
+const clock = new TestClock('2026-03-01T00:00:00Z'), service = createScheduleService({ scope: database.forGym, clock, coverNotice: { enqueue: async () => {} } });
 const gymA = uuidv7(), gymB = uuidv7(), context = (gymId = gymA) => ({ gymId, actor: { kind: 'system' as const } });
 let programA: string, programB: string, coachA: string, coachB: string, userId: string, routeCoach: string;
 beforeAll(async () => {

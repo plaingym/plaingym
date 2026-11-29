@@ -272,8 +272,9 @@ A job registered with `{ lane: 'notices' }` runs in a per-gym notices lane with
 its own cap (`notices: { perGymConcurrency? }`, default one). It holds member
 notices that must reach members before a class: the staff booking cancellation
 notice (`bookings.cancel_notice`), the class cancellation and restore notices
-(`announcements.cancellation`, `announcements.restore_notice`) and the private lesson
-cancellation notices (`privates.booking.cancel_notice`). A notice held by a
+(`announcements.cancellation`, `announcements.restore_notice`), the private lesson
+cancellation notices (`privates.booking.cancel_notice`) and the class cover emails to
+staff (`schedule.cover.notice`). A notice held by a
 slow mail server then holds only its own lane: the gym's waitlist promotions and
 other default-lane jobs, and its batch work, are claimed alongside it, and the
 gym's long batch job never holds its notices' lane. A gym runs one notice at a

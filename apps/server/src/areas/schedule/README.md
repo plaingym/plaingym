@@ -164,7 +164,16 @@ coach, or back to the requester, leaves it open. Cancelling a session withdraws 
 (`reason: 'session_cancelled'`), and a restore doesn't reopen it. Every session response, lists
 included, carries `coverRequest`: the open request (its ID, the requesting profile's ID and display
 name, the note and when it was made) or `null`. A list reads its page's requests in one query, and
-audit snapshots never include it. Materialization never creates or copies requests.
+audit snapshots never include it. Materialization never creates or copies requests. Each new
+request, and each cover (by **Cover this class**, a swap or an update), queues a
+`schedule.cover.notice` job in its own transaction (`cover.notices.ts`, which the runtime
+configures): a request emails the gym's owners, admins and coaches other than the requesting
+coach's login, in one message to them all, with the class, its date and time in the gym's
+timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
+still open and the class scheduled and not started; a cover emails the requesting coach's login
+naming who covers it. Each email goes at most once per request (keyed `schedule.cover.<kind>:<request
+ID>`), through the gym's own email settings, and writes `schedule.cover.notice_sent`; a gym with no
+email settings, or nobody to send to, sends nothing, and a withdrawal sends nothing.
 
 In the session dialog a class with an open request shows a **Needs cover** badge beside its status,
 who asked and when (a date in the gym's timezone), and the note; the calendar marks a scheduled
@@ -180,8 +189,8 @@ session has started and hides **Ask for cover** and **Cover this class**.
 links), opens that class's week and dialog; a class that can't be read leaves this week with "That
 class wasn't found." Closing the dialog drops the link from the address.
 
-The existing area route/job barrels load `schedule.routes.ts` and
-`schedule.jobs.ts`. Notification delivery uses the announcements area's
+The area's route barrel loads `schedule.routes.ts`, and its job barrel loads
+`schedule.jobs.ts` and `cover.notices.ts`. Notification delivery uses the announcements area's
 cancellation and restore notices, which the runtime configures (see its README); ordinary
 cancellation and restoring without a notice don't need them. The admin calendar
 renders enabled, permitted `sessionPanels` contributions without importing

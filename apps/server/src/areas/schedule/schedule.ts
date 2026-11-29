@@ -17,6 +17,7 @@ import { cancellationNotice, type CancellationNotice } from '../announcements/ca
 import { restoreNotice, type RestoreNotice } from '../announcements/restored.js';
 import { withJobTransaction } from '../../infra/jobs/index.js';
 import { createCoverService, openCoverRequest, openCoverRequests } from './cover.js';
+import type { CoverNotice } from './cover.notices.js';
 import type { ClassCoverRequest, CoverRequestAction, RequestCoverRequest } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/schedule/schedule.json' with { type: 'json' };
 
@@ -107,13 +108,13 @@ async function cancelledBySession(tx: Transaction, sessionId: string): Promise<B
   ];
 }
 export function createScheduleService(options: { scope?: typeof forGym; clock?: Clock; settings?: GymSettingsAccessor; cancellation?: Pick<CancellationNotice, 'enqueue'>;
-  restore?: Pick<RestoreNotice, 'enqueue'> } = {}) {
+  restore?: Pick<RestoreNotice, 'enqueue'>; coverNotice?: Pick<CoverNotice, 'enqueue'> } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? createGymSettingsAccessor({ scope });
   const audit = async (tx: Transaction, context: MutationContext, action: string, id: string, before: unknown, after: unknown) => {
     await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}), action: 'schedule.' + action, targetType: 'schedule', targetId: id, before, after, occurredAt: clock.now() });
   };
-  const cover = createCoverService({ scope, clock, audit, snapshot: sessionSnapshot,
+  const cover = createCoverService({ scope, clock, audit, snapshot: sessionSnapshot, ...(options.coverNotice ? { notice: options.coverNotice } : {}),
     respond: async (tx, gymId, row) => sessionView(tx, row, await readBookingRules(tx, gymId)) });
   /**
    * Gives a template's upcoming scheduled and cancelled sessions that still hold its previous capacity the new one,
@@ -315,7 +316,9 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     },
     async updateSession(context: MutationContext, id: string, input: UpdateClassSessionRequest) {
       const value = updateClassSessionRequestSchema.parse(input), { revision, programIds, tagIds, ...fields } = value;
-      return safe(() => scope(context.gymId, async (tx) => {
+      // A job transaction: closing a cover request queues the requesting coach's email with the change.
+      return safe(() => withJobTransaction(scope, context.gymId, async (transaction) => {
+        const { tx } = transaction;
         const [row] = await tx.select().from(classSessions).where(eq(classSessions.id, id)).for('update'); if (!row) missing();
         // A generated session keeps its occurrence key when moved, so materialization never recreates it.
         // One generated without a key (by the previous release) was never moved, so its current start is the key.
@@ -327,7 +330,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
         await mappings(tx, 'session', context.gymId, id, { programIds, tagIds }, clock.now()); const after = await sessionSnapshot(tx, afterRow);
         await audit(tx, context, 'session.updated', id, before, after);
-        await cover.afterCoachChange(tx, context, row, afterRow);
+        await cover.afterCoachChange(transaction, context, row, afterRow);
         return sessionResponse(after, rules, await openCoverRequest(tx, id));
       }));
     },
@@ -371,7 +374,8 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
       }
       const schema = kind === 'coach' ? swapSessionCoachRequestSchema : kind === 'notes' ? updateSessionNotesRequestSchema : updateSessionCapacityRequestSchema;
       const { revision, ...value } = schema.parse(input);
-      return safe(() => scope(context.gymId, async (tx) => {
+      return safe(() => withJobTransaction(scope, context.gymId, async (transaction) => {
+        const { tx } = transaction;
         // All session mutations share the row lock with attendance and booking changes.
         const [row] = await tx.select().from(classSessions).where(eq(classSessions.id, id)).for('update'); if (!row) missing();
         const before = await sessionSnapshot(tx, row);
@@ -381,7 +385,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const rules = await readBookingRules(tx, context.gymId);
         if (kind === 'capacity') await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
         const after = await sessionSnapshot(tx, afterRow); await audit(tx, context, 'session.' + kind, id, before, after);
-        if (kind === 'coach') await cover.afterCoachChange(tx, context, row, afterRow);
+        if (kind === 'coach') await cover.afterCoachChange(transaction, context, row, afterRow);
         return sessionResponse(after, rules, await openCoverRequest(tx, id));
       }));
     },

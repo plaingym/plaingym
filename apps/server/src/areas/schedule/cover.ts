@@ -5,7 +5,8 @@ import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
   type ClassCoverRequest, type ClassSession, type CoverRequestAction, type RequestCoverRequest } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
-import { withJobTransaction } from '../../infra/jobs/index.js';
+import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
+import { coverNotice, type CoverNotice } from './cover.notices.js';
 import messages from '../../../../../locales/en/schedule/cover.json' with { type: 'json' };
 
 const t = createTranslator({ 'schedule/cover': messages });
@@ -19,6 +20,8 @@ export interface CoverDependencies {
   snapshot: (tx: Transaction, row: SessionRow) => Promise<unknown>;
   /** The session's response, carrying its open cover request. */
   respond: (tx: Transaction, gymId: string, row: SessionRow) => Promise<ClassSession>;
+  /** The request and cover emails' job; the configured one by default. */
+  notice?: Pick<CoverNotice, 'enqueue'>;
 }
 
 function missing(): never { throw new AppError('not_found', 'Schedule record not found'); }
@@ -55,6 +58,8 @@ async function actorOf(tx: Transaction, context: MutationContext) {
  */
 export function createCoverService(deps: CoverDependencies) {
   const { scope, clock, audit } = deps;
+  const notify = (transaction: JobTransaction, requestId: string, kind: 'requested' | 'covered') =>
+    (deps.notice ?? coverNotice()).enqueue(transaction, { requestId, kind });
   const lockSession = async (tx: Transaction, id: string) => {
     const [row] = await tx.select().from(classSessions).where(eq(classSessions.id, id)).for('update');
     return row ?? missing();
@@ -68,11 +73,13 @@ export function createCoverService(deps: CoverDependencies) {
     if (row.status === 'cancelled') refuse('sessionCancelled', 'session_cancelled');
     if (row.startsAt <= clock.now()) refuse('sessionStarted', 'session_started');
   };
-  /** Closes the request as covered by `coveredBy`, in the caller's transaction. */
-  const markCovered = async (tx: Transaction, context: MutationContext, request: Pick<CoverRow, 'id' | 'sessionId'>, coveredBy: string, by: 'cover' | 'swap') => {
+  /** Closes the request as covered by `coveredBy`, in the caller's transaction, with the requesting coach's email. */
+  const markCovered = async (transaction: JobTransaction, context: MutationContext, request: Pick<CoverRow, 'id' | 'sessionId'>, coveredBy: string, by: 'cover' | 'swap') => {
+    const { tx } = transaction;
     await tx.update(classCoverRequests).set({ status: 'covered', coveredBy, resolvedAt: clock.now() })
       .where(and(eq(classCoverRequests.id, request.id), eq(classCoverRequests.status, 'open')));
     await audit(tx, context, 'cover.covered', request.sessionId, null, { requestId: request.id, coveredBy, by });
+    await notify(transaction, request.id, 'covered');
   };
   const openRow = async (tx: Transaction, sessionId: string) => {
     const [request] = await tx.select().from(classCoverRequests)
@@ -82,8 +89,8 @@ export function createCoverService(deps: CoverDependencies) {
   return {
     async requestCover(context: MutationContext, sessionId: string, input: RequestCoverRequest) {
       const value = requestCoverRequestSchema.parse(input), note = value.note?.trim() || null;
-      return withJobTransaction(scope, context.gymId, async ({ tx }) => {
-        const row = await lockSession(tx, sessionId), actor = await actorOf(tx, context);
+      return withJobTransaction(scope, context.gymId, async transaction => {
+        const { tx } = transaction, row = await lockSession(tx, sessionId), actor = await actorOf(tx, context);
         if (!actor.manager && !(actor.coach && actor.profileId !== null && actor.profileId === row.coachId))
           throw new AppError('forbidden', t('schedule/cover:requestForbidden'));
         assertUpcoming(row);
@@ -92,6 +99,7 @@ export function createCoverService(deps: CoverDependencies) {
         const [request] = await tx.insert(classCoverRequests).values({ gymId: context.gymId, sessionId, requestedBy: row.coachId, note,
           createdAt: clock.now() }).returning();
         await audit(tx, context, 'cover.requested', sessionId, null, { requestId: request!.id, requestedBy: row.coachId, note });
+        await notify(transaction, request!.id, 'requested');
         return deps.respond(tx, context.gymId, row);
       });
     },
@@ -109,8 +117,8 @@ export function createCoverService(deps: CoverDependencies) {
     },
     async coverSession(context: MutationContext, sessionId: string, input: CoverRequestAction) {
       const { requestId } = coverRequestActionSchema.parse(input);
-      return withJobTransaction(scope, context.gymId, async ({ tx }) => {
-        const row = await lockSession(tx, sessionId), request = await requestOf(tx, sessionId, requestId);
+      return withJobTransaction(scope, context.gymId, async transaction => {
+        const { tx } = transaction, row = await lockSession(tx, sessionId), request = await requestOf(tx, sessionId, requestId);
         if (request.status !== 'open') refuse('notOpen', 'cover_not_open');
         assertUpcoming(row);
         const { profileId } = await actorOf(tx, context);
@@ -121,18 +129,19 @@ export function createCoverService(deps: CoverDependencies) {
         const afterRow = assertRevised(await tx.update(classSessions).set({ coachId: profileId, revision: guard.next })
           .where(and(eq(classSessions.id, sessionId), guard.matches)).returning());
         await audit(tx, context, 'session.coach', sessionId, await deps.snapshot(tx, row), await deps.snapshot(tx, afterRow));
-        await markCovered(tx, context, request, profileId, 'cover');
+        await markCovered(transaction, context, request, profileId, 'cover');
         return deps.respond(tx, context.gymId, afterRow);
       });
     },
     /**
      * After a swap or a full update under the session lock: a coach change to a profile other than the requesting
-     * coach's closes the open request as covered by the new coach. A change to no coach, or back to the requester, leaves it.
+     * coach's closes the open request as covered by the new coach, and emails the requesting coach. A change to no coach,
+     * or back to the requester, leaves it.
      */
-    async afterCoachChange(tx: Transaction, context: MutationContext, before: SessionRow, after: SessionRow) {
+    async afterCoachChange(transaction: JobTransaction, context: MutationContext, before: SessionRow, after: SessionRow) {
       if (after.coachId === null || after.coachId === before.coachId) return;
-      const request = await openRow(tx, after.id);
-      if (request && request.requestedBy !== after.coachId) await markCovered(tx, context, request, after.coachId, 'swap');
+      const request = await openRow(transaction.tx, after.id);
+      if (request && request.requestedBy !== after.coachId) await markCovered(transaction, context, request, after.coachId, 'swap');
     },
     /** A cancellation, under the session lock, withdraws the session's open request; a restore doesn't reopen it. */
     async afterCancel(tx: Transaction, context: MutationContext, sessionId: string) {

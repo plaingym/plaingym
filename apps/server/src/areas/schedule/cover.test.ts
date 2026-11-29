@@ -17,7 +17,9 @@ import { createScheduleService } from './schedule.js';
 import { createScheduleRoutes } from './schedule.routes.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
-const clock = new TestClock('2026-03-01T00:00:00Z'), service = createScheduleService({ scope: database.forGym, clock });
+// The cover emails' job has its own tests (`cover.notices.test.ts`).
+const coverNotice = { enqueue: vi.fn(async () => {}) };
+const clock = new TestClock('2026-03-01T00:00:00Z'), service = createScheduleService({ scope: database.forGym, clock, coverNotice });
 const gymId = uuidv7(), tomorrow = { startsAt: new Date('2026-03-02T18:00:00Z'), endsAt: new Date('2026-03-02T19:00:00Z') };
 interface Staff { userId: string; profileId: string | null }
 type Name = 'coachA' | 'coachB' | 'coachC' | 'admin' | 'owner' | 'bare';
@@ -146,7 +148,7 @@ describe('covering a class', () => {
   });
   it('refuses to cover a cancelled or started session', async () => {
     const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
-    const later = new TestClock('2026-03-02T18:00:00Z'), started = createScheduleService({ scope: database.forGym, clock: later });
+    const later = new TestClock('2026-03-02T18:00:00Z'), started = createScheduleService({ scope: database.forGym, clock: later, coverNotice });
     await expect(started.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id })).rejects.toMatchObject(refused('conflict', 'session_started'));
     // A started session's request can still be withdrawn.
     expect((await started.withdrawCover(as('coachA'), row.id, { requestId: coverRequest!.id })).coverRequest).toBeNull();
