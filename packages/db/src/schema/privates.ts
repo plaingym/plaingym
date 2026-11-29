@@ -162,19 +162,22 @@ export const privateCreditEntries = pgTable('private_credit_entries', {
     foreignColumns: [t.gymId, t.memberId, t.id] }),
   foreignKey({ name: 'private_credit_entries_booking_fk', columns: [t.gymId, t.memberId, t.bookingId],
     foreignColumns: [privateBookings.gymId, privateBookings.memberId, privateBookings.id] }),
-  choice('private_credit_entries_kind_check', t.kind, ['grant', 'use', 'return', 'expire', 'reverse']),
+  // `reinstate` puts back exactly what a full refund's `reverse` took when that refund later failed.
+  choice('private_credit_entries_kind_check', t.kind, ['grant', 'use', 'return', 'expire', 'reverse', 'reinstate']),
   check('private_credit_entries_sign_check', sql`${t.credits} <> 0 and
     (${t.kind} <> 'grant' or ${t.credits} > 0) and (${t.kind} <> 'use' or ${t.credits} = -1) and
     (${t.kind} <> 'return' or ${t.credits} = 1) and (${t.kind} <> 'expire' or ${t.credits} < 0) and
-    (${t.kind} <> 'reverse' or ${t.credits} < 0)`),
+    (${t.kind} <> 'reverse' or ${t.credits} < 0) and (${t.kind} <> 'reinstate' or ${t.credits} > 0)`),
   check('private_credit_entries_lot_check', sql`(${t.lotId} is null) = (${t.kind} = 'grant')`),
   check('private_credit_entries_expiry_check', sql`${t.expiresAt} is null or ${t.lotId} is null`),
   check('private_credit_entries_source_check', sql`
-    (${t.kind} in ('grant', 'reverse') and ${t.saleId} is not null and ${t.bookingId} is null) or
+    (${t.kind} in ('grant', 'reverse', 'reinstate') and ${t.saleId} is not null and ${t.bookingId} is null) or
     (${t.kind} in ('use', 'return') and ${t.bookingId} is not null and ${t.saleId} is null) or
     (${t.kind} = 'expire' and ${t.saleId} is null and ${t.bookingId} is null)`),
   uniqueIndex('private_credit_entries_grant_sale_key').on(t.gymId, t.saleId).where(sql`${t.kind} = 'grant'`),
-  uniqueIndex('private_credit_entries_reverse_sale_key').on(t.gymId, t.saleId).where(sql`${t.kind} = 'reverse'`),
+  // A sale can be reversed again after a reinstatement: it stands reversed while it has more `reverse` than `reinstate`
+  // entries, counted under the invoice lock every writer takes.
+  index('private_credit_entries_refund_sale_idx').on(t.gymId, t.saleId).where(sql`${t.kind} in ('reverse', 'reinstate')`),
   uniqueIndex('private_credit_entries_use_booking_key').on(t.gymId, t.bookingId).where(sql`${t.kind} = 'use'`),
   uniqueIndex('private_credit_entries_return_booking_key').on(t.gymId, t.bookingId).where(sql`${t.kind} = 'return'`),
   uniqueIndex('private_credit_entries_expire_lot_key').on(t.gymId, t.lotId).where(sql`${t.kind} = 'expire'`),

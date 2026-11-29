@@ -473,9 +473,17 @@ recipients (owners and admins at runtime) that the payer was not refunded; a
 reversal's email says the refund had been reported successful. For a class pack
 sale whose full refund had already reversed unused credits, the email also names
 those credits, which staff add back by adjustment if the payer is still owed the
-pack. A class pack paid after its member was erased grants no credits and queues a
+pack. For a private lesson pack sale whose credits a reversal took back, the
+effect first puts the standing reversal back on the lot (`reinstatePrivateCredits`,
+when the invoice is no longer refunded in full and the member isn't erased; a replay
+writes nothing), then grants a pack whose credits were never granted
+(`createPrivatePackCredits().grant`, once). The email says how many private credits
+were taken back and whether they were put back, or that they had expired, only when
+this refund is the one that was reversed or it put them back. A class pack paid
+after its member was erased grants no credits and queues a
 `notice: 'credits_not_granted'` staff notice (once per sale) so staff can refund
-the payer. Any other reservation the app releases on its own (a system actor, with no
+the payer; a private lesson pack queues `notice: 'private_credits_not_granted'`,
+with its own text, the same way. Any other reservation the app releases on its own (a system actor, with no
 processor refund) once its 23-hour retry window has passed queues a
 `notice: 'refund_released'` staff notice naming the invoice and the amount, and saying
 the request never reached Stripe: staff last saw it pending, and the payer may still be

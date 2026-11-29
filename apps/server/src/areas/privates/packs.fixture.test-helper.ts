@@ -10,6 +10,7 @@ import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createMembershipService } from '../billing/memberships.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { createTransitionEffects } from '../billing/transitions/effects.js';
+import type { StaffNotice, TransitionNotice } from '../billing/transitions/notifications.js';
 import { effectCreated, type TransitionEffect } from '../billing/transitions/store.js';
 import { privatesFixture } from './fixture.test-helper.js';
 import { createPrivatePackCredits } from './packs.credits.js';
@@ -38,9 +39,10 @@ export async function packsFixture(database: Database, options: { timezone?: str
   const sales = createPrivatePackSalesService({ ...base, transitions });
   const provider = new FakePayments(f.gymId, clock);
   const afterInvoicePaid = vi.fn((gymId: string, invoiceId: string) => credits.grant(gymId, invoiceId));
+  const notifications = { receipt: vi.fn(async (_notice: TransitionNotice) => {}), dunning: vi.fn(async (_notice: TransitionNotice) => {}),
+    staffNotice: vi.fn(async (_notice: StaffNotice) => {}) };
   const effects = createTransitionEffects({ ...base, jobs: new FakeJobs(clock), transitions, memberships: createMembershipService(base),
-    payments: async () => provider, notifications: { receipt: vi.fn(async () => {}), dunning: vi.fn(async () => {}), staffNotice: vi.fn(async () => {}) },
-    retry: vi.fn(async () => {}), afterInvoicePaid });
+    payments: async () => provider, notifications, retry: vi.fn(async () => {}), afterInvoicePaid });
   const job = { jobId: uuidv7(), gymId: f.gymId, timezone, clock, attempt: 1 };
   /** Runs every recorded effect of a kind, as the effect job would. */
   async function run(kind: TransitionEffect['kind']) {
@@ -57,7 +59,7 @@ export async function packsFixture(database: Database, options: { timezone?: str
   const ledger = () => database.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.memberId, f.member.id)));
   const classLedger = () => database.forGym(f.gymId, tx => tx.select().from(classCreditEntries));
   const audits = (action: string) => database.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
-  return { ...f, clock, settings, pack, tax, user, context, base, transitions, credits, sales, effects, afterInvoicePaid, run, sell, pay,
+  return { ...f, clock, settings, pack, tax, user, context, base, transitions, credits, sales, effects, notifications, afterInvoicePaid, run, sell, pay,
     refund, ledger, classLedger, audits };
 }
 export type PacksFixture = Awaited<ReturnType<typeof packsFixture>>;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, isNotNull, isNull, sum } from 'drizzle-orm';
-import { members, privateBookings, privateCreditEntries, uuidv7, type Transaction } from '@plaingym/db';
+import { and, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
+import { auditEvents, members, privateBookings, privateCreditEntries, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { notFound } from '../../core/interfaces/common.js';
 
@@ -61,11 +61,33 @@ export async function spendPrivateCredit(tx: Transaction, input: { gymId: string
   return { outcome: 'spent', entry: entry! };
 }
 
+/** Audited on a cancelled booking whose credit wasn't returned because its lot's sale stood reversed. */
+export const privateCreditReturnWithheld = 'privates.credits.return_withheld';
+
+/**
+ * A private lesson pack sale's full-refund reversals: it stands reversed while it has more `reverse` than `reinstate`
+ * entries, and `outstanding` is what the standing reversal took (a reinstatement puts back exactly what its reversal took).
+ * Read it holding lockMemberPrivateCredits for the sale's member, which every writer of these entries holds (after the
+ * sale's invoice lock).
+ */
+export async function saleReversal(tx: Transaction, saleId: string) {
+  const rows = await tx.select().from(privateCreditEntries)
+    .where(and(eq(privateCreditEntries.saleId, saleId), inArray(privateCreditEntries.kind, ['reverse', 'reinstate'])));
+  const reverses = rows.filter(row => row.kind === 'reverse');
+  return { standing: reverses.length > rows.length - reverses.length, outstanding: -rows.reduce((total, row) => total + row.credits, 0),
+    reverse: reverses[0], reverses: reverses.length };
+}
+
+async function returnWithheld(tx: Transaction, bookingId: string) {
+  return (await tx.select({ id: auditEvents.id }).from(auditEvents)
+    .where(and(eq(auditEvents.action, privateCreditReturnWithheld), eq(auditEvents.targetId, bookingId)))).length > 0;
+}
+
 /**
  * Returns the credit a booking spent to the lot it came from: true when it came back, false when that lot's sale was
- * reversed (a refund took the money back, so the credit stays spent), `'expired'` when that lot has expired at `now`
- * (a credit given back to it could never be used, so nothing is written), and null when the booking spent none. Call
- * it holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
+ * reversed and not put back (a refund took the money back, so the credit stays spent), `'expired'` when that lot has
+ * expired at `now` (a credit given back to it could never be used, so nothing is written), and null when the booking
+ * spent none. Call it holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
  * call writes nothing and gives the first answer.
  */
 export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date }): Promise<boolean | 'expired' | null> {
@@ -75,10 +97,13 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
   if (moves.some(row => row.kind === 'return')) return true;
   const [lot] = await tx.select({ saleId: privateCreditEntries.saleId, expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
     .where(and(eq(privateCreditEntries.id, use.lotId!), eq(privateCreditEntries.memberId, use.memberId), isNull(privateCreditEntries.lotId)));
-  if (lot?.saleId) {
-    const [reversed] = await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(and(
-      eq(privateCreditEntries.memberId, use.memberId), eq(privateCreditEntries.saleId, lot.saleId), eq(privateCreditEntries.kind, 'reverse')));
-    if (reversed) return false;
+  // A reversal put back after its refund failed no longer takes the money back, so the credit returns. While it stands,
+  // the credit is withheld, once per booking: a later reinstatement gives it back.
+  if (lot?.saleId && (await saleReversal(tx, lot.saleId)).standing) {
+    if (!await returnWithheld(tx, input.bookingId)) await writeAudit(tx, { gymId: input.gymId, actorKind: 'system',
+      action: privateCreditReturnWithheld, targetType: 'private_booking', targetId: input.bookingId,
+      after: { lotId: use.lotId, saleId: lot.saleId }, occurredAt: input.now, createdAt: input.now });
+    return false;
   }
   // Unusable from its exact expiry instant, as usablePrivateLots counts it, whether or not the expiry job has run.
   if (lot?.expiresAt && lot.expiresAt <= input.now) return 'expired';

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gt, inArray, isNull, lte, notExists, notInArray, sum } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, notInArray, sum } from 'drizzle-orm';
 import { auditEvents, forGym, invoices, privateCreditEntries, privateLessonPackSales, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -19,19 +19,23 @@ async function remainders(tx: Transaction, lots: readonly { id: string; credits:
 }
 
 /**
- * A page of sales, after `cursor`, whose invoice is refunded in full and which have no `reverse` entry, and of those the ones
- * with work left: credits left on their lot, or no reversal audit yet. A credit given back to a lot after a reversal that
- * found none left makes its sale due again.
+ * A page of sales, after `cursor`, whose invoice is refunded in full, and of those the ones with no standing reversal (no
+ * more `reverse` than `reinstate` entries) and work left: credits left on their lot, or no reversal audit yet. A credit
+ * given back to a lot after a reversal that found none left, or a reversal put back after its refund failed, makes its
+ * sale due again.
  */
 export async function reversalCandidates(tx: Transaction, cursor?: string) {
   const sales = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales)
     .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
-    .where(and(eq(invoices.status, 'refunded'), cursor ? gt(privateLessonPackSales.id, cursor) : undefined,
-      notExists(tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries)
-        .where(and(eq(privateCreditEntries.saleId, privateLessonPackSales.id), eq(privateCreditEntries.kind, 'reverse'))))))
+    .where(and(eq(invoices.status, 'refunded'), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
     .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
   if (!sales.length) return { last: undefined, due: [] };
-  const ids = sales.map(sale => sale.id);
+  const pairs = new Map<string, number>();
+  for (const row of await tx.select({ saleId: privateCreditEntries.saleId, kind: privateCreditEntries.kind }).from(privateCreditEntries)
+    .where(and(inArray(privateCreditEntries.saleId, sales.map(sale => sale.id)), inArray(privateCreditEntries.kind, ['reverse', 'reinstate']))))
+    pairs.set(row.saleId!, (pairs.get(row.saleId!) ?? 0) + (row.kind === 'reverse' ? 1 : -1));
+  const ids = sales.map(sale => sale.id).filter(id => (pairs.get(id) ?? 0) <= 0);
+  if (!ids.length) return { last: sales.at(-1)!.id, due: [] };
   const grants = await tx.select({ id: privateCreditEntries.id, saleId: privateCreditEntries.saleId, credits: privateCreditEntries.credits })
     .from(privateCreditEntries).where(and(inArray(privateCreditEntries.saleId, ids), eq(privateCreditEntries.kind, 'grant')));
   const left = await remainders(tx, grants);
@@ -41,7 +45,7 @@ export async function reversalCandidates(tx: Transaction, cursor?: string) {
     const grant = grants.find(row => row.saleId === id);
     return (grant !== undefined && left.get(grant.id)! > 0) || !audited.has(id);
   });
-  return { last: ids.at(-1), due };
+  return { last: sales.at(-1)!.id, due };
 }
 
 /**

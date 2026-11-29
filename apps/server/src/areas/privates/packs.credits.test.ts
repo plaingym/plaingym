@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { invoices, members } from '@plaingym/db';
+import { invoices, leads, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { drawCredits, lockMemberCredits, usableLots } from '../billing/packs/ledger.js';
-import { lockMemberPrivateCredits, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
+import { effectCreated, lockInvoice, type TransitionEffect } from '../billing/transitions/store.js';
+import { lockMemberPrivateCredits, privateCreditReturnWithheld, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
 import { packsFixture, type PacksFixture } from './packs.fixture.test-helper.js';
-import { privateCreditsNotGranted, privateCreditsReversed } from './packs.credits.js';
+import { privateCreditsNotGranted, privateCreditsReinstated, privateCreditsReversed, reinstatePrivateCredits } from './packs.credits.js';
 import { createPrivatePackReversal } from './packs.jobs.js';
 
 const database = useTestDatabase();
@@ -35,6 +36,24 @@ async function spend(f: PacksFixture, count: number) {
 const balance = async (f: PacksFixture) => (await database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, f.type.id, f.clock.now())))
   .reduce((total, lot) => total + lot.remaining, 0);
 const reverse = (f: PacksFixture) => createPrivatePackReversal(f.base).run(f.gymId);
+const status = async (f: PacksFixture, invoiceId: string) =>
+  (await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, invoiceId))))[0]!.status;
+const cardPayment = (f: PacksFixture, invoice: { id: string; amountCents: number }, paymentId: string) => ({ invoiceId: invoice.id, paymentId,
+  amountCents: invoice.amountCents, currency: 'USD', paidAt: f.clock.now().toISOString(), method: 'card' as const,
+  paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7() });
+/** Sells the fixture's pack, pays it by card and runs the paid effect. */
+async function cardBought(f: PacksFixture) {
+  const invoice = await f.sell(), paymentId = uuidv7();
+  await f.transitions.cardSucceeded(f.context, cardPayment(f, invoice, paymentId));
+  await f.run('activate_memberships');
+  return { invoice, paymentId };
+}
+/** A processor refund of the whole invoice, reported successful. */
+const processorRefund = (invoice: { id: string; amountCents: number }, paymentId: string) => ({ invoiceId: invoice.id, paymentId,
+  refundId: uuidv7(), amountCents: invoice.amountCents, currency: 'USD', status: 'succeeded' as const, processorId: 're_' + uuidv7() });
+/** The staff notices the effects sent for `reason`. */
+const staffNotices = (f: PacksFixture, reason: string) => f.notifications.staffNotice.mock.calls
+  .map(([notice]) => notice as unknown as Record<string, unknown>).filter(notice => notice.reason === reason);
 
 describe('private lesson pack credits', () => {
   it('grants a paid sale\'s lessons once to its member, however often the paid effect or the grant runs', async () => {
@@ -77,6 +96,213 @@ describe('private lesson pack credits', () => {
     await f.credits.grant(f.gymId, invoice.id);
     expect(await f.ledger()).toEqual([]);
     expect(await f.audits(privateCreditsNotGranted)).toMatchObject([{ targetType: 'private_lesson_pack_sale', after: { invoiceId: invoice.id, lessons: 5 } }]);
+  });
+
+  it('tells staff once about an erased member\'s paid sale, with its own text', async () => {
+    const f = await packsFixture(database), invoice = await f.sell();
+    await database.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, f.member.id)));
+    await f.pay(invoice.id, invoice.amountCents);
+    await f.run('activate_memberships');
+    await f.credits.grant(f.gymId, invoice.id);
+    const notices = async () => (await f.audits(effectCreated))
+      .filter(row => (row.after as TransitionEffect).notice === 'private_credits_not_granted');
+    expect(await notices()).toMatchObject([{ after: { kind: 'staff_notice', invoiceId: invoice.id } }]);
+    await f.run('staff_notice');
+    await f.run('staff_notice');
+    await f.credits.grant(f.gymId, invoice.id);
+    expect(await notices()).toHaveLength(1);
+    expect(staffNotices(f, 'private_credits_not_granted')).toMatchObject([{ credits: 5, invoice: { id: invoice.id } }]);
+  });
+
+  it('marks a prospect\'s lead won once when their pack is paid', async () => {
+    const f = await packsFixture(database);
+    await database.forGym(f.gymId, tx => tx.update(members).set({ status: 'prospect' }).where(eq(members.id, f.member.id)));
+    const { invoice } = await bought(f);
+    await f.credits.grant(f.gymId, invoice.id);
+    await f.run('activate_memberships');
+    expect(await database.forGym(f.gymId, tx => tx.select().from(leads).where(eq(leads.memberId, f.member.id))))
+      .toMatchObject([{ stage: 'won', wonAt: f.clock.now() }]);
+    expect((await f.audits('lead.stage_changed')).filter(row => (row.after as { stage: string }).stage === 'won')).toHaveLength(1);
+  });
+
+  it('puts back once what a full refund took when that refund later fails, and names the credits in the notice', async () => {
+    const f = await packsFixture(database), invoice = await f.sell(), paymentId = uuidv7();
+    await f.transitions.cardSucceeded(f.context, { invoiceId: invoice.id, paymentId, amountCents: invoice.amountCents, currency: 'USD',
+      paidAt: f.clock.now().toISOString(), method: 'card', paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7() });
+    await f.run('activate_memberships');
+    const [booking] = await spend(f, 1);
+    const refund = { invoiceId: invoice.id, paymentId, refundId: uuidv7(), amountCents: invoice.amountCents, currency: 'USD',
+      status: 'succeeded' as const, processorId: 're_' + uuidv7() };
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    expect((await f.ledger()).filter(row => row.kind === 'reverse')).toMatchObject([{ credits: -4 }]);
+    const giveBack = () => database.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      return returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking!.id, now: f.clock.now() });
+    });
+    expect(await balance(f)).toBe(0);
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    const status = async () => (await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, invoice.id))))[0]!.status;
+    expect(await status()).toBe('paid');
+    await f.run('staff_notice');
+    const grant = (await f.ledger()).find(row => row.kind === 'grant')!;
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate'))
+      .toMatchObject([{ credits: 4, lotId: grant.id, saleId: grant.saleId, lessonTypeId: f.type.id, createdAt: f.clock.now() }]);
+    expect(await balance(f)).toBe(4);
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ actorKind: 'system', targetType: 'private_lesson_pack_sale',
+      targetId: grant.saleId, after: { invoiceId: invoice.id, lotId: grant.id, credits: 4 } }]);
+    expect(staffNotices(f, 'refund_failed')).toMatchObject([{ reversed: true, privateCredits: { credits: 4, reinstated: true } }]);
+    expect(staffNotices(f, 'refund_failed')[0]).not.toHaveProperty('reversedCredits');
+    // Replaying the effect, the reinstatement, the grant or the reversal sweep changes nothing.
+    const before = await f.ledger();
+    await f.run('staff_notice');
+    await database.forGym(f.gymId, async tx => {
+      const locked = await lockInvoice(tx, invoice.id);
+      expect(await reinstatePrivateCredits(tx, f.gymId, f.clock, locked, refund.refundId)).toEqual({ credits: 4, reinstated: true, expired: false });
+      expect(await reinstatePrivateCredits(tx, f.gymId, f.clock, locked)).toBeUndefined();
+    });
+    await f.credits.grant(f.gymId, invoice.id);
+    expect(await reverse(f)).toBe(0);
+    expect(await f.ledger()).toEqual(before);
+    expect(await f.audits(privateCreditsReinstated)).toHaveLength(1);
+    expect(await balance(f)).toBe(4);
+    // The credit used before the reversal stayed used; with the payment kept, a cancelled lesson gives it back once.
+    expect(await giveBack()).toBe(true);
+    expect(await giveBack()).toBe(true);
+    expect(await balance(f)).toBe(5);
+    // A later refund that never succeeded took nothing: its notice names no private credits.
+    await f.transitions.refund(f.context, { ...refund, refundId: uuidv7(), amountCents: 1000, status: 'failed', processorId: 're_' + uuidv7() });
+    await f.run('staff_notice');
+    expect(staffNotices(f, 'refund_failed')).toHaveLength(2);
+    expect(staffNotices(f, 'refund_failed')[1]).not.toHaveProperty('privateCredits');
+    expect(await f.audits(privateCreditsReinstated)).toHaveLength(1);
+  });
+
+  it('reverses again when the payer is refunded in full after a reinstatement, and puts that back if it fails too', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    await spend(f, 1);
+    const first = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, first);
+    expect(await reverse(f)).toBe(1);
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, { ...first, status: 'failed' });
+    await f.run('staff_notice');
+    expect(await balance(f)).toBe(4);
+    // Staff refund the payer another way: the sale is refunded in full again, so the sweep takes the credits again.
+    f.clock.advance(60_000);
+    const second = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, second);
+    expect(await status(f, invoice.id)).toBe('refunded');
+    expect(await reverse(f)).toBe(1);
+    expect(await reverse(f)).toBe(0);
+    expect(await balance(f)).toBe(0);
+    const kinds = async () => (await f.ledger()).filter(row => row.kind === 'reverse' || row.kind === 'reinstate')
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(row => row.kind);
+    expect(await kinds()).toEqual(['reverse', 'reinstate', 'reverse']);
+    // While that reversal stands, a grant writes nothing.
+    await f.credits.grant(f.gymId, invoice.id);
+    expect((await f.ledger()).filter(row => row.kind === 'grant')).toHaveLength(1);
+    // That refund fails as well: the second reversal is put back, once.
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, { ...second, status: 'failed' });
+    await f.run('staff_notice');
+    await f.run('staff_notice');
+    expect(await kinds()).toEqual(['reverse', 'reinstate', 'reverse', 'reinstate']);
+    expect(await balance(f)).toBe(4);
+    expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 4, reinstated: true } },
+      { privateCredits: { credits: 4, reinstated: true } }]);
+    expect((await f.audits(privateCreditsReinstated)).map(row => (row.after as { refundId: string }).refundId).sort())
+      .toEqual([first.refundId, second.refundId].sort());
+  });
+
+  it('gives back with the reinstatement the credit of a lesson cancelled while the reversal stood', async () => {
+    const f = await packsFixture(database), { invoice, paymentId } = await cardBought(f);
+    const [booking] = await spend(f, 1);
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    const giveBack = () => database.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      return returnPrivateCredit(tx, { gymId: f.gymId, bookingId: booking!.id, now: f.clock.now() });
+    });
+    // Cancelled while the reversal stands: the credit is withheld, recorded once.
+    expect(await giveBack()).toBe(false);
+    expect(await giveBack()).toBe(false);
+    expect(await f.audits(privateCreditReturnWithheld)).toMatchObject([{ targetType: 'private_booking', targetId: booking!.id }]);
+    expect(await balance(f)).toBe(0);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    await f.run('staff_notice');
+    expect(await balance(f)).toBe(5);
+    expect((await f.ledger()).filter(row => row.kind === 'return')).toMatchObject([{ bookingId: booking!.id, credits: 1 }]);
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { credits: 4, returned: 1, expired: false } }]);
+    // The booking's credit came back once.
+    expect(await giveBack()).toBe(true);
+    await f.run('staff_notice');
+    expect(await balance(f)).toBe(5);
+  });
+
+  it('grants the pack when a full refund that ran before the grant fails', async () => {
+    const f = await packsFixture(database), invoice = await f.sell(), paymentId = uuidv7();
+    await f.transitions.cardSucceeded(f.context, cardPayment(f, invoice, paymentId));
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    await f.run('activate_memberships');
+    expect(await reverse(f)).toBe(0);
+    expect(await f.audits(privateCreditsReversed)).toMatchObject([{ after: { credits: 0, entryId: null, lotId: null } }]);
+    expect(await f.ledger()).toEqual([]);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    expect(await status(f, invoice.id)).toBe('paid');
+    await f.run('staff_notice');
+    await f.run('staff_notice');
+    await f.credits.grant(f.gymId, invoice.id);
+    expect((await f.ledger()).map(row => row.kind)).toEqual(['grant']);
+    expect(await balance(f)).toBe(5);
+    expect(staffNotices(f, 'refund_failed')).toHaveLength(1);
+    expect(staffNotices(f, 'refund_failed')[0]).not.toHaveProperty('privateCredits');
+  });
+
+  it('says the credits had expired when the lot expired before the reinstatement', async () => {
+    const f = await packsFixture(database, { expiryDays: 30 }), { invoice, paymentId } = await cardBought(f);
+    await spend(f, 1);
+    const refund = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    f.clock.advance(31 * 86_400_000);
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    await f.run('staff_notice');
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate')).toMatchObject([{ credits: 4 }]);
+    expect(await balance(f)).toBe(0);
+    expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 4, reinstated: true, expired: true } }]);
+    expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { credits: 4, expired: true } }]);
+  });
+
+  it('puts nothing back for a failed refund that took no credits, or for a member erased since', async () => {
+    const f = await packsFixture(database), invoice = await f.sell(), paymentId = uuidv7();
+    await f.transitions.cardSucceeded(f.context, { invoiceId: invoice.id, paymentId, amountCents: invoice.amountCents, currency: 'USD',
+      paidAt: f.clock.now().toISOString(), method: 'card', paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7() });
+    await f.run('activate_memberships');
+    const refund = { invoiceId: invoice.id, paymentId, refundId: uuidv7(), amountCents: invoice.amountCents, currency: 'USD',
+      status: 'succeeded' as const, processorId: 're_' + uuidv7() };
+    await f.transitions.refund(f.context, refund);
+    expect(await reverse(f)).toBe(1);
+    await database.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, f.member.id)));
+    await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+    await f.run('staff_notice');
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate')).toEqual([]);
+    expect(await f.audits(privateCreditsReinstated)).toEqual([]);
+    expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 5, reinstated: false } }]);
+    // A refund that failed before it ever succeeded reversed nothing, so the notice names no private credits.
+    const g = await packsFixture(database), other = await g.sell(), otherPayment = uuidv7();
+    await g.transitions.cardSucceeded(g.context, { invoiceId: other.id, paymentId: otherPayment, amountCents: other.amountCents, currency: 'USD',
+      paidAt: g.clock.now().toISOString(), method: 'card', paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7() });
+    await g.run('activate_memberships');
+    await g.transitions.refund(g.context, { invoiceId: other.id, paymentId: otherPayment, refundId: uuidv7(), amountCents: other.amountCents,
+      currency: 'USD', status: 'failed', processorId: 're_' + uuidv7() });
+    await g.run('staff_notice');
+    expect(staffNotices(g, 'refund_failed')).toHaveLength(1);
+    expect(staffNotices(g, 'refund_failed')[0]).not.toHaveProperty('privateCredits');
+    expect((await g.ledger()).map(row => row.kind)).toEqual(['grant']);
   });
 
   it('takes back what is left after a full refund within one run, once, and keeps used credits used', async () => {

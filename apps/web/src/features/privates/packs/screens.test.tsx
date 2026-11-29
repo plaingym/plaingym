@@ -22,8 +22,10 @@ const pack: PrivatePack = { id: id(2), lessonTypeId: id(20), lessonTypeName: 'On
 const credits = { data: { memberId: id(3), balances: [{ lessonTypeId: id(20), lessonTypeName: 'One-to-one', balance: 3 }],
   lots: [{ id: id(5), lessonTypeId: id(20), remaining: 3, expiresAt: '2027-05-30T04:00:00Z', createdAt, saleId: id(6), invoiceId: id(9), invoiceNumber: 42 }],
   entries: [{ id: id(7), memberId: id(3), lessonTypeId: id(20), kind: 'use' as const, credits: -1, lotId: id(5), saleId: null, bookingId: id(8),
-    expiresAt: null, createdBy: null, createdAt, invoiceId: id(9), invoiceNumber: 42 }] },
-  pagination: { limit: 25, offset: 0, total: 1 } };
+    expiresAt: null, createdBy: null, createdAt, invoiceId: id(9), invoiceNumber: 42 },
+  { id: id(12), memberId: id(3), lessonTypeId: id(20), kind: 'reinstate' as const, credits: 4, lotId: id(5), saleId: id(6), bookingId: null,
+    expiresAt: null, createdBy: null, createdAt, invoiceId: null, invoiceNumber: null }] },
+  pagination: { limit: 25, offset: 0, total: 2 } };
 function client() {
   return { ...privatePacksClient, packs: vi.fn(async () => [pack]), taxes: vi.fn(async () => []), credits: vi.fn(async () => credits),
     lessonTypes: vi.fn(async () => [{ id: id(20), name: 'One-to-one', active: true }, { id: id(21), name: 'Old type', active: false }]),
@@ -105,6 +107,7 @@ it('shows a member\'s credits per lesson type, their lots and history, and sells
   expect(await screen.findByText('One-to-one: 3 left')).toBeDefined();
   expect(screen.getByText('One-to-one · 3 left')).toBeDefined();
   expect(screen.getByText(/Lesson booked · One-to-one · -1/)).toBeDefined();
+  expect(screen.getByText(/Refund reversal put back · One-to-one · 4/)).toBeDefined();
   expect(screen.getAllByRole('button', { name: 'Invoice #42' })).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: 'Sell a pack' }));
   const dialog = await screen.findByRole('dialog', { name: 'Sell a pack' });

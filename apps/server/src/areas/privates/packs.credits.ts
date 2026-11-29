@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
-import { forGym, invoices, privateCreditEntries, privateLessonPackSales, privateLessonTypes, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, forGym, invoices, privateCreditEntries, privateLessonPackSales, privateLessonTypes, uuidv7, type Transaction } from '@plaingym/db';
 import * as c from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
+import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import type { CatalogOptions } from '../billing/catalog.js';
-import { audit, lockInvoice, recorded, systemContext as system } from '../billing/transitions/store.js';
-import { lockMemberPrivateCredits, type PrivateCreditEntry } from './credits.js';
+import { audit, effect, lockInvoice, recorded, systemContext as system, type InvoiceRow } from '../billing/transitions/store.js';
+import { markLeadWon } from '../leads/stages.js';
+import { lockMemberPrivateCredits, privateCreditReturnWithheld, saleReversal, type PrivateCreditEntry } from './credits.js';
 
 /** Audited once per sale whose member was erased before it was paid: staff refund the payer. */
 export const privateCreditsNotGranted = 'privates.credits.not_granted';
 /** Audited on the sale for every reversal after a full refund, also one that found no credits left to take back. */
 export const privateCreditsReversed = 'privates.credits.reversed';
+/** Audited on the sale each time a failed full refund's standing reversal is put back on its lot. */
+export const privateCreditsReinstated = 'privates.credits.reinstated';
 type Lot = PrivateCreditEntry & { remaining: number; expired: boolean };
 
 /** Every lot of the member (any lesson type), with what is left of it and whether its one expiry entry was written. */
@@ -31,11 +35,68 @@ export async function privateLots(tx: Transaction, memberId: string): Promise<Lo
     .sort((a, b) => (a.expiresAt?.getTime() ?? Infinity) - (b.expiresAt?.getTime() ?? Infinity)
       || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
 }
-/** A full refund took the sale's credits back, or found none left to take: either way a later grant writes nothing. */
-async function reversed(tx: Transaction, saleId: string) {
-  const [entry] = await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries)
-    .where(and(eq(privateCreditEntries.saleId, saleId), eq(privateCreditEntries.kind, 'reverse')));
-  return Boolean(entry ?? await recorded(tx, privateCreditsReversed, saleId));
+/**
+ * What a failed full refund's reversal took back from a sale's lot, whether it has been put back, and whether that lot had
+ * expired when it was (the credits are back on it but can't be used).
+ */
+export interface PrivateRefundCredits { credits: number; reinstated: boolean; expired?: boolean }
+type ReinstatedAudit = { refundId?: string | null; credits: number; expired?: boolean };
+
+/**
+ * After a full refund that reversed a private lesson pack sale's credits fails and its invoice is no longer refunded in
+ * full, puts the standing reversal back on the sale's lot: one `reinstate` entry of exactly what it took, and the
+ * `privates.credits.reinstated` audit (with `refundId`, the failed refund). A sale reversed again later can be put back
+ * again. Credits used before the reversal stay used; a lesson cancelled while it stood gets the credit it was refused
+ * (`privates.credits.return_withheld`), unless the lot has expired. A member erased since gets nothing back. The caller
+ * holds the invoice lock (the member lock comes second). Answers what the standing reversal took and that it stays, what
+ * this call put back, what an earlier run for the same `refundId` put back (a replay), or nothing.
+ */
+export async function reinstatePrivateCredits(tx: Transaction, gymId: string, clock: Clock, invoice: InvoiceRow, refundId?: string)
+  : Promise<PrivateRefundCredits | undefined> {
+  const [sale] = await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id));
+  if (!sale) return undefined;
+  const member = await lockMemberPrivateCredits(tx, sale.memberId);
+  const reversal = await saleReversal(tx, sale.id);
+  if (!reversal.standing) {
+    if (!refundId) return undefined;
+    const done = (await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
+      eq(auditEvents.action, privateCreditsReinstated), eq(auditEvents.targetId, sale.id))))
+      .map(row => row.after as ReinstatedAudit).find(after => after.refundId === refundId);
+    return done ? { credits: done.credits, reinstated: true, expired: done.expired ?? false } : undefined;
+  }
+  const reverse = reversal.reverse!, credits = reversal.outstanding, lotId = reverse.lotId!;
+  if (!['paid', 'partially_refunded'].includes(invoice.status) || member.anonymizedAt) return { credits, reinstated: false };
+  const now = clock.now();
+  const [lot] = await tx.select({ expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
+    .where(eq(privateCreditEntries.id, lotId));
+  // Unusable from its exact expiry instant, as usablePrivateLots counts it: the nightly expiry takes what is put back.
+  const expired = Boolean(lot?.expiresAt && lot.expiresAt <= now);
+  const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(now.getTime()), gymId, memberId: sale.memberId,
+    lessonTypeId: reverse.lessonTypeId, kind: 'reinstate', credits, lotId, saleId: sale.id, createdAt: now }).returning();
+  const returned = expired ? 0 : await returnWithheldCredits(tx, gymId, lotId, now);
+  await audit(tx, system(gymId), clock, privateCreditsReinstated, 'private_lesson_pack_sale', sale.id,
+    { invoiceId: invoice.id, refundId: refundId ?? null, lotId, entryId: entry!.id, credits, returned, expired });
+  return { credits, reinstated: true, expired };
+}
+
+/** Writes the `return` each lesson cancelled while the lot's sale stood reversed was refused. Answers how many it wrote. */
+async function returnWithheldCredits(tx: Transaction, gymId: string, lotId: string, now: Date) {
+  const moves = await tx.select().from(privateCreditEntries)
+    .where(and(eq(privateCreditEntries.lotId, lotId), inArray(privateCreditEntries.kind, ['use', 'return'])));
+  const returnedBookings = new Set(moves.filter(row => row.kind === 'return').map(row => row.bookingId));
+  const open = moves.filter(row => row.kind === 'use' && !returnedBookings.has(row.bookingId));
+  if (!open.length) return 0;
+  const withheld = new Set((await tx.select({ bookingId: auditEvents.targetId }).from(auditEvents).where(and(
+    eq(auditEvents.action, privateCreditReturnWithheld), inArray(auditEvents.targetId, open.map(row => row.bookingId!)))))
+    .map(row => row.bookingId));
+  let written = 0;
+  for (const use of open.filter(row => withheld.has(row.bookingId!))) {
+    const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(now.getTime()), gymId, memberId: use.memberId,
+      lessonTypeId: use.lessonTypeId, kind: 'return', credits: 1, lotId, bookingId: use.bookingId, createdAt: now })
+      .onConflictDoNothing().returning();
+    if (entry) written++;
+  }
+  return written;
 }
 
 /**
@@ -61,13 +122,17 @@ export function createPrivatePackCredits(options: CatalogOptions = {}) {
         const sale = (await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)))[0];
         if (!sale) return;
         const member = await lockMemberPrivateCredits(tx, sale.memberId);
-        // A failed full refund can return the invoice to paid; credits a reversal already settled stay settled.
-        if (await reversed(tx, sale.id)) return;
+        // A failed full refund can return the invoice to paid: its staff notice effect puts a standing reversal back
+        // (`reinstatePrivateCredits`), so a grant never writes reversed credits a second time. A reversal that found no
+        // lot wrote no entry, so it doesn't block the grant once the invoice is paid again.
+        if ((await saleReversal(tx, sale.id)).standing) return;
         if (!invoice.paidAt) throw new Error('Paid private lesson pack invoice has no payment time');
+        // A member erased before the pack was paid can't use credits: staff are told, once, so they can refund the payer.
         if (member.anonymizedAt) {
           if (await recorded(tx, privateCreditsNotGranted, sale.id)) return;
           await audit(tx, system(gymId), clock, privateCreditsNotGranted, 'private_lesson_pack_sale', sale.id,
             { invoiceId: invoice.id, lessonTypeId: sale.lessonTypeId, lessons: sale.lessons });
+          await effect(tx, system(gymId), clock, { kind: 'staff_notice', notice: 'private_credits_not_granted', invoiceId: invoice.id });
           return;
         }
         // Expiry counts from the later of the payment's local date and the grant's, so a backdated payment never grants
@@ -78,12 +143,16 @@ export function createPrivatePackCredits(options: CatalogOptions = {}) {
         const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(now.getTime()), gymId, memberId: sale.memberId,
           lessonTypeId: sale.lessonTypeId, kind: 'grant', credits: sale.lessons, saleId: sale.id, expiresAt, createdAt: now })
           .onConflictDoNothing().returning();
-        if (entry) await audit(tx, system(gymId), clock, 'privates.credits.granted', 'private_credit_entry', entry.id, entry);
+        if (!entry) return;
+        await audit(tx, system(gymId), clock, 'privates.credits.granted', 'private_credit_entry', entry.id, entry);
+        // A paid pack is a purchase, as a class pack is: the buyer's lead is won.
+        await markLeadWon(tx, { gymId, memberId: sale.memberId, actor: { kind: 'system' }, now });
       });
     },
     /**
-     * After a sale's invoice is refunded in full, takes back what is left of its lot: one `reverse` entry, at most once. Used
-     * and expired credits stay used. With nothing left it writes no entry, only the audit (once). Answers 1 when it reversed.
+     * After a sale's invoice is refunded in full, takes back what is left of its lot: one `reverse` entry, unless a reversal
+     * already stands (one put back after its refund failed doesn't, so a later full refund reverses again). Used and expired
+     * credits stay used. With nothing left it writes no entry, only the audit (once). Answers 1 when it reversed.
      */
     async reverse(gymId: string, saleId: string) {
       return scope(gymId, async tx => {
@@ -94,9 +163,7 @@ export function createPrivatePackCredits(options: CatalogOptions = {}) {
         if (invoice.status !== 'refunded') return 0;
         const sale = (await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.id, saleId)))[0]!;
         await lockMemberPrivateCredits(tx, sale.memberId);
-        const [done] = await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries)
-          .where(and(eq(privateCreditEntries.saleId, sale.id), eq(privateCreditEntries.kind, 'reverse')));
-        if (done) return 0;
+        if ((await saleReversal(tx, sale.id)).standing) return 0;
         const lot = (await privateLots(tx, sale.memberId)).find(row => row.saleId === sale.id);
         const now = clock.now();
         if (lot && lot.remaining > 0) {

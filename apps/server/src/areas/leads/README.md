@@ -50,7 +50,7 @@ Staff can set `new`, `contacted`, `trial_booked` and `trial_attended`; manually
 recording attendance preserves or sets the first trial-attended time. Moving a lead
 back from `trial_attended` clears that time when the member has no recorded
 attendance, so a mistaken click stops counting in the funnel. Only automatic
-membership activation and a paid class pack set `won`, and only the lost route sets `lost`.
+membership activation and a paid class or private lesson pack set `won`, and only the lost route sets `lost`.
 A won lead cannot change stage or be marked lost. A lost lead must be reopened
 before a manual stage change. Source and follow-up remain editable on either.
 Invalid stage transitions and stale revisions return 409. A row-less lead's first
@@ -120,7 +120,7 @@ status and skips lead staging for ordinary members without a lead row.
 `markLeadWon` runs when a pending or trial membership activates (including a
 paid invoice's activation effect), an assignment starts active, a frozen
 membership that was never active resumes (its latest freeze froze a trial
-membership; a frozen member counts as on trial for this), or a class pack's credits are granted on payment. It advances
+membership; a frozen member counts as on trial for this), or a class pack's or private lesson pack's credits are granted on payment. It advances
 any stage except `won`, including `lost`, and clears a lost lead's reason and
 time as reopening does. Trial assignments and the resume of a membership that was
 active do not call it. A membership import calls it when it inserts an active

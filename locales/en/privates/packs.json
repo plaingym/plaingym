@@ -46,6 +46,7 @@
   "kind.return": "Credit returned",
   "kind.expire": "Expired",
   "kind.reverse": "Refund reversal",
+  "kind.reinstate": "Refund reversal put back",
   "entryCount": "{name} · {count}",
   "off": "Private lessons are off. Credits already sold are listed; turn private lessons on to sell packs.",
   "sell": "Sell a pack",

@@ -93,7 +93,7 @@ describe('private lesson storage', () => {
     await expect(factory('privateBookings', gymA, { payment: 'invoice', invoiceId: other.id })).rejects.toMatchObject(rejected('23503'));
   });
 
-  it('keeps one grant and reverse per sale, one use and return per booking, and movements on the member\'s own lots', async () => {
+  it('keeps one grant per sale, one use and return per booking, and movements on the member\'s own lots', async () => {
     const sale = await factory('privateLessonPackSales', gymA);
     const grant = await factory('privateCreditEntries', gymA, { memberId: sale.memberId, saleId: sale.id, lessonTypeId: sale.lessonTypeId, credits: 5 });
     await expect(factory('privateCreditEntries', gymA, { memberId: sale.memberId, saleId: sale.id, lessonTypeId: sale.lessonTypeId }))
@@ -104,10 +104,17 @@ describe('private lesson storage', () => {
     await expect(factory('privateCreditEntries', gymA, { ...move, kind: 'use', credits: -1 })).rejects.toMatchObject(rejected('23505'));
     await factory('privateCreditEntries', gymA, { ...move, kind: 'return', credits: 1 });
     await expect(factory('privateCreditEntries', gymA, { ...move, kind: 'return', credits: 1 })).rejects.toMatchObject(rejected('23505'));
-    await factory('privateCreditEntries', gymA, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: grant.id, saleId: sale.id, kind: 'reverse', credits: -5 });
-    await expect(factory('privateCreditEntries', gymA, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: grant.id, saleId: sale.id, kind: 'reverse', credits: -5 }))
-      .rejects.toMatchObject(rejected('23505'));
+    // A failed refund's reinstatement puts credits back on the sale's lot, and a later full refund reverses them again:
+    // the app pairs them under the invoice lock, so neither is unique per sale.
+    const reverse = { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: grant.id, saleId: sale.id, kind: 'reverse' };
+    const reinstate = { ...reverse, kind: 'reinstate' };
+    await factory('privateCreditEntries', gymA, { ...reverse, credits: -5 });
+    await factory('privateCreditEntries', gymA, { ...reinstate, credits: 5 });
+    await factory('privateCreditEntries', gymA, { ...reverse, credits: -5 });
+    await factory('privateCreditEntries', gymA, { ...reinstate, credits: 5 });
     for (const values of [
+      { ...reinstate, credits: -1 }, { ...reinstate, saleId: null, credits: 1 }, { ...reinstate, lotId: null, credits: 1 },
+      { ...move, kind: 'reinstate', credits: 1 },
       { ...move, kind: 'use', credits: -2 }, { ...move, kind: 'return', credits: 2 }, { ...move, kind: 'use', lotId: null, credits: -1 },
       { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, saleId: sale.id, lotId: grant.id, kind: 'grant', credits: 1 },
       { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: grant.id, kind: 'expire', credits: 1 },

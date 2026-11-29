@@ -23,12 +23,16 @@ export interface TransitionNotice {
   invoice: InvoiceSnapshot;
   payment?: typeof payments.$inferSelect;
 }
+type PrivateRefundNote = { credits: number; reinstated: boolean; expired?: boolean };
 /** Staff are told about a duplicate card payment (the default), a processor refund that failed (`reversed` when it
  * failed after it was reported successful), a duplicate payment's reservation released with no processor refund, with
  * what isn't recorded as refunded, an app-created refund that was canceled, or a staff refund the app released on its own. */
 export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
-  /** `reversedCredits`: class pack credits the full refund took back, which staff restore by adjustment if owed. */
-  | { reason: 'refund_failed'; refund: typeof refunds.$inferSelect; reversed?: boolean; reversedCredits?: number }
+  /** `reversedCredits`: class pack credits the full refund took back, which staff restore by adjustment if owed.
+   * `privateCredits`: private lesson pack credits it took back, whether they have been put back, and whether onto a lot
+   * that had expired. */
+  | { reason: 'refund_failed'; refund: typeof refunds.$inferSelect; reversed?: boolean; reversedCredits?: number;
+    privateCredits?: PrivateRefundNote }
   | { reason: 'refund_canceled'; refund: typeof refunds.$inferSelect }
   | { reason: 'duplicate_released'; unrefundedCents: number }
   /** A staff refund the app released before it reached the processor: the payer may still be owed it. */
@@ -42,7 +46,9 @@ export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** A released reservation did reach Stripe after its release notice. */
   | { reason: 'refund_arrived'; refund: typeof refunds.$inferSelect }
   /** A class pack paid for a member erased before it was paid: its credits weren't granted. */
-  | { reason: 'credits_not_granted'; credits: number });
+  | { reason: 'credits_not_granted'; credits: number }
+  /** A private lesson pack paid for a member erased before it was paid: its lesson credits weren't granted. */
+  | { reason: 'private_credits_not_granted'; credits: number });
 export interface TransitionNotifications {
   receipt(notice: TransitionNotice, options?: { emailOnly?: boolean }): Promise<void>;
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
@@ -80,13 +86,14 @@ export function createTransitionNotifications(options: {
   const links = createSignedLinksService({ scope, clock });
   const deliveries = createEmailDeliveries({ scope, clock });
   async function deliver(notice: TransitionNotice, kind: 'receipt' | 'failed' | 'action' | 'duplicate' | 'duplicateReleased' | 'refundFailed' | 'refundReleased'
-    | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted',
-    subject: { purpose: string; id: string }, amountCents?: number, credits?: number) {
+    | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted'
+    | 'privateCreditsNotGranted',
+    subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote) {
     assertNoTransaction('invoice notification');
     const { gymId, invoice } = notice;
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
       || kind === 'refundMissing' || kind === 'refundFound' || kind === 'refundFoundFailed' || kind === 'creditsNotGranted' || kind === 'refundArrived'
-      || kind === 'refundCanceled';
+      || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted';
     const recipients = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
     if (!recipients.length) {
       if (staff) throw new Error('No staff recipient configured for billing staff notices');
@@ -138,8 +145,12 @@ export function createTransitionNotifications(options: {
             payUrl, updateUrl, credits: credits ?? 0 };
           const message = notice.bankCode ? bankFailureMessage(notice.bankCode) : manualPayment ? 'manual' : kind;
           const title = t(`billing/transitions:${message}Subject`, values);
-          const creditsNote = credits && (kind === 'refundFailed' || kind === 'refundReversed') ? '\n\n' + t('billing/transitions:creditsReversedNote', values) : '';
-          const text = t(`billing/transitions:${message}Body`, values) + creditsNote;
+          const refundNote = kind === 'refundFailed' || kind === 'refundReversed';
+          const creditsNote = credits && refundNote ? '\n\n' + t('billing/transitions:creditsReversedNote', values) : '';
+          const privateNote = privateCredits && refundNote ? '\n\n' + t(!privateCredits.reinstated ? 'billing/transitions:privateCreditsReversedNote'
+            : privateCredits.expired ? 'billing/transitions:privateCreditsExpiredNote' : 'billing/transitions:privateCreditsReinstatedNote',
+          { credits: privateCredits.credits }) : '';
+          const text = t(`billing/transitions:${message}Body`, values) + creditsNote + privateNote;
           // Render before the attempt starts, so a render failure still releases the key as a definite non-send.
           let outgoing: EmailMessage;
           if (kind === 'receipt') {
@@ -202,7 +213,7 @@ export function createTransitionNotifications(options: {
     async staffNotice(notice) {
       if (notice.reason === 'refund_failed')
         await deliver(notice, notice.reversed ? 'refundReversed' : 'refundFailed', { purpose: 'refund_failure', id: notice.refund.id }, notice.refund.amountCents,
-          notice.reversedCredits);
+          notice.reversedCredits, notice.privateCredits);
       else if (notice.reason === 'refund_canceled')
         await deliver(notice, 'refundCanceled', { purpose: 'refund_canceled', id: notice.refund.id }, notice.refund.amountCents);
       else if (notice.reason === 'refund_released')
@@ -217,6 +228,8 @@ export function createTransitionNotifications(options: {
         await deliver(notice, 'refundArrived', { purpose: 'refund_arrived', id: notice.refund.id }, notice.refund.amountCents);
       else if (notice.reason === 'credits_not_granted')
         await deliver(notice, 'creditsNotGranted', { purpose: 'credits_not_granted', id: notice.invoice.id }, undefined, notice.credits);
+      else if (notice.reason === 'private_credits_not_granted')
+        await deliver(notice, 'privateCreditsNotGranted', { purpose: 'private_credits_not_granted', id: notice.invoice.id }, undefined, notice.credits);
       else if (notice.reason === 'duplicate_released')
         await deliver(notice, 'duplicateReleased', { purpose: 'duplicate_released', id: notice.payment?.id ?? notice.invoice.id }, notice.unrefundedCents);
       else await deliver(notice, 'duplicate', { purpose: 'duplicate_payment', id: notice.payment?.id ?? notice.invoice.id });

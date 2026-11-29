@@ -60,6 +60,31 @@ describe('keyed billing notices', () => {
     expect(f.fake.messages).toHaveLength(1);
     expect(f.fake.messages[0]).toMatchObject({ to: 'owner@example.invalid', subject: "Refund for invoice 7 wasn't found in Stripe" });
   });
+  it('names private lesson credits a failed refund took back and whether they were put back', async () => {
+    const f = await fixture();
+    await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'refund_failed', refund, reversed: true,
+      privateCredits: { credits: 4, reinstated: true } });
+    await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'refund_failed', refund, reversed: true, reversedCredits: 2,
+      privateCredits: { credits: 3, reinstated: false } });
+    await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'refund_failed', refund, reversed: true,
+      privateCredits: { credits: 2, reinstated: true, expired: true } });
+    expect(f.fake.messages).toHaveLength(3);
+    expect(f.fake.messages[2]!.text).toContain('took back 2 unused private lesson credits');
+    expect(f.fake.messages[2]!.text).toContain("These credits had expired and can't be used.");
+    expect(f.fake.messages[2]!.text).not.toContain('have been put back');
+    expect(f.fake.messages[0]!.text).toContain('4 private lesson credits were taken back and have been put back');
+    expect(f.fake.messages[0]!.text).not.toContain('class credits');
+    expect(f.fake.messages[1]!.text).toContain('took back 2 unused class credits');
+    expect(f.fake.messages[1]!.text).toContain('took back 3 unused private lesson credits');
+    expect(f.fake.messages[1]!.text).toContain("They weren't put back");
+  });
+  it('tells staff a private lesson pack paid for an erased member granted no credits', async () => {
+    const f = await fixture();
+    await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'private_credits_not_granted', credits: 5 });
+    expect(f.fake.messages).toHaveLength(1);
+    expect(f.fake.messages[0]).toMatchObject({ to: 'owner@example.invalid', subject: 'Private lesson credits not granted for invoice 7' });
+    expect(f.fake.messages[0]!.text).toContain('its 5 lesson credits weren\'t granted');
+  });
   it('tells staff a refund released as missing was found in Stripe', async () => {
     const f = await fixture();
     await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'refund_found', refund });

@@ -27,7 +27,7 @@ export interface TransitionEffect {
   assignmentCharge?: true;
   /** A staff notice's subject; absent on older notices, which all report a duplicate payment. */
   notice?: 'refund_canceled' | 'refund_failed' | 'refund_released' | 'refund_missing' | 'refund_found' | 'refund_found_failed'
-    | 'refund_arrived' | 'duplicate_released' | 'credits_not_granted';
+    | 'refund_arrived' | 'duplicate_released' | 'credits_not_granted' | 'private_credits_not_granted';
 }
 /** A refund released as missing that Stripe later reported succeeded, and the failure Stripe reported after that. */
 export const missingFound = 'billing.refund.missing_found', missingFoundFailed = 'billing.refund.missing_found_failed';

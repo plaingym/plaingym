@@ -230,6 +230,14 @@ adds the private lesson settings to `gyms`, under one `gyms_private_lessons_chec
 rules, for every existing gym), and widens `leads_source_check` with `private_lesson`. All twelve tables
 are included in gym exports. It changes no existing row.
 
+Migration `0049_private_credit_reinstate.sql` adds the `reinstate` kind to `private_credit_entries`: a
+positive movement on a sale's lot that puts back what a full refund's `reverse` took when that refund
+later failed. A sale can be reversed and put back more than once, so it drops the one-`reverse`-per-sale
+unique index (`private_credit_entries_reverse_sale_key`) for a plain index on a sale's `reverse` and
+`reinstate` entries (`private_credit_entries_refund_sale_idx`): the app counts them in pairs under the
+invoice lock. It replaces the ledger's kind, sign and source checks with wider ones and changes no
+existing row.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

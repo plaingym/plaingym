@@ -45,8 +45,12 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `usablePrivateLots` orders a member's lots of one lesson type as they are spent (earliest expiry, oldest,
   ID, never-expiring last; a lot is unusable from its exact expiry). `spendPrivateCredit` (with the member
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
-  `returnPrivateCredit` writes one `return` per booking, gives `false` when the lot's sale was reversed,
-  `'expired'` (writing nothing) when the lot has expired, and `null` when the booking spent nothing. Only this ledger is read: class credits never pay a private lesson.
+  `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed (and
+  audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
+  expired, and `null` when the booking spent nothing. `saleReversal` says whether a sale stands reversed: more
+  `reverse` than `reinstate` entries, read holding the member's credit lock, which every writer of them takes
+  (after the invoice lock).
+  Only this ledger is read: class credits never pay a private lesson.
 * `packs.ts`: `createPrivatePackCatalogService` lists, reads, creates and updates private lesson packs, apart
   from class packs: a lesson type, 1–50 lessons, a price in the gym's currency (shared money validation, with the
   stored currency's charge step on amount-only edits), optional expiry of 1–3,650 days and tax rates. It
@@ -66,17 +70,25 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   anything commits. Staff sales leave it out.
 * `packs.credits.ts`: `createPrivatePackCredits()` (`grantPrivatePackCredits(gymId, invoiceId)` with the defaults).
   `grant` runs after any invoice is paid and returns at once for one that isn't a pack sale's. It locks the
-  invoice then the member, needs `paid` or `partially_refunded` and no reversal of the sale (its `reverse` entry or
-  `privates.credits.reversed` audit), and writes one `grant` (the unique index makes a replay write nothing) with
+  invoice then the member, needs `paid` or `partially_refunded` and no standing reversal of the sale (a reversal
+  that found no lot wrote no entry, so it doesn't block a grant once the invoice is paid again), and writes one `grant` (the unique index makes a replay write nothing) with
   the expiry at local midnight starting the day `expiryDays` after the later of the local paid date and the
-  grant's (null never expires); audit `privates.credits.granted`. An erased member gets nothing and one
-  `privates.credits.not_granted` audit. `reverse(gymId, saleId)` writes, for a sale whose invoice is `refunded`,
-  one `reverse` of its lot's remainder, or with nothing left only the audit, once. `expire(gymId, memberId)` writes
+  grant's (null never expires); audit `privates.credits.granted`; and marks the buyer's lead won (`markLeadWon`). An
+  erased member gets nothing, one `privates.credits.not_granted` audit and one `private_credits_not_granted` staff
+  notice effect. `reverse(gymId, saleId)` writes, for a sale whose invoice is `refunded`,
+  one `reverse` of its lot's remainder unless a reversal stands, or with nothing left only the audit, once; a reversal
+  put back lets a later full refund reverse again. `reinstatePrivateCredits(tx, gymId, clock, invoice, refundId?)`,
+  which the invoice transitions' `refund_failed` staff notice effect calls under the invoice lock, writes for a sale
+  standing reversed whose invoice is `paid` or `partially_refunded` again one `reinstate` of what that `reverse` took
+  (none for a member erased since), a `return` for each lesson whose credit was withheld meanwhile (unless the lot has
+  expired), and audits `privates.credits.reinstated` with the refund. It answers the credits, whether they are back
+  and whether the lot had expired; a replay for the same refund answers as the first run did, and writes nothing.
+  A booking's credit returns to a reinstated lot. `expire(gymId, memberId)` writes
   one `expire` per lot past its expiry with credits left. `read` returns the usable balance per lesson type, the
   usable lots in spending order and a page of entries, each with its sale's invoice.
 * `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
   the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of
-  candidates (refunded sales with no `reverse` entry and work left; lots past expiry with no `expire` entry and
+  candidates (refunded sales with no standing reversal and work left; lots past expiry with no `expire` entry and
   credits left) and takes one short transaction per sale or member. A partial refund changes nothing.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
   `configurePrivatePackSales(service)` selects the sale service they use.

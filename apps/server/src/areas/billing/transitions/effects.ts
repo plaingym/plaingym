@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // eslint-disable-next-line database/system-tables -- Match linked IDs in gym-scoped audit JSON and bound reset history by audit time.
 import { and, asc, eq, exists, gt, gte, inArray, isNull, lte, max, notExists, notInArray, sql, type SQL } from 'drizzle-orm';
-import { auditEvents, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, refunds, type Transaction } from '@plaingym/db';
+import { auditEvents, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
+  type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { ExhaustedEffect } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
@@ -18,6 +19,7 @@ import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
 import { retriesStopped } from './bank.js';
 import { createPackCredits } from '../packs/credits.js';
+import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
 import { abandonedAttempt, audit, effectCompleted, effectCreated, effectPublished, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot,
   systemContext as system, terminal, type TransitionEffect } from './store.js';
@@ -97,6 +99,7 @@ export interface TransitionEffectOptions {
 export function createTransitionEffects(options: TransitionEffectOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const credits = createPackCredits({ scope, clock, settings: options.settings });
+  const privatePacks = createPrivatePackCredits({ scope, clock, settings: options.settings });
   async function effectState(tx: Transaction, gymId: string, effectId: string) {
     const event = await recorded(tx, effectCreated, effectId) ?? notFound();
     const work = event.after as TransitionEffect;
@@ -271,12 +274,18 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const reversedCredits = sale && work.notice === 'refund_failed'
         ? (await tx.select({ credits: classCreditEntries.credits }).from(classCreditEntries).where(and(
           eq(classCreditEntries.saleId, sale.id), eq(classCreditEntries.kind, 'reverse')))).reduce((total, row) => total - row.credits, 0) : 0;
+      // A private lesson pack's standing reversal is put back here, under the invoice lock. The notice names its credits
+      // only when this refund is the one that was reversed (it succeeded first) or this refund put them back.
+      const reinstated = work.notice === 'refund_failed' ? await reinstatePrivateCredits(tx, gymId, clock, invoice, refund?.id) : undefined;
+      const privateCredits = reinstated && (reinstated.reinstated || reversed) ? reinstated : undefined;
+      const [privateSale] = work.notice === 'private_credits_not_granted'
+        ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
       const retryStopped = work.kind === 'retry' && await recorded(tx, retriesStopped, invoice.id);
       return { event, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
-        missingRefundFound, foundRefundFailed };
+        missingRefundFound, foundRefundFailed, privateCredits, privateSale };
     });
     if (!loaded) return;
-    const { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits } = loaded;
+    const { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, privateCredits } = loaded;
     const data = { gymId, generation: effectId, invoice: snapshot(invoice), ...(payment ? { payment } : {}) };
     if (work.kind === 'receipt') await options.notifications.receipt(data);
     else if (work.kind === 'activate_memberships') {
@@ -312,6 +321,9 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       } else if (work.notice === 'credits_not_granted') {
         if (!sale) throw new Error('Credits notice has no class pack sale');
         await options.notifications.staffNotice({ ...data, reason: 'credits_not_granted', credits: sale.credits });
+      } else if (work.notice === 'private_credits_not_granted') {
+        if (!loaded.privateSale) throw new Error('Credits notice has no private lesson pack sale');
+        await options.notifications.staffNotice({ ...data, reason: 'private_credits_not_granted', credits: loaded.privateSale.lessons });
       } else if (work.notice === 'refund_canceled') {
         if (!refund) throw new Error('Canceled refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_canceled', refund });
@@ -333,9 +345,13 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         if (!refund) throw new Error('Failed found refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_found_failed', refund });
       } else if (work.notice !== 'refund_failed') await options.notifications.staffNotice(data);
-      else if (refund) await options.notifications.staffNotice({ ...data, reason: 'refund_failed', refund, reversed,
-        ...(reversedCredits > 0 ? { reversedCredits } : {}) });
-      else throw new Error('Failed refund notice has no refund');
+      else if (refund) {
+        // A full refund that succeeded before a private lesson pack's grant ran left no credits to take back; with the
+        // invoice paid again, the pack is granted now (once).
+        await privatePacks.grant(gymId, invoice.id);
+        await options.notifications.staffNotice({ ...data, reason: 'refund_failed', refund, reversed,
+          ...(reversedCredits > 0 ? { reversedCredits } : {}), ...(privateCredits ? { privateCredits } : {}) });
+      } else throw new Error('Failed refund notice has no refund');
     }
     else if (work.kind === 'refund_duplicate') {
       if (!payment || !work.refundId || !payment.paymentIntentId) throw new Error('Duplicate payment has no processor identity');

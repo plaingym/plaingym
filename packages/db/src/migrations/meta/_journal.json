@@ -337,6 +337,13 @@
       "when": 1795906408288,
       "tag": "0048_private_lessons",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1795925740595,
+      "tag": "0049_private_credit_reinstate",
+      "breakpoints": true
     }
   ]
 }

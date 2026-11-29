@@ -140,16 +140,20 @@ Packs are a catalog of their own, apart from class packs. Owners and admins set 
   pack had: a later edit of the pack changes no sale already made.
 * **Credits.** When the invoice is paid, however it was paid, the member gets one credit per lesson, once.
   The credits belong to that member, follow them if they move to another household, and pay for one
-  lesson of the pack's type each, with any instructor who teaches it. A member erased before the invoice
-  was paid gets nothing; the audit log records it, so staff can refund the payer.
+  lesson of the pack's type each, with any instructor who teaches it. A paid pack marks the buyer's lead
+  won, as a class pack does. A member erased before the invoice was paid gets nothing; the audit log
+  records it and the gym's owners and admins get one email, so they can refund the payer.
 * **Expiry.** With an expiry, the credits expire at midnight in the gym's timezone at the start of the day
   that many days after the later of the payment's date and the day the credits were added, so a payment
   recorded late never adds credits that have already expired. A credit can't be used from that instant;
   each night shortly after midnight the expired credits are written off in the credit history.
 * **Refunds.** Within 15 minutes of a full refund of the invoice, the credits left from that pack are taken
-  back; credits already used or expired stay used. A partial refund changes no credits. A pack refunded in
-  full before its credits were added never adds them, and a credit given back by a cancelled lesson after
-  the refund is taken back too.
+  back; credits already used or expired stay used, and a lesson cancelled while they stay taken back gets
+  no credit back. A partial refund changes no credits. A pack refunded in full before its credits were
+  added doesn't add them. When that refund later fails, so the invoice is paid again, the credits it took
+  back are put back on the pack (with those of lessons cancelled meanwhile), or the pack's credits are
+  added if they never were, and the failed-refund email to staff names what was put back, or says those
+  credits had expired and can't be used. A later full refund takes them back again.
 
 The **Private lessons** tab lists the member's credits per lesson type, where they come from (with each
 pack's invoice and expiry), and their history, newest first. It stays while private lessons are off, so
