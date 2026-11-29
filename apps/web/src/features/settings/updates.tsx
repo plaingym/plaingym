@@ -34,6 +34,9 @@ export function AutoUpdateSettings() {
     if (!result.response.ok) throw new Error('The update setting request failed');
     return parseResponse(autoUpdateSettingsResponseSchema, result.data).data;
   } });
+  // The nightly channel installs more than patch releases by itself: its own words for the switch, its window and the summary.
+  const channelText = (key: 'section.label' | 'section.description' | 'section.windowHelp') =>
+    text(query.data?.channel === 'nightly' ? `${key}Nightly` : key);
   async function save(current: AutoUpdateSettings, change: { enabled?: boolean; windowStart?: number }) {
     setNotice('saving');
     try {
@@ -54,7 +57,7 @@ export function AutoUpdateSettings() {
   }
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
-    <p className="text-sm text-muted-foreground">{text('section.description')}</p>
+    <p className="text-sm text-muted-foreground">{channelText('section.description')}</p>
     {clientVersion && <p className="break-all text-sm">{t('health/status:versionRunning', { version: `${clientVersion.version} (${clientVersion.commit.slice(0, 7)})` })}</p>}
     {query.isPending ? <LoadingState label={text('section.loading')}/>
       : query.isError ? <ErrorState message={text('section.loadFailed')} onRetry={() => void query.refetch()}/>
@@ -64,7 +67,7 @@ export function AutoUpdateSettings() {
             <p className="font-medium">{text('section.channel', { channel: channelLabel(query.data.channel) })}</p>
             <p className="text-muted-foreground">{text(query.data.channel === 'nightly' ? 'section.channelNightly' : 'section.channelStable')}</p>
           </div>
-          <CheckboxField label={text('section.label')} checked={query.data.enabled}
+          <CheckboxField label={channelText('section.label')} checked={query.data.enabled}
             disabled={notice === 'saving' || query.isFetching || !query.data.available}
             onChange={(event) => void save(query.data, { enabled: event.target.checked })}/>
           <div className="grid min-w-0 gap-2 sm:max-w-xs">
@@ -75,7 +78,7 @@ export function AutoUpdateSettings() {
               {windowStarts.map(hour => <option key={hour} value={String(hour)}>
                 {text('section.windowOption', { start: clockHour(hour), end: clockHour(hour + 3) })}</option>)}
             </Select>
-            <p id={windowId + '-help'} className="text-sm text-muted-foreground">{text('section.windowHelp')}</p>
+            <p id={windowId + '-help'} className="text-sm text-muted-foreground">{channelText('section.windowHelp')}</p>
           </div>
           <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
             {notice === 'saving' ? text('section.saving') : notice === 'saved' ? text('section.saved') : notice === 'changed' ? text('section.changed') : ''}

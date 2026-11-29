@@ -284,6 +284,12 @@ expect_status() {
 }
 pinned() { grep -qx "APP_IMAGE=$1" "$case_dir/.env"; }
 recorded() { tail -n 1 "$RECORDS" | grep -Eq "^--at [0-9T:Z-]+ $1\$" || { echo "Expected the record: $1" >&2; cat "$RECORDS" >&2; exit 1; }; }
+records_are() { # RECORD...: every result the run gave the app, in order, each at its own instant
+  sed 's/^--at [0-9T:Z-]* //' "$RECORDS" > "$temporary/records.seen"
+  if ! printf '%s\n' "$@" | cmp -s - "$temporary/records.seen" || [ "$(cut -d ' ' -f 2 "$RECORDS" | sort -u | wc -l)" -ne "$#" ]; then
+    echo "Expected the records: $*" >&2; cat "$RECORDS" >&2; exit 1
+  fi
+}
 called() { grep -q -- "$1" "$CALLS"; }
 line_of() { grep -n -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
 never() { if grep -q -- "$1" "$CALLS"; then echo "Unexpected call: $1" >&2; cat "$CALLS" >&2; exit 1; fi; }
@@ -1517,11 +1523,12 @@ override_text caddy | cmp -s - "$case_dir/infrastructure-images.yaml"
 # the release key. MIGRATIONS is the digest's repeated character: c is every fixture image's.
 openssl genpkey -algorithm ed25519 -out "$temporary/release/prerelease.pem" 2>/dev/null
 openssl pkey -in "$temporary/release/prerelease.pem" -pubout -out "$temporary/release/prerelease-public.pem"
-tag_manifest() { # TAG MIGRATIONS
+tag_manifest() { # TAG MIGRATIONS [ROLLBACK_FLOOR]
   case "$1" in
     *-nightly.*) tag_key="$temporary/release/prerelease.pem"; tag_floor=v1.2.0-nightly.1; tag_channel='channel=prerelease\n' ;;
     *) tag_key="$temporary/release/key.pem"; tag_floor=v1.1.0; tag_channel= ;;
   esac
+  tag_floor=${3:-$tag_floor}
   # shellcheck disable=SC2059 # tag_channel is a fixed format fragment.
   printf "format=plaingym-release-manifest/2\nversion=%s\nimage=ghcr.io/example/app\ndigest=%s\nrollback_floor=%s\n${tag_channel}revision=%s\nmigrations=sha256:%s\n" \
     "$1" "$digest" "$tag_floor" "$(printf '1%.0s' $(seq 40))" "$(printf "$2"'%.0s' $(seq 64))" > "$FIXTURES/$1.manifest"
@@ -1583,18 +1590,43 @@ printf 'v1.2.0-nightly.1 v1.2.0-nightly.2 2026-11-20T03:00:00Z -\n' > "$case_dir
 expect_status 1 FAIL_AT=infra_restore --patch
 recorded '--result failed --reason rollback_failed --from v1.2.0-nightly.1 --to v1.2.0-nightly.2 --failures 1'
 # A newer nightly whose manifest the updater can't use (here signed with the release key) is passed over for an older
-# one that installs; once none is left, the night is skipped for the one passed over, which is a problem.
+# one that installs, and reported after the update, a second later, so the tile names it; once none is left, the night
+# is skipped for the one passed over, which is a problem.
 nightly_install nightly-pass-over
+tag_manifest v1.2.0-nightly.2 c
 tag_manifest v1.2.0-nightly.3 c
 openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/v1.2.0-nightly.3.manifest" -out "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
 releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
 expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
 pinned "$(nightly_pin v1.2.0-nightly.2)"
-recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
 grep -qx 'Passing over v1.2.0-nightly.3: signature_invalid.' "$temporary/output"
+[ ! -s "$NOTIFIED" ]
+# The update's own history row keeps its versions.
+awk -F '\t' 'END { exit !($2 == "v1.2.0-nightly.2" && $4 == "update") }' "$case_dir/version-history.tsv"
 expect_status 1 DISTINCT_IDS=1 --patch --now
 pinned "$(nightly_pin v1.2.0-nightly.2)"
 recorded '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+# A newer nightly whose signed rollback floor is above the running version is passed over for an older one, and the
+# night is an update with nothing refused: on the older one, the next night takes it. Alone, it is still refused.
+nightly_install nightly-floor
+tag_manifest v1.2.0-nightly.2 c
+tag_manifest v1.2.0-nightly.3 c v1.2.0-nightly.2
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
+grep -qx 'Passing over v1.2.0-nightly.3: manifest_invalid (its rollback floor v1.2.0-nightly.2 is above v1.2.0-nightly.1).' "$temporary/output"
+: > "$RECORDS"
+expect_status 0 DISTINCT_IDS=1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.3)"
+records_are '--result updated --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+nightly_install nightly-floor-alone
+releases v1.2.0-nightly.3:true v1.2.0-nightly.1:true
+expect_status 1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+never ' pull app'
+recorded '--result skipped --reason manifest_invalid --from v1.2.0-nightly.1 --to v1.2.0-nightly.3'
 # Nothing newer of the running major is up to date: never a lower version, nor another major.
 nightly_install nightly-lower
 releases v2.0.0-nightly.1:true v1.2.0-nightly.1:true v1.1.5:false

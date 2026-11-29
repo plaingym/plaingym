@@ -70,7 +70,11 @@ export function updateKind(current: Semver, latest: Semver): 'none' | 'patch' | 
   return latest.major > current.major ? 'major' : latest.minor > current.minor ? 'minor' : 'patch';
 }
 
-export interface LatestRelease { version: string; url: string; checkedAt: Date }
+/**
+ * The newest release the channel offers. On the nightly channel, `newerMajor` is the newest release of a higher major than
+ * the running one, which waits for the owner's update.
+ */
+export interface LatestRelease { version: string; url: string; checkedAt: Date; newerMajor?: { version: string; url: string } }
 export interface ReleaseCheck {
   /**
    * The newest release this install has seen, or null while none has been read. Never throws and never waits for the
@@ -91,7 +95,7 @@ export interface ReleaseCheckOptions {
   repository?: string;
   /**
    * `stable` (the default) reads the latest release. `nightly` reads the newest hundred and offers the newest release or
-   * nightly prerelease of `major`, the running version's.
+   * nightly prerelease of `major`, the running version's, and the newest release of a higher major beside it.
    */
   channel?: UpdateChannel;
   major?: number;
@@ -150,17 +154,24 @@ export function createReleaseCheck(options: ReleaseCheckOptions = {}): ReleaseCh
     try { page = new URL(html); } catch { return null; }
     return page.origin + '/' === releasePageOrigin && page.pathname.toLowerCase().startsWith(pagePrefix) ? { version, url: page.href } : null;
   }
-  /** The newest the channel may offer of the running major, or what a release list without one means. */
-  function newestOfMajor(body: unknown): { version: Semver; url: string } {
+  /**
+   * The newest the channel may offer of the running major, with the newest release (never a nightly) of a higher major, or
+   * what a release list with neither means. With only a higher major's release, that release is the answer too.
+   */
+  function newestOfMajor(body: unknown): { version: Semver; url: string; newerMajor?: { version: Semver; url: string } } {
     if (!Array.isArray(body)) throw new Rejected('unusable');
-    let newest: { version: Semver; url: string } | null = null;
+    type Choice = { version: Semver; url: string };
+    let newest: Choice | null = null, newerMajor: Choice | null = null;
+    const newer = (choice: Choice, than: Choice | null) => !than || compareVersions(choice.version, than.version) > 0;
     for (const release of body) {
       const choice = offered(release);
-      if (choice && choice.version.major === options.major && (!newest || compareVersions(choice.version, newest.version) > 0)) newest = choice;
+      if (!choice || options.major === undefined) continue;
+      if (choice.version.major === options.major && newer(choice, newest)) newest = choice;
+      else if (choice.version.major > options.major && choice.version.nightly === undefined && newer(choice, newerMajor)) newerMajor = choice;
     }
     // As GitHub's 404 for a repository with no stable release: nothing to compare with yet.
-    if (!newest) throw new Rejected('http', 404);
-    return newest;
+    if (!newest && !newerMajor) throw new Rejected('http', 404);
+    return newerMajor ? { ...newest ?? newerMajor, newerMajor } : newest!;
   }
   async function refresh(now: Date) {
     try {
@@ -171,9 +182,10 @@ export function createReleaseCheck(options: ReleaseCheckOptions = {}): ReleaseCh
       const text = await readLimited(response, nightly ? maxListBytes : maxBodyBytes);
       let body: unknown;
       try { body = JSON.parse(text); } catch { throw new Rejected('unusable'); }
-      const chosen = nightly ? newestOfMajor(body) : offered(body);
+      const chosen: ReturnType<typeof newestOfMajor> | null = nightly ? newestOfMajor(body) : offered(body);
       if (!chosen) throw new Rejected('unusable');
-      known = { version: formatVersion(chosen.version), url: chosen.url, checkedAt: now };
+      known = { version: formatVersion(chosen.version), url: chosen.url, checkedAt: now,
+        ...chosen.newerMajor ? { newerMajor: { version: formatVersion(chosen.newerMajor.version), url: chosen.newerMajor.url } } : {} };
       failedAt = null;
       failure = null;
       nextAt = now.getTime() + ttl;
@@ -262,9 +274,16 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
     // A newer patch installs itself, unless the owner turned that off or the nightly updater isn't getting it done. On the
     // nightly channel that updater takes any newer version of the major, unless it changes the database. Not knowing (the
     // database didn't answer) keeps the quiet answer.
-    const automatic = nightly ? kind !== 'none' : kind === 'patch';
+    const automatic = nightly ? kind !== 'none' && kind !== 'major' : kind === 'patch';
     const isOlder = (version: string) => { const target = parseVersion(version); return target !== null && compareVersions(target, newest) < 0; };
     const held = automatic && state ? patchHoldReason(state, now, isOlder) : null;
+    // On the nightly channel a newer major waits for the owner, as on the stable channel. What holds back the running
+    // major's automatic update is said first; the newer major follows once nothing is held.
+    if (nightly && latest.newerMajor && held === null) {
+      const values = { current: formatVersion(current), latest: latest.newerMajor.version };
+      return { id: 'update_available' as const, checkedAt: latest.checkedAt.toISOString(), status: 'warning' as const, message: message('available', values),
+        details: { currentVersion: values.current, latestVersion: values.latest, available: true, releaseUrl: latest.newerMajor.url, channel } };
+    }
     const details: UpdateAvailableHealthDetails = { currentVersion: formatVersion(current),
       latestVersion: latest.version, available: (!nightly && (kind === 'minor' || kind === 'major')) || held !== null, releaseUrl: latest.url, channel };
     const values = { current: details.currentVersion, latest: latest.version, why: held ?? '' };

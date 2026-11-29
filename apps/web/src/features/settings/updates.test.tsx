@@ -46,6 +46,14 @@ describe('Settings → Updates', () => {
     expect(await screen.findByText('Update channel: ' + name)).toBeDefined();
     if (channel === 'nightly') expect(screen.getByText(/not for a gym's live data/).textContent).toContain('UPDATE_CHANNEL=stable');
     else expect(screen.getByText('This server follows stable releases.')).toBeDefined();
+    // The switch, its summary and the window's help say what the channel installs by itself.
+    const nightly = channel === 'nightly';
+    expect(screen.getByRole('checkbox', { name: nightly ? 'Install nightly prereleases automatically each night' : 'Install patch releases automatically each night' })).toBeDefined();
+    expect(screen.queryByText('Newer nightlies and minor releases of this major install by themselves; a new major waits for you.') !== null).toBe(nightly);
+    expect(screen.queryByText(/Minor and major releases always wait for you/) !== null).toBe(!nightly);
+    expect(screen.getByText(nightly ? 'Nightly prereleases install in these three hours, in the gym\'s timezone.'
+      : 'Patch releases install in these three hours, in the gym\'s timezone.')).toBeDefined();
+    expect(screen.queryByText(nightly ? /^Patch releases install/ : /^Nightly prereleases install/)).toBeNull();
   });
   it('turns automatic updates off and on with the current revision', async () => {
     const user = userEvent.setup();

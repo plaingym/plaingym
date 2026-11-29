@@ -240,7 +240,9 @@ describe('the nightly channel', () => {
   it('says when the list holds no release or nightly prerelease of the running major', async () => {
     const previous = setLogSink(() => undefined);
     try {
-      const empty = createReleaseCheck({ fetch: answer([release('v2.0.0'), release('v1.3.0-nightly.1', { draft: true, prerelease: true })]), channel: 'nightly', major: 1 });
+      // A lower major's release and a higher major's nightly are no answer either.
+      const empty = createReleaseCheck({ fetch: answer([release('v2.0.0-nightly.1', { prerelease: true }), release('v0.9.0'),
+        release('v1.3.0-nightly.1', { draft: true, prerelease: true })]), channel: 'nightly', major: 1 });
       await settled(empty, clock.now());
       expect(empty.failure?.()).toBe('not_found');
       expect(await tile(nightlyEnv, empty)).toMatchObject({ status: 'unavailable', details: null,
@@ -249,6 +251,36 @@ describe('the nightly channel', () => {
       await settled(unusable, clock.now());
       expect(unusable.failure?.()).toBe('failed');
     } finally { setLogSink(previous); }
+  });
+  it('tells an install of a newer major release, which waits for the owner, while the running major stays automatic', async () => {
+    const on = { UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.4.0-nightly.3' };
+    const nightlies = [release('v1.4.0-nightly.4', { prerelease: true }), release('v1.4.0-nightly.3', { prerelease: true })];
+    // The newest release of a higher major, never its nightly.
+    const major = createReleaseCheck({ fetch: answer([release('v2.1.0-nightly.1', { prerelease: true }), release('v2.0.0'), release('v2.0.0-nightly.2', { prerelease: true }),
+      ...nightlies]), channel: 'nightly', major: 1 });
+    expect(await settled(major, clock.now())).toMatchObject({ version: '1.4.0-nightly.4',
+      newerMajor: { version: '2.0.0', url: 'https://github.com/plaingym/plaingym/releases/tag/v2.0.0' } });
+    expect(await tile(on, major)).toMatchObject({ status: 'warning',
+      details: { currentVersion: '1.4.0-nightly.3', latestVersion: '2.0.0', available: true, channel: 'nightly',
+        releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v2.0.0' },
+      message: 'Version 2.0.0 is available. This install runs 1.4.0-nightly.3. Run the updater on the server to install it.' });
+    // On the newest nightly of its major, and with no release or nightly of its major left in the list, it still hears of it.
+    expect(await tile({ ...on, APP_VERSION: '1.4.0-nightly.4' }, major)).toMatchObject({ details: { latestVersion: '2.0.0', available: true } });
+    const only = createReleaseCheck({ fetch: answer([release('v2.0.0')]), channel: 'nightly', major: 1 });
+    expect(await settled(only, clock.now())).toMatchObject({ version: '2.0.0', newerMajor: { version: '2.0.0' } });
+    expect(await tile(on, only)).toMatchObject({ status: 'warning', details: { latestVersion: '2.0.0', available: true } });
+    // An automatic update of the running major that is held back is said first.
+    const changed = nightly({ attempt: attempt({ result: 'skipped', reason: 'migrations_changed', fromVersion: 'v1.4.0-nightly.3', toVersion: 'v1.4.0-nightly.4' }) });
+    const held = await tile(on, major, changed);
+    expect(held).toMatchObject({ status: 'warning', details: { latestVersion: '1.4.0-nightly.4', available: true } });
+    expect(held.message).toContain('It changes the database, so it doesn\'t install by itself');
+    // Without a newer major the running major's newer nightly is offered as before.
+    const minor = createReleaseCheck({ fetch: answer(nightlies), channel: 'nightly', major: 1 });
+    const offered = await settled(minor, clock.now());
+    expect(offered).toMatchObject({ version: '1.4.0-nightly.4' });
+    expect(offered).not.toHaveProperty('newerMajor');
+    expect(await tile(on, minor)).toMatchObject({ status: 'healthy', details: { latestVersion: '1.4.0-nightly.4', available: false },
+      message: 'Version 1.4.0-nightly.4 is newer. It installs automatically unless it changes the database; this install runs 1.4.0-nightly.3.' });
   });
 });
 describe('update_available tile', () => {

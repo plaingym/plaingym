@@ -316,8 +316,25 @@ publish_release v1.2.0-nightly.1 prerelease prerelease
 channel_install nightly-missing-key nightly
 rm "$case_dir/prerelease-signing.pem"
 refuses 'Install the prerelease signing public key' "$nightly"
-# A channel the updater doesn't know changes nothing.
+# The channel reads as Compose passes it to the app: a trailing space, surrounding quotes or a CRLF line is nightly.
+publish_release v1.2.0-nightly.1 prerelease prerelease
+for channel_value in 'nightly ' '"nightly"' "'nightly'" "$(printf ' nightly\t\r')"; do
+  channel_install nightly-written nightly
+  awk '!/^UPDATE_CHANNEL=/' "$case_dir/.env" > "$case_dir/.env.next"
+  printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env.next"
+  mv "$case_dir/.env.next" "$case_dir/.env"
+  installs "$nightly"
+  rm -rf "$case_dir"
+done
+# A channel the updater doesn't know changes nothing, however it is written.
 channel_install weekly weekly
 refuses invalid_update_channel "$release"
 [ ! -s "$CALLS" ]
+for channel_value in nightlyx '"nightly' 'night ly' "'nightly\""; do
+  channel_install nightly-misspelt
+  printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env"
+  refuses invalid_update_channel "$release"
+  [ ! -s "$CALLS" ]
+  rm -rf "$case_dir"
+done
 echo 'PASS: coordinated snapshot, pull before capture, publication, startup/health failures, rollback, lock, version pinning, unlabelled images only with --unsigned, nightly manifests and schema guards only on the prerelease channel, and which key and channel take each release.'

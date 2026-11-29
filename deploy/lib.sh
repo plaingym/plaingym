@@ -483,9 +483,16 @@ newest_patch() { # VERSION TAGS
 }
 # --- Update channels (deploy/README.md, "Prereleases") ------------------------------------------------------
 # UPDATE_CHANNEL in .env: stable (also when the line is absent or empty) or nightly. Any other value prints nothing and
-# fails, so every update run refuses with invalid_update_channel and changes nothing.
+# fails, so every update run refuses with invalid_update_channel and changes nothing. The value is read as Compose
+# passes it to the app, which trims it: a trailing CR (a CRLF .env), surrounding spaces and tabs, and one pair of
+# surrounding double or single quotes are left out.
 update_channel() {
   update_channel_value=$(read_env UPDATE_CHANNEL) || return 1
+  update_channel_value=$(printf '%s\n' "$update_channel_value" | awk -v q="'" '{
+    sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, "")
+    first = substr($0, 1, 1)
+    if (length($0) >= 2 && (first == "\"" || first == q) && substr($0, length($0), 1) == first) $0 = substr($0, 2, length($0) - 2)
+    gsub(/^[ \t]+|[ \t]+$/, ""); print }') || return 1
   case "$update_channel_value" in ''|stable) echo stable ;; nightly) echo nightly ;; *) return 1 ;; esac
 }
 # A nightly prerelease's version, before any dry run's build metadata.

@@ -175,7 +175,9 @@ signed with its own key (`prerelease-signing.pem`) and kept for the last 14 nigh
 are for trying what comes next, not for a gym's live data. An install follows them only when
 its `.env` says `UPDATE_CHANNEL=nightly`; without it (or with `UPDATE_CHANNEL=stable`) it
 follows stable releases, and any other value makes every update refuse with
-`invalid_update_channel` and change nothing. A stable install refuses a nightly with
+`invalid_update_channel` and change nothing. The value is read as Docker Compose passes it to
+the app: surrounding spaces, one pair of surrounding quotes and a Windows line ending are left
+out, so `UPDATE_CHANNEL="nightly"` is the nightly channel too. A stable install refuses a nightly with
 "Nightly prereleases need UPDATE_CHANNEL=nightly." and never trusts the prerelease key.
 
 To opt in on a new server, install with `--channel nightly`
@@ -197,6 +199,14 @@ database migrations are the running image's, so it also takes the next stable mi
 when that ships, and never goes back to a lower version. One that changes the database waits
 for you: the Health page says so, and `sudo ./update.sh ghcr.io/plaingym/app:vX.Y.0-nightly.N`
 installs it with the usual checks and rollback floor.
+
+A newer one whose manifest is refused (`signature_invalid` or `manifest_invalid`) never
+installs: the night passes over it for the newest older one that can install, and after that
+update the Health page's automatic updates tile names the refused version and why. One whose
+signed rollback floor is above the running version is passed over too, and a later night
+tries it again from the version it installed. A new major release isn't installed by
+the nightly run: the Health page and the update banner offer it as an update to run by hand,
+as on the stable channel, once nothing holds back the running major's own update.
 
 To leave the channel, set `UPDATE_CHANNEL=stable` (or remove the line) and restart the app.
 The database may already be newer than any stable release, so the server waits for the next

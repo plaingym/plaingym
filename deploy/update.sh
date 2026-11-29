@@ -587,6 +587,10 @@ to_version=-
 # Sent with a report: how many automatic attempts at to_version failed, and when a recovered site went down.
 report_failures=-
 report_down_at=-
+# On the nightly channel: the newest newer candidate refused on purpose (signature_invalid or manifest_invalid) while an
+# older one was chosen, and why.
+refused=
+refused_problem=
 value_of() { # FILE KEY; nothing when the file doesn't exist yet
   [ -f "$1" ] || return 0
   read_env "$2" "$1"
@@ -728,11 +732,23 @@ inflight_mark() { # REASON: why the marker stays. After rollback_failed the next
   printf '%s %s %s %s\n' "${mark_from:--}" "${mark_to:--}" "${mark_down:--}" "$1" > "$INFLIGHT.next"
   mv "$INFLIGHT.next" "$INFLIGHT"
 }
+refused_report() { # After a nightly update: the newer candidate refused on purpose, as its own later result.
+  [ -n "$refused" ] || return 0
+  # The app keeps one result per reported second; the tile shows the latest beside the update before it.
+  sleep 1
+  # The exit handler's history rows still read the update's versions after this.
+  refused_from=$from_version
+  from_version=$to_version
+  to_version=$refused
+  report skipped "$refused_problem"
+  to_version=$from_version
+  from_version=$refused_from
+}
 patch_finish() { # From the exit handler, once a swap started.
   # The pinned image may not be running after a failed rollback: keep the marker, so the next run starts it again.
   [ "$outcome" = rollback_failed ] || rm -f "$INFLIGHT"
   case "$stage:$outcome:$interrupted:${infra_step:--}" in
-    finished:*) clear_failures; report updated - ;;
+    finished:*) clear_failures; report updated -; refused_report ;;
     *:rollback_failed:*) count_failure; inflight_mark rollback_failed; report failed rollback_failed ;;
     # Stopped before the new version started, even by a signal: nothing was installed.
     snapshot:*) report skipped snapshot_failed ;;
@@ -1205,19 +1221,30 @@ if [ "$channel" = nightly ]; then
   # The nightly channel takes the newest newer release of the running major, nightly prerelease or release alike,
   # whose signed migrations are the running image's: an automatic update never changes the database, and never goes to
   # a lower version. A newer one that changes them waits for update.sh IMAGE, as a new minor release does. One whose
-  # manifest can't be used is passed over for an older one; when none installs, the newest passed over says why.
+  # manifest can't be used, or whose signed rollback floor is above the running version, is passed over for an older
+  # one; when none installs, the newest passed over says why. When an older one installs, the newest refused on purpose
+  # is reported after the update (refused_report), so the tile names it.
   old=$(migrations_of "$current") || old=
   printf '%s\n' "$old" | grep -Eq "$hash" || finish skipped image_check_failed 1
   tag=
   passed=
   for candidate in $(newer_in_major "$from_version" "$tags"); do
     signing_key=$(release_key_for "$candidate")
+    refusal=
+    note=
     if fetch_manifest "$candidate"; then
-      if [ "$(manifest_value "$work/manifest" migrations)" = "sha256:$old" ]; then tag=$candidate; break; fi
-      problem=migrations_changed
-    fi
-    echo "Passing over $candidate: $problem."
+      candidate_floor=$(manifest_value "$work/manifest" rollback_floor)
+      [ -n "$candidate_floor" ] || candidate_floor=$(default_rollback_floor "$candidate")
+      if [ "$(manifest_value "$work/manifest" migrations)" != "sha256:$old" ]; then problem=migrations_changed
+      # Not a broken manifest: once an older one installs, a later night can reach it.
+      elif ! version_at_least "$from_version" "$candidate_floor"; then
+        problem=manifest_invalid
+        note=" (its rollback floor $candidate_floor is above $from_version)"
+      else tag=$candidate; break; fi
+    else refusal=$problem; fi
+    echo "Passing over $candidate: $problem$note."
     [ -n "$passed" ] || { passed=$candidate; passed_problem=$problem; }
+    case "$refusal" in signature_invalid|manifest_invalid) [ -n "$refused" ] || { refused=$candidate; refused_problem=$refusal; } ;; esac
   done
   if [ -z "$tag" ]; then
     [ -n "$passed" ] || finish up_to_date -

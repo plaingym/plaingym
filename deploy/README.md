@@ -722,7 +722,9 @@ journal: `journalctl -u plaingym-update`.
 An install can follow the nightly prereleases of `next` (**Prereleases**, below) as well
 as the stable releases. Nightlies are for trying what comes next, not for a gym's live
 data. `UPDATE_CHANNEL` in `.env` picks the channel: absent, empty or `stable` (the
-default) follows stable releases only; `nightly` also takes nightlies. Any other value
+default) follows stable releases only; `nightly` also takes nightlies. The value is read
+as Compose reads it: a trailing CR, surrounding spaces and tabs, and one pair of
+surrounding quotes are left out. Any other value
 makes every update and nightly run refuse with `invalid_update_channel` and change
 nothing (`--rollback` and the recovery of an interrupted run still work).
 
@@ -750,8 +752,12 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   the running image's, so it takes `vX.(Y+1).0` when that ships and never moves to a
   lower version or an older stable line; a newer one that changes the database is
   skipped as `migrations_changed` and waits for `update.sh IMAGE`, as a new minor
-  release does. One whose manifest can't be downloaded or fails a check is passed over
-  for an older one, and reported (`signature_invalid`, say) once none newer installs.
+  release does. One whose manifest can't be downloaded or fails a check, or whose signed
+  rollback floor is above the running version, is passed over for an older one, and
+  reported (`signature_invalid`, say) when none installs. When an older one installs, the
+  newest refused for `signature_invalid` or `manifest_invalid` is reported a second after
+  the update, as its own skipped result, so the Health page's tile names it; a floor
+  above the running version is no refusal, and a later night tries it again.
   A missing `prerelease-signing.pem` skips the night as
   `no_prerelease_key`. The other checks, the rollback and the rollback stack are a patch
   update's.
