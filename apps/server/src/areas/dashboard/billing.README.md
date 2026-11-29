@@ -52,8 +52,8 @@ Definitions, also explained on each widget:
   owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
   the refund on the lesson's invoice removes the lesson. The answer names up to 20 of those invoices (`invoices`,
-  by invoice number), each with what it still owes back, and the panel links each one; Open invoices opens the full
-  list.
+  by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every
+  owed invoice, and the panel says how many it shows when it lists fewer; Open invoices opens the full list.
 
 After reading settings, the service calculates all four metrics and the cash owed back in one SQL
 statement inside a short gym-scoped transaction. Membership estimates are grouped

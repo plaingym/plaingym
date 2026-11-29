@@ -25,14 +25,20 @@ describe('dashboard contracts', () => {
   });
   it('keeps the cash owed back to a positive count with one total per currency, in any currency', () => {
     const invoice = { invoiceId: '019a0000-0000-7000-8000-000000000012', number: 12, amountCents: 8000, currency: 'USD' };
-    const owed = { count: 1, totals: [{ amountCents: 8000, currency: 'USD' }], invoices: [invoice] };
+    const owed = { count: 1, totals: [{ amountCents: 8000, currency: 'USD' }], invoices: [invoice], invoiceCount: 1 };
     expect(billingRefundsOwedSchema.parse(owed)).toEqual(owed);
+    expect(billingRefundsOwedSchema.parse({ ...owed, invoiceCount: 25 })).toEqual({ ...owed, invoiceCount: 25 });
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, invoiceCount: 0 }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, invoiceCount: 1.5 }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ count: 1, totals: owed.totals, invoices: owed.invoices }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 2, invoiceCount: 1,
+      invoices: [invoice, { ...invoice, invoiceId: '019a0000-0000-7000-8000-000000000013', number: 13 }] }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 0 }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, totals: [] }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 2, totals: [owed.totals[0], { amountCents: 100, currency: 'USD' }] }).success).toBe(false);
-    expect(billingRefundsOwedSchema.safeParse({ count: 1, totals: owed.totals }).success).toBe(false);
+    expect(billingRefundsOwedSchema.safeParse({ count: 1, totals: owed.totals, invoiceCount: 1 }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [] }).success).toBe(false);
-    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 21, invoices: Array.from({ length: 21 }, (_, index) => ({ ...invoice,
+    expect(billingRefundsOwedSchema.safeParse({ ...owed, count: 21, invoiceCount: 21, invoices: Array.from({ length: 21 }, (_, index) => ({ ...invoice,
       invoiceId: `019a0000-0000-7000-8000-${String(index).padStart(12, '0')}`, number: index + 1 })) }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [{ ...invoice, amountCents: -1 }] }).success).toBe(false);
     expect(billingRefundsOwedSchema.safeParse({ ...owed, invoices: [{ ...invoice, status: 'paid' }] }).success).toBe(false);

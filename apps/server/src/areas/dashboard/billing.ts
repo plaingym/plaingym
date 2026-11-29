@@ -100,7 +100,7 @@ export function createBillingDashboardService(services: BillingDashboardServices
     const owed = totals.refundsOwed;
     const refundsOwed = owed.length ? { count: owed.reduce((sum, row) => sum + row.count, 0),
       totals: owed.map(row => ({ amountCents: row.amountCents, currency: row.currency })),
-      invoices: totals.refundsOwedInvoices } : undefined;
+      invoices: totals.refundsOwedInvoices, invoiceCount: totals.refundsOwedInvoiceCount } : undefined;
     return billingDashboardResponseSchema.parse({ data: { generatedAt: now.toISOString(), currency: gym.currency,
       widgets: await registry.read(context), ...(refundsOwed ? { refundsOwed } : {}) } });
   } };

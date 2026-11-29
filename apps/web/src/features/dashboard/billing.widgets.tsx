@@ -44,6 +44,8 @@ export function RefundsOwedCard({ owed }: { owed: BillingRefundsOwed }) {
             {label('refundsOwedInvoice', { number: invoice.number ?? '', amount: money(invoice.amountCents, invoice.currency) })}</a>
         </li>)}
       </ul>
+      {owed.invoiceCount > owed.invoices.length && <p className="text-sm text-muted-foreground">
+        {label('refundsOwedShowing', { shown: formatCount(owed.invoices.length), total: formatCount(owed.invoiceCount) })}</p>}
       <a className="flex min-h-11 items-center font-medium underline underline-offset-4" href="/admin/billing/invoices">{label('refundsOwedLink')}</a>
     </div>
   </Card>;

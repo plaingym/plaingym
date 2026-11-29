@@ -44,7 +44,8 @@ export const matDashboardResponseSchema = z.strictObject({ data: z.strictObject(
 /**
  * Cancelled private lessons whose cash, check or other payment the gym still owes back, with what is owed as one total
  * per currency (a lesson paid before a currency change keeps its own). `invoices` names up to 20 of the owed invoices
- * by invoice number, each with what it still owes back. Absent while nothing is owed.
+ * by invoice number, each with what it still owes back. `invoiceCount` counts every owed invoice, so a client can say
+ * how many the list leaves out. Absent while nothing is owed.
  */
 export const billingRefundsOwedInvoiceSchema = metricMoney.extend({ invoiceId: idSchema, number: z.int32().positive().nullable() });
 export const billingRefundsOwedSchema = z.strictObject({
@@ -52,7 +53,8 @@ export const billingRefundsOwedSchema = z.strictObject({
   totals: z.array(metricMoney).min(1)
     .refine((totals) => new Set(totals.map((total) => total.currency)).size === totals.length, 'Duplicate currency'),
   invoices: z.array(billingRefundsOwedInvoiceSchema).min(1).max(20),
-});
+  invoiceCount: count.positive(),
+}).refine((owed) => owed.invoiceCount >= owed.invoices.length, 'Invoice count below the named invoices');
 export const billingDashboardResponseSchema = z.strictObject({ data: z.strictObject({
   generatedAt: instantSchema, currency: currencySchema,
   widgets: z.array(billingDashboardWidgetSchema)

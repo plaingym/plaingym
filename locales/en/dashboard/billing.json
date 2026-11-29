@@ -24,6 +24,7 @@
   "help.refundsOwed": "Cancelled private lessons paid by cash, check or another way, less the refunds staff have recorded. Hand the money back, then record the refund on the lesson's invoice.",
   "refundsOwedLink": "Open invoices",
   "refundsOwedInvoice": "Invoice {number}: {amount} owed back",
+  "refundsOwedShowing": "Showing {shown} of {total} invoices.",
   "refresh": "Refresh billing",
   "loading": "Loading billing overview…",
   "loadFailed": "Unable to load billing overview. Try again.",

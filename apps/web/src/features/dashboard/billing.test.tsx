@@ -44,7 +44,7 @@ describe('billing dashboard panel', () => {
   });
   it('shows cash owed back for cancelled private lessons beside the other metrics, linking to the invoices', async () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
-      refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices } } } } as Awaited<ReturnType<typeof api.GET>>);
+      refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices, invoiceCount: 2 } } } } as Awaited<ReturnType<typeof api.GET>>);
     start();
     const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
     expect(card.textContent).toContain('24.00');
@@ -56,8 +56,20 @@ describe('billing dashboard panel', () => {
       expect(link.textContent).toContain('owed back');
     }
     expect(screen.getByRole('link', { name: 'Open invoices' }).getAttribute('href')).toBe('/admin/billing/invoices');
+    expect(card.textContent).not.toContain('Showing');
     expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
     expect(document.body.textContent).not.toContain('dashboard/billing:');
+  });
+  it('says how many owed invoices it shows when the list leaves some out', async () => {
+    vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
+      refundsOwed: { count: 25, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices, invoiceCount: 25 } } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
+    expect(card.textContent).toContain('Showing 2 of 25 invoices.');
+    for (const invoice of owedInvoices) {
+      expect(screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') })).toBeDefined();
+    }
+    expect(screen.getByRole('link', { name: 'Open invoices' })).toBeDefined();
   });
   it('shows open disputes as temporarily unavailable beside the other metrics during a currency mismatch', async () => {
     const unavailable = widgets.map(widget => ({ ...widget, status: 'unavailable', money: { currency: 'CAD', amountCents: 0 } }));

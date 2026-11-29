@@ -56,6 +56,7 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
     const [row] = await tx.execute<{
       mrr: string; past_due: string; past_due_count: string; upcoming: string; upcoming_count: string;
       disputes: string; dispute_count: string; refunds_owed: string; refunds_owed_invoices: string;
+      refunds_owed_invoice_count: string;
       mismatch: boolean;
     }>(sql`
       with dues as (
@@ -87,11 +88,12 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
       ), owed_lessons as (${owedLessons(gymId)}
       ), owed as (
         select currency, count(*) as count, sum(amount) as total from owed_lessons where amount > 0 group by currency
-      ), owed_invoices as (
+      ), owed_invoice_rows as (
         select o.invoice_id, i.number, o.currency, sum(o.amount) as total from owed_lessons o
         join invoices i on i.gym_id = ${gymId} and i.id = o.invoice_id
         where o.amount > 0 group by o.invoice_id, i.number, o.currency
-        order by i.number nulls last, o.invoice_id limit 20
+      ), owed_invoices as (
+        select * from owed_invoice_rows order by number nulls last, invoice_id limit 20
       )
       select
         (select floor((coalesce(sum(amount_cents::bigint * case when "interval" = 'annual' then 1 else 12 end), 0) + 6) / 12) from dues where status = 'active')::text as mrr,
@@ -105,10 +107,12 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
           from owed)::text as refunds_owed,
         (select coalesce(json_agg(json_build_object('invoiceId', invoice_id, 'number', number, 'currency', currency, 'total', total)
           order by number nulls last, invoice_id), '[]') from owed_invoices)::text as refunds_owed_invoices,
+        (select count(*) from owed_invoice_rows)::text as refunds_owed_invoice_count,
         (exists(select 1 from dues where currency <> ${currency})
           or exists(select 1 from relevant_invoices where currency <> ${currency})) as mismatch
     `);
     return { ...row!, refundsOwed: parseRefundsOwed(row!.refunds_owed),
-      refundsOwedInvoices: parseOwedInvoices(row!.refunds_owed_invoices) };
+      refundsOwedInvoices: parseOwedInvoices(row!.refunds_owed_invoices),
+      refundsOwedInvoiceCount: Number(row!.refunds_owed_invoice_count) };
   });
 }

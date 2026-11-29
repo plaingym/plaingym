@@ -41,12 +41,12 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     expect((await read(f)).refundsOwed).toBeUndefined();
     const { row, payment } = await cashCancellation(f);
     expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }],
-      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 8000, currency: 'USD' }] });
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 8000, currency: 'USD' }], invoiceCount: 1 });
 
     // A part refund leaves the rest owed; the rest clears it.
     await f.payments.refund(f.context, payment.id, { amountCents: 3000, currency: 'USD', reason: null });
     expect((await read(f)).refundsOwed).toEqual({ count: 1, totals: [{ amountCents: 5000, currency: 'USD' }],
-      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 5000, currency: 'USD' }] });
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: 5000, currency: 'USD' }], invoiceCount: 1 });
     await f.payments.refund(f.context, payment.id, { amountCents: 5000, currency: 'USD', reason: null });
     expect((await read(f)).refundsOwed).toBeUndefined();
     // The other widgets are unchanged by it.
@@ -70,6 +70,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     expect(numbers[0]).toBeLessThan(numbers[1]!);
     expect(owed?.invoices).toEqual([first, second].map(({ row }, index) =>
       ({ invoiceId: row.invoiceId, number: numbers[index], amountCents: 8000, currency: 'USD' })));
+    expect(owed?.invoiceCount).toBe(2);
   });
 
   it('names the 20 lowest-numbered owed invoices while counting every owed lesson', async () => {
@@ -87,7 +88,8 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const lowest = numbered.sort((a, b) => a.number! - b.number!).slice(0, 20);
     const result = await response(f);
     expect(billingDashboardResponseSchema.safeParse(result).success).toBe(true);
-    expect(result.data.refundsOwed).toMatchObject({ count: 21, totals: [{ amountCents: 21 * 8000, currency: 'USD' }] });
+    expect(result.data.refundsOwed).toMatchObject({ count: 21, invoiceCount: 21,
+      totals: [{ amountCents: 21 * 8000, currency: 'USD' }] });
     expect(result.data.refundsOwed?.invoices).toEqual(lowest.map(invoice =>
       ({ invoiceId: invoice.id, number: invoice.number, amountCents: 8000, currency: 'USD' })));
   });
@@ -98,8 +100,8 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     expect((await read(a)).refundsOwed).toBeUndefined();
     const { row } = await cashCancellation(a);
     const ownA = (await read(a)).refundsOwed, ownB = (await read(b)).refundsOwed;
-    expect(ownA).toMatchObject({ count: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
-    expect(ownB).toMatchObject({ count: 2, totals: [{ amountCents: 16000, currency: 'USD' }] });
+    expect(ownA).toMatchObject({ count: 1, invoiceCount: 1, totals: [{ amountCents: 8000, currency: 'USD' }] });
+    expect(ownB).toMatchObject({ count: 2, invoiceCount: bOwed.length, totals: [{ amountCents: 16000, currency: 'USD' }] });
     expect(ownA?.invoices.map(invoice => invoice.invoiceId)).toEqual([row.invoiceId]);
     expect(ownB?.invoices.map(invoice => invoice.invoiceId).sort()).toEqual([...bOwed].sort());
   });
@@ -167,6 +169,7 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     const dashboard = (await read(f)).refundsOwed;
     expect(owed.amountCents).toBe(7000);
     expect(dashboard).toEqual({ count: 1, totals: [{ amountCents: owed.amountCents, currency: 'USD' }],
-      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: owed.amountCents, currency: 'USD' }] });
+      invoices: [{ invoiceId: row.invoiceId, number: expect.any(Number), amountCents: owed.amountCents, currency: 'USD' }],
+      invoiceCount: 1 });
   });
 });
