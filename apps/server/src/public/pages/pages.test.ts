@@ -181,6 +181,18 @@ describe('core public pages through the production registrations', () => {
       expect((await f.uploads.get(f.gymId)!.head(image.signatureImageKey))!.deletedAt).toBeUndefined();
   });
 
+  it('keeps abandoned admissions with a private lesson or private lesson pack', async () => {
+    const f = await fixture(), booked = await f.admit(), bought = await f.admit();
+    const bookedId = booked.waivers[0]!.signatureImageKey.split('/')[2]!, boughtId = bought.waivers[0]!.signatureImageKey.split('/')[2]!;
+    await factory('privateBookings', f.gymId, { memberId: bookedId });
+    await factory('privateLessonPackSales', f.gymId, { memberId: boughtId });
+    f.clock.advance(dropInAdmissionWindowMs);
+    expect(await f.service.cleanup!.run(f.gymId)).toBe(0);
+    const rows = await f.rows();
+    expect(rows.members.filter(m => [bookedId, boughtId].includes(m.id))).toHaveLength(2);
+    expect(rows.audits.filter(a => a.action === 'public.drop_in.retained')).toHaveLength(2);
+  });
+
   it('retries interrupted image deletion after the durable claim and continues other admissions', async () => {
     const f = await fixture(), first = await f.admit(), second = await f.admit();
     const uploads = f.uploads.get(f.gymId)!, erase = vi.spyOn(uploads, 'markDeleted').mockRejectedValueOnce(new Error('storage unavailable'));

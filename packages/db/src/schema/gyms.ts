@@ -34,6 +34,16 @@ export const gyms = pgTable('gyms', {
    * Settings also checks the charge type under the gym's row-level security, and the reader matches it on gym_id.
    */
   dropInChargeTypeId: uuid('drop_in_charge_type_id'),
+  /** Private lessons: off until the gym turns them on. A booking keeps the payment, cutoff and late-cancel rules it was made under. */
+  privateLessonsEnabled: boolean('private_lessons_enabled').notNull().default(false),
+  privateBookingAudience: text('private_booking_audience').notNull().default('anyone'),
+  privatePaymentMode: text('private_payment_mode').notNull().default('online'),
+  privateWaiversRequired: boolean('private_waivers_required').notNull().default(true),
+  privateLateCancelKeeps: boolean('private_late_cancel_keeps').notNull().default(true),
+  privateBookingWindowDays: integer('private_booking_window_days').notNull().default(30),
+  privateMinNoticeHours: integer('private_min_notice_hours').notNull().default(12),
+  privateCancelCutoffHours: integer('private_cancel_cutoff_hours').notNull().default(24),
+  privateStartStepMinutes: integer('private_start_step_minutes').notNull().default(30),
   settings: jsonb('settings').notNull().default({}), revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -53,6 +63,10 @@ export const gyms = pgTable('gyms', {
   check('gyms_status_check', sql`${t.status} in ('active', 'suspended')`),
   ...systemAccess('gyms', 'gym-config', t.id),
   check('gyms_limits_check', sql`${t.bookingWindowDays} >= 0 and ${t.cancellationCutoffMinutes} >= 0 and (${t.backupRetentionBytes} is null or ${t.backupRetentionBytes} >= 0)`),
+  check('gyms_private_lessons_check', sql`${t.privateBookingAudience} in ('anyone', 'members')
+    and ${t.privatePaymentMode} in ('online', 'online_or_gym', 'gym')
+    and ${t.privateBookingWindowDays} between 1 and 365 and ${t.privateMinNoticeHours} between 0 and 168
+    and ${t.privateCancelCutoffHours} between 0 and 168 and ${t.privateStartStepMinutes} in (15, 30, 60)`),
 ]).enableRLS();
 export const gymDomains = pgTable('gym_domains', {
   id: uuid('id').primaryKey().$defaultFn(uuidv7),

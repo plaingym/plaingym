@@ -219,6 +219,14 @@ keeps these tables in step with it.
 | `schedule.manage` | yes | yes | yes | |
 | `promotions.manage` | yes | yes | yes | |
 | `kiosk_devices.manage` | yes | yes | | |
+| `privates.manage` | yes | yes | | |
+| `privates.book` | yes | yes | | yes |
+| `privates.teach` | yes | yes | yes | yes |
+
+The `privates.*` capabilities belong to private lessons ([private-lessons.md](private-lessons.md)):
+`privates.manage` for the gym's private lesson setup, `privates.book` for booking on a member's behalf,
+and `privates.teach` for an instructor's own lessons. Private lesson rows have forced gym RLS and
+composite references, and the private credit ledger is append-only like the class credit ledger.
 
 `leads.manage` grants owners, admins and front desk access to lead details and
 contact history. Coaches cannot access leads or contact notes. Lead rows and

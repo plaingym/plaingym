@@ -2,7 +2,7 @@
 import { and, asc, eq, exists, gt, inArray, lte, notExists, or } from 'drizzle-orm';
 import { announcementOptOuts, announcementRecipients, attendances, auditEvents, classBookings, classCreditEntries, classPackSales,
   forGym, households, householdUsers, invoices, leadContacts, leads, memberRanks, members, memberships, memberTagLinks,
-  paymentMethods, signedLinks, staffProfiles, waiverSignatures } from '@plaingym/db';
+  paymentMethods, privateBookings, privateCreditEntries, privateLessonPackSales, signedLinks, staffProfiles, waiverSignatures } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { forgetUnheldSmsOptOut } from '../../areas/members/sms-opt-out.js';
 import type { Uploads } from '../../infra/storage/index.js';
@@ -36,9 +36,10 @@ export function createDropInCleanup(options: { scope?: typeof forGym; clock: Clo
       const [attached] = await tx.select({ id: members.id }).from(members).where(and(eq(members.id, memberId), or(
         exists(tx.select({ id: waiverSignatures.id }).from(waiverSignatures).where(eq(waiverSignatures.memberId, memberId))),
         lead ? exists(tx.select({ id: leadContacts.id }).from(leadContacts).where(eq(leadContacts.leadId, lead.id))) : undefined,
-        ...[memberships, invoices, signedLinks, householdUsers, paymentMethods].map(table =>
+        ...[memberships, invoices, signedLinks, householdUsers, paymentMethods, privateBookings, privateLessonPackSales].map(table =>
           exists(tx.select({ id: table.id }).from(table).where(eq(table.householdId, home.id)))),
         ...[attendances, classBookings, memberTagLinks, memberRanks, classPackSales, classCreditEntries,
+          privateBookings, privateLessonPackSales, privateCreditEntries,
           announcementRecipients, announcementOptOuts, staffProfiles].map(table =>
           exists(tx.select({ memberId: table.memberId }).from(table).where(eq(table.memberId, memberId)))),
       ))).limit(1);

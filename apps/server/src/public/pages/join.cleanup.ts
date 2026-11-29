@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gt, inArray, lt, notExists } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, lt, notExists, or } from 'drizzle-orm';
 import { auditEvents, forGym, households, householdUsers, invoiceLineItems, invoices, leads, members, memberships,
-  paymentMethods, signedLinks, waiverSignatures, membershipDiscounts, writeAudit, type Transaction } from '@plaingym/db';
+  paymentMethods, privateBookings, privateCreditEntries, privateLessonPackSales, signedLinks, waiverSignatures, membershipDiscounts,
+  writeAudit, type Transaction } from '@plaingym/db';
 import { z } from 'zod';
 import type { Clock } from '@plaingym/shared';
 import { dateSchema, idSchema } from '@plaingym/shared/contracts';
@@ -92,6 +93,12 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       if ((await tx.select({ id: membershipDiscounts.id }).from(membershipDiscounts).where(eq(membershipDiscounts.householdId, householdId)).limit(1)).length
         || (await tx.select({ id: householdUsers.id }).from(householdUsers).where(eq(householdUsers.householdId, householdId)).limit(1)).length
         || (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.householdId, householdId)).limit(1)).length) return false;
+      // A private lesson or private lesson pack, for these prospects or paid by this household, is the gym's record of them.
+      if ((await tx.select({ id: privateBookings.id }).from(privateBookings).where(or(eq(privateBookings.householdId, householdId),
+        inArray(privateBookings.memberId, parsed.memberIds))).limit(1)).length
+        || (await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales).where(or(eq(privateLessonPackSales.householdId, householdId),
+          inArray(privateLessonPackSales.memberId, parsed.memberIds))).limit(1)).length
+        || (await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(inArray(privateCreditEntries.memberId, parsed.memberIds)).limit(1)).length) return false;
       const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, householdId)).for('update');
       const bills = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, householdId)).for('update');
       // A join creates exactly one invoice. Additional staff billing makes this household ineligible.

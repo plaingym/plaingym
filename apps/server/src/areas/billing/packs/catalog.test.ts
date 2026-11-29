@@ -73,7 +73,7 @@ describe('tax archive integration', () => {
     const archived = await f.service.create(f.context, { ...f.input, name: 'Archived', active: false });
     await other.service.create(other.context, other.input);
     expect(await f.catalog.getTaxRateUsage(f.gymId, f.tax.id)).toEqual({ chargeTypes: [], plans: [], memberships: 0,
-      packs: [{ id: archived.id, name: 'Archived', active: false }, { id: active.id, name: active.name, active: true }] });
+      privateLessonTypes: [], privateLessonPacks: [], packs: [{ id: archived.id, name: 'Archived', active: false }, { id: active.id, name: active.name, active: true }] });
     await expect(f.catalog.updateTaxRate(f.context, f.tax.id, { revision: 1, active: false }))
       .rejects.toMatchObject({ code: 'conflict', details: { packs: ['Archived', active.name] } });
     await f.catalog.updateTaxRate(f.context, f.tax.id, { revision: 1, active: false, detach: true });

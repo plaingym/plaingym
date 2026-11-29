@@ -56,7 +56,7 @@ describe('settings service and routes', () => {
     expect(gymSettingsResponseSchema.parse(await response.json()).data.bankDebitsEnabled).toBe(false);
     expect(JSON.stringify(a)).not.toMatch(/smtp|password|privateConfig|secret/);
     const accessor = createGymSettingsAccessor({ scope: database.forGym });
-    expect(Object.keys(await accessor.get(gymA)).sort()).toEqual(['gymId', 'timezone', 'currency', 'billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled', 'smsDailyCap', 'country', 'websiteEnabled', 'bookingWindowDays', 'cancellationCutoffMinutes', 'openMatCountsAsClass', 'revision'].sort());
+    expect(Object.keys(await accessor.get(gymA)).sort()).toEqual(['gymId', 'timezone', 'currency', 'billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled', 'smsDailyCap', 'country', 'websiteEnabled', 'bookingWindowDays', 'cancellationCutoffMinutes', 'openMatCountsAsClass', 'privateLessonsEnabled', 'revision'].sort());
     await expect(service.get(uuidv7())).rejects.toMatchObject({ code: 'not_found' });
   });
   it.each(staffRoles)('checks all settings endpoints for %s before validation', async (role) => {
@@ -299,7 +299,7 @@ describe('settings service and routes', () => {
       .rejects.toMatchObject({ code: 'conflict', message: 'Choose an active charge type' });
     expect(await service.get(gymId)).toMatchObject({ revision: 2 });
   });
-  it.each(['plans', 'chargeTypes', 'memberships', 'invoices', 'classPacks'] as const)('locks currency when %s exist', async (table) => {
+  it.each(['plans', 'chargeTypes', 'memberships', 'invoices', 'classPacks', 'privateLessonTypes', 'privateLessonPacks', 'privateBookings'] as const)('locks currency when %s exist', async (table) => {
     const gymId = uuidv7(); await factory('gyms', gymId);
     await service.update({ ...mutation, gymId }, 'currency', { revision: 1, currency: 'CAD' });
     await factory(table, gymId);

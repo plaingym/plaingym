@@ -20,7 +20,7 @@ describe('lead contracts', () => {
   it('accepts revision zero only for leads and validates edits, reasons and dates', () => {
     expect(updateLeadRequestSchema.safeParse({ revision: 0, source: null, nextFollowUpOn: null }).success).toBe(true);
     expect(reopenLeadRequestSchema.safeParse({ revision: 0 }).success).toBe(true);
-    for (const input of [{ revision: -1, source: 'phone' }, { revision: 0 },
+    for (const input of [{ revision: -1, source: 'phone' }, { revision: 0 }, { revision: 1, source: 'private_lesson' },
       { revision: 1, nextFollowUpOn: '2026-02-30' }, { revision: 1, nextFollowUpOn: '0000-01-01' }])
       expect(updateLeadRequestSchema.safeParse(input).success).toBe(false);
     for (const reason of ['', '  ', 'x'.repeat(501)]) expect(loseLeadRequestSchema.safeParse({ revision: 1, reason }).success).toBe(false);
@@ -31,7 +31,7 @@ describe('lead contracts', () => {
   it('declares the funnel permission and the complete source and stage sets', () => {
     expect(leadsContracts.funnel).toMatchObject({ method: 'get', path: '/api/leads/funnel',
       permission: { kind: 'staff', capability: 'leads.manage' } });
-    expect(leadSourceSchema.options).toEqual(['trial_form', 'join', 'drop_in', 'walk_in', 'referral', 'phone', 'other']);
+    expect(leadSourceSchema.options).toEqual(['trial_form', 'join', 'drop_in', 'private_lesson', 'walk_in', 'referral', 'phone', 'other']);
     expect(leadStageSchema.options).toEqual(['new', 'contacted', 'trial_booked', 'trial_attended', 'won', 'lost']);
   });
   it.each([

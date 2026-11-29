@@ -30,3 +30,4 @@ export * from './demo.js';
 export * from './install.js';
 export * from './checkin-code.js';
 export * from './website.js';
+export * from './privates/index.js';

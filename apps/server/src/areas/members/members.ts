@@ -4,7 +4,7 @@ import { escapeLike } from '../../lib/escape-like.js';
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, waiverSignatures,
   invoices, invoiceLineItems, membershipDiscounts, paymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
-  announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+  announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
@@ -348,9 +348,14 @@ export function createMembersService(options: MembersOptions = {}) {
           const any = async (query: Promise<unknown[]>) => (await query).length > 0;
           const billed = await any(tx.select({ id: classPackSales.id }).from(classPackSales).where(eq(classPackSales.memberId, id)).limit(1))
             || await any(tx.select({ id: classCreditEntries.id }).from(classCreditEntries).where(eq(classCreditEntries.memberId, id)).limit(1))
+            // A private lesson, private lesson pack or private credit is a billed record too, whoever paid for it.
+            || await any(tx.select({ id: privateBookings.id }).from(privateBookings).where(eq(privateBookings.memberId, id)).limit(1))
+            || await any(tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales).where(eq(privateLessonPackSales.memberId, id)).limit(1))
+            || await any(tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(eq(privateCreditEntries.memberId, id)).limit(1))
             || membershipIds.length > 0 && (await any(tx.select({ id: invoiceLineItems.id }).from(invoiceLineItems).where(inArray(invoiceLineItems.membershipId, membershipIds)).limit(1))
               || await any(tx.select({ id: membershipDiscounts.id }).from(membershipDiscounts).where(inArray(membershipDiscounts.membershipId, membershipIds)).limit(1)))
             || last && (await any(tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, home.id)).limit(1))
+              || await any(tx.select({ id: privateBookings.id }).from(privateBookings).where(eq(privateBookings.householdId, home.id)).limit(1))
               || await any(tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.householdId, home.id)).limit(1))
               || await any(tx.select({ id: households.id }).from(households).where(and(eq(households.id, home.id), isNotNull(households.stripeCustomerId)))));
           if (billed) throw new AppError('conflict', 'Members with billing records cannot be deleted', { reason: [c.memberDeleteBlockedReason] });

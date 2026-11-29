@@ -154,6 +154,17 @@ describe('member deletion', () => {
     }, false],
     ['a pack purchase', ({ home, person }) => factory('classPackSales', gymA, { householdId: home.id, memberId: person.id }), false],
     ['a credit ledger entry', ({ person }) => factory('classCreditEntries', gymA, { memberId: person.id }), false],
+    ['a private lesson', ({ home, person }) => factory('privateBookings', gymA, { householdId: home.id, memberId: person.id }), false],
+    ['a private lesson another household paid for', ({ person }) => factory('privateBookings', gymA, { memberId: person.id }), false],
+    ['a private lesson pack purchase', ({ home, person }) => factory('privateLessonPackSales', gymA, { householdId: home.id, memberId: person.id }), false],
+    ['a private lesson credit', async ({ home, person }) => {
+      const sale = await factory('privateLessonPackSales', gymA, { householdId: home.id, memberId: person.id });
+      await factory('privateCreditEntries', gymA, { memberId: person.id, saleId: sale.id, lessonTypeId: sale.lessonTypeId });
+    }, false],
+    ['a private lesson its household paid for, with its last member', async ({ home }) => {
+      const student = await factory('members', gymA);
+      await factory('privateBookings', gymA, { householdId: home.id, memberId: student.id });
+    }, true],
     ['a household invoice with its last member', ({ home }) => factory('invoices', gymA, { householdId: home.id }), true],
     ['a payment with its last member', async ({ home }) => {
       const invoice = await factory('invoices', gymA, { householdId: home.id });
@@ -333,6 +344,8 @@ describe('member deletion', () => {
       'class_pack_sales_household_fk', 'class_pack_sales_member_fk', 'class_credit_entries_member_fk',
       'announcement_recipients_member_fk', 'announcement_sms_recipients_member_fk', 'announcement_opt_outs_member_fk', 'waiver_signatures_member_fk',
       'staff_profiles_member_fk', 'attendances_member_fk', 'class_bookings_member_fk', 'member_ranks_member_fk',
+      'private_bookings_household_fk', 'private_bookings_member_fk', 'private_credit_entries_member_fk',
+      'private_lesson_pack_sales_household_fk', 'private_lesson_pack_sales_member_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
   });

@@ -7,7 +7,8 @@ import { FakeWebhookHealthQuery } from './webhook-health.js';
 import { gym, otherGym } from './test-fixtures.js';
 const settings = { gymId: gym, timezone: 'America/Vancouver', currency: 'CAD', billingEnabled: false,
   memberSmsEnabled: false, smsDailyCap: 1000, country: 'CA',
-  memberEmailsEnabled: false, websiteEnabled: false, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false, revision: 1 };
+  memberEmailsEnabled: false, websiteEnabled: false, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false,
+  privateLessonsEnabled: false, revision: 1 };
 describe('Operational read interfaces', () => {
   it('returns explicit settings fields and rejects unknown gyms', async () => {
     const fake = new FakeGymSettingsAccessor([{ ...settings, stripeConfig: 'secret' } as typeof settings]);
@@ -16,6 +17,12 @@ describe('Operational read interfaces', () => {
     await expect(fake.get(otherGym)).rejects.toMatchObject({ code: 'not_found' });
     fake.set({ ...settings, revision: 2, billingEnabled: true });
     expect(await fake.get(gym)).toMatchObject({ revision: 2, billingEnabled: true });
+    const withoutPrivates: Partial<typeof settings> = { ...settings };
+    delete withoutPrivates.privateLessonsEnabled;
+    fake.set(withoutPrivates as Omit<typeof settings, 'privateLessonsEnabled'>);
+    expect(await fake.get(gym)).toMatchObject({ privateLessonsEnabled: false });
+    fake.set({ ...settings, privateLessonsEnabled: true });
+    expect(await fake.get(gym)).toMatchObject({ privateLessonsEnabled: true });
   });
   it('validates timezone, currency and booking limits', () => {
     expect(() => new FakeGymSettingsAccessor([{ ...settings, currency: 'cad' }])).toThrow();

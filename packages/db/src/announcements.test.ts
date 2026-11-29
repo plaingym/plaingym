@@ -13,7 +13,7 @@ beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB)
 
 describe('announcement storage boundaries', () => {
   it('declares forced gym policies and scoped references in the live catalog', async () => {
-    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 74, tenantTableCount: 62 });
+    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 86, tenantTableCount: 74 });
   });
 
   it.each([

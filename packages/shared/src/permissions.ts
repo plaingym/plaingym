@@ -40,6 +40,9 @@ export const staffPermissions = {
   'schedule.manage': coaches,
   'promotions.manage': coaches,
   'kiosk_devices.manage': managers,
+  'privates.manage': managers,
+  'privates.book': desk,
+  'privates.teach': staffRoles,
 } as const satisfies Record<string, readonly StaffRole[]>;
 
 export type StaffPermission = keyof typeof staffPermissions;

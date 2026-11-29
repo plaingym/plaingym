@@ -5,7 +5,7 @@ import { dateSchema, idSchema, instantSchema, paginationSchema, paginationMetaSc
 import { memberStatusSchema } from './states.js';
 import type { EndpointContract } from './definition.js';
 
-export const leadSources = ['trial_form', 'join', 'drop_in', 'walk_in', 'referral', 'phone', 'other'] as const;
+export const leadSources = ['trial_form', 'join', 'drop_in', 'private_lesson', 'walk_in', 'referral', 'phone', 'other'] as const;
 export const leadStages = ['new', 'contacted', 'trial_booked', 'trial_attended', 'won', 'lost'] as const;
 export const leadSourceSchema = z.enum(leadSources);
 export const leadStageSchema = z.enum(leadStages);
@@ -30,8 +30,13 @@ export const leadListResponseSchema = z.strictObject({ data: z.array(leadSchema)
   counts: z.strictObject({ new: countSchema, contacted: countSchema, trial_booked: countSchema,
     trial_attended: countSchema, won: countSchema, lost: countSchema }),
 });
+/**
+ * A staff edit sets any source but `private_lesson`: no screen or route stores that one, so an earlier release run
+ * on this database after a rollback still reads every lead.
+ */
+export const editableLeadSourceSchema = leadSourceSchema.exclude(['private_lesson']);
 export const updateLeadRequestSchema = z.strictObject({ revision: leadRevisionSchema,
-  source: leadSourceSchema.nullable().optional(), stage: leadStageSchema.optional(),
+  source: editableLeadSourceSchema.nullable().optional(), stage: leadStageSchema.optional(),
   nextFollowUpOn: positiveYearDateSchema.nullable().optional(),
 }).refine(value => value.source !== undefined || value.stage !== undefined || value.nextFollowUpOn !== undefined, 'No changes supplied');
 export const loseLeadRequestSchema = z.strictObject({ revision: leadRevisionSchema,

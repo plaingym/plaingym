@@ -24,6 +24,21 @@ it('checks module activation on every request without disabling core routes', as
   websiteEnabled = true; expect((await app.request('/website')).status).toBe(200);
   websiteEnabled = false; expect((await app.request('/website')).status).toBe(404);
 });
+it('answers a private lessons route only while the gym has private lessons on', async () => {
+  let privateLessonsEnabled = false;
+  const page = route({ method: 'get', path: '/privates-probe', permission: { kind: 'public' },
+    responses: { 200: { description: 'Page', content: { 'application/json': { schema: z.object({ ok: z.boolean() }) } } } } },
+    (c) => c.json({ ok: true }, 200));
+  const registry = createServerRegistry({ routes: [{ ...page, moduleId: 'privates' }] });
+  const app = new OpenAPIHono<RequestEnvironment>();
+  app.use('*', async (c, next) => { c.set('context', { requestId: 'test', clock, principal: { kind: 'anonymous' },
+    gym: { gymId: uuidv7(), timezone: 'UTC', enabledModules: enabledModules({ websiteEnabled: true, privateLessonsEnabled }) } }); await next(); });
+  mountModules(registry, app, () => async (_c, next) => { await next(); });
+  expect((await app.request('/privates-probe')).status).toBe(404);
+  privateLessonsEnabled = true; expect((await app.request('/privates-probe')).status).toBe(200);
+  expect([...enabledModules({ websiteEnabled: false, privateLessonsEnabled: true })]).toEqual(['privates']);
+  privateLessonsEnabled = false; expect((await app.request('/privates-probe')).status).toBe(404);
+});
 it('reads each job gym settings at execution time, including after a module toggle', async () => {
   const gymA = uuidv7(), gymB = uuidv7(), ran: string[] = [];
   const base = { timezone: 'UTC', currency: 'USD', revision: 1, billingEnabled: false, memberEmailsEnabled: false,

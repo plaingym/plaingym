@@ -662,7 +662,8 @@ describe('join admission cleanup', () => {
     expect((await f.uploads.head(removed[0]![0]!.signatureImageKey))!.deletedAt).toEqual(f.clock.now());
     expect(await f.join.cleanup.run(f.gymId, timezone)).toBe(0);
   });
-  it.each(['household edit', 'member edit', 'signed waiver', 'saved card', 'linked login', 'lead', 'active membership'])(
+  it.each(['household edit', 'member edit', 'signed waiver', 'saved card', 'linked login', 'lead', 'private lesson', 'private lesson pack',
+    'private lesson paid by the household', 'active membership'])(
     'retains an admission protected by %s once and excludes it from later cleanup selection', async protection => {
       const f = await fixture(), people = [adult()], email = 'retained@example.invalid', images = await f.admit(people, email, f.plan.id);
       const [home] = await f.joined(), person = (await f.rows()).members.find(m => m.householdId === home!.id)!;
@@ -679,6 +680,9 @@ describe('join admission cleanup', () => {
         await factory('householdUsers', f.gymId, { householdId: home!.id, userId: user.id, memberId: person.id, scope: 'payer' });
       }
       else if (protection === 'lead') await factory('leads', f.gymId, { memberId: person.id });
+      else if (protection === 'private lesson') await factory('privateBookings', f.gymId, { memberId: person.id });
+      else if (protection === 'private lesson pack') await factory('privateLessonPackSales', f.gymId, { memberId: person.id });
+      else if (protection === 'private lesson paid by the household') await factory('privateBookings', f.gymId, { householdId: home!.id });
       else await factory('memberships', f.gymId, { householdId: home!.id, memberId: person.id, planId: f.plan.id, status: 'active' });
       f.clock.set('2026-10-31T07:00:00Z');
       const uploadsFor = vi.fn(f.uploadsFor), cleanup = createJoinCleanup({ scope: db.forGym, clock: f.clock, uploadsFor });

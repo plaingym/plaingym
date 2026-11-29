@@ -37,10 +37,12 @@ export function createTenantResolver(options: { mode?: TenancyMode; system?: typ
     if (!hostname) return context.notFound();
     const gym = await system(async (tx) => {
       if (mode === 'single') {
-        const rows = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled, status: gyms.status }).from(gyms).limit(2);
+        const rows = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
+          privateLessonsEnabled: gyms.privateLessonsEnabled, status: gyms.status }).from(gyms).limit(2);
         return rows.length === 1 ? rows[0] : undefined;
       }
-      const [row] = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled, status: gyms.status, kind: gymDomains.kind })
+      const [row] = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
+        privateLessonsEnabled: gyms.privateLessonsEnabled, status: gyms.status, kind: gymDomains.kind })
         .from(gymDomains).innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(eq(gymDomains.hostname, hostname)).limit(1);
       if (!row) return undefined;
       if (row.kind === 'default') return { ...row, defaultHostname: hostname };

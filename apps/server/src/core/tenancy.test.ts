@@ -43,7 +43,9 @@ describe('tenant resolution', () => {
     expect((await server.request('https://a.example.test/', { headers: { host: 'a.example.test@b.example.test' } })).status).toBe(404);
   });
   it('applies module toggles and suspension on the next request', async () => {
-    await database.forGym(gymA, (tx) => tx.update(gyms).set({ websiteEnabled: false }).where(eq(gyms.id, gymA)));
+    await database.forGym(gymA, (tx) => tx.update(gyms).set({ privateLessonsEnabled: true }).where(eq(gyms.id, gymA)));
+    expect((await (await app('multi').request('https://a.example.test/')).json()).enabledModules).toEqual(['website', 'privates']);
+    await database.forGym(gymA, (tx) => tx.update(gyms).set({ websiteEnabled: false, privateLessonsEnabled: false }).where(eq(gyms.id, gymA)));
     expect((await (await app('multi').request('https://a.example.test/')).json()).enabledModules).toEqual([]);
     await database.forSystem((tx) => tx.update(gyms).set({ status: 'suspended' }).where(eq(gyms.id, gymB)));
     expect((await reportHostnameSnapshot(database.forSystem)).has('b.example.test')).toBe(false);

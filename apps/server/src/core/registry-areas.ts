@@ -43,6 +43,8 @@ import { routes as setupRoutes } from '../areas/setup/routes.js';
 import { jobs as setupJobs } from '../areas/setup/jobs.js';
 import { routes as publicRoutes } from '../areas/public/routes.js';
 import { jobs as publicJobs } from '../areas/public/jobs.js';
+import { routes as privatesRoutes } from '../areas/privates/routes.js';
+import { jobs as privatesJobs } from '../areas/privates/jobs.js';
 import { templates as email0 } from '../emails/settings/settings.js';
 import { templates as email1 } from '../emails/settings/gym-delete.js';
 import { templates as email2 } from '../emails/settings/go-live.js';
@@ -100,6 +102,8 @@ import { templates as email53 } from '../emails/setup/stripe-step.js';
 import { templates as email54 } from '../emails/public/pages.js';
 import { templates as email55 } from '../emails/public/join.js';
 import { templates as email56 } from '../emails/public/links.js';
+import { templates as email57 } from '../emails/privates/booking.js';
+import { templates as email58 } from '../emails/privates/cancel.js';
 
 export const areaContributions = {
   routes: [
@@ -124,6 +128,7 @@ export const areaContributions = {
     ...healthRoutes,
     ...setupRoutes,
     ...publicRoutes,
+    ...privatesRoutes,
   ],
   jobs: [
     ...demoJobs,
@@ -147,6 +152,7 @@ export const areaContributions = {
     ...healthJobs,
     ...setupJobs,
     ...publicJobs,
+    ...privatesJobs,
   ],
   emails: [
     ...demoEmails,
@@ -207,5 +213,7 @@ export const areaContributions = {
     ...email54,
     ...email55,
     ...email56,
+    ...email57,
+    ...email58,
   ],
 } satisfies ServerContributions;

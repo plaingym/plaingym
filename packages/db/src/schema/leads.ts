@@ -21,7 +21,7 @@ export const leads = pgTable('leads', {
   ...scoped('leads', t),
   ref('leads_member_fk', t.gymId, t.memberId, members),
   unique('leads_member_key').on(t.gymId, t.memberId),
-  choice('leads_source_check', t.source, ['trial_form', 'join', 'drop_in', 'walk_in', 'referral', 'phone', 'other']),
+  choice('leads_source_check', t.source, ['trial_form', 'join', 'drop_in', 'private_lesson', 'walk_in', 'referral', 'phone', 'other']),
   choice('leads_stage_check', t.stage, ['new', 'contacted', 'trial_booked', 'trial_attended', 'won', 'lost']),
   check('leads_lost_reason_check', sql`char_length(${t.lostReason}) <= 500`),
   check('leads_lost_at_check', sql`${t.stage} <> 'lost' or ${t.lostAt} is not null`),

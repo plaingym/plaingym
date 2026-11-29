@@ -6,6 +6,7 @@ import { writeAudit } from './audit.js';
 import {
   attendances, auditEvents, classBookings, classSessions, classSessionPrograms, classSessionTags, householdUsers, households, invoiceLineItems, invoices,
   announcementOptOuts, classCreditEntries, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
+  privateBookings, privateCreditEntries, privateInstructors, privateLessonTypes, staffProfiles,
 } from './schema/index.js';
 
 /** User identity or a verified link ID comes from request context. now is supplied by the request clock. */
@@ -338,6 +339,61 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       return tx.select({ memberId: lots.memberId, firstName: lots.firstName, lastName: lots.lastName,
         balance: sql<number>`sum(${lots.remaining})`.mapWith(Number), soonestExpiry: min(lots.expiresAt),
       }).from(lots).groupBy(lots.memberId, lots.firstName, lots.lastName).orderBy(lots.lastName, lots.firstName, lots.memberId);
+    },
+    /**
+     * The private lessons of these members, latest start first, with the total. Only the grant's members are read: a
+     * member outside it finds nothing. The invoice is the payer's, so its ID is shown only to a payer login of the
+     * household that paid. `cutoffAt` is the start less the cutoff the booking kept.
+     */
+    privateBookingPage: async (filter: { memberIds: readonly string[]; from?: Date | undefined; status?: string | undefined }, page: HouseholdPage) => {
+      requireAccess(grant.memberActivity);
+      if (!filter.memberIds.length) return { rows: [], total: 0 };
+      const where = and(eq(privateBookings.gymId, grant.gymId), inArray(privateBookings.memberId, memberIds),
+        inArray(privateBookings.memberId, [...filter.memberIds]),
+        filter.from ? gte(privateBookings.startsAt, filter.from) : undefined,
+        filter.status ? eq(privateBookings.status, filter.status) : undefined);
+      const invoiceId = grant.invoices.kind === 'all'
+        ? sql<string | null>`case when ${privateBookings.householdId} = ${grant.householdId} then ${privateBookings.invoiceId} end`
+        : sql<string | null>`null::uuid`;
+      const rows = await tx.select({
+        id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
+        instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
+        lessonTypeId: privateBookings.lessonTypeId, lessonTypeName: privateLessonTypes.name,
+        startsAt: privateBookings.startsAt, endsAt: privateBookings.endsAt, status: privateBookings.status, payment: privateBookings.payment,
+        amountCents: privateBookings.amountCents, currency: privateBookings.currency, invoiceId: invoiceId.as('invoice_id'),
+        holdExpiresAt: privateBookings.holdExpiresAt, ruleCutoffHours: privateBookings.ruleCutoffHours,
+        cancelReturned: privateBookings.cancelReturned, revision: privateBookings.revision,
+      }).from(privateBookings)
+        .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
+        .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
+        .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
+        .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+        .where(where).orderBy(desc(privateBookings.startsAt), desc(privateBookings.id)).limit(page.limit).offset(page.offset);
+      return { rows: rows.map(row => ({ ...row, cutoffAt: new Date(row.startsAt.getTime() - row.ruleCutoffHours * 3_600_000) })),
+        total: await countRows(tx, privateBookings, where) };
+    },
+    /**
+     * One member's private lesson credits left, by lesson type: logged-in users' visible members only. A lot counts
+     * until its exact expiry instant. No ledger, sale or invoice fields leave this read, and class credits are not read.
+     */
+    privateCreditLots: async (memberId: string, now: Date) => {
+      requireAccess(scope.kind === 'user' && grant.memberActivity);
+      const movements = alias(privateCreditEntries, 'private_credit_movements');
+      const remaining = sql<number>`${privateCreditEntries.credits} + coalesce(sum(${movements.credits}), 0)`.mapWith(Number);
+      // One statement sees each lot and all of its movements in the same snapshot, even during a spend or expiry.
+      const lots = tx.select({
+        lessonTypeId: privateCreditEntries.lessonTypeId, expiresAt: privateCreditEntries.expiresAt, remaining: remaining.as('remaining'),
+      }).from(privateCreditEntries)
+        .innerJoin(members, and(eq(members.id, privateCreditEntries.memberId), eq(members.gymId, privateCreditEntries.gymId)))
+        .leftJoin(movements, and(eq(movements.gymId, grant.gymId), eq(movements.memberId, members.id), eq(movements.lotId, privateCreditEntries.id)))
+        .where(and(memberPredicate, eq(members.id, memberId), eq(privateCreditEntries.gymId, grant.gymId), isNull(privateCreditEntries.lotId),
+          or(isNull(privateCreditEntries.expiresAt), gt(privateCreditEntries.expiresAt, now))))
+        .groupBy(privateCreditEntries.id, privateCreditEntries.lessonTypeId, privateCreditEntries.credits, privateCreditEntries.expiresAt)
+        .having(gt(remaining, 0)).as('usable_private_credit_lots');
+      return tx.select({ lessonTypeId: lots.lessonTypeId, lessonTypeName: privateLessonTypes.name,
+        balance: sql<number>`sum(${lots.remaining})`.mapWith(Number), soonestExpiry: min(lots.expiresAt),
+      }).from(lots).innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, grant.gymId), eq(privateLessonTypes.id, lots.lessonTypeId)))
+        .groupBy(lots.lessonTypeId, privateLessonTypes.name).orderBy(privateLessonTypes.name, lots.lessonTypeId);
     },
     /** One member's memberships, latest start first. Amounts and billing state are not selected. */
     membershipPage: async (memberId: string, page: HouseholdPage) => {

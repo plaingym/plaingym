@@ -222,6 +222,14 @@ Migration `0047_class_credit_entries_lot_idx.sql` adds the partial index
 `class_credit_entries_lot_idx` on `class_credit_entries (gym_id, lot_id)` where `lot_id` is set,
 so the daily pack credit expiry reads only each opening's own lot movements. It changes no data.
 
+Migration `0048_private_lessons.sql` adds twelve empty gym-owned private lesson tables
+(`src/schema/privates.ts`; lesson types, instructors and their rates, availability windows, time off,
+bookings and their refund commands, private lesson packs, their sales and the private credit ledger), each
+with forced gym RLS and composite references; the ledger is append-only like `class_credit_entries`. It
+adds the private lesson settings to `gyms`, under one `gyms_private_lessons_check` (off, with the default
+rules, for every existing gym), and widens `leads_source_check` with `private_lesson`. All twelve tables
+are included in gym exports. It changes no existing row.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

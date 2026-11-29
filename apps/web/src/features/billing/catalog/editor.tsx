@@ -14,13 +14,18 @@ import { amountInputStep, decimalUnits, minorUnitsToInput, parseMinorUnits, say,
 export function ArchiveConfirmation({ rate, usage, busy, confirm, cancel }: {
   rate: TaxRate; usage: TaxRateUsage; busy: boolean; confirm: () => Promise<void>; cancel: () => void;
 }) {
-  const items = usage.chargeTypes.length + usage.plans.length + usage.packs.length;
+  const items = usage.chargeTypes.length + usage.plans.length + usage.packs.length
+    + usage.privateLessonTypes.length + usage.privateLessonPacks.length;
   const status = (active: boolean) => active ? '' : ' (' + text('inactive') + ')';
   return <section aria-labelledby="archive-tax-title" className="min-w-0 space-y-3 rounded-lg border border-destructive p-4">
     <h2 id="archive-tax-title" className="text-lg font-semibold">{say(rate.active ? 'archiveTitle' : 'detachTitle', { name: rate.name })}</h2>
     <p>{text(rate.active ? 'archiveHelp' : 'detachHelp')}</p>
     {usage.packs.length > 0 && <div><h3 className="font-medium">{t('billing/packs:title')}</h3>
       <ul className="list-disc pl-5">{usage.packs.map(item => <li key={item.id}>{item.name}{status(item.active)}</li>)}</ul></div>}
+    {usage.privateLessonTypes.length > 0 && <div><h3 className="font-medium">{text('privateLessonTypes')}</h3>
+      <ul className="list-disc pl-5">{usage.privateLessonTypes.map(item => <li key={item.id}>{item.name}{status(item.active)}</li>)}</ul></div>}
+    {usage.privateLessonPacks.length > 0 && <div><h3 className="font-medium">{text('privateLessonPacks')}</h3>
+      <ul className="list-disc pl-5">{usage.privateLessonPacks.map(item => <li key={item.id}>{item.name}{status(item.active)}</li>)}</ul></div>}
     {usage.chargeTypes.length > 0 && <div><h3 className="font-medium">{text('charges')}</h3>
       <ul className="list-disc pl-5">{usage.chargeTypes.map(item => <li key={item.id}>{item.name}{status(item.active)}</li>)}</ul></div>}
     {usage.plans.length > 0 && <div><h3 className="font-medium">{text('plans')}</h3>

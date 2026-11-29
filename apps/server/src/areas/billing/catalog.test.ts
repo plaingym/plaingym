@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Lock probes make the concurrent detach tests deterministic.
 import { eq, sql } from 'drizzle-orm';
-import { auditEvents, planTaxRates, chargeTypeTaxRates, taxRates, uuidv7 } from '@plaingym/db';
+import { auditEvents, planTaxRates, chargeTypeTaxRates, privateLessonPackTaxRates, privateLessonTypeTaxRates, taxRates, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -179,11 +179,11 @@ describe('billing catalog against PostgreSQL', () => {
   it('lists what carries a rate, counting memberships that are not cancelled', async () => {
     const f = await attachedFixture();
     expect(await f.service.getTaxRateUsage(f.gymId, f.tax.id)).toEqual({
-      chargeTypes: [{ id: f.drop.id, name: 'Drop-in', active: true }], packs: [],
+      chargeTypes: [{ id: f.drop.id, name: 'Drop-in', active: true }], packs: [], privateLessonTypes: [], privateLessonPacks: [],
       plans: [{ id: f.annual.id, name: 'Annual', active: true, memberships: 1 }, { id: f.monthly.id, name: 'Monthly', active: true, memberships: 4 }],
       memberships: 5 });
     const unused = await f.service.createTaxRate(f.context, { name: 'Unused', rateMillionths: 10_000, inclusive: true });
-    expect(await f.service.getTaxRateUsage(f.gymId, unused.id)).toEqual({ chargeTypes: [], packs: [], plans: [], memberships: 0 });
+    expect(await f.service.getTaxRateUsage(f.gymId, unused.id)).toEqual({ chargeTypes: [], packs: [], privateLessonTypes: [], privateLessonPacks: [], plans: [], memberships: 0 });
     await expect(f.service.getTaxRateUsage(f.gymId, uuidv7())).rejects.toMatchObject({ code: 'not_found' });
   });
   it('refuses to archive an attached rate without confirmation, listing what carries it', async () => {
@@ -209,12 +209,33 @@ describe('billing catalog against PostgreSQL', () => {
     const events = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, f.tax.id)));
     expect(events.map(event => event.action).sort()).toEqual(['billing.tax_rate.archived', 'billing.tax_rate.created']);
     const audit = events.find(event => event.action === 'billing.tax_rate.archived')!;
-    const usage = { chargeTypes: [{ id: f.drop.id, name: 'Drop-in', active: true }], packs: [],
+    const usage = { chargeTypes: [{ id: f.drop.id, name: 'Drop-in', active: true }], packs: [], privateLessonTypes: [], privateLessonPacks: [],
       plans: [{ id: f.annual.id, name: 'Annual', active: true, memberships: 1 }, { id: f.monthly.id, name: 'Monthly', active: true, memberships: 4 }], memberships: 5 };
     expect(audit.before).toMatchObject({ active: true, revision: 1, attachedTo: usage });
     expect(audit.after).toMatchObject({ active: false, revision: 2, detachedFrom: usage });
     // Nothing can attach it again.
     await expect(f.service.updatePlan(f.context, f.monthly.id, { revision: 1, taxRateIds: [f.tax.id] })).rejects.toMatchObject({ code: 'conflict' });
+  });
+  it('counts and detaches private lesson types and packs with the other links in the same audited step', async () => {
+    const f = await fixture(), other = await f.service.createTaxRate(f.context, { name: 'Other', rateMillionths: 10_000, inclusive: false });
+    const type = await factory('privateLessonTypes', f.gymId, { name: 'One-to-one' });
+    const pack = await factory('privateLessonPacks', f.gymId, { name: 'Five lessons', lessonTypeId: type.id, active: false });
+    for (const taxRateId of [f.tax.id, other.id]) {
+      await factory('privateLessonTypeTaxRates', f.gymId, { lessonTypeId: type.id, taxRateId });
+      await factory('privateLessonPackTaxRates', f.gymId, { packId: pack.id, taxRateId });
+    }
+    const usage = { chargeTypes: [], packs: [], privateLessonTypes: [{ id: type.id, name: 'One-to-one', active: true }],
+      privateLessonPacks: [{ id: pack.id, name: 'Five lessons', active: false }], plans: [], memberships: 0 };
+    expect(await f.service.getTaxRateUsage(f.gymId, f.tax.id)).toEqual(usage);
+    await expect(f.service.updateTaxRate(f.context, f.tax.id, { revision: 1, active: false })).rejects.toMatchObject({ code: 'conflict',
+      details: { reason: ['tax_rate_attached'], privateLessonTypes: ['One-to-one'], privateLessonPacks: ['Five lessons'] } });
+    expect(await f.service.updateTaxRate(f.context, f.tax.id, { revision: 1, active: false, detach: true })).toMatchObject({ active: false, revision: 2 });
+    const remaining = await db.forGym(f.gymId, async tx => ({
+      types: (await tx.select().from(privateLessonTypeTaxRates)).map(link => link.taxRateId),
+      packs: (await tx.select().from(privateLessonPackTaxRates)).map(link => link.taxRateId) }));
+    expect(remaining).toEqual({ types: [other.id], packs: [other.id] });
+    const [audit] = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.tax_rate.archived')));
+    expect(audit).toMatchObject({ targetId: f.tax.id, before: { attachedTo: usage }, after: { detachedFrom: usage } });
   });
   it('archives an unattached rate as before, with or without the confirmation', async () => {
     const f = await fixture();

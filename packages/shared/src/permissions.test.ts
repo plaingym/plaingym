@@ -32,6 +32,7 @@ const rows: readonly [StaffPermission, readonly StaffRole[]][] = [
       'payments.custom',
       'announcements.send',
       'reports.revenue',
+      'privates.manage',
     ] as const
   ).map((permission): [StaffPermission, StaffRole[]] => [permission, ['owner', 'admin']]),
   ...(
@@ -44,6 +45,7 @@ const rows: readonly [StaffPermission, readonly StaffRole[]][] = [
       'payments.record',
       'billing.read',
       'portal_access.manage',
+      'privates.book',
     ] as const
   ).map((permission): [StaffPermission, StaffRole[]] => [
     permission,
@@ -59,6 +61,7 @@ const rows: readonly [StaffPermission, readonly StaffRole[]][] = [
       'attendance.manage',
       'class_notes.manage',
       'bookings.manage',
+      'privates.teach',
     ] as const
   ).map((permission): [StaffPermission, StaffRole[]] => [
     permission,

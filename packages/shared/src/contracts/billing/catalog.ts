@@ -67,12 +67,14 @@ export const taxRateResponseSchema = z.strictObject({ data: taxRateSchema });
 export const taxRateListResponseSchema = listResponseSchema(taxRateSchema);
 const countSchema = z.int32().nonnegative();
 const usageItemSchema = z.strictObject({ id: idSchema, name: nameSchema, active: z.boolean() });
-// Every charge type, class pack and plan the rate is attached to. A plan's memberships
-// count when they are not cancelled: their next cycle invoices apply the
+// Every charge type, class pack, private lesson type, private lesson pack and plan the rate is attached to.
+// A plan's memberships count when they are not cancelled: their next cycle invoices apply the
 // plan's rates as they are then.
 export const taxRateUsageSchema = z.strictObject({
   chargeTypes: z.array(usageItemSchema),
   packs: z.array(usageItemSchema),
+  privateLessonTypes: z.array(usageItemSchema),
+  privateLessonPacks: z.array(usageItemSchema),
   plans: z.array(usageItemSchema.extend({ memberships: countSchema })),
   memberships: countSchema,
 });

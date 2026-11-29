@@ -73,10 +73,11 @@ active. Discounts come off the new price. A later plan switch or a staff price e
 
 Class pack catalog services and routes are described in [packs/README.md](packs/README.md).
 
-A tax rate is never archived while charge types, class packs or plans carry it. Archiving
+A tax rate is never archived while charge types, class packs, private lesson types, private lesson
+packs or plans carry it. Archiving
 (`active: false`) an active rate that something carries is a conflict whose
-details list the charge types, the packs, the plans and the memberships (not cancelled) on
-those plans; GET /api/billing/tax-rates/{taxRateId}/usage returns the same list.
+details list the charge types, the packs, the private lesson types and packs, the plans and the
+memberships (not cancelled) on those plans; GET /api/billing/tax-rates/{taxRateId}/usage returns the same list.
 With `detach: true` one transaction removes every link and archives the rate,
 with one `billing.tax_rate.archived` audit naming each item. Plans' next cycle
 invoices then drop the rate. The plan and charge type revisions don't change; a

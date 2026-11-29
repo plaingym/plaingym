@@ -121,12 +121,18 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
 export function createGymSettingsAccessor(options: Parameters<typeof createSettingsService>[0] = {}): GymSettingsAccessor {
   const scope = options.scope ?? forGym;
   return { async get(gymId) {
-    const value = await scope(gymId, tx => readGymSettings(tx, gymId));
+    // One read: the settings response leaves out the private lessons switch, so it is read beside the projection.
+    const { value, privateLessonsEnabled } = await scope(gymId, async tx => {
+      const [row] = await tx.select({ ...projection, privateLessonsEnabled: gyms.privateLessonsEnabled }).from(gyms).where(eq(gyms.id, gymId));
+      if (!row) throw new AppError('not_found', 'Gym not found');
+      const { privateLessonsEnabled, ...rest } = row;
+      return { value: present(rest), privateLessonsEnabled };
+    });
     return { gymId: value.id, timezone: value.timezone, currency: value.currency,
       memberSmsEnabled: value.memberSmsEnabled, smsDailyCap: value.smsDailyCap, country: value.address.country ?? null,
       billingEnabled: value.billingEnabled, memberEmailsEnabled: value.memberEmailsEnabled, websiteEnabled: value.websiteEnabled,
       bookingWindowDays: value.bookingWindowDays, cancellationCutoffMinutes: value.cancellationCutoffMinutes,
-      openMatCountsAsClass: value.openMatCountsAsClass, revision: value.revision };
+      openMatCountsAsClass: value.openMatCountsAsClass, privateLessonsEnabled, revision: value.revision };
   } };
 }
 export const gymSettingsAccessor = createGymSettingsAccessor();

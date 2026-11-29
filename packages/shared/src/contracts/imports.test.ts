@@ -27,6 +27,14 @@ describe('import and export contracts', () => {
       expect(exportDatasetSchema.parse(name)).toBe(name);
     }
   });
+  it('includes every private lesson table in every export', () => {
+    for (const name of ['private_lesson_types', 'private_lesson_type_tax_rates', 'private_instructors', 'private_instructor_rates',
+      'private_availability_windows', 'private_time_off', 'private_bookings', 'private_booking_refunds', 'private_lesson_packs',
+      'private_lesson_pack_tax_rates', 'private_lesson_pack_sales', 'private_credit_entries']) {
+      expect(exportDatasets).toContain(name);
+      expect(exportDatasetSchema.parse(name)).toBe(name);
+    }
+  });
   it('accepts multipart CSV files within the upload size limit', () => {
     expect(uploadCsvRequestSchema.safeParse({ file: new File(['name\nA\n'], 'members.csv', { type: 'text/csv' }) }).success).toBe(true);
     expect(uploadCsvRequestSchema.safeParse({ file: new File([], 'empty.csv') }).success).toBe(false);

@@ -111,7 +111,8 @@ describe('billing catalog', () => {
     }
   });
   it('describes what carries a tax rate with membership counts', () => {
-    const usage = { chargeTypes: [{ id: ids.other, name: 'Drop-in', active: true }], packs: [],
+    const usage = { chargeTypes: [{ id: ids.other, name: 'Drop-in', active: true }], packs: [], privateLessonTypes: [],
+      privateLessonPacks: [{ id: ids.plan, name: 'Five lessons', active: true }],
       plans: [{ id: ids.plan, name: 'Monthly', active: false, memberships: 4 }], memberships: 4 };
     expect(taxRateUsageResponseSchema.parse({ data: usage }).data).toEqual(usage);
     for (const changes of [{ memberships: -1 }, { memberships: 1.5 }, { extra: true }]) {

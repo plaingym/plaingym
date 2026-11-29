@@ -330,6 +330,13 @@
       "when": 1795902721622,
       "tag": "0047_class_credit_entries_lot_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1795906408288,
+      "tag": "0048_private_lessons",
+      "breakpoints": true
     }
   ]
 }

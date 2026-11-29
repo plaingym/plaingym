@@ -16,6 +16,7 @@
 | [importing.md](importing.md) | Gym owners | Importing members, memberships, ranks and attendance from another system with CSV files. |
 | [card-recollection.md](card-recollection.md) | Gym owners | Collecting cards again after an import, with campaign links. |
 | [member-portal.md](member-portal.md) | Gym owners and staff | Class and booking rules, inviting members to the portal, and what members see. |
+| [private-lessons.md](private-lessons.md) | Gym owners, staff and contributors | Private lessons: the gym's rules, when an instructor's time is open, the rules a booking keeps, and how they stay apart from memberships and class packs. |
 | [going-live.md](going-live.md) | Gym owners | Turning on billing and member emails: readiness checklist, switching over, first billing cycle. |
 | [demo.md](demo.md) | Gym owners and evaluators | Running a sandbox demo on your computer or a server. |
 | [configuration.md](configuration.md) | Operators | Every environment variable, with its default and meaning. |

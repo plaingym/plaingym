@@ -59,6 +59,24 @@ describe('export schema coverage and secret exclusions', () => {
     const [entry] = await exportCatalog.class_credit_entries.page(database.forGym, gymA, new Date('2099-01-01T00:00:00Z'));
     expect(entry).toMatchObject({ kind: 'adjust', credits: 10, reason: 'Test adjustment', member_id: expect.any(String), adjustment_id: expect.any(String) });
   });
+  it('exports every private lesson table with all of its columns, only for the requested gym and cutoff', async () => {
+    const gymA = uuidv7(), gymB = uuidv7();
+    await factory('gyms', gymA); await factory('gyms', gymB);
+    for (const [table, name] of [['privateLessonTypes', 'private_lesson_types'], ['privateLessonTypeTaxRates', 'private_lesson_type_tax_rates'],
+      ['privateInstructors', 'private_instructors'], ['privateInstructorRates', 'private_instructor_rates'],
+      ['privateAvailabilityWindows', 'private_availability_windows'], ['privateTimeOff', 'private_time_off'],
+      ['privateBookings', 'private_bookings'], ['privateBookingRefunds', 'private_booking_refunds'],
+      ['privateLessonPacks', 'private_lesson_packs'], ['privateLessonPackTaxRates', 'private_lesson_pack_tax_rates'],
+      ['privateLessonPackSales', 'private_lesson_pack_sales'], ['privateCreditEntries', 'private_credit_entries']] as const) {
+      const own = await factory(table, gymA), foreign = await factory(table, gymB);
+      expect(exportDatasets).toContain(name);
+      const rows = await exportCatalog[name].page(database.forGym, gymA, new Date('2099-01-01T00:00:00Z'));
+      expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: own.id, gym_id: gymA })]));
+      expect(rows.some(row => row.id === foreign.id || row.gym_id !== gymA)).toBe(false);
+      expect(Object.keys(exportCatalog[name].columns).sort()).toEqual(Object.values(getTableColumns(exportCatalog[name].table)).map(c => c.name).sort());
+      expect(await exportCatalog[name].page(database.forGym, gymA, new Date(0))).toEqual([]);
+    }
+  });
   it('exports announcement history and member consent only for the requested gym', async () => {
     const gymA = uuidv7(), gymB = uuidv7();
     await factory('gyms', gymA); await factory('gyms', gymB);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, isNull } from 'drizzle-orm';
-import { plans, classPacks, chargeTypes, discounts, memberships, invoices, paymentMethods, type Transaction } from '@plaingym/db';
+import { plans, classPacks, chargeTypes, discounts, memberships, invoices, paymentMethods, privateLessonTypes, privateLessonPacks,
+  privateBookings, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 
 /**
@@ -10,7 +11,7 @@ import { AppError } from '@plaingym/shared';
  */
 export async function assertCurrencyChangeable(tx: Transaction, gymId: string, currency: string): Promise<void> {
   // Discounts are listed too: the setup save has no currency foreign-key mapping of its own.
-  for (const table of [plans, classPacks, chargeTypes, discounts, memberships, invoices]) {
+  for (const table of [plans, classPacks, chargeTypes, discounts, memberships, invoices, privateLessonTypes, privateLessonPacks, privateBookings]) {
     const existing = await tx.select({ id: table.id }).from(table).where(eq(table.gymId, gymId)).limit(1);
     if (existing.length) throw new AppError('conflict', 'Currency cannot change after billing records exist');
   }

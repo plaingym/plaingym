@@ -43,6 +43,14 @@ import { registration as part38 } from '../features/announcements/registrations.
 import { registration as part39 } from '../features/reports/registrations.js';
 import { registration as part40 } from '../features/billing/packs/registrations.js';
 import { registration as part41 } from '../features/leads/registrations.js';
+import { registration as part42 } from '../features/privates/settings/registrations.js';
+import { registration as part43 } from '../features/privates/catalog/registrations.js';
+import { registration as part44 } from '../features/privates/availability/registrations.js';
+import { registration as part45 } from '../features/privates/packs/registrations.js';
+import { registration as part46 } from '../features/privates/book/registrations.js';
+import { registration as part47 } from '../features/privates/list/registrations.js';
+import { registration as part48 } from '../features/portal/privates/book/registrations.js';
+import { registration as part49 } from '../features/portal/privates/packs/registrations.js';
 
 export interface ExtensionViewProps {
   memberId?: string;
@@ -99,6 +107,14 @@ export const webContributions: readonly WebRegistration[] = [
   part39,
   part40,
   part41,
+  part42,
+  part43,
+  part44,
+  part45,
+  part46,
+  part47,
+  part48,
+  part49,
 ];
 export function createRegistries(additional: readonly WebRegistration[] = []) {
   const contributions = [...webContributions, ...additional];

@@ -1,0 +1,74 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Private lessons
+
+A private lesson is a time booked with one instructor for one member, the student, of one of the gym's
+lesson types. A lesson type has a length (15 minutes to 4 hours, in steps of 15 minutes) and a currency;
+an instructor teaches a type exactly when they have a rate for it, and the rate is the lesson's price.
+An instructor is a staff profile marked as teaching privates. Each instructor has weekly availability
+windows in the gym's local time and time off.
+
+Private lessons are off for every gym until it turns them on. While they are off, no private lesson can
+be booked.
+
+## The gym's rules
+
+| Rule | Default | Values |
+| :--- | :--- | :--- |
+| Private lessons on | Off | On or off |
+| Who books online | Anyone | Anyone, or members only |
+| Payment | Online | Online, online or at the gym, or at the gym |
+| Waivers at booking | Required | Required or not |
+| A late cancellation keeps the payment | Yes | Yes or no |
+| Booking window | 30 days | 1 to 365 days ahead |
+| Minimum notice | 12 hours | 0 to 168 hours |
+| Cancellation cutoff | 24 hours | 0 to 168 hours before the start |
+| Start-time step | 30 minutes | 15, 30 or 60 minutes |
+
+## When an instructor's time is open
+
+A lesson can start at an availability window's start plus a whole number of steps, when the whole lesson
+fits before the window ends. Length is elapsed time, so on the day clocks change a lesson still lasts its
+full length: a wall time the clocks skip is never offered, and a time the clocks repeat means the earlier
+one. A start isn't offered when the lesson would overlap one of the instructor's booked or held private
+lessons, their time off, or a scheduled class they coach (a cancelled class doesn't count). Starts
+inside the minimum notice or beyond the booking window aren't offered either; a staff booking may skip
+both. A time that isn't open is simply not listed: nobody is told why.
+
+## One instructor is never booked twice
+
+Every booking of an instructor takes a lock on that instructor first, then checks again that the time is
+open. Two people booking the same instructor at the same or overlapping times at the same moment can't
+both succeed: the second is refused because the time is taken. Two different instructors can be booked
+at the same time.
+
+## The rules a booking keeps
+
+A booking keeps its price, the payment mode, the cancellation cutoff and whether a late cancellation
+keeps the payment, as they were when it was made. A later change to the gym's rules or an instructor's
+rate never changes a booking that already exists.
+
+## Apart from memberships and class packs
+
+A private lesson never needs, uses or changes a membership. Private lesson credits come only from private
+lesson packs and are kept in their own ledger, per lesson type: a class pack credit never pays for a
+private lesson, and a private lesson credit never pays for a class. A booking spends at most one credit
+and gets it back at most once; when the pack it came from was refunded, the credit stays spent. Class
+booking, attendance and kiosk check-in never read private lessons.
+
+<!-- section: settings -->
+
+<!-- section: lesson-types -->
+
+<!-- section: availability -->
+
+<!-- section: packs -->
+
+<!-- section: booking -->
+
+<!-- section: list-and-cancelling -->
+
+<!-- section: portal -->
+
+<!-- section: public-page -->
+
+<!-- section: portal-packs -->

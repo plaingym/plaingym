@@ -5,7 +5,7 @@ export const mutableColumns: Readonly<Record<string, readonly string[]>> = {
   payment_attempts: ['payment_intent_id', 'status', 'decline_code', 'error', 'resolved_at', 'processing_at'],
   class_credit_entries: ['reason'],
 };
-export const appendOnlyTables = ['audit_events', 'waiver_signatures', 'class_credit_entries'] as const;
+export const appendOnlyTables = ['audit_events', 'waiver_signatures', 'class_credit_entries', 'private_credit_entries'] as const;
 /** Append-only rows the app may still delete: a signed waiver is never edited, but it is deleted
  * (and audited) when a member's personal data is erased on request. */
 export const deletableAppendOnlyTables = ['waiver_signatures'] as const;
