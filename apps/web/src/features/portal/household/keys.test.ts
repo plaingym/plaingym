@@ -30,7 +30,7 @@ describe('portal query keys', () => {
     expect(writers).toEqual(['household/api.ts']);
   });
   it('builds every portal page query key from the open household\'s key, outside the shell\'s segment', () => {
-    expect(pages.map(file => file.path).sort()).toEqual(['billing/page.tsx', 'household/page.tsx', 'progress/page.tsx', 'schedule/members.tsx', 'schedule/page.tsx', 'checkin/page.tsx', 'waivers/page.tsx'].sort());
+    expect(pages.map(file => file.path).sort()).toEqual(['billing/page.tsx', 'household/page.tsx', 'progress/page.tsx', 'schedule/members.tsx', 'schedule/page.tsx', 'checkin/page.tsx', 'waivers/page.tsx', 'privates/packs/page.tsx'].sort());
     for (const page of pages) {
       expect(strayKeys(page.text), page.path).toEqual([]);
       expect(page.text, page.path).toMatch(/\busePortal(Scope|Members)\(|\bscope: PortalScope\b/);

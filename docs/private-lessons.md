@@ -267,3 +267,30 @@ has a login. A cancellation sends each of these once.
 <!-- section: public-page -->
 
 <!-- section: portal-packs -->
+## Buying a pack in the portal
+
+While private lessons are on, the member portal has a **Private lesson packs** page. It lists the packs the
+gym sells online (active packs whose price a card can pay: a pack that costs nothing, or less than the
+smallest card charge in the gym's currency, is sold only at the desk) and the chosen member's private lesson
+credits per lesson type, with the earliest day some of them expire.
+
+* **Who.** The household's payer sees and buys for any member of the household; an adult member with their
+  own login sees their own credits and the packs, and asks the payer to buy.
+* **A purchase** is the same sale as staff make: a one-off invoice to the household, due the day it's
+  bought, with the pack's name and taxes. The page then opens Stripe Checkout for that invoice, as the
+  portal's **Billing** page does, and the member gets the credits once it's paid. Each purchase carries a
+  request ID, so a retried purchase finds the same sale and invoice instead of making another. An invoice
+  left unpaid stays open on the **Billing** page.
+* **While billing is off** (Settings → Go live), a purchase is refused and the page asks the member to have
+  the gym sell them a pack.
+
+| API | Who |
+| :--- | :--- |
+| `GET /api/portal/privates/packs?memberId=` | the login's own member (`bookings.self`); another member of the household needs `bookings.household` (payer) |
+| `POST /api/portal/privates/packs/{packId}/buy` with `{ requestId, memberId }` | the household's payer (`billing.manage`) |
+
+Both answer 404 while private lessons are off, for a member outside the login's household, for another
+gym's pack, and for a login without the permission. A purchase answers `{ checkoutUrl, expiresAt,
+invoiceId }`, or 409 with reason `billing_not_live` while billing is off, `pack_inactive` or
+`lesson_type_inactive` for an archived pack or lesson type, `below_minimum` or `off_step` for a price a card
+can't pay, and `request_id_reused` for a request ID already used for another member or pack.

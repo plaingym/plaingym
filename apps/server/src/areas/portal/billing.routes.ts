@@ -22,13 +22,22 @@ export function configurePortalBilling(options: { checkout: PortalCheckout; rece
   configured = { checkout: options.checkout, receipts: checkoutReceipts(options.receiptKey), uploadsFor: options.uploadsFor };
 }
 
-export function createPortalBillingRoutes(service: PortalBillingService = createPortalBillingService({
-  checkout: () => runtime().checkout, uploadsFor: () => runtime().uploadsFor }), receipts: () => Receipts = () => runtime().receipts) {
+/** The portal billing service with the runtime's Checkout and file storage, for routes elsewhere that start a portal Checkout. */
+export function createConfiguredPortalBilling(): PortalBillingService {
+  return createPortalBillingService({ checkout: () => runtime().checkout, uploadsFor: () => runtime().uploadsFor });
+}
+/** Sets the sealed return cookie, so Stripe's return to `/l/return` finds this Checkout's link and comes back to the portal. */
+export function setPortalCheckoutReturn(c: Context<RequestEnvironment>, started: PortalCheckoutStart, receipts: () => Receipts = () => runtime().receipts) {
+  const now = c.get('context').clock.now().getTime(), expires = Date.parse(started.expiresAt);
+  setAppCookie(c, receiptCookie, receipts().seal({ token: started.token, gymId: c.get('context').gym.gymId, linkId: started.linkId,
+    sessionId: started.session.id, expires, tablet: false, portal: true }), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: Math.max(1, Math.floor((expires - now) / 1000)) });
+}
+
+export function createPortalBillingRoutes(service: PortalBillingService = createConfiguredPortalBilling(),
+  receipts: () => Receipts = () => runtime().receipts) {
   const { classCredits, invoices, invoice, receipt, payInvoice, paymentMethods, updateCard } = contracts;
   function redirect(c: Context<RequestEnvironment>, started: PortalCheckoutStart) {
-    const now = c.get('context').clock.now().getTime(), expires = Date.parse(started.expiresAt);
-    setAppCookie(c, receiptCookie, receipts().seal({ token: started.token, gymId: c.get('context').gym.gymId, linkId: started.linkId,
-      sessionId: started.session.id, expires, tablet: false, portal: true }), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: Math.max(1, Math.floor((expires - now) / 1000)) });
+    setPortalCheckoutReturn(c, started, receipts);
     c.header('Cache-Control', 'no-store');
     return c.json({ data: { url: started.session.url, expiresAt: started.expiresAt } }, 200);
   }

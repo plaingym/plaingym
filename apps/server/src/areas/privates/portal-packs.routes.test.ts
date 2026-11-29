@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import '@hono/zod-openapi';
+import { describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { auditEvents, invoices, privateCreditEntries, privateLessonPackSales, privateLessonPacks, signedLinks, uuidv7 } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import { AppError } from '@plaingym/shared';
+import { privatesPortalPacksContracts as contracts } from '@plaingym/shared/contracts';
+import { TestClock } from '../../core/clock.js';
+import { createApp } from '../../core/app.js';
+import type { Principal } from '../../core/context.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { FakeEmail } from '../../infra/email/index.js';
+import { FakePayments, type CheckoutSession } from '../../infra/payments/index.js';
+import { FakeUploads } from '../../infra/storage/index.js';
+import { checkoutReceipts } from '../../public/links/receipt.js';
+import { createGymSettingsAccessor } from '../settings/settings.js';
+import { createSignedLinksService } from '../links/service.js';
+import { createSignedLinkCheckout } from '../billing/signed-link-checkout.js';
+import { createWebhookInbox } from '../billing/webhooks/inbox.js';
+import { createWebhookInboxRoutes } from '../billing/webhooks/inbox.routes.js';
+import { composeBillingWebhooks } from '../billing/webhooks/handlers/composition.js';
+import { createMembershipService } from '../billing/memberships.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { createTransitionEffects } from '../billing/transitions/effects.js';
+import { effectCreated, type TransitionEffect } from '../billing/transitions/store.js';
+import { createMemberHouseholdContext } from '../members/household-users.context.js';
+import { createPortalAuthorization, isPortalRoute } from '../portal/auth.permissions.js';
+import { createPortalBillingService } from '../portal/billing.js';
+import { adultPrincipal, otherPayerPrincipal, outsidePrincipals, payerPrincipal, portalFixture, rememberPortalApp, send } from '../portal/household.fixture.js';
+import { createPrivatePackCatalogService } from './packs.js';
+import { createPrivatePackCredits } from './packs.credits.js';
+import { createPrivatePackSalesService } from './packs.sales.js';
+import { createPortalPrivatePacksService } from './portal-packs.js';
+import { createPortalPrivatePackRoutes, routes } from './portal-packs.routes.js';
+
+const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test', secret = 'synthetic-signing-secret';
+const receipts = checkoutReceipts(new Uint8Array(32).fill(7));
+
+/** A gym with private lessons on, a payer household (payer, child, adult member login) and a second household, one pack. */
+async function fixture(gym: { billingEnabled?: boolean } = {}) {
+  const f = await portalFixture(factory, { currency: 'USD', billingEnabled: true, memberEmailsEnabled: true, privateLessonsEnabled: true, ...gym });
+  const clock = new TestClock('2027-03-01T17:00:00Z'), fake = new FakePayments(f.gymId, clock, secret), uploads = new FakeUploads(f.gymId, clock);
+  fake.seedCustomer({ id: f.household.stripeCustomerId!, email: f.household.email! });
+  const type = await factory('privateLessonTypes', f.gymId, { name: 'One-to-one' });
+  const pack = await factory('privateLessonPacks', f.gymId, { lessonTypeId: type.id, name: 'Five privates', lessons: 5, amountCents: 35000, expiryDays: 90 });
+  const settings = createGymSettingsAccessor({ scope: db.forGym, clock }), base = { scope: db.forGym, clock, settings };
+  const transitions = createInvoiceTransitions(base), credits = createPrivatePackCredits(base);
+  const sales = createPrivatePackSalesService({ ...base, transitions }), paymentsFor = async () => fake;
+  const checkout = createSignedLinkCheckout({ scope: db.forGym, clock, paymentsFor, originFor: async () => origin });
+  const households = createMemberHouseholdContext(db.forGym);
+  const billing = createPortalBillingService({ households, householdScope: db.forHousehold, clock, links: createSignedLinksService({ scope: db.forGym, clock }),
+    checkout: () => checkout, uploadsFor: () => async () => uploads });
+  const service = createPortalPrivatePacksService({ households, householdScope: db.forHousehold, clock, catalog: createPrivatePackCatalogService(base),
+    settings, sales: () => sales, billing: () => billing });
+  const mounted = createPortalPrivatePackRoutes(service, () => receipts);
+  // The shared webhook inbox records the Checkout's payment through the invoice transitions; their effects grant the credits.
+  const jobs = new FakeJobs(clock), inbox = createWebhookInbox({ scope: db.forGym, system: db.forSystem, clock, jobs, gymSettings: settings, paymentsFor });
+  composeBillingWebhooks({ scope: db.forGym, clock, inbox, jobs, settings, paymentsFor, prepare: async () => ({ email: new FakeEmail(), origin }),
+    staffRecipients: async () => [], async afterCheckoutRecorded(gymId, linkId, sessionId) {
+      try { await checkout.complete(gymId, linkId, sessionId); } catch (error) { if (!(error instanceof AppError && error.code === 'not_found')) throw error; }
+    } });
+  const effects = createTransitionEffects({ ...base, jobs, transitions, memberships: createMembershipService(base), payments: paymentsFor,
+    notifications: { receipt: vi.fn(async () => {}), dunning: vi.fn(async () => {}), staffNotice: vi.fn(async () => {}) },
+    retry: vi.fn(async () => {}), afterInvoicePaid: (gymId, invoiceId) => credits.grant(gymId, invoiceId) });
+  const webhooks = createApp({ clock, skipSetup: true, contributions: { routes: createWebhookInboxRoutes(inbox) },
+    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
+    session: async (_c, next) => { await next(); }, authorize: () => async (_c, next) => { await next(); } });
+  const job = { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', clock, attempt: 1 };
+  /** Delivers a completed Checkout's webhook (twice with `replay`), then runs every paid effect as the effect job would. */
+  async function webhook(session: CheckoutSession, replay = false) {
+    const eventId = 'evt_' + uuidv7(), body = JSON.stringify({ id: eventId, type: 'checkout.session.completed', gymId: f.gymId, objectKind: 'checkout', objectId: session.id });
+    for (let n = 0; n < (replay ? 2 : 1); n++) {
+      const response = await webhooks.request(origin + '/webhooks/stripe', { method: 'POST', body, headers: { 'stripe-signature': fake.signWebhook(new TextEncoder().encode(body)) } });
+      expect(response.status).toBe(200);
+      await inbox.dispatch({ eventId, replay: n > 0 }, { gymId: f.gymId, clock, timezone: 'UTC', attempt: 1, jobId: uuidv7() });
+    }
+    const rows = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, effectCreated)));
+    for (let n = 0; n < (replay ? 2 : 1); n++)
+      for (const row of rows.filter(row => (row.after as TransitionEffect).kind === 'activate_memberships')) await effects.run(row.targetId, job);
+  }
+  function app(principal: Principal, modules: ReadonlySet<string> = new Set(['privates'])) {
+    return rememberPortalApp(createApp({ clock, skipSetup: true, origin: 'http://localhost', contributions: { routes: mounted },
+      resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: 'UTC', enabledModules: modules } }); await next(); },
+      session: async (c, next) => { c.set('context', { ...c.get('context'), principal }); await next(); },
+      authorize: createPortalAuthorization(households) }), principal);
+  }
+  const stored = () => db.forGym(f.gymId, async tx => ({ invoices: await tx.select().from(invoices), sales: await tx.select().from(privateLessonPackSales),
+    links: await tx.select().from(signedLinks), ledger: await tx.select().from(privateCreditEntries) }));
+  return { ...f, clock, fake, type, pack, app, webhook, stored, settings };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const buy = (server: ReturnType<Fixture['app']>, packId: string, memberId: string, requestId = uuidv7()) =>
+  send(server, 'POST', `/api/portal/privates/packs/${packId}/buy`, { requestId, memberId });
+async function bought(response: Response) {
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  return contracts.buyPortalPrivatePack.response.parse(await response.json());
+}
+const list = async (server: ReturnType<Fixture['app']>, memberId?: string) => {
+  const response = await server.request('/api/portal/privates/packs' + (memberId ? '?memberId=' + memberId : ''));
+  return { status: response.status, body: response.status === 200 ? contracts.listPortalPrivatePacks.response.parse(await response.json()) : undefined };
+};
+
+describe('portal private lesson pack routes', () => {
+  it('registers both contracts with the private lessons module through the household answer helper', () => {
+    expect(routes.map(route => route.id).sort()).toEqual(Object.values(contracts).map(contract => `${contract.method.toUpperCase()} ${contract.path}`).sort());
+    for (const route of routes) {
+      expect(route.moduleId, route.id).toBe('privates');
+      expect(isPortalRoute(route), route.id).toBe(true);
+    }
+  });
+
+  it('buys for the payer and for a child: one open invoice each, a Checkout, and the same invoice for a repeated request', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), requestId = uuidv7();
+    const own = await bought(await buy(server, f.pack.id, f.payer.id, requestId));
+    expect(own.householdId).toBe(f.household.id);
+    expect(own.data.checkoutUrl).toMatch(/^https:\/\/checkout\.invalid\//);
+    const child = await bought(await buy(server, f.pack.id, f.child.id));
+    const again = await buy(server, f.pack.id, f.payer.id, requestId);
+    // The return cookie binds Stripe's return to the internal link, as the billing page's Checkout does.
+    const cookie = /plaingym_link_checkout=([^;]+)/.exec(again.headers.get('set-cookie') ?? '')?.[1];
+    const repeated = await bought(again);
+    expect(repeated.data.invoiceId).toBe(own.data.invoiceId);
+    expect(receipts.open(cookie, f.clock.now(), { gymId: f.gymId })).toMatchObject({ portal: true, tablet: false });
+    const rows = await f.stored();
+    expect(rows.invoices.map(row => row.id).sort()).toEqual([own.data.invoiceId, child.data.invoiceId].sort());
+    for (const row of rows.invoices) expect(row).toMatchObject({ householdId: f.household.id, kind: 'one_off', status: 'open', amountCents: 35000, dueOn: '2027-03-01' });
+    expect(rows.sales.map(row => [row.memberId, row.invoiceId, row.requestId]).sort()).toEqual([[f.payer.id, own.data.invoiceId, requestId],
+      [f.child.id, child.data.invoiceId, expect.any(String)]].sort());
+    expect(rows.links.filter(link => link.purpose === 'pay_invoice' && !link.revokedAt).map(link => link.invoiceId).sort())
+      .toEqual([own.data.invoiceId, child.data.invoiceId].sort());
+    // The same request ID for another member is refused, and issues nothing.
+    expect((await buy(server, f.pack.id, f.child.id, requestId)).status).toBe(409);
+    expect((await f.stored()).invoices).toHaveLength(2);
+  });
+
+  it('grants the credits once to that member when the invoice is paid, and shows them', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    const response = await buy(server, f.pack.id, f.child.id);
+    const cookie = /plaingym_link_checkout=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')?.[1];
+    const started = await bought(response);
+    const session = f.fake.completeCheckout(receipts.open(cookie, f.clock.now(), { gymId: f.gymId })!.sessionId);
+    await f.webhook(session, true);
+    const rows = await f.stored();
+    expect(rows.invoices).toMatchObject([{ id: started.data.invoiceId, status: 'paid' }]);
+    expect(rows.ledger).toMatchObject([{ memberId: f.child.id, kind: 'grant', credits: 5, lessonTypeId: f.type.id }]);
+    const child = await list(server, f.child.id);
+    expect(child.body?.data).toMatchObject({ memberId: f.child.id, credits: [{ lessonTypeId: f.type.id, lessonTypeName: 'One-to-one', balance: 5 }] });
+    expect(child.body?.data.credits[0]!.soonestExpiry).not.toBeNull();
+    expect((await list(server)).body?.data).toMatchObject({ memberId: f.payer.id, credits: [] });
+  });
+
+  it('lists active packs a card can pay, and each login only its own members\' credits', async () => {
+    const f = await fixture();
+    await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Archived', active: false });
+    await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Comp', amountCents: 0 });
+    await factory('privateLessonPacks', f.gymId, { lessonTypeId: f.type.id, name: 'Tiny', amountCents: 10 });
+    async function grant(memberId: string, householdId: string, credits: number) {
+      const invoice = await factory('invoices', f.gymId, { householdId, number: credits, status: 'paid', amountCents: 35000, dueOn: '2027-02-01', paidAt: new Date('2027-02-01T12:00:00Z') });
+      const sale = await factory('privateLessonPackSales', f.gymId, { invoiceId: invoice.id, householdId, memberId, packId: f.pack.id, lessonTypeId: f.type.id });
+      await factory('privateCreditEntries', f.gymId, { memberId, lessonTypeId: f.type.id, credits, saleId: sale.id });
+    }
+    await grant(f.adult.id, f.household.id, 3);
+    await grant(f.outsider.id, f.otherHousehold.id, 9);
+    const payer = await list(f.app(payerPrincipal(f)));
+    expect(payer.body).toMatchObject({ householdId: f.household.id, data: { memberId: f.payer.id, credits: [],
+      packs: [{ id: f.pack.id, name: 'Five privates', lessons: 5, amountCents: 35000, currency: 'USD', expiryDays: 90, lessonTypeName: 'One-to-one' }] } });
+    expect(payer.body?.data.packs).toHaveLength(1);
+    expect((await list(f.app(payerPrincipal(f)), f.adult.id)).body?.data.credits).toMatchObject([{ balance: 3 }]);
+    const adult = f.app(adultPrincipal(f));
+    expect((await list(adult)).body?.data).toMatchObject({ memberId: f.adult.id, credits: [{ balance: 3 }] });
+    expect((await list(adult, f.adult.id)).status).toBe(200);
+    // An adult member reads only themself; nobody reads another household's member.
+    expect((await list(adult, f.child.id)).status).toBe(404);
+    expect((await list(f.app(payerPrincipal(f)), f.outsider.id)).status).toBe(404);
+    expect((await list(f.app(otherPayerPrincipal(f)), f.adult.id)).status).toBe(404);
+    expect((await list(f.app(otherPayerPrincipal(f)))).body?.data).toMatchObject({ memberId: f.outsider.id, credits: [{ balance: 9 }] });
+  });
+
+  it('refuses a member login, another household\'s member, another gym\'s pack and outside callers, issuing nothing', async () => {
+    const f = await fixture(), other = await fixture(), server = f.app(payerPrincipal(f));
+    // Portal authorization answers a capability the login's role lacks with 404, as on every payer-only portal route.
+    expect((await buy(f.app(adultPrincipal(f)), f.pack.id, f.adult.id)).status).toBe(404);
+    expect((await buy(server, f.pack.id, f.outsider.id)).status).toBe(404);
+    expect((await buy(f.app(otherPayerPrincipal(f)), f.pack.id, f.child.id)).status).toBe(404);
+    expect((await buy(server, other.pack.id, f.payer.id)).status).toBe(404);
+    expect((await buy(server, f.pack.id, other.payer.id)).status).toBe(404);
+    for (const principal of outsidePrincipals(f)) {
+      const outside = f.app(principal);
+      expect([401, 403, 404], JSON.stringify(principal)).toContain((await buy(outside, f.pack.id, f.payer.id)).status);
+      expect([401, 403, 404], JSON.stringify(principal)).toContain((await list(outside)).status);
+    }
+    expect(await f.stored()).toMatchObject({ invoices: [], sales: [], links: [] });
+    expect((await other.stored()).invoices).toEqual([]);
+  });
+
+  it('answers 409 billing_not_live while billing is off, refuses a pack a card can\'t pay, and 404 while private lessons are off', async () => {
+    const off = await fixture({ billingEnabled: false });
+    const refused = await buy(off.app(payerPrincipal(off)), off.pack.id, off.payer.id);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { details: { reason: ['billing_not_live'] } } });
+    expect((await off.stored()).invoices).toEqual([]);
+    const f = await fixture(), server = f.app(payerPrincipal(f));
+    await db.forGym(f.gymId, tx => tx.update(privateLessonPacks).set({ amountCents: 0 }).where(eq(privateLessonPacks.id, f.pack.id)));
+    const free = await buy(server, f.pack.id, f.payer.id);
+    expect(free.status).toBe(409);
+    expect(await free.json()).toMatchObject({ error: { details: { reason: ['below_minimum'] } } });
+    await db.forGym(f.gymId, tx => tx.update(privateLessonPacks).set({ amountCents: 35000, active: false }).where(eq(privateLessonPacks.id, f.pack.id)));
+    expect(await (await buy(server, f.pack.id, f.payer.id)).json()).toMatchObject({ error: { details: { reason: ['pack_inactive'] } } });
+    expect((await f.stored()).invoices).toEqual([]);
+    const closed = f.app(payerPrincipal(f), new Set());
+    expect((await list(closed)).status).toBe(404);
+    expect((await buy(closed, f.pack.id, f.payer.id)).status).toBe(404);
+  });
+});

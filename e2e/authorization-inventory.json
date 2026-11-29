@@ -28,6 +28,8 @@
   {"method": "GET", "path": "/api/privates/options", "permission": {"kind": "staff", "capability": "privates.book"}},
   {"method": "GET", "path": "/api/privates/open-times", "permission": {"kind": "staff", "capability": "privates.book"}},
   {"method": "POST", "path": "/api/privates/bookings", "permission": {"kind": "staff", "capability": "privates.book"}},
+  {"method": "GET", "path": "/api/portal/privates/packs", "permission": {"kind": "member", "capability": "bookings.self"}},
+  {"method": "POST", "path": "/api/portal/privates/packs/{packId}/buy", "permission": {"kind": "member", "capability": "billing.manage"}},
   {"method": "GET", "path": "/api/reports/revenue", "permission": {"kind": "staff", "capability": "reports.revenue"}},
   {"method": "POST", "path": "/api/billing/credits/adjust", "permission": {"kind": "staff", "capability": "payments.record"}},
   {"method": "GET", "path": "/api/billing/members/{memberId}/credits", "permission": {"kind": "staff", "capability": "billing.read"}},

@@ -1,2 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-export {};
+import { z } from 'zod';
+import type { EndpointContract } from '../definition.js';
+import { amountCentsSchema, currencySchema, idSchema, instantSchema } from '../common.js';
+import { portalAnswerSchema } from '../portal.js';
+
+/** A pack the portal offers: active, and priced so a card can pay it. Taxes, if any, are added on the invoice. */
+export const portalPrivatePackSchema = z.strictObject({
+  id: idSchema, lessonTypeId: idSchema, lessonTypeName: z.string(), name: z.string(), lessons: z.int32(),
+  amountCents: amountCentsSchema.positive(), currency: currencySchema, expiryDays: z.int32().nullable(),
+});
+/** A member's usable private lesson credits of one lesson type; `soonestExpiry` is the earliest a lot of them expires. */
+export const portalPrivateCreditSchema = z.strictObject({
+  lessonTypeId: idSchema, lessonTypeName: z.string(), balance: z.int().positive(), soonestExpiry: instantSchema.nullable(),
+});
+/** Without `memberId`, the login's own member. */
+export const portalPrivatePacksQuerySchema = z.strictObject({ memberId: idSchema.optional() });
+export const portalPrivatePacksResponseSchema = z.strictObject({ data: z.strictObject({
+  memberId: idSchema, packs: z.array(portalPrivatePackSchema), credits: z.array(portalPrivateCreditSchema),
+}) });
+/** `requestId` names one purchase: sending it again finds the same sale and invoice and starts a new Checkout for it. */
+export const portalBuyPrivatePackRequestSchema = z.strictObject({ requestId: idSchema, memberId: idSchema });
+export const portalBuyPrivatePackResponseSchema = z.strictObject({ data: z.strictObject({
+  checkoutUrl: z.url({ protocol: /^https?$/ }), expiresAt: instantSchema, invoiceId: idSchema,
+}) });
+export const portalPrivatePackParamsSchema = z.strictObject({ packId: idSchema });
+
+export type PortalPrivatePack = z.infer<typeof portalPrivatePackSchema>;
+export type PortalPrivateCredit = z.infer<typeof portalPrivateCreditSchema>;
+export type PortalPrivatePacks = z.infer<typeof portalPrivatePacksResponseSchema>['data'];
+export type PortalBuyPrivatePackRequest = z.infer<typeof portalBuyPrivatePackRequestSchema>;
+
+/**
+ * The portal's private lesson packs, on only while the gym has private lessons on. Reading another member of the household
+ * needs `bookings.household`; buying needs the payer, for a member of their own household. A buy issues the pack's one-off
+ * invoice and starts Checkout for it; the member gets the credits once it is paid. Billing off answers 409 `billing_not_live`.
+ */
+export const privatesPortalPacksContracts = {
+  listPortalPrivatePacks: { method: 'get', path: '/api/portal/privates/packs', permission: { kind: 'member', capability: 'bookings.self' },
+    query: portalPrivatePacksQuerySchema, response: portalAnswerSchema(portalPrivatePacksResponseSchema), successStatus: 200 },
+  buyPortalPrivatePack: { method: 'post', path: '/api/portal/privates/packs/{packId}/buy', permission: { kind: 'member', capability: 'billing.manage' },
+    description: 'Issues the pack\'s invoice to the household once per `requestId` and starts Checkout for it. 409 `billing_not_live` '
+      + 'while the gym has billing off, `pack_inactive` for an archived pack, `below_minimum` or `off_step` for a price a card can\'t pay.',
+    params: portalPrivatePackParamsSchema, body: portalBuyPrivatePackRequestSchema,
+    response: portalAnswerSchema(portalBuyPrivatePackResponseSchema), successStatus: 200 },
+} as const satisfies Record<string, EndpointContract>;

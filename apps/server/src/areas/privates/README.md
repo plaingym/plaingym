@@ -76,6 +76,17 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   credits left) and takes one short transaction per sale or member. A partial refund changes nothing.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
   `configurePrivatePackSales(service)` selects the sale service they use.
+* `portal-packs.ts`: `createPortalPrivatePacksService({ sales, billing })`. `list(identity, { memberId? })` checks the
+  member through the household context (the login's own member with `bookings.self`, another with
+  `bookings.household`) and a `forHousehold` read, then returns the active packs whose price a card can pay and the
+  member's usable credits per lesson type (`privateCreditLots`). `buy(identity, packId, { requestId, memberId }, timezone)`
+  needs the payer and a member of the household (404 otherwise), refuses while billing is off (409 `billing_not_live`)
+  and a price a card can't pay (409 `below_minimum` / `off_step`) before issuing anything, sells through `sell` with the
+  request ID, due the gym's local date, and starts the portal billing's Checkout (`pay`) for the invoice. A sale that
+  billed another household (the member moved meanwhile) answers 404.
+* `portal-packs.routes.ts`: the portal routes in `docs/private-lessons.md` (Buying a pack in the portal), registered
+  with `moduleId: 'privates'` through the portal answer helper. A buy sets the same Checkout return cookie as the
+  portal billing page (`setPortalCheckoutReturn`). `configurePortalPrivatePackSales(service)` selects the sale service.
 * `cancel-link.ts`: `createPrivateCancelLinks(key)` signs a booking for its gym (an HMAC-SHA-256 token in
   base64url, carrying the booking ID) and verifies it in constant time. A token doesn't expire; the
   booking's cutoff limits when it works. The key needs at least 32 bytes.

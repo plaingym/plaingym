@@ -563,6 +563,7 @@ test('a payer household login reaches every portal route', async ({ sandboxes })
   for (const entry of inventory.filter(item => item.permission.kind === 'member')) {
     const response = await member.request(entry.path.replace(/\{[^}]+\}/g, missingId), entry.method,
       entry.method === 'GET' ? undefined : 'invalid');
+    // The portal's private lesson routes don't exist while the gym has private lessons off, as in the demo (404).
     const reached = /\{[^}]+\}/.test(entry.path) || portalPrivates(entry) ? [200, 400, 403, 404] : [200, 400];
     expect(stripeCheckout.has(key(entry)) ? [...reached, 503] : reached, `${key(entry)}: ${response.text}`).toContain(response.status);
   }

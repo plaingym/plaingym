@@ -58,7 +58,9 @@ async function sweepPortal(own: Household, target: Household, sessionId: string,
   // A private lesson booking route takes the other household's class booking ID too: the demo's gyms have private lessons off,
   // so it answers 404 to everyone, and its route tests cover cross-household cancels while they're on.
   const values: Record<string, string[]> = { memberId: target.members.map(member => member.id), invoiceId: target.invoiceIds.slice(0, 1),
-    signatureId: target.signatureIds.slice(0, 1), id: target.bookingIds.slice(0, 1), bookingId: target.bookingIds.slice(0, 1) };
+    signatureId: target.signatureIds.slice(0, 1), id: target.bookingIds.slice(0, 1), bookingId: target.bookingIds.slice(0, 1),
+    // A private lesson pack is the gym's, not a household's: its buy aims at the other household's member in the body.
+    packId: [missingId] };
   const signing = { templateId: target.template.id, templateVersion: target.template.version, signer: { kind: 'self', name: 'Cross household' },
     signatureImageKey: 'cross-household', signatureImageHash: '0'.repeat(64), consent: true };
   const bodies: Record<string, unknown> = {
@@ -66,6 +68,7 @@ async function sweepPortal(own: Household, target: Household, sessionId: string,
     'PATCH /api/portal/members/{memberId}': { revision: 1, firstName: 'Leaked' },
     'POST /api/portal/members/{memberId}/checkin-code': { revision: target.codeRevision },
     'POST /api/portal/members/{memberId}/bookings': { sessionId, allowWaitlist: true },
+    'POST /api/portal/privates/packs/{packId}/buy': { requestId: crypto.randomUUID(), memberId: foreign.id },
   };
   // Routes that name a member in the body instead of the path.
   const bodyTargets: Record<string, unknown> = {
@@ -104,7 +107,7 @@ async function sweepReads(own: Household, target: Household) {
     const response = await own.client.request(entry.path.replace(/\{(\w+)\}/g, (_, name: string) => ids[name]!) + query);
     // The self routes answer 404 to a payer login that has no member profile of its own.
     // An invoice that isn't paid yet has no receipt (409), and which of the household's invoices comes first isn't fixed.
-    // The private lesson list doesn't exist while the gym has private lessons off.
+    // Private lesson routes don't exist while the gym has private lessons off (404).
     expect(entry.path.endsWith('/receipt') ? [200, 404, 409, 503] : entry.path.includes('{') ? [200, 404, 503]
       : entry.path === '/api/portal/bookings' || entry.path.startsWith('/api/portal/waivers') || entry.path.startsWith('/api/portal/privates/') ? [200, 404] : [200, 503],
       `${key(entry)}: ${response.text}`).toContain(response.status);

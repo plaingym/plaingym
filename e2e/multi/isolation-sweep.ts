@@ -31,6 +31,7 @@ const ownPathRoutes = [
   'POST /api/households/{householdId}/users',
   'POST /api/members/{memberId}/tags',
   'POST /api/portal/members/{memberId}/bookings',
+  'POST /api/portal/privates/packs/{packId}/buy',
   'POST /api/privates/packs/{packId}/sell',
   'POST /api/schedule/sessions/{id}/coach',
   'PUT /api/billing/memberships/{membershipId}/discount',
