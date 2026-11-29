@@ -318,10 +318,10 @@ channel_install nightly-missing-key nightly
 rm "$case_dir/prerelease-signing.pem"
 refuses 'Install the prerelease signing public key' "$nightly"
 # The channel reads as Compose passes it to the app: a trailing space, surrounding quotes, a CRLF line or an inline
-# comment after an unquoted value is nightly.
+# comment after an unquoted value, or after a closing quote, is nightly.
 publish_release v1.2.0-nightly.1 prerelease prerelease
 for channel_value in 'nightly ' '"nightly"' "'nightly'" "$(printf ' nightly\t\r')" 'nightly # trying' \
-  "$(printf 'nightly\t #x')"; do
+  "$(printf 'nightly\t #x')" '"nightly" # x' "'nightly' # x" "$(printf '"nightly"\t#x\r')"; do
   channel_install nightly-written nightly
   awk '!/^UPDATE_CHANNEL=/' "$case_dir/.env" > "$case_dir/.env.next"
   printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env.next"
@@ -333,10 +333,10 @@ done
 channel_install weekly weekly
 refuses invalid_update_channel "$release"
 [ ! -s "$CALLS" ]
-# A comment is part of a quoted value, and a # with no space just before it is part of an unquoted one (Compose passes
-# nightly<TAB>#x to the app whole, which then follows stable releases).
+# A # before the closing quote is part of a quoted value, and a # with no space just before it is part of an unquoted
+# one (Compose passes nightly<TAB>#x to the app whole, which then follows stable releases).
 for channel_value in nightlyx '"nightly' 'night ly' "'nightly\"" '"nightly # x"' "'nightly # x'" 'nightly#x' \
-  "$(printf 'nightly\t#x')"; do
+  "$(printf 'nightly\t#x')" '"nightly"x' "\"nightly' # x"; do
   channel_install nightly-misspelt
   printf 'UPDATE_CHANNEL=%s\n' "$channel_value" >> "$case_dir/.env"
   refuses invalid_update_channel "$release"

@@ -110,7 +110,9 @@ two failed attempts as an app failure does. After a successful update the image 
 before is removed, never forced. Each image an update pulls is listed in
 `infrastructure-pulled.txt` in the install directory, so one that never ran (its update failed,
 and a later release names others) is removed the same way after the next successful update,
-unless `.env` or `compose.yaml` names it.
+unless `.env` or `compose.yaml` names it. An image the server had before the pull isn't listed,
+but one an update started to pull without having it is named in `infrastructure-pulling.txt`
+first, so it is listed even when that update was cut off before recording it.
 
 The images an install runs are in `.env`, as `POSTGRES_IMAGE` and `CADDY_IMAGE`, written in
 the same rename as `APP_IMAGE`: the app and both images change together or not at all.
@@ -180,7 +182,9 @@ the app: surrounding spaces, one pair of surrounding quotes, a Windows line endi
 unquoted value, an inline comment (a space, then `#` and the rest of the line; a tab before `#`
 doesn't start one) are left
 out, so `UPDATE_CHANNEL="nightly"` and `UPDATE_CHANNEL=nightly # trying` are the nightly channel
-too; inside quotes, `#` is part of the value. A stable install refuses a nightly with
+too. A quoted value ends at its closing quote, and a comment after that (`#` and the rest of
+the line) is left out too, so `UPDATE_CHANNEL="nightly" # trying` is the nightly channel; a `#`
+before the closing quote is part of the value. A stable install refuses a nightly with
 "Nightly prereleases need UPDATE_CHANNEL=nightly." and never trusts the prerelease key.
 
 To opt in on a new server, install with `--channel nightly`
@@ -206,8 +210,9 @@ installs it with the usual checks and rollback floor.
 A newer one whose manifest is refused (`signature_invalid` or `manifest_invalid`) never
 installs: the night passes over it for the newest older one that can install, and after that
 update the Health page's automatic updates tile names the refused version and why; when a
-newer one changes the database and waits for you, the tile names that one last. A night whose chosen version is held back (you rolled back from it, or it failed twice)
-names the refused version after it the same way. One whose
+newer one changes the database and waits for you, the tile names that one last, also on a
+night that refused none. A night whose chosen version is held back (you rolled back from it, or it failed twice)
+names those versions after it the same way. One whose
 signed rollback floor is above the running version is passed over too, and a later night
 tries it again from the version it installed. A new major release isn't installed by
 the nightly run: the Health page and the update banner offer it as an update to run by hand,

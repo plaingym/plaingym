@@ -1517,6 +1517,39 @@ recorded "--result updated --from v1.2.3 --to v1.2.5"
 called "pull $C1"
 never "image rm $(infra_digest 4)"
 printf '%s\n' "$(infra_digest 7)" "$(infra_digest 5)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
+
+# An update cut off between its pull and the record leaves the pull named in infrastructure-pulling.txt: the next run
+# lists that image though it is on the host before any pull, and removes it once its own update succeeds. C1, on the
+# host before any pull, is never listed.
+make_install infra-pull-started
+printf '%s\n' "$P1" > "$case_dir/infrastructure-pulling.txt"
+printf '%s\n' "$P1" "$C1" >> "$FIXTURES/pulled"
+with_images "$P2" "$C1"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+called "pull $C1"; never "pull $P1"
+[ "$(grep -c "^image rm $(infra_digest 4) " "$CALLS")" -eq 1 ]
+never "image rm $(infra_digest 7)"
+printf '%s\n' "$(infra_digest 5)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
+# The same pull, cut off while the image list couldn't be written, is listed by the next run that can write it.
+make_install infra-pull-started-unwritable
+with_images "$P1" "$C1"
+mkdir "$case_dir/infrastructure-pulled.txt"
+expect_status 1 FAIL_AT=health --patch --now
+grep -qxF 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' "$temporary/output"
+printf '%s\n' "$P1" "$C1" | cmp -s - "$case_dir/infrastructure-pulling.txt"
+rmdir "$case_dir/infrastructure-pulled.txt"
+write_manifest v1.2.5
+with_images "$P2" "$C1"
+: > "$CALLS"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+[ "$(grep -c "^image rm $(infra_digest 4) " "$CALLS")" -eq 1 ]
+never "image rm $(infra_digest 7)"
+printf '%s\n' "$(infra_digest 7)" "$(infra_digest 5)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
 
 # An automatic update killed outright while changing PostgreSQL or Caddy, whose restore then fails: its rollback failed,
 # reported once, and both markers stay. A later run whose restore works reports the recovery.
@@ -1701,6 +1734,17 @@ grep -qx 'Passing over v1.2.0-nightly.4: manifest_unavailable.' "$temporary/outp
 records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
   '--result skipped --reason signature_invalid --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
 rm "$FIXTURES/v1.2.0-nightly.4.manifest" "$FIXTURES/v1.2.0-nightly.4.manifest.sig"
+# With nothing refused, a newer one that changes the database is still reported after the night's update, so the tile
+# names the version that waits for an update by hand.
+nightly_install nightly-held
+tag_manifest v1.2.0-nightly.2 c
+tag_manifest v1.2.0-nightly.3 e
+releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true
+expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
+pinned "$(nightly_pin v1.2.0-nightly.2)"
+records_are '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2' \
+  '--result skipped --reason migrations_changed --from v1.2.0-nightly.2 --to v1.2.0-nightly.3'
+awk -F '\t' 'END { exit !($2 == "v1.2.0-nightly.2" && $4 == "update") }' "$case_dir/version-history.tsv"
 # A newer nightly whose signed rollback floor is above the running version is passed over for an older one, and the
 # night is an update with nothing refused: on the older one, the next night takes it. Alone, it is still refused.
 nightly_install nightly-floor

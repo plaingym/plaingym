@@ -449,12 +449,16 @@ infrastructure_plan() { # MANIFEST
     esac
   done
   [ -n "$infra_postgres$infra_caddy" ] || return 0
+  settle_infrastructure_pulls
   for infra_new in "$infra_postgres" "$infra_caddy"; do
     [ -n "$infra_new" ] || continue
     infra_had=$(docker image inspect "$infra_new" --format '{{.Id}}' 2>/dev/null) || infra_had=
-    docker pull "$infra_new" || return 2
-    remember_infrastructure_image "$infra_new" "$infra_had"
+    # Written before the pull, so a run killed before the record still has the image listed by the next one.
+    [ -n "$infra_had" ] || { printf '%s\n' "$infra_new" >> "$ROOT/infrastructure-pulling.txt"; } 2>/dev/null || true
+    docker pull "$infra_new" || { settle_infrastructure_pulls; return 2; }
+    remember_infrastructure_image "$infra_new" "$infra_had" || true
   done
+  settle_infrastructure_pulls
   if [ -n "$infra_postgres" ]; then
     docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pull never \
       --entrypoint postgres "$infra_postgres" --version | grep -Eq '^postgres \(PostgreSQL\) 18\.' || return 1
@@ -511,18 +515,32 @@ infrastructure_prune() { # NEW_IMAGE BEFORE_ID: after a successful update, the i
 # Each PostgreSQL or Caddy image an update pulled is listed once in infrastructure-pulled.txt, so a later successful
 # update removes one that never ran (its update failed, and a later release names others). An image the host already
 # had before the pull (pulled by hand, or kept for something else) isn't listed, though one an earlier update listed
-# stays listed. Recording never fails one.
+# stays listed. Returns 1 when the list can't be written, which never fails an update.
 remember_infrastructure_image() { # IMAGE ID_BEFORE_THE_PULL
   infra_pulled_id=$(docker image inspect "$1" --format '{{.Id}}' 2>/dev/null) || return 0
   printf '%s\n' "$infra_pulled_id" | grep -Eq '^sha256:[a-f0-9]{64}$' || return 0
   [ "$infra_pulled_id" != "${2:-}" ] || return 0
   if [ -f "$ROOT/infrastructure-pulled.txt" ] && grep -qxF "$infra_pulled_id" "$ROOT/infrastructure-pulled.txt"; then return 0; fi
-  { printf '%s\n' "$infra_pulled_id" >> "$ROOT/infrastructure-pulled.txt"; } 2>/dev/null \
-    || echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
+  { printf '%s\n' "$infra_pulled_id" >> "$ROOT/infrastructure-pulled.txt"; } 2>/dev/null && return 0
+  echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
+  return 1
+}
+# infrastructure-pulling.txt names each image an update started to pull that the host didn't have. Once the pull is
+# over, or after a run cut off between the pull and its record, each one on the host is listed in
+# infrastructure-pulled.txt even though it is there before the next pull, and the file goes. It stays while the list
+# can't be written, so a later run lists them.
+settle_infrastructure_pulls() {
+  [ -f "$ROOT/infrastructure-pulling.txt" ] || return 0
+  while IFS= read -r infra_pulling || [ -n "$infra_pulling" ]; do
+    printf '%s\n' "$infra_pulling" | grep -Eq "$postgres_image_pattern|$caddy_image_pattern" || continue
+    remember_infrastructure_image "$infra_pulling" "" || return 0
+  done < "$ROOT/infrastructure-pulling.txt"
+  rm -f "$ROOT/infrastructure-pulling.txt"
 }
 # After a successful update, each listed image goes unless .env or compose.yaml names it; one Docker refuses to remove
 # (a container uses it) stays listed, so a later update tries again. Never forced.
 prune_infrastructure_pulled() {
+  settle_infrastructure_pulls
   [ -f "$ROOT/infrastructure-pulled.txt" ] || return 0
   infra_keep=
   for infra_named in "$(read_env POSTGRES_IMAGE)" "$(read_env CADDY_IMAGE)" \
@@ -754,8 +772,8 @@ inflight_mark() { # REASON: why the marker stays. After rollback_failed the next
   printf '%s %s %s %s\n' "${mark_from:--}" "${mark_to:--}" "${mark_down:--}" "$1" > "$INFLIGHT.next"
   mv "$INFLIGHT.next" "$INFLIGHT"
 }
-refused_report() { # RUNNING: after a nightly result, the newer candidate refused on purpose, as its own later result.
-  [ -n "$refused" ] || return 0
+refused_report() { # RUNNING: after a nightly result, the newer candidates refused or held, each as its own later result.
+  [ -n "$refused$held" ] || return 0
   # The exit handler's history rows still read the night's versions after this.
   refused_from=$from_version
   refused_to=$to_version
@@ -766,11 +784,13 @@ refused_report() { # RUNNING: after a nightly result, the newer candidate refuse
   report_failures=-
   report_down_at=-
   # The app keeps one result per reported second; the tile shows the latest beside the update before it.
-  sleep 1
-  to_version=$refused
-  report skipped "$refused_problem"
+  if [ -n "$refused" ]; then
+    sleep 1
+    to_version=$refused
+    report skipped "$refused_problem"
+  fi
   # A newer candidate that changes the database comes last, so the tile names the newest version that waits for the
-  # owner and why, not an older refused one.
+  # owner and why, not an older refused one. It is reported with no refusal too.
   if [ -n "$held" ] && [ "$held" != "$refused" ]; then
     sleep 1
     to_version=$held
@@ -1259,7 +1279,7 @@ held_back() { # TAG
   failures=$(failure_count "$1")
   if [ "$now" = false ] && [ "$failures" -ge 2 ]; then report_failures=$failures; held_finish repeated_failure; fi
 }
-held_finish() { # REASON: the chosen release waits; on the nightly channel a newer one refused tonight is reported after it.
+held_finish() { # REASON: the chosen release waits; on the nightly channel newer ones refused or held are reported after it.
   report skipped "$1"
   refused_report "$from_version"
   exit 0
@@ -1273,7 +1293,7 @@ if [ "$channel" = nightly ]; then
   # manifest can't be used, or whose signed rollback floor is above the running version, is passed over for an older
   # one; when none installs, the newest passed over says why. When an older one is chosen, the newest refused on purpose
   # is reported after the night's result (refused_report), whether it installed or was held back, so the tile names it;
-  # and after it the newest that changes the database when that one is newer.
+  # and after it the newest that changes the database, which is reported even when nothing was refused.
   old=$(migrations_of "$current") || old=
   printf '%s\n' "$old" | grep -Eq "$hash" || finish skipped image_check_failed 1
   tag=

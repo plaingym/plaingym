@@ -761,9 +761,9 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   rollback floor is above the running version, is passed over for an older one, and
   reported (`signature_invalid`, say) when none installs. When an older one installs, the
   newest refused for `signature_invalid` or `manifest_invalid` is reported a second after
-  the update, as its own skipped result, so the Health page's tile names it; when the
-  newest one that changes the database (`migrations_changed`) is newer than that one, it
-  is reported a second later still, so the tile names the newest version that waits for
+  the update, as its own skipped result, so the Health page's tile names it; the newest
+  one that changes the database (`migrations_changed`) is reported a second after that
+  (after the update, on a night that refused none), so the tile names the newest version that waits for
   you (one whose manifest couldn't be downloaded isn't: a later night tries it again). A night whose chosen version is held back
   (`rolled_back_version` or `repeated_failure`) reports them after its own result the
   same way. A floor above the running version is no refusal, and a later night tries it

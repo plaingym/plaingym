@@ -484,12 +484,20 @@ newest_patch() { # VERSION TAGS
 # --- Update channels (deploy/README.md, "Prereleases") ------------------------------------------------------
 # A .env value as Compose passes it to the app, which trims it: a trailing CR (a CRLF .env), an inline comment after an
 # unquoted value (from the first space followed by #, to the end of the line; Compose doesn't take a tab before # as
-# one), surrounding spaces and tabs, and one pair of surrounding double or single quotes are left out.
+# one), surrounding spaces and tabs, and one pair of surrounding double or single quotes are left out. A value that
+# starts with a quote ends at the next same quote: spaces, tabs, and a # with the rest of the line may follow it.
 compose_env_value() { # KEY
   compose_env_raw=$(read_env "$1") || return 1
   printf '%s\n' "$compose_env_raw" | awk -v q="'" '{
     sub(/\r$/, "")
-    if (!match($0, "^[ \t]*[\"" q "]")) sub(/ #.*$/, "")
+    quoted = $0
+    sub(/^[ \t]+/, "", quoted)
+    first = substr(quoted, 1, 1)
+    if (first == "\"" || first == q) {
+      quoted = substr(quoted, 2)
+      closing = index(quoted, first)
+      if (closing > 0 && substr(quoted, closing + 1) ~ /^[ \t]*(#.*)?$/) $0 = first substr(quoted, 1, closing)
+    } else sub(/ #.*$/, "")
     gsub(/^[ \t]+|[ \t]+$/, "")
     first = substr($0, 1, 1)
     if (length($0) >= 2 && (first == "\"" || first == q) && substr($0, length($0), 1) == first) $0 = substr($0, 2, length($0) - 2)
