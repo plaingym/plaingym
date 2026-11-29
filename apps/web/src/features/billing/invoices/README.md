@@ -71,7 +71,7 @@ a refusal (debit still open, paid, processing or not flagged, or Stripe
 unreachable or with no record of the debit, no Stripe key saved, or a key that
 can't read it) shows its reason in the form; a debit Stripe has no record of
 can't be released here. After a release, or after a review hold is released, the
-page says so, and says when the household has no active default payment method the
+page says so, and says when the household has no default payment method the
 billing run can charge (a failed debit on an unusable account removes that bank
 account, and a default that can't be the default doesn't count); when the method
 list can't be read, it says only that the release happened. Server routes enforce the same permissions. A
@@ -84,7 +84,9 @@ the open dialog, preserving the staff member's draft.
 The error envelope's `details.reason` selects a translated payment message.
 Pending attempts tell staff that the payment is still being resolved and to
 check back shortly. Card charging is disabled on a review hold or without an
-active default card, including when card loading fails. Card lookup covers all
+active default the billing run can charge, including when card loading fails; when
+the household's default can't be the default, a short reason shows beside the
+disabled button. Card lookup covers all
 pages. The refund dialog displays the remaining amount after pending and
 successful refunds, and uses that amount as its initial input.
 

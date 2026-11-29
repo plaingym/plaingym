@@ -4,7 +4,7 @@ import type { SkipReason } from './runner/eligibility.js';
 
 const skipMessages = {
   billing_disabled: 'Billing is disabled', not_payable: 'Invoice is not payable', needs_review: 'Release the review hold before charging a card',
-  pending_attempt: 'The card payment is still being resolved; check back shortly', no_saved_card: 'An active default card and Stripe customer are required',
+  pending_attempt: 'The payment is still being resolved; check back shortly', no_saved_card: 'An active default card and Stripe customer are required',
   already_attempted: 'Automatic collection has already been attempted', outside_retry_window: 'Invoice is outside the retry window',
   not_auto_collectable: 'Invoice cannot be collected automatically', not_due: 'Invoice is not due yet',
   checkout_changed: 'Checkout changed during collection; reload the invoice', reservation_lost: 'The charge reservation changed; check back shortly',

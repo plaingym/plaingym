@@ -35,7 +35,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const failedMessage = message === text('chargeFailed') || message === text('refundFailed');
   // The error alert focuses itself, so only an info message needs it here.
   const revealed = useRevealed<HTMLDivElement>(focusMessage && !failedMessage ? message : null);
-  const actionTitle = useId(), heading = useRef<HTMLHeadingElement>(null), trigger = useRef<HTMLElement | null>(null);
+  const actionTitle = useId(), chargeReason = useId(), heading = useRef<HTMLHeadingElement>(null), trigger = useRef<HTMLElement | null>(null);
   // The heading above the invoice, and whether the action view last closed because its action succeeded.
   const summary = useRef<HTMLHeadingElement>(null), succeeded = useRef(false);
   const linkSend = useSendGeneration('invoice-link'), { uncertain } = linkSend;
@@ -54,7 +54,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const homeId = detail.data?.invoice.householdId;
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
-  const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.activeDefaultCard(homeId!), enabled: !!homeId });
+  const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.defaultMethod(homeId!), enabled: !!homeId });
   function open(next: Action) { linkSend.reset(); succeeded.current = false; trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
@@ -72,14 +72,14 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (action.kind === 'releaseHold') {
         await client.releaseHold(invoiceId);
         // A card list that can't be read says nothing about the saved method, so the message doesn't either.
-        const left = allCards.data ?? (homeId ? await client.activeDefaultCard(homeId).catch(() => undefined) : undefined);
-        setMessage(text(left === true ? 'holdReleased' : left === false ? 'holdReleasedNoCard' : 'holdReleasedNeutral'));
+        const left = allCards.data ?? (homeId ? await client.defaultMethod(homeId).catch(() => undefined) : undefined);
+        setMessage(text(left === 'chargeable' ? 'holdReleased' : left ? 'holdReleasedNoCard' : 'holdReleasedNeutral'));
       }
       if (action.kind === 'releaseProcessing') {
         await client.releaseProcessing(invoiceId);
         // A debit that failed on an unusable bank account revokes that method, which may have been the only one.
-        const left = homeId ? await client.activeDefaultCard(homeId).catch(() => undefined) : undefined;
-        setMessage(text(left === true ? 'processingReleased' : left === false ? 'processingReleasedNoMethod' : 'processingReleasedNeutral'));
+        const left = homeId ? await client.defaultMethod(homeId).catch(() => undefined) : undefined;
+        setMessage(text(left === 'chargeable' ? 'processingReleased' : left ? 'processingReleasedNoMethod' : 'processingReleasedNeutral'));
       }
       if (action.kind === 'voidInvoice') {
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });
@@ -131,6 +131,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   if (detail.isPending) return <LoadingState/>;
   if (detail.isError) return <ErrorState onRetry={() => void detail.refetch()}/>;
   const data = detail.data, invoice = data.invoice, collectible = ['open', 'past_due'].includes(invoice.status);
+  // The method list shows a default the run can't charge, so the disabled Charge button says why.
+  const unchargedReason = allCards.data === 'uncharged';
   return <div className="min-w-0 space-y-6">
     {message && <Alert ref={revealed} tabIndex={-1} variant={failedMessage ? 'error' : 'info'} focusOnReveal
       className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{message}</Alert>}
@@ -147,7 +149,9 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       </dl>
       {invoice.needsReview && <Alert>{text('needsReview')}</Alert>}
       <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
-        {collectible && access.record && <><Button onClick={() => open({ kind: 'cash' })}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== true} onClick={() => open({ kind: 'charge' })}>{text('charge')}</Button></>}
+        {collectible && access.record && <><Button onClick={() => open({ kind: 'cash' })}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
+          aria-describedby={unchargedReason ? chargeReason : undefined} onClick={() => open({ kind: 'charge' })}>{text('charge')}</Button>
+          {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
         {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={() => open({ kind: 'releaseHold' })}>{text('releaseHold')}</Button>}
         {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={() => open({ kind: 'releaseProcessing' })}>{text('releaseProcessing')}</Button>}
         {collectible && access.refund && <Button variant="destructive" onClick={() => open({ kind: 'voidInvoice' })}>{text('voidInvoice')}</Button>}
@@ -186,7 +190,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <fieldset disabled={busy} className="space-y-4">
           {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
-          {action.kind === 'releaseHold' && <p>{text(allCards.data === false ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp')}</p>}
+          {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp')}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
           {action.kind === 'cash' && <>
             <Label className="block">{text('method')}<Select name="method"><option value="cash">{text('cash')}</option><option value="check">{text('check')}</option></Select></Label>

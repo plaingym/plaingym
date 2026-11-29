@@ -373,8 +373,8 @@ it('says when a bank debit release left the household without an active default 
       isDefault: !released, revokedAt: released ? createdAt : null }] });
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
-  await screen.findByText('The invoice no longer waits for the bank debit. This household has no active default payment method, '
-    + 'so send a pay link, record a payment or void it.');
+  await screen.findByText('The invoice no longer waits for the bank debit. This household has no default payment method the billing run '
+    + 'can charge, so send a pay link, record a payment or void it.');
   expect(screen.queryByText(/Collect it/)).toBeNull();
   expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/release-processing`]);
 });
@@ -384,13 +384,13 @@ const releasedTexts = {
   releaseProcessing: {
     button: 'Stop waiting for this bank debit', shown: processing, path: 'release-processing',
     usable: 'The invoice no longer waits for the bank debit. Collect it, send a pay link or void it.',
-    none: 'The invoice no longer waits for the bank debit. This household has no active default payment method, so send a pay link, record a payment or void it.',
+    none: 'The invoice no longer waits for the bank debit. This household has no default payment method the billing run can charge, so send a pay link, record a payment or void it.',
     neutral: 'Stopped waiting for this bank debit.',
   },
   releaseHold: {
     button: 'Release review hold', shown: { ...detail, invoice: { ...invoice, needsReview: true } }, path: 'release-hold',
     usable: 'Review hold released. The next billing run will charge the saved payment method unless you charge it now or record a payment first.',
-    none: 'Review hold released. This household has no active default payment method, so the billing run won’t charge it. Send a pay link or record a payment.',
+    none: 'Review hold released. This household has no default payment method the billing run can charge, so send a pay link or record a payment.',
     neutral: 'Review hold released.',
   },
 };
@@ -413,6 +413,33 @@ it.each([
   await focusMovesTo(() => message(texts[expected]));
   for (const other of (['usable', 'none', 'neutral'] as const).filter(name => name !== expected)) expect(screen.queryByText(texts[other])).toBeNull();
   expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/${texts.path}`]);
+});
+
+const chargeReason = 'The default payment method can\'t be charged by the billing run.';
+it('after a review hold release with only a default the billing run cannot charge, says so and gives the disabled charge its reason', async () => {
+  const calls = startProcessing(true, undefined, { shown: releasedTexts.releaseHold.shown, cards: () => [{ ...bank, canBeDefault: false }] });
+  const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
+  expect((charge as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Release review hold' }));
+  await screen.findByText('Confirm collection of this overdue invoice. This household has no default payment method the billing run can charge, '
+    + 'so send a pay link or record a payment.');
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  await screen.findByText(releasedTexts.releaseHold.none);
+  const after = await screen.findByRole('button', { name: 'Charge saved payment method' });
+  expect((after as HTMLButtonElement).disabled).toBe(true);
+  const reason = screen.getByText(chargeReason);
+  expect(after.getAttribute('aria-describedby')).toBe(reason.id);
+  expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/release-hold`]);
+});
+it.each([
+  ['a usable default', [{ ...bank, canBeDefault: true }], false],
+  ['no default', [{ ...bank, isDefault: false }], true],
+])('gives the charge button no uncharged-default reason for %s', async (_name, cards, disabled) => {
+  startProcessing(true, undefined, { shown: detail, cards: () => cards });
+  const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
+  await waitFor(() => expect((charge as HTMLButtonElement).disabled).toBe(disabled));
+  expect(screen.queryByText(chargeReason)).toBeNull();
+  expect(charge.getAttribute('aria-describedby')).toBeNull();
 });
 
 it('shows why a bank debit release was refused in the form', async () => {

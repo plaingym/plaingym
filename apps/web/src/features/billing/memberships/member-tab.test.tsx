@@ -76,7 +76,7 @@ it.each([
   const frozen = { ...membership, interval: 'annual' as const, status: 'frozen' as const, frozenAt: scenario.frozenAt, nextDueOn: scenario.nextDueOn, resumesOn: scenario.resumesOn };
   const client = start('admin', { row: frozen });
   fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
-  expect(screen.getByText(`Leave the date blank to bill on ${scenario.label}, the old date moved by the days frozen. Choose a date only to bill later than that.`)).toBeDefined();
+  expect(screen.getByText(`Leave the date blank to bill on ${scenario.label}, the earliest date it can bill: the old date moved by the days frozen, never before today (or the scheduled resume date, when that has passed). Choose a date only to bill later than that.`)).toBeDefined();
   expect(screen.queryByText('Choose the next billing date. The skipped cycle will stay skipped.')).toBeNull();
   const input = screen.getByLabelText('Next billing date', { selector: 'input[name="date"]' });
   expect(input).toMatchObject({ required: false, value: '', min: scenario.earliest });

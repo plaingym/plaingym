@@ -14,6 +14,8 @@ export function invoiceError(error: unknown) {
   return translated === 'billing/payments:errors.' + reason ? text('saveError') : translated;
 }
 
+export type DefaultMethod = 'chargeable' | 'uncharged' | 'none';
+
 export function createInvoiceClient(fetcher: typeof fetch = fetch) {
   const checked: typeof fetch = async (...args) => {
     const response = await fetcher(...args);
@@ -31,13 +33,21 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
     invoices: (query: { householdId?: string; status?: InvoiceStatus; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
     invoice: async (invoiceId: string) => (await client.call('getInvoice', undefined, { invoiceId })).data,
     cards: (householdId: string, offset = 0) => client.call('listPaymentMethods', undefined, { householdId }, { limit: 25, offset }),
-    activeDefaultCard: async (householdId: string) => {
+    /**
+     * Whether the household's active default payment method can be charged by the billing run: `chargeable`, `uncharged`
+     * (a default that can't be the default) or `none`.
+     */
+    defaultMethod: async (householdId: string): Promise<DefaultMethod> => {
+      let uncharged = false;
       for (let offset = 0; ; ) {
         const page = await client.call('listPaymentMethods', undefined, { householdId }, { limit: 100, offset });
-        // Only a default the billing run can charge counts: one that can't be the default is skipped by the run.
-        if (page.data.some(card => card.isDefault && !card.revokedAt && card.canBeDefault !== false)) return true;
+        const defaults = page.data.filter(card => card.isDefault && !card.revokedAt);
+        // Only a default that can be the default counts (`canBeDefault`: the gym's currency can charge it automatically).
+        // The run itself skips only a Canadian PAD without a mandate; the page offers no charge to any such default.
+        if (defaults.some(card => card.canBeDefault !== false)) return 'chargeable';
+        uncharged ||= defaults.length > 0;
         offset += page.data.length;
-        if (offset >= page.pagination.total) return false;
+        if (offset >= page.pagination.total) return uncharged ? 'uncharged' : 'none';
         if (!page.data.length) throw new Error('Incomplete card list');
       }
     },

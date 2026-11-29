@@ -230,7 +230,11 @@ the membership's price since the first such invoice was issued. An annual resume
 moves the paid period later by the days frozen: while the due date is still the one
 the resume set, the cycle bill due up to that many days before the period's start
 counts as billing it, and an upgrade prorates the days left of the moved period
-(one year before the moved date to the moved date). A monthly freeze resumed
+(one year before the moved date to the moved date). Only the calendar days frozen
+count, from the freeze's local day to the resume's (or to the scheduled resume date
+when the resume ran late): a later date staff chose on resume moves the period
+further than the bill covers, so an upgrade before the next billing date is
+refused (`period_not_billed`). A monthly freeze resumed
 early, a trial activated early, a first period left to the next billing date, an
 imported membership, a refunded period or a price edited mid-period leaves the days
 left unpaid at the current price: an upgrade now is refused rather than charged a

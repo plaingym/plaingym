@@ -81,7 +81,7 @@ it('refreshes committed removal and promotion after a detach error, including ch
     return page([{ ...card, isDefault: !removed, revokedAt: removed ? card.createdAt : null, ...(removed ? { removal: 'pending' as const } : {}) }]);
   });
   const { cache } = start(fetcher, true, true);
-  const active = ['billing', gymId, 'activeCards', householdId]; cache.setQueryData(active, true);
+  const active = ['billing', gymId, 'activeCards', householdId]; cache.setQueryData(active, 'chargeable');
   fireEvent.click(await screen.findByRole('button', { name: 'Remove payment method' }));
   const region = screen.getByRole('region', { name: 'Remove saved payment method' });
   expect(within(region).getByText(/^4242 · Remove/)).toBeDefined();

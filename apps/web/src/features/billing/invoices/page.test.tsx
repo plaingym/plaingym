@@ -490,16 +490,16 @@ describe('invoice and household payment UI', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Release review hold' })).toBeNull());
     expect(f.fetcher.mock.calls.some(([path]) => String(path).endsWith('/charge'))).toBe(false);
   });
-  it('says the billing run will not charge a household with no active default payment method when the hold is released', async () => {
+  it('says the billing run will not charge a household with no default payment method it can charge when the hold is released', async () => {
     const f = transport({ invoice: { ...invoice, needsReview: true } }), original = f.fetcher.getMockImplementation()!;
     f.fetcher.mockImplementation(async (path, options) => String(path).includes('/payment-methods')
       ? Response.json({ data: [], pagination: { offset: 0, limit: 25, total: 0 } }) : original(path, options));
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Release review hold' }));
-    await screen.findByText(/This household has no active default payment method, so the billing run won’t charge it/);
+    await screen.findByText(/This household has no default payment method the billing run can charge, so send a pay link or record a payment/);
     expect(screen.queryByText(/will charge the saved payment method/)).toBeNull();
     fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
-    await screen.findByText('Review hold released. This household has no active default payment method, so the billing run won’t charge it. Send a pay link or record a payment.');
+    await screen.findByText('Review hold released. This household has no default payment method the billing run can charge, so send a pay link or record a payment.');
   });
   it.each(['missing', 'revoked', 'not_default'])('disables card charging for a %s default card', async state => {
     const f = transport(), original = f.fetcher.getMockImplementation()!;

@@ -49,7 +49,7 @@
   "newerFreezes": "Newer freezes",
   "olderFreezes": "Older freezes",
   "resumeHelp": "Choose the next billing date. The skipped cycle will stay skipped.",
-  "resumeHelpAnnual": "Leave the date blank to bill on {date}, the old date moved by the days frozen. Choose a date only to bill later than that.",
+  "resumeHelpAnnual": "Leave the date blank to bill on {date}, the earliest date it can bill: the old date moved by the days frozen, never before today (or the scheduled resume date, when that has passed). Choose a date only to bill later than that.",
   "save": "Save",
   "saving": "Saving…",
   "reloading": "Loading the latest details…",

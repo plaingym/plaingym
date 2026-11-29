@@ -11,6 +11,7 @@ import { calculatePlanChange } from './invoicing/index.js';
 import { createMembershipService } from './memberships.js';
 import { pricing } from './runner/store.js';
 import { planSwitchedAction } from './memberships.plan-change.js';
+import { resumeShift } from './memberships.plan-change.now.js';
 import { createMembershipRoutes } from './memberships.routes.js';
 import { createTransitionEffects } from './transitions/effects.js';
 import { createTransitionJobs } from './transitions/transitions.jobs.js';
@@ -458,6 +459,40 @@ describe('switch now refusals', () => {
     await db.forGym(voided.f.gymId, tx => tx.update(invoices).set({ status: 'void' }).where(eq(invoices.id, voided.cycle.id)));
     refused(await voided.f.switchNow(voided.premium.id), 'period_not_billed');
     for (const { f } of [edited, voided]) expect(await f.switchInvoices()).toEqual([]);
+  });
+  /**
+   * An annual membership billed on 15 March 2026 (due 15 March 2027), frozen on 1 March 2027 to resume on 20 March, and
+   * resumed on `resumedAt` with an optional staff-chosen due date.
+   */
+  async function frozenAnnual(resumedAt: string, resumesOn: string, nextDueOn?: string) {
+    const f = await setup({ interval: 'annual', amount: 120_000, now: '2026-03-15T17:00:00Z', dueOn: '2026-03-15',
+      startsOn: '2025-03-15', anniversaryOn: '2026-03-15', on: '2027-03-01T20:00:00Z' });
+    expect((await f.read()).invoices.some(invoice => invoice.kind === 'cycle' && invoice.dueOn === '2026-03-15')).toBe(true);
+    const frozen = await f.service.freeze(f.staff, { membershipId: f.membership.id, revision: (await f.row()).revision, resumesOn });
+    f.clock.set(resumedAt);
+    await f.service.activate(f.staff, { membershipId: frozen.id, revision: frozen.revision, ...(nextDueOn ? { nextDueOn } : {}) });
+    const resumed = await f.row();
+    const shift = await db.forGym(f.gymId, tx => resumeShift(tx, resumed, 'America/Vancouver'));
+    return { f, shift, premium: await f.newPlan({ interval: 'annual', amountCents: 130_000 }) };
+  }
+  it('counts only the calendar days frozen when staff chose a later date on resume, and refuses the unbilled days', async () => {
+    // Resumed on 10 March (Vancouver) with the date the 20 March resume would have set: moved 19 days, frozen 9.
+    const { f, shift, premium } = await frozenAnnual('2027-03-11T06:00:00Z', '2027-03-20', '2027-04-03');
+    expect(await f.row()).toMatchObject({ status: 'active', nextDueOn: '2027-04-03' });
+    expect(shift).toBe(9);
+    f.clock.set('2027-03-12T20:00:00Z');
+    // The bill due 15 March 2026 covers 24 March 2026 to 24 March 2027, not the moved period from 3 April 2026.
+    refused(await f.preview(premium.id), 'period_not_billed');
+    refused(await f.switchNow(premium.id), 'period_not_billed');
+    expect(await f.switchInvoices()).toEqual([]);
+  });
+  it('counts the days frozen up to the scheduled resume date when the resume ran late, and still prorates the moved period', async () => {
+    // Scheduled for 8 March, resumed on 10 March: owed from 8 March, so moved and frozen 7 days.
+    const { f, shift, premium } = await frozenAnnual('2027-03-10T20:00:00Z', '2027-03-08');
+    expect(await f.row()).toMatchObject({ status: 'active', nextDueOn: '2027-03-22' });
+    expect(shift).toBe(7);
+    expect((await f.preview(premium.id)).body.data).toMatchObject({ kind: 'upgrade', proration: { periodStartsOn: '2026-03-22',
+      periodEndsOn: '2027-03-22' } });
   });
   it('blocks a downgrade before the commitment ends unless the request carries an override reason, which no response or audit holds', async () => {
     const f = await setup(), basic = await f.newPlan({ amountCents: 8_000 });

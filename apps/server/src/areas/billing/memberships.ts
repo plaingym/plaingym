@@ -454,7 +454,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
         }
         checkNow(before, plan, today);
         // Quoted from the membership before the switch: the difference against what the current period was billed at.
-        const invoice = kind === 'upgrade' ? issuable(await prorateNow(tx, home, before, previous, plan, today)) : null;
+        const invoice = kind === 'upgrade' ? issuable(await prorateNow(tx, home, before, previous, plan, today, gym.timezone)) : null;
         await switchAppliedDiscount(tx, context, clock, before.id, plan.id);
         // Issue after saving the new price so the invoice's immutable membership pricing snapshot matches it.
         const discount = switchDiscount(previous.discount, plan.id) === 'kept' ? previous.discount : null;
@@ -477,7 +477,8 @@ export function createMembershipService(options: MembershipOptions = {}) {
         const plan = catalogMissing((await tx.select().from(plans).where(eq(plans.id, query.planId)))[0]);
         const member = catalogMissing((await tx.select({ anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, row.memberId)))[0]);
         const home = catalogMissing((await tx.select().from(households).where(eq(households.id, row.householdId)))[0]);
-        return switchPreview(tx, home, row, await present(tx, row), member, plan, query.timing, localDate(clock.now(), gym.timezone));
+        return switchPreview(tx, home, row, await present(tx, row), member, plan, query.timing, localDate(clock.now(), gym.timezone),
+          gym.timezone);
       });
     },
     /**
