@@ -2,6 +2,7 @@
 import { test, expect, addressAllocator, type Program } from '../support.js';
 import { fakeStripe, stripeSecret } from '../portal.js';
 import { clearGymSteps, contextOf, createGym, gyms, stripeAs, stripeKeyOf } from './support.js';
+import { queryOf, type Route } from './probe.js';
 
 test('client address blocks are disjoint and never wrap', () => {
   const main = addressAllocator(), worker = addressAllocator('0');
@@ -15,6 +16,19 @@ test('client address blocks are disjoint and never wrap', () => {
   expect(addressAllocator('30')).not.toThrow();
   expect(addressAllocator('31')).toThrow('No client address block');
   expect(addressAllocator('-1')).toThrow('No client address block');
+});
+
+test('a query built at a fixed instant carries that instant\'s dates', () => {
+  const parameter = (name: string, format: string, required = true) => ({ name, in: 'query', required, schema: { type: 'string', format } });
+  const route: Route = { method: 'GET', path: '/api/example', kind: 'staff', operation: { permission: { kind: 'staff' }, parameters: [
+    ...['from', 'until', 'to'].map(name => parameter(name, 'date-time')), parameter('through', 'date'), parameter('at', 'date-time'),
+    { name: 'limit', in: 'query', required: false, schema: { type: 'integer' } },
+  ] } };
+  const target = { ids: {}, secrets: [], checkinCode: '' }, now = Date.parse('2026-11-29T12:00:00Z');
+  const queryAt = (instant: number) => Object.fromEntries(new URLSearchParams(queryOf(route, { target, optionalIds: false, now: instant }).slice(1)));
+  expect(queryAt(now)).toEqual({ from: '2026-11-22T12:00:00.000Z', until: '2026-12-13T12:00:00.000Z', to: '2026-12-13T12:00:00.000Z',
+    through: '2026-12-01', at: '2026-12-01T12:00:00.000Z' });
+  expect(queryAt(now + 60_000)).toMatchObject({ from: '2026-11-22T12:01:00.000Z', at: '2026-12-01T12:01:00.000Z' });
 });
 
 test('the fake Stripe rejects unissued keys without creating an account', async () => {

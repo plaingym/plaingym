@@ -293,13 +293,14 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   without widening a list. Each gym has private lessons on, set up through their routes: an instructor with a
   weekly window and time off, a lesson type they teach, and one lesson of that type the owner booked for the
   student at an open time, paid at the gym and its invoice paid at the desk (a run against the same stack finds the
-  booking it made before while that lesson is still ahead). Only
+  booking it made before while that lesson is still ahead). Each gym also holds one open cover request, on a
+  class of its own, found again while that class is more than an hour ahead. Only
   the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
   payment, refund, card, plan, membership, charge type, tax rate, waiver template and signature, link, campaign,
   schedule template, class tag, tag, export, import, staff, portal login and invitation, private lesson instructor,
-  lesson type, availability window, time off and booking), on gym A's hostname and on
+  lesson type, availability window, time off and booking, cover request), on gym A's hostname and on
   gym B's, must answer 4xx and never contain anything of gym B. Bodies and queries are built from each
   operation's schema (`multi/probe.ts`), with gym B's IDs wherever a path or property names a record (the sweep
   fails if a path names no fixture record), so a request is refused for the gym boundary and not for its shape: no
@@ -316,15 +317,18 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   Each direction partitions the complete operation list into three disjoint groups by position, one file per group;
   public reads use the same three-way partition. Every file checks that all six files exist and each sweeps its own group. Each file snapshots both gyms across the full route inventory.
   Both snapshots of a slice read the lists over the same date range, fixed before the first one, so a record an
-  earlier run left on the same stack can't leave a range between them.
+  earlier run left on the same stack can't leave a range between them. Required dates under other names
+  (`through`) come from the same instant, and `multi/00-harness.spec.ts` checks the query it builds.
   The sweep prepares four staff-issued signed-link purposes and a real announcement-issued unsubscribe token.
   Both unsubscribe operations receive that token on the other gym's hostname, in both directions. Every
   operation must have probe credentials and receive a foreign-host probe. Each slice has a 300-second timeout.
 * A second pass aims a caller's own record in the path at gym B's IDs in the body (an own class or schedule
   template given gym B's programs, an own member given gym B's tag, an own household given gym B's member or
-  login, a membership or plan given gym B's plan, a private lesson type given gym B's instructor and tax rate):
-  every one must answer 404, and the controls then send the same
-  shape with the caller's own IDs and are accepted. An explicit `ownPathRoutes` list in `multi/isolation-sweep.ts`
+  login, a membership or plan given gym B's plan, a private lesson type given gym B's instructor and tax rate,
+  an own class given gym B's cover request):
+  every one must answer 404. The controls then send the class update,
+  schedule template update and member tag shapes with the caller's own IDs, and they are accepted. An explicit
+  `ownPathRoutes` list in `multi/isolation-sweep.ts`
   names the expected own-path operations independently of body generation. Each slice must probe exactly its share
   of those routes in each direction; inserting other operations cannot invalidate the guard by shifting slice counts.
   That list is kept by hand: a new route whose body names another record gets an own-path probe, and the

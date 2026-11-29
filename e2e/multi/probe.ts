@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the cross-gym sweep aims at another gym: a gym's records, found by name, and requests built from the running
 // OpenAPI document, so a route added to the application is swept without anyone widening a list by hand.
-import { expect, missingId, type Document, type Operation, type RecordId, type Schema } from '../support.js';
+import { createClass, expect, missingId, type Document, type Operation, type RecordId, type Schema } from '../support.js';
 import { signaturePng } from '../portal.js';
 import { listRange } from '../dates.js';
 import type { Context } from './support.js';
@@ -32,6 +32,22 @@ export function routesOf(document: Document) {
 /** What one gym holds that no other gym may ever see: its resource IDs, names and addresses. */
 export interface Target { ids: Record<string, string>; secrets: string[]; checkinCode: string }
 
+/** An open cover request on a class of its own, apart from the gym's class, which other specs and the sweep's controls use.
+ * A later slice or run finds it again while the class is more than an hour ahead. */
+export async function coverRequestOf(gym: Context, coachId: string): Promise<string> {
+  const name = gym.name + ' cover class', now = Date.now();
+  const listed = await gym.owner.json<{ data: { name: string; startsAt: string; coverRequest: { id: string } | null }[] }>('/api/schedule/sessions?'
+    + new URLSearchParams({ from: new Date(now).toISOString(), until: new Date(now + 14 * 86_400_000).toISOString(), status: 'scheduled', limit: '100' }));
+  const found = listed.data.find((row) => row.name === name && row.coverRequest !== null && Date.parse(row.startsAt) > now + 3_600_000);
+  if (found?.coverRequest) return found.coverRequest.id;
+  const session = await createClass(gym.owner, name, { programId: gym.program.id });
+  // A request is for the class's coach, so the class needs one first.
+  await gym.owner.json(`/api/schedule/sessions/${session.id}/coach`, 'POST', { coachId, revision: session.revision });
+  const asked = (await gym.owner.json<{ data: { coverRequest: { id: string } | null } }>(`/api/schedule/sessions/${session.id}/cover-request`, 'POST', {})).data;
+  expect(asked.coverRequest?.id, `${gym.slug} fixture holds a cover request`).toBeTruthy();
+  return asked.coverRequest!.id;
+}
+
 export async function targetOf(gym: Context): Promise<Target> {
   const { owner } = gym;
   const discount = (await owner.json<{ data: RecordId }>('/api/billing/discounts', 'POST', {
@@ -40,6 +56,7 @@ export async function targetOf(gym: Context): Promise<Target> {
   const roles = (await owner.json<{ data: (RecordId & { userId: string })[] }>('/api/staff/roles?limit=100')).data;
   const profiles = (await owner.json<{ data: RecordId[] }>('/api/staff/profiles?limit=100')).data;
   const householdUsers = (await owner.json<{ data: RecordId[] }>(`/api/households/${gym.householdId}/users?limit=100`)).data;
+  const coverRequestId = await coverRequestOf(gym, profiles[0]?.id ?? missingId);
   // An invitation nobody has accepted, so revoking one is aimed at a real record too.
   await owner.json(`/api/households/${gym.householdId}/portal-invitations`, 'POST', { email: `pending-${crypto.randomUUID()}@${gym.slug}.example.invalid`, delivery: 'print', scope: 'payer' });
   const invitations = (await owner.json<{ data: RecordId[] }>(`/api/households/${gym.householdId}/portal-invitations`)).data;
@@ -61,7 +78,7 @@ export async function targetOf(gym: Context): Promise<Target> {
     chargeTypeId: gym.chargeTypeId, packId: gym.classPackId, discountId: discount.id, taxRateId: gym.taxRateId, membershipId: gym.membershipId, paymentId: gym.paymentId, refundId: gym.refundId,
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
-    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId };
+    instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId, coverRequestId };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,
@@ -98,12 +115,13 @@ const patterns: [string, string][] = [['{2}$', 'US'], ['#[0-9a-fA-F]', '#aabbcc'
   ['[a-z][a-z0-9-]*', 'leaked'], ['{4,12}', '9999'], ['{4,8}', '9999'], ['utc|', 'UTC'], ['rk_', 'rk_test_leaked'], ['AGE-SECRET', 'AGE-SECRET-KEY-1LEAKED'],
   ['(0|[1-9][0-9]*)', '0'], ['A-Za-z0-9+/]', imageBase64()]]; // the last is the base64 patterns
 
-export interface Aim { target: Target; /** The revision a record's body must carry, by route; 1 when unknown. */ revision?: number; /** Also fill optional properties that name a record. */ optionalIds: boolean; /** The instant a list's date range is computed from; the current time when left out. */ now?: number }
+export interface Aim { target: Target; /** The revision a record's body must carry, by route; 1 when unknown. */ revision?: number; /** Also fill optional properties that name a record. */ optionalIds: boolean; /** The instant a list's date range and a request's dates are computed from; the current time when left out. */ now?: number }
 
 function stringOf(schema: Schema, name: string, aim: Aim) {
   if (schema.format === 'uuid') return idNamed(name, aim.target) ?? missingId;
-  if (schema.format === 'date') return new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-  if (schema.format === 'date-time') return new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const at = (aim.now ?? Date.now()) + 2 * 86_400_000;
+  if (schema.format === 'date') return new Date(at).toISOString().slice(0, 10);
+  if (schema.format === 'date-time') return new Date(at).toISOString();
   if (schema.format === 'email') return 'leak@example.invalid';
   if (schema.format === 'uri') return 'https://example.invalid/leak';
   if (schema.pattern) return patterns.find(([part]) => schema.pattern!.includes(part))?.[1] ?? 'leaked';
@@ -149,6 +167,9 @@ export function valueOf(schema: Schema, name: string, aim: Aim): unknown {
   }
 }
 
+/** The routes whose body's `requestId` names the session's cover request; on other routes it is an idempotency key. */
+const coverActions = new Set(['POST /api/schedule/sessions/{id}/cover', 'POST /api/schedule/sessions/{id}/cover-request/withdraw']);
+
 /** The JSON bodies a route takes, one per alternative the schema offers (a link request has one per purpose). */
 export function bodiesOf(route: Route, aim: Aim): unknown[] {
   const schema = route.operation.requestBody?.content['application/json']?.schema;
@@ -161,6 +182,8 @@ export function bodiesOf(route: Route, aim: Aim): unknown[] {
     delete fields.recipientMemberId;
     return [{ ...fields, channel: 'email' }, { ...fields, channel: 'sms', recipientMemberId: aim.target.ids.memberId }];
   });
+  // A cover action names its session's request, and `requestId` elsewhere is an idempotency key, so only these routes take the target's request.
+  if (coverActions.has(routeKey(route))) return bodies.map((body) => ({ ...(body as Record<string, unknown>), requestId: aim.target.ids.coverRequestId ?? missingId }));
   return bodies;
 }
 export const hasJsonBody = (route: Route) => !!route.operation.requestBody?.content['application/json'];

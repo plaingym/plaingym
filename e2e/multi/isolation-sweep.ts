@@ -35,6 +35,8 @@ const ownPathRoutes = [
   'POST /api/portal/privates/packs/{packId}/buy',
   'POST /api/privates/packs/{packId}/sell',
   'POST /api/schedule/sessions/{id}/coach',
+  'POST /api/schedule/sessions/{id}/cover',
+  'POST /api/schedule/sessions/{id}/cover-request/withdraw',
   'PUT /api/billing/memberships/{membershipId}/discount',
   'PUT /api/schedule/sessions/{id}',
   'PUT /api/schedule/templates/{id}',
