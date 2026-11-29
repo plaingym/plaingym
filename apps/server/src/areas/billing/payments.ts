@@ -18,6 +18,7 @@ import { releaseActionNeeded, releaseCheckout, type ChargeRunner } from './runne
 import { checkoutReviewAction, createReconciliation } from './runner/reconciliation.js';
 import { processingIntents } from './transitions/bank.js';
 import { hasOpenDispute } from './disputes-refunds.js';
+import { owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { createPaymentMutations } from './payments.mutations.js';
 
@@ -277,7 +278,8 @@ export function createPaymentService(options: PaymentOptions = {}) {
           q.kind ? eq(invoices.kind, q.kind) : undefined, q.status ? eq(invoices.status, q.status) : undefined,
           q.dueFrom ? gte(invoices.dueOn, q.dueFrom) : undefined, q.dueThrough ? lte(invoices.dueOn, q.dueThrough) : undefined,
           q.dispute === 'open' ? and(isNotNull(invoices.disputeId), or(isNull(invoices.disputeStatus),
-            notInArray(invoices.disputeStatus, [...c.terminalDisputeStatuses]))) : undefined);
+            notInArray(invoices.disputeStatus, [...c.terminalDisputeStatuses]))) : undefined,
+          q.refundOwed === 'cash' ? owedBackInvoiceCondition(gymId) : undefined);
         const total = await tx.$count(invoices, where);
         const rows = await tx.select().from(invoices).where(where).orderBy(desc(invoices.createdAt), desc(invoices.id)).limit(q.limit).offset(q.offset);
         return { data: rows.map(presentInvoice), pagination: { limit: q.limit, offset: q.offset, total } };

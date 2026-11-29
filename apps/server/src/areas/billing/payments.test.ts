@@ -963,6 +963,16 @@ describe('payment route permissions and tenant isolation', () => {
     expect((await app(f, staff(f, 'coach')).request(origin + '/api/billing/invoices?dispute=open')).status).toBe(403);
     expect((await app(f, staff(f, 'owner')).request(origin + '/api/billing/invoices?dispute=false')).status).toBe(400);
   });
+  it('filters invoices owed back in cash through the route', async () => {
+    const f = await fixture();
+    const response = await app(f, staff(f, 'front_desk')).request(origin + '/api/billing/invoices?refundOwed=cash');
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.data).toEqual([]);
+    expect(data.pagination.total).toBe(0);
+    expect((await app(f, staff(f, 'coach')).request(origin + '/api/billing/invoices?refundOwed=cash')).status).toBe(403);
+    expect((await app(f, staff(f, 'owner')).request(origin + '/api/billing/invoices?refundOwed=true')).status).toBe(400);
+  });
   for (const operation of operations) {
     for (const role of ['owner', 'admin', 'coach', 'front_desk'] as const) it(`${operation}: ${role}`, async () => {
       const f = await fixture(), contract = contracts[operation], response = await request(app(f, staff(f, role)), operation, f);

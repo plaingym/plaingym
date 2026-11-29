@@ -8,7 +8,7 @@ import { bootstrapKey, ShellServicesContext } from '../../../app/context.js';
 import { createShellServices } from '../../../app/services.js';
 import type { ShellBootstrap } from '@plaingym/shared/contracts';
 import { canStaff } from '@plaingym/shared';
-import { InvoiceList } from './page.js';
+import { InvoiceList, InvoicePage } from './page.js';
 import { InvoiceDetails } from './detail.js';
 import { HouseholdCards } from './customer-cards.js';
 import { CardList } from './card-list.js';
@@ -49,6 +49,40 @@ it('requests Processing invoices when staff select that status', async () => {
   fireEvent.change(filter, { target: { value: 'processing' } });
   await waitFor(() => expect(f.fetcher.mock.calls.some(([path]) =>
     new URL(String(path), 'http://gym.test').searchParams.get('status') === 'processing')).toBe(true));
+});
+/** The query parameters of each invoice list request, in order. */
+const listRequests = (fetcher: ReturnType<typeof transport>['fetcher']) => fetcher.mock.calls
+  .map(([path, options]) => ({ url: new URL(String(path), 'http://gym.test'), method: options?.method ?? 'GET' }))
+  .filter(({ url, method }) => url.pathname === '/api/billing/invoices' && method === 'GET').map(({ url }) => url.searchParams);
+it('requests only the invoices owed back in cash when staff check that filter on the gym list', async () => {
+  const f = transport();
+  start(<InvoiceList gymId={gymId} access={desk} custom catalog client={f.client}/>);
+  const owed = screen.getByRole('checkbox', { name: 'Only cash owed back' });
+  expect(owed).toHaveProperty('checked', false);
+  await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
+  expect(listRequests(f.fetcher)[0]!.has('refundOwed')).toBe(false);
+  fireEvent.click(owed);
+  await waitFor(() => expect(listRequests(f.fetcher).some(params =>
+    params.get('refundOwed') === 'cash' && params.get('offset') === '0')).toBe(true));
+  expect(screen.getByRole('checkbox', { name: 'Only cash owed back' })).toHaveProperty('checked', true);
+});
+it('offers no cash owed back filter on a household invoice list', async () => {
+  const f = transport();
+  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
+  await screen.findByRole('listitem');
+  expect(screen.queryByRole('checkbox', { name: 'Only cash owed back' })).toBeNull();
+});
+it('opens the invoice page filtered to cash owed back from its link', async () => {
+  history.replaceState(null, '', '/admin/billing/invoices?refundOwed=cash');
+  try {
+    const f = transport();
+    start(<InvoicePage client={f.client}/>);
+    await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
+    expect(listRequests(f.fetcher)[0]!.get('refundOwed')).toBe('cash');
+    expect(screen.getByRole('checkbox', { name: 'Only cash owed back' })).toHaveProperty('checked', true);
+  } finally {
+    history.replaceState(null, '', '/');
+  }
 });
 it.each(['card', 'us_bank_account'] as const)('offers to charge the saved payment method for a %s default', async type => {
   const method: MaskedPaymentMethod = type === 'card' ? card : {

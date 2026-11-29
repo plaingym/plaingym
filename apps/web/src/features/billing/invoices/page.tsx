@@ -13,7 +13,7 @@ import { StackedList, StackedItem, Badge } from '../../../components/ui/table.js
 import { Button } from '../../../components/ui/button.js';
 import { Pager } from '../../../components/ui/pager.js';
 import { Label } from '../../../components/ui/label.js';
-import { Select } from '../../../components/ui/select.js';
+import { CheckboxField, Select } from '../../../components/ui/select.js';
 import { Dialog } from '../../../components/ui/dialog.js';
 import { invoiceClient, type InvoiceClient } from './api.js';
 import { InvoiceDetails, type InvoiceAccess } from './detail.js';
@@ -21,23 +21,31 @@ import { OneOffEditor } from './editor.js';
 import { money, text } from './format.js';
 import { HouseholdCards } from './customer-cards.js';
 
-export function InvoiceList({ gymId, householdId, access, custom, catalog, client = invoiceClient }: {
-  gymId: string; householdId?: string; access: InvoiceAccess; custom: boolean; catalog: boolean; client?: InvoiceClient;
+export function InvoiceList({ gymId, householdId, access, custom, catalog, refundOwed, client = invoiceClient }: {
+  gymId: string; householdId?: string; access: InvoiceAccess; custom: boolean; catalog: boolean;
+  /** Whether the list starts filtered to the invoices owed back in cash (the gym's list only). */
+  refundOwed?: boolean; client?: InvoiceClient;
 }) {
   const cache = useQueryClient();
   const [status, setStatus] = useState<InvoiceStatus | ''>(''), [offset, setOffset] = useState(0);
+  const [owed, setOwed] = useState(refundOwed ?? false);
   const [create, setCreate] = useState(false), [selected, setSelected] = useState<string | null>(null);
-  const rows = useQuery({ queryKey: ['billing', gymId, 'invoices', householdId, status, offset],
-    queryFn: () => client.invoices({ ...(householdId ? { householdId } : {}), ...(status ? { status } : {}), offset }) });
+  const rows = useQuery({ queryKey: ['billing', gymId, 'invoices', householdId, status, owed, offset],
+    queryFn: () => client.invoices({ ...(householdId ? { householdId } : {}), ...(status ? { status } : {}),
+      ...(owed ? { refundOwed: 'cash' as const } : {}), offset }) });
   return <div className="min-w-0 space-y-4">
     <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <Label className="block min-w-0 sm:w-56">{text('status')}<Select value={status} onChange={event => { setStatus(event.target.value as InvoiceStatus | ''); setOffset(0); }}>
-        <option value="">{text('all')}</option>{(['draft', 'open', 'processing', 'past_due', 'paid', 'void', 'partially_refunded', 'refunded'] as const).map(value => <option value={value} key={value}>{text(value)}</option>)}
-      </Select></Label>
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end">
+        <Label className="block min-w-0 sm:w-56">{text('status')}<Select value={status} onChange={event => { setStatus(event.target.value as InvoiceStatus | ''); setOffset(0); }}>
+          <option value="">{text('all')}</option>{(['draft', 'open', 'processing', 'past_due', 'paid', 'void', 'partially_refunded', 'refunded'] as const).map(value => <option value={value} key={value}>{text(value)}</option>)}
+        </Select></Label>
+        {!householdId && <CheckboxField label={text('refundOwedFilter')} checked={owed}
+          onChange={event => { setOwed(event.target.checked); setOffset(0); }}/>}
+      </div>
       {access.record && <Button onClick={() => setCreate(true)}>{text('create')}</Button>}
     </div>
     {rows.isPending && <LoadingState/>}{rows.isError && <ErrorState onRetry={() => void rows.refetch()}/>}
-    {rows.data?.data.length === 0 && <EmptyState title={text(status ? 'empty' : 'emptyAll')} description={status ? text('emptyHelp') : undefined}/>}
+    {rows.data?.data.length === 0 && <EmptyState title={text(status || owed ? 'empty' : 'emptyAll')} description={status || owed ? text('emptyHelp') : undefined}/>}
     <StackedList>{rows.data?.data.map(invoice => <StackedItem key={invoice.id}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><span className="font-semibold">{text('number')} {invoice.number ?? text('draft')}</span><Badge tone={invoice.status === 'processing' ? 'muted' : 'default'}>{text(invoice.status)}</Badge></div>
       {!householdId && <HouseholdName gymId={gymId} householdId={invoice.householdId} client={client}/>}
@@ -66,14 +74,16 @@ function useInvoiceAccess() {
     record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send')
   }, custom: canStaff(roles, 'payments.custom'), catalog: canStaff(roles, 'plans.manage') };
 }
-export function InvoicePage({ invoiceId }: { invoiceId?: string }) {
+export function InvoicePage({ invoiceId, client }: { invoiceId?: string; client?: InvoiceClient }) {
   const { bootstrap, access, custom, catalog, allowed } = useInvoiceAccess();
+  const [refundOwed] = useState(() => new URLSearchParams(location.search).get('refundOwed') === 'cash');
   if (bootstrap.isPending) return <Page><LoadingState/></Page>;
   if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState onRetry={() => void bootstrap.refetch()}/></Page>;
   if (!bootstrap.data || !allowed) return <Page><EmptyState title={text('denied')}/></Page>;
   return <Page><PageHeader title={text(invoiceId ? 'invoice' : 'title')}/>
     {invoiceId ? <InvoiceDetails key={invoiceId} gymId={bootstrap.data.gym.id} invoiceId={invoiceId} access={access}/>
-      : <InvoiceList gymId={bootstrap.data.gym.id} access={access} custom={custom} catalog={catalog}/>}
+      : <InvoiceList gymId={bootstrap.data.gym.id} access={access} custom={custom} catalog={catalog} refundOwed={refundOwed}
+        {...(client ? { client } : {})}/>}
   </Page>;
 }
 export function InvoiceTab({ memberId }: ExtensionViewProps) {

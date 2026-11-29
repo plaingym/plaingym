@@ -30,7 +30,7 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
   return { ...client,
     releaseHold: (invoiceId: string) => billingRequest(releaseInvoiceHoldContract, {}, { invoiceId }, {}, checked),
     releaseProcessing: (invoiceId: string) => billingRequest(releaseInvoiceProcessingContract, {}, { invoiceId }, {}, checked),
-    invoices: (query: { householdId?: string; status?: InvoiceStatus; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
+    invoices: (query: { householdId?: string; status?: InvoiceStatus; refundOwed?: 'cash'; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
     invoice: async (invoiceId: string) => (await client.call('getInvoice', undefined, { invoiceId })).data,
     cards: (householdId: string, offset = 0) => client.call('listPaymentMethods', undefined, { householdId }, { limit: 25, offset }),
     /**

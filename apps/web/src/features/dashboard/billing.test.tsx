@@ -55,7 +55,8 @@ describe('billing dashboard panel', () => {
       expect(link.getAttribute('href')).toBe('/admin/billing/invoices/' + invoice.invoiceId);
       expect(link.textContent).toContain('owed back');
     }
-    expect(screen.getByRole('link', { name: 'Open invoices' }).getAttribute('href')).toBe('/admin/billing/invoices');
+    expect(screen.getByRole('link', { name: 'All invoices owed back' }).getAttribute('href')).toBe('/admin/billing/invoices?refundOwed=cash');
+    expect(card.textContent).not.toContain('Open invoices');
     expect(card.textContent).not.toContain('Showing');
     expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
     expect(document.body.textContent).not.toContain('dashboard/billing:');
@@ -69,7 +70,8 @@ describe('billing dashboard panel', () => {
     for (const invoice of owedInvoices) {
       expect(screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') })).toBeDefined();
     }
-    expect(screen.getByRole('link', { name: 'Open invoices' })).toBeDefined();
+    expect(screen.getByRole('link', { name: 'All invoices owed back' }).getAttribute('href')).toBe('/admin/billing/invoices?refundOwed=cash');
+    expect(card.textContent).not.toContain('Open invoices');
   });
   it('shows open disputes as temporarily unavailable beside the other metrics during a currency mismatch', async () => {
     const unavailable = widgets.map(widget => ({ ...widget, status: 'unavailable', money: { currency: 'CAD', amountCents: 0 } }));

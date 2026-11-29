@@ -19,6 +19,8 @@ const read = (f: CancelFixture) => response(f).then(result => result.data);
 type Method = 'cash' | 'check' | 'other';
 const pay = (f: CancelFixture, invoiceId: string, method: Method = 'cash') =>
   f.payments.manualPayment(f.context, invoiceId, { amountCents: 8000, currency: 'USD', method, reference: null, paidAt: fixtureNow.toISOString() });
+/** The gym's invoice list filtered to the invoices owed back in cash. */
+const owedList = (f: CancelFixture) => f.payments.listInvoices(f.gymId, { refundOwed: 'cash', limit: 100, offset: 0 });
 /** Sets a refund's status in the database, as a settled failure or cancellation would leave it. */
 const settle = (f: CancelFixture, refundId: string, status: 'failed' | 'canceled') =>
   db.forGym(f.gymId, tx => tx.update(refundRows).set({ status }).where(eq(refundRows.id, refundId)));
@@ -104,6 +106,62 @@ describe('cash owed back for cancelled private lessons on the billing dashboard'
     expect(ownB).toMatchObject({ count: 2, invoiceCount: bOwed.length, totals: [{ amountCents: 16000, currency: 'USD' }] });
     expect(ownA?.invoices.map(invoice => invoice.invoiceId)).toEqual([row.invoiceId]);
     expect(ownB?.invoices.map(invoice => invoice.invoiceId).sort()).toEqual([...bOwed].sort());
+    const listA = await owedList(a), listB = await owedList(b);
+    expect(listA.data.map(invoice => invoice.id)).toEqual([row.invoiceId]);
+    expect(listA.pagination.total).toBe(1);
+    expect(listB.data.map(invoice => invoice.id).sort()).toEqual([...bOwed].sort());
+    expect(listB.pagination.total).toBe(2);
+  });
+
+  it('lists every invoice owed back, as many as the dashboard counts', async () => {
+    const f = await cancelFixture(db);
+    const owedInvoices: string[] = [];
+    for (let index = 0; index < 21; index++) {
+      const row = await f.invoiceBooking('open');
+      await pay(f, row.invoiceId!);
+      const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: { kind: 'link' } });
+      expect(result.outcome).toBe('refunded');
+      owedInvoices.push(row.invoiceId!);
+    }
+    // A card-paid lesson is refunded through the processor; a cash-paid one not cancelled owes nothing.
+    const card = await f.invoiceBooking('paid');
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: card.id, by: 'booker', actor: { kind: 'link' } });
+    const kept = await f.invoiceBooking('open');
+    await pay(f, kept.invoiceId!);
+    await f.run(privateRefundJob);
+    const list = await owedList(f);
+    expect(list.pagination.total).toBe(21);
+    expect(list.pagination.total).toBe((await read(f)).refundsOwed?.invoiceCount);
+    const ids = list.data.map(invoice => invoice.id);
+    expect([...ids].sort()).toEqual([...owedInvoices].sort());
+    expect(ids).not.toContain(card.invoiceId);
+    expect(ids).not.toContain(kept.invoiceId);
+    const last = await f.payments.listInvoices(f.gymId, { refundOwed: 'cash', limit: 20, offset: 20 });
+    expect(last.data).toHaveLength(1);
+    expect(last.pagination.total).toBe(21);
+    const all = (await f.payments.listInvoices(f.gymId, { limit: 100, offset: 0 })).data.map(invoice => invoice.id);
+    expect(all).toContain(card.invoiceId);
+    expect(all).toContain(kept.invoiceId);
+  });
+
+  it('drops an invoice from the list once its refund is recorded, and lists it again when that refund failed', async () => {
+    const f = await cancelFixture(db);
+    const { row, payment } = await cashCancellation(f);
+    const ids = async () => (await owedList(f)).data.map(invoice => invoice.id);
+    expect(await ids()).toEqual([row.invoiceId]);
+    await f.payments.refund(f.context, payment.id, { amountCents: 3000, currency: 'USD', reason: null });
+    expect(await ids()).toEqual([row.invoiceId]);
+    await f.payments.refund(f.context, payment.id, { amountCents: 5000, currency: 'USD', reason: null });
+    expect((await owedList(f)).pagination.total).toBe(0);
+
+    const second = await cashCancellation(f);
+    await f.payments.refund(f.context, second.payment.id, { amountCents: 8000, currency: 'USD', reason: null });
+    expect((await owedList(f)).pagination.total).toBe(0);
+    const [refund] = await db.forGym(f.gymId, tx => tx.select().from(refundRows).where(eq(refundRows.paymentId, second.payment.id)));
+    await settle(f, refund!.id, 'failed');
+    const list = await owedList(f);
+    expect(list.data.map(invoice => invoice.id)).toEqual([second.row.invoiceId]);
+    expect(list.pagination.total).toBe(1);
   });
 
   it('still shows the cash owed back while a currency mismatch makes the other widgets unavailable', async () => {

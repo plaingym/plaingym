@@ -50,7 +50,10 @@ later; use Refresh credits after those actions to read the latest balance.
 
 The invoice list and detail show a muted **Processing** badge for processing
 invoices. Select **Processing** in the invoice list's **Status** filter to show
-only processing invoices.
+only processing invoices. On the gym's invoice list, **Only cash owed back** shows
+the invoices with a cancelled private lesson whose cash, check or other payment is
+still to hand back; the billing dashboard's **All invoices owed back** opens the
+list with it checked (`?refundOwed=cash`).
 
 The registered member profile tab resolves the member's household and requests
 that household's invoices. Cache keys include gym, household/member, filters and

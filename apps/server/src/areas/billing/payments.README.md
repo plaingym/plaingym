@@ -5,7 +5,10 @@
 issuance, saved-method collection, cash/check recording, refunds, masked saved-card
 management, and receipt resend. `createPaymentRoutes` mounts the shared billing
 contracts. The invoice navigation and member profile tab are registered by
-`features/billing/invoices/registrations.ts`.
+`features/billing/invoices/registrations.ts`. The list's `refundOwed=cash` filter
+keeps the invoices the billing dashboard counts as cash owed back for cancelled
+private lessons (`owedBackInvoiceCondition` in `alerts/refund-owed.ts`), before
+counting and paging.
 
 One-off charges use `calculateOneOffInvoice`, including immutable tax snapshots,
 and allocate a gym-local invoice number. They never join a household billing

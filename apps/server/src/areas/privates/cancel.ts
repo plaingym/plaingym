@@ -15,7 +15,7 @@ import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { logError } from '../../core/log.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
-import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
+import { isManualPayment, manualPaymentsOwed, privateRefundOwedAction } from '../billing/alerts/refund-owed.js';
 import type { PaymentService } from '../billing/payments.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
@@ -27,8 +27,7 @@ export const privateBookingCancelled = 'privates.booking.cancelled';
 export const privateRefundJob = 'privates.booking.refund';
 export const privateVoidJob = 'privates.booking.void';
 export const privateCancelNoticeJob = 'privates.booking.cancel_notice';
-/** The audit of a cancelled booking's manual payment left for staff to hand back. */
-export const privateRefundOwedAction = 'privates.booking.refund_owed';
+export { privateRefundOwedAction };
 /** The reason on the voided invoice and on each refund a cancellation makes. */
 export const privateCancelReason = 'Private lesson cancelled';
 export const privateRefundKey = (bookingId: string) => `privates.booking.refund:${bookingId}`;

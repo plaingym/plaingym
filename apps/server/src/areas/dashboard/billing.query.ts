@@ -3,30 +3,10 @@ import { lt, ne, or } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated parameterized modulo and dashboard aggregate SQL under forGym.
 import { sql } from 'drizzle-orm';
 import { invoices, forGym } from '@plaingym/db';
-import { refundReleased, refundStatusSchema, terminalDisputeStatuses } from '@plaingym/shared/contracts';
+import { terminalDisputeStatuses } from '@plaingym/shared/contracts';
 import { minimumChargeAmount, minorUnitStep } from '@plaingym/shared/money';
-import { manualPaymentMethods } from '../billing/alerts/refund-owed.js';
-import { privateRefundOwedAction } from '../privates/cancel.js';
+import { owedLessons } from '../billing/alerts/refund-owed.js';
 
-const list = (values: readonly string[]) => sql.join(values.map(value => sql`${value}`), sql`, `);
-
-/**
- * Cancelled private lessons the gym owes cash back for: each one the cancellation audited as owed back, with what its
- * invoice's cash, check and other payments still hold after the refunds staff recorded (a failed or canceled refund
- * gave nothing back). A lesson whose payments were all refunded drops out. One CTE of the billing aggregate.
- */
-function owedLessons(gymId: string) {
-  const released = refundStatusSchema.options.filter(status => refundReleased({ status }));
-  return sql`
-    select b.id, b.invoice_id, p.currency, sum(greatest(0, p.amount_cents - coalesce((select sum(r.amount_cents) from refunds r
-      where r.gym_id = p.gym_id and r.payment_id = p.id and r.status not in (${list(released)})), 0))) as amount
-    from private_bookings b
-    join payments p on p.gym_id = b.gym_id and p.invoice_id = b.invoice_id and p.method in (${list(manualPaymentMethods)})
-    where b.gym_id = ${gymId} and b.status = 'cancelled' and b.cancel_returned
-      and exists (select 1 from audit_events a where a.gym_id = b.gym_id and a.action = ${privateRefundOwedAction}
-        and a.target_type = 'private_booking' and a.target_id = b.id)
-    group by b.id, b.invoice_id, p.currency`;
-}
 /** What the aggregate's `refunds_owed` column holds: one row per currency, in currency order. */
 const parseRefundsOwed = (value: string) => (JSON.parse(value) as { currency: string; count: number | string; total: number | string }[])
   .map(row => ({ currency: row.currency, count: Number(row.count), amountCents: Number(row.total) }));

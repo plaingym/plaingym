@@ -41,6 +41,13 @@ it('accepts only the explicit open-dispute filter', () => {
     expect(invoiceListQuerySchema.safeParse({ dispute }).success).toBe(false);
 });
 
+it('accepts only the explicit cash owed back filter', () => {
+  expect(invoiceListQuerySchema.parse({ refundOwed: 'cash' }).refundOwed).toBe('cash');
+  expect(invoiceListQuerySchema.parse({}).refundOwed).toBeUndefined();
+  for (const refundOwed of ['true', 'false', true, 'card', ''])
+    expect(invoiceListQuerySchema.safeParse({ refundOwed }).success).toBe(false);
+});
+
 it('keeps billed unit terms on membership lines and distinguishes unknown terms from an undiscounted price', () => {
   const membership = { ...line, kind: 'membership', planId, billedUnitAmountCents: 10_000, billedDiscount: null };
   expect(invoiceLineItemSchema.parse(membership)).toMatchObject({ billedUnitAmountCents: 10_000, billedDiscount: null });

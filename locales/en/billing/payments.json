@@ -36,6 +36,7 @@
   "number": "Invoice",
   "status": "Status",
   "all": "All statuses",
+  "refundOwedFilter": "Only cash owed back",
   "draft": "Draft",
   "open": "Open",
   "processing": "Processing",
