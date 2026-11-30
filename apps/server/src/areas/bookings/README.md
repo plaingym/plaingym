@@ -36,7 +36,11 @@ Every booking change locks its session with `FOR UPDATE`, recounts active
 bookings and writes/audits in the same short transaction. A booking also locks
 the member first, matching erasure's lock order. Repeating a booking or
 cancellation returns the existing result without another mutation. Cancelled
-bookings remain history; rebooking creates a new row.
+bookings remain history; rebooking creates a new row. A new booking's creation
+time is the clock's now, or 1 ms after the session's latest booking when that is
+not earlier, read under the session lock, so a session's bookings keep the order
+the lock let them in even when app processes sharing the database disagree on
+the time.
 
 Waitlist allocation uses the largest active allocation plus one. Cancellation
 and promotion leave gaps; `queueRank` is the current place in line, including
@@ -255,7 +259,8 @@ call the handler rechecks that the booking is still cancelled, its class hasn't 
 member's latest booking for that class (rebooking adds a new row; a later booking
 supersedes this one whatever its status, so after a rebooking only the latest
 cancellation's notice and note can go out; creation time orders the rows and the
-time-ordered booking ID breaks a tie), the member isn't erased, the channel's
+time-ordered booking ID breaks a tie between rows written before that order was
+kept), the member isn't erased, the channel's
 switch is on and the address or consented phone is still the one reserved. For a text, as for the promotion text, the
 recipient is checked again after provider credentials resolve, first in the
 transaction that takes the cap slot, through `lockBookingNotice` in

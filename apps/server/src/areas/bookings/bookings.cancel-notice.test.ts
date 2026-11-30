@@ -194,7 +194,7 @@ it.each(['erased', 'restored', 'rebooked', 'waitlisted'] as const)('suppresses b
   expect(logs.filter(line => line.event === 'email.suppressed')).toEqual([]);
 });
 
-describe('a booking superseded by a later one, with equal clock timestamps', () => {
+describe('a booking superseded by a later one, with a clock that does not move', () => {
   const createdAt = (f: Awaited<ReturnType<typeof fixture>>) => db.forGym(f.gymId, tx => tx.select({ id: classBookings.id, createdAt: classBookings.createdAt })
     .from(classBookings).where(eq(classBookings.memberId, f.child.id)));
 
@@ -208,7 +208,9 @@ describe('a booking superseded by a later one, with equal clock timestamps', () 
     const again = await portal.book(identity, { sessionId: f.session.id, allowWaitlist: true });
     expect(again).toMatchObject({ status: 'booked' }); expect(again.id).not.toBe(f.booking.id);
     expect(await portal.cancel(identity, again.id)).toMatchObject({ id: again.id, status: 'cancelled' });
-    // Both rows were created at the same clock instant; only the ID orders them.
+    // Bookings written under the session lock never share a time; rows written before that rule may, and then only
+    // the ID orders them.
+    await db.forGym(f.gymId, tx => tx.update(classBookings).set({ createdAt: f.clock.now() }).where(eq(classBookings.id, again.id)));
     expect(new Set((await createdAt(f)).map(row => row.createdAt.getTime())).size).toBe(1);
     // The portal cancellation queues no notice of its own, and the original notice is now stale.
     expect(f.notices()).toHaveLength(1);
@@ -222,7 +224,8 @@ describe('a booking superseded by a later one, with equal clock timestamps', () 
     await f.cancel(['email', 'sms'], 'Note A');
     const again = (await f.service.book(f.actor, { memberId: f.child.id, sessionId: f.session.id, allowWaitlist: true })).booking;
     await f.cancel(['email', 'sms'], 'Note B', again.id);
-    expect(new Set((await createdAt(f)).map(row => row.createdAt.getTime())).size).toBe(1);
+    // The clock did not move, so the replacement is recorded 1 ms after the booking it replaces.
+    expect((await createdAt(f)).map(row => row.createdAt.getTime() - f.clock.now().getTime()).sort()).toEqual([0, 1]);
     expect(f.notices().map(job => job.payload)).toMatchObject([{ bookingId: f.booking.id, note: 'Note A' }, { bookingId: again.id, note: 'Note B' }]);
     await f.drain();
     expect(f.email.messages).toHaveLength(1); expect(f.sms.messages).toHaveLength(1);

@@ -52,6 +52,19 @@ async function requireMember(tx: Transaction, context: BookingActor, memberId: s
   if (!member) notFound();
   if (member.anonymizedAt) { if (context.portal) notFound(); bookingConflict('erasedMember'); }
 }
+/**
+ * The creation time of a booking written while its session row is locked: the clock's now, or 1 ms after the
+ * session's latest booking when that is not earlier. Several app processes can share one database with clocks
+ * that disagree, so this keeps a session's bookings in the order its lock let them in; the latest-booking rule of
+ * the staff cancellation notice reads that order. A single process whose clock moves records the clock's now; once
+ * another process with a clock ahead has booked the session, later bookings there follow that time.
+ */
+async function lockedBookingTime(tx: Transaction, sessionId: string, now: Date): Promise<Date> {
+  const [latest] = await tx.select({ createdAt: classBookings.createdAt }).from(classBookings)
+    .where(eq(classBookings.sessionId, sessionId)).orderBy(desc(classBookings.createdAt)).limit(1);
+  // A stored time finer than the millisecond reads back rounded down, so 1 ms after the read value is still later.
+  return latest && latest.createdAt.getTime() >= now.getTime() ? new Date(latest.createdAt.getTime() + 1) : now;
+}
 async function references(tx: Transaction, query: { memberId?: string | undefined; sessionId?: string | undefined }) {
   if (query.memberId && !(await tx.select({ id: members.id }).from(members).where(eq(members.id, query.memberId)))[0]) notFound();
   if (query.sessionId && !(await tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.id, query.sessionId)))[0]) notFound();
@@ -122,7 +135,8 @@ export function createBookingService(options: BookingOptions = {}) {
         if (position !== null && position > 2_147_483_647) bookingConflict('full');
         const [row] = await tx.insert(classBookings).values({ gymId: context.gymId, memberId: value.memberId,
           sessionId: session.id, status: waitlisted ? 'waitlisted' : 'booked', waitlistPosition: position,
-          bookedBy: context.actor.userId, bookedByKind: context.portal ? 'member' : 'staff', createdAt: clock.now() }).returning();
+          bookedBy: context.actor.userId, bookedByKind: context.portal ? 'member' : 'staff',
+          createdAt: await lockedBookingTime(tx, session.id, clock.now()) }).returning();
         await bookingAudit(tx, context, clock.now(), waitlisted ? 'waitlisted' : 'booked', row!);
         return { booking: await bookingView(tx, row!), promoted };
       });
