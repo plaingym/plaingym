@@ -14,7 +14,7 @@ const integrations = { email: { source: 'gym', unreadable: false, googleConfigur
   signIn: { password: false, magicLink: true }, signInAfterSave: { password: false, magicLink: true }, signInAfterRemove: login, removeBlocked: false },
   payments: { configured: false, mode: null, webhookRegistered: false, accountLocked: false, testData: null, importedCustomersOnly: false },
   sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null },
-  backups: null, sandbox: false, integrationsEditable: true, revision: 3 };
+  backups: null, sandbox: false, integrationsEditable: true, paymentsEditable: true, revision: 3 };
 const rejected = { error: { code: 'invalid_request', message: 'Client refused', details: { reason: ['google_rejected'] } } };
 
 // API fixtures exercise settings and setup in the production bundle without contacting providers or storing credentials.
@@ -63,7 +63,7 @@ for (const width of [360, 1280]) {
         editable = false;
         return route.fulfill({ status: 403, json: { error: { code: 'forbidden', details: { integrations: ['operator_managed'] } } } });
       }
-      if (path === '/api/settings/integrations') return route.fulfill({ json: { data: { ...integrations, integrationsEditable: editable } } });
+      if (path === '/api/settings/integrations') return route.fulfill({ json: { data: { ...integrations, integrationsEditable: editable, paymentsEditable: editable } } });
       return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
     });
     await page.goto(gymOrigin + '/admin/settings');

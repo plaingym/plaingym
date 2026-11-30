@@ -16,7 +16,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { decryptSecret, encryptSecret } from '../../core/secrets.js';
 import { logError } from '../../core/log.js';
-import { gymIntegrationsEditable } from '../../core/tenancy.js';
+import { gymIntegrationsEditable, type IntegrationKind } from '../../core/tenancy.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
@@ -40,7 +40,7 @@ const t = createTranslator(locales.en ?? {});
 
 /** Validates the integration policy before runtime opens the database. */
 export function checkIntegrationsEnvironment(mode: AuthConfig['tenancy'], env: NodeJS.ProcessEnv): void {
-  gymIntegrationsEditable(mode, env);
+  gymIntegrationsEditable(mode, env, 'payments');
 }
 
 type Gym = typeof gyms.$inferSelect;
@@ -100,7 +100,9 @@ export interface IntegrationsOptions {
 export function createIntegrationsService(options: IntegrationsOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const sandbox = options.sandbox ?? false, single = options.config.tenancy === 'single';
-  const integrationsEditable = gymIntegrationsEditable(options.config.tenancy, options.env);
+  // Email and SMS open together; payments may open alone (`GYM_INTEGRATIONS=payments`).
+  const integrationsEditable = gymIntegrationsEditable(options.config.tenancy, options.env, 'email');
+  const paymentsEditable = gymIntegrationsEditable(options.config.tenancy, options.env, 'payments');
   // A sandbox mails through the demo outbox and never reads the install's SMTP settings (as the runtime doesn't).
   const installSmtp = !sandbox && smtpFromEnvironment(options.env) !== null;
   const google = createGoogleClientResolver({ key: options.key, env: options.env, tenancy: options.config.tenancy, scope });
@@ -375,15 +377,19 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     return { email: await email(gym, userId, sendFailure), sms: sms.present(gym),
       payments: { configured: config !== null, mode: config?.mode ?? null, webhookRegistered: Boolean(config?.endpointId),
         accountLocked: reference !== null && !imported, testData: test, importedCustomersOnly: imported },
-      backups: backups(gym), sandbox, integrationsEditable, revision: gym.revision };
+      backups: backups(gym), sandbox, integrationsEditable, paymentsEditable, revision: gym.revision };
   }
   const userOf = (context: MutationContext) => {
     if (context.actor.kind !== 'user') throw new AppError('forbidden', 'Owner access required');
     return context.actor.userId;
   };
-  function assertChangeable() {
+  function assertChangeable(kind: IntegrationKind) {
     if (sandbox) throw new AppError('forbidden', 'A sandbox uses the demo’s own email and payments');
-    if (!integrationsEditable) throw new AppError('forbidden', 'This install’s operator manages email and payments', { integrations: ['operator_managed'] });
+    if (kind === 'payments' ? !paymentsEditable : !integrationsEditable) {
+      // With payments open (`GYM_INTEGRATIONS=payments`), only email and SMS are the operator's.
+      throw new AppError('forbidden', paymentsEditable ? 'This install’s operator manages email and SMS' : 'This install’s operator manages email and payments',
+        { integrations: ['operator_managed'] });
+    }
   }
   function assertBackups() {
     if (!single || sandbox) throw new AppError('not_found', 'Backups are not available on this install');
@@ -432,7 +438,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     });
   };
   const sms = createSmsIntegration({ key: options.key, scope, clock, tenancy: options.config.tenancy, sandbox,
-    assertChangeable, userOf, assertCurrent, save, ...(options.smsFactory ? { smsFactory: options.smsFactory } : {}) });
+    assertChangeable: () => assertChangeable('sms'), userOf, assertCurrent, save, ...(options.smsFactory ? { smsFactory: options.smsFactory } : {}) });
   return {
     async bankDebitStatus(gymId: string) {
       return scope(gymId, async tx => {
@@ -443,7 +449,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       });
     },
     async updateBankDebits(context: MutationContext, input: z.infer<typeof updateBankDebitsRequestSchema>) {
-      assertChangeable();
+      assertChangeable('payments');
       const { revision, bankDebitsEnabled } = updateBankDebitsRequestSchema.parse(input);
       const userId = userOf(context);
       return scope(context.gymId, async tx => {
@@ -509,7 +515,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
 
     /** Sends a test message through the submitted settings and saves them only if it is accepted. */
     async saveEmail(context: MutationContext, input: SaveEmailIntegrationRequest): Promise<{ test: 'sent' | 'failed'; failure?: SmtpTestFailure; integrations: Integrations }> {
-      assertChangeable();
+      assertChangeable('email');
       const userId = userOf(context);
       // On a multi-gym install the test connection is made for a tenant: only SMTP ports and public addresses, so it
       // can't probe other services or the operator's network. A refused host is simply a failed test, like a name that
@@ -532,7 +538,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
 
     /** The gym falls back to the install's `SMTP_*`. Refused while it would leave the signed-in owner no way to sign in. */
     async removeEmail(context: MutationContext, input: RemoveEmailIntegrationRequest): Promise<Integrations> {
-      assertChangeable();
+      assertChangeable('email');
       const userId = userOf(context);
       const gym = await assertCurrent(context.gymId, input.revision);
       if (!gym.smtpConfig) throw new AppError('conflict', 'The gym has no email settings of its own', { email: ['not_configured'] });
@@ -552,7 +558,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
      * live key connects (see `clearTestData`), and imported customer IDs alone, before any Stripe settings, are not checked.
      */
     async saveStripe(context: MutationContext, input: SaveStripeIntegrationRequest): Promise<Integrations> {
-      assertChangeable();
+      assertChangeable('payments');
       const userId = userOf(context), gymId = context.gymId;
       const mode = restrictedKeyMode(input.restrictedKey);
       const { gym, previous, reference, saved, switching } = await scope(gymId, async (tx) => {

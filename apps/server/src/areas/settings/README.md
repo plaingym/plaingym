@@ -113,7 +113,7 @@ using the same promotion as card removal. The revocation and
 `billing.card.default_changed` audit commit together under the household lock.
 A kept default stays unchanged; a household with no kept active card has no default.
 
-On a multi-gym install email, SMS and payments are read-only for gym owners unless `GYM_INTEGRATIONS=gym` (`gymIntegrationsEditable` in `core/tenancy.ts`): GET reports it as `integrationsEditable`, and saving or removing email or SMS and saving a Stripe key answer 403 (`operator_managed`). Single-gym installs ignore the variable, and `integrationsEditable` is always true there.
+On a multi-gym install email, SMS and payments are read-only for gym owners under `GYM_INTEGRATIONS=operator` (the default); `gym` opens all three, and `payments` opens payments alone (`gymIntegrationsEditable` in `core/tenancy.ts`, asked per kind). GET reports email and SMS as `integrationsEditable` and payments as `paymentsEditable`. While a kind is read-only its changes answer 403 (`operator_managed`): saving or removing email or SMS for `integrationsEditable`; saving a Stripe key and switching bank debits (`PUT /api/settings/payments/bank-debits`) for `paymentsEditable`. Single-gym installs ignore the variable, and both flags are always true there.
 
 SMS provider settings (`integrations.sms.ts`, PUT/DELETE `/api/settings/integrations/sms`)
 also supply PATCH `/api/settings/integrations/sms/cap`: an integer from 1 to

@@ -16,7 +16,7 @@ const integrations = {
   email: { source: 'none', unreadable: false, googleConfigured: false, host: null, port: null, security: null, from: null,
     signIn: login, signInAfterSave: login, signInAfterRemove: null, removeBlocked: false },
   sms, payments: { configured: false, mode: null, webhookRegistered: false, accountLocked: false, testData: null, importedCustomersOnly: false },
-  backups: null, sandbox: false, integrationsEditable: true, revision: 3,
+  backups: null, sandbox: false, integrationsEditable: true, paymentsEditable: true, revision: 3,
 };
 // Exercise the production form with API fixtures; no provider is contacted and no text is sent.
 for (const width of [360, 1280]) {

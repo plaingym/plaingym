@@ -18,7 +18,7 @@ for (const width of [360, 1280]) test('restore checks explain connecting Stripe 
   });
   await page.route(gymOrigin + '/api/settings/integrations', async route => {
     const response = await route.fetch(), body = await response.json();
-    body.data.sandbox = false; body.data.integrationsEditable = true;
+    body.data.sandbox = false; body.data.integrationsEditable = true; body.data.paymentsEditable = true;
     body.data.payments = { ...body.data.payments, configured: connected, mode: connected ? 'test' : null, webhookRegistered: connected };
     await route.fulfill({ response, json: body });
   });

@@ -295,7 +295,10 @@ value is logged without its contents and stays stored until replaced or removed.
 
 On a multi-gym install the email, SMS and payments parts are the operator's by default
 (`GYM_INTEGRATIONS=operator`): the sections are read-only and their write routes
-answer 403 even for an owner. With `GYM_INTEGRATIONS=gym` owners can name their own
+answer 403 even for an owner. `GYM_INTEGRATIONS=payments` opens only the payments
+part: an owner saves the gym's own Stripe key (encrypted and bound to that gym, so
+no other gym can read or use it) and switches bank debits, while email and SMS
+writes still answer 403. With `GYM_INTEGRATIONS=gym` owners can name their own
 SMTP server, so a gym owner's input reaches the server's network. Ports stay limited
 to 25, 465, 587 and 2525, and a gym's own server must be on the public internet: the
 app resolves the name once, refuses it if any address is private, loopback,

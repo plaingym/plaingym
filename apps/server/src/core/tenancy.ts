@@ -10,15 +10,19 @@ export function tenancyMode(value = process.env.TENANCY ?? 'single'): TenancyMod
   if (value !== 'single' && value !== 'multi') throw new Error(`TENANCY must be single or multi (got "${value.slice(0, 40)}")`);
   return value;
 }
+/** The integrations `GYM_INTEGRATIONS` opens to gym owners: email, SMS, or payments (the Stripe key and bank debits). */
+export type IntegrationKind = 'email' | 'sms' | 'payments';
+const gymIntegrationsValues: readonly string[] = ['operator', 'gym', 'payments'];
 /**
- * Whether gym owners may change the gym's email and payments. A single-gym install ignores the setting; on a multi-gym
- * install those are the operator's unless `GYM_INTEGRATIONS=gym`, and an unknown value fails boot.
+ * Whether gym owners may change the gym's integration of this kind. A single-gym install ignores the setting. On a
+ * multi-gym install every kind is the operator's under `GYM_INTEGRATIONS=operator` (the default), `gym` opens every kind,
+ * and `payments` opens payments only. An unknown value fails boot, whatever the kind.
  */
-export function gymIntegrationsEditable(mode: TenancyMode, env: NodeJS.ProcessEnv): boolean {
+export function gymIntegrationsEditable(mode: TenancyMode, env: NodeJS.ProcessEnv, kind: IntegrationKind): boolean {
   if (mode === 'single') return true;
   const value = env.GYM_INTEGRATIONS || 'operator';
-  if (value !== 'operator' && value !== 'gym') throw new Error('Invalid GYM_INTEGRATIONS');
-  return value === 'gym';
+  if (!gymIntegrationsValues.includes(value)) throw new Error('Invalid GYM_INTEGRATIONS');
+  return value === 'gym' || (value === 'payments' && kind === 'payments');
 }
 /** A Host authority, never a forwarded header or URL supplied in request data. */
 export function normalizeHostname(authority: string): string | null {

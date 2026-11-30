@@ -96,12 +96,14 @@ export const backupsIntegrationSchema = z.strictObject({
 });
 /**
  * `sandbox` is true in demo mode, where email, SMS and payments are the demo's own and nothing here can change.
- * `integrationsEditable` is whether the gym's owners may change email, SMS and payments: always on a single-gym install; on a
- * multi-gym one, only when the operator allows it. When false, those changes are refused and the sections are read-only.
+ * `integrationsEditable` is whether the gym's owners may change email and SMS, and `paymentsEditable` whether they may
+ * change payments (the Stripe key and bank debits): both always true on a single-gym install; on a multi-gym one, only
+ * when the operator allows it, and the operator may allow payments alone. When false, those changes are refused and
+ * the sections are read-only.
  */
 export const integrationsSchema = z.strictObject({
   email: emailIntegrationSchema, sms: smsIntegrationSchema, payments: paymentsIntegrationSchema, backups: backupsIntegrationSchema.nullable(),
-  sandbox: z.boolean(), integrationsEditable: z.boolean(), revision: revisionSchema,
+  sandbox: z.boolean(), integrationsEditable: z.boolean(), paymentsEditable: z.boolean(), revision: revisionSchema,
 });
 export const integrationsResponseSchema = z.strictObject({ data: integrationsSchema });
 

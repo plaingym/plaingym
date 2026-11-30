@@ -14,7 +14,12 @@ import { gymIntegrationsEditable } from '../../core/tenancy.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { DeliveryError, SmtpEmail, type EmailMessage, type SmtpConfig } from '../../infra/email/index.js';
 import { captureSmtp } from '../../infra/email/test-smtp.js';
+import { setLogSink } from '../../core/log.js';
+import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
+import { StripePayments } from '../../infra/payments/stripe.js';
+import { stripeProvisioner } from '../../infra/payments/setup.js';
 import { authorize } from '../staff/auth.permissions.js';
+import { createPaymentsResolver, readStripeConfig } from '../setup/stripe-step.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
 import { createIntegrationsRoutes } from './integrations.routes.js';
 import { createSmtpResolver, encryptSmtpConfig } from './smtp.js';
@@ -87,19 +92,25 @@ beforeEach(async () => {
 });
 
 describe('gymIntegrationsEditable', () => {
+  const kinds = ['email', 'sms', 'payments'] as const;
   it('is always true on a single-gym install, whatever the variable says', () => {
-    for (const value of [undefined, '', 'operator', 'gym', 'nonsense'])
-      expect(gymIntegrationsEditable('single', { GYM_INTEGRATIONS: value })).toBe(true);
+    for (const value of [undefined, '', 'operator', 'gym', 'payments', 'nonsense'])
+      for (const kind of kinds) expect(gymIntegrationsEditable('single', { GYM_INTEGRATIONS: value }, kind)).toBe(true);
   });
-  it('defaults to read-only on a multi-gym install, and only `gym` allows changes', () => {
-    expect(gymIntegrationsEditable('multi', {})).toBe(false);
-    expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: '' })).toBe(false);
-    expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'operator' })).toBe(false);
-    expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'gym' })).toBe(true);
+  it('defaults to read-only on a multi-gym install, `gym` opens every kind and `payments` opens payments alone', () => {
+    for (const kind of kinds) {
+      expect(gymIntegrationsEditable('multi', {}, kind)).toBe(false);
+      expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: '' }, kind)).toBe(false);
+      expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'operator' }, kind)).toBe(false);
+      expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'gym' }, kind)).toBe(true);
+      expect(gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'payments' }, kind)).toBe(kind === 'payments');
+    }
   });
   it('refuses to start on an unknown value', () => {
-    expect(() => gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: 'true' })).toThrow('Invalid GYM_INTEGRATIONS');
-    expect(() => service({ ...operatorEnv, GYM_INTEGRATIONS: 'true' })).toThrow('Invalid GYM_INTEGRATIONS');
+    for (const value of ['true', 'Payments', 'email']) {
+      for (const kind of kinds) expect(() => gymIntegrationsEditable('multi', { GYM_INTEGRATIONS: value }, kind)).toThrow('Invalid GYM_INTEGRATIONS');
+      expect(() => service({ ...operatorEnv, GYM_INTEGRATIONS: value })).toThrow('Invalid GYM_INTEGRATIONS');
+    }
   });
 });
 
@@ -108,7 +119,7 @@ describe('single-gym mode', () => {
     const record = async (config: SmtpConfig) => { seenConfigs.push(config); };
     for (const env of [singleEnv, { ...singleEnv, GYM_INTEGRATIONS: 'operator' }]) {
       const app = server(service(env, { sendTest: record }));
-      expect((await read(app)).integrationsEditable).toBe(true);
+      expect(await read(app)).toMatchObject({ integrationsEditable: true, paymentsEditable: true });
       expect(await saveEmail(app)).toEqual({ status: 200, test: 'sent' });
     }
     expect(lookup).not.toHaveBeenCalled();
@@ -121,7 +132,7 @@ describe('multi-gym mode, read-only (the default)', () => {
   const app = () => server(service(operatorEnv));
   it('reports the sections as read-only, keeping what they show', async () => {
     const status = await read(server(service(operatorEnv), { gymId: gymB }));
-    expect(status).toMatchObject({ integrationsEditable: false, sandbox: false, backups: null, email: { source: 'install', host: null }, payments: { configured: false } });
+    expect(status).toMatchObject({ integrationsEditable: false, paymentsEditable: false, sandbox: false, backups: null, email: { source: 'install', host: null }, payments: { configured: false } });
   });
   it('refuses every email and payments change with a plain 403, and neither connects nor saves', async () => {
     const audits = () => database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, gymA)));
@@ -153,7 +164,7 @@ describe('multi-gym mode, read-only (the default)', () => {
 describe('multi-gym mode, with gym-managed settings allowed', () => {
   const app = () => server(service(gymEnv));
   it('reports the sections as editable', async () => {
-    expect((await read(app())).integrationsEditable).toBe(true);
+    expect(await read(app())).toMatchObject({ integrationsEditable: true, paymentsEditable: true });
   });
   it('accepts a host that resolves to a public address, marks it for every later send and connects to the address it checked', async () => {
     const before = reachable.messages.length;
@@ -203,6 +214,82 @@ describe('multi-gym mode, with gym-managed settings allowed', () => {
       expect((await call(cross, method, path, body)).status, method + ' ' + path).toBe(403);
     expect(lookup).not.toHaveBeenCalled();
     expect(await row(gymB)).toEqual(before);
+  });
+});
+
+describe('multi-gym mode, with payments alone open to gym owners', () => {
+  const paymentsEnv = { ...operatorEnv, GYM_INTEGRATIONS: 'payments' };
+  /** One synthetic Stripe account per key. */
+  const accounts = new Map<string, StripeFixtures>();
+  const account = (apiKey: string) => {
+    if (!accounts.has(apiKey)) accounts.set(apiKey, new StripeFixtures('provisioning', undefined, (accounts.size + 1) * 1000));
+    return accounts.get(apiKey)!;
+  };
+  const stripe = { provisioner: (apiKey: string) => stripeProvisioner(account(apiKey), 'test'), transport: (apiKey: string) => account(apiKey) };
+  const app = (options: Parameters<typeof server>[1] = {}) => server(service(paymentsEnv, stripe), options);
+  const audits = (gymId: string) => database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, gymId)));
+  const stripeOf = async (gymId: string, owner = gymId) => readStripeConfig(key, (await row(gymId)).stripeConfig, owner);
+  const sid = (prefix: string) => prefix + '0'.repeat(32);
+  it('reports payments editable while email and SMS stay read-only', async () => {
+    expect(await read(app({ gymId: gymB }))).toMatchObject({ integrationsEditable: false, paymentsEditable: true, sandbox: false, backups: null,
+      email: { source: 'install' }, payments: { configured: false } });
+  });
+  it('lets an owner save and replace the gym’s Stripe key, which the gym’s charges then use', async () => {
+    const first = await call(app(), 'PUT', '/stripe', { revision: (await read(app())).revision, restrictedKey: 'rk_test_gyma' });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(integrationsResponseSchema.parse(first.json).data).toMatchObject({ paymentsEditable: true, payments: { configured: true, mode: 'test', webhookRegistered: true } });
+    expect(await stripeOf(gymA)).toMatchObject({ apiKey: 'rk_test_gyma', mode: 'test' });
+    const replaced = await call(app(), 'PUT', '/stripe', { revision: (await read(app())).revision, restrictedKey: 'rk_test_gymanew' });
+    expect(replaced.status, JSON.stringify(replaced.json)).toBe(200);
+    expect(await stripeOf(gymA)).toMatchObject({ apiKey: 'rk_test_gymanew' });
+    expect(await createPaymentsResolver({ key, scope: database.forGym })(gymA)).toBeInstanceOf(StripePayments);
+    const saved = (await audits(gymA)).filter((audit) => audit.action === 'integrations.stripe_saved');
+    expect(saved).toHaveLength(2);
+    expect(JSON.stringify(saved)).not.toContain('rk_test_gyma');
+  });
+  it('lets an owner turn bank debits on and off', async () => {
+    const path = '/api/settings/payments/bank-debits';
+    for (const bankDebitsEnabled of [true, false]) {
+      const response = await app().request(path, { method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: (await row()).revision, bankDebitsEnabled }) });
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect((await row()).bankDebitsEnabled).toBe(bankDebitsEnabled);
+    }
+  });
+  it('refuses every email and SMS change with a plain 403, and neither connects nor saves', async () => {
+    const before = await row(), revision = before.revision, audited = await audits(gymA);
+    const sms = { revision, provider: 'twilio', accountSid: sid('AC'), auth: { token: 'token' }, sender: { from: '+15005550006' }, testTo: '+15005550006' };
+    for (const [method, path, body] of [['PUT', '/email', email(revision)], ['DELETE', '/email', { revision }],
+      ['PUT', '/sms', sms], ['DELETE', '/sms', { revision }]] as const) {
+      const result = await call(app(), method, path, body);
+      expect(result.status, method + ' ' + path).toBe(403);
+      expect(result.json.error).toMatchObject({ message: 'This install’s operator manages email and SMS', details: { integrations: ['operator_managed'] } });
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await row()).toEqual(before);
+    expect(await audits(gymA)).toEqual(audited);
+  });
+  it('keeps one gym’s Stripe key from every other gym', async () => {
+    const saved = await call(app(), 'PUT', '/stripe', { revision: (await read(app())).revision, restrictedKey: 'rk_test_isolated' });
+    expect(saved.status).toBe(200);
+    expect((await read(app({ gymId: gymB }))).payments).toMatchObject({ configured: false, mode: null, webhookRegistered: false });
+    expect((await row(gymB)).stripeConfig).toBeNull();
+    expect(await createPaymentsResolver({ key, scope: database.forGym })(gymB)).toBeNull();
+    // A's stored settings are bound to A: read as B's, they don't decrypt.
+    const lines: string[] = [], previous = setLogSink((line) => lines.push(line));
+    try { expect(await stripeOf(gymA, gymB)).toBeNull(); } finally { setLogSink(previous); }
+    expect(lines.join('\n')).toContain('payments.stored_config_unreadable');
+    // An owner of A reaching B's host changes nothing there.
+    const before = await row(gymB);
+    const cross = app({ gymId: gymB, principalGym: gymA, userId: ownerA });
+    expect((await call(cross, 'PUT', '/stripe', { revision: before.revision, restrictedKey: 'rk_test_crossgym' })).status).toBe(403);
+    expect(await row(gymB)).toEqual(before);
+  });
+  it('still answers only owners', async () => {
+    for (const role of staffRoles) {
+      const result = await call(app({ role }), 'PUT', '/stripe', {});
+      expect(result.status, role).toBe(role === 'owner' ? 400 : 403);
+    }
   });
 });
 

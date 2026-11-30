@@ -495,6 +495,7 @@ deployment (`deploy/demo/README.md`) is an example of a multi-gym install.
 
 By default gym owners can't change email, SMS or payments on a multi-gym install:
 gyms send through the install's SMTP, and there is no install-wide Stripe key, so
-a gym can't connect Stripe. `GYM_INTEGRATIONS=gym` lets every gym's owners set
-their own SMTP server, SMS provider and Stripe key; see
-[Tenancy and demo](configuration.md#tenancy-and-demo).
+a gym can't connect Stripe. `GYM_INTEGRATIONS=payments` lets every gym's owners
+connect their own Stripe key while email and SMS stay the install's;
+`GYM_INTEGRATIONS=gym` lets them set their own SMTP server, SMS provider and
+Stripe key; see [Tenancy and demo](configuration.md#tenancy-and-demo).

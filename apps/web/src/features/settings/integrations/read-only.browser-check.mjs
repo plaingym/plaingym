@@ -18,7 +18,7 @@ const settings = { id: gym.id, name: gym.name, slug: 'gym', timezone: 'UTC', cur
 const signIn = { password: false, magicLink: true };
 const installEmail = { source: 'install', host: null, port: null, security: null, from: null, signIn, signInAfterSave: signIn, signInAfterRemove: null, removeBlocked: false };
 const noStripe = { configured: false, mode: null, webhookRegistered: false, accountLocked: false, testData: null, importedCustomersOnly: false };
-const base = { email: installEmail, payments: noStripe, backups: null, sandbox: false, integrationsEditable: false, revision: 3,
+const base = { email: installEmail, payments: noStripe, backups: null, sandbox: false, integrationsEditable: false, paymentsEditable: false, revision: 3,
   sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null } };
 const stored = { ...base,
   email: { ...installEmail, source: 'gym', host: 'a-very-long-smtp-host-name-that-has-to-wrap.mail.gym-with-a-long-domain.example', port: 587, security: 'starttls',

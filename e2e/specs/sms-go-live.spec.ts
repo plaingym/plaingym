@@ -12,7 +12,7 @@ const integrations = { email: { source: 'none', unreadable: false, googleConfigu
   signIn: login, signInAfterSave: login, signInAfterRemove: null, removeBlocked: false },
 sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null, baseUrl: 'https://api.twilio.com' },
 payments: { configured: false, mode: null, webhookRegistered: false, accountLocked: false, testData: null, importedCustomersOnly: false },
-backups: null, sandbox: false, integrationsEditable: true, revision: 3 };
+backups: null, sandbox: false, integrationsEditable: true, paymentsEditable: true, revision: 3 };
 const ids = ['last_backup', 'failed_jobs', 'smtp', 'disk', 'version', 'stripe_webhooks', 'last_charge_run', 'automatic_updates', 'update_available', 'google_login', 'sms', 'invoice_effects'];
 const overdue = { id: '00000000-0000-7000-8000-000000000005', memberId: '00000000-0000-7000-8000-000000000006',
   memberName: 'Ana Silva', planName: 'Monthly classes', revision: 2, nextDueOn: '2026-10-20' };

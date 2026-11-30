@@ -143,7 +143,7 @@ describe('Settings → Payments', () => {
   });
   it('reloads an operator-managed refusal and hides the payment form', async () => {
     renderSection();
-    client.PUT.mockImplementation(async () => { current = { ...integrations, integrationsEditable: false };
+    client.PUT.mockImplementation(async () => { current = { ...integrations, integrationsEditable: false, paymentsEditable: false };
       return refusal(403, 'integrations', 'operator_managed'); });
     await submit(userEvent.setup(), 'rk_test_candidate');
     expect((await screen.findByRole('alert')).textContent).toMatch(/Whoever runs this install manages email, SMS and payments/);
