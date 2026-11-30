@@ -12,6 +12,7 @@ import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
+import { ErrorState } from '../../components/ui/states.js';
 import { ChargeFailures } from './charge-failures.js';
 import { EffectFailures } from './effect-failures.js';
 import { BackupActions } from './backups.js';
@@ -118,6 +119,8 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
   // Inside the admin shell's main, like every other admin page: one main landmark and the same header.
   return <Page>
     <PageHeader title={label('title')} actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}>{label('refresh')}</Button>}/>
+    {/* An exception to the rule that a failed background read shows nothing: this page says whether the server answers. */}
+    {query.isError && query.data && <ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/>}
     {query.isPending ? <p role="status" data-loading>{label('loading')}</p> : !query.data ? <Alert variant="error">{label('loadFailed')}</Alert> : <HealthTiles tiles={query.data.tiles} timezone={timezone} extras={{
       last_backup: <BackupActions gymId={gymId} owner={owner}/>,
       failed_jobs: <FailedJobsActions gymId={gymId} tile={query.data.tiles.find(tile => tile.id === 'failed_jobs')}/>,

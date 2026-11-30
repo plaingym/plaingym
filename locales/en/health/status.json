@@ -26,6 +26,8 @@
   "refresh": "Refresh",
   "loading": "Checking system health…",
   "loadFailed": "Unable to load system health. Try again.",
+  "readFailed": "The latest health check couldn't be read",
+  "readFailedHelp": "These tiles are from an earlier check, so they may be out of date.",
   "noAccess": "You do not have permission to view system health.",
   "notSetUp": "Not set up",
   "checkFailed": "This check is unavailable. Try again or check the server configuration.",

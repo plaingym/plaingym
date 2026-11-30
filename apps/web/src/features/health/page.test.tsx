@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { StaffRole } from '@plaingym/shared';
 import type { ShellBootstrap } from '../../app/services.js';
@@ -107,6 +107,38 @@ describe('health page', () => {
     expect(document.body.textContent).not.toContain('private SQL');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await screen.findByRole('heading', { name: 'Email' });
+  });
+  const readFailed = "The latest health check couldn't be read";
+  const retryRead = () => within(screen.getByText(readFailed).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' });
+  it('says when a background read of the tiles fails, and keeps the tiles', async () => {
+    const { client } = start();
+    const email = await screen.findByRole('heading', { name: 'Email' });
+    const key = ['health', 'gym-a'];
+    await waitFor(() => expect(client.getQueryState(key)?.status).toBe('success'));
+    expect(screen.queryByText(readFailed)).toBeNull();
+    await act(() => client.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(client.getQueryState(key)?.status).toBe('error');
+    expect(client.getQueryData(key)).toBeDefined();
+    expect(screen.getByText(readFailed)).toBeDefined();
+    expect(screen.getByText('These tiles are from an earlier check, so they may be out of date.')).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Email' })).toBe(email);
+    const reads = healthCalls();
+    fireEvent.click(retryRead());
+    await waitFor(() => expect(screen.queryByText(readFailed)).toBeNull());
+    expect(healthCalls()).toBeGreaterThan(reads);
+  });
+  it("says when Refresh can't read the tiles", async () => {
+    start();
+    await screen.findByRole('heading', { name: 'Email' });
+    const served = GET.getMockImplementation() as (path: string, ...rest: unknown[]) => Promise<unknown>;
+    GET.mockImplementation(async (path: string, ...rest: unknown[]) => path === '/api/health' ? Promise.reject(new Error('offline')) : served(path, ...rest));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText(readFailed);
+    expect(screen.getByRole('heading', { name: 'Email' })).toBeDefined();
+    GET.mockImplementation(served);
+    fireEvent.click(retryRead());
+    await waitFor(() => expect(screen.queryByText(readFailed)).toBeNull());
   });
   it.each(['coach', 'front_desk', 'member'] as const)('does not request health for %s', (role) => {
     bootstrap(role === 'member' ? [] : [role]); start();
