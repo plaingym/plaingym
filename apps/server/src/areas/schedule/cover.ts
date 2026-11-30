@@ -90,6 +90,22 @@ export function createCoverService(deps: CoverDependencies) {
       .where(and(eq(classCoverRequests.sessionId, sessionId), eq(classCoverRequests.status, 'open')));
     return request;
   };
+  /** The newest request the class's coach covered whose cover email hasn't gone (no `notice_sent` audit on the session names it with `kind: 'covered'`); read under the session lock. */
+  const unsentCover = async (transaction: JobTransaction, row: SessionRow) => {
+    const { tx } = transaction;
+    if (row.coachId === null) return undefined;
+    const [covered] = await tx.select().from(classCoverRequests).where(and(eq(classCoverRequests.sessionId, row.id),
+      eq(classCoverRequests.status, 'covered'), eq(classCoverRequests.coveredBy, row.coachId)))
+      .orderBy(desc(classCoverRequests.createdAt), desc(classCoverRequests.id)).limit(1);
+    if (!covered) return undefined;
+    const sent = await tx.select({ after: auditEvents.after }).from(auditEvents)
+      .where(and(eq(auditEvents.gymId, transaction.gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, row.id)));
+    if (sent.some(({ after }) => {
+      const value = after as { requestId?: unknown; kind?: unknown } | null;
+      return value?.requestId === covered.id && value.kind === 'covered';
+    })) return undefined;
+    return covered;
+  };
   return {
     async requestCover(context: MutationContext, sessionId: string, input: RequestCoverRequest) {
       const value = requestCoverRequestSchema.parse(input), note = value.note?.trim() || null;
@@ -140,12 +156,19 @@ export function createCoverService(deps: CoverDependencies) {
     /**
      * After a swap or a full update under the session lock: a coach change to a profile other than the requesting
      * coach's closes the open request as covered by the new coach, and emails the requesting coach. A change to no coach,
-     * or back to the requester, leaves it.
+     * or back to the requester, leaves it. A change to a coach who covered an earlier request of the session, when that
+     * request's cover email hasn't gone, queues it again (job key `…:swapped:<revision>`).
      */
     async afterCoachChange(transaction: JobTransaction, context: MutationContext, before: SessionRow, after: SessionRow) {
       if (after.coachId === null || after.coachId === before.coachId) return;
       const request = await openRow(transaction.tx, after.id);
-      if (request && request.requestedBy !== after.coachId) await markCovered(transaction, context, request, after.coachId, 'swap');
+      if (request && request.requestedBy !== after.coachId) {
+        await markCovered(transaction, context, request, after.coachId, 'swap');
+        return;
+      }
+      // Back with a coach who covered an earlier request whose email a change away skipped: queue it again, once per change.
+      const covered = await unsentCover(transaction, after);
+      if (covered) await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: covered.id, kind: 'covered' }, { swap: after.revision });
     },
     /** A cancellation, under the session lock, withdraws the session's open request; a restore doesn't reopen it. */
     async afterCancel(tx: Transaction, context: MutationContext, sessionId: string) {
@@ -183,19 +206,8 @@ export function createCoverService(deps: CoverDependencies) {
      * cancellation withdrew, doesn't hide it.
      */
     async afterRestore(transaction: JobTransaction, row: SessionRow) {
-      const { tx } = transaction;
-      if (row.coachId === null) return;
-      const [covered] = await tx.select().from(classCoverRequests).where(and(eq(classCoverRequests.sessionId, row.id),
-        eq(classCoverRequests.status, 'covered'), eq(classCoverRequests.coveredBy, row.coachId)))
-        .orderBy(desc(classCoverRequests.createdAt), desc(classCoverRequests.id)).limit(1);
-      if (!covered) return;
-      const sent = await tx.select({ after: auditEvents.after }).from(auditEvents)
-        .where(and(eq(auditEvents.gymId, transaction.gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, row.id)));
-      if (sent.some(({ after }) => {
-        const value = after as { requestId?: unknown; kind?: unknown } | null;
-        return value?.requestId === covered.id && value.kind === 'covered';
-      })) return;
-      await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: covered.id, kind: 'covered' }, { round: row.restoreCount });
+      const covered = await unsentCover(transaction, row);
+      if (covered) await (deps.notice ?? coverNotice()).enqueue(transaction, { requestId: covered.id, kind: 'covered' }, { round: row.restoreCount });
     },
   };
 }

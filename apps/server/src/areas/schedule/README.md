@@ -179,10 +179,16 @@ timezone, the note and a link to `/admin/schedule?session=<id>`, but only while 
 still open and the class scheduled and not started; a cover emails the requesting coach's login
 naming who covers it, but only while the class is still scheduled and its coach is still the one
 who covered it (one cancelled before the job runs sends nothing until a restore queues it again;
-one a swap gave to another coach sends nothing). Each email goes at most once per request (keyed
-`schedule.cover.<kind>:<request ID>`), through the gym's own email settings, and writes
-`schedule.cover.notice_sent`; a gym with no email settings, or nobody to send to, sends nothing,
-and a withdrawal sends nothing.
+one a swap or update gave to another coach sends nothing until a later swap or update gives the
+class back to the coach who covered it, which queues it again under the job key
+`schedule.cover.covered:<request ID>:swapped:<session revision>` when it is the newest request that
+coach covered and that change doesn't itself cover an open request; a coach who asked gets no cover
+email for a class that passed on to a third coach before it went, by a swap, an update or the
+covering coach's own request, unless such a change queues it again). Each email goes at most once
+per request (keyed `schedule.cover.<kind>:<request ID>`), through the gym's own email settings, and
+writes `schedule.cover.notice_sent`; a job that finds the class cancelled or given another coach
+still writes that audit for an email an earlier attempt sent; a gym with no email settings, or
+nobody to send to, sends nothing, and a withdrawal sends nothing.
 
 In the session dialog a class with an open request shows, until it starts (a dialog open across the
 start drops it), a **Needs cover** badge beside its status,

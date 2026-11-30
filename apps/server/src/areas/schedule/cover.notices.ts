@@ -23,8 +23,8 @@ export type CoverNoticeKind = typeof coverNoticeKinds[number];
 export const coverNoticePayload = z.object({ requestId: idSchema, kind: z.enum(coverNoticeKinds) });
 export type CoverNoticePayload = z.infer<typeof coverNoticePayload>;
 /**
- * The email's delivery key, and the job's idempotency key except for a restore's job (`enqueue`'s round): one email of each
- * kind per request, ever.
+ * The email's delivery key, and the job's idempotency key except for a restore's or a swap back's job (`enqueue`'s
+ * options): one email of each kind per request, ever.
  */
 export const coverNoticeKey = (kind: CoverNoticeKind, requestId: string) => `schedule.cover.${kind}:${requestId}`;
 export const coverNoticeMaxAttempts = 12;
@@ -110,13 +110,21 @@ export function createCoverNotice(options: CoverNoticeOptions) {
       to = distinct(await options.accounts.staffEmails(gymId, ['owner', 'admin', 'coach']), requesterEmail ? [requesterEmail] : []);
     } else {
       if (request.status !== 'covered' || !coverer) return;
+      // An earlier attempt's email was accepted but its audit lost: write it, never send again (a cover email has one recipient).
+      const repaired = async () => {
+        if (await deliveries.state(gymId, coverNoticeKey('covered', notice.requestId)) !== 'accepted') return false;
+        await audit(gymId, session.id, notice, 1, true);
+        return true;
+      };
       // A cancellation leaves the covered request as it is, so the class itself must still be on.
       if (session.status !== 'scheduled') {
+        if (await repaired()) return;
         logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'session_cancelled' });
         return;
       }
       // A swap after the cover gave the class to another coach: the email would name the wrong one.
       if (session.coachId !== request.coveredBy) {
+        if (await repaired()) return;
         logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'coach_changed' });
         return;
       }
@@ -153,14 +161,16 @@ export function createCoverNotice(options: CoverNoticeOptions) {
   return {
     /**
      * Enqueues the email in the cover change's own transaction, so both commit together or not at all. A restore passes
-     * its round, so a cover email a cancellation skipped is queued again under a job key of its own, while the shared
+     * its round, and a coach change that gives the class back to its covering coach the session's new revision (`swap`),
+     * so a cover email a cancellation or a swap skipped is queued again under a job key of its own, while the shared
      * delivery key still sends it at most once.
      */
-    async enqueue(transaction: JobTransaction, payload: CoverNoticePayload, { round }: { round?: number } = {}) {
+    async enqueue(transaction: JobTransaction, payload: CoverNoticePayload, { round, swap }: { round?: number; swap?: number } = {}) {
       const notice = coverNoticePayload.parse(payload), key = coverNoticeKey(notice.kind, notice.requestId);
       const { timezone } = await readGymSettings(transaction.tx, transaction.gymId);
       await options.jobs.enqueue(coverNoticeJob, notice, { gymId: transaction.gymId, timezone,
-        idempotencyKey: round === undefined ? key : `${key}:restored:${round}`, maxAttempts: coverNoticeMaxAttempts }, transaction);
+        idempotencyKey: round !== undefined ? `${key}:restored:${round}` : swap !== undefined ? `${key}:swapped:${swap}` : key,
+        maxAttempts: coverNoticeMaxAttempts }, transaction);
     },
     send,
   };

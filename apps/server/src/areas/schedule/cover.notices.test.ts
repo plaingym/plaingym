@@ -9,9 +9,9 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 import { createServerRegistry } from '../../core/registry.js';
-import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
+import { createEmailDeliveries, DeliveryError, FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
-import { coverNoticeJob, createCoverNotice, createCoverNoticeJobs, type CoverNotice } from './cover.notices.js';
+import { coverNoticeJob, coverNoticeKey, createCoverNotice, createCoverNoticeJobs, type CoverNotice } from './cover.notices.js';
 import { createScheduleService } from './schedule.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
@@ -69,8 +69,10 @@ async function session(coach: Name = 'coachA') {
   return row;
 }
 const drain = async () => { while (await worker.runNext()) { /* run every due job */ } };
+/** The class's sent audits in the order they were written (the test clock stands still, so not by `occurredAt`). */
 const sent = (sessionId: string) => database.forGym(gymId, tx => tx.select().from(auditEvents)
-  .where(and(eq(auditEvents.targetId, sessionId), eq(auditEvents.action, 'schedule.cover.notice_sent'))));
+  .where(and(eq(auditEvents.targetId, sessionId), eq(auditEvents.action, 'schedule.cover.notice_sent')))
+  .orderBy(auditEvents.createdAt, auditEvents.id));
 const recipients = (to: string) => to.split(', ').sort();
 
 describe('the request email', () => {
@@ -286,6 +288,76 @@ describe('the cover email', () => {
     // The request was covered before its own email went, so only the cover email is sent.
     expect(email.messages.map(message => message.to)).toEqual(['coach.a@example.test']);
     expect(worker.jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+  });
+  it('queues the cover email a swap skipped again when a swap gives the class back to the covering coach', async () => {
+    const coverJobs = () => worker.jobs.filter(job => job.name === coverNoticeJob);
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    const swapped = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+    await drain();
+    expect(email.messages).toHaveLength(1);
+    const before = coverJobs().length;
+    const back = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachB.profileId, revision: swapped.revision });
+    expect(coverJobs().slice(before)).toEqual([expect.objectContaining({ payload: { requestId: coverRequest!.id, kind: 'covered' },
+      options: expect.objectContaining({ idempotencyKey: `schedule.cover.covered:${coverRequest!.id}:swapped:${back.revision}` }) })]);
+    await drain();
+    expect(email.messages).toHaveLength(2);
+    expect(email.messages[1]).toMatchObject({ to: 'coach.a@example.test', subject: 'Coach B is covering Evening Fundamentals on Mon, Mar 2, 2026' });
+    expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested', 'covered']);
+  });
+  it('queues it again when a full update gives the class back', async () => {
+    const coverJobs = () => worker.jobs.filter(job => job.name === coverNoticeJob);
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    const swapped = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+    await drain();
+    const before = coverJobs().length;
+    const updated = await service.updateSession(as('owner'), row.id, { name: row.name, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(),
+      coachId: people.coachB.profileId, capacity: null, notes: null, kind: 'class', programIds: [program], tagIds: [], revision: swapped.revision });
+    expect(coverJobs().slice(before)).toEqual([expect.objectContaining({ payload: { requestId: coverRequest!.id, kind: 'covered' },
+      options: expect.objectContaining({ idempotencyKey: `schedule.cover.covered:${coverRequest!.id}:swapped:${updated.revision}` }) })]);
+    await drain();
+    expect(email.messages).toHaveLength(2);
+    expect(email.messages[1]!.to).toBe('coach.a@example.test');
+  });
+  it('queues nothing when the class comes back after its cover email went', async () => {
+    const coverJobs = () => worker.jobs.filter(job => job.name === coverNoticeJob);
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    await drain();
+    expect(email.messages).toHaveLength(2);
+    const swapped = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+    await drain();
+    const before = coverJobs().length;
+    await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachB.profileId, revision: swapped.revision });
+    expect(coverJobs()).toHaveLength(before);
+    await drain();
+    expect(email.messages).toHaveLength(2);
+  });
+  it('writes the lost audit of an accepted cover email when a swap, or a cancellation, comes before the retry', async () => {
+    for (const change of ['swap', 'cancel'] as const) {
+      const messages = email.messages.length;
+      const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+      await drain();
+      const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+      // An earlier attempt's email was accepted, and its audit was never written.
+      await createEmailDeliveries({ scope: database.forGym, clock }).send(gymId, coverNoticeKey('covered', coverRequest!.id), email,
+        { to: 'coach.a@example.test', subject: 'Earlier attempt', html: '<p>Earlier attempt</p>', text: 'Earlier attempt' });
+      if (change === 'swap') await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+      else await service.changeSession(as('owner'), row.id, 'cancel', { revision: covered.revision });
+      const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+      try { await drain(); } finally { setLogSink(previous); }
+      expect(email.messages.slice(messages).map(message => message.subject)).toEqual([expect.stringMatching(/^Cover needed/u), 'Earlier attempt']);
+      const audits = [{ requestId: coverRequest!.id, kind: 'requested', recipients: 3 }, { requestId: coverRequest!.id, kind: 'covered', recipients: 1 }];
+      expect((await sent(row.id)).map(audit => audit.after)).toEqual(audits);
+      expect(lines.map(line => JSON.parse(line))).not.toContainEqual(expect.objectContaining({ event: 'schedule.cover_notice_skipped', kind: 'covered' }));
+      await notice.send({ requestId: coverRequest!.id, kind: 'covered' }, { jobId: 'again', gymId, timezone: 'America/New_York', attempt: 2, clock });
+      expect(await sent(row.id)).toHaveLength(2);
+      expect(email.messages).toHaveLength(messages + 2);
+    }
   });
 });
 
