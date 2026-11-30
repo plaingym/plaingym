@@ -245,8 +245,14 @@ test('a prerelease run on main builds and publishes next\'s head, the commit its
     assert.doesNotMatch(text, /github\.sha|GITHUB_SHA/, name);
     const checkouts = checkoutsOf(text);
     assert.ok(checkouts.length > 0, `${name} checks out`);
-    for (const checkout of checkouts) assert.match(checkout, /^ {10}ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}$/m, name);
+    // The build checks out prepare's commit (next's head on a nightly). A dry run never runs on a nightly that
+    // publishes or skips, so its commit is always the run's own: it checks that out with no ref.
+    for (const checkout of checkouts) {
+      if (name === 'build') assert.match(checkout, /^ {10}ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}$/m, name);
+      else assert.doesNotMatch(checkout, /^ {8,}ref:/m, name);
+    }
   }
+  assert.match(job(release, 'dry-run'), /^ {4}if: needs\.prepare\.outputs\.publish != 'true' && needs\.prepare\.outputs\.prerelease != 'true'$/m);
   // The job that holds the prerelease key runs main's scripts (the run's own checkout) and takes from next's
   // commit only what it publishes: the deploy files publish.sh archives, the migrations and the commit list.
   assert.doesNotMatch(nightly, /github\.sha|GITHUB_SHA/);

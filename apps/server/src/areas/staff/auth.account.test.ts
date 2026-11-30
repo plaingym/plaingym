@@ -17,7 +17,7 @@ import { createAuthService } from '../../infra/auth/service.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { sessionMiddleware } from '../../infra/auth/middleware.js';
 import { passwordAdapter } from '../../infra/auth/password.js';
-import { createEmailChangeService, type EmailChangeMail } from '../../infra/auth/email-change.js';
+import { createEmailChangeService, notSentReason, type EmailChangeMail } from '../../infra/auth/email-change.js';
 import { createAccountService } from '../../infra/auth/accounts.js';
 import { FakeEmail } from '../../infra/email/index.js';
 import { createPortalPrincipalLoader } from '../members/household-users.context.js';
@@ -315,7 +315,8 @@ describe('your account routes', () => {
     new Function('location', 'history', 'document', 'fetch', script)({ hash: '#' + 'a'.repeat(64), pathname: '/account-email' }, { replaceState: () => undefined }, document, fetch);
     const shown = () => ids.filter(id => !elements.get(id)!.hidden);
     const failure = (code: string, details?: unknown) => async () => ({ error: { code, message: 'x', ...(details ? { details } : {}) }, requestId: 'r' });
-    const notSent = failure('unavailable', { reason: ['not_sent'] });
+    // The script writes the reason out; the service's constant must still be what it checks for.
+    const notSent = failure('unavailable', { reason: [notSentReason] });
     // A 503 without the reason (a restore, or any other unavailable answer) shows the generic error: the link is unused.
     const cases: [number, () => Promise<unknown>, string][] = [
       [503, notSent, 'notSent'], [500, failure('internal'), 'error'], [404, failure('not_found'), 'expired'],
