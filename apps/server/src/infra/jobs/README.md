@@ -257,9 +257,10 @@ waiting behind it, and a gym runs one batch job at a time. Splitting a batch int
 many small jobs would not help on its own, because claims take the earliest due
 job first. The lane is decided by job name when a job is claimed, so producers
 enqueue as before and every worker must register the same jobs. Across gyms, a
-worker runs at most `batchConcurrency` batch jobs at once (at most its concurrency;
-default one less, at least one), so with two or more slots other gyms' batch work
-can't take every one. A single-slot worker shares its slot.
+worker runs at most `batchConcurrency` batch jobs at once (default and most allowed:
+one less than its concurrency, at least one; a larger value is refused), so with two
+or more slots other gyms' batch work can't take every one (see Notices lane for the
+slots batch and notice jobs share). A single-slot worker shares its slot.
 `runNext()` claims from any lane. A job registered without a lane runs in the
 default lane. `batch: { perGymConcurrency? }` tunes the batch cap;
 the runtime uses the default, and each batch job names
@@ -279,16 +280,21 @@ slow mail server then holds only its own lane: the gym's waitlist promotions and
 other default-lane jobs, and its batch work, are claimed alongside it, and the
 gym's long batch job never holds its notices' lane. A gym runs one notice at a
 time, so a second notice of the same gym waits for the first. Across gyms, a
-worker runs at most `noticeConcurrency` notice jobs at once (at most its
-concurrency; default one less, at least one). With two or more slots, batch and
-notice jobs together also take at most one less than the worker's concurrency, so
-the default lane always keeps a slot; a single-slot worker shares its slot between
-every lane. Those shared slots are the one way batch work can delay a notice: when
-running batch and notice jobs (from any gyms) already fill them, a due notice waits
-for one to finish, and a due batch job likewise waits behind running notices. With
-the default four slots and caps that takes three at once, so a single-gym install,
-whose batch and notices lanes run one job each, never fills them. The
-runtime uses the defaults, and each notice job names its lane in its registration.
+worker runs at most `noticeConcurrency` notice jobs at once (default and most
+allowed: one less than its concurrency, at least one; a larger value is refused).
+With two or more slots, batch and notice jobs together also take at most one less
+than the worker's concurrency, so the default lane always keeps a slot. With three
+or more slots, each of the two lanes also keeps one of those shared slots that the
+other can't take: batch jobs claim only while the running batch jobs plus the
+running notices (counted as at least one) leave a shared slot free, and notices
+likewise, so each lane runs at most two less than the worker's concurrency, whatever
+its cap allows. With the default four slots, at most two batch jobs or two notices run at
+once, so several gyms' long batch work (charge runs, imports, announcement sends)
+never holds every gym's class notices, and slow mailers holding several gyms'
+notices never hold every gym's batch work. With two slots, batch and notice jobs
+share their one slot, so a running batch job holds notices until it finishes, and
+the reverse; a single-slot worker shares its slot between every lane. The runtime
+uses the defaults, and each notice job names its lane in its registration.
 
 ## Retention
 

@@ -243,7 +243,8 @@ failed promotion's retry, are still claimed in the default lane before the
 cancellation cutoff. The gym's batch work (a charge run, an import or an
 announcement) runs in the batch lane, so it doesn't hold the notice's lane either;
 a notice waits behind batch work only when the worker's slots shared by batch and
-notice jobs are full (`infra/jobs/README.md`, Notices lane). Another member notice
+notice jobs are full, and with three or more slots batch work alone never fills
+them (`infra/jobs/README.md`, Notices lane). Another member notice
 of the gym (a class cancellation or restore notice) can, as the lane runs one job
 per gym at a time.
 

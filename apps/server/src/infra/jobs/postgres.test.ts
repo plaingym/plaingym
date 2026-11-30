@@ -1956,8 +1956,96 @@ describe('notices lane', () => {
   });
   it('refuses more notice slots than the worker has', () => {
     const q = queue();
-    expect(() => startJobsWorker(q, { concurrency: 2, noticeConcurrency: 3 })).toThrow('noticeConcurrency must not exceed concurrency');
+    expect(() => startJobsWorker(q, { concurrency: 2, noticeConcurrency: 3 })).toThrow('noticeConcurrency must not exceed');
     expect(() => startJobsWorker(q, { noticeConcurrency: 0 })).toThrow('noticeConcurrency must be a positive integer');
+  });
+});
+
+describe('batch and notices slots across gyms', () => {
+  let gymC = '', gymD = '';
+  beforeAll(async () => { gymC = (await factory('gyms', uuidv7())).id; gymD = (await factory('gyms', uuidv7())).id; });
+  /** Held batch and notice jobs, a quick batch job and a default-lane job, counting how many run at once. */
+  function slots() {
+    const q = queue(), held = latch(); let active = 0, most = 0;
+    const track = (wait: boolean) => async () => {
+      active++; most = Math.max(most, active);
+      try { if (wait) await held.promise; } finally { active--; }
+    };
+    q.handle('batch', track(true), { lane: 'batch' }); q.handle('charge', track(false), { lane: 'batch' });
+    q.handle('bookings.cancel_notice', track(true), { lane: 'notices' });
+    q.handle('work', track(false));
+    return { q, held, most: () => most };
+  }
+  const at = (gymId: string) => ({ ...options, gymId });
+  const count = async (jobName: string, status: string) =>
+    (await rows()).filter((r) => r.name === jobName && r.status === status).length;
+  it("runs a fourth gym's notice while two of three gyms' batch jobs run", async () => {
+    const { q, held, most } = slots();
+    for (const gymId of [gymA, gymB, gymC]) await q.enqueue('batch', {}, at(gymId));
+    const worker = startJobsWorker(q, { concurrency: 4, pollMs: 2 });
+    try {
+      await until(async () => await count('batch', 'running') === 2);
+      await q.enqueue('bookings.cancel_notice', {}, at(gymD));
+      await until(async () => await count('bookings.cancel_notice', 'running') === 1);
+      // The notices lane keeps its slot: the third gym's batch job still waits.
+      await delay(50);
+      expect(await count('batch', 'running')).toBe(2);
+      expect(await count('batch', 'pending')).toBe(1);
+    } finally { held.resolve(); await worker.stop(); }
+    expect(most()).toBeLessThanOrEqual(4);
+  });
+  it("runs a batch job while two of three gyms' notices run", async () => {
+    const { q, held, most } = slots();
+    for (const gymId of [gymA, gymB, gymC]) await q.enqueue('bookings.cancel_notice', {}, at(gymId));
+    const worker = startJobsWorker(q, { concurrency: 4, pollMs: 2 });
+    try {
+      await until(async () => await count('bookings.cancel_notice', 'running') === 2);
+      await q.enqueue('charge', {}, at(gymD));
+      await until(async () => await count('charge', 'succeeded') === 1);
+      expect(await count('bookings.cancel_notice', 'pending')).toBe(1);
+    } finally { held.resolve(); await worker.stop(); }
+    expect(most()).toBeLessThanOrEqual(4);
+  });
+  it('keeps the default lane its slot while the batch and notices lanes are as full as each may go', async () => {
+    const { q, held, most } = slots();
+    await q.enqueue('batch', {}, at(gymA)); await q.enqueue('batch', {}, at(gymB));
+    const worker = startJobsWorker(q, { concurrency: 4, pollMs: 2 });
+    try {
+      await until(async () => await count('batch', 'running') === 2);
+      await q.enqueue('bookings.cancel_notice', {}, at(gymC)); await q.enqueue('bookings.cancel_notice', {}, at(gymD));
+      await q.enqueue('batch', {}, at(gymC));
+      await until(async () => await count('bookings.cancel_notice', 'running') === 1);
+      await q.enqueue('work', {}, at(gymD));
+      await until(async () => await count('work', 'succeeded') === 1);
+      await delay(50);
+      // Two batch jobs and one notice fill the three slots the two lanes share; the rest wait.
+      expect(await count('batch', 'running')).toBe(2);
+      expect(await count('bookings.cancel_notice', 'pending')).toBe(1);
+      expect(await count('batch', 'pending')).toBe(1);
+    } finally { held.resolve(); await worker.stop(); }
+    expect(most()).toBeLessThanOrEqual(4);
+  });
+  it('bounds each lane by its own cap within the slots it may take', async () => {
+    const { q, held } = slots();
+    for (const gymId of [gymA, gymB, gymC]) await q.enqueue('bookings.cancel_notice', {}, at(gymId));
+    // Six slots would let notices take four; their own cap of one holds them to one.
+    const worker = startJobsWorker(q, { concurrency: 6, noticeConcurrency: 1, pollMs: 2 });
+    try {
+      await until(async () => await count('bookings.cancel_notice', 'running') === 1);
+      await q.enqueue('charge', {}, at(gymD));
+      await until(async () => await count('charge', 'succeeded') === 1);
+      await delay(50);
+      expect(await count('bookings.cancel_notice', 'running')).toBe(1);
+    } finally { held.resolve(); await worker.stop(); }
+  });
+  it('refuses a batch or notices cap the other lanes would leave no room for', async () => {
+    const q = queue();
+    expect(() => startJobsWorker(q, { concurrency: 4, batchConcurrency: 4 })).toThrow('batchConcurrency must not exceed');
+    expect(() => startJobsWorker(q, { concurrency: 4, noticeConcurrency: 4 })).toThrow('noticeConcurrency must not exceed');
+    expect(() => startJobsWorker(q, { concurrency: 2, batchConcurrency: 2 })).toThrow('batchConcurrency must not exceed');
+    // One less than the worker's slots is allowed, and a single slot is shared by every lane.
+    await startJobsWorker(q, { concurrency: 4, batchConcurrency: 3, noticeConcurrency: 3, pollMs: 2 }).stop();
+    await startJobsWorker(q, { concurrency: 1, batchConcurrency: 1, noticeConcurrency: 1, pollMs: 2 }).stop();
   });
 });
 

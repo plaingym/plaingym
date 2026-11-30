@@ -101,14 +101,13 @@ export interface PostgresJobsOptions {
 export interface WorkerOptions {
   readonly concurrency?: number;
   /**
-   * Batch-lane jobs this process runs at once, at most `concurrency`. Default: one less than `concurrency` (at least
-   * one), so with two or more slots other jobs always keep one.
+   * Batch-lane jobs this process runs at once, at most (and by default) one less than `concurrency`, at least one; a
+   * larger value throws. With two or more slots, batch and notice jobs together take at most one less than
+   * `concurrency`, so the default lane keeps a slot; with three or more, each also leaves one slot to the other, so at
+   * most two less than `concurrency` run whatever this cap allows.
    */
   readonly batchConcurrency?: number;
-  /**
-   * Notices-lane jobs this process runs at once, at most `concurrency`. Default: one less than `concurrency` (at least
-   * one). With two or more slots, batch and notice jobs together also take at most one less than `concurrency`.
-   */
+  /** Notices-lane jobs this process runs at once, bounded like `batchConcurrency`. */
   readonly noticeConcurrency?: number;
   readonly pollMs?: number;
   readonly onError?: (error: unknown) => void;
@@ -889,11 +888,12 @@ export class PostgresJobs implements Jobs, JobRecovery {
     assertNoTransaction('jobs.start');
     if (this.#started) throw new Error('Worker already started');
     const concurrency = positive(options.concurrency ?? 4, 'concurrency');
-    // With a single slot, batch work has to share it.
-    const batchSlots = positive(options.batchConcurrency ?? Math.max(1, concurrency - 1), 'batchConcurrency');
-    if (batchSlots > concurrency) throw new Error('batchConcurrency must not exceed concurrency');
-    const noticeSlots = positive(options.noticeConcurrency ?? Math.max(1, concurrency - 1), 'noticeConcurrency');
-    if (noticeSlots > concurrency) throw new Error('noticeConcurrency must not exceed concurrency');
+    // With a single slot, batch work has to share it; otherwise the default lane always keeps one.
+    const laneLimit = Math.max(1, concurrency - 1);
+    const batchSlots = positive(options.batchConcurrency ?? laneLimit, 'batchConcurrency');
+    if (batchSlots > laneLimit) throw new Error('batchConcurrency must not exceed one less than concurrency (at least one)');
+    const noticeSlots = positive(options.noticeConcurrency ?? laneLimit, 'noticeConcurrency');
+    if (noticeSlots > laneLimit) throw new Error('noticeConcurrency must not exceed one less than concurrency (at least one)');
     const pollMs = positive(options.pollMs ?? 1000, 'pollMs');
     if (this.#schedules.size && !this.#listGyms) throw new Error('Scheduled jobs require a tenancy listGyms provider');
     this.#started = true;
@@ -913,10 +913,18 @@ export class PostgresJobs implements Jobs, JobRecovery {
           if (!paused && minute !== scheduledMinute) { scheduledMinute = minute; await this.scheduleDue(); }
           while (!paused && !abort.signal.aborted && running.size < concurrency) {
             // Across gyms, batch and notice jobs could otherwise fill every slot and hold up the others' webhooks and
-            // promotions: with two or more slots, together they leave one for the default lane.
-            const shared = concurrency < 2 || batchRunning + noticesRunning < concurrency - 1;
-            const claim = await this.#claim({ batch: shared && batchRunning < batchSlots,
-              notices: shared && noticesRunning < noticeSlots });
+            // promotions: with two or more slots, together they leave one for the default lane. With three or more,
+            // each of the two also keeps a slot the other can't take, so one gym's batch work never holds every
+            // gym's notices, nor the reverse.
+            const budget = concurrency - 1;
+            const batchFree = concurrency < 3
+              ? concurrency < 2 || batchRunning + noticesRunning < budget
+              : batchRunning + Math.max(noticesRunning, 1) < budget;
+            const noticesFree = concurrency < 3
+              ? batchFree
+              : noticesRunning + Math.max(batchRunning, 1) < budget;
+            const claim = await this.#claim({ batch: batchFree && batchRunning < batchSlots,
+              notices: noticesFree && noticesRunning < noticeSlots });
             if (!claim) break;
             const batch = this.#batch.has(claim.row.name), notice = this.#notices.has(claim.row.name);
             if (batch) batchRunning++;

@@ -182,7 +182,8 @@ an optional plain text note and the chosen `channels` (`email`, `sms`, or both).
 Its job key is `schedule-cancel-notice:<scope>`. The job runs in the queue's notices lane
 (`infra/jobs/README.md`, Notices lane), so a slow mail server holding it never holds the gym's
 waitlist promotions, and the gym's batch work (an announcement send, a charge run) holds it
-only when the worker's slots shared by batch and notice jobs are full. The scope is the session ID, or
+only when the worker's slots shared by batch and notice jobs are full, which batch work
+alone never does with three or more slots. The scope is the session ID, or
 `<sessionId>.<round>` for a cancellation after the session's `round`th restore: such a
 payload carries `round` (a positive integer, in both stored shapes), and one without it is
 round 0. A never-restored session's job key, delivery keys, digests and payloads are
