@@ -113,12 +113,11 @@ lesson forms show a message naming the signer fields for either refusal (and for
 the same refusals from the signing step), instead of the generic failure.
 Both scripts also refuse a signer whose name, or a guardian's relationship, is
 empty or only spaces before posting anything, with the same message naming the
-signer fields.
-`signers` is optional: an admission without it (a
-drop-in or private lesson page loaded before the field existed) is admitted as
-before, and its signers are checked when it is used. The staff notice
-collapses any run of whitespace in a stored value to one space, so each value
-stays on its own line.
+signer fields. The join page's script does the same before it reads the
+signatures. `signers` is optional: an admission without it (a drop-in or private
+lesson page loaded before the field existed) is admitted as before, and its
+signers are checked when it is used. The staff notice collapses any run of
+whitespace in a stored value to one space, so each value stays on its own line.
 Staff reads show a stored household address that doesn't parse as empty rather
 than failing the list.
 

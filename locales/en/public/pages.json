@@ -37,7 +37,7 @@
   "failed": "We could not send your request. Check your details and try again, or contact the gym.",
   "conflict": "The waivers have changed. Reload this page and review the current documents.",
   "signatureRequired": "Please draw or choose a signature image for each document.",
-  "signerRefused": "Check each signer's full name and relationship: remove line breaks and special formatting characters, and keep a name to 200 characters and a relationship to 100.",
+  "signerRefused": "Check each signer's full name and relationship: enter a name, and a relationship when a parent or guardian signs; remove line breaks and special formatting characters; and keep a name to 200 characters and a relationship to 100.",
   "guardianRequired": "A parent or legal guardian must sign for participants under 18. Under Who is signing?, choose I am the parent or legal guardian and enter your name and relationship.",
   "busy": "Sending your request…",
   "unavailable": "Please contact the gym to arrange your visit.",

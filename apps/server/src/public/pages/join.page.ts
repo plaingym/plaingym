@@ -99,7 +99,8 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
     h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
     h('button', { type: 'submit', class: button }, plan.signupFeeCents === 0 && (plan.trialDays > 0 || plan.amountCents === 0)
       ? text(plan.amountCents > 0 ? 'submitCard' : 'submitFree') : text('submit')),
-    ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))));
+    ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+    h('span', { hidden: true, 'data-message': 'signerRefused' }, input.t('public/pages:signerRefused')));
   const summary = h('section', { class: panel }, ...price(input, plan), h('p', null, text('formHelp')),
     h('p', { class: 'text-sm text-muted-foreground' }, text(plan.amountCents === 0 ? 'dueTodayFree' : plan.trialDays > 0 ? 'dueTodayTrial' : 'dueToday')));
   const feedback = input.errors?.length ? h('section', { role: 'alert', tabindex: -1, autofocus: true, class: panel }, h('p', null, text('checkDetails')),

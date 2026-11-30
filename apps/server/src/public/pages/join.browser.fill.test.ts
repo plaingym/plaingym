@@ -98,3 +98,46 @@ describe('one person fills their name from the contact name', () => {
     expect(values('member-0-firstName', 'member-0-lastName', 'waiver-0-0-name')).toEqual(['Autofilled', 'Lee', 'Ann Lee']);
   });
 });
+
+describe('a blank signer on the join form', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const signerText = t('public/pages:signerRefused');
+  const signatureText = t('public/join:signatureRequired');
+  /** Loads the form, fills everything but the signature with the given signer details, and submits it. */
+  function fill(kind: 'self' | 'guardian', name: string, relationship: string) {
+    load();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    field('contactName').value = 'Ann Lee';
+    field('email').value = 'ann@example.test';
+    field('member-0-firstName').value = 'Ann';
+    field('member-0-lastName').value = 'Lee';
+    field('member-0-dateOfBirth').value = '1990-01-02';
+    document.querySelector<HTMLSelectElement>('select[name="waiver-0-0-kind"]')!.value = kind;
+    field('waiver-0-0-name').value = name;
+    field('waiver-0-0-relationship').value = relationship;
+    field('waiver-0-0-consent').checked = true;
+    document.querySelector<HTMLFormElement>('form[data-join-form]')!.requestSubmit();
+    return { fetch, feedback: () => document.getElementById('feedback')!.textContent };
+  }
+
+  it.each([['an empty guardian relationship', 'guardian', 'Ann Lee', ''], ['a guardian relationship of only spaces', 'guardian', 'Ann Lee', '   '],
+    ['a name of only spaces', 'self', '   ', '']] as const)('names the signer fields for %s before posting anything', async (_label, kind, name, relationship) => {
+    const f = fill(kind, name, relationship);
+    await vi.waitFor(() => expect(f.feedback()).toBe(signerText));
+    expect(f.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([['a named guardian with a relationship', 'guardian', 'Mother'], ['a self signer with no relationship', 'self', '']] as const)(
+    'goes on to the signature check for %s', async (_label, kind, relationship) => {
+    const f = fill(kind, 'Ann Lee', relationship);
+    await vi.waitFor(() => expect(f.feedback()).toBe(signatureText));
+    expect(f.fetch).not.toHaveBeenCalled();
+  });
+
+  it('gives the join page the shared signer message, which also says to fill both fields in', () => {
+    load();
+    expect(document.querySelector('[data-message="signerRefused"]')!.textContent).toBe(signerText);
+    expect(signerText).toContain('enter a name, and a relationship when a parent or guardian signs');
+  });
+});

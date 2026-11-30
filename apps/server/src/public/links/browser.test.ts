@@ -200,3 +200,32 @@ it('says failed when the page read after a refused keep fails', async () => {
   expect(f.feedback.textContent).toBe('failed');
   expect(document.querySelector('[data-keep-card]')).not.toBeNull();
 });
+/** A signing page with an uploaded signature file, filled with the signer details and submitted. */
+function signing(kind: 'self' | 'guardian', name: string, relationship: string) {
+  const f = fixture('sign_waiver');
+  document.body.insertAdjacentHTML('beforeend', '<form data-waiver data-template="t" data-version="1"><select name="kind"><option value="self">Self</option><option value="guardian">Guardian</option></select>'
+    + '<input name="name"><label data-relationship hidden><input name="relationship"></label><canvas></canvas><button type="button" data-clear-signature>Clear</button><input name="image" type="file">'
+    + '<button type="submit">Sign</button></form><span hidden data-message="signerRequired">signerRequired</span><span hidden data-message="signatureRequired">signatureRequired</span>');
+  document.querySelector<HTMLSelectElement>('[name="kind"]')!.value = kind;
+  document.querySelector<HTMLInputElement>('[name="name"]')!.value = name;
+  document.querySelector<HTMLInputElement>('[name="relationship"]')!.value = relationship;
+  Object.defineProperty(document.querySelector('[name="image"]')!, 'files', { value: [new File(['png'], 'signature.png', { type: 'image/png' })] });
+  linkBrowser();
+  document.querySelector<HTMLFormElement>('form[data-waiver]')!.requestSubmit();
+  return f;
+}
+it.each([['a name of only spaces', 'self', '   ', ''], ['an empty guardian relationship', 'guardian', 'Pat Payer', ''],
+  ['a guardian relationship of only spaces', 'guardian', 'Pat Payer', '  ']] as const)('says to enter the signer details for %s before uploading anything', async (_label, kind, name, relationship) => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as unknown as CanvasRenderingContext2D);
+  const f = signing(kind, name, relationship);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.feedback.textContent).toBe('signerRequired');
+  expect(f.fetch).not.toHaveBeenCalled();
+  context.mockRestore();
+});
+it('starts the upload once the signer details are filled in, and never reads a self signer\'s relationship', () => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as unknown as CanvasRenderingContext2D);
+  expect(signing('self', 'Pat Payer', '').feedback.textContent).toBe('busy');
+  expect(signing('guardian', 'Pat Payer', 'Mother').feedback.textContent).toBe('busy');
+  context.mockRestore();
+});

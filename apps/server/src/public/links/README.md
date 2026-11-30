@@ -104,10 +104,12 @@ excluding retired families. The shared waiver-service check also governs onboard
 Onboarding keeps the link active until every current document
 for its household members is signed and its card setup is confirmed.
 
-Images are uploaded only on submitting a signature. A failed sign or an abandoned
-request can still leave an unsigned image. The waiver area's daily image sweep
-marks those once they are unreferenced and past their grace period; this page
-does not delete potentially signed images.
+The signing form refuses a signer name of only spaces, or a guardian's empty
+relationship, before it uploads the signature. Images are uploaded only on
+submitting a signature. A failed sign or an abandoned request can still leave an
+unsigned image. The waiver area's daily image sweep marks those once they are
+unreferenced and past their grace period; this page does not delete potentially
+signed images.
 
 ## Checkout and completion
 

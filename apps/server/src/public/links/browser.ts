@@ -158,6 +158,9 @@ export function linkBrowser() {
       event.preventDefault();
       const button = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
       if (!drawn && !file.files?.length) { say('signatureRequired'); return; }
+      const name = form.querySelector<HTMLInputElement>('[name="name"]')!.value.trim();
+      // A blank name or guardian relationship would be refused after the upload with the generic failure: check them first.
+      if (!name || (kind.value === 'guardian' && !relationship.value.trim())) { say('signerRequired'); return; }
       void busy(button, async () => {
         const member = purpose === 'onboarding' ? { memberId: form.dataset.member } : {};
         if (!uploaded) {
@@ -169,7 +172,6 @@ export function linkBrowser() {
           const result = await call('/signature-images', { ...member, pngBase64: dataUrl.split(',')[1] });
           uploaded = result.data;
         }
-        const name = form.querySelector<HTMLInputElement>('[name="name"]')!.value.trim();
         await call(purpose === 'onboarding' ? '/waivers' : '', { ...member, ...uploaded,
           templateId: form.dataset.template, templateVersion: Number(form.dataset.version), consent: true,
           signer: kind.value === 'guardian' ? { kind: 'guardian', name, relationship: relationship.value.trim() } : { kind: 'self', name } });

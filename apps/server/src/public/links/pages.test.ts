@@ -115,6 +115,7 @@ describe('signed-link presentation and return receipts', () => {
     expect(page).toContain('parent or guardian must sign'); expect(page).not.toContain('value="self"');
     expect(page).toContain('viewport'); expect(page).toContain('/source'); expect(page).toContain('<span class="sr-only">Version </span>'); expect(page).toContain('min-h-11');
     expect(page).toContain('Finish and clear screen'); expect(page).not.toContain('public/links:');
+    expect(page).toContain('data-message="signerRequired">' + messages.signerRequired.replaceAll("'", '&#39;') + '</span>');
   });
   it('passes the page translator to the footer version label', () => {
     const probe = createTranslator({ 'public/links': messages, 'shell/shell': { ...shellMessages, versionPrefix: 'Probe' } });

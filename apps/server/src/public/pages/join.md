@@ -42,7 +42,9 @@ configured (or checking it fails, which returns 503 on `/join` and logs
 `join.payments_read_failed` with the gym ID and error name), or the gym has no
 current document or more than eight. With one person
 and the script on, the first and last name and each signer name start from the
-contact name and stay editable.
+contact name and stay editable. With the script on, a signer name of only spaces
+or a guardian's empty relationship shows a message naming the signer fields
+before anything is posted.
 
 A native submission refused before its admission is stored redisplays the form
 with typed contact, member and signer details and any discount code. It names

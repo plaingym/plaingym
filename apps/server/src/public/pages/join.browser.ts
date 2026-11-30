@@ -99,6 +99,12 @@ export const joinBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
       const phone = formPhone(form, fields);
       const contact = { name: value('contactName'), email: value('email'), ...(phone ? { phone } : {}) };
+      // A blank name or guardian relationship would be refused by the contract with the generic message: name the signer fields instead, before anything is read or posted.
+      const blankSigner = [...form.querySelectorAll('[data-member]')].some((fieldset, i) => [...fieldset.querySelectorAll('[data-waiver]')].some((_waiver, j) => {
+        const prefix = 'waiver-' + i + '-' + j;
+        return !value(prefix + '-name').trim() || (value(prefix + '-kind') === 'guardian' && !value(prefix + '-relationship').trim());
+      }));
+      if (blankSigner) throw new Error('signerRefused');
       const members = await Promise.all([...form.querySelectorAll('[data-member]')].map(async (fieldset, i) => ({
         member: { firstName: value('member-' + i + '-firstName'), lastName: value('member-' + i + '-lastName'), dateOfBirth: value('member-' + i + '-dateOfBirth') },
         signatures: await Promise.all([...fieldset.querySelectorAll('[data-waiver]')].map(async (waiver, j) => {
