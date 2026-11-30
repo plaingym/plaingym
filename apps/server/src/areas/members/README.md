@@ -241,6 +241,12 @@ also revokes active cards, clears the local Stripe customer ID and holds open an
 past-due invoices for review. It records `billing.invoice.held` with reason
 `household_anonymized` for each, including invoices already held, so unpaid join
 cleanup keeps the join regardless of whether the runner held its invoice first.
+For each held invoice that stores a Checkout session it queues
+`members.erasure.release_checkout` (key
+`release-checkout:<household erasure audit ID>:<invoice ID>`, 12 attempts, no
+delay), which expires that session at Stripe and clears it from the invoice as
+recording a cash payment does, unless by then the invoice stores another session
+or can't be paid; the invoice stays held.
 `eraseMember` takes the job queue and the gym's
 timezone as a required argument and inserts every cleanup job in the erasure
 transaction, so the erasure and its jobs commit or roll back together:
@@ -252,7 +258,8 @@ when it cleared a customer ID, `members.erasure.redact_customer` carrying that I
 (key `redact:<household erasure audit ID>`, 12 attempts, a one-minute delay). It returns `files`,
 `revokedCards` and `erasedCustomerId` (the cleared Stripe customer ID) for an
 immediate attempt after commit. The runtime passes the billing detach callback,
-the customer redaction callback (`Payments.redactCustomer`), the billing email callback (`Payments.clearCustomerEmail`), file storage and the
+the customer redaction callback (`Payments.redactCustomer`), the billing email callback (`Payments.clearCustomerEmail`), the
+Checkout release callback (the payment service's `releaseStoredCheckout`, as the system), file storage and the
 job queue (required) through `configureMembers`; without a queue the erasure route
 refuses with `unavailable` before changing anything. After commit the route
 detaches each card, redacts the customer and marks the files deleted, each attempt
@@ -438,7 +445,7 @@ Actual deletion remains the storage subsystem's backup-aware sweep.
 
 ## Composition
 
-The runtime calls `configureMembers({ pinSecret, uploadsFor, clock, detachCard, redactCustomer, clearBillingEmail, billingEmailSecret, jobs })` and registers
+The runtime calls `configureMembers({ pinSecret, uploadsFor, clock, detachCard, redactCustomer, clearBillingEmail, releaseCheckout, billingEmailSecret, jobs })` and registers
 `createMemberPhotoJobs(uploadsFor)` with the worker, using its gym-scoped uploads
 resolver. Until `configureMembers` runs (or when a test passes its own service without
 storage), photo operations and setting a nonempty PIN fail closed. The web feature

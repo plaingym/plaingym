@@ -8,7 +8,7 @@ import { route, type JobRegistration } from '../../core/registry.js';
 import { logError, logInfo } from '../../core/log.js';
 import { readJsonBody } from '../../core/errors.js';
 import type { RequestContext } from '../../core/context.js';
-import { createMembersService, type MembersService } from './members.js';
+import { createMembersService, releaseErasedCheckoutJob, type MembersService } from './members.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
@@ -49,6 +49,8 @@ type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymI
    * or email. The redaction job passes the erasure and marker a daily check job names, so a linked skip settles that job's marker.
    */
   redactCustomer?: (gymId: string, customerId: string, job?: { erasure?: string | undefined; marker?: string | undefined }) => Promise<void>;
+  /** Expires the Checkout an erased household's held invoice still stores (the payment service's `releaseStoredCheckout`, as the system). */
+  releaseCheckout?: (gymId: string, invoiceId: string, sessionId: string) => Promise<unknown>;
   /** Gym-scoped Payments.clearCustomerEmail; the job checks the local household link before calling it. */
   clearBillingEmail?: ClearBillingEmail;
   /** Cancels the erased member's upcoming private lessons; the runtime's private lesson cancellation by default. */
@@ -62,6 +64,7 @@ export { redactCustomerJob, releaseErasedFilesJob };
  * payloads named it.
  */
 const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional(), marker: c.idSchema.optional() });
+const releaseCheckoutPayload = z.object({ invoiceId: c.idSchema, sessionId: z.string().min(1) });
 /** StripePayments' refusal for a customer or method with no gym tag (a deleted customer is not untagged): a people CSV linked it untagged, and the detach job adopts it. */
 const untaggedRefusal = (error: unknown) =>
   [error, (error as { cause?: unknown } | null)?.cause].some(value => value instanceof PaymentObjectUntagged);
@@ -76,9 +79,9 @@ export function configureMembers(options: ErasureOptions & { pinSecret: Househol
 /**
  * The erasure's retries: redaction of an erased household's provider customer (the payload carries the ID the erasure
  * cleared) and the release of the erased member's files (the payload carries their keys). Card detaches use the billing
- * area's `billing.payments.detach` job.
+ * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service.
  */
-export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs'> & { scope?: typeof forGym; uploadsFor?: MemberUploads }): readonly JobRegistration[] {
+export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads }): readonly JobRegistration[] {
   return [{ id: redactCustomerJob, async handler(payload, ctx) {
     const { customerId, erasure, marker } = redactPayload.parse(payload);
     const redact = (supplied ?? configured)?.redactCustomer;
@@ -95,6 +98,12 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
     const uploadsFor = (supplied ?? configured)?.uploadsFor;
     if (!uploadsFor) throw new Error('Erased file release is not configured');
     await releaseErasedFiles(payload, ctx.gymId, uploadsFor);
+  } },
+  { id: releaseErasedCheckoutJob, async handler(payload, ctx) {
+    const { invoiceId, sessionId } = releaseCheckoutPayload.parse(payload);
+    const release = (supplied ?? configured)?.releaseCheckout;
+    if (!release) throw new Error('Checkout release is not configured');
+    await release(ctx.gymId, invoiceId, sessionId);
   } },
   // Customers erased before the redaction covered every field are queued once each (a marker audit keeps a rerun quiet), then
   // the same check keeps every later erasure's redaction from being lost with an exhausted job. It needs no start-up wiring.

@@ -132,6 +132,15 @@ export function createPaymentService(options: PaymentOptions = {}) {
   }
   return {
     ...mutations, getInvoice,
+    /**
+     * Expires the Checkout an open or past-due invoice still stores as `sessionId` and reconciles it, as recording a cash
+     * payment does; `none` when the invoice can't be paid or stores no session or another one.
+     */
+    async releaseStoredCheckout(context: MutationContext, invoiceId: string, sessionId: string): Promise<'none' | 'released' | 'paid' | 'changed' | 'processing'> {
+      const invoice = await scope(context.gymId, tx => loadInvoice(tx, invoiceId));
+      if (!['open', 'past_due'].includes(invoice.status) || invoice.checkoutSessionId !== sessionId) return 'none';
+      return releaseCheckout(context.gymId, invoiceId, sessionId, await providerFor(context.gymId), reconciliation, scope, context);
+    },
     async voidInvoice(context: MutationContext, invoiceId: string, input: c.VoidInvoiceRequest) {
       const request = c.voidInvoiceRequestSchema.parse(input);
       const unpaid = (status: string) => ['open', 'past_due'].includes(status);

@@ -41,6 +41,9 @@ the invoice lock, so cash works immediately without a webhook. A cancellation or
 expiry that reveals success pays the invoice and refuses cash as already paid.
 Pending and processing attempts block cash, and an expiry that finds a bank debit
 left the invoice processing refuses cash and void with `pending_attempt`. Unavailable Stripe blocks any required release.
+`releaseStoredCheckout(context, invoiceId, sessionId)` releases, the same way, the
+session an open or past-due invoice still stores, and does nothing for another
+session; a member erasure's job uses it for the household's held invoices.
 The `checkout.session.expired` webhook also clears the session and reservation of
 the open or past-due invoice that stores that exact session; an older session's
 event leaves a newer one in place. That webhook can clear the session between

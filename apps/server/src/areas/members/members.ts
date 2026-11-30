@@ -29,6 +29,9 @@ import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-op
 /** The queue and gym timezone an erasure's cleanup jobs are inserted with. */
 export interface ErasureQueue { jobs: Pick<Jobs, 'enqueue'>; timezone: string }
 
+/** Expires the Checkout a held invoice of an erased household still stores, after the erasure commits (payload `{ invoiceId, sessionId }`). */
+export const releaseErasedCheckoutJob = 'members.erasure.release_checkout';
+
 // Deliberate projections keep medical notes and credentials out of every normal roster.
 const memberFields = { id: members.id, householdId: members.householdId, firstName: members.firstName,
   phoneE164: members.phoneE164, smsNoticesConsentAt: members.smsNoticesConsentAt, smsNoticesConsentSource: members.smsNoticesConsentSource,
@@ -224,8 +227,8 @@ export function createMembersService(options: MembersOptions = {}) {
       });
     },
     /**
-     * Erases a member's personal data. Every cleanup outside the database (each revoked card's detach, the released files and
-     * the provider customer's redaction) is queued in the erasure's own transaction, so the queue is required: the erasure and
+     * Erases a member's personal data. Every cleanup outside the database (each revoked card's detach, each held invoice's
+     * stored Checkout, the released files and the provider customer's redaction) is queued in the erasure's own transaction, so the queue is required: the erasure and
      * its retries commit or roll back together. Returns the released storage keys, revoked cards and erased provider customer
      * for an immediate attempt after commit.
      */
@@ -291,6 +294,7 @@ export function createMembersService(options: MembersOptions = {}) {
         await forgetUnheldSmsOptOut(tx, before.phoneE164);
         if (last) await forgetUnheldSmsOptOut(tx, home.phoneE164);
         const revokedCards: { id: string; processorId: string }[] = [];
+        const releases: { invoiceId: string; sessionId: string }[] = [];
         if (last) {
           // Checkout locks its signed link before its invoice. Revoke household links in that order too.
           await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.householdId, home.id), isNull(signedLinks.revokedAt)));
@@ -300,9 +304,10 @@ export function createMembersService(options: MembersOptions = {}) {
           for (const card of revokedCards) await audit(tx, context, 'billing.card.revoked', 'payment_method', card.id);
           // Record erasure's hold even if the runner already held the invoice, so join cleanup keeps it.
           const held = await tx.update(invoices).set({ needsReview: true }).where(and(eq(invoices.householdId, home.id),
-            inArray(invoices.status, ['open', 'past_due']))).returning({ id: invoices.id });
+            inArray(invoices.status, ['open', 'past_due']))).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,
             undefined, { reason: 'household_anonymized' });
+          for (const invoice of held) if (invoice.checkoutSessionId) releases.push({ invoiceId: invoice.id, sessionId: invoice.checkoutSessionId });
           await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id));
         }
         await audit(tx, context, 'member.anonymized', 'member', id);
@@ -331,6 +336,9 @@ export function createMembersService(options: MembersOptions = {}) {
         for (const card of revokedCards) await cleanup.jobs.enqueue(detachJob, { paymentMethodId: card.id, redactBillingDetails: true,
           ...(typeof billing?.customerId === 'string' && billing.customerId ? { customerId: billing.customerId } : {}) },
           { ...queued, idempotencyKey: `detach:${card.id}`, runAt: new Date(now.getTime() + 60_000) }, transaction);
+        // A held invoice's stored Checkout stays payable at Stripe until it is expired, after commit; the job reads the invoice again.
+        for (const release of releases) await cleanup.jobs.enqueue(releaseErasedCheckoutJob, release,
+          { ...queued, idempotencyKey: `release-checkout:${erasure.id}:${release.invoiceId}` }, transaction);
         const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
         await queueReleasedFiles(transaction, cleanup, files, `release:${id}`, now);
         return { member: member(row), householdId: home.id, householdErased: last, freedSessionIds, revokedCards, erasedCustomerId: last ? billing?.customerId ?? null : null, files };

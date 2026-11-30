@@ -468,16 +468,18 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   const memberships = createMembershipService({ clock, settings, onAssigned: runner.onAssigned });
   configureMemberships(memberships, { assigned: runner.collectAssigned });
   const detachCard = async (gymId: string, id: string, options?: DetachOptions) => (await requirePayments(gymId)).detachPaymentMethod(id, options);
-  // Household PINs use the gym's random key; member photos use the gym's file storage. Erasure
-  // detaches a household's revoked cards through the same callback and durable job as card removal, and
-  // redacts the erased household's Stripe customer (name and email) with its own retrying job. The guard skips a
-  // customer a household of the gym links again and audits each redaction.
-  configureMembers({ pinSecret: gymKey, billingEmailSecret: config.secret, uploadsFor: uploads.forGym, clock, detachCard, jobs: queue,
-    redactCustomer: guardRedaction(async (gymId, customerId) => (await requirePayments(gymId)).redactCustomer(customerId), { clock }),
-    clearBillingEmail: async (gymId, customerId, options) => (await requirePayments(gymId)).clearCustomerEmail(customerId, options) });
   const payments = createPaymentService({ settings, clock, jobs: queue, recovery: queue, paymentsFor,
     transitions: billing.transitions, runner, detachCard });
   configurePayments(payments);
+  // Household PINs use the gym's random key; member photos use the gym's file storage. Erasure
+  // detaches a household's revoked cards through the same callback and durable job as card removal, and
+  // redacts the erased household's Stripe customer (name and email) with its own retrying job. The guard skips a
+  // customer a household of the gym links again and audits each redaction. A held invoice's stored Checkout is
+  // expired through the payment service.
+  configureMembers({ pinSecret: gymKey, billingEmailSecret: config.secret, uploadsFor: uploads.forGym, clock, detachCard, jobs: queue,
+    redactCustomer: guardRedaction(async (gymId, customerId) => (await requirePayments(gymId)).redactCustomer(customerId), { clock }),
+    clearBillingEmail: async (gymId, customerId, options) => (await requirePayments(gymId)).clearCustomerEmail(customerId, options),
+    releaseCheckout: (gymId, invoiceId, sessionId) => payments.releaseStoredCheckout({ gymId, actor: { kind: 'system' } }, invoiceId, sessionId) });
   // A zero-total pack sale settles at once through the publishing transitions, so its credits are granted without waiting for the hourly sweep.
   configurePackSales(createPackSalesService({ clock, settings, transitions: billing.transitions }));
   const privatePackSales = createPrivatePackSalesService({ clock, settings, transitions: billing.transitions });

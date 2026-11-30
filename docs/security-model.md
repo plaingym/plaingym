@@ -909,9 +909,12 @@ Old versions and documents referenced by signatures remain retained after retire
   them counts as cleared; no member data goes in the write. Methods tagged for another
   gym are skipped with an identifier-only warning. Tax-ID and payment-method cleanup
   are both attempted, and a method error does not block later methods; the first error
-  is rethrown for retry after cleanup. Every retry job of an erasure (each
-  revoked card's detach, the release of the erased photo and signature images, and
-  the customer redaction) commits in the same transaction as the erasure, so a
+  is rethrown for retry after cleanup. The household's open and past-due invoices
+  are held for review, and the Checkout session a held invoice still stores is
+  expired at Stripe by a retrying job after commit, unless by then the invoice
+  stores another session or can't be paid. Every retry job of an erasure (each revoked card's detach, each held
+  invoice's stored Checkout, the release of the erased photo and signature images,
+  and the customer redaction) commits in the same transaction as the erasure, so a
   crash or a later failure cannot lose a retry between clearing the local data and
   queuing it; an erasure never runs without the job queue. Provider and storage
   calls run after commit, and waitlist promotion for the freed places runs last.
