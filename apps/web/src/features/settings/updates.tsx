@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parseResponse } from '../../lib/response.js';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { autoUpdateContracts, autoUpdateSettingsResponseSchema, type AutoUpdateSettings } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -14,7 +14,7 @@ import { channelLabel } from '../health/update-banner.js';
 
 const text = (key: string, values?: Record<string, string>) => t('health/auto-update:' + key, values);
 export const autoUpdateKey = ['settings', 'auto-update'] as const;
-type Notice = 'saving' | 'saved' | 'failed' | 'changed' | null;
+type Notice = 'saving' | 'saved' | 'failed' | 'changed' | 'changedUnread' | null;
 
 /** The start hours the owner can pick: the three-hour window from each ends by midnight. */
 const windowStarts = Array.from({ length: 22 }, (_, hour) => hour);
@@ -34,6 +34,8 @@ export function AutoUpdateSettings() {
     if (!result.response.ok) throw new Error('The update setting request failed');
     return parseResponse(autoUpdateSettingsResponseSchema, result.data).data;
   } });
+  // After another owner's change whose read failed, the first read that works does show their choice.
+  useEffect(() => { if (query.isSuccess) setNotice(current => current === 'changedUnread' ? 'changed' : current); }, [query.isSuccess]);
   // The nightly channel installs more than patch releases by itself: its own words for the switch, its window and the summary.
   const channelText = (key: 'section.label' | 'section.description' | 'section.windowHelp') =>
     text(query.data?.channel === 'nightly' ? `${key}Nightly` : key);
@@ -48,6 +50,7 @@ export function AutoUpdateSettings() {
         // Another owner saved first: show their choice rather than overwriting it.
         setNotice('changed');
         await cache.invalidateQueries({ queryKey: autoUpdateKey });
+        if (cache.getQueryState(autoUpdateKey)?.status === 'error') setNotice('changedUnread');
         return;
       }
       if (!result.response.ok) throw new Error('The update setting save failed');
@@ -69,12 +72,12 @@ export function AutoUpdateSettings() {
             <p className="text-muted-foreground">{text(query.data.channel === 'nightly' ? 'section.channelNightly' : 'section.channelStable')}</p>
           </div>
           <CheckboxField label={channelText('section.label')} checked={query.data.enabled}
-            disabled={notice === 'saving' || query.isFetching || !query.data.available}
+            disabled={notice === 'saving' || notice === 'changedUnread' || query.isFetching || !query.data.available}
             onChange={(event) => void save(query.data, { enabled: event.target.checked })}/>
           <div className="grid min-w-0 gap-2 sm:max-w-xs">
             <Label htmlFor={windowId}>{text('section.window')}</Label>
             <Select id={windowId} value={String(query.data.windowStart)} aria-describedby={windowId + '-help'}
-              disabled={notice === 'saving' || query.isFetching || !query.data.available}
+              disabled={notice === 'saving' || notice === 'changedUnread' || query.isFetching || !query.data.available}
               onChange={(event) => void save(query.data, { windowStart: Number(event.target.value) })}>
               {windowStarts.map(hour => <option key={hour} value={String(hour)}>
                 {text('section.windowOption', { start: clockHour(hour), end: clockHour(hour + 3) })}</option>)}
@@ -84,6 +87,7 @@ export function AutoUpdateSettings() {
           <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
             {notice === 'saving' ? text('section.saving') : notice === 'saved' ? text('section.saved') : notice === 'changed' ? text('section.changed') : ''}
           </p>
+          {notice === 'changedUnread' && <ErrorState title={text('section.changedUnread')} message={text('section.changedUnreadHelp')} onRetry={() => void query.refetch()}/>}
           {notice === 'failed' && <Alert variant="error" focusOnReveal>{text('section.saveFailed')}</Alert>}
         </>}
   </div>;

@@ -122,6 +122,26 @@ describe('Settings → Updates', () => {
     await waitFor(async () => expect((await toggle()).checked).toBe(false));
     expect(client.PUT).toHaveBeenCalledTimes(1);
   });
+  it('says another owner\'s change couldn\'t be loaded, and keeps the controls disabled until it is', async () => {
+    const user = userEvent.setup();
+    section();
+    const box = await toggle();
+    stored = { ...stored, enabled: false, revision: 2 };
+    client.GET.mockResolvedValueOnce(reply(500));
+    await user.click(box);
+    expect(await screen.findByText("Someone else changed this setting, and it couldn't be loaded again")).toBeDefined();
+    expect(screen.getByText("The switch and the window may not show their choice yet, so they're disabled until it loads.")).toBeDefined();
+    expect(screen.queryByText('Someone else changed this setting. It now shows their choice.')).toBeNull();
+    expect((await toggle()).checked).toBe(true);
+    expect((await toggle()).disabled).toBe(true);
+    expect((screen.getByRole('combobox', { name: 'Nightly update window' }) as HTMLSelectElement).disabled).toBe(true);
+    expect(client.PUT).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Someone else changed this setting. It now shows their choice.')).toBeDefined();
+    await waitFor(async () => expect((await toggle()).checked).toBe(false));
+    expect((await toggle()).disabled).toBe(false);
+    expect(screen.queryByText("Someone else changed this setting, and it couldn't be loaded again")).toBeNull();
+  });
   it('says so when a save fails and keeps the saved value', async () => {
     client.PUT.mockResolvedValue(reply(500));
     const user = userEvent.setup();

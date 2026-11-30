@@ -47,7 +47,7 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
         {!householdId && <>
           <Autocomplete label={text('searchHousehold')} query={search} value={chosen} onQueryChange={setSearch} onChange={setChosen}
             options={(homes.data?.data ?? []).map(home => ({ id: home.id, label: home.name }))} loading={homes.isPending} required />
-          {homes.isPending && <LoadingState/>}{homes.isError && <ErrorState onRetry={() => void homes.refetch()}/>}
+          {homes.isPending && <LoadingState/>}{homes.isError && !homes.data && <ErrorState onRetry={() => void homes.refetch()}/>}
           <p className="text-sm text-muted-foreground">{text('householdSearchHelp')}</p>
         </>}
         {custom && <Label className="block">{text('source')}<Select value={source} onChange={event => setSource(event.target.value)}><option value="charge_type">{text('chargeType')}</option><option value="custom">{text('custom')}</option></Select></Label>}

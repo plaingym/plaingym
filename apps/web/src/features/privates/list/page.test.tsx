@@ -125,6 +125,28 @@ describe('private lessons list', () => {
     await userEvent.click(within(item('Robin Lee1')).getByRole('button', { name: 'Mark Robin Lee1 no-show' }));
     expect(await screen.findByText('This lesson hasn\'t started yet.')).toBeDefined();
   });
+  it('says the list couldn\'t be loaded again after a mark whose read fails, and offers no mark or cancel until it loads', async () => {
+    const started = booking(1, { startsAt: new Date(now.getTime() - hours(0.5)).toISOString() });
+    const client = fixture([started]);
+    mount(client);
+    await screen.findByText('Student: Robin Lee1');
+    client.mark.mockRejectedValueOnce(new ApiError(409, 'conflict', ['revision_conflict']));
+    client.list.mockRejectedValueOnce(new Error('offline'));
+    await userEvent.click(within(item('Robin Lee1')).getByRole('button', { name: 'Mark Robin Lee1 attended' }));
+    await screen.findByText("The list couldn't be loaded again");
+    expect(screen.getByText('This booking changed since it was loaded. Check it in the list, then try again.')).toBeDefined();
+    expect(screen.queryByText(/It has been reloaded/)).toBeNull();
+    expect(screen.getByText('Student: Robin Lee1')).toBeDefined();
+    for (const name of ['Mark Robin Lee1 attended', 'Mark Robin Lee1 no-show', 'Cancel the lesson for Robin Lee1'])
+      expect(within(item('Robin Lee1')).queryByRole('button', { name })).toBeNull();
+    await userEvent.click(within(screen.getByText("The list couldn't be loaded again").closest('[role="alert"]') as HTMLElement)
+      .getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText("The list couldn't be loaded again")).toBeNull());
+    // The mark and the read now work.
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark Robin Lee1 attended' }));
+    expect(await screen.findByText('Saved: Attended.')).toBeDefined();
+    expect(screen.queryByText("The list couldn't be loaded again")).toBeNull();
+  });
   it('offers cancel only to staff who may book, and shows the outcome before confirming', async () => {
     const client = fixture([booking(1)]);
     mount(client, ['coach']);

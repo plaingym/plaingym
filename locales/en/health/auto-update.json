@@ -76,5 +76,7 @@
   "section.loadFailed": "Unable to load the update setting. Refresh to try again.",
   "section.saveFailed": "Unable to save. Try again.",
   "section.changed": "Someone else changed this setting. It now shows their choice.",
+  "section.changedUnread": "Someone else changed this setting, and it couldn't be loaded again",
+  "section.changedUnreadHelp": "The switch and the window may not show their choice yet, so they're disabled until it loads.",
   "section.unavailable": "Automatic patch updates don't run on an install that serves several gyms; its operator updates it."
 }

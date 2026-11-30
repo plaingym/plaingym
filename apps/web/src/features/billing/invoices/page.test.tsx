@@ -489,6 +489,20 @@ describe('invoice and household payment UI', () => {
     expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
     expect(within(dialog).getByLabelText('Charge source')).toBe(source);
   });
+  it('keeps the household search with no error when a background read of it fails', async () => {
+    const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    start(<OneOffEditor gymId={gymId} custom catalog client={f.client} close={() => {}} created={() => {}}/>, cache);
+    const dialog = screen.getByRole('dialog');
+    const combo = await within(dialog).findByRole('combobox', { name: 'Search households' });
+    const key = ['billing', gymId, 'household-search', ''];
+    await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
+    await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(cache.getQueryState(key)?.status).toBe('error');
+    expect(cache.getQueryData(key)).toBeDefined();
+    expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
+    expect(within(dialog).getByRole('combobox', { name: 'Search households' })).toBe(combo);
+  });
   it('lets an owner or admin create a one-off custom invoice from bootstrap without reading settings', async () => {
     expect(canStaff(['owner'], 'payments.custom') && canStaff(['admin'], 'payments.custom')).toBe(true);
     const f = transport(); start(<InvoiceList gymId={gymId} householdId={home} access={admin} custom={true} catalog={true} client={f.client}/>);

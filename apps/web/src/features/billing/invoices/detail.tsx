@@ -124,7 +124,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (creditChanged) onCreditChange?.();
       await cache.invalidateQueries({ queryKey: ['billing', gymId] });
       markSaved(); setDraft(false);
-      if (action.kind !== 'link') { succeeded.current = true; setUnread(cache.getQueryState(key)?.status === 'error'); setAction(null); }
+      if (action.kind !== 'link') { succeeded.current = true; setUnread(action.kind !== 'receipt' && cache.getQueryState(key)?.status === 'error'); setAction(null); }
     } catch (error) {
       if (error instanceof AmountInputError) { setError(text(error.reason === 'step' ? 'errors.refund_off_step' : 'errors.invalid_amount')); return; }
       setError(action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
@@ -140,7 +140,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   return <div className="min-w-0 space-y-6">
     {message && <Alert ref={revealed} tabIndex={-1} variant={failedMessage ? 'error' : 'info'} focusOnReveal
       className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{message}</Alert>}
-    {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void detail.refetch()}/>}
+    {/* A charge or refund that didn't go through saved nothing, but may have recorded an attempt. */}
+    {unread && <ErrorState title={text(failedMessage ? 'attemptUnread' : 'savedUnread')} message={text(failedMessage ? 'attemptUnreadHelp' : 'savedUnreadHelp')} onRetry={() => void detail.refetch()}/>}
     <div hidden={!!action} className="space-y-6">
     {/* A card confirmation replaces the details, as an invoice action does: no invoice action opens beside it. */}
     <div hidden={cardOpen} className="space-y-6">

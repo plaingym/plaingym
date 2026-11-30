@@ -45,6 +45,8 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
   const [from, setFrom] = useState(today), [to, setTo] = useState(() => addDays(today, 6)), [instructor, setInstructor] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null), [cancelling, setCancelling] = useState<StaffPrivateBooking | null>(null);
   const [busy, setBusy] = useState(''), noticeRef = useRef<HTMLDivElement>(null);
+  // Set when the list's read after a mark or a cancellation failed: the list shows the bookings from before it.
+  const [unread, setUnread] = useState(false);
   const range = rangeOf(from, to, timezone), mayCancel = canStaff(roles, 'privates.book');
   const list = useQuery({ queryKey: ['privates', 'bookings', range?.from, range?.to], enabled: !!range && canStaff(roles, 'privates.teach'), staleTime: 0,
     queryFn: ({ signal }) => client.list(range!.from, range!.to, signal) });
@@ -54,6 +56,8 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
   const instructorList = useQuery({ queryKey: ['privates', 'instructors'], enabled: canStaff(roles, 'privates.teach'), retry: false,
     queryFn: ({ signal }) => client.instructors(signal) });
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
+  useEffect(() => { if (list.isSuccess) setUnread(false); }, [list.isSuccess]);
+  const reread = () => void list.refetch().then(read => setUnread(read.isError));
   const instructors = useMemo(() => [...new Map([
     ...(instructorList.data ?? []).filter(row => mayCancel || row.staffProfileId === staffProfileId).map(row => [row.id, row.displayName] as const),
     ...(list.data?.rows ?? []).map(row => [row.instructorId, row.instructorDisplayName] as const),
@@ -70,7 +74,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
     } catch (error) {
       const code = reason(error);
       setNotice({ error: true, message: text(code === 'not_started' ? 'notStarted' : code === 'revision_conflict' ? 'changed' : 'markFailed') });
-    } finally { setBusy(''); void list.refetch(); }
+    } finally { setBusy(''); reread(); }
   }
   const at = now();
   return <Page>
@@ -90,6 +94,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
     {range && list.data?.more && <Alert variant="warning">{text('moreNotShown')}</Alert>}
     {notice && <div ref={noticeRef} tabIndex={-1}>{notice.error
       ? <Alert variant="error" focusOnReveal role="alert">{notice.message}</Alert> : <p role="status" className="text-sm">{notice.message}</p>}</div>}
+    {unread && list.data && <ErrorState title={text('listUnread')} message={text('listUnreadHelp')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />}
     {!range ? <Alert variant="error">{text('rangeInvalid', { days: privateBookingListMaxDays })}</Alert>
       : list.isPending ? <LoadingState />
         : !list.data ? <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />
@@ -114,7 +119,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
                   </div>
                   <Badge tone={tones[booking.status] ?? 'default'}>{text('status.' + booking.status)}</Badge>
                 </div>
-                {(markable || cancellable) && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {!unread && (markable || cancellable) && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   {markable && <>
                     <Button variant={booking.status === 'attended' ? 'default' : 'outline'} aria-pressed={booking.status === 'attended'}
                       aria-label={text('markAttendedNamed', { name })} disabled={!!busy || booking.status === 'attended'}
@@ -128,7 +133,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
               </StackedItem>;
             })}</StackedList>}
     {cancelling && <CancelDialog booking={cancelling} client={client} now={now} timezone={timezone} onClose={() => setCancelling(null)}
-      onDone={result => { setCancelling(null); setNotice(result); void list.refetch(); }} />}
+      onDone={result => { setCancelling(null); setNotice(result); reread(); }} />}
   </Page>;
 }
 

@@ -270,8 +270,8 @@ function startActions({ initial = detail, whileSaving }: { initial?: InvoiceDeta
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={actionClient} access={{ record: true, refund: true, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
 }
-/** An invoice whose cash payment or refund saves, after which reads of the invoice fail until `readsWork`. */
-function startUnread(initial: InvoiceDetail) {
+/** An invoice whose cash payment, refund, charge or receipt resend is answered, after which reads of the invoice fail until `readsWork`. */
+function startUnread(initial: InvoiceDetail, { refund = 'succeeded' }: { refund?: 'succeeded' | 'failed' } = {}) {
   let shown = initial, failing = false;
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const unreadClient = createInvoiceClient(async (path, init) => {
@@ -285,12 +285,23 @@ function startUnread(initial: InvoiceDetail) {
       return Response.json({ data: payment }, { status: 201 });
     }
     if (url.pathname === `/api/billing/payments/${id(4)}/refunds` && init?.method === 'POST') {
-      const refund: InvoiceDetail['refunds'][number] = { id: id(6), createdAt, paymentId: id(4), amountCents: 1000, currency: 'USD',
-        status: 'succeeded', reason: null, resolvedAt: createdAt };
-      shown = { ...paid, refunds: [refund] };
+      const made: InvoiceDetail['refunds'][number] = { id: id(6), createdAt, paymentId: id(4), amountCents: 1000, currency: 'USD',
+        status: refund, reason: null, resolvedAt: createdAt };
+      if (refund === 'succeeded') shown = { ...paid, refunds: [made] };
       failing = true;
-      return Response.json({ data: refund });
+      return Response.json({ data: made });
     }
+    if (url.pathname === base + '/charge' && init?.method === 'POST') {
+      failing = true;
+      return Response.json({ data: { id: id(8), createdAt, invoiceId: invoice.id, attemptNumber: 1, amountCents: 2500, currency: 'USD',
+        status: 'failed', declineCode: null, resolvedAt: createdAt } });
+    }
+    if (url.pathname === base + '/receipt' && init?.method === 'POST') {
+      failing = true;
+      return Response.json({ data: { queued: true } });
+    }
+    // A charge needs a default card.
+    if (url.pathname.endsWith('/payment-methods')) return Response.json(page([{ ...card, isDefault: true }]));
     return fetcher(path);
   });
   render(<QueryClientProvider client={cache}>
@@ -347,6 +358,53 @@ it("says a partial refund was saved when the invoice can't be read again, and of
   await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
   expect(screen.getByLabelText('Refunds').textContent).toContain('$10.00');
   expect(screen.getByRole('button', { name: 'Refund' })).toBeTruthy();
+});
+
+const attemptTitle = "This invoice couldn't be loaded again";
+const attemptRetry = () => within(screen.getByText(attemptTitle).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' });
+it("says the invoice couldn't be loaded again, not that it was saved, after a declined charge whose read fails", async () => {
+  const { readsWork } = startUnread(detail);
+  const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
+  await waitFor(() => expect(charge.disabled).toBe(false));
+  fireEvent.click(charge);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  await screen.findByText(attemptTitle);
+  expect(screen.getByText('It may not show this attempt yet, so its actions are hidden until it loads.')).toBeTruthy();
+  expect(screen.getByText('The charge failed. The invoice stays open; choose another payment method.')).toBeTruthy();
+  expect(screen.queryByText(unreadTitle)).toBeNull();
+  for (const name of ['Record cash or check', 'Charge saved payment method', 'Void invoice', 'Send or share pay link'])
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  readsWork();
+  fireEvent.click(attemptRetry());
+  await waitFor(() => expect(screen.queryByText(attemptTitle)).toBeNull());
+  await screen.findByRole('button', { name: 'Record cash or check' });
+});
+
+it("says the invoice couldn't be loaded again, not that it was saved, after a failed refund whose read fails", async () => {
+  const { readsWork } = startUnread(paid, { refund: 'failed' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Amount' }), { target: { value: '10.00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  await screen.findByText(attemptTitle);
+  expect(screen.getByText("The refund didn't go through. Nothing was returned to the member.")).toBeTruthy();
+  expect(screen.queryByText(unreadTitle)).toBeNull();
+  for (const name of ['Refund', 'View receipt', 'Resend receipt']) expect(screen.queryByRole('button', { name })).toBeNull();
+  readsWork();
+  fireEvent.click(attemptRetry());
+  await waitFor(() => expect(screen.queryByText(attemptTitle)).toBeNull());
+  await screen.findByRole('button', { name: 'Refund' });
+});
+
+it("keeps the invoice's actions after a receipt resend whose read fails", async () => {
+  startUnread(paid);
+  await confirmAction('Resend receipt');
+  await screen.findByText('Receipt queued for delivery.');
+  expect(screen.queryByText(unreadTitle)).toBeNull();
+  expect(screen.queryByText(attemptTitle)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Refund' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Resend receipt' })).toBeTruthy();
 });
 
 it('shows no saved-but-unread message when the invoice is read again after a cash payment', async () => {

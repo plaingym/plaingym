@@ -18,7 +18,7 @@ const login = { id: inviteId, householdId: homeId, userId: memberId, scope: 'mem
 const currentEmail = 'current@example.test';
 const genericError = "We couldn't update portal access. Check the details and try again.";
 const refusalHint = "The join couldn't set up a portal login for this address because it belongs to a staff login. Invite the member with another address.";
-let outstanding: unknown[] = [], fail = false, listFails = false, uncertain = false;
+let outstanding: unknown[] = [], fail = false, listFails = false, uncertain = false, memberFails = false;
 let memberEmail: string | null, logins: unknown[], refused: boolean, inviteError: { status: number; reason?: string[] } | undefined;
 const generations: string[] = [];
 const calls: [string, string][] = [];
@@ -32,7 +32,7 @@ function stubFetch() {
       generations.push((JSON.parse(String(init?.body)) as { sendGeneration: string }).sendGeneration);
       return json({ data: { delivery: 'email', invitation: { userId: memberId, scope: 'member', memberId, expiresAt: invitation.expiresAt }, ...(uncertain ? { outcome: 'unknown' } : {}) } });
     }
-    if (path === '/api/members/' + memberId) return json({ data: { ...person, email: memberEmail } });
+    if (path === '/api/members/' + memberId) return memberFails ? json({ error: { code: 'internal' } }, 500) : json({ data: { ...person, email: memberEmail } });
     if (path.includes('/portal-logins')) return json({ data: logins, pagination: { limit: 20, offset: 0, total: logins.length },
       ...(refused ? { inviteRefused: { reason: 'staff_identity' } } : {}) });
     if (path === `/api/households/${homeId}/portal-invitations` && method === 'GET') return listFails ? json({ error: { code: 'internal' } }, 500) : json({ data: outstanding });
@@ -50,7 +50,7 @@ function start() {
   return { ...render(<QueryClientProvider client={cache}><PortalAccessTab memberId={memberId}/></QueryClientProvider>), cache };
 }
 beforeEach(() => {
-  sessionStorage.clear(); uncertain = false; generations.length = 0; outstanding = [invitation]; fail = false; listFails = false; calls.length = 0;
+  sessionStorage.clear(); uncertain = false; generations.length = 0; outstanding = [invitation]; fail = false; listFails = false; memberFails = false; calls.length = 0;
   memberEmail = null; logins = []; refused = false; inviteError = undefined; stubFetch();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -103,6 +103,13 @@ describe('portal access tab invitations', () => {
     await user.click(screen.getByRole('dialog').querySelector('button[type=submit]')!);
     expect((await screen.findByRole('alert')).textContent).toContain("couldn't update portal access");
     expect(screen.getByText('alex@example.test')).toBeDefined();
+  });
+  it("shows the member read's error with a retry when the first read of the member fails", async () => {
+    memberFails = true; const user = userEvent.setup(); start();
+    await screen.findByText('Something went wrong. Please try again.');
+    expect(calls.some(([, path]) => path.includes('/portal-logins'))).toBe(false);
+    memberFails = false; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', { name: 'Invite' });
   });
 });
 
