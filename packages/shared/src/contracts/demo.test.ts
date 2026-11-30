@@ -38,8 +38,8 @@ describe('demo sign-ins', () => {
   });
   it('lists at most five joined members', () => {
     const members = Array.from({ length: 6 }, () => ({ id, name: 'Riley' }));
-    expect(demoMenuResponse.safeParse({ data: { members: members.slice(1), website: false } }).success).toBe(true);
-    expect(demoMenuResponse.safeParse({ data: { members, website: false } }).success).toBe(false);
+    expect(demoMenuResponse.safeParse({ data: { members: members.slice(1), website: false, privates: false } }).success).toBe(true);
+    expect(demoMenuResponse.safeParse({ data: { members, website: false, privates: false } }).success).toBe(false);
   });
   it("returns only a sign-in path on the gym's own origin", () => {
     expect(demoSignInLinkResponse.safeParse({ data: { href: '/api/auth/magic-link/verify?token=t' } }).success).toBe(true);

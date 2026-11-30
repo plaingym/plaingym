@@ -98,7 +98,7 @@ describe('signing in again as a member who joined', () => {
     const app = appFor(routesFor(f), a.gymId), menu = await send(app, '/api/demo/menu');
     expect(menu.status).toBe(200);
     expect(menu.headers.get('cache-control')).toBe('no-store');
-    expect(await menu.json()).toEqual({ data: { website: false, members: people.slice(1).reverse().map(({ id, name }) => ({ id, name })) } });
+    expect(await menu.json()).toEqual({ data: { website: false, privates: false, members: people.slice(1).reverse().map(({ id, name }) => ({ id, name })) } });
     const latest = people[5]!, response = await send(app, '/api/demo/login', { member: latest.id });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ data: { redirect: '/portal' } });
@@ -106,9 +106,11 @@ describe('signing in again as a member who joined', () => {
     // The oldest join is no longer offered, so it doesn't sign in either.
     expect((await send(app, '/api/demo/login', { member: people[0]!.id })).status).toBe(404);
   });
-  it('says whether the website is on, for the menu link', async () => {
+  it('says whether the website and private lessons are on, for the menu links', async () => {
     const menu = await send(appFor(routesFor(f), a.gymId, ['website']), '/api/demo/menu');
-    expect((await menu.json() as { data: { website: boolean } }).data.website).toBe(true);
+    expect((await menu.json() as { data: { website: boolean; privates: boolean } }).data).toMatchObject({ website: true, privates: false });
+    const privates = await send(appFor(routesFor(f), a.gymId, ['privates']), '/api/demo/menu');
+    expect((await privates.json() as { data: { website: boolean; privates: boolean } }).data).toMatchObject({ website: false, privates: true });
   });
   it('refuses another sandbox’s member with 404 and lists only this sandbox’s', async () => {
     const theirs = await joined(b.gymId, 'Other Sandbox', new Date('2026-11-04T11:00:00Z'));

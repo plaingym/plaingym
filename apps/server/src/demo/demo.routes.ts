@@ -95,13 +95,14 @@ export function createDemoRoutes(service: DemoService, options: {
       c.header('cache-control', 'no-store');
       return c.json({ data: { redirect: demoLoginRedirect(target) } }, 200);
     }),
-    // The demo menu's joined members and website link. Anyone in a sandbox may sign in as any of its logins, so naming them hides nothing.
+    // The demo menu's joined members and its website and private lesson booking links. Anyone in a sandbox may sign in as any of its logins, so naming them hides nothing.
     route({ ...menu, middleware: [modeGuard],
       responses: { 200: { description: 'Demo menu', content: { 'application/json': { schema: menu.response } } } },
     }, async (c) => {
       const { gymId, enabledModules } = c.get('context').gym; await service.live(gymId);
       c.header('cache-control', 'no-store');
-      return c.json({ data: { members: await joinedMembers(gymId, options.scope), website: enabledModules.has('website') } }, 200);
+      return c.json({ data: { members: await joinedMembers(gymId, options.scope), website: enabledModules.has('website'),
+        privates: enabledModules.has('privates') } }, 200);
     }),
     // The visitor's own sign-in link, from the latest sign-in message to the address they entered on /login: sign-in messages
     // only, and only this sandbox's. The rest of the outbox stays with the owner and admins.

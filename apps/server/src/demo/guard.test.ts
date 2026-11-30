@@ -81,3 +81,21 @@ it('keeps the showcase readable after its replacement deadline while still refus
   expect((await app.request('/api/members')).status).toBe(200);
   expect((await app.request('/api/members', { method: 'POST' })).status).toBe(403);
 });
+it('keeps every demo gym page, the website included, out of search results', async () => {
+  for (const kind of ['showcase', 'private'] as const) {
+    const gymId = uuidv7(); await factory('gyms', gymId, { settings: { demo: { sandbox: true, ready: true, kind, expiresAt: '2026-12-01T00:00:00Z' } } });
+    const app = new OpenAPIHono<RequestEnvironment>(); app.onError(errorHandler);
+    app.use('*', async (c, next) => {
+      c.set('context', { gym: { gymId, timezone: 'UTC', enabledModules: new Set(['website']) }, principal: { kind: 'anonymous' }, requestId: 'robots', clock: new TestClock('2026-11-14T12:00:00Z') });
+      await next();
+    });
+    app.use('*', demoRequestGuard({ touch: async () => {} } as unknown as DemoPool, db.forGym));
+    app.get('/', c => c.html('<h1>Demo academy</h1>'));
+    app.get('/robots.txt', c => c.text('User-agent: *\nAllow: /\n'));
+    for (const path of ['/', '/robots.txt']) {
+      const response = await app.request(path);
+      expect(response.status, `${kind} ${path}`).toBe(200);
+      expect(response.headers.get('x-robots-tag'), `${kind} ${path}`).toBe('noindex, nofollow');
+    }
+  }
+});

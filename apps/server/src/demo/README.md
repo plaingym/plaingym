@@ -246,7 +246,8 @@ cover its end. A sign-in error with no page card to show it appears above the bu
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
 **Go to** (start page, admin, member portal, kiosk, the join page when the sandbox
-takes joins, the website when it's on, outbox) and **About this demo**. From
+takes joins, the private lesson booking page `/privates` while private lessons are on,
+the website when it's on, outbox) and **About this demo**. From
 **Go to**, **Gym admin** and **Demo outbox** sign a signed-out visitor in as the
 owner, and **Member portal** signs them in as the student. A visitor signed in
 as the owner or an admin keeps that identity when following these links; any
@@ -264,7 +265,7 @@ A member who joined through `/join` can sign in again without the owner:
 
 - `GET /api/demo/menu` lists the sandbox's joined members (the payer logins of the
   latest five households admitted through `/join`, newest first, by household name)
-  and says whether the website is on. `POST /api/demo/login` takes `{ member: <id> }`
+  and says whether the website (`website`) and private lessons (`privates`) are on. `POST /api/demo/login` takes `{ member: <id> }`
   for one of them as well as `{ role }`. It refuses any login the menu doesn't list,
   staff identities, and a household whose address no longer names its payer login.
 - `POST /api/demo/sign-in-link` takes the address entered on `/login` and returns the
@@ -352,17 +353,34 @@ Runtime and shared composition use these exports:
   runtime exposes it and the server runtime passes it to `configureJoin`, so the
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid>` script.
-  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS and private lesson seeds.
+  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS, private lesson, cover
+  and private lesson booking seeds.
   The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type, taught by two
   sample coaches at their own prices, with weekday availability (rows written directly, once).
+  The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach
+  login, with the clock set before each class starts: three past classes covered (taken twice through the cover
+  action, once by the owner's coach swap), so the coaching report counts covers, and three upcoming requests (two
+  open, one taken). It queues no cover email, needs the four sample coaches and an owner, and runs once
+  (`demo.cover_seeded`).
+  The private lesson booking seed (`seed/private-bookings.ts`) adds two lesson packs through the pack catalog, sells
+  the first to the one-click student, records it paid in cash and grants its credits, then books sample lessons as
+  staff, each two days before it starts: the student's past and upcoming lessons with a credit (one the gym cancels,
+  returning its credit), other members' at the gym (a past one's invoice paid in cash, an upcoming one's left
+  open). Past lessons are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
+  It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
+  are the only ones a sandbox without the shared test account has.
   The SMS seed enables the sample gym's SMS switch, gives three active members
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending
   ID order with a shared cursor; only email has an HTML preview. Detail and
   preview reads remain scoped to the requesting gym.
   The website seed uploads a fictional academy photo and logo through the trusted
-  seed upload resolver, keeping existing images on retries and leaving the public
-  website toggle unchanged. Visitor uploads remain disabled.
+  seed upload resolver, keeping existing images on retries. Once (`demo.website_published`) it
+  fills in the site's tagline, about text, phone and email when its text is empty and the
+  gym's address when it has none, and turns the public website on, so an owner who turns
+  it off later keeps it off. Visitor uploads remain disabled. `demoRequestGuard` sends
+  `X-Robots-Tag: noindex, nofollow` on every demo gym response, so search engines leave the
+  fictional sites out even though their `robots.txt` allows crawling.
   Both sandbox creation and the seed CLI use this composition. Billing receives
   the same scope and clock as the other seeds and a shared test-account provider.
   Each step owns its short transactions. The pool replaces interrupted seeds with fresh gyms.

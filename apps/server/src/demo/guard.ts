@@ -27,5 +27,7 @@ export function demoRequestGuard(pool: DemoPool, scope: typeof forGym = forGym):
     }
     if (gym) await withDemoGym(gym, next);
     else await next();
+    // Demo gyms are fictional: their website and public pages stay out of search results.
+    c.header('X-Robots-Tag', 'noindex, nofollow');
   };
 }

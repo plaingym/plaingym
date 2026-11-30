@@ -11,7 +11,7 @@ import { t } from '../../lib/i18n.js';
 vi.mock('@tanstack/react-router', () => ({ useRouterState: () => '/login' }));
 const fetcher = vi.fn(async path => {
   if (path === '/api/demo') return Response.json({ data: { mode: 'showcase', expiresAt: '2099-01-01T00:00:00.000Z', join: false } });
-  if (path === '/api/demo/menu') return Response.json({ data: { members: [], website: false } });
+  if (path === '/api/demo/menu') return Response.json({ data: { members: [], website: false, privates: false } });
   return new Response(null, { status: 500 });
 });
 vi.stubGlobal('fetch', fetcher);

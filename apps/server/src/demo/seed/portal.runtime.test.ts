@@ -35,7 +35,8 @@ it('opens a fresh sandbox student portal with bookings, a waitlist place, progre
     expect.objectContaining({ criterionId: 'classes-since-promotion', current: 4 * studentClassesPerWeek, required: 12, eligible: false }),
     expect.objectContaining({ criterionId: 'time-at-rank', required: 45, eligible: true }),
   ]));
-  expect((await read('/api/portal/invoices?limit=20&offset=0') as { status: string }[]).map(row => row.status)).toEqual(['paid', 'paid', 'paid']);
+  // Three paid membership periods and the paid private lesson pack.
+  expect((await read('/api/portal/invoices?limit=20&offset=0') as { status: string }[]).map(row => row.status)).toEqual(['paid', 'paid', 'paid', 'paid']);
   const { code } = await read(`/api/portal/members/${student!.id}/checkin-code`) as { code: string };
   expect(code).toMatch(/^pgci1_/);
 

@@ -261,6 +261,7 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
     ['/demo', 'startPage', pathname === '/demo'], ['/admin', 'admin', within('/admin') && !within('/admin/outbox'), 'owner'],
     ['/portal', 'portal', within('/portal'), 'student'],
     ['/kiosk', 'kiosk', within('/kiosk')], ...join ? [['/join', 'join', false] as [string, string, boolean]] : [],
+    ...menu.data?.privates ? [['/privates', 'privates', false] as [string, string, boolean]] : [],
     ...menu.data?.website ? [['/', 'website', false] as [string, string, boolean]] : [], ['/admin/outbox', 'outbox', within('/admin/outbox'), 'owner'],
   ];
   const section = 'space-y-2', heading = 'text-sm font-semibold text-muted-foreground';

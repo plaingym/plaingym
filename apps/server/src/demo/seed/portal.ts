@@ -121,11 +121,11 @@ export function portalSeed(options: PortalSeedOptions): SeedStep {
   } };
 }
 
-interface Student {
+export interface Student {
   household: { id: string; revision: number }; member: { id: string; firstName: string; lastName: string; dateOfBirth: string | null; revision: number };
   login: { gymId: string; householdId: string; userId: string };
 }
-async function findStudent(scope: typeof forGym, people: ReturnType<typeof createMembersService>, gymId: string): Promise<Student | null> {
+export async function findStudent(scope: typeof forGym, people: ReturnType<typeof createMembersService>, gymId: string): Promise<Student | null> {
   const household = (await people.listHouseholds(gymId, { ...page, search: demoStudent.household }))
     .data.find(row => row.name === demoStudent.household && row.email === demoEmail(gymId, 'student'));
   if (!household) return null;

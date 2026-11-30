@@ -9,7 +9,7 @@ const context = vi.hoisted(() => ({ mode: undefined as 'disabled' | 'entry' | 's
   members: [] as { id: string; name: string }[] }));
 vi.mock('./notice.js', async (original) => ({ ...await original<typeof import('./notice.js')>(), useDemoMode: () => context.mode, useDemoJoin: () => context.join,
   useDemoExpiry: () => context.mode === 'sandbox' ? '2099-11-15T16:12:00.000Z' : undefined,
-  useDemoLogin: () => ({ login: context.login, pending: context.pending, error: context.error }), useDemoMenu: () => ({ data: { members: context.members, website: false } }) }));
+  useDemoLogin: () => ({ login: context.login, pending: context.pending, error: context.error }), useDemoMenu: () => ({ data: { members: context.members, website: false, privates: false } }) }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); context.join = true; context.login.mockReset(); context.pending = false; context.error = false; context.members = []; });
 
 it.each(['disabled', undefined] as const)('shows a neutral sign-in route in %s mode', (mode) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { attendances, classBookings, classSessions, gyms, households, invoices, memberRanks, members, memberships, paymentMethods,
-  waiverSignatures } from '@plaingym/db';
+  privateLessonPackSales, waiverSignatures } from '@plaingym/db';
 import { TestClock } from '../../core/clock.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { demoServiceFixture } from '../demo-service.test-helper.js';
@@ -41,7 +41,10 @@ export async function studentRows(db: TestDatabase, gymId: string) {
       visits: await tx.select().from(attendances).where(eq(attendances.memberId, member!.id)),
       promotions: await tx.select().from(memberRanks).where(eq(memberRanks.memberId, member!.id)),
       signatures: await tx.select().from(waiverSignatures).where(eq(waiverSignatures.memberId, member!.id)),
-      invoices: await tx.select().from(invoices).where(eq(invoices.householdId, home!.id)),
+      // The portal seed's own invoices: the private lesson pack the private lesson seed sells the student is left out.
+      invoices: (await tx.select({ invoice: invoices, sale: privateLessonPackSales.id }).from(invoices)
+        .leftJoin(privateLessonPackSales, eq(privateLessonPackSales.invoiceId, invoices.id))
+        .where(eq(invoices.householdId, home!.id))).filter(row => row.sale === null).map(row => row.invoice),
       cards: await tx.select().from(paymentMethods).where(eq(paymentMethods.householdId, home!.id)),
       memberships: await tx.select().from(memberships).where(eq(memberships.householdId, home!.id)),
       gym: (await tx.select().from(gyms))[0]! };

@@ -176,7 +176,7 @@ it.each(['sandbox', 'showcase'] as const)('exposes private-copy expiry to childr
 it('keeps an overdue showcase usable without a private-copy expiry notice', async () => {
   window.history.replaceState(null, '', '/admin#kioskToken=showcase-device');
   fetcher.mockImplementation(async (path: string) => Response.json({ data: path === '/api/demo/menu'
-    ? { members: [], website: false } : { mode: 'showcase', expiresAt: '2000-01-01T00:00:00.000Z', join: false } }));
+    ? { members: [], website: false, privates: false } : { mode: 'showcase', expiresAt: '2000-01-01T00:00:00.000Z', join: false } }));
   start();
   const bar = await screen.findByRole('complementary', { name: 'Demo controls' });
   // The floating controls stay one button; the private copy is offered in the menu (and on the start page).
@@ -203,9 +203,9 @@ it('offers no private copy in a private copy\'s menu', async () => {
 });
 const riley = { id: '019a0000-0000-7000-8000-0000000000aa', name: 'Riley Visitor' };
 /** Discovery, the demo menu and any other path, answered by path. */
-function serve(options: { join?: boolean; expiresAt?: string; website?: boolean; members?: { id: string; name: string }[]; login?: () => Promise<Response> } = {}) {
+function serve(options: { join?: boolean; expiresAt?: string; website?: boolean; privates?: boolean; members?: { id: string; name: string }[]; login?: () => Promise<Response> } = {}) {
   fetcher.mockImplementation(async (path: string) => path === '/api/demo' ? sandbox(options.join, options.expiresAt)
-    : path === '/api/demo/menu' ? Response.json({ data: { members: options.members ?? [], website: options.website ?? false } })
+    : path === '/api/demo/menu' ? Response.json({ data: { members: options.members ?? [], website: options.website ?? false, privates: options.privates ?? false } })
       : path === '/api/demo/login' && options.login ? options.login() : Response.json({}, { status: 404 }));
 }
 const openMenu = async () => {
@@ -331,7 +331,7 @@ it('keeps the demo menu closed after discovery fails while it is open and then r
   let failing = false;
   fetcher.mockImplementation(async (path: string) => path === '/api/demo'
     ? failing ? Response.json({}, { status: 500 }) : sandbox()
-    : path === '/api/demo/menu' ? Response.json({ data: { members: [], website: false } })
+    : path === '/api/demo/menu' ? Response.json({ data: { members: [], website: false, privates: false } })
       : Response.json({}, { status: 404 }));
   const { client } = start();
   await openMenu();
@@ -466,6 +466,13 @@ it.each([[true, true], [false, false]] as const)('lists the website only when it
   await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === '/api/demo/menu')).toBe(true));
   await waitFor(() => expect(within(goTo).queryByRole('link', { name: 'Gym website' })?.getAttribute('href') ?? null).toBe(on ? '/' : null));
   expect(within(goTo).queryByRole('link', { name: 'Join page' }) !== null).toBe(join);
+});
+it.each([true, false])('lists the private lesson booking page only while private lessons are on (%s)', async (on) => {
+  serve({ privates: on, join: true, website: true });
+  start();
+  const goTo = within(await openMenu()).getByRole('navigation', { name: 'Go to' });
+  await waitFor(() => expect(within(goTo).queryByRole('link', { name: 'Gym website' })).not.toBeNull());
+  expect(within(goTo).queryByRole('link', { name: 'Book a private lesson' })?.getAttribute('href') ?? null).toBe(on ? '/privates' : null);
 });
 it('signs in as a joined member from the menu', async () => {
   const assign = vi.fn();

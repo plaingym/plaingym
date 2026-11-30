@@ -14,4 +14,5 @@ blue training mat squares on white. It is sample branding for the fictional gym.
 
 The trusted website seed uploads these files through the website service. General
 visitor uploads stay disabled in demo mode. Existing photos and logos are kept on
-seed retries. The seed does not enable the public website.
+seed retries. The seed turns the public website on once; demo gyms ask search engines
+not to index their pages.

@@ -165,7 +165,10 @@ it('collects assigned invoices, retries a declined cycle, serves staff billing, 
     const otherHeaders = app.headers(other, await app.login('owner', other));
     const otherInvoices = await app.runtime.app.request(otherOrigin + '/api/billing/invoices', { headers: otherHeaders });
     expect(otherInvoices.status).toBe(200);
-    expect((await otherInvoices.json()).data).toEqual([]);
+    // The other sandbox lists only its own invoices (its sample private lessons'), never this gym's.
+    const own = await database.forGym(other.gymId, tx => tx.select({ id: invoices.id }).from(invoices));
+    expect(((await otherInvoices.json()).data as { id: string }[]).map(row => row.id).sort()).toEqual(own.map(row => row.id).sort());
+    expect(own.map(row => row.id)).not.toContain(cycle.id);
     expect((await app.runtime.app.request(otherOrigin + '/api/billing/invoices/' + cycle.id, { headers: otherHeaders })).status).toBe(404);
   } finally {
     await database.forGym(sandbox.gymId, tx => tx.update(gyms).set({ settings: gym!.settings, billingEnabled: false }).where(eq(gyms.id, sandbox.gymId)));

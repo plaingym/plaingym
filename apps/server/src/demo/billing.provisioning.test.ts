@@ -2,7 +2,8 @@
 import { createHmac } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { gymDomains, gyms, households, invoices, kioskDevices, paymentMethods, staffRoles, uuidv7 } from '@plaingym/db';
+import { gymDomains, gyms, households, invoices, kioskDevices, paymentMethods, privateBookings, privateLessonPackSales, staffRoles,
+  uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../core/clock.js';
@@ -114,7 +115,12 @@ it('creates a sandbox without a key, logs the billing skip, and leaves billing u
   expect(f.provider).not.toHaveBeenCalled();
   expect(f.log).toHaveBeenCalledWith(expect.stringMatching(/billing seed skipped.*DEMO_STRIPE_TEST_KEY.*not configured/));
   expect(await f.payments.paymentsFor(gymId)).toBeNull();
-  expect(await db.forGym(gymId, tx => tx.select().from(invoices))).toEqual([]);
+  // No membership billing: the only invoices are the sample private lessons' and the student's lesson pack, paid at the gym.
+  const { all, lessons, packs } = await db.forGym(gymId, async tx => ({ all: await tx.select().from(invoices),
+    lessons: await tx.select({ id: privateBookings.invoiceId }).from(privateBookings),
+    packs: await tx.select({ id: privateLessonPackSales.invoiceId }).from(privateLessonPackSales) }));
+  const privateInvoices = new Set([...lessons, ...packs].map(row => row.id));
+  expect(all.filter(row => row.kind !== 'one_off' || !privateInvoices.has(row.id))).toEqual([]);
   expect(await db.forGym(gymId, tx => tx.select().from(paymentMethods))).toEqual([]);
 }, 90_000);
 

@@ -8,12 +8,12 @@ import { createSettingsService } from '../../areas/settings/settings.js';
 import { createWebsiteService } from '../../modules/website/service.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { demoUploads } from '../uploads.js';
-import { websiteSeed } from './website.js';
+import { demoWebsite, websiteSeed } from './website.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-11-16T12:00:00Z');
 const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });
 
-it('seeds bounded, gym-owned images once while preserving the publish switch and visitor upload restrictions', async () => {
+it('seeds bounded, gym-owned images and sample text once, publishes the site, and keeps visitor upload restrictions', async () => {
   const gymId = uuidv7(), other = uuidv7();
   await factory('gyms', gymId); await factory('gyms', other);
   const uploads = new FakeUploads(gymId, clock);
@@ -21,7 +21,8 @@ it('seeds bounded, gym-owned images once while preserving the publish switch and
   const service = createWebsiteService(options), step = websiteSeed(options);
   await step.run(context(gymId));
   const seeded = await service.settings(gymId);
-  expect(seeded).toMatchObject({ logo: true, photos: [{ alt: 'Sunlit training mats in a sample martial arts academy' }] });
+  expect(seeded).toMatchObject({ logo: true, photos: [{ alt: 'Sunlit training mats in a sample martial arts academy' }],
+    tagline: demoWebsite.tagline, about: demoWebsite.about, phone: demoWebsite.phone, email: demoWebsite.email });
   expect(seeded.logoVersion).toMatch(/^[a-f0-9]{12}$/);
   const files = await uploads.list();
   expect(files).toHaveLength(2);
@@ -38,7 +39,10 @@ it('seeds bounded, gym-owned images once while preserving the publish switch and
   expect(await uploads.list()).toEqual(files);
   expect(await service.settings(other)).toMatchObject({ logo: false, photos: [] });
   await expect(service.photo(other, seeded.photos[0]!.id)).rejects.toMatchObject({ code: 'not_found' });
-  expect((await createSettingsService(options).get(gymId)).websiteEnabled).toBe(false);
+  const gym = await createSettingsService(options).get(gymId);
+  expect(gym.websiteEnabled).toBe(true);
+  expect(gym.address).toMatchObject(demoWebsite.address);
+  expect((await createSettingsService(options).get(other)).websiteEnabled).toBe(false);
   await expect(demoUploads(uploads).put(`${gymId}/website/logo/visitor.png`, new Uint8Array([1]), 'image/png'))
     .rejects.toMatchObject({ code: 'forbidden' });
 });
@@ -59,6 +63,18 @@ it('resumes after a failed logo upload without duplicating the completed photo o
   await service.update({ gymId, actor: { kind: 'system' } }, { revision: partial.revision, tagline: 'Keep my text', about: null,
     phone: null, email: null, primaryColor: null, photos: partial.photos });
   await step.run(context(gymId));
-  expect(await service.settings(gymId)).toMatchObject({ logo: true, photos: partial.photos, tagline: 'Keep my text' });
+  expect(await service.settings(gymId)).toMatchObject({ logo: true, photos: partial.photos, tagline: 'Keep my text', about: null });
   expect(await uploads.list()).toHaveLength(2);
+});
+
+it('publishes the site once, so an owner who turns it off keeps it off on a retry', async () => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const uploads = new FakeUploads(gymId, clock), options = { scope: db.forGym, clock, uploadsFor: async () => uploads };
+  const settings = createSettingsService(options), step = websiteSeed(options);
+  await step.run(context(gymId));
+  const on = await settings.get(gymId);
+  expect(on.websiteEnabled).toBe(true);
+  await settings.update({ gymId, actor: { kind: 'system' } }, 'general', { revision: on.revision, websiteEnabled: false });
+  await step.run(context(gymId));
+  expect((await settings.get(gymId)).websiteEnabled).toBe(false);
 });

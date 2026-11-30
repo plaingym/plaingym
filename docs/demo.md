@@ -36,16 +36,25 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
 
 * **A private gym when you edit**, at its own random hostname, seeded with sample
   households, a class schedule, promotion history and a student's portal.
-  The website has a sample academy photo and logo, uploaded by the trusted seed.
-  Its public pages stay off until an owner enables them in Gym details.
+  The public website is on, with a sample tagline, about text, address, academy photo and logo,
+  so `/` shows the gym's site: its programs, weekly schedule, plans and coaches. An owner can
+  turn it off in Gym details. Every page of a demo gym, the website included, asks search engines
+  not to index it (`X-Robots-Tag: noindex, nofollow`).
   Private lessons are on, with a 30-minute and a 1-hour lesson type taught by two coaches at their own
-  prices on weekdays (**Settings → Private lesson types**).
+  prices on weekdays (**Settings → Private lesson types**) and two lesson packs. The student has bought
+  a 1-hour pack (paid at the gym) and has one lesson behind them, one coming up and one the gym
+  cancelled, so three credits are left. Other members have lessons paid at the gym: past ones marked
+  attended or no-show, upcoming ones with their invoices still open.
+  Coaches have asked for cover: three past classes were covered (two taken by another coach, one
+  swapped by the owner), so the coaching report counts covers. Upcoming, one of Sam's classes and one of
+  the coach login's own still need cover, and another coach already took one of the owner's classes.
 * **One-click logins** as owner, coach and student, and as the latest members who
   joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
   button in the bottom corner of every page opens the menu (on wider screens it
   also shows when the sandbox expires), without pushing the page down. The menu
   also goes to the start page, the admin, the member portal, the kiosk, the join
-  page, the gym's website (when it's on) and the outbox. If you're signed out,
+  page, the private lesson booking page (`/privates`, while private lessons are on),
+  the gym's website (when it's on) and the outbox. If you're signed out,
   **Gym admin** and **Demo outbox** sign you in as the owner, and **Member portal**
   signs you in as the student. If you're signed in as the owner or an admin, the
   links use your current session; as anyone else, **Gym admin** and **Demo outbox**
@@ -116,14 +125,21 @@ billing, and updating a demo are in [`deploy/demo/README.md`](../deploy/demo/REA
 ## A tour of the sandbox
 
 1. On the start page, sign in as **Owner**: see the dashboard, **Members**, **Schedule**,
-   **Ranks & promotions**, **Invoices** and **Settings**.
-2. Sign in as **Student**: book a class, show the check-in code and look at the
-   progress page ([member-portal.md](member-portal.md)).
-3. Open the kiosk and check in a sample member by name and PIN `2468`.
-4. If test billing is configured, follow the start page's join steps: join through
+   **Ranks & promotions**, **Invoices** and **Settings**. On **Schedule**, the classes marked
+   **Needs cover** are waiting for a coach; **Reports → Coaching** shows each coach's classes and
+   covers; **Private lessons** shows the booked, attended and cancelled lessons
+   ([private-lessons.md](private-lessons.md)).
+2. Sign in as **Coach**: take a class that needs cover with **Cover this class**, or withdraw
+   your own request.
+3. Sign in as **Student**: book a class, book a private lesson with a pack credit, show the
+   check-in code and look at the progress page ([member-portal.md](member-portal.md)).
+4. Open **Gym website** from the **Demo menu** to see the public site, and **Book a private
+   lesson** to book as a visitor.
+5. Open the kiosk and check in a sample member by name and PIN `2468`.
+6. If test billing is configured, follow the start page's join steps: join through
    `/join` with the test card number it shows (any future expiry and any CVC; no real
    money moves), then find the invoice as the owner.
-5. As the owner, open the **Demo outbox** to read the emails the actions sent; the
+7. As the owner, open the **Demo outbox** to read the emails the actions sent; the
    sign-in link for your new member portal is there. After that, sign in again as
    your new member from the start page or the **Demo menu**.
 

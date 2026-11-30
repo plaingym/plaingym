@@ -32,9 +32,9 @@ export const demoLoginResponse = z.strictObject({ data: z.strictObject({ redirec
 /** How many joined members the demo menu offers, latest first. */
 export const demoJoinedMemberLimit = 5;
 export const demoJoinedMember = z.strictObject({ id: z.uuid(), name: z.string() });
-/** What the demo menu needs beyond discovery: the members who joined here, and whether the gym's website is on. */
+/** What the demo menu needs beyond discovery: the members who joined here, and whether the gym's website and private lessons are on. */
 export const demoMenuResponse = z.strictObject({ data: z.strictObject({
-  members: z.array(demoJoinedMember).max(demoJoinedMemberLimit), website: z.boolean(),
+  members: z.array(demoJoinedMember).max(demoJoinedMemberLimit), website: z.boolean(), privates: z.boolean(),
 }) });
 /** The path that signs in with the latest sign-in link sent to an address, from the sandbox's outbox. */
 export const demoSignInLinkPath = '/api/auth/magic-link/verify';
