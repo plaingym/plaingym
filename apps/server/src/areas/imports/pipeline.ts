@@ -116,7 +116,9 @@ export function createImportPipeline(options: PipelineOptions) {
       const rows = document.rows.slice(i, i + IMPORT_CHUNK_SIZE);
       const prepared = await mapper.prepare?.(rows, plan, context) ?? context;
       check();
-      const planned = await scope(context.gymId, (tx) => mapper.analyze(tx, rows, plan, prepared));
+      // `postgres` keeps a transaction's result with its connection until that connection's next transaction, and planned rows slice the upload text: keep them out of it.
+      let planned: PlannedRow[] = [];
+      await scope(context.gymId, async (tx) => { planned = await mapper.analyze(tx, rows, plan, prepared); });
       check();
       if (planned.length !== rows.length || planned.some((row, index) => row.rowNumber !== rows[index]!.rowNumber))
         throw new Error('Mapper must return one result per source row in order');

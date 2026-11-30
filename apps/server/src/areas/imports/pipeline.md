@@ -195,7 +195,10 @@ never lose earlier identities. `DuplicateIndex` and `duplicateKey` provide
 normalized identities. Never use an unscoped duplicate cache.
 `commit` receives at most 100 valid create/update rows and the write transaction.
 It must use revision checks for updates and audit its domain writes in that same
-transaction. It must never call storage, HTTP or a nested scope.
+transaction. It must never call storage, HTTP or a nested scope. The pipeline
+keeps a preview chunk's planned rows out of its transaction's result, since
+`postgres` keeps a transaction's result with its connection until that
+connection's next transaction and the rows slice the upload text.
 
 The pipeline audits each committed chunk with safe counters. Each short chunk
 transaction locks the run row, skips any already completed chunk, and commits

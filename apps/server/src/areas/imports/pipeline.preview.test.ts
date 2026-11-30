@@ -663,4 +663,21 @@ describe('stored import previews', () => {
     await (await uploadsFor(gymA)).markDeleted(`${gymA}/imports/uploads/${gone.id}/source.csv`);
     await expect(pipeline.start(actorA, { ...planFor(gone.id), dryRun: true }, 'UTC')).rejects.toMatchObject({ code: 'not_found' });
   });
+  it('keeps every chunk\'s planned rows out of its transaction\'s result', async () => {
+    const returned: PlannedRow[][] = [], results: unknown[] = [], base = fixtureMapper({ analyze: 0 });
+    const mapper: CsvMapper = { ...base, async analyze(tx, rows, plan, context) {
+      const planned = await base.analyze(tx, rows, plan, context); returned.push(planned); return planned;
+    } };
+    const scope: typeof database.forGym = (gymId, fn) => database.forGym(gymId, async (tx) => {
+      const value = await fn(tx); results.push(value); return value;
+    });
+    const uploads = new FakeUploads(gymA, clock), pipeline = createImportPipeline({ uploadsFor: async () => uploads,
+      jobs: new FakeJobs(clock), scope, clock, mappers: new MapperRegistry([mapper]) });
+    const upload = await pipeline.upload(actorA, new File([csv(250)], 'people.csv'));
+    const preview = await pipeline.preview(actorA, planFor(upload.id), { limit: 10, offset: 0 }, 'UTC');
+    expect(preview.summary.totalRows).toBe(250);
+    expect(returned).toHaveLength(3);
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.filter((value) => returned.includes(value as PlannedRow[]))).toEqual([]);
+  });
 });
