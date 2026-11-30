@@ -179,35 +179,44 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * marker, `missing_job`): neither can settle. Once no household links the customer, an erasure whose marker a linked
  * skip released (one on the marker, or one on the gym for the customer written at or after it) is queued again with a
  * new marker and key (`redact-earlier:<erasure>:<skip audit ID>`, in the marker's `after.key`), since its first job keeps
- * its key. It is queued again only while no `redact-earlier:` job of a marker for its customer is still pending or
- * running (`unfinishedJobs`), and only while no redaction of its customer was audited at or after it; otherwise a later
- * run queues it once that job has finished without redacting. Either skip settles its markers for the reset sweep for good, so their exhausted jobs are left and only the
- * new job redacts the customer. Each is reset after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
+ * its key. An erasure is queued, the first time or again, only while no redaction job for its customer (a marker's, or
+ * an erasure's own `redact:<erasure>`) is still pending or running (`unfinishedJobs`), and only while no redaction of its
+ * customer was audited at or after it; otherwise a later run queues it once that job has finished without redacting. An
+ * erasure left waiting keeps no place in the batch: the run reads on past it. Either skip settles its markers for the
+ * reset sweep for good, so their exhausted jobs are left and only the new job redacts the customer. Each is reset, while
+ * no other redaction job for its customer is pending or running, after 1, 2, 4 and 8 days from its final failure, at
+ * most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. Returns the number of customer redactions queued plus email clears and
  * customer redactions reset (each capped at `batch`).
  */
 export async function queueEarlierRedactions(options: { gymId: string; timezone: string; jobs: Pick<Jobs, 'enqueue'> & Partial<JobRecovery>; clock: Clock; scope?: typeof forGym; batch?: number }): Promise<number> {
   const { gymId, timezone, jobs, clock, scope = forGym, batch = redactEarlierBatch } = options;
-  const pending = await scope(gymId, tx => erasuresToRedact(tx, gymId, batch));
-  let queued = 0;
-  for (const { id, householdId, customerId, released } of pending) {
-    // An erasure queued again after its marker's linked skip stopped holding takes a key of its own, named in its marker.
-    const key = released ? `redact-earlier:${id}:${released}` : `redact-earlier:${id}`;
-    // An erasure queued again waits while a redaction job for its customer still waits or runs: that job may redact the customer.
-    if (released && jobs.unfinishedJobs) {
-      const keys = (await scope(gymId, tx => customerRedactionKeys(tx, gymId, customerId))).map(row => row.key);
-      if ((await jobs.unfinishedJobs(redactCustomerJob, keys, { gymId })).length > 0) continue;
+  let queued = 0, afterId: string | undefined;
+  // An erasure left waiting keeps no place in the batch: read on past it until `batch` are queued or none are left.
+  for (;;) {
+    const pending = await scope(gymId, tx => erasuresToRedact(tx, gymId, batch, afterId));
+    for (const { id, householdId, customerId, released } of pending) {
+      if (queued >= batch) break;
+      // An erasure queued again after its marker's linked skip stopped holding takes a key of its own, named in its marker.
+      const key = released ? `redact-earlier:${id}:${released}` : `redact-earlier:${id}`;
+      // An erasure waits while a redaction job for its customer still waits or runs (a marker's, or an erasure's own): that job may redact the customer.
+      if (jobs.unfinishedJobs) {
+        const keys = await scope(gymId, tx => customerRedactionKeys(tx, gymId, customerId));
+        if ((await jobs.unfinishedJobs(redactCustomerJob, keys, { gymId })).length > 0) continue;
+      }
+      // The job and its marker commit together, so the job can't run (and record its redaction or skip) before the marker exists.
+      queued += await withJobTransaction(scope, gymId, async transaction => {
+        // Read after the job check: a job that redacted the customer and then finished wrote its audit first.
+        if (await redactedSinceErasure(transaction.tx, gymId, id, customerId)) return 0;
+        const marker = await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
+          targetId: householdId, after: { stripeCustomerId: customerId, erasure: id, ...released ? { key } : {} }, occurredAt: clock.now() });
+        // The payload names the erasure its key does and this job's marker, so a linked skip settles that marker only.
+        await jobs.enqueue(redactCustomerJob, { customerId, erasure: id, marker: marker.id }, { gymId, timezone, idempotencyKey: key, maxAttempts: 12 }, transaction);
+        return 1;
+      });
     }
-    // The job and its marker commit together, so the job can't run (and record its redaction or skip) before the marker exists.
-    queued += await withJobTransaction(scope, gymId, async transaction => {
-      // Read after the job check: a job that redacted the customer and then finished wrote its audit first.
-      if (released && await redactedSinceErasure(transaction.tx, gymId, id, customerId)) return 0;
-      const marker = await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
-        targetId: householdId, after: { stripeCustomerId: customerId, erasure: id, ...released ? { key } : {} }, occurredAt: clock.now() });
-      // The payload names the erasure its key does and this job's marker, so a linked skip settles that marker only.
-      await jobs.enqueue(redactCustomerJob, { customerId, erasure: id, marker: marker.id }, { gymId, timezone, idempotencyKey: key, maxAttempts: 12 }, transaction);
-      return 1;
-    });
+    if (pending.length < batch || queued >= batch) break;
+    afterId = pending.at(-1)!.id;
   }
   if (!jobs.failedJobs || !jobs.retryFailed) return queued;
   const recovery = { gymId, jobs: { failedJobs: jobs.failedJobs.bind(jobs), retryFailed: jobs.retryFailed.bind(jobs) }, clock, scope, batch };
@@ -233,12 +242,21 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
         gymId, actorKind: 'system', action: customerRedactionSkippedAction, targetType: 'audit_event', targetId: marker.id,
         after: { erasure: marker.erasureId, reason: 'missing_job' }, occurredAt: clock.now() }));
     },
+    // Another redaction job for the customer still waits or runs (one this run queued, a marker's or an erasure's own): a reset beside it would redact the customer twice.
+    async hold(marker) {
+      if (!jobs.unfinishedJobs || !marker.customerId) return false;
+      const keys = await scope(gymId, tx => customerRedactionKeys(tx, gymId, marker.customerId!));
+      return (await jobs.unfinishedJobs(redactCustomerJob, keys, { gymId })).length > 0;
+    },
   });
   return queued + emails + customers;
 }
 
-/** `key`: the marker's job key, when it isn't the kind's prefix and the erasure (an erasure queued again). */
-interface RetryMarker { id: string; erasureId: string; householdId: string; key?: string }
+/**
+ * `key`: the marker's job key, when it isn't the kind's prefix and the erasure (an erasure queued again). `customerId`:
+ * the marker's customer, for a customer redaction.
+ */
+interface RetryMarker { id: string; erasureId: string; householdId: string; key?: string; customerId?: string }
 /**
  * Pages through one kind of recovery marker (by marker ID) and resets its exhausted job once the backoff from the final
  * failure has passed; after `billingEmailMaxResets` resets, the next exhausted failure is audited and logged as abandoned.
@@ -246,7 +264,7 @@ interface RetryMarker { id: string; erasureId: string; householdId: string; key?
  */
 async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 'failedJobs' | 'retryFailed'>; clock: Clock; scope: typeof forGym; batch: number },
   kind: { job: string; keyPrefix: string; resetAction: string; abandonedAction: string; page(afterId?: string): Promise<RetryMarker[]>;
-    beforeReset?(markers: ReadonlyMap<string, RetryMarker>): Promise<void> }): Promise<number> {
+    beforeReset?(markers: ReadonlyMap<string, RetryMarker>): Promise<void>; hold?(marker: RetryMarker): Promise<boolean> }): Promise<number> {
   const { gymId, jobs, clock, scope, batch } = options;
   let retried = 0, afterId: string | undefined;
   for (;;) {
@@ -266,6 +284,7 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
         continue;
       }
       if (now.getTime() - job.failedAt.getTime() < delay) continue;
+      if (await kind.hold?.(marker)) continue;
       if (!await jobs.retryFailed(job.jobId, { gymId, runAt: now })) continue;
       await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: kind.resetAction,
         targetType: 'audit_event', targetId: marker.id, after: { erasure: marker.erasureId, jobId: job.jobId, delayMs: delay }, occurredAt: now }));

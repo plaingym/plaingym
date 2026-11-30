@@ -73,8 +73,8 @@ export function billingEmailResets(tx: Transaction, gymId: string, markerId: str
  * after `afterId`, each with its job's key (`redactionJobKey`).
  */
 export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit: number, afterId?: string) {
-  const erasure = sql<string>`${auditEvents.after}->>'erasure'`, customer = sql`${auditEvents.after}->>'stripeCustomerId'`;
-  return tx.select({ id: auditEvents.id, erasureId: erasure, householdId: auditEvents.targetId, key: redactionJobKey }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+  const erasure = sql<string>`${auditEvents.after}->>'erasure'`, customer = sql<string>`${auditEvents.after}->>'stripeCustomerId'`;
+  return tx.select({ id: auditEvents.id, erasureId: erasure, householdId: auditEvents.targetId, customerId: customer, key: redactionJobKey }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
     eq(auditEvents.action, redactionQueuedAction),
     afterId ? gt(auditEvents.id, afterId) : undefined,
     sql`${erasure} ~ '^[a-f0-9-]{36}$'`,
@@ -115,9 +115,11 @@ export function billingEmailErasuresToRetry(tx: Transaction, gymId: string, limi
  * skip, which the check puts in the new job's key (`redact-earlier:<erasure>:<skip>`) since the first job's key stays
  * taken. For either skip, the reset sweep (`customerRedactionsToRetry`) leaves the marker's exhausted job alone,
  * so the new job is the only one that redacts the customer. The isolated SQL fragments extract the audit JSON's customer and erasure, and alias the marker audits apart from the erasure's own
- * row; the anti-joins and the limit run in the database, so a run reads only what it queues.
+ * row; the anti-joins and the limit run in the database, so a page holds only erasures still due (the caller reads on
+ * past one it leaves waiting for an unfinished job). `afterId`: the last erasure
+ * an earlier page read; this page starts after it, in the same order, compared in SQL since `created_at` holds microseconds.
  */
-export function erasuresToRedact(tx: Transaction, gymId: string, limit: number) {
+export function erasuresToRedact(tx: Transaction, gymId: string, limit: number, afterId?: string) {
   const customer = sql<string>`${auditEvents.before}->>'stripeCustomerId'`;
   // A linked skip (`own`) that releases a marker naming the erasure: one on the marker itself (its own job's), or one on
   // the gym for the erasure's customer written at or after the marker (a daily check job queued before its payload named
@@ -137,15 +139,23 @@ export function erasuresToRedact(tx: Transaction, gymId: string, limit: number) 
     order by own.id desc limit 1)`;
   return tx.select({ id: auditEvents.id, householdId: auditEvents.targetId, customerId: customer, released }).from(auditEvents)
     .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'household.anonymized'), sql`${customer} ~ '^cus_[A-Za-z0-9_]+$'`,
-      not(handled), notExists(tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customer)))))
+      not(handled), notExists(tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customer))),
+      afterId ? sql`(${auditEvents.createdAt}, ${auditEvents.id}) > (select last_row.created_at, last_row.id from audit_events last_row
+        where last_row.gym_id = ${gymId} and last_row.id = ${afterId})` : undefined))
     .orderBy(asc(auditEvents.createdAt), asc(auditEvents.id)).limit(limit);
 }
 
-/** The job keys (`redactionJobKey`) of the gym's `redaction_queued` markers for this customer that name an erasure. */
-export function customerRedactionKeys(tx: Transaction, gymId: string, customerId: string) {
-  return tx.select({ key: redactionJobKey }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+/**
+ * The job keys of every redaction job for this customer the gym may hold: each `redaction_queued` marker's naming an
+ * erasure (`redactionJobKey`), and each erasure's own (`redact:<household.anonymized audit ID>`, queued by `eraseMember`).
+ */
+export async function customerRedactionKeys(tx: Transaction, gymId: string, customerId: string): Promise<string[]> {
+  const markers = await tx.select({ key: redactionJobKey }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
     eq(auditEvents.action, redactionQueuedAction), sql`${auditEvents.after}->>'stripeCustomerId' = ${customerId}`,
     sql`${auditEvents.after}->>'erasure' ~ '^[a-f0-9-]{36}$'`));
+  const erasures = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, 'household.anonymized'), sql`${auditEvents.before}->>'stripeCustomerId' = ${customerId}`));
+  return [...markers.map(row => row.key), ...erasures.map(row => `redact:${row.id}`)];
 }
 
 /** Whether a redaction of this customer was audited at or after the erasure (its `household.anonymized` audit). */
