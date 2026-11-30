@@ -342,6 +342,8 @@ never "IMAGE=$PREVIOUS_ID"
 [ "$(wc -l < "$case_dir/version-history.tsv")" -eq 3 ]
 awk -F '\t' 'NR == 1 { if ($2 != "v1.2.3" || $4 != "install") exit 1 } NR == 3 { if ($2 != "v1.2.5" || $4 != "update") exit 1 }' "$case_dir/version-history.tsv"
 [ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/auto-update.result" ]
+# A stable install's app reads no channel and defaults to stable, so it gets no update-channel.yaml.
+[ ! -e "$case_dir/update-channel.yaml" ]
 grep -qx timezone=America/Denver "$case_dir/auto-update.state"
 grep -qx night=2026-11-03 "$case_dir/auto-update.state"
 no_secret
@@ -1712,6 +1714,13 @@ pinned "$(nightly_pin v1.2.0-nightly.2)"
 recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
 never 'releases/download/v1.1.5/'
 keys_kept
+# This compose.yaml predates passing UPDATE_CHANNEL to the app, so the update writes update-channel.yaml, lists it in
+# COMPOSE_FILE for ordinary Compose commands, and starts the app with it; compose.yaml itself is never written.
+grep -qx "      UPDATE_CHANNEL: '\${UPDATE_CHANNEL:-stable}'" "$case_dir/update-channel.yaml"
+# The schema guard, written later in the update, follows it.
+grep -qx 'COMPOSE_FILE=compose.yaml:update-channel.yaml:schema-compatibility.yaml' "$case_dir/.env"
+grep -q "update-channel.yaml up -d .* app IMAGE=$(nightly_pin v1.2.0-nightly.2) " "$CALLS"
+cmp -s "$FIXTURES/compose.yaml" "$case_dir/compose.yaml"
 # With .3 published, whose migrations differ, it stays on .2 and the owner's update.sh IMAGE installs .3.
 tag_manifest v1.2.0-nightly.3 e
 releases v1.2.0-nightly.3:true v1.2.0-nightly.2:true v1.2.0-nightly.1:true v1.1.5:false
@@ -1729,11 +1738,16 @@ pinned "$(nightly_pin v1.2.0)"
 recorded '--result updated --from v1.2.0-nightly.2 --to v1.2.0'
 keys_kept
 # An update by hand to a nightly shows on System health at once, as one to a release does.
+# Its compose.yaml already passes UPDATE_CHANNEL, so no update-channel.yaml is written or listed.
 nightly_install nightly-manual
+# shellcheck disable=SC2016 # Compose's own interpolation, written as compose.yaml has it.
+printf '      UPDATE_CHANNEL: ${UPDATE_CHANNEL:-stable}\n' >> "$case_dir/compose.yaml"
 expect_status 0 DISTINCT_IDS=1 CURRENT_LABEL=v1.2.0-nightly.1 "$(nightly_pin v1.2.0-nightly.2)"
 pinned "$(nightly_pin v1.2.0-nightly.2)"
 recorded '--result updated --from v1.2.0-nightly.1 --to v1.2.0-nightly.2'
 [ "$(wc -l < "$RECORDS")" -eq 1 ]
+[ ! -e "$case_dir/update-channel.yaml" ]
+if grep -q '^COMPOSE_FILE=.*update-channel' "$case_dir/.env"; then echo 'Listed update-channel.yaml beside a compose.yaml that passes the channel.' >&2; exit 1; fi
 # A nightly update killed while PostgreSQL or Caddy changed, whose restore then fails, reports its nightly versions.
 nightly_install nightly-infra-restore
 : > "$case_dir/.infrastructure-update"

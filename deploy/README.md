@@ -745,7 +745,10 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   it on a new install. A re-run keeps the channel and refuses another one. An existing
   install switches by setting `UPDATE_CHANNEL=nightly` in `.env` and copying
   `prerelease-signing.pem` from its deployment files beside `update.sh`; the Compose
-  file passes `UPDATE_CHANNEL` (default `stable`) to the app for its update check.
+  file passes `UPDATE_CHANNEL` (default `stable`) to the app for its update check. An
+  update never writes `compose.yaml`, so on the nightly channel one whose `compose.yaml`
+  predates that line gets `update-channel.yaml` from its next update, which passes the
+  `.env` value to the app and is listed in `COMPOSE_FILE` (`update_channel_plan`).
 * **Keys.** A nightly's manifest (`channel=prerelease`) verifies only with
   `prerelease-signing.pem` and a release's (no channel) only with `release-signing.pem`;
   the keys are never tried in turn. A stable install refuses a nightly by its tag or its

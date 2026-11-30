@@ -63,6 +63,12 @@ infrastructure_file() { # SERVICE...: the text of infrastructure-images.yaml for
       "$(compose_image "$ROOT/compose.yaml" "$infrastructure_service")" || return 1
   done
 }
+# The text of update-channel.yaml: the app reads the update channel .env names, as the current compose.yaml passes it.
+# update.sh writes it for an install on the nightly channel whose compose.yaml predates that line (update_channel_plan).
+update_channel_file() {
+  printf '%s\n' "# Written by update.sh; don't edit. The app reads the update channel .env names (UPDATE_CHANNEL)." \
+    'services:' '  app:' '    environment:' "      UPDATE_CHANNEL: '\${UPDATE_CHANNEL:-stable}'"
+}
 valid_repository() {
   printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return 1
   # Dot-only path segments normalize outside the requested repository.
@@ -80,7 +86,7 @@ default_override_file() {
   done
 }
 # The install's own Compose files that exist, one per line in their COMPOSE_FILE order: the entries other than
-# compose.yaml and the two files update.sh manages, or, with no COMPOSE_FILE value, the override file Compose loads by
+# compose.yaml and the three files update.sh manages, or, with no COMPOSE_FILE value, the override file Compose loads by
 # default (default_override_file). Unlike `docker compose`, a listed file that is gone is left out, so a stale entry
 # can't stop an update or its rollback. OWN_COMPOSE_FILES=off lists none: a rollback's last try.
 owner_compose_files() {
@@ -96,13 +102,15 @@ owner_compose_files() {
       path = $i; sub(/^\.\//, "", path)
       if (path == "") continue
       if (path !~ /^\//) path = root "/" path
-      if (path == root "/compose.yaml" || path == root "/schema-compatibility.yaml" || path == root "/infrastructure-images.yaml") continue
+      if (path == root "/compose.yaml" || path == root "/schema-compatibility.yaml" || path == root "/infrastructure-images.yaml" || path == root "/update-channel.yaml") continue
       print path
     } }' | while IFS= read -r owner_path; do [ ! -e "$owner_path" ] || printf '%s\n' "$owner_path"; done
 }
 compose_exec() {
-  # Files listed later win: compose.yaml, the install's own files, then the schema guard, then the images update.sh
-  # manages. Loading the owner's files keeps their settings (a mount, a limit) through every update and rollback.
+  # Files listed later win: compose.yaml, the install's own files, then the schema guard, then the images and the update
+  # channel update.sh manages. Loading the owner's files keeps their settings (a mount, a limit) through every update
+  # and rollback.
+  if [ -f "$ROOT/update-channel.yaml" ]; then set -- -f "$ROOT/update-channel.yaml" "$@"; fi
   if [ -f "$ROOT/infrastructure-images.yaml" ]; then set -- -f "$ROOT/infrastructure-images.yaml" "$@"; fi
   if [ -f "$ROOT/schema-compatibility.yaml" ]; then
     set -- -f "$ROOT/schema-compatibility.yaml" "$@"

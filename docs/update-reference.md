@@ -210,7 +210,12 @@ in two steps, in `/opt/plaingym`:
 
 Then restart the app (`sudo docker compose up -d`) so its update check reads the channel; the
 Health page, the update banner and Settings → Updates name it ("Nightly prereleases" or
-"Stable releases").
+"Stable releases"). The app reads the channel from what `compose.yaml` passes it, and an
+update never writes `compose.yaml`. On an install whose `compose.yaml` predates that line, the next
+update (a night's or one by hand) writes `update-channel.yaml`, which passes the `.env` value
+to the app, and lists it in `COMPOSE_FILE`; until that update the app names the stable
+channel, though the updater already follows the nightly one. The file stays if you leave the
+channel, and then passes `stable`.
 
 On the nightly channel a nightly's manifest is checked only with `prerelease-signing.pem` and
 a release's only with `release-signing.pem`; neither key is ever replaced by an update. Each

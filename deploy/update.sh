@@ -280,6 +280,7 @@ swap_image() { # TARGET
   if [ "$requested_rollback" = false ] && [ -z "$recovery_version" ]; then
     [ "$was_running" = true ] || fail 'The app must be running before an update.'
   fi
+  update_channel_plan || echo 'Could not write update-channel.yaml, so the app may name the stable channel until the next update. See docs/update-reference.md#nightly-prereleases.' >&2
   if [ -z "$recovery_version" ]; then previous_id=$(docker image inspect "$current" --format '{{.Id}}')
   else
     # Host-file history still needs the old image's identity, even when the image itself is gone.
@@ -396,6 +397,36 @@ settle() { # TARGET
   [ "$(compose ps -q app)" = "$container" ] || return 1
   [ "$(docker inspect "$container" --format '{{.State.Health.Status}} {{.RestartCount}}')" = 'healthy 0' ] || return 1
   APP_IMAGE="$1" compose exec -T app node /app/deploy/healthcheck.mjs
+}
+
+# --- The update channel the app reads (docs/update-reference.md, "Nightly prereleases") ------------------------------
+# The current compose.yaml passes UPDATE_CHANNEL to the app, and an update never writes compose.yaml. On the nightly
+# channel, an install whose compose.yaml doesn't pass it gets update-channel.yaml, which passes the .env value, so the
+# app's update check and Settings → Updates follow the channel from the app's next start. The file stays when the install
+# leaves the channel: it then passes stable. Returns 1 when a file can't be written; that never stops an update.
+update_channel_plan() {
+  [ "$channel" = nightly ] || return 0
+  ! grep -Eq '^[[:space:]]+UPDATE_CHANNEL:' "$ROOT/compose.yaml" || return 0
+  if [ ! -f "$ROOT/update-channel.yaml" ]; then
+    { update_channel_file > "$ROOT/update-channel.yaml.next" && mv "$ROOT/update-channel.yaml.next" "$ROOT/update-channel.yaml"; } \
+      || { rm -f "$ROOT/update-channel.yaml.next"; return 1; }
+  fi
+  # Ordinary `docker compose` commands load the same files as the updater's explicit -f arguments. Compose loads an
+  # override file by default only while COMPOSE_FILE is unset, so the first list names it, as the schema guard does.
+  channel_listed=$(read_env COMPOSE_FILE)
+  case ":$channel_listed:" in
+    *:update-channel.yaml:*) ;;
+    *)
+      if [ -z "$channel_listed" ]; then
+        channel_listed=compose.yaml
+        channel_override=$(default_override_file)
+        [ -z "$channel_override" ] || channel_listed="$channel_listed:$channel_override"
+      fi
+      { awk '!/^COMPOSE_FILE=/' "$ROOT/.env" > "$ROOT/.env.channel-next" \
+        && printf 'COMPOSE_FILE=%s\n' "$channel_listed:update-channel.yaml" >> "$ROOT/.env.channel-next" \
+        && env_install "$ROOT/.env.channel-next" COMPOSE_FILE; } \
+        || { rm -f "$ROOT/.env.channel-next"; return 1; } ;;
+  esac
 }
 
 # --- PostgreSQL and Caddy images (docs/update-reference.md, "PostgreSQL and Caddy images") ----------------------------
