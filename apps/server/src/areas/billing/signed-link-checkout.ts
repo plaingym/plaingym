@@ -231,7 +231,20 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     const issue = cardChargeIssue(invoice.amountCents, invoice.currency);
     if (issue) throw new AppError('conflict', 'Contact the gym to arrange a manual payment; this invoice cannot be paid by card', { reason: [issue] });
   }
-  async function start(gymId: string, linkId: string, renewed = false, flow?: CheckoutReturn): Promise<{ session: CheckoutSession; expiresAt: string }> {
+  /** Whether `otherId` is a link the same login minted after `link` for the same household, purpose and invoice (newest
+   * first, as `unusedBy` orders them). A link's creator and creation time never change, so the read needs no lock. */
+  async function newerOfLogin(gymId: string, link: Pick<typeof signedLinks.$inferSelect, 'id' | 'householdId' | 'purpose' | 'invoiceId' | 'createdBy' | 'createdAt'>,
+    otherId: string) {
+    const createdBy = link.createdBy, invoiceId = link.invoiceId;
+    if (!createdBy || !invoiceId) return false;
+    const [other] = await scope(gymId, async tx => tx.select({ id: signedLinks.id, createdAt: signedLinks.createdAt }).from(signedLinks)
+      .where(and(eq(signedLinks.id, otherId), eq(signedLinks.householdId, link.householdId), eq(signedLinks.purpose, link.purpose),
+        eq(signedLinks.invoiceId, invoiceId), eq(signedLinks.createdBy, createdBy))));
+    return !!other && (other.createdAt.getTime() > link.createdAt.getTime()
+      || (other.createdAt.getTime() === link.createdAt.getTime() && other.id > link.id));
+  }
+  /** `portal`: a portal start, whose login's newest link for the invoice keeps its open Checkout. */
+  async function start(gymId: string, linkId: string, renewed = false, flow?: CheckoutReturn, portal = false): Promise<{ session: CheckoutSession; expiresAt: string }> {
     if (flow && (!returnPath.test(flow.successPath) || !returnPath.test(flow.cancelPath) || !Number.isSafeInteger(flow.lifetimeMs)
       || flow.lifetimeMs < 35 * 60 * 1000 || flow.lifetimeMs > 23 * 60 * 60 * 1000)) unavailable();
     const origin = new URL(await options.originFor(gymId));
@@ -297,6 +310,10 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       if (session.status === 'open' && session.metadata.linkId && session.metadata.linkId !== linkId && !renewed) {
         if (session.metadata.gymId !== gymId || session.customerId !== customerId || session.mode !== 'payment'
           || session.metadata.invoiceId !== prepared.invoice.id || session.savesCard !== prepared.savesCard) unavailable();
+        // A portal start never takes over the Checkout of a newer start of the same login: that is the other tab's payment page.
+        if (portal && await newerOfLogin(gymId, prepared.link, session.metadata.linkId)) {
+          throw new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
+        }
         // Another link may take over only after provider-confirmed expiry. Payment can win
         // the expire race; re-read and keep the completed session for reconciliation.
         await provider.expireCheckout(session.id);
@@ -329,7 +346,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           await audit(tx, gymId, 'billing.checkout.expired', linkId);
           await audit(tx, gymId, 'billing.checkout.reservation_renewed', linkId, { expiresAt: checkoutExpiresAt.toISOString() });
         });
-        return start(gymId, linkId, true, flow);
+        return start(gymId, linkId, true, flow, portal);
       }
       if (session.status !== 'open') throw new AppError('conflict', 'Checkout is no longer open');
     } else {
@@ -385,7 +402,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
     // Persist the replayed session before handing it over. The existing path confirms
     // expiry before renewing the invoice-wide key, and retains completed sessions.
-    if (sessionLinkId !== linkId || session.status === 'expired' || prepared.replaying) return start(gymId, linkId, renewed, flow);
+    if (sessionLinkId !== linkId || session.status === 'expired' || prepared.replaying) return start(gymId, linkId, renewed, flow, portal);
     if (session.status !== 'open') throw new AppError('conflict', 'Checkout is no longer open');
     return { session, expiresAt: new Date(Math.min(prepared.link.expiresAt.getTime(),
       prepared.invoice?.checkoutExpiresAt?.getTime() ?? clock.now().getTime() + 23 * 60 * 60 * 1000)).toISOString() };

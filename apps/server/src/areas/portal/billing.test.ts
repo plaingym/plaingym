@@ -233,6 +233,14 @@ describe('portal billing routes', () => {
     createPortalBillingService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock: f.clock,
       links: createSignedLinksService({ scope: db.forGym, clock: f.clock }), checkout: () => checkout, uploadsFor: () => async () => f.uploads }),
     () => receipts), f.clock);
+  it('starts the portal’s Checkout as a portal start', async () => {
+    const f = await fixture(), seen: Parameters<PortalCheckout['start']>[] = [];
+    const server = withCheckout(f, { start: async (...args) => { seen.push(args); return f.checkout.start(...args); } });
+    expect((await send(server, 'POST', `/api/portal/invoices/${f.open.id}/checkout`)).status).toBe(200);
+    expect(seen[0]![4]).toBe(true);
+    expect((await send(server, 'POST', '/api/portal/payment-methods/checkout')).status).toBe(200);
+    expect(seen[1]![4]).toBe(true);
+  });
   it.each([['an invoice', 'pay_invoice'], ['the card', 'update_card']] as const)('answers 409 checkout_in_progress to the start whose link a simultaneous start for %s revoked', async (_label, purpose) => {
     const f = await fixture(), gate = Promise.withResolvers<void>(), linkIds: string[] = [];
     let calls = 0;

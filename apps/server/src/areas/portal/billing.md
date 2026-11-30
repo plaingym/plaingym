@@ -31,9 +31,11 @@ starts got the same Checkout from Stripe, that start leaves it open, so the
 other tab's payment page still works. A start that took over an earlier
 Checkout and then finds that another tab's start stored its own also answers
 409 `checkout_in_progress`, and leaves that Checkout open. The card section
-words a `checkout_in_progress` answer as a card update, not a payment.
-Credit reads require no additional runtime wiring and offer no purchase or
-adjustment action.
+words a `checkout_in_progress` answer as a card update, not a payment. A start
+never takes over the open Checkout of a newer start of the same login for that
+invoice: it answers 409 `checkout_in_progress` and leaves that Checkout open,
+while a newer start still takes over an older one's. Credit reads require no
+additional runtime wiring and offer no purchase or adjustment action.
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.

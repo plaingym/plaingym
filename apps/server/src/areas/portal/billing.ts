@@ -27,7 +27,7 @@ type InvoiceRow = Awaited<ReturnType<HouseholdQueries['invoicePage']>>['rows'][n
 type LineRow = Awaited<ReturnType<HouseholdQueries['invoiceLines']>>[number];
 /** The signed-link Checkout service (C2.4), shared with `/l/*`: customer creation, card-saving policy and recovery. */
 export interface PortalCheckout {
-  start(gymId: string, linkId: string, renewed?: boolean, flow?: CheckoutReturn): Promise<{ session: CheckoutSession; expiresAt: string }>;
+  start(gymId: string, linkId: string, renewed?: boolean, flow?: CheckoutReturn, portal?: boolean): Promise<{ session: CheckoutSession; expiresAt: string }>;
 }
 export interface PortalBillingOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold; clock?: Clock;
@@ -79,7 +79,7 @@ export function createPortalBillingService(options: PortalBillingOptions) {
     const mine = () => links.unusedBy(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, createdBy: identity.userId,
       ...(request.purpose === 'pay_invoice' ? { invoiceId: request.invoiceId } : {}) });
     let started: Awaited<ReturnType<PortalCheckout['start']>>;
-    try { started = flow ? await options.checkout().start(identity.gymId, created.link.id, false, flow) : await options.checkout().start(identity.gymId, created.link.id); }
+    try { started = await options.checkout().start(identity.gymId, created.link.id, false, flow, true); }
     catch (error) {
       let answer: unknown = error;
       // A simultaneous start by this login revoked this start's link once its own Checkout opened: say so, not 404.
