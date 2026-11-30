@@ -492,12 +492,12 @@ describe('portal private lesson pack routes', () => {
     const responses = await Promise.all([buy(server, f.pack.id, f.child.id, r2), buy(server, f.pack.id, f.child.id, r2)]);
     f.hooks.beforeSale = async () => {};
     // Both sales answer the first invoice. The two Checkout starts for it then race in the portal billing, which keeps one
-    // session usable: the other start answers 404, 409 or 503 (its session expired by the other), and nothing is issued twice.
+    // session usable: the other start answers 409 (its link revoked, or its takeover overtaken), and nothing is issued twice.
     const invoices = await Promise.all(sold.mock.results.map(result => result.value as Promise<{ id: string }>));
     expect(invoices.map(invoice => invoice.id)).toEqual([first.data.invoiceId, first.data.invoiceId]);
     expect(responses.some(response => response.status === 200)).toBe(true);
     for (const response of responses) {
-      expect([200, 404, 409, 503], await response.clone().text()).toContain(response.status);
+      expect([200, 409], await response.clone().text()).toContain(response.status);
       if (response.status === 200) expect((await bought(response)).data.invoiceId).toBe(first.data.invoiceId);
     }
     const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'privates.pack.continued')));

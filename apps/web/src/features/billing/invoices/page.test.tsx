@@ -56,7 +56,11 @@ const listRequests = (fetcher: ReturnType<typeof transport>['fetcher']) => fetch
   .filter(({ url, method }) => url.pathname === '/api/billing/invoices' && method === 'GET').map(({ url }) => url.searchParams);
 it('requests only the invoices owed back in cash when staff check that filter on the gym list', async () => {
   const f = transport();
-  start(<InvoiceList gymId={gymId} access={desk} custom catalog client={f.client}/>);
+  function Filtered() {
+    const [owed, setOwed] = useState(false);
+    return <InvoiceList gymId={gymId} access={desk} custom catalog refundOwed={owed} onRefundOwedChange={setOwed} client={f.client}/>;
+  }
+  start(<Filtered/>);
   const owed = screen.getByRole('checkbox', { name: 'Only cash owed back' });
   expect(owed).toHaveProperty('checked', false);
   await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
@@ -68,21 +72,37 @@ it('requests only the invoices owed back in cash when staff check that filter on
 });
 it('offers no cash owed back filter on a household invoice list', async () => {
   const f = transport();
-  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
+  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog refundOwed={false}
+    onRefundOwedChange={() => {}} client={f.client}/>);
   await screen.findByRole('listitem');
   expect(screen.queryByRole('checkbox', { name: 'Only cash owed back' })).toBeNull();
 });
-it('opens the invoice page filtered to cash owed back from its link', async () => {
-  history.replaceState(null, '', '/admin/billing/invoices?refundOwed=cash');
-  try {
-    const f = transport();
-    start(<InvoicePage client={f.client}/>);
-    await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
-    expect(listRequests(f.fetcher)[0]!.get('refundOwed')).toBe('cash');
-    expect(screen.getByRole('checkbox', { name: 'Only cash owed back' })).toHaveProperty('checked', true);
-  } finally {
-    history.replaceState(null, '', '/');
+it('lists the invoices owed back in cash while the page\'s filter is on, and every invoice from the first page once it is off', async () => {
+  const f = transport(), changes = vi.fn();
+  let setOwed: (owed: boolean) => void = () => {};
+  function Routed() {
+    const [owed, set] = useState(true);
+    setOwed = set;
+    return <InvoicePage client={f.client} refundOwed={owed} onRefundOwedChange={changes}/>;
   }
+  start(<Routed/>);
+  const box = await screen.findByRole('checkbox', { name: 'Only cash owed back' });
+  expect(box).toHaveProperty('checked', true);
+  await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
+  expect(listRequests(f.fetcher)[0]!.get('refundOwed')).toBe('cash');
+  fireEvent.click(box);
+  expect(changes).toHaveBeenLastCalledWith(false);
+  expect(box).toHaveProperty('checked', true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+  await waitFor(() => expect(listRequests(f.fetcher).some(params =>
+    params.get('refundOwed') === 'cash' && params.get('offset') === '25')).toBe(true));
+  const before = listRequests(f.fetcher).length;
+  act(() => setOwed(false));
+  await waitFor(() => expect(listRequests(f.fetcher).length).toBeGreaterThan(before));
+  expect(listRequests(f.fetcher).at(-1)!.has('refundOwed')).toBe(false);
+  expect(listRequests(f.fetcher).at(-1)!.get('offset')).toBe('0');
+  expect(listRequests(f.fetcher).slice(before).some(params => params.has('refundOwed'))).toBe(false);
+  expect(screen.getByRole('checkbox', { name: 'Only cash owed back' })).toHaveProperty('checked', false);
 });
 it.each(['card', 'us_bank_account'] as const)('offers to charge the saved payment method for a %s default', async type => {
   const method: MaskedPaymentMethod = type === 'card' ? card : {
