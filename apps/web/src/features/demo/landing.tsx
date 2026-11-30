@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { DemoMenuLink, useDemoExpiry, useDemoJoin, useDemoLogin, useDemoMenu, useDemoMode } from './notice.js';
 import { instantLabel } from '../../lib/instant.js';
+import { CreateCopyButton } from './copy.js';
 
 const roles = ['owner', 'coach', 'student'] as const;
 
@@ -37,13 +38,16 @@ export function DemoPage() {
 }
 
 /** A sandbox's start page: one-click roles and joined members, the public join with the test card, and the kiosk.
- * Navigation is a menu link and signing in is a button, as in the demo menu. The bar reports sign-in failures. */
+ * Navigation is a menu link and signing in is a button, as in the demo menu. The demo controls report sign-in failures. */
 function SandboxLanding() {
   const { login, pending } = useDemoLogin(), join = useDemoJoin(), members = useDemoMenu().data?.members ?? [], expires = useDemoExpiry();
+  const showcase = useDemoMode() === 'showcase';
   return <main id="main-content" className="flex-1 p-4 sm:p-6">
     <Page className="max-w-4xl">
       <div className="rounded-xl border-t-4 border-primary bg-secondary p-5 sm:p-8">
         <PageHeader title={t('demo/landing:title')} description={t(join ? 'demo/landing:intro' : 'demo/landing:introWithoutJoin')} />
+        {/* The shared demo's way to a private copy, also in the Demo menu. */}
+        {showcase && <div className="mt-4 space-y-3"><p>{t('demo/demo:copyHelp')}</p><CreateCopyButton /></div>}
       </div>
       <PageSection title={t('demo/landing:rolesTitle')}>
         <div className="grid gap-4 md:grid-cols-3">{roles.map((role) => <Card key={role} className="flex flex-col gap-3 p-4 sm:p-6">

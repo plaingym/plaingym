@@ -7,7 +7,7 @@ showcase with sample data and one-click owner, coach and student logins. The
 button is disabled while the showcase starts, and a note asks visitors to
 reload. The next link opens the repository configured for the install. Old
 entry-host `/demo` links redirect to the product page. On the showcase, choose
-**Make my own copy** in the demo bar to edit a private sandbox. If you reach
+**Make my own copy** on the start page or in the **Demo menu** to edit a private sandbox. If you reach
 the per-network hourly limit, that button shows how many minutes to wait.
 The copy dialog on `/join`, `/trial` and `/drop-in` shows the same wait.
 Copies expire after two idle hours and at most 24 hours after allocation.
@@ -41,9 +41,10 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   Private lessons are on, with a 30-minute and a 1-hour lesson type taught by two coaches at their own
   prices on weekdays (**Settings → Private lesson types**).
 * **One-click logins** as owner, coach and student, and as the latest members who
-  joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A slim
-  bar at the top of every page shows when the sandbox expires and opens the menu,
-  which also goes to the start page, the admin, the member portal, the kiosk, the join
+  joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
+  button in the bottom corner of every page opens the menu (on wider screens it
+  also shows when the sandbox expires), without pushing the page down. The menu
+  also goes to the start page, the admin, the member portal, the kiosk, the join
   page, the gym's website (when it's on) and the outbox. If you're signed out,
   **Gym admin** and **Demo outbox** sign you in as the owner, and **Member portal**
   signs you in as the student. If you're signed in as the owner or an admin, the

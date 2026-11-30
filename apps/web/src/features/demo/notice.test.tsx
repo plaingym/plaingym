@@ -179,14 +179,27 @@ it('keeps an overdue showcase usable without a private-copy expiry notice', asyn
     ? { members: [], website: false } : { mode: 'showcase', expiresAt: '2000-01-01T00:00:00.000Z', join: false } }));
   start();
   const bar = await screen.findByRole('complementary', { name: 'Demo controls' });
-  expect(within(bar).getByRole('button', { name: 'Make my own copy' })).toBeDefined();
+  // The floating controls stay one button; the private copy is offered in the menu (and on the start page).
+  expect(within(bar).getAllByRole('button').map(button => button.textContent)).toEqual(['Demo menu']);
+  expect(bar.textContent).toBe('Shared demoDemo menu');
   expect(readToken()).toBe('showcase-device');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(bar.textContent).not.toMatch(/expires/i);
   fireEvent.click(within(bar).getByRole('button', { name: 'Demo menu' }));
   const menu = await screen.findByRole('dialog', { name: 'Demo menu' });
   expect(menu.textContent).not.toMatch(/expires|deleted after/i);
+  const copy = within(menu).getByRole('region', { name: 'Shared demo' });
+  expect(copy.textContent).toContain('This demo is shared. Make your own copy to change things.');
+  expect(within(copy).getByRole('button', { name: 'Make my own copy' })).toBeDefined();
+  expect(within(menu).getAllByText('This demo is shared. Make your own copy to change things.')).toHaveLength(1);
   expect(within(menu).getByRole('button', { name: 'Sign in as owner' })).toBeDefined();
+});
+it('offers no private copy in a private copy\'s menu', async () => {
+  serve();
+  start();
+  const menu = await openMenu();
+  expect(within(menu).queryByRole('region', { name: 'Shared demo' })).toBeNull();
+  expect(within(menu).queryByRole('button', { name: 'Make my own copy' })).toBeNull();
 });
 const riley = { id: '019a0000-0000-7000-8000-0000000000aa', name: 'Riley Visitor' };
 /** Discovery, the demo menu and any other path, answered by path. */
@@ -200,11 +213,14 @@ const openMenu = async () => {
   button.focus(); fireEvent.click(button);
   return screen.getByRole('dialog', { name: 'Demo menu' });
 };
-it('keeps the bar to one slim row: the sandbox, its expiry and the demo menu, with no hints or links', async () => {
+it('keeps the floating controls to the sandbox, its expiry and the demo menu, with no hints or links', async () => {
   serve();
   start();
   const bar = await screen.findByRole('complementary', { name: 'Demo controls' });
   await within(bar).findByRole('button', { name: 'Demo menu' });
+  // Fixed in the corner, out of the page's flow: no shell or sidebar moves down for it, and the root leaves room for it.
+  expect(bar.hasAttribute('data-demo-control')).toBe(true);
+  expect(bar.className.split(/\s+/)).toEqual(expect.arrayContaining(['fixed', 'pointer-events-none']));
   expect(within(bar).getAllByRole('button')).toHaveLength(1);
   expect(within(bar).queryAllByRole('link')).toHaveLength(0);
   expect(bar.textContent).toMatch(/^Demo gym · expires .+Demo menu$/);
@@ -216,7 +232,7 @@ it('keeps the bar to one slim row: the sandbox, its expiry and the demo menu, wi
   // The bar fetches nothing beyond discovery; the menu loads its members when opened.
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/demo']);
 });
-it('lets an open phone menu make the demo rows inert, and restores them after', async () => {
+it('lets an open phone menu make the demo controls inert, and restores them after', async () => {
   serve();
   function Menu() { useMenuCovers(true); return null; }
   function Opener() {

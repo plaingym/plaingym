@@ -5,7 +5,7 @@ const marked = '[data-menu-covers]';
 
 /**
  * While a phone menu is open, what it covers outside its shell takes no focus or presses: every element marked
- * `data-menu-covers` (the skip link, the demo rows, the demo error blocks and the source footer) is inert, one added
+ * `data-menu-covers` (the skip link, the floating demo controls and entry row, the demo error blocks and the source footer) is inert, one added
  * while the menu is open too, and gets back what it had when the menu closes or its shell unmounts. A focus that lands
  * in one goes back to where it was. A shell marks its own `main` inert itself.
  */

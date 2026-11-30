@@ -238,8 +238,12 @@ opens on its start page (`/demo`), which offers one-click owner, coach and stude
 logins, the members who joined, the public join with the test card, and the kiosk.
 The private copy's start page ends with its current deletion time from `expiresAt`,
 that activity moves it later (up to 24 hours after allocation), and the outbox/upload limits. The showcase has no deletion notice.
-Every page of a sandbox starts with one slim row (`DemoNotice`): the sandbox, its
-expiry and a **Demo menu** button. The menu (a bottom sheet on phones, a side panel on
+Every page of a sandbox has floating demo controls (`DemoNotice`) in its bottom-right
+corner: a **Demo menu** button and, from `sm`, the sandbox and its expiry. They sit
+out of the page's flow, under the shells' headers, menus and dialogs, so no page or
+sidebar moves down for them; the root layout leaves room below the page so they never
+cover its end. A sign-in error with no page card to show it appears above the button.
+On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
 **Go to** (start page, admin, member portal, kiosk, the join page when the sandbox
 takes joins, the website when it's on, outbox) and **About this demo**. From
@@ -283,7 +287,7 @@ matches. Staff can find other sample members' full names in the members page.
 The production runtime connects the boot checks, outbox delivery for login and
 signed links, upload restrictions, tenant-free entry routes, and cleanup timer.
 Open `https://<DEMO_DOMAIN>/` and choose **Try the demo**. Sandbox creation accepts
-the install and showcase hostnames. Every shell shows the demo bar before login guards;
+the install and showcase hostnames. Every shell shows the demo controls before login guards;
 the outbox navigation appears only in a sandbox.
 
 Set `UPLOADS_S3_BUCKET`, optional `UPLOADS_S3_ENDPOINT` and `UPLOADS_S3_REGION`,

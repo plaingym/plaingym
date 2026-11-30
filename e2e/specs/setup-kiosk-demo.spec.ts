@@ -82,7 +82,7 @@ test('demo entry opens the showcase, private copy menu and kiosk work at every s
   const sandbox = { origin: new URL(page.url()).origin };
   const banner = page.getByRole('complementary', { name: 'Demo controls', exact: true });
   const menuButton = banner.getByRole('button', { name: 'Demo menu', exact: true }), menu = page.getByRole('dialog', { name: 'Demo menu', exact: true });
-  // One slim row: the sandbox, its expiry and the demo menu. The kiosk's sample household shows only on the kiosk's name search.
+  // One slim floating pill: the sandbox, its expiry and the demo menu. The kiosk's sample household shows only on the kiosk's name search.
   await expect(menuButton).toBeVisible();
   await expect(page.getByText(/Marcus Rivera/)).toHaveCount(0);
   await expect(page).not.toHaveURL(/#/);
@@ -99,7 +99,7 @@ test('demo entry opens the showcase, private copy menu and kiosk work at every s
   await expect(page.getByText(/Marcus Rivera/)).toHaveCount(0);
   for (const size of sizes) {
     await page.setViewportSize(size);
-    expect((await banner.boundingBox())!.height, 'the demo bar stays one slim row').toBeLessThanOrEqual(56);
+    expect((await banner.boundingBox())!.height, 'the demo controls stay one slim pill').toBeLessThanOrEqual(56);
     // The start screen offers the two ways in and shows neither flow.
     for (const name of ['Scan a QR code', 'Name and PIN']) {
       const choice = page.getByRole('button', { name, exact: true });

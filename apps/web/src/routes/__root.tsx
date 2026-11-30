@@ -19,8 +19,9 @@ export function SourceFooter({ sourceUrl = '/source', version = clientVersion?.v
       : <span className="inline-flex min-h-11 items-center break-all">{shown}</span>)}
   </footer>;
 }
+// While the demo's floating controls show, the page ends with room for them, so they never cover its end or the footer.
 export function RootLayout() {
-  return <div className="flex min-h-dvh flex-col bg-background font-sans text-foreground">
+  return <div className="flex min-h-dvh flex-col bg-background font-sans text-foreground has-[[data-demo-control]]:pb-20">
     <a data-menu-covers href="#main-content" className="sr-only focus:not-sr-only focus:p-3">{t('shell/shell:skip')}</a>
     <DemoShell><div className="flex flex-1 flex-col"><Outlet /></div></DemoShell><SourceFooter />
   </div>;

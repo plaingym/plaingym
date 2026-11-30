@@ -248,7 +248,7 @@ describe('Google sign-in on the login page', () => {
 });
 
 describe('demo sign-in choices', () => {
-  const showcaseMessage = "This shared demo doesn't send sign-in emails. Choose who to sign in as, or open the Demo menu above.";
+  const showcaseMessage = "This shared demo doesn't send sign-in emails. Choose who to sign in as, or open the Demo menu in the corner.";
   it('offers the three seeded roles on the showcase and signs in as owner', async () => {
     discovery.mode = 'showcase';
     start();
@@ -274,7 +274,7 @@ describe('demo sign-in choices', () => {
 });
 
 describe('waiting for demo discovery before offering sign-in methods', () => {
-  const showcaseMessage = "This shared demo doesn't send sign-in emails. Choose who to sign in as, or open the Demo menu above.";
+  const showcaseMessage = "This shared demo doesn't send sign-in emails. Choose who to sign in as, or open the Demo menu in the corner.";
   const withGoogle: ShellBootstrap = { ...anonymous, login: { password: true, magicLink: true, google: true } };
   const loadBootstrap = () => vi.fn().mockResolvedValue(withGoogle);
   let router: ReturnType<typeof createAppRouter>;

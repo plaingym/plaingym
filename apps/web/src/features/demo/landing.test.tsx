@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DemoPage } from './landing.js';
 import { instantLabel } from '../../lib/instant.js';
 
@@ -69,6 +69,13 @@ it('keeps the showcase start page free of deletion notices', () => {
   expect(screen.getByRole('heading', { level: 1, name: 'Your demo gym' })).toBeDefined();
   expect(screen.queryByText(/deleted|Inactivity|Expires:/)).toBeNull();
   expect(document.querySelector('[data-demo-deletion]')).toBeNull();
+});
+it.each(['showcase', 'sandbox'] as const)('offers a private copy on the start page only in the shared demo (%s)', (mode) => {
+  context.mode = mode;
+  render(<DemoPage />);
+  const header = screen.getByRole('heading', { level: 1, name: 'Your demo gym' }).closest('.rounded-xl')!;
+  expect(within(header as HTMLElement).queryByRole('button', { name: 'Make my own copy' }) !== null).toBe(mode === 'showcase');
+  expect(screen.queryByText('This demo is shared. Make your own copy to change things.') !== null).toBe(mode === 'showcase');
 });
 it('offers the members who joined by name, as sign-in buttons', () => {
   context.mode = 'sandbox';

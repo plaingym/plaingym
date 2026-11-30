@@ -210,7 +210,10 @@ export function DemoSignInButtons({ members = [], className }: { members?: reado
   </div>;
 }
 const shortTime = (iso: string) => new Date(iso).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-/** One slim row above every page of a sandbox with its expiry, menu and fallback for a sign-in error. */
+/** A sandbox's demo controls float in the screen's bottom corner, out of the page's flow, so no shell or sidebar moves
+ * down for them: the Demo menu button, beside it from `sm` the sandbox and its expiry, and above it the fallback for a
+ * sign-in error. They sit under the shells' headers, menus and dialogs. The root layout leaves room below the page for
+ * them (`data-demo-control`), so they never cover its end or the source footer. */
 export function DemoNotice() {
   const mode = useContext(DemoContext), expires = mode?.mode === 'sandbox' || mode?.mode === 'showcase' ? mode.expiresAt : undefined;
   const { error } = useDemoLogin();
@@ -226,19 +229,23 @@ export function DemoNotice() {
   const revealError = error && showFallback && !revealed.current;
   useEffect(() => { revealed.current = Boolean(error); }, [error, showFallback]);
   if (!expires) return null;
-  return <aside className="border-b border-border bg-secondary px-4" aria-label={t('demo/demo:controls')}>
-    <div className="mx-auto flex min-h-11 max-w-6xl items-center justify-between gap-3">
-      <p className="min-w-0 text-sm leading-tight"><span className="font-semibold">{t(mode?.mode === 'showcase' ? 'demo/demo:sharedTitle' : 'demo/demo:sandbox')}</span>
-        {mode?.mode === 'sandbox' && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: shortTime(expires) })}</span></>}</p>
-      <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap" aria-haspopup="dialog" onClick={() => setMenuOpen(true)}>{t('demo/demo:menu')}</Button>
-    </div>
-    {error && showFallback && <div className="mx-auto max-w-6xl pb-2"><Alert variant="error" focusOnReveal={revealError}>{t('demo/demo:error')}</Alert></div>}
-    {mode?.mode === 'showcase' && <div className="mx-auto flex max-w-6xl flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm">{t('demo/demo:copyHelp')}</p><CreateCopyButton /></div>}
-    {menuOpen && <DemoMenu expires={mode?.mode === 'showcase' ? undefined : expires} onClose={() => setMenuOpen(false)} />}
-  </aside>;
+  const showcase = mode?.mode === 'showcase';
+  // The corner box lets presses through around its two pieces; the menu renders beside it, since a dialog inherits that too.
+  return <>
+    <aside data-demo-control aria-label={t('demo/demo:controls')}
+      className="pointer-events-none fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2">
+      {error && showFallback && <div className="pointer-events-auto w-80 max-w-full shadow-lg"><Alert variant="error" focusOnReveal={revealError}>{t('demo/demo:error')}</Alert></div>}
+      <div className="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border border-border bg-secondary p-1 shadow-lg sm:pl-4">
+        <p className="hidden min-w-0 text-sm leading-tight sm:block"><span className="font-semibold">{t(showcase ? 'demo/demo:sharedTitle' : 'demo/demo:sandbox')}</span>
+          {!showcase && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: shortTime(expires) })}</span></>}</p>
+        <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap rounded-full" aria-haspopup="dialog" onClick={() => setMenuOpen(true)}>{t('demo/demo:menu')}</Button>
+      </div>
+    </aside>
+    {menuOpen && <DemoMenu showcase={showcase} expires={showcase ? undefined : expires} onClose={() => setMenuOpen(false)} />}
+  </>;
 }
 /** The demo's navigation: a bottom sheet on phones and a side panel on wider screens, on the shared dialog. */
-function DemoMenu({ expires, onClose }: { expires: string | undefined; onClose: () => void }) {
+function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: string | undefined; onClose: () => void }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const menu = useDemoMenu(), join = useDemoJoin(), { login, pending, error } = useDemoLogin();
   const bootstrap = useBootstrap();
@@ -261,6 +268,9 @@ function DemoMenu({ expires, onClose }: { expires: string | undefined; onClose: 
     className={cn('mt-auto h-auto max-h-[85dvh] rounded-t-xl border-t border-border',
       'sm:m-0 sm:ml-auto sm:h-dvh sm:max-h-none sm:w-96 sm:max-w-[calc(100%-2rem)] sm:rounded-none sm:rounded-l-xl sm:border-0 sm:border-l')}>
     <div className="space-y-6">
+      {showcase && <section className={section} aria-labelledby="demo-menu-copy"><h3 id="demo-menu-copy" className={heading}>{t('demo/demo:sharedTitle')}</h3>
+        <p className="text-sm">{t('demo/demo:copyHelp')}</p><CreateCopyButton />
+      </section>}
       <section className={section} aria-labelledby="demo-menu-sign-in"><h3 id="demo-menu-sign-in" className={heading}>{t('demo/demo:signInAs')}</h3>
         {error && <Alert variant="error" focusOnReveal>{t('demo/demo:error')}</Alert>}
         <DemoSignInButtons members={menu.data?.members ?? []} />
@@ -274,8 +284,8 @@ function DemoMenu({ expires, onClose }: { expires: string | undefined; onClose: 
         </li>)}</ul>
       </nav>
       <section className={section} aria-labelledby="demo-menu-about"><h3 id="demo-menu-about" className={heading}>{t('demo/demo:about')}</h3>
-        {expires ? <><p className="text-sm">{t('demo/demo:expires', { time: instantLabel(expires) })}</p>
-          <p className="text-sm">{t('demo/demo:bannerRule')}</p></> : <p className="text-sm">{t('demo/demo:copyHelp')}</p>}
+        {expires && <><p className="text-sm">{t('demo/demo:expires', { time: instantLabel(expires) })}</p>
+          <p className="text-sm">{t('demo/demo:bannerRule')}</p></>}
         <p className="text-sm">{t('demo/demo:roleHelp')}</p>
       </section>
     </div>

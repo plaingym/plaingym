@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Optional layout check of a sandbox's start page, the demo bar and the demo menu: install the pinned e2e tooling first
+// Optional layout check of a sandbox's start page, the floating demo controls and the demo menu: install the pinned e2e tooling first
 // (`pnpm --dir e2e install --frozen-lockfile`). No production services are started; discovery is a fixture.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -66,9 +66,11 @@ try {
     await expect(page.getByText(/QR code and paid invoices/)).toHaveCount(1);
     if (!join) await expect(page.getByText("Joining online isn't available in this demo gym right now.")).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign in as Riley Visitor-Longername' })).toBeVisible();
-    // The bar is one slim row: about 44 px, with no hints.
+    // The demo controls float in the bottom-right corner: one slim pill, about 44 px, with no hints.
     const bar = page.getByRole('complementary', { name: 'Demo controls' });
-    expect((await bar.boundingBox()).height).toBeLessThanOrEqual(56);
+    const pill = await bar.boundingBox(), screen = page.viewportSize();
+    expect(pill.height).toBeLessThanOrEqual(56);
+    expect([Math.round(screen.width - pill.x - pill.width), Math.round(screen.height - pill.y - pill.height)]).toEqual([16, 16]);
     await expect(bar.getByText(/Marcus Rivera/)).toHaveCount(0);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
     const small = await page.locator('a, button').evaluateAll(elements => elements.filter(element => {
@@ -93,7 +95,7 @@ try {
     await page.screenshot({ path: resolve(output, 'menu' + path.replace('/', '-') + '-' + width + '-' + theme + '-join-' + join + '.png') });
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
-    results.push({ join, width, path, theme, overflow: false, minimumTarget: 44, axeViolations: 0, bar: 'slim', menu: width < 640 ? 'bottom sheet' : 'side panel' });
+    results.push({ join, width, path, theme, overflow: false, minimumTarget: 44, axeViolations: 0, bar: 'floating', menu: width < 640 ? 'bottom sheet' : 'side panel' });
     await context.close();
   }
   expect(errors).toEqual([]); await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));

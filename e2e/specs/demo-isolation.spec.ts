@@ -6,10 +6,22 @@ import { fileURLToPath } from 'node:url';
 
 test('local demo has lived-in data and working owner and coach logins', async ({ page, sandboxes }) => {
   const sandbox = sandboxes[0], owner = new Client(sandbox.origin);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(sandbox.origin + '/admin');
   await page.getByRole('button', { name: 'Demo menu', exact: true }).click();
   await Promise.all([page.waitForNavigation(), page.getByRole('dialog', { name: 'Demo menu' }).getByRole('button', { name: 'Sign in as owner', exact: true }).click()]);
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  // The demo controls float in the corner, so the sidebar starts under the header and its last link is in reach
+  // without scrolling the page first.
+  await expect(page.getByRole('complementary', { name: 'Demo controls', exact: true })).toBeVisible();
+  const sidebar = page.getByRole('navigation', { name: 'Gym navigation' });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const [header, bounds] = await Promise.all([page.locator('header').first().boundingBox(), sidebar.boundingBox()]);
+  expect(Math.round(header!.y), 'the shell header is at the top of the screen').toBe(0);
+  expect(bounds!.y + bounds!.height, 'the sidebar ends on screen').toBeLessThanOrEqual(720 + 1);
+  await sidebar.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(sidebar.getByRole('link').last()).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY), 'reaching the last link scrolls only the sidebar').toBe(0);
   owner.cookie = (await page.context().cookies(sandbox.origin)).map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
   const dashboard = await owner.json<{ data: { widgets: { id: string; count: number; status: string }[] } }>('/api/dashboard');
   for (const id of ['active_members', 'not_seen', 'promotion_ready'])

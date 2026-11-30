@@ -17,7 +17,12 @@ for (const { role, width, pagePath } of [
     await page.getByRole('button', { name: `Sign in as ${role}`, exact: true }).click();
     await page.waitForURL(url => url.pathname === (role === 'student' ? '/portal' : '/admin'));
     await page.goto('https://showcase.demo.localhost' + pagePath);
-    await expect(page.getByRole('button', { name: 'Make my own copy', exact: true })).toBeVisible();
+    // Off the start page, the shared demo offers its copy in the Demo menu.
+    await page.getByRole('button', { name: 'Demo menu', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: 'Demo menu', exact: true });
+    await expect(menu.getByRole('button', { name: 'Make my own copy', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
     let action;
     if (role === 'owner') {
       await page.getByLabel('Tag name', { exact: true }).fill('Showcase copy check');
