@@ -254,9 +254,9 @@ sidebar moves down for them; the root layout leaves room below the page so they 
 cover its end. A sign-in error with no page card to show it appears above the button.
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
-**Go to** (start page, admin, member portal, kiosk, the join page when the sandbox
-takes joins, the private lesson booking page `/privates` while private lessons are on,
-the website when it's on, outbox) and **About this demo**. From
+**Go to** (start page, the website when it's on, admin, member portal, kiosk, the join
+page when the sandbox takes joins, the private lesson booking page `/privates` while
+private lessons are on, outbox) and **About this demo**. From
 **Go to**, **Gym admin** and **Demo outbox** sign a signed-out visitor in as the
 owner, and **Member portal** signs them in as the student. A visitor signed in
 as the owner or an admin keeps that identity when following these links; any

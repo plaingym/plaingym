@@ -467,6 +467,13 @@ it.each([[true, true], [false, false]] as const)('lists the website only when it
   await waitFor(() => expect(within(goTo).queryByRole('link', { name: 'Gym website' })?.getAttribute('href') ?? null).toBe(on ? '/' : null));
   expect(within(goTo).queryByRole('link', { name: 'Join page' }) !== null).toBe(join);
 });
+it('lists the gym website second in Go to, right after the start page', async () => {
+  serve({ privates: true, join: true, website: true });
+  start();
+  const goTo = within(await openMenu()).getByRole('navigation', { name: 'Go to' });
+  await waitFor(() => expect(within(goTo).queryByRole('link', { name: 'Gym website' })).not.toBeNull());
+  expect(within(goTo).getAllByRole('link').map((link) => link.textContent?.replace('→', '')).slice(0, 2)).toEqual(['Start page', 'Gym website']);
+});
 it.each([true, false])('lists the private lesson booking page only while private lessons are on (%s)', async (on) => {
   serve({ privates: on, join: true, website: true });
   start();

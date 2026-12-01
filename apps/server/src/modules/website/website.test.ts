@@ -16,7 +16,7 @@ import { enabledModules } from '../../core/modules.js';
 import { TestClock } from '../../core/clock.js';
 import type { Principal } from '../../core/context.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
-import { createSettingsService } from '../../areas/settings/settings.js';
+import { createGymSettingsAccessor, createSettingsService } from '../../areas/settings/settings.js';
 import { createModuleSettings } from '../../areas/settings/module-settings.js';
 import { configurePublicPages } from '../../public/pages/pages.routes.js';
 import { logoVersion } from '../../public/short-hash.js';
@@ -34,6 +34,8 @@ const origin = 'https://north.example.test', gymA = uuidv7(), gymB = uuidv7();
 const uploads = new Map([gymA, gymB].map((id) => [id, new FakeUploads(id, clock)]));
 const uploadsFor = async (id: string) => uploads.get(id)!;
 const settings = createSettingsService({ scope: db.forGym, clock });
+/** What the tenant resolver reads: the settings plus the private lessons switch. */
+const gymSettings = createGymSettingsAccessor({ scope: db.forGym, clock });
 const service = createWebsiteService({ scope: db.forGym, clock, uploadsFor });
 const users = new Map<StaffRole, string>();
 const jpeg = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
@@ -81,7 +83,7 @@ function app(gymId = gymA, principal: Principal = { kind: 'anonymous' }, permiss
   return createApp({ skipSetup: true, clock, authorize: permissions, publicDirectory, contributions: { ...areaContributions, modules: [website] }, origin,
     rateLimit: { limit: 10_000 },
     resolveGym: async (ctx, next) => {
-      const gym = await settings.get(gymId);
+      const gym = await gymSettings.get(gymId);
       ctx.set('context', { ...ctx.get('context'), gym: { gymId, timezone: gym.timezone, enabledModules: enabledModules(gym) } }); await next();
     },
     session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal }); await next(); } });
@@ -95,6 +97,16 @@ const editable = ({ logo: _logo, logoVersion: _logoVersion, ...rest }: Awaited<R
 async function toggle(gymId: string, on: boolean) {
   await settings.update({ gymId, actor: { kind: 'system' } }, 'general', { websiteEnabled: on, revision: await revision(gymId) });
 }
+it.each([true, false])('links private lessons from the served website only while they are on (%s)', async (on) => {
+  const setPrivates = (value: boolean) => db.forGym(gymA, (tx) => tx.update(gyms).set({ privateLessonsEnabled: value }).where(eq(gyms.id, gymA)));
+  await setPrivates(on);
+  try {
+    for (const path of ['/', '/plans', '/programs']) {
+      const html = await (await get(path)).text();
+      expect(html.split('href="/privates"').length - 1).toBe(on ? (path === '/plans' ? 2 : 1) : 0); // footer on every page, plus the button where drop-in is
+    }
+  } finally { await setPrivates(false); }
+});
 const websitePaths = [...sitePages.map(pagePath), '/sitemap.xml', '/robots.txt', '/website/theme.css'];
 
 it.each(staffRoles.flatMap(role => [true, false].map(on => ({ role, on }))))('checks all five website settings permissions: $role, enabled=$on', async ({ role, on }) => {

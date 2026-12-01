@@ -27,6 +27,8 @@ export interface SitePageInput {
   /** The response's CSP nonce, for the structured-data block. */
   readonly nonce: string;
   readonly locale?: string;
+  /** Whether the gym has private lessons on, so the footer and page buttons link `/privates`. */
+  readonly privates?: boolean;
 }
 const textFor = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('website/site:' + key, values);
 
@@ -118,16 +120,17 @@ function layout(input: SitePageInput, content: Node) {
             site.content.phone ? h('p', null, h('a', { href: telephoneHref(site.content.phone), class: 'inline-flex min-h-11 items-center underline' }, site.content.phone)) : null,
             site.content.email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + site.content.email, class: 'inline-flex min-h-11 items-center underline' }, site.content.email)) : null),
           h('nav', { 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
-            ...[['/trial', 'trial'], ['/drop-in', 'dropIn'], ['/join', 'join'], ['/portal', 'signIn'], ['/source', 'source']].map(([href, key]) =>
+            ...[['/trial', 'trial'], ['/drop-in', 'dropIn'], ...(input.privates ? [['/privates', 'privates']] : []), ['/join', 'join'], ['/portal', 'signIn'], ['/source', 'source']].map(([href, key]) =>
               h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t))))))))).toString();
 }
 
-function calls(t: Translator, extra = false) {
-  const text = textFor(t);
+function calls(input: SitePageInput, extra = false) {
+  const text = textFor(input.t);
   return h('div', { class: 'flex flex-col gap-3 sm:flex-row sm:flex-wrap' },
     h('a', { href: '/trial', class: primaryButton }, text('trial')),
     h('a', { href: '/join', class: outlineButton }, text('join')),
-    extra ? h('a', { href: '/drop-in', class: outlineButton }, text('dropIn')) : null);
+    extra ? h('a', { href: '/drop-in', class: outlineButton }, text('dropIn')) : null,
+    extra && input.privates ? h('a', { href: '/privates', class: outlineButton }, text('privates')) : null);
 }
 const section = (title: string, ...children: (Node | null)[]) => h('section', { class: 'space-y-4' }, h('h2', { class: heading }, title), ...children);
 const empty = (message: string) => h('p', { class: card }, message);
@@ -157,7 +160,7 @@ function home(input: SitePageInput) {
       h('div', { class: 'min-w-0 space-y-4' },
         h('h1', { class: 'break-words text-3xl font-bold sm:text-4xl' }, site.gym.name),
         site.content.tagline ? h('p', { class: 'break-words text-lg text-muted-foreground' }, site.content.tagline) : null,
-        calls(input.t), h('p', null, h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn')))),
+        calls(input), h('p', null, h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn')))),
       hero ? h('img', { src: photoUrl(hero.id), alt: hero.alt, width: 800, height: 600, class: 'aspect-[4/3] h-auto w-full rounded-xl object-cover' }) : null),
     site.content.about ? section(text('about'), h('p', { class: 'whitespace-pre-line break-words' }, site.content.about)) : null,
     site.programs.length ? section(text('nav.programs'),
@@ -177,7 +180,7 @@ function programsPage(input: SitePageInput) {
       const classes = site.classes.filter((item) => item.programIds.includes(program.id));
       return h('li', { class: card + ' space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, program.name),
         classes.length ? h('ul', null, ...classes.map((item) => classLine(item, input, names, item.weekday))) : h('p', { class: 'text-muted-foreground' }, text('noProgramClasses')));
-    })) : empty(text('noPrograms')), calls(input.t)];
+    })) : empty(text('noPrograms')), calls(input)];
 }
 /** This week's cancelled, one-off and moved sessions by date, or nothing when the week runs as the timetable says. */
 function weekChanges(input: SitePageInput, names: ReadonlyMap<string, string>) {
@@ -199,7 +202,7 @@ function schedulePage(input: SitePageInput) {
         h('ul', null, ...site.classes.filter((item) => item.weekday === day).map((item) => classLine(item, input, names, null))))))
       : empty(text('noClasses')),
     weekChanges(input, names),
-    h('p', null, text('bookInPortal'), ' ', h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn'))), calls(input.t)];
+    h('p', null, text('bookInPortal'), ' ', h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn'))), calls(input)];
 }
 function planLine(plan: SitePlan, input: SitePageInput) {
   const text = textFor(input.t), money = (cents: number) => formatMoney(cents, plan.currency, input.locale);
@@ -214,7 +217,7 @@ function plansPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
   return [h('h1', { class: 'text-3xl font-bold' }, text('nav.plans')), h('p', null, text('plansIntro')),
     site.plans.length ? h('ul', { class: 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3' }, ...site.plans.map((plan) => planLine(plan, input))) : empty(text('noPlans')),
-    calls(input.t, true)];
+    calls(input, true)];
 }
 function coachesPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
@@ -225,7 +228,7 @@ function coachesPage(input: SitePageInput) {
         h('div', { class: 'min-w-0 space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, coach.displayName),
           coach.rank ? h('p', { class: 'break-words text-muted-foreground' }, coach.rank) : null,
           coach.bio ? h('p', { class: 'whitespace-pre-line break-words' }, coach.bio) : null)))) : empty(text('noCoaches')),
-    calls(input.t)];
+    calls(input)];
 }
 function contactPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, lines = addressLines(site.gym.address), { phone, email } = site.content;
@@ -239,7 +242,7 @@ function contactPage(input: SitePageInput) {
         phone ? h('p', { class: 'break-all' }, h('a', { href: telephoneHref(phone), class: 'inline-flex min-h-11 items-center underline' }, text('phone', { phone }))) : null,
         email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + email, class: 'inline-flex min-h-11 items-center underline' }, text('email', { email }))) : null,
         !phone && !email ? h('p', null, text('noContact')) : null)),
-    calls(input.t, true)];
+    calls(input, true)];
 }
 const pages: Record<SitePage, (input: SitePageInput) => (Node | null)[]> = {
   home, programs: programsPage, schedule: schedulePage, plans: plansPage, coaches: coachesPage, contact: contactPage,

@@ -258,11 +258,13 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
     || (role === 'student' && !!bootstrap.data && session?.member === false);
   const within = (path: string) => pathname === path || pathname.startsWith(path + '/');
   const destinations: [string, string, boolean, DemoRole?][] = [
-    ['/demo', 'startPage', pathname === '/demo'], ['/admin', 'admin', within('/admin') && !within('/admin/outbox'), 'owner'],
+    ['/demo', 'startPage', pathname === '/demo'],
+    ...menu.data?.website ? [['/', 'website', false] as [string, string, boolean]] : [],
+    ['/admin', 'admin', within('/admin') && !within('/admin/outbox'), 'owner'],
     ['/portal', 'portal', within('/portal'), 'student'],
     ['/kiosk', 'kiosk', within('/kiosk')], ...join ? [['/join', 'join', false] as [string, string, boolean]] : [],
     ...menu.data?.privates ? [['/privates', 'privates', false] as [string, string, boolean]] : [],
-    ...menu.data?.website ? [['/', 'website', false] as [string, string, boolean]] : [], ['/admin/outbox', 'outbox', within('/admin/outbox'), 'owner'],
+    ['/admin/outbox', 'outbox', within('/admin/outbox'), 'owner'],
   ];
   const section = 'space-y-2', heading = 'text-sm font-semibold text-muted-foreground';
   return <Dialog title={t('demo/demo:menu')} closeLabel={t('demo/demo:closeMenu')} onClose={onClose}

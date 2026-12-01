@@ -21,7 +21,8 @@ areas do not import this module.
 | `/coaches` | Public staff profiles: name, rank, bio and photo. |
 | `/contact` | Address with an OpenStreetMap search link, public phone (`tel:`) and email (`mailto:`). Missing details use visitor-facing fallback text; owner guidance stays in the admin. |
 
-Every page links to the core public pages (`/trial`, `/drop-in`, `/join`), the
+Every page links to the core public pages (`/trial`, `/drop-in`, `/join`, and `/privates`
+while the gym has private lessons on, in the footer and beside the drop-in button), the
 member portal and `/source`. With the website off, core's `GET /` handler
 (`public/pages/pages.routes.ts`, `createRootRedirect`) sends `/` to `/portal`; it
 is mounted first and hands the request on while the website is on.

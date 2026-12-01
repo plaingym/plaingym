@@ -7,6 +7,7 @@ import { websiteContracts } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { cspNonce, setPolicy } from '../../core/csp.js';
+import { privatesOn } from '../../public/pages/page.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteService } from './service.js';
 import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage } from './site.page.js';
@@ -63,7 +64,7 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
       const site = await config.service.site(gym.gymId, parts[page]);
       setPolicy(c, siteDirectives(nonce));
       c.header('Cache-Control', 'no-cache'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-      return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originOf(c), nonce }), 200);
+      return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originOf(c), nonce, privates: privatesOn(c.get('context')) }), 200);
     })),
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);
