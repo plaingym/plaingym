@@ -13,7 +13,7 @@ const body = 'Workflow: Image scan\nRun: https://github.com/example/app/actions/
 
 function fixture(issues = [], labelStatus = 404) {
   const calls = [];
-  const rest = { issues: Object.fromEntries(['listForRepo', 'createComment', 'getLabel', 'createLabel', 'create'].map((method) => [method, async (args) => {
+  const rest = { issues: Object.fromEntries(['listForRepo', 'createComment', 'update', 'getLabel', 'createLabel', 'create'].map((method) => [method, async (args) => {
     calls.push([method, args]);
     if (method === 'getLabel' && labelStatus !== 200) throw Object.assign(new Error('label lookup'), { status: labelStatus });
   }])) };
@@ -49,18 +49,43 @@ test('uses an existing label and propagates permission errors', async () => {
   assert.deepEqual(denied.calls.map(([method]) => method), ['listForRepo', 'getLabel']);
 });
 
-test('does nothing for other events, branches, or nonfailures', async () => {
+test('does nothing for other events or branches, passing or failing', async () => {
   for (const override of [
     { eventName: 'push' }, { eventName: 'pull_request' }, { eventName: 'workflow_dispatch' },
     { ref: 'refs/heads/task/example' }, { ref: 'refs/tags/main' },
   ]) {
-    const { calls, options } = fixture();
-    assert.deepEqual(await reportScheduledFailure({ ...options, context: { ...context, ...override } }), { action: 'skip' });
-    assert.deepEqual(calls, []);
+    for (const failed of [true, false]) {
+      const { calls, options } = fixture([{ number: 11, title }]);
+      assert.deepEqual(await reportScheduledFailure({ ...options, failed, context: { ...context, ...override } }), { action: 'skip' });
+      assert.deepEqual(calls, []);
+    }
   }
-  const { calls, options } = fixture();
-  assert.deepEqual(await reportScheduledFailure({ ...options, failed: false }), { action: 'skip' });
-  assert.deepEqual(calls, []);
+});
+
+test('a pass closes the open issue with the exact workflow title and leaves others open', async () => {
+  const { calls, options } = fixture([
+    { number: 9, title: 'Scheduled workflow failed: Memory' }, { number: 10, title, pull_request: {} }, { number: 11, title },
+  ]);
+  const passed = 'Passed: https://github.com/example/app/actions/runs/123/attempts/2, 2026-11-16 (UTC)';
+  assert.deepEqual(await reportScheduledFailure({ ...options, failed: false }), { action: 'close', issue: 11, body: passed });
+  assert.deepEqual(calls, [
+    ['listForRepo', { ...context.repo, state: 'open', labels: failureLabel, per_page: 100 }],
+    ['createComment', { ...context.repo, issue_number: 11, body: passed }],
+    ['update', { ...context.repo, issue_number: 11, state: 'closed', state_reason: 'completed' }],
+  ]);
+});
+
+test('a pass with no matching open issue writes nothing and creates no label', async () => {
+  const { calls, options } = fixture([{ number: 9, title: 'Scheduled workflow failed: Memory' }, { number: 10, title, pull_request: {} }]);
+  assert.deepEqual(await reportScheduledFailure({ ...options, failed: false }), { action: 'none' });
+  assert.deepEqual(calls.map(([method]) => method), ['listForRepo']);
+});
+
+test('a failure after a closed issue opens a new one', async () => {
+  // Closed issues are not in the open listing, so the failure finds no match.
+  const { calls, options } = fixture([]);
+  assert.equal((await reportScheduledFailure(options)).action, 'create');
+  assert.equal(calls.at(-1)[0], 'create');
 });
 
 test('another workflow creating the shared label does not lose the report', async () => {
@@ -83,6 +108,13 @@ test('dry runs show creation and comment plans without any write requests', asyn
     assert.equal(plan.body, body);
     assert.deepEqual(calls.map(([method]) => method), ['listForRepo']);
   }
+  for (const issues of [[], [{ number: 11, title }]]) {
+    const { calls, options } = fixture(issues);
+    const plan = await reportScheduledFailure({ ...options, failed: false, dryRun: true });
+    assert.equal(plan.action, issues.length ? 'close' : 'none');
+    if (issues.length) assert.match(plan.body, /^Passed: https:\/\/github\.com\/example\/app\/actions\/runs\/123\/attempts\/2, 2026-11-16 \(UTC\)$/);
+    assert.deepEqual(calls.map(([method]) => method), ['listForRepo']);
+  }
 });
 
 test('each scheduled workflow gates the failure job and waits for every other job', () => {
@@ -93,10 +125,12 @@ test('each scheduled workflow gates the failure job and waits for every other jo
     const next = source.slice(start + 1).search(/\n {2}[\w-]+:\n/);
     // Only the reporter job's own lines, so a later job's settings can't satisfy the checks below.
     const job = next === -1 ? source.slice(start) : source.slice(start, start + 1 + next + 1);
+    // The job runs on every scheduled main run that isn't cancelled as a whole, so a pass can close the issue.
+    assert.match(job, /\n {4}if: \$\{\{ !cancelled\(\) && github.event_name == 'schedule' && github.ref == 'refs\/heads\/main' \}\}\n/);
     // A job timeout can yield 'cancelled' in needs even when the workflow's cancelled() check is false.
-    assert.match(job, /if: >-\n\s+\$\{\{ !cancelled\(\) && github.event_name == 'schedule' && github.ref == 'refs\/heads\/main' &&\n\s+\(contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)\) \}\}/);
+    assert.match(job, /env:\n {10}FAILED: \$\{\{ contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\) \}\}\n/);
     assert.match(job, /permissions:\n {6}contents: read\n {6}issues: write/);
-    assert.match(job, /reportScheduledFailure\(\{ github, context, failed: true \}\)/);
+    assert.match(job, /reportScheduledFailure\(\{ github, context, failed: process\.env\.FAILED === 'true' \}\)/);
     const dependencies = job.match(/needs: \[([^\]]+)\]/)[1].split(', ');
     const jobs = source.slice(source.indexOf('\njobs:\n'));
     assert.deepEqual(dependencies.sort(), [...jobs.matchAll(/^ {2}([\w-]+):$/gm)].map((match) => match[1]).filter((id) => id !== 'scheduled-failure').sort());

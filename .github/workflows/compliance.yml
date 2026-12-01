@@ -58,10 +58,12 @@ jobs:
         with:
           script: |
             const { reportScheduledFailure } = await import('${{ github.workspace }}/scripts/release/scheduled-failure.mjs');
-            // Simulate a scheduled main failure, using this branch's workflow and run for the read-only plan.
+            // Simulate a failing and a passing scheduled main run, using this branch's workflow and run for the read-only plans.
             context.eventName = 'schedule';
             context.ref = 'refs/heads/main';
-            console.log(await reportScheduledFailure({ github, context, failed: true, dryRun: true }));
+            for (const failed of [true, false]) {
+              console.log(await reportScheduledFailure({ github, context, failed, dryRun: true }));
+            }
   reuse:
     # next receives only fast-forwards of integration branches whose checks passed, and main only fast-forwards
     # to next commits the maintainer promoted once every check passed on them, so the same commit has already

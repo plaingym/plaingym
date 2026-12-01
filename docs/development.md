@@ -226,13 +226,16 @@ Scheduled runs of **Dependency advisories**, **End-to-end**, **Image scan**,
 times out. The issue has the label
 `scheduled-failure` and a fixed title per workflow. Later failures comment on
 that workflow's open issue; closing it lets the next failure open a new one.
+A scheduled run on `main` that passes comments "Passed" with its run link and
+closes that workflow's open issue as completed; with no open issue it changes
+nothing. Manual runs, pushes and other branches never open, comment on or close one.
 Reports contain only the workflow name, run link (including its attempt), and UTC date.
 Cancelling an entire workflow run suppresses its report.
 Scheduled **End-to-end**, **Image scan**, and **Memory** runs use their own
 concurrency groups, so a push or manual run cannot cancel them.
 Only each workflow's failure-reporting job receives `issues: write`, using its
-`GITHUB_TOKEN`. Repo compliance tests the shared notifier and prints a read-only
-dry-run plan on task branches without creating an issue or comment.
+`GITHUB_TOKEN`. Repo compliance tests the shared notifier and prints read-only
+dry-run plans (a failure and a pass) on task branches without creating, closing or commenting on an issue.
 The people mapper compatibility test runs two small fixtures and a 3,000-row export by default,
 under five mapping variants each. Set `PEOPLE_COMPAT_LARGE=1` when running
 `pnpm test apps/server/src/areas/imports/mappers/people.compat.test.ts` to include the two
