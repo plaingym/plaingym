@@ -142,6 +142,8 @@ case "$*" in
   *' snapshot pre-upgrade')
     # snapshot_signal: the unit is stopped during the snapshot (systemd signals update.sh and its commands).
     [ "${FAIL_AT:-}" != snapshot_signal ] || { kill -TERM "$PPID"; exit 143; }
+    # snapshot_killed: update.sh is killed outright, so its exit handler never runs.
+    [ "${FAIL_AT:-}" != snapshot_killed ] || { kill -KILL "$PPID"; exit 137; }
     [ "${FAIL_AT:-}" != snapshot ] || { echo 'S3 refused the upload' >&2; exit 1; } ;;
   # The app's image as the loaded files give it: OWN_APP_IMAGE stands for an own Compose file naming one.
   *' config --images app') echo "${OWN_APP_IMAGE:-${APP_IMAGE:-}}" ;;
@@ -1958,4 +1960,156 @@ never 'releases'; never ' pull app'
 rm -f "$FIXTURES/"*.manifest "$FIXTURES/"*.manifest.sig
 printf '[{"tag_name": "v2.0.0"}, {"tag_name":"v1.3.0"},\n {"tag_name": "v1.2.5"}, {"tag_name": "v1.2.4"}, {"tag_name": "v1.2.3"}]\n' > "$FIXTURES/releases.json"
 
-echo 'PASS: patch selection, signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel.'
+# --- The updater updating itself -------------------------------------------------------------------------------------
+# self_release TAG FORMAT [UNDERSTANDS]: TAG's signed manifest in manifest format FORMAT, with host files whose updater
+# marks each run in generations (host_release). With UNDERSTANDS=3 that updater also understands manifest format 3,
+# which the installed one doesn't.
+self_release() {
+  host_release
+  [ "${3:-}" != 3 ] || sed -i 's#plaingym-release-manifest/2)#plaingym-release-manifest/2|plaingym-release-manifest/3)#' "$FIXTURES/host/deploy/lib.sh"
+  tar -czf "$FIXTURES/host.tar.gz" -C "$FIXTURES/host" deploy
+  printf 'format=plaingym-release-manifest/%s\nversion=%s\nimage=ghcr.io/example/app\ndigest=%s\nrollback_floor=v1.2.0\nrevision=%s\nmigrations=sha256:%s\nhost_format=1\ndeploy_archive=plaingym-deploy-%s.tar.gz\ndeploy_archive_sha256=sha256:%s\n' \
+    "$2" "$1" "$digest" "$(printf '1%.0s' $(seq 40))" "$(printf 'c%.0s' $(seq 64))" "$1" "$(sha256sum "$FIXTURES/host.tar.gz" | cut -d' ' -f1)" > "$FIXTURES/$1.manifest"
+  for file in update.sh lib.sh rotate-key.sh restore.sh release-signing.pem systemd/plaingym-update.service systemd/plaingym-update.timer; do
+    printf 'host.%s=sha256:%s\n' "$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')" \
+      "$(sha256sum "$FIXTURES/host/deploy/$file" | cut -d' ' -f1)" >> "$FIXTURES/$1.manifest"
+  done
+  self_sign "$1"
+}
+self_sign() { openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/$1.manifest" -out "$FIXTURES/$1.manifest.sig"; }
+# The install's own update.sh and lib.sh (and every other host file) in place, and no self-update journal left.
+updater_kept() {
+  if ! cmp -s "$source_dir/update.sh" "$case_dir/update.sh" || ! cmp -s "$source_dir/lib.sh" "$case_dir/lib.sh"; then
+    echo 'The old updater is not in place.' >&2; exit 1
+  fi
+  [ "$(stat -c %a "$case_dir/update.sh")" = 700 ] && [ "$(stat -c %a "$case_dir/lib.sh")" = 644 ]
+  # The other host files, in the cases with a release's host files (host_release).
+  [ ! -e "$case_dir/rotate-key.sh" ] || cmp -s "$source_dir/rotate-key.sh" "$case_dir/rotate-key.sh"
+  [ ! -e "$SYSTEMD_UNIT_DIR/plaingym-update.service" ] || grep -qx 'old unit plaingym-update.service' "$SYSTEMD_UNIT_DIR/plaingym-update.service"
+  [ -z "$(find "$case_dir" -maxdepth 1 -name '.host-self-*' -print)" ] || { echo 'A self-update journal was left.' >&2; exit 1; }
+}
+generations() { if [ -f "$FIXTURES/generations" ]; then grep -c . "$FIXTURES/generations"; else echo 0; fi; }
+never_unsigned() {
+  if grep -q -- '--unsigned\|no release version label' "$temporary/output"; then echo 'A labelled image was called unlabelled.' >&2; exit 1; fi
+}
+# An updater that doesn't understand a release's manifest format installs the release's own update.sh and lib.sh,
+# checked against the signed manifest, and runs them once; they take the update. The old pair is the generation the
+# update replaced, so --rollback brings it back.
+make_install self-manual
+self_release v1.2.5 3 3
+expect_status 0 "$target"
+pinned "$target"
+grep -q 'installed the update.sh and lib.sh of v1.2.5' "$temporary/output"
+[ "$(generations)" -eq 1 ]
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh" && cmp -s "$case_dir/lib.sh" "$FIXTURES/host/deploy/lib.sh"
+cmp -s "$source_dir/update.sh" "$case_dir/.host-history/${PREVIOUS_ID#sha256:}/files/update.sh"
+[ -z "$(find "$case_dir" -maxdepth 1 -name '.host-self-*' -print)" ]
+expect_status 0 CURRENT_LABEL=v1.2.5 --rollback
+old_hosts "$PREVIOUS_ID"
+# The nightly timer's run does the same, in its window without --now: the updater it starts is the same night's run.
+make_install self-night
+self_release v1.2.5 3 3
+expect_status 0 --patch
+pinned "$target"
+records_are '--result updated --from v1.2.3 --to v1.2.5'
+[ "$(generations)" -eq 1 ]
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
+[ -z "$(find "$case_dir" -maxdepth 1 -name '.host-self-*' -print)" ]
+# A host.update.sh digest the archive doesn't match changes no file, by hand or at night.
+make_install self-bad-digest
+self_release v1.2.5 3 3
+sed -i "s/^host.update.sh=.*/host.update.sh=sha256:$(printf '0%.0s' $(seq 64))/" "$FIXTURES/v1.2.5.manifest"
+self_sign v1.2.5
+env_before=$(sha256sum "$case_dir/.env")
+expect_status 1 "$target"
+grep -q "This updater (from v1.2.3) doesn't understand the format of the signed release manifest of v1.2.5, and the update.sh or lib.sh of v1.2.5 failed its signed checks" "$temporary/output"
+updater_kept
+[ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+[ "$(generations)" -eq 0 ]
+never ' stop app'
+never_unsigned
+expect_status 1 --patch --now
+records_are '--result skipped --reason manifest_invalid --from v1.2.3 --to v1.2.5'
+updater_kept
+[ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+# A version label it doesn't understand, whose release's updater doesn't understand it either: that updater runs once,
+# refuses by name, and the old pair is back. Never a second self-update, and never --unsigned.
+make_install self-once
+self_release v1.3.0-rc.1 2
+expect_status 1 TARGET_LABEL=v1.3.0-rc.1 "ghcr.io/example/app:v1.3.0-rc.1@$digest"
+grep -q 'installed the update.sh and lib.sh of v1.3.0-rc.1' "$temporary/output"
+grep -q "This updater (from v1.3.0-rc.1) doesn't understand the image's version label v1.3.0-rc.1, even after it updated itself once in this run" "$temporary/output"
+[ "$(generations)" -eq 1 ]
+[ "$(grep -c 'installed the update.sh' "$temporary/output")" -eq 1 ]
+updater_kept
+pinned ghcr.io/example/app:v1.2.3
+never ' stop app'
+never_unsigned
+# Labels it doesn't understand are named, with this updater's version, never called unlabelled: a nightly-like label
+# of no published shape (here older than the running release, so no self-update), and one whose manifest can't be read.
+for channel_case in stable nightly; do
+  if [ "$channel_case" = nightly ]; then nightly_install "self-label-$channel_case"; else make_install "self-label-$channel_case"; fi
+  expect_status 1 TARGET_LABEL=v1.2.1-nightly.3 "ghcr.io/example/app:v1.2.1-nightly.3@$digest"
+  grep -q "This updater (from v1.2.3) doesn't understand the image's version label v1.2.1-nightly.3, and v1.2.1-nightly.3 isn't newer than this updater" "$temporary/output"
+  never_unsigned
+  expect_status 1 TARGET_LABEL=v1.4.0-beta.2 FAIL_AT=manifest "ghcr.io/example/app:v1.4.0-beta.2@$digest"
+  grep -q "This updater (from v1.2.3) doesn't understand the image's version label v1.4.0-beta.2, and it couldn't download the signed release manifest of v1.4.0-beta.2" "$temporary/output"
+  never_unsigned
+  updater_kept
+  never ' stop app'
+done
+# --unsigned behaves as before: such an image installs unchecked.
+make_install self-label-unsigned
+expect_status 0 TARGET_LABEL=v1.4.0-beta.2 --unsigned "ghcr.io/example/app:v1.4.0-beta.2@$digest"
+pinned "ghcr.io/example/app:v1.4.0-beta.2@$digest"
+never 'releases/download/'
+# A development build's label, with + build metadata, names no release: it is unlabelled, as before.
+make_install self-label-development
+expect_status 1 TARGET_LABEL=1.2.4+3.gdeadbee "ghcr.io/example/app@$digest"
+grep -q 'This image has no release version label' "$temporary/output"
+grep -q -- 'run ./update.sh --unsigned IMAGE' "$temporary/output"
+never 'releases/download/'
+updater_kept
+pinned ghcr.io/example/app:v1.2.3
+# An update that fails after the updater updated itself leaves the old pair in place.
+make_install self-failed
+self_release v1.2.5 3 3
+expect_status 1 FAIL_AT=health "$target"
+pinned ghcr.io/example/app:v1.2.3
+called "up -d .* IMAGE=$PREVIOUS_ID"
+[ "$(generations)" -eq 1 ]
+updater_kept
+# Killed while installing the new pair: the next run puts the old pair back before anything else, and a later update
+# updates the updater again.
+make_install self-killed-install
+self_release v1.2.5 3 3
+expect_status 137 FAIL_AT=host_killed "$target"
+[ -d "$case_dir/.host-self-update" ]
+expect_status 1
+grep -q 'Restoring update.sh and lib.sh from before the updater updated itself.' "$temporary/output"
+updater_kept
+expect_status 0 "$target"
+pinned "$target"
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
+# Killed while the new updater ran the update: the next run puts the old pair back, and the old updater reports the
+# interrupted automatic update.
+make_install self-killed-after
+self_release v1.2.5 3 3
+expect_status 137 FAIL_AT=snapshot_killed --patch --now
+[ -d "$case_dir/.host-self-update" ]
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
+expect_status 1 --patch --now
+grep -q 'Restoring update.sh and lib.sh from before the updater updated itself.' "$temporary/output"
+recorded '--result rolled_back --reason interrupted --from v1.2.3 --to v1.2.5 --failures 1'
+updater_kept
+pinned ghcr.io/example/app:v1.2.3
+# rotate-key.sh waits for update.sh to recover such a run.
+make_install self-rotation
+self_release v1.2.5 3 3
+expect_status 137 FAIL_AT=snapshot_killed --patch --now
+if sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then echo 'rotate-key.sh ran over an unfinished self-update.' >&2; exit 1; fi
+grep -q 'Run ./update.sh with no arguments' "$temporary/output"
+[ -d "$case_dir/.host-self-update" ]
+rm -rf "$FIXTURES/host" "$FIXTURES/host.tar.gz" "$FIXTURES/"*.manifest "$FIXTURES/"*.manifest.sig
+
+echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater.'

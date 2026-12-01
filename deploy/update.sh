@@ -7,6 +7,8 @@
 #                             Settings → Updates (default 02:00–05:00), in the gym's timezone (--now: at once). With
 #                             UPDATE_CHANNEL=nightly: the newest newer release or nightly prerelease of the running
 #                             major whose migrations are the running image's.
+# Before taking a signed release whose version label, manifest format or host_format is newer than it understands, the
+# updater updates itself from that release (self_update) and runs again as the release's own update.sh.
 # The exit trap calls cleanup and what it uses, which shellcheck reads as unreachable.
 # shellcheck disable=SC2317,SC2329
 set -eu
@@ -16,8 +18,59 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # Keep this protocol in sync with rotate-key.sh; take the lock before reading or restoring host files.
 [ "$(id -u)" -eq 0 ] || { echo 'Run update.sh as root.' >&2; exit 1; }
 [ -f "$ROOT/.env" ] || { echo 'Missing installation .env.' >&2; exit 1; }
-exec 9>"$ROOT/.update.lock"
+# An updater that updated itself (self_update below) runs the new update.sh with the update lock still held on fd 9 and
+# its release in PLAINGYM_SELF_UPDATE; that run keeps the lock instead of opening it again.
+self_label=${PLAINGYM_SELF_UPDATE:-}
+unset PLAINGYM_SELF_UPDATE
+# Compare resolved paths: ROOT keeps any symbolic link in the install's path, and /proc never does.
+self_lock_fd=$(readlink "/proc/$$/fd/9" 2>/dev/null || true)
+if [ -z "$self_label" ] || [ -z "$self_lock_fd" ] || [ "$self_lock_fd" != "$(readlink -f "$ROOT/.update.lock" 2>/dev/null || true)" ]; then
+  exec 9>"$ROOT/.update.lock"
+fi
 flock -n 9 || { [ "${1:-}" = --patch ] && { echo 'Another update is running; this run does nothing.'; exit 0; }; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
+# self_update keeps the install's update.sh and lib.sh in .host-self-update until the update the new update.sh runs
+# finishes; the run it started, and only that one, owns it (self_journal). Any other run finds an unfinished one: the
+# kept pair goes back unless that update changed the app's pin in .env, and the restored update.sh runs. Like
+# bootstrap_recover, this uses nothing from lib.sh, which may be the other generation.
+self_journal=false
+self_restored=false
+self_settle() {
+  for self_leftover in "$ROOT"/.host-self-prepare.* "$ROOT"/.host-self-retired.*; do
+    [ ! -d "$self_leftover" ] || rm -rf -- "$self_leftover" || return 1
+  done
+  [ -d "$ROOT/.host-self-update" ] || return 0
+  [ -s "$ROOT/.host-self-update/pin" ] && [ -f "$ROOT/.host-self-update/before/files/update.sh" ] \
+    && [ -f "$ROOT/.host-self-update/before/files/lib.sh" ] || return 1
+  self_pin=$(awk 'index($0, "APP_IMAGE=") == 1 { value=substr($0, 11) } END { print value }' "$ROOT/.env") || return 1
+  if [ "$self_pin" = "$(cat "$ROOT/.host-self-update/pin")" ]; then
+    echo 'Restoring update.sh and lib.sh from before the updater updated itself.' >&2
+    for self_file in lib.sh update.sh; do
+      self_mode=0644; [ "$self_file" != update.sh ] || self_mode=0700
+      install -m "$self_mode" "$ROOT/.host-self-update/before/files/$self_file" "$ROOT/$self_file.host-next" || return 1
+      mv -f "$ROOT/$self_file.host-next" "$ROOT/$self_file" || return 1
+    done
+    self_restored=true
+  fi
+  sync -f "$ROOT" || return 1
+  self_retired=$(mktemp -d "$ROOT/.host-self-retired.XXXXXX") || return 1
+  mv "$ROOT/.host-self-update" "$self_retired/journal" || return 1
+  sync -f "$ROOT" || return 1
+  rm -rf -- "$self_retired"
+}
+if [ -n "$self_label" ] && [ -d "$ROOT/.host-self-update" ] && [ "$self_label" = "$(cat "$ROOT/.host-self-update/label" 2>/dev/null || true)" ]; then
+  self_journal=true
+  # Until the update's own exit handler takes over, an early exit settles the journal too.
+  self_exit() {
+    self_status=$?
+    trap - EXIT
+    self_settle || { echo 'Restoring update.sh and lib.sh failed; run update.sh again to retry it.' >&2; self_status=1; }
+    exit "$self_status"
+  }
+  trap self_exit EXIT
+else
+  self_settle || { echo 'Restoring update.sh and lib.sh failed; run update.sh again to retry it.' >&2; exit 1; }
+  if [ "$self_restored" = true ]; then exec sh "$ROOT/update.sh" "$@" 9>&-; fi
+fi
 bootstrap_recover() {
   [ -d "$ROOT/.host-update" ] || return 0
   [ -s "$ROOT/.host-update/target" ] && [ -d "$ROOT/.host-update/before/files" ] || return 1
@@ -98,6 +151,10 @@ INFRA="$ROOT/.infrastructure-update"
 recovery_version=
 work=
 host_source=
+# After this updater updated itself, the host files from before it did are the generation an update replaces (lib.sh,
+# host_apply), so a failed update or a later --rollback puts the old update.sh and lib.sh back.
+host_before=
+[ "$self_journal" = false ] || host_before="$ROOT/.host-self-update/before"
 # A requested update fails; the nightly patch run has nothing to do.
 rotation_check() {
   [ -f "$ROOT/.rotate-key.inflight" ] || return 0
@@ -215,6 +272,9 @@ cleanup() {
   fi
   # Restore before rollback uses Compose or any other release-owned file. Leave the journal for a retry on failure.
   if ! host_recover; then echo 'Host file recovery failed; run update.sh again to retry it.' >&2; exit_status=1; fi
+  if [ "$self_journal" = true ] && ! self_settle; then
+    echo 'Restoring update.sh and lib.sh failed; run update.sh again to retry it.' >&2; exit_status=1
+  fi
   outcome=unchanged
   if [ "$exit_status" -ne 0 ] && [ "$changed" = true ]; then
     if [ "$requested_rollback" = true ]; then echo 'Rollback failed; restarting the original image.' >&2
@@ -1004,6 +1064,69 @@ prune_host_history() { # After prune_images, which keeps saved pins only for ima
   done
 }
 
+# --- Updating the updater (docs/update-reference.md, "How the updater updates itself") --------------------------------
+# The release repository, or a refusal; a release's signing key must be installed whatever key its manifest needs.
+release_source() {
+  repository=$(read_env RELEASE_REPOSITORY); [ -n "$repository" ] || repository=plaingym/plaingym
+  valid_repository "$repository" || fail 'Invalid release repository.'
+  [ -f "$ROOT/release-signing.pem" ] || fail 'Install the release signing public key before updating a release. For forks, set RELEASE_REPOSITORY to the repository publishing its signed releases; see docs/update-reference.md#the-release-signing-key. Nothing was changed.'
+}
+signing_key_check() {
+  [ -f "$signing_key" ] || fail 'Install the prerelease signing public key (prerelease-signing.pem) before updating to a nightly prerelease; see docs/update-reference.md#nightly-prereleases. Nothing was changed.'
+}
+# The release this updater came with, as messages name it: the one it updated itself to, or the running image's.
+updater_name() {
+  if [ -n "$self_label" ]; then updater_from=$self_label; else updater_from=$(image_version "$current"); fi
+  if [ -n "$updater_from" ]; then shown_label "$updater_from"; else echo 'an image with no release version label'; fi
+}
+# TAG's release is newer than this updater understands (its version label, manifest format or host_format), and its
+# manifest in $work/manifest verified with signing_key. Installs TAG's update.sh and lib.sh, each checked against the
+# manifest's SHA-256, and runs the new update.sh once with this run's arguments, keeping the update lock. Returns only
+# when it doesn't, with why in self_problem: once (this run already updated itself), older (TAG isn't newer than this
+# updater), unavailable (the deploy archive couldn't be downloaded) or invalid (a line or file failed a check).
+self_update() { # TAG
+  if [ -n "$self_label" ]; then self_problem=once; return 1; fi
+  loosely_newer "$1" "$(image_version "$current")" || { self_problem=older; return 1; }
+  # The key that verified the manifest is the one its channel names: the prerelease key only for channel=prerelease.
+  self_problem=invalid
+  case "$signing_key:$(manifest_value "$work/manifest" channel)" in
+    "$ROOT/prerelease-signing.pem:prerelease"|"$ROOT/release-signing.pem:") ;;
+    *) return 1 ;;
+  esac
+  self_status=0
+  self_update_prepare "$work/manifest" "https://github.com/$repository/releases/download/$1" "$work" "$1" || self_status=$?
+  [ "$self_status" -ne 2 ] || self_problem=unavailable
+  [ "$self_status" -eq 0 ] || return 1
+  # From here the exit handler puts the old pair back if this run stops before the new update.sh starts.
+  self_journal=true
+  self_problem=install_failed
+  self_update_install "$work" "$1" || return 1
+  echo "This updater doesn't understand $1, so it installed the update.sh and lib.sh of $1 from its signed release, and runs them now."
+  self_tag=$1
+  if [ "$patch" = true ]; then set -- --patch; [ "$now" = false ] || set -- --patch --now; else set -- "$request"; fi
+  rm -rf -- "$work"
+  work=
+  PLAINGYM_SELF_UPDATE=$self_tag
+  export PLAINGYM_SELF_UPDATE
+  exec sh "$ROOT/update.sh" "$@"
+}
+# Why self_update didn't run TAG's updater, as the end of a sentence.
+self_refusal() { # TAG
+  case "$self_problem" in
+    once) echo ", even after it updated itself once in this run" ;;
+    older) echo ", and $1 isn't newer than this updater, so it doesn't update itself from it" ;;
+    unavailable) echo ", and it couldn't download the deployment files of $1 to update itself" ;;
+    install_failed) echo ", and installing the update.sh and lib.sh of $1 failed (check the disk), so the old ones stay" ;;
+    *) echo ", and the update.sh or lib.sh of $1 failed its signed checks" ;;
+  esac
+}
+# The nightly timer's self_update: returns only when it doesn't run TAG's updater, with the run's reason in problem.
+self_update_night() { # TAG
+  self_update "$1" && return 0
+  echo "This updater (from $(updater_name)) doesn't understand the release manifest of $1$(self_refusal "$1")." >&2
+  if [ "$self_problem" = unavailable ]; then problem=manifest_unavailable; else problem=manifest_invalid; fi
+}
+
 rotation_check
 trap cleanup EXIT
 trap 'interrupted=true; exit 130' HUP INT TERM
@@ -1184,19 +1307,42 @@ if [ "$patch" = false ]; then
   if { printf '%s\n' "$requested_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || nightly_version "$requested_tag"; } && [ "$to_version" != "$requested_tag" ]; then
     fail "The image's version doesn't match the requested tag. Nothing was changed."
   fi
+  # A release version label this updater doesn't understand (vX.Y.Z with a suffix it doesn't know) is no missing label:
+  # the release is signed, and only its own updater can check it, so this one updates itself from the release's signed
+  # manifest first (self_update). Any other label (a local build's, say) names no release. With --unsigned the image
+  # installs unchecked, as one with no release version label does.
+  if [ "$unsigned" = false ] && ! valid_published_version "$to_version" && label_release=$(label_tag "$to_version"); then
+    label_refusal="This updater (from $(updater_name)) doesn't understand the image's version label $(shown_label "$to_version")"
+    release_source
+    work=$(mktemp -d)
+    { download "https://github.com/$repository/releases/download/$label_release/release-manifest.txt" "$work/manifest" \
+      && download "https://github.com/$repository/releases/download/$label_release/release-manifest.txt.sig" "$work/manifest.sig"; } \
+      || fail "$label_refusal, and it couldn't download the signed release manifest of $label_release from $repository to update itself. Check network access and that the release exists, then retry. Nothing was changed."
+    # The manifest's channel names the one key it may verify with, as a known version does (lib.sh, release_key_for).
+    case "$(manifest_value "$work/manifest" channel)" in
+      '') signing_key=$ROOT/release-signing.pem ;;
+      prerelease) [ "$channel" = nightly ] || fail "$nightly_refusal"; signing_key=$ROOT/prerelease-signing.pem ;;
+      *) fail "$label_refusal, and its release manifest names a channel this updater has no key for. Nothing was changed." ;;
+    esac
+    signing_key_check
+    manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig" || fail 'Invalid signed release manifest.'
+    self_update "$label_release" || fail "$label_refusal$(self_refusal "$label_release"). Nothing was changed."
+  fi
   if "$published" "$to_version"; then
     work=$(mktemp -d)
-    repository=$(read_env RELEASE_REPOSITORY); [ -n "$repository" ] || repository=plaingym/plaingym
-    valid_repository "$repository" || fail 'Invalid release repository.'
-    [ -f "$ROOT/release-signing.pem" ] || fail 'Install the release signing public key before updating a release. For forks, set RELEASE_REPOSITORY to the repository publishing its signed releases; see docs/update-reference.md#the-release-signing-key. Nothing was changed.'
+    release_source
     # A nightly's manifest verifies only with the prerelease key, a release's only with the release key.
     signing_key=$(release_key_for "$to_version")
-    [ -f "$signing_key" ] || fail 'Install the prerelease signing public key (prerelease-signing.pem) before updating to a nightly prerelease; see docs/update-reference.md#nightly-prereleases. Nothing was changed.'
+    signing_key_check
     { download "https://github.com/$repository/releases/download/$to_version/release-manifest.txt" "$work/manifest" \
       && download "https://github.com/$repository/releases/download/$to_version/release-manifest.txt.sig" "$work/manifest.sig"; } \
       || fail "Could not download the signed release manifest and signature for $to_version from $repository. Check network access and that the release exists; for forks set RELEASE_REPOSITORY to their release repository (docs/update-reference.md#the-release-signing-key), then retry. Nothing was changed."
-    if ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig" || ! manifest_check "$work/manifest" "$to_version" \
-      || ! manifest_channel_check "$work/manifest" "$to_version"; then fail 'Invalid signed release manifest.'; fi
+    manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig" || fail 'Invalid signed release manifest.'
+    # A manifest format or host_format newer than this updater's: the release's own updater takes it.
+    if ! manifest_understood "$work/manifest"; then
+      self_update "$to_version" || fail "This updater (from $(updater_name)) doesn't understand the format of the signed release manifest of $to_version$(self_refusal "$to_version"). Nothing was changed."
+    fi
+    if ! manifest_check "$work/manifest" "$to_version" || ! manifest_channel_check "$work/manifest" "$to_version"; then fail 'Invalid signed release manifest.'; fi
     manifest_image=$(manifest_value "$work/manifest" image); manifest_digest=$(manifest_value "$work/manifest" digest)
     docker image inspect "$target" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$manifest_image@$manifest_digest" || fail 'The requested image does not match its signed release digest.'
     # One pin form on every path: the signed name, the release tag and the signed digest.
@@ -1285,7 +1431,8 @@ if [ "$answered" = true ] && [ "$(value_of "$work/check" restore)" != true ]; th
   valid_window_start "$window_start" || window_start=2
   [ "$window_start" = "$(value_of "$STATE" window_start)" ] || state_set window_start "$window_start"
 fi
-if [ "$now" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
+# The run an updater that updated itself started is tonight's run, already in the window.
+if [ "$now" = false ] && [ "$self_journal" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
 if [ "$answered" = false ]; then
   [ "$app_up" = true ] || echo 'The app is not running.' >&2
   finish skipped check_failed 1
@@ -1336,6 +1483,8 @@ fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails wit
     && download "https://github.com/$repository/releases/download/$1/release-manifest.txt.sig" "$work/manifest.sig"; }; then
     problem=manifest_unavailable
   elif ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig"; then problem=signature_invalid
+  # A newer manifest format or host_format than this updater's: the caller has the release's own updater take it.
+  elif ! manifest_understood "$work/manifest"; then problem=updater_outdated
   elif ! manifest_check "$work/manifest" "$1" || ! manifest_channel_check "$work/manifest" "$1"; then problem=manifest_invalid; fi
   [ -z "$problem" ]
 }
@@ -1375,7 +1524,11 @@ if [ "$channel" = nightly ]; then
         problem=rollback_floor_above
         note=" (its rollback floor $candidate_floor is above $from_version)"
       else tag=$candidate; break; fi
-    else refusal=$problem; fi
+    else
+      # The newest release this updater can't read: its own updater takes tonight's run, or it is passed over.
+      [ "$problem" != updater_outdated ] || self_update_night "$candidate"
+      refusal=$problem
+    fi
     echo "Passing over $candidate: $problem$note."
     [ -n "$passed" ] || { passed=$candidate; passed_problem=$problem; }
     # Only one that changes the database waits for the owner; one whose manifest couldn't be downloaded is tried again.
@@ -1398,7 +1551,10 @@ else
   to_version=$tag
   held_back "$tag"
   signing_key=$ROOT/release-signing.pem
-  fetch_manifest "$tag" || finish skipped "$problem" 1
+  if ! fetch_manifest "$tag"; then
+    [ "$problem" != updater_outdated ] || self_update_night "$tag"
+    finish skipped "$problem" 1
+  fi
 fi
 target_floor=$(manifest_value "$work/manifest" rollback_floor)
 [ -n "$target_floor" ] || target_floor=$(default_rollback_floor "$tag")

@@ -91,6 +91,68 @@ Successful updates remove saved host generations once their image is gone from t
 has no saved registry pin that `--rollback` could pull again. Don't remove these directories
 while an update or recovery is unfinished.
 
+## How the updater updates itself
+
+The updater that runs is always the one installed with your current release, and it can
+check a release only as far as it understands it. When a signed release has a version
+label, a manifest `format` or a `host_format` newer than it understands, the updater first
+updates itself from that release, in an update by hand and in the nightly run alike:
+
+1. It downloads the release's manifest and signature and verifies them with the installed
+   key the manifest's channel names: `prerelease-signing.pem` for a nightly (which also needs
+   the [nightly channel](#nightly-prereleases)), `release-signing.pem` otherwise. A missing
+   key or a bad signature stops it as for any release.
+2. It downloads the deployment archive the manifest lists and checks it, and the archive's
+   `update.sh` and `lib.sh`, against the manifest's SHA-256 digests. A mismatch changes no
+   file.
+3. It keeps the current host files in `.host-self-update`, installs the new `update.sh` and
+   `lib.sh`, and runs the new `update.sh` once with the same arguments, holding the update
+   lock throughout. It says so: "This updater doesn't understand vX.Y.Z, so it installed the
+   update.sh and lib.sh of vX.Y.Z from its signed release, and runs them now."
+
+The new updater then does the update with all its usual checks. If the update fails, is
+refused or finds nothing to install, the old `update.sh` and `lib.sh` go back, so the
+updater always matches the installed release; the next attempt updates the updater again.
+After a power loss or a killed run, the next `update.sh` run puts them back before anything
+else (`rotate-key.sh` refuses to run until it has). A successful update keeps the old pair
+with the previous image, so `--rollback` restores it.
+
+The updater updates itself at most once per run, and only from a release newer than the
+one it came with. Otherwise the update stops and changes nothing, naming the label or
+manifest and the updater's version, for example "This updater (from v1.2.3) doesn't
+understand the image's version label v1.4.0-beta.2, and it couldn't download the signed
+release manifest of v1.4.0-beta.2 …". A release version label (`vX.Y.Z`, with any `-` suffix)
+is never called missing, and these messages never suggest `--unsigned`; with `--unsigned`,
+an image whose label the updater doesn't understand installs unchecked, as an image with no
+release version label (a local build's) does. The nightly
+run passes such a release over as `manifest_invalid` (`manifest_unavailable` when its
+deployment files can't be downloaded).
+
+### The contract older updaters rely on
+
+Every release keeps these the same, whatever else changes in its manifest:
+
+* the signature: Ed25519 over the manifest's exact bytes, 64 raw bytes in
+  `release-manifest.txt.sig`, beside `release-manifest.txt` in the GitHub release of the tag;
+* the manifest's lines: `key=value`, no key twice, `version=` the tag, `channel=prerelease`
+  for a nightly and no `channel` line for a release, `deploy_archive=plaingym-deploy-TAG.tar.gz`
+  with `deploy_archive_sha256=sha256:…`, and `host.update.sh` and `host.lib.sh`, each the
+  `sha256:` digest of that file under `deploy/` in the archive;
+* release tags `vX.Y.Z`, with an optional `-` suffix after it (an older updater orders
+  releases by `X.Y.Z`); a `+` suffix marks a development build, never a release;
+* a new `update.sh` keeps the update lock it is given and settles `.host-self-update` as
+  described above.
+
+### Installs whose updater can't update itself
+
+An updater from before this (v1.1.1 and earlier, or any `update.sh` in which
+`grep -c self_update /opt/plaingym/update.sh` finds nothing) can't update itself. It
+doesn't understand nightly labels, so it reads a nightly as an image with no release version
+label and suggests `--unsigned`: don't use it, as that skips the nightly's signature. Update
+such an install to the newest stable release first, then switch to the nightly channel; or
+check and install the release's own updater by hand
+([update by hand](update-by-hand.md#when-the-updater-is-too-old-for-the-release)).
+
 ## PostgreSQL and Caddy images
 
 Each signed release names the PostgreSQL and Caddy images its `deploy/compose.yaml` pins
@@ -201,7 +263,10 @@ before the closing quote is part of the value. A stable install refuses a nightl
 "Nightly prereleases need UPDATE_CHANNEL=nightly." and never trusts the prerelease key.
 
 To opt in on a new server, install with `--channel nightly`
-([install reference](install-reference.md#nightly-prereleases)). An existing install opts in
+([install reference](install-reference.md#nightly-prereleases)). An existing install whose
+updater can't update itself (v1.1.1 and earlier) first updates to the newest stable release,
+or installs the nightly's updater by hand
+([details](#installs-whose-updater-cant-update-itself)). An existing install opts in
 in two steps, in `/opt/plaingym`:
 
 1. add the line `UPDATE_CHANNEL=nightly` to `.env`;

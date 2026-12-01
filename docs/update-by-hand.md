@@ -79,12 +79,53 @@ database (last row), which leaves the app stopped.
 | "Update failed; restarting the previous image." | The new version didn't start or didn't pass its health check. | Unless the next line says the failed update changed the database (last row), the old version is back. Read `sudo docker compose logs app` for the reason before trying again. |
 | "An update, key rotation or installer run is running." | An update, a key rotation or a re-run of `install.sh` is in progress (each takes the same lock). | Wait for it to finish, then run the command again. |
 | "The image's version doesn't match the requested tag. Nothing was changed." | The image the tag now names carries another version, or none: the tag was moved. | Check the tag on the releases page and ask for the release by its tag or digest from there. Don't install it with `--unsigned`. |
-| "This image has no release version label, so its signature can't be checked. …" | The image isn't a release (a local or development build). | If you built or trust it, run `sudo ./update.sh --unsigned IMAGE`; otherwise update to a release. |
+| "This image has no release version label, so its signature can't be checked. …" | The image isn't a release (a local or development build). An updater too old for the release (v1.1.1 and earlier) says this about a nightly too. | If you built or trust it, run `sudo ./update.sh --unsigned IMAGE`; for a nightly or other release, see [below](#when-the-updater-is-too-old-for-the-release); otherwise update to a release. |
+| "This updater doesn't understand vX.Y.Z, so it installed the update.sh and lib.sh of vX.Y.Z from its signed release, and runs them now." | The release is newer than your updater understood, so the updater updated itself from the signed release and goes on with the update. | Nothing; if the update then stops, the old updater is put back ([details](update-reference.md#how-the-updater-updates-itself)). |
+| "This updater (from …) doesn't understand …" | The release's version label or manifest is newer than the updater, and it couldn't update itself from that release (the rest of the line says why). Nothing was changed. | Check network access and the release, then retry. If its updater can't take it either, update to a release the updater understands first. Don't use `--unsigned`. |
 | "Could not write .env; the update was not applied." | The new pin couldn't be written (often a full disk). `.env` keeps the previous pin, and the previous image restarts unless the next row's message follows. | Free some disk space (`df -h`), then run the update again. |
 | "Could not rewrite .env (is the disk full?), so … stays stopped." | A failed update couldn't take its schema guard down; `.env` is unchanged. | Free some disk space, then run `sudo ./update.sh` with the same image again: it finishes the failed update and starts the previous version. |
 | "Could not write the schema recovery record (is the disk full?), so … stays stopped." | A failed update changed the database, and its record of how to recover couldn't be updated; the previous record is kept. | Free some disk space, then run `sudo ./update.sh` with the same image again: it records the failed update and prints the message in the last row. |
 | "The app must be running before an update." | The app is stopped. | Read `sudo docker compose logs app`. If the current release will not start, `sudo ./update.sh --rollback` (below). |
 | Anything about a rollback floor, "Update failed; the previous version stays stopped.", "The failed update changed the database", "Recovery requires …" or "The recovery image is missing or incompatible" | The update changed the database and then failed. | Follow [the rollback floor section](update-reference.md#updating-across-a-rollback-floor): retry the same release, or update to a newer compatible one, or [restore](restore-reference.md#when-rollback-is-refused) the backup the message names. |
+
+## When the updater is too old for the release
+
+The updater that runs is the one installed with your current release. From the release
+that brought it onwards, it updates itself when a release is newer than it understands
+([how](update-reference.md#how-the-updater-updates-itself)). One from before that
+(v1.1.1 and earlier: `grep -c self_update /opt/plaingym/update.sh` prints `0`) can't, and
+reads a nightly as an image with no release version label. Don't install it with
+`--unsigned`: that skips the release's signature. Either update to the newest stable
+release first (then switch to nightlies, if that is why), or install the release's own
+updater by hand, checked against its signed manifest. For release `TAG` (such as
+`v1.2.0-nightly.3`), on the server:
+
+```sh
+mkdir ~/updater && cd ~/updater
+base=https://github.com/plaingym/plaingym/releases/download/TAG
+curl -fL -O "$base/release-manifest.txt" -O "$base/release-manifest.txt.sig" -O "$base/plaingym-deploy-TAG.tar.gz"
+# A nightly verifies with prerelease-signing.pem, a release with release-signing.pem: "Signature Verified Successfully".
+openssl pkeyutl -verify -pubin -inkey /opt/plaingym/prerelease-signing.pem -rawin \
+  -in release-manifest.txt -sigfile release-manifest.txt.sig
+grep -E '^(deploy_archive_sha256|host\.update\.sh|host\.lib\.sh)=' release-manifest.txt
+sha256sum plaingym-deploy-TAG.tar.gz
+tar -xzf plaingym-deploy-TAG.tar.gz deploy/update.sh deploy/lib.sh
+sha256sum deploy/update.sh deploy/lib.sh
+```
+
+Each `sha256sum` must print the digest the manifest gives for that file (after `sha256:`).
+If one differs or the signature doesn't verify, stop. Otherwise keep a copy of the old pair
+and install the new one, then run the update as usual:
+
+```sh
+sudo cp /opt/plaingym/update.sh /opt/plaingym/lib.sh ~/updater/
+sudo install -m 700 deploy/update.sh /opt/plaingym/update.sh
+sudo install -m 644 deploy/lib.sh /opt/plaingym/lib.sh
+```
+
+If that update fails, put the copies back yourself
+(`sudo install -m 700 ~/updater/update.sh /opt/plaingym/update.sh` and the same with
+`-m 644` for `lib.sh`), so the updater matches the release you run.
 
 ## Roll back to the previous version
 

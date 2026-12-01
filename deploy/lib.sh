@@ -445,7 +445,12 @@ host_apply() { # SOURCE TARGET_PIN PREVIOUS_IMAGE_ID [FILES UNITS]; empty ID ski
   host_apply_files=${4-$host_files}; host_apply_units=${5-$host_units}
   host_prefix=${HOST_JOURNAL_PREFIX:-.host}
   host_journal=$(mktemp -d "$ROOT/$host_prefix-prepare.XXXXXX") || return 1
-  if ! host_capture "$host_journal/before" "$host_apply_files" "$host_apply_units" || ! printf '%s\n' "$2" > "$host_journal/target"; then
+  # An updater that updated itself (update.sh, self_update) kept the host files from before it did in host_before:
+  # those are the generation this update replaces, so a failure or a later rollback puts them back.
+  host_captured=true
+  if [ -n "${host_before:-}" ]; then cp -Rp "$host_before" "$host_journal/before" || host_captured=false
+  else host_capture "$host_journal/before" "$host_apply_files" "$host_apply_units" || host_captured=false; fi
+  if [ "$host_captured" = false ] || ! printf '%s\n' "$2" > "$host_journal/target"; then
     rm -rf -- "$host_journal"; return 1
   fi
   # Keep the journal implementation that wrote this transaction, even if the refresh replaces lib.sh.
@@ -472,6 +477,73 @@ host_apply() { # SOURCE TARGET_PIN PREVIOUS_IMAGE_ID [FILES UNITS]; empty ID ski
     host_install_units "$1" "$ROOT/$host_prefix-update" "$host_apply_units" || return 1
     sync -f "$ROOT" "$(host_units_dir)" || return 1
   fi
+}
+# --- Updating the updater (docs/update-reference.md, "How the updater updates itself") --------------------------------
+# The manifest formats and host_format this updater checks. A verified manifest with another one belongs to a release
+# that only its own update.sh and lib.sh can take (update.sh, self_update), as does a version label that is no release
+# or nightly prerelease this updater knows (valid_published_version).
+manifest_understood() { # MANIFEST
+  case "$(manifest_value "$1" format)" in plaingym-release-manifest/1|plaingym-release-manifest/2) ;; *) return 1 ;; esac
+  case "$(manifest_value "$1" host_format)" in ''|1) ;; *) return 1 ;; esac
+}
+# The release tag of a version label with the shape every release keeps, vX.Y.Z with an optional - suffix, whether or
+# not this updater understands the suffix. Prints nothing and fails for any other label, including one with + build
+# metadata: that marks a development build (scripts/release/version.mjs), which no signed release names.
+label_tag() { # LABEL
+  printf 'v%s\n' "${1#v}" | grep -E '^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-[0-9A-Za-z.-]{1,64})?$'
+}
+# A version label as a message names it: only the characters a tag may hold, at most 64 of them.
+shown_label() { # LABEL
+  shown=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9.+_-' | cut -c1-64)
+  printf '%s\n' "${shown:-(unreadable)}"
+}
+# Whether version label A is newer than B as far as this updater can tell: a higher X.Y.Z, or the same X.Y.Z and
+# version_order puts A above B. A label it can't order is never newer.
+loosely_newer() { # A B
+  newer_cores=$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sed -nE 's/^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})([-+].*)?$/\1 \2 \3/p')
+  [ "$(printf '%s\n' "$newer_cores" | grep -c .)" -eq 2 ] || return 1
+  newer_order=$(printf '%s\n' "$newer_cores" | awk '{ key[NR] = sprintf("%07d.%07d.%07d", $1, $2, $3) }
+    END { if (key[1] > key[2]) print 1; else if (key[1] < key[2]) print -1; else print 0 }')
+  [ "$newer_order" -eq 0 ] || { [ "$newer_order" -eq 1 ]; return; }
+  newer_order=$(version_order "v${1#v}" "v${2#v}") || return 1
+  [ "$newer_order" -eq 1 ]
+}
+# TAG's update.sh and lib.sh, from its verified MANIFEST and the deploy archive it lists, in WORK/self/deploy. Reads
+# only the manifest lines every release keeps for older updaters: version, deploy_archive, deploy_archive_sha256,
+# host.update.sh and host.lib.sh. Returns 2 when the archive can't be downloaded, and 1 when a line or file fails a check.
+self_update_prepare() { # MANIFEST BASE_URL WORK TAG
+  awk '!/^[a-z0-9._\/-]+=[!-~]+$/ { bad = 1 } { sub(/=.*/, ""); if (seen[$0]++) bad = 1 } END { exit bad }' "$1" || return 1
+  [ "$(manifest_value "$1" version)" = "$4" ] || return 1
+  [ "$(manifest_value "$1" deploy_archive)" = "plaingym-deploy-$4.tar.gz" ] || return 1
+  for self_key in deploy_archive_sha256 host.update.sh host.lib.sh; do
+    manifest_value "$1" "$self_key" | grep -Eq '^sha256:[a-f0-9]{64}$' || return 1
+  done
+  # The nightly run may try several releases in one WORK: start from nothing an earlier attempt left.
+  rm -rf -- "$3/self" "$3/self.tar.gz" || return 1
+  download "$2/plaingym-deploy-$4.tar.gz" "$3/self.tar.gz" 52428800 || return 2
+  printf '%s  %s\n' "$(manifest_value "$1" deploy_archive_sha256 | sed 's/^sha256://')" "$3/self.tar.gz" | sha256sum -c - >/dev/null 2>&1 || return 1
+  mkdir "$3/self" || return 1
+  tar -xzf "$3/self.tar.gz" -C "$3/self" --no-same-owner -- deploy/update.sh deploy/lib.sh || return 1
+  for self_file in update.sh lib.sh; do
+    [ -f "$3/self/deploy/$self_file" ] && [ ! -L "$3/self/deploy/$self_file" ] || return 1
+    [ "sha256:$(sha256sum "$3/self/deploy/$self_file" | cut -d' ' -f1)" = "$(manifest_value "$1" "host.$self_file")" ] || return 1
+  done
+}
+# Keep this install's host files, the app pin they belong to and TAG in .host-self-update, then install the update.sh
+# and lib.sh self_update_prepare left in WORK. update.sh (self_settle) puts the kept pair back unless the update that
+# follows changes the pin.
+self_update_install() { # WORK TAG
+  [ ! -e "$ROOT/.host-self-update" ] || return 1
+  self_journal_dir=$(mktemp -d "$ROOT/.host-self-prepare.XXXXXX") || return 1
+  if ! host_capture "$self_journal_dir/before" || ! read_env APP_IMAGE > "$self_journal_dir/pin" \
+    || ! printf '%s\n' "$2" > "$self_journal_dir/label" || ! sync -f "$ROOT" \
+    || ! mv "$self_journal_dir" "$ROOT/.host-self-update"; then
+    rm -rf -- "$self_journal_dir"; return 1
+  fi
+  sync -f "$ROOT" || return 1
+  host_replace "$1/self/deploy/lib.sh" "$ROOT/lib.sh" "$(host_mode lib.sh)" || return 1
+  host_replace "$1/self/deploy/update.sh" "$ROOT/update.sh" "$(host_mode update.sh)" || return 1
+  sync -f "$ROOT"
 }
 valid_timezone() { printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$' && [ -f "/usr/share/zoneinfo/$1" ]; }
 # in_window ZONE [START]: the hour in ZONE is within the three hours from START (0 to 21; default 2), which ends by midnight.

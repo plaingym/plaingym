@@ -14,6 +14,8 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ -f "$ROOT/.env" ] || { echo 'Missing installation .env.' >&2; exit 1; }
 exec 9>"$ROOT/.update.lock"
 flock -n 9 || { echo 'An update, key rotation or installer run is running; run this again once it finishes. Nothing was changed.' >&2; exit 1; }
+# An update whose updater updated itself stopped before it finished; only update.sh puts the old update.sh and lib.sh back.
+[ ! -d "$ROOT/.host-self-update" ] || { echo 'An update stopped before it finished. Run ./update.sh with no arguments, which recovers it before showing its usage, then run this again. Nothing was changed.' >&2; exit 1; }
 bootstrap_recover() {
   [ -d "$ROOT/.host-update" ] || return 0
   [ -s "$ROOT/.host-update/target" ] && [ -d "$ROOT/.host-update/before/files" ] || return 1

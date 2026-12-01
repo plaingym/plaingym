@@ -521,7 +521,13 @@ requested tag. Nothing was changed." An image labelled with a release version is
 verified against its signed manifest and digest. An image with no release version label
 (a local or development build) has no signature to check, so it installs only with
 `sudo ./update.sh --unsigned IMAGE`; `--unsigned` never skips the checks of a labelled
-image, and a recovery update still needs a signed release. Once verified, it stops any
+image, and a recovery update still needs a signed release. A release version label the
+updater doesn't understand (`vX.Y.Z` with a suffix it doesn't know, such as
+`v1.4.0-beta.2`) is never read as a missing one: without `--unsigned` the updater updates
+itself from that release first, or stops naming the label and its own version (**Updating
+the updater**, below); with `--unsigned` the image installs unchecked, as before. A label
+without that shape names no release: a local build's `development`, say, or a development
+build's `1.2.3+5.gabc1234`, whose `+` suffix no release carries. Once verified, it stops any
 running app and runs
 `node /app/maintenance.mjs snapshot pre-upgrade` in a one-off app container: a
 coordinated, encrypted install snapshot to the gym's backup destination, ordinarily kept
@@ -790,6 +796,57 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   the install waits for the next stable minor release: install it with `update.sh
   IMAGE` when it ships; until then the nightly run records `waiting_for_stable` and exits
   0 (an app older than that reason gets `version_unknown` in its place).
+* **Installs whose updater can't update itself.** The updater that runs is always the
+  installed one. One from before it could update itself (v1.1.1 and earlier: its
+  `update.sh` has no `self_update`) doesn't understand nightly labels, reads a nightly as an
+  image with no release version label and suggests `--unsigned`: don't use it. Update such
+  an install to the newest stable release first, then switch to the nightly channel, or
+  install the nightly's own `update.sh` and `lib.sh` by hand after checking them
+  ([docs/update-by-hand.md](../docs/update-by-hand.md#when-the-updater-is-too-old-for-the-release)).
+
+### Updating the updater
+
+Before it takes a signed release whose version label, manifest `format` or `host_format` is
+newer than it understands, `update.sh` updates itself from that release, in a run by hand
+and in the nightly run alike (`self_update`; `lib.sh`, `self_update_prepare` and
+`self_update_install`):
+
+1. It downloads the release's manifest and signature and verifies them with the installed key
+   the manifest's channel names (`prerelease-signing.pem` for `channel=prerelease`, which also
+   needs the nightly channel; `release-signing.pem` otherwise), refusing as for any release
+   when that key is missing or the signature fails.
+2. It reads only the lines every manifest keeps for older updaters (`version`,
+   `deploy_archive`, `deploy_archive_sha256`, `host.update.sh`, `host.lib.sh`), downloads the
+   deploy archive, checks its SHA-256, and checks the archive's `update.sh` and `lib.sh`
+   against their `host.*` digests. A mismatch changes no file.
+3. It copies the install's host files, the app pin in `.env` and the release's tag to
+   `.host-self-update`, installs the new `lib.sh` and `update.sh` by atomic rename, and runs
+   the new `update.sh` once with the same arguments. It keeps the update lock on its file
+   descriptor across that `exec`, and passes the tag in `PLAINGYM_SELF_UPDATE`; only a run
+   with that tag and the matching journal owns the journal.
+
+The new updater does the update with all its checks, skipping only the nightly window (it is
+the same night's run). Its host file update keeps the copies from `.host-self-update` as the
+generation it replaced, so `--rollback` restores the old pair with the previous image. When
+it exits, `.host-self-update` is settled: unless the update changed the app pin in `.env`
+(a failure, a refusal, nothing to install), the old `update.sh` and `lib.sh` go back, so the
+updater always matches the installed release. A run killed in between leaves the journal,
+and the next `update.sh` run settles it first, before loading `lib.sh`, then restarts from
+the restored script; `rotate-key.sh` refuses to run until then.
+
+It updates itself at most once per run (a run with `PLAINGYM_SELF_UPDATE` never does), and
+only to a release whose version sorts above the one the running updater came with (by
+`X.Y.Z`, then by `version_order` where it understands both; `loosely_newer`). Otherwise it
+stops with the label or manifest, its own version and the reason, and never suggests
+`--unsigned`; the nightly run passes such a release over as `manifest_invalid`
+(`manifest_unavailable` when its archive can't be downloaded).
+
+The manifest's signature format (Ed25519 over the exact bytes, 64 raw bytes in
+`release-manifest.txt.sig`), its `key=value` lines without repeats, the lines step 2 reads,
+the `channel` line, release tags `vX.Y.Z` with an optional `-` suffix, and the
+`.host-self-update` and `PLAINGYM_SELF_UPDATE` protocol stay stable from here on: they are
+what an older updater relies on to reach a newer one
+([docs/update-reference.md](../docs/update-reference.md#the-contract-older-updaters-rely-on)).
 
 ### Rotating the encryption key
 
