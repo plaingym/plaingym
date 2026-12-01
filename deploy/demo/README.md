@@ -12,7 +12,9 @@ Private copies keep their own `/demo` start page with a deletion notice at the b
 the current expiry time, which activity moves later up to the 24-hour limit. The product page and showcase
 show no deletion notice. Ordinary installs and gym website roots are unchanged.
 The showcase is replaced 24 hours after promotion and runs no gym jobs. It stays
-available until a replacement is ready if capacity delays the swap. Use the
+available until a replacement is ready if capacity delays the swap. After an
+update, the showcase and the ready pool are reseeded by the new release (the
+showcase first), so new sample data shows without waiting a day. Use the
 one-click role logins; magic-link requests are refused on the shared showcase.
 The showcase's `/login` page offers those role sign-ins in place of the email
 form. Every `/login` page waits for the demo check (`GET /api/demo`) before it

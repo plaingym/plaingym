@@ -23,17 +23,18 @@ function latch() {
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
-function fixture() {
+function fixture(seedRevision?: string) {
   const config = { enabled: true, domain: 'demo.example.test', maxSandboxes: 20, poolSize: 1, idleHours: 2 };
   const clock = new TestClock('2026-11-14T12:00:00Z'), key = Buffer.alloc(32, 17);
   const identities = { seed: vi.fn(async () => {}), login: vi.fn(async () => new Response(null, { status: 303, headers: { location: '/admin', 'set-cookie': 'session=demo; Secure; HttpOnly' } })) };
   const seed = vi.fn(async (_context: GymContext) => {});
   const removeUploads = vi.fn(async (_gymId: string) => {});
-  const service = createDemoService({ config, key, clock, identities, seed, scope: db.forGym, system: db.forSystem,
-    deletion: createGymDeleteService({ clock, scope: db.forGym, system: db.forSystem, removeUploads }) });
+  const makeService = (revision = seedRevision) => createDemoService({ config, key, clock, identities, seed, scope: db.forGym, system: db.forSystem,
+    deletion: createGymDeleteService({ clock, scope: db.forGym, system: db.forSystem, removeUploads }), ...(revision ? { seedRevision: revision } : {}) });
+  const service = makeService();
   const makePool = (overrides: Partial<Parameters<typeof createDemoPool>[0]> = {}) => createDemoPool({ config, key, clock, service, scope: db.forGym, system: db.forSystem, ...overrides });
   const pool = makePool();
-  return { config, clock, service, pool, makePool, seed, identities, removeUploads };
+  return { config, clock, service, pool, makePool, makeService, seed, identities, removeUploads };
 }
 const rows = () => db.forSystem(tx => tx.select().from(gyms));
 const orderedRows = () => db.forSystem(tx => tx.select().from(gyms).orderBy(asc(gyms.createdAt), asc(gyms.id)));
@@ -647,6 +648,56 @@ it('measures the daily replacement from promotion rather than the pool seed time
   expect(await f.pool.showcase()).toContain(f.service.kioskTokenFor(promoted.id));
   f.clock.advance(20 * 3_600_000); await f.pool.refill();
   expect(await f.pool.showcase()).not.toContain(f.service.kioskTokenFor(promoted.id));
+});
+
+it('replaces the showcase and pool gyms an older release seeded on the first refill after an update', async () => {
+  const f = fixture('v1'); f.config.poolSize = 2; await f.pool.refill();
+  const before = await rows();
+  expect(before.map(gym => sandboxSettings(gym.settings)?.seedRevision)).toEqual(['v1', 'v1', 'v1']);
+  const shared = before.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  // An hour after promotion the install runs v2: the swap doesn't wait for the daily replacement.
+  f.clock.advance(3_600_000);
+  const pool = f.makePool({ service: f.makeService('v2') });
+  await pool.refill();
+  const after = await rows();
+  expect(after.map(gym => sandboxSettings(gym.settings)?.seedRevision)).toEqual(['v2', 'v2', 'v2']);
+  expect(after.some(gym => before.some(old => old.id === gym.id))).toBe(false);
+  expect(after.filter(gym => sandboxSettings(gym.settings)?.kind === 'pool')).toHaveLength(2);
+  expect(await pool.showcase()).toContain('https://showcase.');
+  expect(await pool.showcase()).not.toContain(f.service.kioskTokenFor(shared.id));
+  // Once every gym is current, the next refill changes nothing.
+  await pool.refill();
+  expect((await rows()).map(gym => gym.id).sort()).toEqual(after.map(gym => gym.id).sort());
+});
+
+it('hands a visitor a current gym before an older one and retires outdated gyms to make room at the cap', async () => {
+  const f = fixture('v1'); f.config.maxSandboxes = 3; await f.pool.refill();
+  const old = await rows();
+  expect(old).toHaveLength(2);
+  const v2 = f.makeService('v2'), pool = f.makePool({ service: v2 });
+  const fresh = await v2.reserve('pool'); await v2.prepare(fresh.gymId);
+  // The v1 pool gym is older, but the visitor gets v2's.
+  const copy = await pool.request({ role: 'owner', page: '/admin' });
+  if ('pending' in copy) throw new Error('Expected a ready copy');
+  expect(copy.gymId).toBe(fresh.gymId);
+  // Three gyms fill the cap: refill retires the outdated pool gym to seed a current one, then swaps the showcase.
+  await pool.refill();
+  const after = await rows();
+  expect(after.some(gym => old.some(previous => previous.id === gym.id))).toBe(false);
+  expect(after.map(gym => [sandboxSettings(gym.settings)?.kind, sandboxSettings(gym.settings)?.seedRevision]).sort())
+    .toEqual([['pool', 'v2'], ['private', 'v2'], ['showcase', 'v2']]);
+});
+
+it('leaves gyms alone with no release configured, and a release replaces gyms seeded before gyms recorded one', async () => {
+  const f = fixture(); await f.pool.refill();
+  const before = await rows();
+  expect(before.every(gym => sandboxSettings(gym.settings)?.seedRevision === undefined)).toBe(true);
+  f.clock.advance(3_600_000); await f.pool.refill();
+  expect((await rows()).map(gym => gym.id).sort()).toEqual(before.map(gym => gym.id).sort());
+  await f.makePool({ service: f.makeService('v2') }).refill();
+  const after = await rows();
+  expect(after.some(gym => before.some(old => old.id === gym.id))).toBe(false);
+  expect(after.map(gym => sandboxSettings(gym.settings)?.seedRevision)).toEqual(['v2', 'v2']);
 });
 
 it('swaps the fixed one-level showcase hostname daily and excludes pooled and shared gyms from jobs', async () => {

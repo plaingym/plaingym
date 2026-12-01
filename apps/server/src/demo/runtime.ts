@@ -21,7 +21,13 @@ import { registerDemoCleanup } from './demo.jobs.js';
 import { runSeeds } from './seed/index.js';
 import { createDemoPayments } from './payments.js';
 import { renderDemoLogin } from '../emails/demo/demo.js';
+import { runningVersion } from '../areas/health/version.js';
 
+/** The release (version and commit) that stamps each seeded gym, so after an update the pool replaces older ones. */
+export function demoSeedRevision(env: NodeJS.ProcessEnv): string {
+  const { version, commit } = runningVersion(env);
+  return `${version} ${commit}`;
+}
 export async function verifyDemoStoredKeys(key: Buffer, system: typeof forSystem = forSystem): Promise<void> {
   const rows = await system((tx) => tx.select({ id: gyms.id, stripe: gyms.stripeConfig }).from(gyms));
   for (const row of rows) if (row.stripe && /(?:sk|rk|pk)_live_/i.test(decryptSecret(key, { secretClass: 'stripe_config', owner: row.id }, row.stripe)))
@@ -42,7 +48,7 @@ export async function createDemoRuntime(options: {
   const identities = createDemoIdentities({ config, authConfig: authentication, clock: defaultClock });
   const deletion = createGymDeleteService({ clock: defaultClock, removeUploads: options.removeUploads });
   const payments = createDemoPayments({ config, clock: defaultClock });
-  const service = createDemoService({ config, key, clock: defaultClock, deletion, identities,
+  const service = createDemoService({ config, key, clock: defaultClock, deletion, identities, seedRevision: demoSeedRevision(env),
     seed: context => runSeeds(context, undefined, { env, clock: defaultClock, billingPaymentsFor: payments.forSeed }) });
   const pool = createDemoPool({ config, service, key, clock: defaultClock });
   configureDemoRoutes(service, { pool, installOrigin: options.installOrigin, sourceUrl: sourceUrl(env.SOURCE_URL),

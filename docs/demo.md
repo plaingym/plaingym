@@ -85,7 +85,10 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
 
 The showcase uses `showcase.<DEMO_DOMAIN>`, one level below the demo domain, and
 is replaced 24 hours after promotion, remaining available until the replacement
-is ready if capacity delays the swap. It refuses changes including kiosk check-ins, bookings, public
+is ready if capacity delays the swap. Each gym records the release whose seed filled
+it, so after an update the showcase is replaced as soon as a gym the running release
+seeded is ready, and visitors get such gyms first; older pool gyms are removed once
+current ones fill the pool, or sooner when the cap leaves no room. It refuses changes including kiosk check-ins, bookings, public
 submissions, magic-link requests and signed links, and runs no gym jobs. Its
 `/login` page offers one-click owner, coach and student sign-ins. Copies open
 signed in as the selected seeded role on the same static page where possible.

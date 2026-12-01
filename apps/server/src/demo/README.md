@@ -69,6 +69,15 @@ enumeration, job execution and shared payment webhooks exclude the showcase and
 pooled gyms. A ready seed replaces the fixed hostname 24 hours after promotion.
 If the cap delays replacement, the current showcase keeps serving until the swap.
 
+Each seed records the running release (`seedRevision`, the version and commit
+`createDemoRuntime` passes to the service) when the gym becomes ready. A ready
+gym with another release's stamp, or none, is outdated: refill replaces an
+outdated showcase as soon as a current pool gym is ready, never promotes an
+outdated one, and leaves outdated pool gyms out of the pool size, so it seeds
+current ones and then retires the outdated ones (sooner, one at a time, when the
+cap refuses a reservation). Allocation hands out current gyms first. Keep every
+app process on one release, or each treats the other's gyms as outdated.
+
 `DEMO_POOL_SIZE` (default 5, 0 through `DEMO_MAX_SANDBOXES - 3`) maintains ready gyms.
 Startup reserves three slots for the showcase, its replacement and a private copy.
 One install job seeds at a time across processes using the worker's renewed lease.

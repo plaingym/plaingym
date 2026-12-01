@@ -28,6 +28,11 @@ export function createDemoPool(options: {
   const all = () => system(tx => tx.select().from(gyms).orderBy(asc(gyms.createdAt), asc(gyms.id)));
   const copyToken = (ticket: string) => createHmac('sha256', options.key).update('demo-copy-v1:' + ticket).digest('base64url');
   const idleExpiry = (now: Date) => new Date(now.getTime() + (options.config.idleHours ?? 2) * 3_600_000).toISOString();
+  /** A ready gym another release seeded (or one from before gyms recorded it): it lacks what this release's seed adds. */
+  const outdated = (gym: Gym) => {
+    const demo = sandboxSettings(gym.settings), revision = options.service.seedRevision;
+    return revision !== undefined && !!demo?.ready && demo.seedRevision !== revision;
+  };
   async function update(gymId: string, change: (demo: SandboxSettings, gym: Gym) => SandboxSettings, action = 'demo.lifecycle_updated') {
     return scope(gymId, async tx => {
       const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
@@ -87,7 +92,8 @@ export function createDemoPool(options: {
         const demo = sandboxSettings(row.settings);
         return row.status === 'active' && !exclude?.has(row.id) && demo?.ready && demo.kind === 'pool'
           && Date.parse(demo.expiresAt) > now.getTime();
-      }).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+      // Visitors get this release's sample data first; outdated gyms serve only while no current one is ready.
+      }).sort((a, b) => Number(outdated(a)) - Number(outdated(b)) || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
       async function save(row: Gym, demo: SandboxSettings) {
         const [saved] = await tx.update(gyms).set({ settings: { ...settingsOf(row), demo }, revision: row.revision + 1, updatedAt: now })
           .where(eq(gyms.id, row.id)).returning();
@@ -269,9 +275,12 @@ export function createDemoPool(options: {
           continue;
         }
         const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase');
-        const replace = !showcase || now.getTime() - Date.parse(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt.toISOString()) >= day;
+        // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready.
+        const replace = !showcase || outdated(showcase) || now.getTime() - Date.parse(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt.toISOString()) >= day;
         const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool');
-        const next = pool.find(gym => !busy.has(gym.id) && sandboxSettings(gym.settings)?.ready);
+        // Outdated pool gyms don't count toward the pool size and never become the showcase.
+        const current = pool.filter(gym => !outdated(gym));
+        const next = current.find(gym => !busy.has(gym.id) && sandboxSettings(gym.settings)?.ready);
         if (replace && next && (!showcase || !busy.has(showcase.id))) {
           await system(async tx => {
             const locked = await tx.select().from(gyms).where(inArray(gyms.id, showcase ? [showcase.id, next.id] : [next.id])).orderBy(asc(gyms.id)).for('update');
@@ -289,11 +298,29 @@ export function createDemoPool(options: {
           });
           continue;
         }
+        // Retire an outdated pool gym once current ones fill the pool, or when the cap leaves no room for a current one.
+        // The expiry pass above deletes it. A visitor's claim since the read leaves the gym as it is.
+        const old = pool.find(gym => outdated(gym) && !busy.has(gym.id) && !cleanupFailed.has(gym.id));
+        const retireOld = async () => {
+          let retired = false;
+          await update(old!.id, demo => {
+            if (demo.kind !== 'pool' || !demo.ready || demo.allocationPending) return demo;
+            retired = true;
+            return { ...demo, kind: 'retired', expiresAt: now.toISOString() };
+          });
+          if (!retired) cleanupFailed.add(old!.id);
+        };
+        const full = current.length >= (options.config.poolSize ?? 5);
+        if (old && full) { await retireOld(); continue; }
         // Every pool reservation counts toward capacity, including one still waiting to be seeded.
         // Even a zero-sized pool needs one reservation when the showcase is due for replacement.
-        if (pool.length >= (options.config.poolSize ?? 5) && (pool.length > 0 || !replace)) return;
+        if (full && (current.length > 0 || !replace)) return;
         try { await options.service.reserve('pool'); }
-        catch (error) { if (error instanceof AppError && error.code === 'rate_limited') return; throw error; }
+        catch (error) {
+          if (!(error instanceof AppError) || error.code !== 'rate_limited') throw error;
+          if (!old) return;
+          await retireOld();
+        }
       }
     },
     async handoff(gymId: string, token: string, clientIp: string) {

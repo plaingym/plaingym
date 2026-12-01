@@ -17,6 +17,8 @@ export function createDemoService(options: {
   config: DemoConfig; key: Buffer; clock: Clock; deletion: GymDeleteService;
   identities: { seed(gymId: string): Promise<void>; login(gymId: string, target: DemoLoginTarget, origin: string, clientIp: string): Promise<Response> };
   seed(context: GymContext): Promise<void>; scope?: typeof forGym; system?: typeof forSystem;
+  /** The running release. Each seeded gym records it, so the pool can replace gyms an older release seeded. */
+  seedRevision?: string;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem;
   const kioskTokenFor = (gymId: string) => createHmac('sha256', options.key).update('demo-kiosk-v1:' + gymId).digest('base64url');
@@ -84,7 +86,7 @@ export function createDemoService(options: {
         const marker = (gym.settings as { bootstrapOwnerEmail?: unknown }).bootstrapOwnerEmail;
         if (typeof marker !== 'string' || !/^demo-(?:reservation|replacement)\.[0-9a-f-]{36}@example[.]invalid$/.test(marker)) throw new AppError('not_found', 'Not found');
         const inherited = { ...replacement?.demo };
-        delete inherited.seedStartedAt; delete inherited.seededAt;
+        delete inherited.seedStartedAt; delete inherited.seededAt; delete inherited.seedRevision;
         await tx.update(gyms).set({ settings: { setupComplete: true, demo: { ...inherited, sandbox: true, ready: false,
           ...(replacement ? { replacementFor: replacement.gymId } : {}),
           expiresAt: new Date(gym.createdAt.getTime() + 86_400_000).toISOString(), ...(kind ? { kind } : {}) } } }).where(eq(gyms.id, gymId));
@@ -114,12 +116,13 @@ export function createDemoService(options: {
           const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
           const demo = sandboxSettings(gym?.settings);
           if (!gym || !demo) throw new AppError('not_found', 'Not found');
-          await tx.update(gyms).set({ settings: { ...(gym.settings as object), demo: { ...demo, ready: true, seededAt: options.clock.now().toISOString() } }, updatedAt: options.clock.now() }).where(eq(gyms.id, gymId));
+          await tx.update(gyms).set({ settings: { ...(gym.settings as object), demo: { ...demo, ready: true, seededAt: options.clock.now().toISOString(),
+            ...(options.seedRevision ? { seedRevision: options.seedRevision } : {}) } }, updatedAt: options.clock.now() }).where(eq(gyms.id, gymId));
           await writeAudit(tx, { gymId, actorKind: 'system', action: 'demo.ready', targetType: 'gym', targetId: gymId, occurredAt: options.clock.now() });
         });
   }
   return {
-    status, live, reserve, recover, prepare, kioskTokenFor,
+    status, live, reserve, recover, prepare, kioskTokenFor, seedRevision: options.seedRevision,
     /** Integration supplies the same service that serves /join, after composing its dependencies. */
     setJoinReadiness(service: Pick<JoinService, 'ready'>) { joinReadiness = service; },
     async create() {

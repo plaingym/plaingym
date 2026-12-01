@@ -34,6 +34,8 @@ export interface SandboxSettings {
   sandbox: true; expiresAt: string; ready: boolean;
   kind?: 'pool' | 'queued' | 'private' | 'showcase' | 'retired';
   seededAt?: string; seedStartedAt?: string; promotedAt?: string; allocatedAt?: string; lastActivityAt?: string;
+  /** The release whose seed filled the gym (`DemoService.seedRevision` when it was ready). */
+  seedRevision?: string;
   replacementFor?: string;
   ticketHash?: string; ticketExpiresAt?: string; ticketOrder?: string;
   copy?: { role: 'owner' | 'coach' | 'student'; page: string };
