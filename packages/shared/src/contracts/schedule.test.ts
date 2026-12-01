@@ -17,6 +17,9 @@ const template = {
   name: 'Evening class', weekday: 0, localStartTime: '01:30', durationMinutes: 60,
   coachId: null, capacity: null, notes: null, programIds: [id], tagIds: [],
 };
+/** A create names its days in a list; every other field matches the template. */
+const { weekday, ...templateFields } = template;
+const createTemplate = { ...templateFields, weekdays: [weekday] };
 const session = {
   name: 'Evening class', startsAt: '2026-11-01T01:30:00-07:00', endsAt: '2026-11-01T01:30:00-08:00',
   coachId: null, capacity: null, notes: null, programIds: [id], tagIds: [],
@@ -60,25 +63,41 @@ describe('weekly templates and materialized sessions', () => {
   });
   it('preserves local wall time and accepts the repeated DST hour as a positive duration', () => {
     // Kind defaults to a class on create.
-    expect(createClassTemplateRequestSchema.parse(template)).toEqual({ ...template, kind: 'class' });
+    expect(createClassTemplateRequestSchema.parse(createTemplate)).toEqual({ ...createTemplate, kind: 'class' });
     expect(createClassSessionRequestSchema.parse({ ...session, kind: 'open_mat' })).toEqual({ ...session, kind: 'open_mat' });
     expect(createClassSessionRequestSchema.safeParse({ ...session, kind: 'seminar' }).success).toBe(false);
-    expect(createClassTemplateRequestSchema.parse({ ...template, weekday: 6, localStartTime: '23:59' }).weekday).toBe(6);
+    expect(createClassTemplateRequestSchema.parse({ ...createTemplate, weekdays: [6], localStartTime: '23:59' }).weekdays).toEqual([6]);
+  });
+  it('accepts one or several weekdays, and refuses none, a repeat or the old single weekday', () => {
+    for (const weekdays of [[1], [1, 3, 5], [6, 0], [0, 1, 2, 3, 4, 5, 6]])
+      expect(createClassTemplateRequestSchema.parse({ ...createTemplate, weekdays }).weekdays).toEqual(weekdays);
+    for (const weekdays of [[], [1, 1], [1, 3, 1]]) expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, weekdays }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse(templateFields).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, weekday: 1 }).success).toBe(false);
+    // The reply lists every template made, at least one.
+    const created = { ...template, id, createdAt, revision: 1, kind: 'class' as const };
+    expect(scheduleContracts.createTemplate.response.parse({ data: [created, { ...created, id: otherId, weekday: 2 }] }).data).toHaveLength(2);
+    expect(scheduleContracts.createTemplate.response.safeParse({ data: [] }).success).toBe(false);
+    expect(scheduleContracts.createTemplate.response.safeParse({ data: created }).success).toBe(false);
+    // An edit still carries a single weekday.
+    expect(updateClassTemplateRequestSchema.safeParse({ ...template, kind: 'class', revision: 1 }).success).toBe(true);
+    expect(updateClassTemplateRequestSchema.safeParse({ ...createTemplate, kind: 'class', revision: 1 }).success).toBe(false);
   });
   it.each(['24:00', '12:60', '1:30', '01:30:00', '01:30Z', ' 01:30'])('rejects invalid local time %s', (localStartTime) => {
-    expect(createClassTemplateRequestSchema.safeParse({ ...template, localStartTime }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, localStartTime }).success).toBe(false);
   });
   it.each([-1, 7, 1.5, '1'])('rejects weekday %j', (weekday) => {
-    expect(createClassTemplateRequestSchema.safeParse({ ...template, weekday }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, weekdays: [weekday] }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, weekdays: [1, weekday] }).success).toBe(false);
   });
   it.each([0, -1, 0.5, 2_147_483_648, '30'])('rejects invalid duration/capacity %j', (value) => {
-    expect(createClassTemplateRequestSchema.safeParse({ ...template, durationMinutes: value }).success).toBe(false);
-    expect(createClassTemplateRequestSchema.safeParse({ ...template, capacity: value }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, durationMinutes: value }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, capacity: value }).success).toBe(false);
     expect(updateSessionCapacityRequestSchema.safeParse({ capacity: value, revision: 1 }).success).toBe(false);
   });
   it('requires programs, unique mapping IDs, and positive capacity or null', () => {
     for (const change of [{ programIds: [] }, { programIds: [id, id] }, { tagIds: [id, id] }, { coachId: 'coach-1' }]) {
-      expect(createClassTemplateRequestSchema.safeParse({ ...template, ...change }).success).toBe(false);
+      expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, ...change }).success).toBe(false);
       expect(createClassSessionRequestSchema.safeParse({ ...session, ...change }).success).toBe(false);
     }
     expect(createClassSessionRequestSchema.parse({ ...session, capacity: 1 }).capacity).toBe(1);

@@ -9,6 +9,11 @@ upcoming sessions exist right away rather than after the next nightly run. It sk
 nonexistent DST times and chooses the earlier instant when a time repeats.
 Duration is elapsed minutes, including when a session crosses a DST transition.
 
+Creating a template takes a `weekdays` list (one or more days, each at most once) and makes one template per day with
+the same name, time, duration, program and tag mappings, all in one transaction: a refused or failed save makes none.
+The reply lists every created template in the order of the requested weekdays. Updating a template still takes its
+single `weekday`.
+
 Materialization locks one template per short transaction. Each generated
 session stores its occurrence key (`occurrence_starts_at`): the start its
 template originally scheduled, which never changes afterwards. One-off sessions

@@ -138,9 +138,10 @@ for (const size of actionSizes) {
   });
 }
 
-test('short weekly class keeps its action row spacing at 1280x1200', async ({ page, sandboxes }) => {
+test('short weekly class keeps its action row spacing at 1280x1400', async ({ page, sandboxes }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1280, height: 1200 });
+  // Tall enough for the form with its row of weekday toggles to fit without scrolling.
+  await page.setViewportSize({ width: 1280, height: 1400 });
   const dialog = await openWeeklyClass(page, sandboxes[1]!);
   const measured = await dialog.evaluate((element) => {
     const body = element.querySelector<HTMLElement>('[data-dialog-body]')!;

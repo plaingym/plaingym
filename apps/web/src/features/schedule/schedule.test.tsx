@@ -530,7 +530,43 @@ describe('schedule calendar and session detail', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Program A' }));
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'open_mat' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.POST).toHaveBeenCalledWith('/api/schedule/templates', { body: { name: 'Morning class', weekday: 1, localStartTime: '18:00', durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'open_mat', programIds: [programId], tagIds: [] } }));
+    await waitFor(() => expect(api.POST).toHaveBeenCalledWith('/api/schedule/templates', { body: { name: 'Morning class', weekdays: [1], localStartTime: '18:00', durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'open_mat', programIds: [programId], tagIds: [] } }));
+  });
+  it('creates one class on several weekdays in a single request', async () => {
+    vi.mocked(api.POST).mockResolvedValue({ response: new Response(), data: {} } as Awaited<ReturnType<typeof api.POST>>);
+    const onSaved = vi.fn(async () => {}), onClose = vi.fn();
+    render(<ClassEditor options={options} tags={[]} onSaved={onSaved} onClose={onClose}/>);
+    expect(screen.queryByLabelText('Weekday')).toBeNull();
+    expect((screen.getByRole('checkbox', { name: 'Monday' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fundamentals' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Wednesday' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Friday' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Program A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    expect(api.POST).toHaveBeenCalledWith('/api/schedule/templates', expect.objectContaining({ body: expect.objectContaining({ name: 'Fundamentals', weekdays: [1, 3, 5] }) }));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+  it('asks for at least one weekday before saving a new class', async () => {
+    render(<ClassEditor options={options} tags={[]} onSaved={vi.fn()} onClose={vi.fn()}/>);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fundamentals' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Monday' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Program A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose at least one weekday.');
+    expect(api.POST).not.toHaveBeenCalled();
+  });
+  it('shows a refused save\'s message and closes nothing when no class was made', async () => {
+    vi.mocked(api.POST).mockResolvedValue({ response: new Response(null, { status: 404 }),
+      error: { error: { code: 'not_found', message: 'Not found' } } } as Awaited<ReturnType<typeof api.POST>>);
+    const onSaved = vi.fn(), onClose = vi.fn();
+    render(<ClassEditor options={options} tags={[]} onSaved={onSaved} onClose={onClose}/>);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fundamentals' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Wednesday' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Program A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBeTruthy();
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeDefined();
   });
   it('uses the same clock style for weekly-class summaries and sessions', async () => {
     const load = vi.mocked(api.GET).getMockImplementation()!;
@@ -641,6 +677,17 @@ describe('weekly class capacity and the coach hint', () => {
     expect(screen.getByLabelText('Capacity').hasAttribute('aria-describedby')).toBe(false);
     cleanup(); render(<ClassEditor standalone options={options} tags={[]} onSaved={vi.fn()} onClose={vi.fn()}/>);
     expect(screen.queryByText(capacityHelp)).toBeNull();
+  });
+  it('keeps a single weekday select when editing a class', async () => {
+    vi.mocked(api.PUT).mockResolvedValue({ response: new Response(), data: {} } as Awaited<ReturnType<typeof api.PUT>>);
+    const onClose = vi.fn();
+    render(<ClassEditor template={template} options={options} tags={[]} onSaved={vi.fn(async () => {})} onClose={onClose}/>);
+    expect((screen.getByLabelText('Weekday') as HTMLSelectElement).value).toBe('1');
+    expect(screen.queryByRole('checkbox', { name: 'Monday' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Weekday'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.PUT).toHaveBeenCalledWith('/api/schedule/templates/{id}', expect.objectContaining({ body: expect.objectContaining({ weekday: 4, revision: 3 }) }));
   });
   it('explains a template capacity below a session\'s booked count and keeps the dialog open', async () => {
     const onClose = vi.fn(), onSaved = vi.fn();
@@ -935,11 +982,12 @@ describe('class cover', () => {
       window.history.replaceState(null, '', `/admin/schedule?session=${id}`); serve(true);
       render(<SchedulePage/>);
       expect(await screen.findByRole('dialog', { name: 'Later class' })).toBeDefined();
-      expect(week()).toBe('2026-03-23');
+      // The week's list query can fire a tick after the dialog opens, so wait for it rather than read the calls once.
+      await waitFor(() => expect(week()).toBe('2026-03-23'));
       expect(api.GET).toHaveBeenCalledWith('/api/schedule/sessions/{id}', expect.objectContaining({ params: { path: { id } } }));
-      const listed = (vi.mocked(api.GET).mock.calls as unknown as [string, { params: { query: { from: string } } }][])
+      const listed = () => (vi.mocked(api.GET).mock.calls as unknown as [string, { params: { query: { from: string } } }][])
         .filter(([path]) => path === '/api/schedule/sessions').map(([, init]) => init.params.query.from);
-      expect(listed).toEqual(['2026-03-23T04:00:00.000Z']);
+      await waitFor(() => expect(listed()).toEqual(['2026-03-23T04:00:00.000Z']));
       expect(screen.queryByText("That class wasn't found.")).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
       expect(screen.queryByRole('dialog')).toBeNull();

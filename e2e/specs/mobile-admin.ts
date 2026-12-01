@@ -32,8 +32,8 @@ export async function adminScreens(browser: Browser, install: Install, info: Tes
       memberId: member.id, credits, reason: 'Opening credit correction', adjustmentId: crypto.randomUUID(),
     });
     const today = new Date(), classDay = (weekday(localDate(today, zone)) + 2) % 7;
-    const template = (await owner.json<{ data: RecordId }>('/api/schedule/templates', 'POST', { name: `QA ${size} class`, weekday: classDay, localStartTime: '18:00',
-      durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'class', programIds: [install.program.id], tagIds: [] })).data;
+    const template = (await owner.json<{ data: RecordId[] }>('/api/schedule/templates', 'POST', { name: `QA ${size} class`, weekdays: [classDay], localStartTime: '18:00',
+      durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'class', programIds: [install.program.id], tagIds: [] })).data[0]!;
     const until = new Date(Date.now() + 21 * 86_400_000).toISOString();
     const generated = (await owner.json<{ data: Session[] }>(`/api/schedule/sessions?from=${today.toISOString()}&until=${until}&limit=100`)).data
       .filter((session) => session.templateId === template.id).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));

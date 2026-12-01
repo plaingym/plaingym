@@ -54,14 +54,22 @@ export const classTagSchema = z.strictObject({
 export const classTagResponseSchema = z.strictObject({ data: classTagSchema });
 export const classTagListResponseSchema = listResponseSchema(classTagSchema);
 export const classTagListQuerySchema = paginationSchema.extend({ search: z.string().trim().min(1).optional() });
-/** Kind defaults to a class on create; full-replacement updates must send it. */
-export const createClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ kind: classKindSchema.default('class') });
+/**
+ * Kind defaults to a class on create; full-replacement updates must send it. A create names one or more weekdays
+ * (each at most once) and makes one template per day with the same name, time, duration and mappings.
+ */
+export const createClassTemplateRequestSchema = classTemplateFieldsSchema.omit({ weekday: true }).extend({
+  kind: classKindSchema.default('class'),
+  weekdays: z.array(classTemplateFieldsSchema.shape.weekday).min(1).refine((days) => new Set(days).size === days.length, 'Choose each weekday at most once'),
+});
 /** Full replacement keeps weekday, local time, duration and mappings in one revision-guarded save. */
 export const updateClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ revision: revisionSchema });
 export const classTemplateSchema = classTemplateFieldsSchema.extend({
   id: idSchema, createdAt: instantSchema, revision: revisionSchema,
 });
 export const classTemplateResponseSchema = z.strictObject({ data: classTemplateSchema });
+/** Every template a create made, in the order of the requested weekdays. */
+export const createClassTemplateResponseSchema = z.strictObject({ data: z.array(classTemplateSchema).min(1) });
 export const classTemplateListResponseSchema = listResponseSchema(classTemplateSchema);
 export const classTemplateListQuerySchema = paginationSchema.extend({
   coachId: idSchema.optional(), programId: idSchema.optional(), tagId: idSchema.optional(),
@@ -124,7 +132,7 @@ export const scheduleContracts = {
   deleteTag: { method: 'delete', path: '/api/schedule/tags/{id}', permission: manageSchedule, params: scheduleIdParamsSchema, body: scheduleRevisionRequestSchema, response: removedResponseSchema },
   listTemplates: { method: 'get', path: '/api/schedule/templates', permission: readSchedule, query: classTemplateListQuerySchema, response: classTemplateListResponseSchema },
   getTemplate: { method: 'get', path: '/api/schedule/templates/{id}', permission: readSchedule, params: scheduleIdParamsSchema, response: classTemplateResponseSchema },
-  createTemplate: { method: 'post', path: '/api/schedule/templates', permission: manageSchedule, body: createClassTemplateRequestSchema, response: classTemplateResponseSchema },
+  createTemplate: { method: 'post', path: '/api/schedule/templates', permission: manageSchedule, body: createClassTemplateRequestSchema, response: createClassTemplateResponseSchema },
   updateTemplate: { method: 'put', path: '/api/schedule/templates/{id}', permission: manageSchedule, params: scheduleIdParamsSchema, body: updateClassTemplateRequestSchema, response: classTemplateResponseSchema },
   deleteTemplate: { method: 'delete', path: '/api/schedule/templates/{id}', permission: manageSchedule, params: scheduleIdParamsSchema, body: scheduleRevisionRequestSchema, response: removedResponseSchema },
   listSessions: { method: 'get', path: '/api/schedule/sessions', permission: readSchedule, query: classSessionListQuerySchema, response: classSessionListResponseSchema },
@@ -167,6 +175,7 @@ export type RestoreSessionRequest = z.infer<typeof restoreSessionRequestSchema>;
 export type ClassTagResponse = z.infer<typeof classTagResponseSchema>;
 export type ClassTagListResponse = z.infer<typeof classTagListResponseSchema>;
 export type ClassTemplateResponse = z.infer<typeof classTemplateResponseSchema>;
+export type CreateClassTemplateResponse = z.infer<typeof createClassTemplateResponseSchema>;
 export type ClassTemplateListResponse = z.infer<typeof classTemplateListResponseSchema>;
 export type ClassSessionResponse = z.infer<typeof classSessionResponseSchema>;
 export type RestoreSessionResponse = z.infer<typeof restoreSessionResponseSchema>;

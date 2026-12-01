@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useState, type FormEvent } from 'react';
-import { createClassSessionRequestSchema, createClassTemplateRequestSchema, type ClassTag, type ClassTemplate } from '@plaingym/shared/contracts';
+import { createClassSessionRequestSchema, createClassTemplateRequestSchema, updateClassTemplateRequestSchema, type ClassTag, type ClassTemplate } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { instantLabel } from '../../lib/instant.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Input } from '../../components/ui/input.js';
-import { Select, Textarea } from '../../components/ui/select.js';
+import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { calendarInstant } from './calendar.js';
 import { Checkboxes, CoachHint, Field, check, message, text, type ScheduleOptions } from './session.js';
 
@@ -23,7 +23,9 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
     const value = (key: string) => String(form.get(key) ?? '');
     const common = { name: value('name'), coachId: value('coachId') || null, capacity: value('capacity') ? Number(value('capacity')) : null,
       notes: value('notes') || null, kind: value('kind') || 'class', programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String) };
+    const weekdays = form.getAll('weekdays').map(Number);
     if (!common.programIds.length) { setNotice(text('programRequired')); return; }
+    if (!standalone && !template && !weekdays.length) { setNotice(text('weekdayRequired')); return; }
     setBusy(true); setNotice('');
     try {
       let result;
@@ -33,9 +35,12 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
         catch { setNotice(text('invalidTime')); return; }
         result = await api.POST('/api/schedule/sessions', { body: createClassSessionRequestSchema.parse({ ...common, startsAt, endsAt }) });
       } else {
-        const body = createClassTemplateRequestSchema.parse({ ...common, weekday: Number(value('weekday')), localStartTime: value('localStartTime'), durationMinutes: Number(value('durationMinutes')) });
-        result = template ? await api.PUT('/api/schedule/templates/{id}', { params: { path: { id: template.id } }, body: { ...body, revision: template.revision } })
-          : await api.POST('/api/schedule/templates', { body });
+        const when = { localStartTime: value('localStartTime'), durationMinutes: Number(value('durationMinutes')) };
+        // Creating takes several weekdays and makes one class per day in one save; editing keeps the class's single weekday.
+        result = template
+          ? await api.PUT('/api/schedule/templates/{id}', { params: { path: { id: template.id } },
+            body: { ...updateClassTemplateRequestSchema.parse({ ...common, ...when, weekday: Number(value('weekday')), revision: template.revision }) } })
+          : await api.POST('/api/schedule/templates', { body: createClassTemplateRequestSchema.parse({ ...common, ...when, weekdays }) });
         const error = result.error as { error?: { details?: { reason?: unknown; startsAt?: unknown } } } | undefined;
         const details = result.response.status === 409 ? error?.error?.details : undefined;
         if (Array.isArray(details?.reason) && details.reason.includes('capacityBelowBooked')) {
@@ -57,7 +62,12 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
           <Field label={text('startsAt')}><Input name="startsAt" type="datetime-local" required/></Field>
           <Field label={text('endsAt')}><Input name="endsAt" type="datetime-local" required/></Field>
         </> : <>
-          <Field label={text('weekday')}><Select name="weekday" defaultValue={template?.weekday ?? 1}>{Array.from({ length: 7 }, (_, day) => <option value={day} key={day}>{text('day' + day)}</option>)}</Select></Field>
+          {template
+            ? <Field label={text('weekday')}><Select name="weekday" defaultValue={template.weekday}>{Array.from({ length: 7 }, (_, day) => <option value={day} key={day}>{text('day' + day)}</option>)}</Select></Field>
+            : <fieldset className="min-w-0 sm:col-span-2"><legend className="text-sm font-medium">{text('weekdays')}</legend>
+              <div className="grid grid-cols-4 gap-x-2 sm:grid-cols-7">{Array.from({ length: 7 }, (_, day) => <CheckboxField key={day} name="weekdays" value={day} defaultChecked={day === 1}
+                aria-label={text('day' + day)} label={text(`day${day}Short`)}/>)}</div>
+            </fieldset>}
           <Field label={text('localStartTime')}><Input name="localStartTime" type="time" required defaultValue={template?.localStartTime ?? '18:00'}/></Field>
           <Field label={text('duration')}><Input name="durationMinutes" type="number" min={1} step={1} required defaultValue={template?.durationMinutes ?? 60}/></Field>
         </>}

@@ -10,7 +10,10 @@ see what is described in [security-model.md](security-model.md).
 ## 1. Set up what members can book
 
 1. **Classes.** In **Schedule**, add weekly classes (*New weekly class*) and one-off
-   sessions (*New one-off session*). A session with a **capacity** needs a booking:
+   sessions (*New one-off session*). A weekly class can run on several weekdays: tick
+   each day and Save makes one weekly class per day with the same time, coach,
+   capacity and programs, all or none. Editing a weekly class changes that one day's
+   class, with a single weekday. A session with a **capacity** needs a booking:
    members book it in the portal, and when it is full they can join its waitlist
    through the cancellation cutoff.
    A session with no capacity needs no booking, and the portal shows "No booking needed".

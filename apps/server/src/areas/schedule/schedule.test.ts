@@ -13,7 +13,7 @@ import { createServerRegistry } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
-import { createScheduleService } from './schedule.js';
+import { createScheduleService, type SingleTemplateInput } from './schedule.js';
 import { createScheduleRoutes } from './schedule.routes.js';
 import { createScheduleJobs } from './schedule.jobs.js';
 import * as settings from '../settings/settings.js';
@@ -35,9 +35,13 @@ beforeAll(async () => {
   await factory('staffRoles', gymA, { userId, role: 'owner' });
   routeCoach = (await factory('staffProfiles', gymA, { userId, displayName: 'Route coach' })).id;
 });
-function fields(gymId = gymA): CreateClassTemplateRequest {
+function fields(gymId = gymA): Required<SingleTemplateInput> {
   return { name: 'Evening class', weekday: 0, localStartTime: '18:00', durationMinutes: 60, coachId: gymId === gymA ? coachA : coachB,
     capacity: null, notes: null, kind: 'class', programIds: [gymId === gymA ? programA : programB], tagIds: [] };
+}
+/** The same class as a create request, which names its days in a `weekdays` list. */
+function createBody(gymId = gymA, weekdays?: number[]): CreateClassTemplateRequest {
+  const { weekday, ...rest } = fields(gymId); return { ...rest, weekdays: weekdays ?? [weekday] };
 }
 function sessionFields(gymId = gymA) {
   const { name, coachId, capacity, notes, kind, programIds, tagIds } = fields(gymId);
@@ -126,7 +130,8 @@ function input(name: RouteName, target: Target, gymId = gymA) {
   if (name === 'requestCover') body = { note: 'Away at a seminar' };
   else if (name === 'withdrawCover' || name === 'coverSession') body = { requestId: target.cover?.[name].requestId ?? uuidv7() };
   else if (name === 'createTag' || name === 'updateTag') body = { name: uuidv7(), ...(name === 'updateTag' ? { revision: 1 } : {}) };
-  else if (name === 'createTemplate' || name === 'updateTemplate') body = { ...fields(gymId), ...(name === 'updateTemplate' ? { revision: 1 } : {}) };
+  else if (name === 'createTemplate') body = createBody(gymId);
+  else if (name === 'updateTemplate') body = { ...fields(gymId), revision: 1 };
   else if (name === 'createSession' || name === 'updateSession') body = { ...sessionFields(gymId), ...(name === 'updateSession' ? { revision: 1 } : {}) };
   else if (name === 'swapCoach') body = { revision: 1, coachId: gymId === gymA ? coachA : coachB };
   else if (name === 'updateNotes') body = { revision: 1, notes: '<script>plain text</script>' };
@@ -192,7 +197,7 @@ describe('schedule routes and tenant isolation', () => {
     const local = await resources();
     for (const [name, path, body] of [
       ['foreign coach', '/api/schedule/sessions/' + local.session.id + '/coach', { revision: 1, coachId: coachB }],
-      ['foreign tag', '/api/schedule/templates', { ...fields(), tagIds: [foreign.tag.id] }],
+      ['foreign tag', '/api/schedule/templates', { ...createBody(), tagIds: [foreign.tag.id] }],
     ] as const) expect((await request(app, 'POST', path, body)).status, name).toBe(404);
     // Gym B's request named on gym A's own session is not found either, and changes nothing.
     const own = await coverResources();
@@ -220,8 +225,8 @@ describe('schedule routes and tenant isolation', () => {
     const gymId = uuidv7(); await factory('gyms', gymId);
     const program = await factory('programs', gymId);
     const base = { ...fields(), coachId: null, programIds: [program.id] };
-    const withoutKind: Partial<CreateClassTemplateRequest> = { ...base }; delete withoutKind.kind;
-    expect((await service.createTemplate(context(gymId), withoutKind as CreateClassTemplateRequest)).kind).toBe('class');
+    const withoutKind: Partial<SingleTemplateInput> = { ...base }; delete withoutKind.kind;
+    expect((await service.createTemplate(context(gymId), withoutKind as SingleTemplateInput)).kind).toBe('class');
     const template = await service.createTemplate(context(gymId), { ...base, kind: 'open_mat', weekday: 3 });
     await service.materialize(gymId, 'America/New_York');
     const sessions = await database.forGym(gymId, (tx) => tx.select().from(classSessions).where(eq(classSessions.templateId, template.id)));
@@ -230,6 +235,44 @@ describe('schedule routes and tenant isolation', () => {
     const updated = await service.updateTemplate(context(gymId), template.id, { ...base, kind: 'class', weekday: 3, revision: template.revision });
     expect(updated.kind).toBe('class');
     expect((await service.getSession(gymId, sessions[0]!.id)).kind).toBe('open_mat');
+  });
+  it('creates one template per requested weekday in one request, each with the same fields and mappings', async () => {
+    const gymId = uuidv7(); await factory('gyms', gymId, { timezone: 'America/New_York' });
+    const program = await factory('programs', gymId), tag = await factory('classTags', gymId);
+    const created = await service.createTemplates(context(gymId), { ...createBody(), coachId: null, programIds: [program.id], tagIds: [tag.id], weekdays: [1, 3, 5] });
+    expect(created.map((row) => row.weekday)).toEqual([1, 3, 5]);
+    expect(created.every((row) => row.name === 'Evening class' && row.localStartTime === '18:00' && row.durationMinutes === 60
+      && row.programIds[0] === program.id && row.tagIds[0] === tag.id)).toBe(true);
+    expect(new Set(created.map((row) => row.id)).size).toBe(3);
+    expect((await service.listTemplates(gymId, { limit: 100, offset: 0 })).data.map((row) => row.weekday)).toEqual([1, 3, 5]);
+    const audits = await database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'schedule.template.created')));
+    expect(audits).toHaveLength(3);
+    const sessions = await database.forGym(gymId, (tx) => tx.select().from(classSessions));
+    expect(new Set(sessions.map((row) => row.templateId))).toEqual(new Set(created.map((row) => row.id)));
+  });
+  it('makes no template for any day when the save fails partway through or names a foreign tag', async () => {
+    const gymId = uuidv7(); await factory('gyms', gymId, { timezone: 'America/New_York' });
+    const program = await factory('programs', gymId), body = { ...createBody(), coachId: null, programIds: [program.id] };
+    const count = () => database.forGym(gymId, async (tx) => (await tx.select().from(classTemplates)).length);
+    // The clock is read several times per template, so a limit that lets one day finish stops the next day mid-save.
+    class FailingClock extends TestClock { reads = 0; limit = Infinity; override now() { if (++this.reads > this.limit) throw new Error('save failed'); return super.now(); } }
+    const failing = new FailingClock('2026-03-01T00:00:00Z'), flaky = createScheduleService({ scope: database.forGym, clock: failing });
+    await flaky.createTemplates(context(gymId), { ...body, weekdays: [2] });
+    const perDay = failing.reads; expect(perDay).toBeGreaterThan(0);
+    expect(await count()).toBe(1);
+    failing.reads = 0; failing.limit = perDay + 1;
+    await expect(flaky.createTemplates(context(gymId), { ...body, weekdays: [3, 4, 5] })).rejects.toThrow('save failed');
+    expect(await count()).toBe(1);
+    await expect(service.createTemplates(context(gymId), { ...body, tagIds: [uuidv7()], weekdays: [3, 4] })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(service.createTemplates(context(gymId), { ...body, weekdays: [3, 3] })).rejects.toThrow();
+    expect(await count()).toBe(1);
+  });
+  it('creates the days of one class through the route and returns every template', async () => {
+    const response = await request(server(), 'POST', '/api/schedule/templates', createBody(gymA, [2, 4]));
+    expect(response.status).toBe(200);
+    const { data } = scheduleContracts.createTemplate.response.parse(await response.json());
+    expect(data.map((row) => row.weekday)).toEqual([2, 4]);
+    for (const weekdays of [[], [2, 2]]) expect((await request(server(), 'POST', '/api/schedule/templates', createBody(gymA, weekdays))).status).toBe(400);
   });
   it('keeps sessions and attendance on template deletion and exposes no session DELETE route', async () => {
     const gymId = uuidv7(); await factory('gyms', gymId);
@@ -618,7 +661,7 @@ describe('template capacity edits on upcoming sessions', () => {
     const template = await own.createTemplate(context(gymId), body);
     const sessions = () => database.forGym(gymId, tx => tx.select().from(classSessions).orderBy(asc(classSessions.startsAt), asc(classSessions.id)));
     const audits = (action: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
-    const edit = async (change: Partial<CreateClassTemplateRequest>) => {
+    const edit = async (change: Partial<SingleTemplateInput>) => {
       const [current] = (await own.listTemplates(gymId, { limit: 100, offset: 0 })).data.filter(row => row.id === template.id);
       return own.updateTemplate(context(gymId), template.id, { ...body, ...change, revision: current!.revision });
     };

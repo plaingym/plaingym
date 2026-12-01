@@ -53,6 +53,8 @@ function sessionResponse(snapshot: SessionSnapshot, rules: Awaited<ReturnType<ty
 async function sessionView(tx: Transaction, row: SessionRow, rules: Awaited<ReturnType<typeof readBookingRules>>, now: Date): Promise<ClassSession> {
   return sessionResponse(await sessionSnapshot(tx, row), rules, await openCoverRequest(tx, row.id, now));
 }
+/** A create for one weekday: the bulk request with a single `weekday` in place of `weekdays`, and `kind` optional. */
+export type SingleTemplateInput = Omit<CreateClassTemplateRequest, 'weekdays' | 'kind'> & { weekday: number; kind?: CreateClassTemplateRequest['kind'] };
 async function relationships(tx: Transaction, input: { programIds: string[]; tagIds: string[]; coachId: string | null }) {
   // Resolve IDs before writing so forged references receive the same 404 as an absent resource.
   const found = await tx.select({ id: programs.id }).from(programs).where(inArray(programs.id, input.programIds));
@@ -236,17 +238,27 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     async getTemplate(gymId: string, id: string) {
       return scope(gymId, async (tx) => { const [row] = await tx.select().from(classTemplates).where(eq(classTemplates.id, id)); return templateView(tx, row ?? missing()); });
     },
-    async createTemplate(context: MutationContext, input: CreateClassTemplateRequest) {
-      const value = createClassTemplateRequestSchema.parse(input), { programIds, tagIds, ...fields } = value;
+    /** One template per requested weekday, all in one transaction: a refused or failed save makes none. */
+    async createTemplates(context: MutationContext, input: CreateClassTemplateRequest): Promise<ClassTemplate[]> {
+      const value = createClassTemplateRequestSchema.parse(input), { programIds, tagIds, weekdays, ...fields } = value;
       const { timezone } = await settings.get(context.gymId);
       return safe(() => scope(context.gymId, async (tx) => {
         await relationships(tx, value);
-        const [row] = await tx.insert(classTemplates).values({ ...fields, gymId: context.gymId, createdAt: clock.now() }).returning();
-        await mappings(tx, 'template', context.gymId, row!.id, { programIds, tagIds }, clock.now()); const after = await templateView(tx, row!);
-        await audit(tx, context, 'template.created', after.id, null, after);
-        // Upcoming sessions exist as soon as the template does, not after the nightly job.
-        await materializeTemplate(tx, context.gymId, after.id, timezone, clock.now()); return after;
+        const created: ClassTemplate[] = [];
+        for (const weekday of weekdays) {
+          const [row] = await tx.insert(classTemplates).values({ ...fields, weekday, gymId: context.gymId, createdAt: clock.now() }).returning();
+          await mappings(tx, 'template', context.gymId, row!.id, { programIds, tagIds }, clock.now()); const after = await templateView(tx, row!);
+          await audit(tx, context, 'template.created', after.id, null, after);
+          // Upcoming sessions exist as soon as the template does, not after the nightly job.
+          await materializeTemplate(tx, context.gymId, after.id, timezone, clock.now()); created.push(after);
+        }
+        return created;
       }));
+    },
+    /** A single class on one weekday (seeding and callers that make one template at a time). */
+    async createTemplate(context: MutationContext, input: SingleTemplateInput): Promise<ClassTemplate> {
+      const { weekday, ...rest } = input;
+      return (await service.createTemplates(context, { kind: 'class', ...rest, weekdays: [weekday] }))[0]!;
     },
     async updateTemplate(context: MutationContext, id: string, input: UpdateClassTemplateRequest) {
       const value = updateClassTemplateRequestSchema.parse(input), { revision, programIds, tagIds, ...fields } = value;

@@ -36,7 +36,7 @@ export function createScheduleRoutes(service = createScheduleService()) {
     route({ ...contracts.getTemplate, request: { params: contracts.getTemplate.params }, responses: response(contracts.getTemplate.response) },
       async (c) => c.json({ data: await service.getTemplate(c.get('context').gym.gymId, c.req.valid('param').id) }, 200)),
     route({ ...contracts.createTemplate, request: { body: body(contracts.createTemplate.body) }, responses: response(contracts.createTemplate.response) },
-      async (c) => c.json({ data: await service.createTemplate(mutation(c), c.req.valid('json')) }, 200)),
+      async (c) => c.json({ data: await service.createTemplates(mutation(c), c.req.valid('json')) }, 200)),
     route({ ...contracts.updateTemplate, request: { params: contracts.updateTemplate.params, body: body(contracts.updateTemplate.body) }, responses: response(contracts.updateTemplate.response) },
       async (c) => c.json({ data: await service.updateTemplate(mutation(c), c.req.valid('param').id, c.req.valid('json')) }, 200)),
     route({ ...contracts.deleteTemplate, request: { params: contracts.deleteTemplate.params, body: body(contracts.deleteTemplate.body) }, responses: response(contracts.deleteTemplate.response) },
