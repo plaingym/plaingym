@@ -1,9 +1,149 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { roundTimerLimit, roundTimerListResponseSchema, type RoundTimer } from '@plaingym/shared/contracts';
+import { timerTotalSeconds } from '@plaingym/shared/timer-phase';
+import { api, reasonsIn } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
+import { qrDataUrl } from '../../lib/qr.js';
+import { parseResponse } from '../../lib/response.js';
+import { Alert } from '../../components/ui/alert.js';
+import { Button, nameWrapClass, nameWrapMarker } from '../../components/ui/button.js';
+import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
+import { formatClock } from './clock.js';
+import { TimerControls } from './controls.js';
+import { TimerForm } from './form.js';
 
-/** Settings → Timers: the gym's round timers, their public links and their live controls. */
+const text = (key: string, values?: Record<string, string>) => t('timers/settings:' + key, values);
+/** How often the open screen reads the timers again, so a run action shows on every open admin within about a second. */
+const pollMs = 1000;
+const timerPath = (key: string) => '/timer/' + encodeURIComponent(key);
+/** Whichever of two copies of a timer is newer: a settings save, then a run action, moves its revisions on. */
+const newer = (a: RoundTimer, b: RoundTimer) => a.revision !== b.revision ? (a.revision > b.revision ? a : b) : a.run.revision >= b.run.revision ? a : b;
+
+/**
+ * Settings → Timers: the gym's round timers, each with its total length, public link, QR code and a live control panel;
+ * create, edit and delete. The panel's phase comes from the shared run, read again every second while this is open.
+ */
 export function TimersSettings() {
+  const [timers, setTimers] = useState<RoundTimer[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [editing, setEditing] = useState<RoundTimer | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<RoundTimer | null>(null);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const reading = useRef<Promise<void> | null>(null);
+  /** Counts this screen's own changes: a list asked for before one would undo it on screen. */
+  const writes = useRef(0);
+  const load = useCallback(async () => {
+    const asked = writes.current;
+    try {
+      const result = await api.GET('/api/timers');
+      if (!result.response.ok) throw new Error();
+      const next = parseResponse(roundTimerListResponseSchema, result.data).data;
+      if (asked !== writes.current) return;
+      const server = Date.parse(result.response.headers.get('date') ?? '');
+      if (Number.isFinite(server)) {
+        // The Date header drops the milliseconds, so the middle of its second is the best guess.
+        const measured = server + 500 - Date.now();
+        // Only a clock well apart from the server's is corrected, and a correction is held while it still fits:
+        // following every read would make the countdown jump back and forth.
+        setOffset((held) => Math.abs(measured - held) <= 1_500 ? held : Math.abs(measured) > 2_000 ? measured : 0);
+      }
+      setTimers((current) => next.map((timer) => { const held = current?.find((entry) => entry.id === timer.id); return held ? newer(held, timer) : timer; }));
+      setFailed(false);
+    } catch { setFailed(true); }
+  }, []);
+  /** Reads the timers, sharing a read already on its way. */
+  const read = useCallback(() => reading.current ??= load().finally(() => { reading.current = null; }), [load]);
+  /** A read asked for after this call: one already on its way may have left before the change. */
+  const reread = useCallback(async () => { await reading.current; await read(); }, [read]);
+  useEffect(() => {
+    void read();
+    const interval = setInterval(() => { if (document.visibilityState !== 'hidden') void read(); }, pollMs);
+    return () => clearInterval(interval);
+  }, [read]);
+  const replace = useCallback((timer: RoundTimer) => {
+    writes.current++;
+    setTimers((current) => (current ?? []).some((entry) => entry.id === timer.id)
+      ? (current ?? []).map((entry) => entry.id === timer.id ? timer : entry) : [...(current ?? []), timer]);
+  }, []);
+  async function remove(timer: RoundTimer) {
+    setDeleting(null); setMessage(null);
+    try {
+      const result = await api.DELETE('/api/timers/{id}', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
+      if (result.response.status === 409) { await reread(); setMessage({ error: true, text: text('deleteConflict') }); return; }
+      if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
+      if (!result.response.ok) throw new Error();
+      writes.current++;
+      setTimers((current) => (current ?? []).filter((entry) => entry.id !== timer.id));
+      setMessage({ error: false, text: text('deleted', { name: timer.name }) });
+    } catch { setMessage({ error: true, text: text('deleteError') }); }
+  }
+  const full = (timers?.length ?? 0) >= roundTimerLimit;
   return <div className="min-w-0 space-y-4">
-    <h2 className="text-lg font-semibold">{t('timers/settings:title')}</h2>
+    <h2 className="text-lg font-semibold">{text('title')}</h2>
+    <p>{text('help')}</p>
+    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {failed && <Alert variant={timers ? 'warning' : 'error'}>{text(timers ? 'readLost' : 'error')}</Alert>}
+    {!timers && !failed && <p role="status">{text('loading')}</p>}
+    {timers && <div className="space-y-2">
+      <Button disabled={full} onClick={() => setEditing('new')}>{text('add')}</Button>
+      {full && <p className="text-sm text-muted-foreground">{text('limit')}</p>}
+    </div>}
+    {timers?.length === 0 && <p>{text('empty')}</p>}
+    {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={() => void reread()}
+      onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} />)}
+    {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={() => void reread()}
+      onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }} />}
+    {deleting && <Dialog title={text('deleteTitle')} closeLabel={text('close')} onClose={() => setDeleting(null)}>
+      <p>{text('deleteConfirm', { name: deleting.name })}</p>
+      <DialogActions>
+        <Button onClick={() => void remove(deleting)}>{text('deleteButton')}</Button>
+        <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
+      </DialogActions>
+    </Dialog>}
   </div>;
+}
+
+interface CardProps {
+  readonly timer: RoundTimer;
+  readonly clockOffset: number;
+  readonly onChanged: (timer: RoundTimer) => void;
+  readonly onStale: () => void;
+  readonly onEdit: () => void;
+  readonly onDelete: () => void;
+}
+function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete }: CardProps) {
+  const url = window.location.origin + timerPath(timer.publicKey);
+  const qr = useMemo(() => { try { return qrDataUrl(url); } catch { return ''; } }, [url]);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = setTimeout(() => setCopied(false), 3_000);
+    return () => clearTimeout(timeout);
+  }, [copied]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setCopied(true); } catch { setCopied(false); }
+  }
+  const rest = timer.restSeconds > 0 ? text('summaryRest', { rest: formatClock(timer.restSeconds) }) : '';
+  return <section aria-label={timer.name} className="min-w-0 space-y-3 rounded-lg border p-3">
+    <div className="space-y-1">
+      <h3 className={`font-semibold ${nameWrapClass}`} {...nameWrapMarker}>{timer.name}</h3>
+      <p className="text-sm text-muted-foreground">{text('summary', { rounds: String(timer.rounds), round: formatClock(timer.roundSeconds), rest })}</p>
+      <p className="text-sm">{text('totalLength', { time: formatClock(timerTotalSeconds(timer)) })}</p>
+    </div>
+    {/* Keyed on the settings, so a save returns the panel to ready and drops a local countdown. */}
+    <TimerControls key={`${timer.id}:${timer.revision}`} timer={timer} clockOffset={clockOffset} onChanged={onChanged} onStale={onStale} />
+    <div className="space-y-2">
+      <p className="text-sm font-medium">{text('publicLink')}</p>
+      <code className="block break-all select-all text-sm">{url}</code>
+      {qr && <img src={qr} alt={text('qrAlt', { name: timer.name })} className="h-auto w-full max-w-40 bg-white"/>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
+        <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
+        <Button variant="outline" onClick={onEdit}>{text('edit')}</Button>
+        <Button variant="outline" onClick={onDelete}>{text('delete')}</Button>
+      </div>
+    </div>
+  </section>;
 }

@@ -34,6 +34,7 @@ const classCalls = new Set(['cn', 'clsx', 'cva', 'twMerge']);
 const fixedWhite = new Map([
   ['kiosk-devices/settings.tsx', ['img', 'my-2 h-auto w-full max-w-64 bg-white']], // Device pairing QR.
   ['displays/settings.tsx', ['img', 'h-auto w-full max-w-64 bg-white']], // Display link QR.
+  ['timers/settings.tsx', ['img', 'h-auto w-full max-w-40 bg-white']], // Timer public link QR.
   ['portal/checkin/page.tsx', ['img', 'mx-auto h-auto w-full max-w-72 rounded-lg bg-white p-2']], // Member check-in QR.
   ['portal/waivers/page.tsx', ['canvas', 'h-36 w-full touch-none rounded-lg border border-border bg-white']], // Member signature ink.
   ['waivers/screens.tsx', ['canvas', 'h-36 w-full touch-none rounded-lg border border-border bg-white']], // Staff signature ink.

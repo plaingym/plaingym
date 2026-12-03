@@ -91,7 +91,7 @@ export async function targetOf(gym: Context): Promise<Target> {
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
     instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId,
-    coverSessionId: cover.sessionId, coverRequestId: cover.requestId };
+    timerId: gym.timerId, coverSessionId: cover.sessionId, coverRequestId: cover.requestId };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,
@@ -115,7 +115,7 @@ export function idFor(route: Route, name: string, target: Target) {
   if (name !== 'id') return ids[name] ?? missingId;
   const kinds: [RegExp, string][] = [[/^\/api\/(portal\/)?bookings(\/|$)|\/bookings\/\{id\}/, 'bookingId'], [/^\/api\/attendance/, 'attendanceId'],[/^\/api\/programs/, 'programId'], [/^\/api\/rank-systems/, 'rankSystemId'],
     [/^\/api\/ranks/, 'rankId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
-    [/^\/api\/kiosk\/devices/, 'deviceId'], [/^\/api\/exports/, 'exportId'], [/^\/api\/imports/, 'importId']];
+    [/^\/api\/kiosk\/devices/, 'deviceId'], [/^\/api\/exports/, 'exportId'], [/^\/api\/imports/, 'importId'], [/^\/api\/timers/, 'timerId']];
   const kind = kinds.find(([pattern]) => pattern.test(route.path));
   return (kind && ids[kind[1]]) ?? missingId;
 }

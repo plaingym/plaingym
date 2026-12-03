@@ -1358,5 +1358,11 @@
   {"method": "GET", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "POST", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "DELETE", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "GET", "path": "/api/timers", "permission": {"kind": "staff", "capability": "timers.manage"}},
+  {"method": "POST", "path": "/api/timers", "permission": {"kind": "staff", "capability": "timers.manage"}},
+  {"method": "GET", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},
+  {"method": "PUT", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},
+  {"method": "DELETE", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},
+  {"method": "POST", "path": "/api/timers/{id}/run", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "GET", "path": "/display/{token}", "permission": {"kind": "public"}}
 ]

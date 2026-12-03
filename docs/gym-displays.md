@@ -45,12 +45,26 @@ document page is shown.
 **Settings → Timers** is for owners, admins and coaches (`timers.manage`). A round timer has a name, 1 to 50
 rounds, a round length of 10 seconds to 60 minutes, a rest of up to 10 minutes between rounds, an optional
 get-ready of up to 60 seconds, and an optional warning up to 60 seconds before a round ends (shorter than the
-round). A gym has at most 50 timers. The section is empty for now: no timer can be made yet.
+round). A gym has at most 50 timers.
+
+The section lists the timers, with **Add timer**, **Edit** and **Delete** (after a confirm). Each timer shows its
+total length (get-ready, every round and the rests between rounds), its public link `/timer/<key>` with a QR code,
+and a large control panel: the phase (ready, get ready, round *n* of *m*, rest, finished), the seconds left, and
+**Start**, **Pause**, **Resume** and **Reset** buttons sized for a phone held in one hand. The section reads the
+timers again every second while it is open, so a Pause on one admin shows on every other within about a second.
+The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
+settings resets its run to idle on every screen. Creating, editing and deleting are audited (`timer.created`,
+`timer.updated`, `timer.deleted`, without the key). On the shared demo every change is refused as read-only; the
+control panel then runs the countdown in that browser only and says so.
+
+The staff API is `GET` and `POST /api/timers`, `GET`, `PUT` and `DELETE /api/timers/{id}` (an edit or delete
+sends the timer's `revision`) and `POST /api/timers/{id}/run` (an `action` and the `runRevision` it saw), all
+under `timers.manage`.
 
 ## The timer screen
 
-No timer screen is shown yet. A timer's run is kept on the server, for every screen to follow once there are
-screens: idle, running or paused, with the time
+No public timer screen is shown yet. A timer's run is kept on the server, for every screen to follow once there
+are screens: idle, running or paused, with the time
 counted so far. **Start** starts an idle or finished run from the top, **Pause** keeps the time counted,
 **Resume** continues from it, and **Reset** returns to idle. Each action names the run it saw; when the run has
 changed since (another screen acted first, or the timer's settings were saved, which resets its run), the action

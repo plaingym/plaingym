@@ -2,7 +2,10 @@
 # Round timers
 
 A gym's round timers (`round_timers`; `docs/gym-displays.md`). `routes.ts` holds the staff routes under
-`timers.manage` and spreads in `screen.routes.ts`, the public timer screen; neither serves a route yet.
+`timers.manage` (`/api/timers`, `/api/timers/{id}` and `/api/timers/{id}/run`) and spreads in `screen.routes.ts`,
+the public timer screen, which serves no route yet. `service.ts` lists, reads, creates (at most 50 a gym, under an
+advisory lock; a random 128-bit public key), edits (resets the run, keeps the key) and deletes timers, each
+change audited without the key; run actions go through `run.ts`.
 
 ## Runs
 

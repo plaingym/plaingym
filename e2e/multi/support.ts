@@ -93,6 +93,8 @@ export interface GymFixture {
   /** Private lessons are on: an instructor, one of their weekly windows, their time off, a lesson type they teach, and a lesson
    * of that type booked for the student. */
   instructorId: string; windowId: string; timeOffId: string; lessonTypeId: string; privateBookingId: string;
+  /** A round timer. */
+  timerId: string;
 }
 export interface Context extends GymFixture {
   owner: Client; coach: Client; household: Client; device: Client;
@@ -336,7 +338,15 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
     return { instructorId: instructor.id, windowId: window.id, timeOffId: timeOff.id, lessonTypeId: lessonType.id, privateBookingId: booking.id };
   });
 
-  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates,
+  // A round timer, found by its name when an earlier run on the same stack already made it.
+  const timer = await step('timers', async () => {
+    const name = gym.name + ' rounds';
+    const held = (await owner.json<{ data: (RecordId & { name: string })[] }>('/api/timers')).data.find((row) => row.name === name);
+    return held ?? (await write<{ data: RecordId & { name: string } }>(owner, 'timers', '/api/timers', 'POST',
+      { name, rounds: 3, roundSeconds: 120, restSeconds: 30, prepSeconds: 5, warningSeconds: 10 })).data;
+  });
+
+  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates, timerId: timer.id,
     cookies: { owner: ownerCookie, coach: coachCookie, household: portalCookie }, program: ranks.program, rankSystemId: ranks.systemId, rankId: ranks.rankId,
     student: { ...student, fullName: `${student.firstName} ${student.lastName}` }, householdId, pin, session: klass.session, sessionId: klass.session.id,
     sessionName: klass.session.name, bookingId: klass.bookingId, invoiceId: billing.invoiceId, signatureId, deviceId: device.device.id, kioskToken: device.token,
