@@ -991,6 +991,12 @@ describe('setup wizard restore progress', () => {
   }
   /** Runs the next restore poll: one second while the server answers, five while it doesn't. */
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /**
+   * Resolves once a focus would read the status again after a restore or its request ended. The screen hands the status
+   * query that setting in an effect, which can run after the same render is already on screen; a focus before then reads nothing.
+   */
+  const focusReadsAgain = (query: QueryClient) => waitFor(() => expect(query.getQueryCache().find({ queryKey: ['setup', 'status'] })
+    ?.observers.some((observer) => observer.shouldFetchOnWindowFocus())).toBe(true));
 
   it('names the cause of a failed restore, without the maintenance command when nothing is staged', async () => {
     restorePolls = [failed('credentials_rejected', false)];
@@ -1702,9 +1708,9 @@ describe('setup wizard restore progress', () => {
     expect(screen.queryByText(reloadText)).toBeNull();
   });
   it('does not reload the status on focus or reconnect while a restore runs, so its failure stays on screen', async () => {
-    // The first poll runs at once; the second, a second later, brings the failure.
-    restorePolls = [running('verifying'), failed('credentials_rejected', false)];
-    const { fetcher } = await startRestore();
+    // The restore stays running, however long the check below takes, until the failure is queued for a later poll.
+    restorePolls = Array.from({ length: 60 }, () => running('verifying'));
+    const { fetcher, query } = await startRestore();
     expect(await screen.findByText(restoring)).toBeDefined();
     const reads = () => fetcher.mock.calls.filter(([path]) => String(path) === '/api/setup').length;
     const before = reads();
@@ -1716,15 +1722,14 @@ describe('setup wizard restore progress', () => {
     });
     expect(reads()).toBe(before);
 
+    restorePolls = [failed('credentials_rejected', false)];
     expect(await screen.findByText(rejectedText, undefined, { timeout: 3000 })).toBeDefined();
     expect(screen.queryByText(unavailableText)).toBeNull();
     // With the restore over, a focus reloads the status again.
     statusAnswer = null;
-    await act(async () => {
-      window.dispatchEvent(new Event('visibilitychange'));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(reads()).toBe(before + 1);
+    await focusReadsAgain(query);
+    await act(async () => { window.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(reads()).toBe(before + 1));
   });
   it('keeps the failure of a restore on screen after a reload whose first status answer was 404', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -2109,7 +2114,7 @@ describe('setup wizard restore progress', () => {
   ])('keeps the restore form, saying the restore may be running, when the request %s and the status read answers 404', async (_, request) => {
     // The status read answers only after a while, as over a real connection.
     const read = later();
-    const { fetcher, before, shown } = await sendRestoreEnding(request, () => read.response);
+    const { fetcher, query, before, shown } = await sendRestoreEnding(request, () => read.response);
     await waitFor(() => expect(statusReads(fetcher)).toBe(before + 1));
     await settle();
     expect(screen.queryByText(saveFailedText)).toBeNull();
@@ -2127,6 +2132,7 @@ describe('setup wizard restore progress', () => {
 
     // A later read that meets the restore's hold leaves the form and the message too.
     statusAnswer = gone;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
     expect(statusReads(fetcher)).toBe(before + 2);
@@ -2177,6 +2183,7 @@ describe('setup wizard restore progress', () => {
     const started = await sendRestoreEnding(() => answers.shift()!(), gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     await sendRestore();
+    await focusReadsAgain(started.query);
     return started;
   }
   it.each([
@@ -2224,6 +2231,7 @@ describe('setup wizard restore progress', () => {
     expect(await screen.findByText(reloadText)).toBeDefined();
     await settle();
     expect(document.activeElement).toBe(alertOf(saveFailedText));
+    await focusReadsAgain(started.query);
     return started;
   }
 
@@ -2303,11 +2311,13 @@ describe('setup wizard restore progress', () => {
     expect(document.activeElement).toBe(message.closest('[role="status"]'));
   });
   it('focuses the unavailable screen after Back without waiting for a status read under way', async () => {
-    await sendRestoreEnding(dropped, gone);
+    const { query } = await sendRestoreEnding(dropped, gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     const read = later();
     statusAnswer = () => read.response;
+    await focusReadsAgain(query);
     await refocus();
+    expect(query.getQueryState(['setup', 'status'])?.fetchStatus).toBe('fetching');
 
     await pressBack();
 
@@ -2391,7 +2401,7 @@ describe('setup wizard restore progress', () => {
   it('keeps the unanswered state when sending again is refused with 429', async () => {
     const answers = [dropped,
       () => Promise.resolve(Response.json({ error: { code: 'rate_limited', message: 'Slow down' } }, { status: 429 }))];
-    const { fetcher, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
+    const { fetcher, query, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
 
     await sendRestore();
@@ -2406,6 +2416,7 @@ describe('setup wizard restore progress', () => {
     const errorAlert = alertOf(rateLimitedText);
 
     statusAnswer = gone;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
     expect(screen.getByLabelText('Backup private key')).toHaveProperty('value', privateKey);
@@ -2414,12 +2425,13 @@ describe('setup wizard restore progress', () => {
     expect(shown()).toBe(false);
   });
   it('clears the message when a status read works, leaving the focus in a field', async () => {
-    await sendRestoreEnding(dropped, gone);
+    const { query } = await sendRestoreEnding(dropped, gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     const field = screen.getByLabelText('Storage bucket');
     await userEvent.click(field);
 
     statusAnswer = null;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
 
@@ -2443,12 +2455,13 @@ describe('setup wizard restore progress', () => {
     expect(document.activeElement).toBe(alertOf(unansweredText));
   });
   it('focuses the step heading when a working status read removes the focused message', async () => {
-    await sendRestoreEnding(dropped, gone);
+    const { query } = await sendRestoreEnding(dropped, gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     await settle();
     expect(document.activeElement).toBe(alertOf(unansweredText));
 
     statusAnswer = null;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
 
@@ -2478,7 +2491,7 @@ describe('setup wizard restore progress', () => {
   const restoreRequests = (fetcher: ReturnType<typeof start>['fetcher']) => fetcher.mock.calls.filter(([path]) => String(path) === '/api/setup/restore');
   it.each([500, 503])('keeps the unanswered state, showing the save error, when sending again answers %i', async (status) => {
     const answers = [dropped, status === 503 ? () => Promise.resolve(busy503()) : failedAnswer(status)];
-    const { fetcher, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
+    const { fetcher, query, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
 
     await sendRestore();
@@ -2491,6 +2504,7 @@ describe('setup wizard restore progress', () => {
     const errorAlert = alertOf(saveFailedText);
 
     statusAnswer = gone;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
     expect(statusReads(fetcher)).toBe(reads + 1);
@@ -2500,7 +2514,7 @@ describe('setup wizard restore progress', () => {
     expect(shown()).toBe(false);
   });
   it('keeps the unanswered state, showing the save error, when sending again is refused before it is sent', async () => {
-    const { fetcher, shown } = await sendRestoreEnding(dropped, gone);
+    const { fetcher, query, shown } = await sendRestoreEnding(dropped, gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     await settle();
     const reads = statusReads(fetcher);
@@ -2520,6 +2534,7 @@ describe('setup wizard restore progress', () => {
     const errorAlert = alertOf(saveFailedText);
 
     statusAnswer = gone;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
     expect(statusReads(fetcher)).toBe(reads + 1);
@@ -2609,7 +2624,7 @@ describe('setup wizard restore progress', () => {
   ])('says the restore may be running when a status read after a refused resend %s', async (_, unclear) => {
     const answers = [dropped,
       () => Promise.resolve(Response.json({ error: { code: 'rate_limited', message: 'Slow down' } }, { status: 429 }))];
-    const { fetcher, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
+    const { fetcher, query, shown } = await sendRestoreEnding(() => answers.shift()!(), gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     await sendRestore();
     expect(await screen.findByText(rateLimitedText)).toBeDefined();
@@ -2619,6 +2634,7 @@ describe('setup wizard restore progress', () => {
     const reads = statusReads(fetcher);
 
     statusAnswer = unclear;
+    await focusReadsAgain(query);
     await refocus();
     await settle();
 
@@ -2687,9 +2703,10 @@ describe('setup wizard restore progress', () => {
     expect(screen.queryByLabelText('Backup private key')).toBeNull();
   });
   it('focuses the message already shown when Try again answers 503 after a failed read', async () => {
-    await sendRestoreEnding(dropped, gone);
+    const { query } = await sendRestoreEnding(dropped, gone);
     expect(await screen.findByText(unansweredText)).toBeDefined();
     statusAnswer = serverError;
+    await focusReadsAgain(query);
     await refocus();
     expect(await screen.findByText(reloadText)).toBeDefined();
 
@@ -2735,6 +2752,7 @@ describe('setup wizard restore progress', () => {
     expect(await screen.findByText(unansweredText)).toBeDefined();
     expect(await screen.findByText(reloadText)).toBeDefined();
     await settle();
+    await focusReadsAgain(started.query);
     return started;
   }
   it.each([
@@ -2779,6 +2797,7 @@ describe('setup wizard restore progress', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(await screen.findByText(unansweredText)).toBeDefined();
     expect(document.activeElement).toBe(alertOf(unansweredText));
+    await focusReadsAgain(started.query);
     return { ...started, read };
   }
   const workingStatus = () => Response.json({ data: { currentStep: 0, completedSteps: [], completed: false, revision: 1, googleSkipped: false, backupsLater: false } });
