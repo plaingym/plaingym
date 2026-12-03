@@ -56,6 +56,7 @@ import { configureQrCheckin } from '../areas/kiosk/qr.routes.js';
 import { configureKiosk } from '../areas/kiosk/standing/standing.routes.js';
 import { configureWaivers } from '../areas/waivers/waivers.routes.js';
 import { createWaiverDocumentDelivery } from '../areas/waivers/document-delivery.js';
+import { configureDisplayDocuments } from '../areas/displays/documents.js';
 import { documentByteLimit } from '../infra/pdf/document.js';
 import { defaultBodyLimits } from './body-limit.js';
 import { configureLinkPages } from '../public/links/links.routes.js';
@@ -342,6 +343,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   });
   const waivers = configureWaivers({ uploadsFor: uploads.forGym, clock, documentDelivery });
   configurePortalWaivers(waivers);
+  // Gym documents' PDFs and images use the same storage; without it only text documents work.
+  configureDisplayDocuments({ uploadsFor: uploads.forGym, clock });
   // Trial and drop-in staff notices are queued after the intake commits and sent to owners and admins by a job.
   const publicNotices = createPublicStaffNotices({ jobs: queue, accounts, clock,
     // Ordinary installs can accept intake before SMTP is configured (the notice is then skipped); demos use the outbox.
