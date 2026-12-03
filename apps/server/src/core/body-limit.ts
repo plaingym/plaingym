@@ -2,6 +2,7 @@
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
+import { documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
 import type { RequestEnvironment } from './context.js';
 import { cspReportPath } from './csp.js';
@@ -23,7 +24,7 @@ export const defaultBodyLimits: BodyLimits = {
   default: 1024 * 1024,
   routes: { '/api/auth/*': 64 * 1024, '/api/imports/uploads': MAX_CSV_BYTES + 1024 * 1024,
     // A display document's PDF or image (10 MiB) with its multipart framing; the route checks it again.
-    '/api/displays/document-files': 11 * 1024 * 1024,
+    '/api/displays/document-files': documentUploadBytes,
     '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
 };
 

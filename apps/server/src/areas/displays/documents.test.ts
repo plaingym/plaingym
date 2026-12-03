@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, displayDocuments, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import {
@@ -18,7 +18,7 @@ import { FakeUploads } from '../../infra/storage/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { waiverDocumentFixture } from '../waivers/document.fixture.js';
 import { documentReadBudget } from '../waivers/document-read.js';
-import { createDisplayDocumentService, documentFilePrefix } from './documents.js';
+import { createDisplayDocumentService, documentFileNamingAge, documentFilePrefix } from './documents.js';
 import { paragraphs } from './documents.page.js';
 import { createDocumentRoutes, createDocumentTiles } from './documents.routes.js';
 import { createHubRoutes } from './hub.routes.js';
@@ -246,6 +246,56 @@ describe('the documents staff API', () => {
     expect(response.status).toBe(400);
     expect(await response.text()).toContain('at most 50 documents');
     expect((await service.list(g.gymId)).length).toBe(50);
+  });
+  it('gives one uploaded file to one of two concurrent creates, also at a gym with no documents', async () => {
+    const g = await gym(), file = ref(await uploaded(g, jpeg()));
+    const results = await Promise.allSettled([1, 2].map((n) => service.create(context(g), { kind: 'image', title: 'Poster ' + n, file })));
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { details: { reason: ['fileUsed'] } } });
+    expect((await service.list(g.gymId)).map((document) => document.position)).toEqual([0]);
+    // A change naming a file another document has is refused too, however the requests interleave.
+    const other = await service.create(context(g), { kind: 'image', title: 'Other', file: ref(await uploaded(g, jpeg())) });
+    const fresh = ref(await uploaded(g, jpeg()));
+    const raced = await Promise.allSettled([service.create(context(g), { kind: 'image', title: 'New', file: fresh }),
+      service.update(context(g), other.id, { kind: 'image', title: 'Other', file: fresh, revision: other.revision })]);
+    expect(raced.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.forGym(g.gymId, (tx) => tx.select({ id: displayDocuments.id }).from(displayDocuments)
+      .where(eq(displayDocuments.fileKey, fresh.key)))).toHaveLength(1);
+  });
+  it('gives concurrent creates distinct positions, at a gym with no documents and one with some', async () => {
+    for (const before of [0, 2]) {
+      const g = await gym();
+      for (let index = 0; index < before; index++) await service.create(context(g), { kind: 'text', title: 'First ' + index, body: 'x' });
+      await Promise.all([0, 1, 2, 3, 4].map((n) => service.create(context(g), { kind: 'text', title: 'Rule ' + n, body: 'x' })));
+      expect((await service.list(g.gymId)).map((document) => document.position)).toEqual([...Array(before + 5).keys()]);
+    }
+  });
+  it('keeps the display link\'s revision while documents change', async () => {
+    const g = await gym(); await linkOf(g);
+    const revision = (await links.read(g.gymId)).revision;
+    const document = await service.create(context(g), { kind: 'text', title: 'Rules', body: 'x' });
+    await service.update(context(g), document.id, { kind: 'text', title: 'Rules', body: 'y', revision: document.revision });
+    await service.reorder(context(g), { ids: [document.id] });
+    expect((await links.read(g.gymId)).revision).toBe(revision);
+  });
+  it('refuses to name an upload close to the age the sweep removes it at', async () => {
+    const g = await gym(), later = new TestClock(clock.now());
+    const aged = createDisplayDocumentService({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym, clock: later });
+    const file = ref(await uploaded(g, jpeg()));
+    later.set(new Date(clock.now().getTime() + documentFileNamingAge));
+    await expect(aged.create(context(g), { kind: 'image', title: 'Late', file })).rejects.toMatchObject({ details: { reason: ['fileMissing'] } });
+    later.set(new Date(clock.now().getTime() + documentFileNamingAge - 1000));
+    const named = await aged.create(context(g), { kind: 'image', title: 'In time', file });
+    // Sending the document's own file back later is no new naming, however old the file is.
+    later.set(new Date(clock.now().getTime() + 3 * documentFileNamingAge));
+    await expect(aged.update(context(g), named.id, { kind: 'image', title: 'Renamed', file, revision: named.revision }))
+      .resolves.toMatchObject({ title: 'Renamed' });
+  });
+  it('lets a gym upload 10 files a minute', async () => {
+    const g = await gym(), app = server(g, staff(g), createDocumentRoutes({ service: () => service, access, scope: db.forGym }));
+    for (let index = 0; index < 10; index++) expect((await upload(app, jpeg(), 'poster.jpg', 'image/jpeg')).status).toBe(200);
+    expect((await upload(app, jpeg(), 'poster.jpg', 'image/jpeg')).status).toBe(429);
+    expect((await store(g.gymId).list(documentFilePrefix(g.gymId))).length).toBe(10);
   });
   it('keeps text documents working without file storage, and says files are unavailable', async () => {
     const g = await gym(), bare = createDisplayDocumentService({ scope: db.forGym, clock });

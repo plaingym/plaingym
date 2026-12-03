@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { and, asc, eq, ne } from 'drizzle-orm';
-import { assertRevised, displayDocuments, forGym, RevisionConflictError, revisionGuard, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { assertRevised, displayDocuments, displaySettings, forGym, RevisionConflictError, revisionGuard, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import {
   createDisplayDocumentRequestSchema, deleteDisplayDocumentRequestSchema, displayDocumentLimit, displayDocumentSchema,
@@ -26,6 +26,16 @@ type Row = typeof displayDocuments.$inferSelect;
 const extensions: Record<ContentType, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
 /** Every document file lives under the gym's own prefix, named by a fresh ID and its type's extension. */
 export const documentFilePrefix = (gymId: string) => `${gymId}/displays/documents/`;
+/** A document upload's body: the largest file with its multipart framing. The route and the app's body limit share it. */
+export const documentUploadBytes = documentByteLimit + 1024 * 1024;
+/** The gym job marks deleted an uploaded file that no document names once it is this old. */
+export const documentFileSweepAge = 24 * 60 * 60 * 1000;
+/**
+ * A document may name an upload only while it is younger than this, checked inside the naming transaction, so no
+ * create or change can commit naming a file the sweep has already judged unnamed: the hour between them is far longer
+ * than a transaction can last.
+ */
+export const documentFileNamingAge = documentFileSweepAge - 60 * 60 * 1000;
 const fileName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|png|jpg)$/;
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
@@ -47,6 +57,18 @@ const audited = (row: Row) => ({ title: row.title, kind: row.kind, characters: r
   bytes: row.bytes, pages: row.pages, position: row.position });
 const ordered = (tx: Transaction, gymId: string) => tx.select().from(displayDocuments).where(eq(displayDocuments.gymId, gymId))
   .orderBy(asc(displayDocuments.position), asc(displayDocuments.id));
+/**
+ * Waits for the gym's display settings row and holds it until the transaction ends, so the gym's document changes run
+ * one after another, also while it has no documents. Locking changes neither the row nor its revision; a gym without
+ * the row gets an empty one, as turning on its display link would create it.
+ */
+async function lockDocuments(tx: Transaction, gymId: string, now: Date) {
+  const lock = () => tx.select({ id: displaySettings.id }).from(displaySettings).where(eq(displaySettings.gymId, gymId)).for('update');
+  if ((await lock()).length) return;
+  // A concurrent insert makes this one wait for it and then do nothing; the second read then waits for its lock.
+  await tx.insert(displaySettings).values({ id: uuidv7(now.getTime()), gymId, createdAt: now }).onConflictDoNothing();
+  await lock();
+}
 
 export interface DisplayDocumentServiceOptions {
   /** The gym's file storage; without it, text documents still work and file uploads and reads are unavailable. */
@@ -60,7 +82,8 @@ export interface DisplayDocumentServiceOptions {
  * `<gymId>/displays/documents/`. A file is uploaded first (checked: a PDF passes the waiver template checks, an image
  * is a PNG or JPEG), then named by its key and digest when a document is created or changed, when it's checked again.
  * Replacing or deleting a document's file marks the old object deleted once the change has committed. Every change is
- * audited; a gym keeps at most `displayDocumentLimit` documents.
+ * audited; a gym keeps at most `displayDocumentLimit` documents. Creates, changes and reorders hold the gym's lock
+ * (`lockDocuments`), so two of them can't name one file or take one position.
  */
 export function createDisplayDocumentService(options: DisplayDocumentServiceOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -87,11 +110,16 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     const contentType = sniffDocumentFile(bytes);
     if (!contentType || contentType !== info!.contentType || !file.key.endsWith('.' + extensions[contentType])) invalid('fileMissing');
     const pages = contentType === 'application/pdf' ? (await validateDocumentPdf(bytes, gymId)).pages : null;
-    return { fileKey: file.key, contentType: contentType!, bytes: bytes.length, pages };
+    return { file: { fileKey: file.key, contentType: contentType!, bytes: bytes.length, pages }, uploadedAt: info!.createdAt };
   }
-  async function fileInUse(tx: Transaction, gymId: string, key: string, except?: string) {
-    const [used] = await tx.select({ id: displayDocuments.id }).from(displayDocuments)
-      .where(and(eq(displayDocuments.gymId, gymId), eq(displayDocuments.fileKey, key), ...except ? [ne(displayDocuments.id, except)] : []));
+  /**
+   * Under the gym's lock: the named upload is still young enough that the sweep can't have judged it unnamed, and no
+   * other document names it.
+   */
+  async function claimable(tx: Transaction, gymId: string, checked: { file: { fileKey: string }; uploadedAt: Date }, except?: string) {
+    if (clock.now().getTime() - checked.uploadedAt.getTime() >= documentFileNamingAge) invalid('fileMissing');
+    const [used] = await tx.select({ id: displayDocuments.id }).from(displayDocuments).where(and(eq(displayDocuments.gymId, gymId),
+      eq(displayDocuments.fileKey, checked.file.fileKey), ...except ? [ne(displayDocuments.id, except)] : []));
     if (used) invalid('fileUsed');
   }
   const release = (gymId: string, keys: readonly string[]) =>
@@ -121,32 +149,35 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     },
     async create(context: MutationContext, input: unknown): Promise<DisplayDocument> {
       const request = createDisplayDocumentRequestSchema.parse(input);
-      const file = request.kind === 'text' ? null : await checkedFile(context.gymId, request.kind, request.file);
+      const checked = request.kind === 'text' ? null : await checkedFile(context.gymId, request.kind, request.file);
       return scope(context.gymId, async (tx) => {
-        // Locking every document first makes concurrent creates count one after another.
-        const existing = await tx.select({ id: displayDocuments.id, position: displayDocuments.position }).from(displayDocuments)
-          .where(eq(displayDocuments.gymId, context.gymId)).for('update');
-        const count = (await tx.select({ id: displayDocuments.id }).from(displayDocuments).where(eq(displayDocuments.gymId, context.gymId))).length;
-        if (count >= displayDocumentLimit) invalid('limit', { limit: String(displayDocumentLimit) });
-        if (file) await fileInUse(tx, context.gymId, file.fileKey);
+        // Under the gym's lock, concurrent creates count, check the file and take positions one after another.
+        await lockDocuments(tx, context.gymId, clock.now());
+        const existing = await tx.select({ position: displayDocuments.position }).from(displayDocuments)
+          .where(eq(displayDocuments.gymId, context.gymId));
+        if (existing.length >= displayDocumentLimit) invalid('limit', { limit: String(displayDocumentLimit) });
+        if (checked) await claimable(tx, context.gymId, checked);
         const now = clock.now(), position = existing.reduce((last, row) => Math.max(last, row.position + 1), 0);
         const [row] = await tx.insert(displayDocuments).values({ id: uuidv7(now.getTime()), gymId: context.gymId, createdAt: now,
           title: request.title, kind: request.kind, body: request.kind === 'text' ? request.body : '', position,
-          ...file ?? {} }).returning();
+          ...checked?.file ?? {} }).returning();
         await audit(tx, context, 'display.document.created', row!.id, null, audited(row!));
         return present(row!);
       });
     },
     async update(context: MutationContext, id: string, input: unknown): Promise<DisplayDocument> {
       const request = updateDisplayDocumentRequestSchema.parse(input);
-      const file = request.kind !== 'text' && request.file ? await checkedFile(context.gymId, request.kind, request.file) : null;
+      const checked = request.kind !== 'text' && request.file ? await checkedFile(context.gymId, request.kind, request.file) : null;
+      const file = checked?.file ?? null;
       const { row, released } = await scope(context.gymId, async (tx) => {
+        await lockDocuments(tx, context.gymId, clock.now());
         const [before] = await tx.select().from(displayDocuments)
           .where(and(eq(displayDocuments.gymId, context.gymId), eq(displayDocuments.id, id))).for('update');
         if (!before) notFound();
         if (before!.revision !== request.revision) throw new RevisionConflictError();
         if (before!.kind !== request.kind) invalid('kindChange');
-        if (file) await fileInUse(tx, context.gymId, file.fileKey, id);
+        // The document's own file, sent back unchanged, is already named: no age or use check applies.
+        if (checked && checked.file.fileKey !== before!.fileKey) await claimable(tx, context.gymId, checked, id);
         const guard = revisionGuard(displayDocuments.revision, request.revision);
         const after = assertRevised(await tx.update(displayDocuments).set({ title: request.title,
           ...request.kind === 'text' ? { body: request.body } : {}, ...file ?? {}, revision: guard.next })
@@ -175,6 +206,7 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     async reorder(context: MutationContext, input: unknown): Promise<DisplayDocument[]> {
       const { ids } = reorderDisplayDocumentsRequestSchema.parse(input);
       return scope(context.gymId, async (tx) => {
+        await lockDocuments(tx, context.gymId, clock.now());
         const before = await ordered(tx, context.gymId).for('update');
         if (before.length !== ids.length || !before.every((row) => ids.includes(row.id)))
           throw new AppError('conflict', text('orderStale'), { reason: ['orderStale'] });
@@ -209,12 +241,14 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
 }
 export type DisplayDocumentService = ReturnType<typeof createDisplayDocumentService>;
 
-let configured: DisplayDocumentService | undefined;
+let configured: DisplayDocumentService | undefined, configuredOptions: DisplayDocumentServiceOptions = {};
 /** The runtime passes the gym's file storage before serving requests; until then text documents work and files are unavailable. */
 export function configureDisplayDocuments(options: DisplayDocumentServiceOptions): DisplayDocumentService {
-  configured = createDisplayDocumentService(options);
+  configured = createDisplayDocumentService(options); configuredOptions = options;
   return configured;
 }
+/** What the runtime configured, for the file sweep job: no file storage before then. */
+export const displayDocumentOptions = (): DisplayDocumentServiceOptions => configuredOptions;
 let fallback: DisplayDocumentService | undefined;
 export function displayDocumentService(): DisplayDocumentService {
   return configured ?? (fallback ??= createDisplayDocumentService());

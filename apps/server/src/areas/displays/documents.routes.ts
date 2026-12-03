@@ -8,11 +8,11 @@ import { displayContracts, displayPagePath, displayPagePaths, idSchema } from '@
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
-import { documentByteLimit } from '../../infra/pdf/document.js';
+import { rateLimit } from '../../core/rate-limit.js';
 import { createSettingsService } from '../settings/settings.js';
 import { documentReadLimit } from '../waivers/document-read.js';
 import { documentDetail, documentPage } from './documents.page.js';
-import { displayDocumentService, documentsText, type DisplayDocumentService } from './documents.js';
+import { displayDocumentService, documentsText, documentUploadBytes, type DisplayDocumentService } from './documents.js';
 import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { displayAccess } from './link.js';
@@ -21,8 +21,6 @@ import linkMessages from '../../../../../locales/en/displays/link.json' with { t
 import documentMessages from '../../../../../locales/en/displays/documents.json' with { type: 'json' };
 
 const pageText = createTranslator({ 'displays/link': linkMessages, 'displays/documents': documentMessages });
-/** A document upload's multipart framing rides on top of the largest file. */
-export const documentUploadBytes = documentByteLimit + 1024 * 1024;
 const uploadSchema = z.strictObject({ file: z.file().meta({ type: 'string', format: 'binary' }) });
 const pageParams = tokenParams.extend({ id: z.string().max(64) });
 const notFound = (): never => { throw new AppError('not_found', 'Not found.'); };
@@ -59,13 +57,15 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
   const service = options.service ?? displayDocumentService, t = options.t ?? pageText;
   const settings = createSettingsService(options.scope ? { scope: options.scope } : {});
   const access = () => options.access ?? displayAccess();
+  // The waiver template upload's budget: each gym stores at most 10 document files a minute.
+  const uploadLimit = rateLimit({ limit: 10, windowMs: 60_000, perGym: true });
   const { documents, uploadDocumentFile, createDocument, updateDocument, deleteDocument, reorderDocuments } = displayContracts;
   const staff = <C extends { method: string; path: string; permission: unknown }>(contract: C) =>
     ({ method: contract.method, path: contract.path, permission: contract.permission }) as Pick<C, 'method' | 'path' | 'permission'>;
   return [
     route({ ...staff(documents), responses: json(200, 'The gym\'s display documents, in order', documents.response) },
       async (c) => c.json({ data: await service().list(mutation(c).gymId) }, 200)),
-    route({ ...staff(uploadDocumentFile), middleware: [multipartOnly, bodyLimit({ maxSize: documentUploadBytes,
+    route({ ...staff(uploadDocumentFile), middleware: [uploadLimit, multipartOnly, bodyLimit({ maxSize: documentUploadBytes,
       onError: () => { throw new AppError('invalid_request', documentsText('displays/documents:tooLarge'), { reason: ['tooLarge'] }); } })],
     request: { body: { required: true, content: { 'multipart/form-data': { schema: uploadSchema } } } },
     responses: json(200, 'The checked file, named for creating or changing a document', uploadDocumentFile.response) },

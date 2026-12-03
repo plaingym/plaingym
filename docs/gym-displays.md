@@ -95,7 +95,10 @@ gym's document, both are not found.
 Files are stored under `<gym id>/displays/documents/` in the gym's uploads: a file is uploaded first
 (`POST /api/displays/document-files`, checked then), and a document names it by its key and digest when it is
 added or its file replaced, when the file is checked again. Replacing or deleting a document marks its old file
-deleted once the change is saved. A file uploaded but never named by a document stays in the uploads.
+deleted once the change is saved. A gym uploads at most 10 files a minute (the 11th answers 429). A file uploaded
+but never named by a document is marked deleted by an hourly job once it is a day old, and a document can name
+only a file uploaded less than 23 hours before (otherwise the upload is refused as not found: upload it again).
+Two documents never name one file: a second request naming a file already taken is refused.
 
 ## Timers in the admin
 

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { and, eq, isNotNull } from 'drizzle-orm';
+import { displayDocuments, forGym } from '@plaingym/db';
+import type { Clock } from '@plaingym/shared';
+import { clock as defaultClock } from '../../core/clock.js';
+import type { JobRegistration } from '../../core/registry.js';
+import { documentFilePrefix, documentFileSweepAge, type DisplayDocumentUploads } from './documents.js';
+
+export const DOCUMENT_FILE_SWEEP_JOB = 'displays.documents.sweep';
+
+export interface DocumentFileSweepOptions {
+  /** The gym's file storage; without it there is nothing to sweep. */
+  readonly uploadsFor?: DisplayDocumentUploads;
+  readonly scope?: typeof forGym;
+  readonly clock?: Clock;
+}
+
+/**
+ * Marks deleted the gym's uploaded document files that no document names and that are older than
+ * `documentFileSweepAge`: a dialog closed after its upload, or a create refused afterwards, leaves one behind. Only the
+ * gym's own `<gymId>/displays/documents/` prefix is read. A document can't come to name a file this old (see
+ * `documentFileNamingAge`), so the names read here stay true until the files are marked. Marking twice changes
+ * nothing, so a failed or repeated run is safe; the storage sweep removes marked files later.
+ */
+export function createDocumentFileSweep(options: DocumentFileSweepOptions = {}) {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  return {
+    /** Answers how many files it marked deleted. */
+    async sweep(gymId: string): Promise<number> {
+      if (!options.uploadsFor) return 0;
+      const cutoff = clock.now().getTime() - documentFileSweepAge, prefix = documentFilePrefix(gymId);
+      const uploads = await options.uploadsFor(gymId);
+      const old = (await uploads.list(prefix))
+        .filter((info) => info.key.startsWith(prefix) && !info.deletedAt && info.createdAt.getTime() <= cutoff);
+      if (!old.length) return 0;
+      const named = new Set((await scope(gymId, (tx) => tx.select({ key: displayDocuments.fileKey }).from(displayDocuments)
+        .where(and(eq(displayDocuments.gymId, gymId), isNotNull(displayDocuments.fileKey))))).map((row) => row.key));
+      let marked = 0;
+      for (const info of old) {
+        if (named.has(info.key)) continue;
+        await uploads.markDeleted(info.key);
+        marked++;
+      }
+      return marked;
+    },
+  };
+}
+export type DocumentFileSweep = ReturnType<typeof createDocumentFileSweep>;
+
+/** Hourly, for each gym: its unnamed document uploads go a day after they were stored. */
+export function createDocumentFileSweepJobs(sweep: () => DocumentFileSweep): JobRegistration[] {
+  return [{ id: DOCUMENT_FILE_SWEEP_JOB, cron: '41 * * * *', handler: async (_payload, context) => { await sweep().sweep(context.gymId); } }];
+}

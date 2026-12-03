@@ -54,13 +54,22 @@ under `displays.manage`. `leaderboard.ts` holds the settings service and the wee
 audited (`display.document.*`) without the text or the file's key. An upload is checked when it arrives (a PDF by
 the waiver template checks in `infra/pdf/document.ts`, an image as a PNG or JPEG by its bytes) and stored under
 `<gymId>/displays/documents/<id>.<pdf|png|jpg>`; a create or update names it by key and digest, and the service
-reads it back and checks it again. A gym keeps at most 50 (the create locks the gym's documents before counting).
-Replacing or deleting a document marks its old file deleted after the change commits (`releaseFiles`). The service
-needs the gym's file storage, passed once by the runtime with `configureDisplayDocuments({ uploadsFor, clock })`;
-without it text documents work and files answer 503.
+reads it back and checks it again. A gym keeps at most 50. Create, update and reorder first lock the gym's
+`display_settings` row (`lockDocuments`; it never changes an existing row, and a gym without one gets an empty row,
+so its display link state then reads revision 1 rather than 0), then count, check that no other document names the file, and compute the position, so concurrent
+requests can't share a file or a position. A document names only an upload younger than `documentFileNamingAge`
+(23 hours), checked under the lock; an update sending back its own file is not a new naming and skips the check. Replacing or deleting a document marks its old file deleted after the change
+commits (`releaseFiles`). The service needs the gym's file storage, passed once by the runtime with
+`configureDisplayDocuments({ uploadsFor, clock })`; without it text documents work and files answer 503.
+
+`documents.sweep.ts` is the hourly gym job `displays.documents.sweep` (registered in `jobs.ts`, using the storage and
+clock given to `configureDisplayDocuments`): it lists `<gymId>/displays/documents/`, and marks deleted each file
+older than `documentFileSweepAge` (24 hours) that no document names. The hour between the two ages is why it can
+read the names without the lock: no transaction naming a file can last that long. Marking twice changes nothing.
 
 `documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
-up to 10 MiB plus framing) and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
+up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, and each gym
+gets 10 a minute) and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
 `documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF) and
 `GET /display/{token}/documents/{id}/file` (the stored file inline, with the waiver template document's sandboxed
 policy and per-address read budget, `documentReadLimit()`). Its hub tiles follow the gym's order; a PDF's tile opens the file.

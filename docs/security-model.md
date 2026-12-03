@@ -404,7 +404,10 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   gym's own upload prefix and are served under the link with their stored type, `nosniff`, `inline` and a
   sandboxed policy, as the waiver template document is, and each client address reads them within the waiver
   documents' budget (300 a minute). Another gym's document IDs are not found, and replacing or deleting a document
-  marks its old file deleted.
+  marks its old file deleted. Staff upload at most 10 files a minute per gym, as for waiver templates. Creates,
+  changes and reorders run one after another under a per-gym lock, so two documents never name one file. An hourly
+  gym job marks deleted the gym's uploaded document files that no document names once they are a day old; a
+  document may name only an upload less than 23 hours old, so it never names a file that job removes.
 
 ### Timer pages
 
