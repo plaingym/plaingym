@@ -54,10 +54,11 @@ exists. The page is `/display/<token>/leaderboard`.
   household is linked to them (they pay for themselves) or they are their household's only member; otherwise they
   count as under 18. To show an adult left out this way, add their birth date.
 * **The board** names the top 10 members with at least one check-in, most first, drawn in the gym's
-  [board style](#board-styles). Members with the same count share a place (1, 2, 2, 4) and are listed by name.
+  [board style](#board-styles) (**Gym pulse** names no one). Members with the same count share a place (1, 2, 2, 4)
+  and are listed by name.
   Each place shows only the first name, the first letter of the last name, their photo or initials
   ([Member photos](#member-photos)) and the week's check-ins; nothing else about a member reaches the screen.
-  With no check-ins yet, the page says so.
+  With no check-ins yet, the page says so (**Gym pulse** shows zeros).
 * **Updates.** While the page is visible it reads the board again every minute and shows the new one in place,
   without reloading the page, so a check-in reaches the screen within a minute and a member hidden from the
   leaderboard, or whose photo stops showing, leaves it at the next read. **Pause updates** stops the reads (for someone reading the board);
@@ -117,12 +118,26 @@ scrolling sideways.
   check-ins as text.
 * **Pips**: a row for each place with a dot for every check-in this week, Monday's first, today's ringed. Screen
   readers get each place, name and check-ins as text, with how many of them are today's.
-* **Week grid**, **Race** and **Gym pulse** draw the List board.
+* **Week grid**: a row for each place, with the place, avatar, first name, last initial and the week's check-ins,
+  and a cell for each day from Monday to Sunday, shaded by that day's check-ins (none, one, two, three or more;
+  a legend shows the shades). Days still to come are outlined and today's weekday is marked. The cells go under
+  the name on a phone or tablet and beside it on a wider screen. With no check-ins yet, the board says so.
+* **Gym pulse** names no one and shows no avatars. It draws the gym's own totals: every check-in at the kiosk or
+  by a coach, whoever made it, members who are hidden, under 18, cancelled or erased included. Above the chart
+  are the week so far, last week's check-ins up to the same weekday and time, and the difference. The chart has a
+  column for each day from Monday to Sunday with a marker at last week's count for that day; today's column is
+  marked as partial and days still to come have no column. After a week with no check-ins it says there is
+  nothing to compare with, and draws no markers; a week with none so far shows zeros.
+* **Race** draws the List board.
+
+Where a board is drawn as a chart (Week grid's cells, Gym pulse's columns), screen readers get its numbers day by
+day as text instead.
 
 ## Hiding a member from the leaderboard
 
 Every member has a hidden-from-the-leaderboard flag, off for everyone. A hidden member is left off the leaderboard
-entirely (the members after them move up); their check-ins are still recorded as usual.
+entirely (the members after them move up); their check-ins are still recorded as usual, and still count in the
+unnamed totals the **Gym pulse** style draws.
 
 * **Staff** who manage members (`members.manage`) use **Hide from the leaderboard** on the member page, which
   saves at once through the member update (`leaderboardHidden`). The member read shows the flag.
