@@ -500,6 +500,24 @@ data in many places; keep the log only as long as you need it. Remove the line
 (or set `CADDY_ACCESS_LOG=discard`) and run the same command to turn it off
 again.
 
+Caddy writes its errors and warnings to that log whether or not the access log
+is on. When the app doesn't answer, as while it restarts, Caddy answers 502 and
+logs an error line with the request: client address, method, host, path and
+request headers. A warning about a response that broke off carries the request
+too. The `log default` block in the `Caddyfile` cuts the address in those lines
+as in the access log (no query string, no signed link token, display link token
+or round timer key) and removes the setup token header; Caddy masks `Cookie` and
+`Authorization` there too.
+
+**Existing installs:** updates don't replace an install's `Caddyfile`. Merge the
+`log default` block and the site's `log` block from the new release's
+`deploy/Caddyfile` in the deployment archive, after verifying its SHA-256 against
+the signed release manifest, then run
+`sudo docker compose up -d --no-deps --force-recreate caddy` from the install
+directory. Restarting Caddy interrupts active connections briefly. A demo
+install gets its `Caddyfile` from its deployment-file refresh instead
+([demo deployment](demo/README.md)).
+
 ## Updates and recovery
 
 Updates need backups configured, in the setup wizard or in **Settings →

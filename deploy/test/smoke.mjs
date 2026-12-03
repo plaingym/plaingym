@@ -53,6 +53,14 @@ try {
     assert.equal(compose(['run', '--rm', '--no-deps', '-T', 'caddy', 'caddy', 'fmt', '-'], { input: content }), content,
       `${file} must stay formatted with caddy fmt`);
   }
+  // Every Caddy log in deploy/ cuts a request alike: Caddy's own log in each configuration, and the access log here.
+  // The demo configurations aren't run below, so their cuts are compared as text.
+  const requestCuts = (file) => readFileSync(join(root, file), 'utf8').split('\n').map((line) => line.trim())
+    .filter((line) => line.startsWith('request>'));
+  const cuts = requestCuts('demo/Caddyfile');
+  assert.equal(cuts.length, 2, 'the demo log cuts the address and the setup token header');
+  assert.deepEqual(requestCuts('demo/Caddyfile.local.conf'), cuts, 'the local demo log cuts requests alike');
+  assert.deepEqual(requestCuts('Caddyfile'), [...cuts, ...cuts], 'the error log and the access log cut requests alike');
   assert.equal(docker(['run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, '/app/cloudflare-ranges.txt']),
     readFileSync(join(root, 'cloudflare-ranges.txt'), 'utf8'), 'the app image packages the canonical proxy list');
   if (process.env.SMOKE_MIGRATE_IMAGE) {
@@ -232,13 +240,14 @@ try {
   assert.equal(sql(`SELECT count(*) FROM jobs WHERE idempotency_key LIKE '${jobKey}:%'`).trim(), '0');
   // Caddy's access log is off unless turned on. Turned on, it keeps no link token, round timer key, query string or
   // setup token, neither in the logged address nor in the Location of the redirect from plain HTTP.
-  const accessEntries = () => {
+  const caddyLines = () => {
     const logs = spawnSync('docker', [...prefix, 'logs', '--no-color', '--no-log-prefix', 'caddy'],
       { env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(logs.status, 0, logs.stderr);
-    return `${logs.stdout}\n${logs.stderr}`.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))
-      .filter((entry) => entry.logger?.startsWith('http.log.access'));
+    return `${logs.stdout}\n${logs.stderr}`.split('\n');
   };
+  const jsonEntries = (lines) => lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  const accessEntries = () => jsonEntries(caddyLines()).filter((entry) => entry.logger?.startsWith('http.log.access'));
   assert.deepEqual(accessEntries(), [], 'the access log is off by default');
   compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'caddy'], { env: { ...env, CADDY_ACCESS_LOG: 'stderr' } });
   const publishedPort = (inside) => Number(compose(['port', 'caddy', inside]).trim().split(':').at(-1));
@@ -294,6 +303,56 @@ try {
   }
   const accessLog = JSON.stringify([...entries.values()]);
   for (const [name, value] of Object.entries(secrets)) assert.ok(!accessLog.includes(value), `the access log must not hold ${name}`);
+  // While the app doesn't answer, as during a restart, Caddy answers 502 itself and logs the failed request in an error
+  // line, which the site's access log block doesn't cover. No line Caddy logs keeps a link token, round timer key,
+  // query string, cookie, authorization or setup token, and the error line still says what failed.
+  compose(['stop', 'app']);
+  const unanswered = Object.fromEntries(['timerKey', 'linkToken', 'query', 'setupToken', 'cookie', 'authorization']
+    .map((name) => [name, secret(32)]));
+  const failing = [
+    [`/timer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/timer//state'],
+    [`/display/${unanswered.linkToken}?v=${unanswered.query}`, '/display/'],
+    [`/display/${unanswered.linkToken}/timers/${unanswered.timerKey}/run?v=${unanswered.query}`, '/display//timers//run', {}],
+    [`/l/${unanswered.linkToken}?v=${unanswered.query}`, '/l/'],
+    [`/healthz?v=${unanswered.query}`, '/healthz'],
+  ];
+  const refused = [];
+  for (const [path, kept, payload] of failing) {
+    for (const [scheme, protocol] of [['https', https], ['http', http]]) {
+      const agent = 'app-down-' + refused.length;
+      const { status } = await get(protocol, loggedPorts[scheme], ca, path, 'application/json', payload, {
+        'user-agent': agent, 'x-setup-token': unanswered.setupToken, cookie: 'session=' + unanswered.cookie,
+        authorization: 'Bearer ' + unanswered.authorization,
+      });
+      // Plain HTTP is redirected by Caddy itself, so only HTTPS reaches for the app.
+      assert.equal(status, scheme === 'https' ? 502 : 308, `the ${scheme} answer with the app stopped for ${kept}`);
+      refused.push({ agent, scheme, kept });
+    }
+  }
+  const errorsBy = Date.now() + 30_000;
+  const agentOf = (entry) => entry.request?.headers?.['User-Agent']?.[0];
+  const isError = (entry) => entry.logger?.startsWith('http.log.error');
+  let lines, logged;
+  for (;;) {
+    lines = caddyLines();
+    logged = jsonEntries(lines);
+    if (refused.every(({ agent, scheme }) => logged.some((entry) => agentOf(entry) === agent
+      && (scheme === 'http' || isError(entry))))) break;
+    assert.ok(Date.now() < errorsBy, 'every request must reach the Caddy log, as an error where the app was needed');
+    await pause();
+  }
+  const leaks = lines.flatMap((line) => Object.entries(unanswered).filter(([, value]) => line.includes(value))
+    .map(([name]) => `${name} in ${line}`));
+  assert.equal(leaks.length, 0, `no Caddy log line may hold what these requests carried:\n${leaks.join('\n')}`);
+  for (const { agent, kept } of refused.filter(({ scheme }) => scheme === 'https')) {
+    const entry = logged.find((candidate) => agentOf(candidate) === agent && isError(candidate));
+    assert.equal(entry.level, 'error');
+    assert.equal(entry.status, 502);
+    assert.match(entry.msg, /dial tcp/, 'the error line says the app could not be reached');
+    assert.equal(entry.request.uri, kept, `the address the error line keeps for ${kept}`);
+  }
+  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'app']);
+  assert.equal((await get(https, loggedPorts.https, ca)).status, 200, 'the app answers through Caddy again');
   // Rollback availability is read-only and must terminate with Postgres down, including pool startup/cleanup.
   compose(['stop', 'postgres']);
   const checkStarted = Date.now();
@@ -304,7 +363,7 @@ try {
   assert.equal(snapshotCheck.status, 1, snapshotCheck.stderr);
   assert.ok(Date.now() - checkStarted < 40_000, 'snapshot-check must stop within its deadline with Postgres down');
   assert.match(snapshotCheck.stderr, /Snapshot availability check timed out|Maintenance command failed/);
-  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry, access log redaction.');
+  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry, access log redaction, error log redaction.');
 } catch (error) {
   try { console.error(compose(['logs', '--no-color', '--tail', '30', 'app'])); }
   catch { /* Preserve the original failure if diagnostics are unavailable. */ }

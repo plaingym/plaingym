@@ -2,6 +2,18 @@
 {
 	email {$ACME_EMAIL}
 	admin off
+	# Caddy's own log, always on. The error line for a request the app didn't answer (a 502 while it restarts) and the
+	# warning for a response that broke off carry the request, and the access log's filter below doesn't see them, so
+	# they get the same cuts here.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "^(/l/|/display/|/timer/)[^/?]*(?:(/timers/)[^/?]*)?|\?.*$" "$1$2"
+				request>headers>X-Setup-Token delete
+			}
+		}
+	}
 }
 {$GYM_HOSTNAME} {
 	encode zstd gzip
