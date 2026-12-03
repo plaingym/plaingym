@@ -760,7 +760,10 @@ Details: `apps/server/src/infra/auth/README.md`.
   HMAC over the gym and one booking made on this page; another gym's token, a tampered one, or one
   for a booking made elsewhere answers 404. The token has no expiry of its own: the booking's
   cancellation cutoff is what stops it working, after which the page says to contact the gym. Its
-  page sends only the origin as `Referer`, so the token never leaves the page.
+  page sends only the origin as `Referer`, so the token never leaves the page. Caddy cuts the
+  token from the path in its access log, off unless the owner turns it on, from the address in the
+  redirect from plain HTTP, and in the error and warning lines it writes whether or not that log is
+  on (`deploy/README.md`, "Access log").
 * **Body limits** per route, applied before parsing. Routes allowing more than
   1 MiB require a valid `Content-Length` for a body and refuse transfer encoding
   before buffering (including join forms, signatures and CSV uploads).
@@ -1132,8 +1135,9 @@ or signed copies.
   the rules in `apps/server/src/areas/billing/webhooks/inbox.md`.
   Caddy's access log is off unless the owner turns it on. Its error and warning
   lines, written either way, can carry the request, without its query string,
-  setup token header, or a link token or timer key in the path
-  (`deploy/README.md`, "Access log").
+  setup token header, or a link token (a private lesson cancel link's included),
+  demo creation ticket or timer key in the path (`deploy/README.md`,
+  "Access log").
 
 ## The server
 
@@ -1175,8 +1179,11 @@ handlers, including public intake, kiosk, bookings and signed-link actions; it i
 excluded from gym jobs and payment webhooks. One-click role sign-in and sign-out
 still work; magic-link requests are refused to keep its outbox read-only.
 Copy handoffs are gym-bound, single-use, expire after ten minutes and accept only
-allowlisted local pages. Private copies expire after two idle hours by default
-and at most 24 hours after allocation; discovery polls do not extend that deadline.
+allowlisted local pages. The ticket a waiting visitor polls with
+(`/api/demo/creations/<ticket>`) leads to the handoff and expires after an hour;
+Caddy cuts it from the path in its logs. Private copies expire after two idle
+hours by default and at most 24 hours after allocation; discovery polls do not
+extend that deadline.
 The showcase stays available until its replacement is ready. It sends no email (an in-app outbox instead), disables
 visitor uploads apart from bounded waiver signatures, refuses live Stripe keys,
 and turns password sign-in off.

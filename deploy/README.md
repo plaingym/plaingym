@@ -492,8 +492,11 @@ status, response size, duration and the request headers (such as the user
 agent). It records no query string and no request body, Caddy masks the
 `Cookie` and `Authorization` headers as `REDACTED`, the setup token header is
 removed, and these are cut from the path: a signed link's token (`/l/<token>`),
-the gym's display link token (`/display/<token>`) and a round timer's key
-(`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link).
+the gym's display link token (`/display/<token>`), a round timer's key
+(`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link),
+the token of the cancel link emailed for a private lesson booking
+(`/privates/cancel/<token>`) and, in demo mode, the ticket a visitor waiting for
+a private copy polls with (`/api/demo/creations/<ticket>`).
 The redirect from plain HTTP to HTTPS is logged too; the address in its
 `Location` response header is cut the same way. Client addresses are personal
 data in many places; keep the log only as long as you need it. Remove the line
@@ -505,9 +508,10 @@ is on. When the app doesn't answer, as while it restarts, Caddy answers 502 and
 logs an error line with the request: client address, method, host, path and
 request headers. A warning about a response that broke off carries the request
 too. The `log default` block in the `Caddyfile` cuts the address in those lines
-as in the access log (no query string, no signed link token, display link token
-or round timer key) and removes the setup token header; Caddy masks `Cookie` and
-`Authorization` there too.
+as in the access log (no query string, no signed link token, display link token,
+round timer key, private lesson cancel link token or demo creation ticket) and
+removes the setup token header; Caddy masks `Cookie` and `Authorization` there
+too.
 
 **Existing installs:** updates don't replace an install's `Caddyfile`. Merge the
 `log default` block and the site's `log` block from the new release's

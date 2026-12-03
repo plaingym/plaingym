@@ -238,8 +238,9 @@ try {
   await waitForJobs(['succeeded:', 'succeeded:']);
   sql(`DELETE FROM jobs WHERE id IN ('${retried}', '${exhausted}')`);
   assert.equal(sql(`SELECT count(*) FROM jobs WHERE idempotency_key LIKE '${jobKey}:%'`).trim(), '0');
-  // Caddy's access log is off unless turned on. Turned on, it keeps no link token, round timer key, query string or
-  // setup token, neither in the logged address nor in the Location of the redirect from plain HTTP.
+  // Caddy's access log is off unless turned on. Turned on, it keeps no link token (a signed, display or private lesson
+  // cancel link's), round timer key, demo creation ticket, query string or setup token, neither in the logged address
+  // nor in the Location of the redirect from plain HTTP.
   const caddyLines = () => {
     const logs = spawnSync('docker', [...prefix, 'logs', '--no-color', '--no-log-prefix', 'caddy'],
       { env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
@@ -248,19 +249,83 @@ try {
   };
   const jsonEntries = (lines) => lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
   const accessEntries = () => jsonEntries(caddyLines()).filter((entry) => entry.logger?.startsWith('http.log.access'));
-  assert.deepEqual(accessEntries(), [], 'the access log is off by default');
-  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'caddy'], { env: { ...env, CADDY_ACCESS_LOG: 'stderr' } });
   const publishedPort = (inside) => Number(compose(['port', 'caddy', inside]).trim().split(':').at(-1));
-  const loggedPorts = { http: publishedPort('80'), https: publishedPort('443') };
+  const publishedPorts = () => ({ http: publishedPort('80'), https: publishedPort('443') });
   const pause = () => new Promise((resolveWait) => setTimeout(resolveWait, 1000));
+  const secret = (bytes) => randomBytes(bytes).toString('base64url');
+  // While the app doesn't answer, as during a restart, Caddy answers 502 itself and logs the failed request in an error
+  // line, which the site's access log block doesn't cover. With the access log off or on, no line Caddy logs keeps a
+  // link token, round timer key, demo creation ticket, query string, cookie, authorization or setup token, and the
+  // error line still says what failed.
+  const checkUnanswered = async (ports, accessLogOn) => {
+    const state = accessLogOn ? 'on' : 'off';
+    compose(['stop', 'app']);
+    const unanswered = Object.fromEntries(['timerKey', 'linkToken', 'cancelToken', 'demoTicket', 'query', 'setupToken',
+      'cookie', 'authorization'].map((name) => [name, secret(32)]));
+    const failing = [
+      [`/timer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/timer//state'],
+      [`/display/${unanswered.linkToken}?v=${unanswered.query}`, '/display/'],
+      [`/display/${unanswered.linkToken}/timers/${unanswered.timerKey}/run?v=${unanswered.query}`, '/display//timers//run', {}],
+      [`/l/${unanswered.linkToken}?v=${unanswered.query}`, '/l/'],
+      [`/privates/cancel/${unanswered.cancelToken}?v=${unanswered.query}`, '/privates/cancel/'],
+      [`/privates/cancel/${unanswered.cancelToken}`, '/privates/cancel/', {}],
+      [`/api/demo/creations/${unanswered.demoTicket}`, '/api/demo/creations/'],
+      [`/privates/return?v=${unanswered.query}`, '/privates/return'],
+      [`/healthz?v=${unanswered.query}`, '/healthz'],
+    ];
+    const refused = [];
+    for (const [path, kept, payload] of failing) {
+      for (const [scheme, protocol] of [['https', https], ['http', http]]) {
+        const agent = `app-down-${state}-${refused.length}`;
+        const { status } = await get(protocol, ports[scheme], ca, path, 'application/json', payload, {
+          'user-agent': agent, 'x-setup-token': unanswered.setupToken, cookie: 'session=' + unanswered.cookie,
+          authorization: 'Bearer ' + unanswered.authorization,
+        });
+        // Plain HTTP is redirected by Caddy itself, so only HTTPS reaches for the app.
+        assert.equal(status, scheme === 'https' ? 502 : 308, `the ${scheme} answer with the app stopped for ${kept}`);
+        refused.push({ agent, scheme, kept });
+      }
+    }
+    const errorsBy = Date.now() + 30_000;
+    const agentOf = (entry) => entry.request?.headers?.['User-Agent']?.[0];
+    const isError = (entry) => entry.logger?.startsWith('http.log.error');
+    let lines, logged;
+    for (;;) {
+      lines = caddyLines();
+      logged = jsonEntries(lines);
+      // The redirect from plain HTTP is no error: only the access log, when it is on, records it.
+      if (refused.every(({ agent, scheme }) => (scheme === 'http' && !accessLogOn)
+        || logged.some((entry) => agentOf(entry) === agent && (scheme === 'http' || isError(entry))))) break;
+      assert.ok(Date.now() < errorsBy, `every request the access log (${state}) or an error covers must reach the Caddy log`);
+      await pause();
+    }
+    const leaks = lines.flatMap((line) => Object.entries(unanswered).filter(([, value]) => line.includes(value))
+      .map(([name]) => `${name} in ${line}`));
+    assert.equal(leaks.length, 0,
+      `with the access log ${state}, no Caddy log line may hold what these requests carried:\n${leaks.join('\n')}`);
+    for (const { agent, kept } of refused.filter(({ scheme }) => scheme === 'https')) {
+      const entry = logged.find((candidate) => agentOf(candidate) === agent && isError(candidate));
+      assert.equal(entry.level, 'error');
+      assert.equal(entry.status, 502);
+      assert.match(entry.msg, /dial tcp/, 'the error line says the app could not be reached');
+      assert.equal(entry.request.uri, kept, `the address the error line keeps for ${kept}`);
+    }
+    compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'app']);
+    assert.equal((await get(https, ports.https, ca)).status, 200, 'the app answers through Caddy again');
+  };
+  assert.deepEqual(accessEntries(), [], 'the access log is off by default');
+  await checkUnanswered(publishedPorts(), false);
+  assert.deepEqual(accessEntries(), [], 'failed requests stay out of the access log while it is off');
+  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'caddy'], { env: { ...env, CADDY_ACCESS_LOG: 'stderr' } });
+  const loggedPorts = publishedPorts();
   const servingBy = Date.now() + 60_000;
   while ((await get(https, loggedPorts.https, ca).catch(() => undefined))?.status !== 200) {
     assert.ok(Date.now() < servingBy, 'Caddy must serve again with its access log on');
     await pause();
   }
-  const secret = (bytes) => randomBytes(bytes).toString('base64url');
-  const secrets = { timerKey: secret(16), linkToken: secret(32), query: secret(16), setupToken: secret(32) };
-  const { timerKey, linkToken, query } = secrets;
+  const secrets = { timerKey: secret(16), linkToken: secret(32), cancelToken: secret(48), demoTicket: secret(32),
+    query: secret(16), setupToken: secret(32) };
+  const { timerKey, linkToken, cancelToken, demoTicket, query } = secrets;
   // The requested address, the address the log keeps and, for a POST, its body.
   const addresses = [
     [`/timer/${timerKey}`, '/timer/'],
@@ -272,6 +337,10 @@ try {
     [`/l/${linkToken}?v=${query}`, '/l/'],
     [`/display/${linkToken}`, '/display/'],
     [`/display/${linkToken}/leaderboard?v=${query}`, '/display//leaderboard'],
+    [`/privates/cancel/${cancelToken}`, '/privates/cancel/'],
+    [`/privates/cancel/${cancelToken}?v=${query}`, '/privates/cancel/', {}],
+    [`/api/demo/creations/${demoTicket}`, '/api/demo/creations/'],
+    [`/privates/return?v=${query}`, '/privates/return'],
     [`/healthz?v=${query}`, '/healthz'],
     ['/public/timers/screen.js', '/public/timers/screen.js'],
   ];
@@ -303,56 +372,7 @@ try {
   }
   const accessLog = JSON.stringify([...entries.values()]);
   for (const [name, value] of Object.entries(secrets)) assert.ok(!accessLog.includes(value), `the access log must not hold ${name}`);
-  // While the app doesn't answer, as during a restart, Caddy answers 502 itself and logs the failed request in an error
-  // line, which the site's access log block doesn't cover. No line Caddy logs keeps a link token, round timer key,
-  // query string, cookie, authorization or setup token, and the error line still says what failed.
-  compose(['stop', 'app']);
-  const unanswered = Object.fromEntries(['timerKey', 'linkToken', 'query', 'setupToken', 'cookie', 'authorization']
-    .map((name) => [name, secret(32)]));
-  const failing = [
-    [`/timer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/timer//state'],
-    [`/display/${unanswered.linkToken}?v=${unanswered.query}`, '/display/'],
-    [`/display/${unanswered.linkToken}/timers/${unanswered.timerKey}/run?v=${unanswered.query}`, '/display//timers//run', {}],
-    [`/l/${unanswered.linkToken}?v=${unanswered.query}`, '/l/'],
-    [`/healthz?v=${unanswered.query}`, '/healthz'],
-  ];
-  const refused = [];
-  for (const [path, kept, payload] of failing) {
-    for (const [scheme, protocol] of [['https', https], ['http', http]]) {
-      const agent = 'app-down-' + refused.length;
-      const { status } = await get(protocol, loggedPorts[scheme], ca, path, 'application/json', payload, {
-        'user-agent': agent, 'x-setup-token': unanswered.setupToken, cookie: 'session=' + unanswered.cookie,
-        authorization: 'Bearer ' + unanswered.authorization,
-      });
-      // Plain HTTP is redirected by Caddy itself, so only HTTPS reaches for the app.
-      assert.equal(status, scheme === 'https' ? 502 : 308, `the ${scheme} answer with the app stopped for ${kept}`);
-      refused.push({ agent, scheme, kept });
-    }
-  }
-  const errorsBy = Date.now() + 30_000;
-  const agentOf = (entry) => entry.request?.headers?.['User-Agent']?.[0];
-  const isError = (entry) => entry.logger?.startsWith('http.log.error');
-  let lines, logged;
-  for (;;) {
-    lines = caddyLines();
-    logged = jsonEntries(lines);
-    if (refused.every(({ agent, scheme }) => logged.some((entry) => agentOf(entry) === agent
-      && (scheme === 'http' || isError(entry))))) break;
-    assert.ok(Date.now() < errorsBy, 'every request must reach the Caddy log, as an error where the app was needed');
-    await pause();
-  }
-  const leaks = lines.flatMap((line) => Object.entries(unanswered).filter(([, value]) => line.includes(value))
-    .map(([name]) => `${name} in ${line}`));
-  assert.equal(leaks.length, 0, `no Caddy log line may hold what these requests carried:\n${leaks.join('\n')}`);
-  for (const { agent, kept } of refused.filter(({ scheme }) => scheme === 'https')) {
-    const entry = logged.find((candidate) => agentOf(candidate) === agent && isError(candidate));
-    assert.equal(entry.level, 'error');
-    assert.equal(entry.status, 502);
-    assert.match(entry.msg, /dial tcp/, 'the error line says the app could not be reached');
-    assert.equal(entry.request.uri, kept, `the address the error line keeps for ${kept}`);
-  }
-  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'app']);
-  assert.equal((await get(https, loggedPorts.https, ca)).status, 200, 'the app answers through Caddy again');
+  await checkUnanswered(loggedPorts, true);
   // Rollback availability is read-only and must terminate with Postgres down, including pool startup/cleanup.
   compose(['stop', 'postgres']);
   const checkStarted = Date.now();
