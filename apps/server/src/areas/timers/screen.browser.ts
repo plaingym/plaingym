@@ -6,6 +6,8 @@ export const showcaseReadOnlyReason = 'demo_showcase_read_only';
 export const timerPollIntervalMs = 1000;
 /** How often the screen redraws its countdown, in milliseconds. */
 export const timerRenderIntervalMs = 200;
+/** How often a screen under the display link checks that its link still opens it, in milliseconds. */
+export const timerLinkCheckIntervalMs = 60_000;
 
 /**
  * The phase arithmetic of `@plaingym/shared/timer-phase` as plain browser JavaScript: `timerTotalSeconds`,
@@ -60,7 +62,11 @@ export const timerPhaseSource = String.raw`
  * * on a screen with controls (`data-run-url`), shows Start, Pause, Resume or Reset as the run allows and posts the
  *   action with the run revision it saw, without cookies: the display link in the path is the only credential. A
  *   conflict reads the state again; the demo showcase's read-only refusal switches the screen to running the
- *   countdown in this browser only, with a note saying so.
+ *   countdown in this browser only, with a note saying so;
+ * * on a screen with controls, which reads the timer's own state rather than through the display link, reads its
+ *   own page (the run path without `/run`) once a minute while visible, so a screen left on a replaced or removed
+ *   link learns it on its next check: a 404 there, with the timer still there, says the page is no longer available
+ *   and stops every read; a 429 waits as long as `Retry-After` says; a failure tries again at the next check.
  */
 export const timerScreenBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0-only
 (() => {
@@ -213,7 +219,7 @@ export const timerScreenBrowserScript = String.raw`// SPDX-License-Identifier: A
     try {
       const response = await fetch(stateUrl, { cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' } });
       const receivedAt = Date.now();
-      if (response.status === 404) { stopped = true; sticky = false; say('gone', true); return; }
+      if (response.status === 404) { stopped = true; clearTimeout(linkTimer); sticky = false; say('gone', true); return; }
       if (response.status === 429) { wait = Math.max(1, Number(response.headers.get('Retry-After')) || 5) * 1000; return; }
       if (!response.ok) throw new Error('state');
       const body = await response.json();
@@ -229,9 +235,44 @@ export const timerScreenBrowserScript = String.raw`// SPDX-License-Identifier: A
       schedule(wait);
     }
   };
+  // Not found under the display link is the timer, gone for every screen (the state read then says so), or else the
+  // link: replaced or removed, so the screen stops reading at all.
+  const linkGone = async () => {
+    await read();
+    if (!stopped) { stopped = true; clearTimeout(pollTimer); clearTimeout(linkTimer); sticky = false; say('linkGone', true); }
+  };
+  // Under the display link: the screen's own page, read once a minute while visible, which answers 404 once the link
+  // no longer opens it.
+  const pageUrl = runUrl ? runUrl.replace(/\/run$/, '') : null;
+  let linkTimer = null, linkDue = 0, checking = false;
+  const scheduleCheck = delay => {
+    clearTimeout(linkTimer); linkTimer = null;
+    linkDue = Date.now() + delay;
+    if (pageUrl && !stopped && !local && !document.hidden) linkTimer = setTimeout(checkLink, delay);
+  };
+  const checkLink = async () => {
+    if (stopped || local || checking || document.hidden) return;
+    checking = true;
+    let wait = ${timerLinkCheckIntervalMs}, gone = false;
+    try {
+      const response = await fetch(pageUrl, { cache: 'no-store', credentials: 'omit', headers: { Accept: 'text/html' } });
+      if (response.status === 404) gone = true;
+      else if (response.status === 429) {
+        const after = Number(response.headers.get('Retry-After'));
+        if (Number.isFinite(after) && after > 0) wait = Math.ceil(after) * 1000;
+      }
+      response.body?.cancel?.()?.catch?.(() => {});
+    } catch {
+      // Offline: the next check tries again.
+    } finally {
+      checking = false;
+    }
+    if (gone) await linkGone();
+    if (!stopped) scheduleCheck(wait);
+  };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearTimeout(pollTimer); return; }
-    keepAwake(); schedule(0);
+    if (document.hidden) { clearTimeout(pollTimer); clearTimeout(linkTimer); return; }
+    keepAwake(); schedule(0); scheduleCheck(Math.max(0, linkDue - Date.now()));
   });
 
   // Runs the countdown in this browser only, as the run would on the server.
@@ -265,12 +306,7 @@ export const timerScreenBrowserScript = String.raw`// SPDX-License-Identifier: A
       // A stale revision means another screen acted; an action that doesn't apply to an unchanged run means only
       // that this screen's countdown ran ahead of the server's (a run just finishing): read again either way.
       if (response.status === 409) { if (!reasons.includes('run_state')) say('conflict'); acting = false; await read(); return; }
-      // Not found is the timer, gone for every screen, or else the display link.
-      if (response.status === 404) {
-        acting = false; await read();
-        if (!stopped) { stopped = true; clearTimeout(pollTimer); sticky = false; say('linkGone', true); }
-        return;
-      }
+      if (response.status === 404) { acting = false; await linkGone(); return; }
       say('runFailed');
     } catch {
       say('runFailed');
@@ -290,5 +326,6 @@ export const timerScreenBrowserScript = String.raw`// SPDX-License-Identifier: A
   setInterval(render, ${timerRenderIntervalMs});
   keepAwake();
   read();
+  scheduleCheck(${timerLinkCheckIntervalMs});
 })();
 `;

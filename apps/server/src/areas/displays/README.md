@@ -36,7 +36,17 @@ Each display page has its own route file, which exports its `routes` and a hub t
 leaderboard is off), its hub tile (only while on), and its settings, `GET` and `PUT /api/displays/leaderboard`
 under `displays.manage`. `leaderboard.ts` holds the settings service and the week's query: one query through
 `forGym` on `attendances_gym_occurred_at_idx` that returns only first names, last initials (the kiosk's
-`lastInitial`) and counts. `leaderboard.page.ts` renders the page, which reloads every 60 seconds by meta refresh.
+`lastInitial`) and counts. `leaderboard.page.ts` renders the page, with no timed reload: its board sits in
+`[data-refresh-region]` and `refresh.browser.ts` (plain browser JavaScript in a string, no build step, served by
+`leaderboard.routes.ts` at `GET /public/displays/refresh.js` with the display headers) reads the page again every
+60 seconds while visible and not paused, and swaps in the new board without reloading the document. It offers
+**Pause updates** / **Resume updates** (Resume reads at once); on a 404 it removes the board, says the page is no
+longer available and reads no more, so a screen on an old link sends at most one more wrong token; on a 429 it
+waits for `Retry-After`; a failed read keeps the board until the next interval.
+
+The display link's timer page reads the timer's public state, which `displayAccess()` doesn't gate, so its script
+(`areas/timers/screen.browser.ts`) also reads its own page once a minute while visible and stops the same way on a
+404. The hub and document pages don't read by themselves.
 
 `timers.routes.ts` gives a tile per timer, oldest first, with its rounds and rest, and serves, behind
 `displayAccess()`:

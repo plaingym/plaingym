@@ -58,9 +58,14 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await tiles.locator('a[data-kind="leaderboard"]').click();
     await expect(page.locator('li[data-place]')).toHaveCount(10);
     await expect(page.getByText('Kenji W.', { exact: true })).toHaveCount(0);
-    // A wall display reloads itself with a meta refresh, which axe reports as a timed reload nobody can stop. The rest of
-    // the page is audited.
-    await accessibleLayout(page, info, `leaderboard-${width}`, 'meta[http-equiv="refresh"]');
+    // The board refreshes by script, with no timed reload, and the screen can pause it.
+    await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
+    const updates = page.getByRole('button', { name: 'Pause updates', exact: true });
+    await expect(updates).toBeVisible();
+    expect((await updates.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await accessibleLayout(page, info, `leaderboard-${width}`);
+    await updates.click();
+    await expect(page.getByRole('button', { name: 'Resume updates', exact: true })).toBeVisible();
 
     for (const [name, url] of [['Gym display', hub], ['Round timer', timer]] as const) {
       await page.goto(origin + '/demo');

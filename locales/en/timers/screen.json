@@ -20,7 +20,7 @@
   "exitFullScreen": "Exit full screen",
   "conflict": "The timer was changed on another screen. This screen now shows it as it is.",
   "runFailed": "The timer could not be changed. Try again.",
-  "linkGone": "This display link no longer works. Open the gym's new display link on this screen.",
+  "linkGone": "This page is no longer available. Scan the display link again.",
   "gone": "This timer is no longer available.",
   "offline": "Can't reach the gym's server. The timer keeps counting from what it last knew.",
   "showcase": "The showcase is shared and read-only: this timer runs on this screen only. Make your own copy to control it from your phone.",

@@ -389,9 +389,14 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   gets 429 too; another process refuses the right token from that address once it has refused one wrong token
   itself. A right token costs nothing. Wrong tokens sent at once count each, but all of them may be checked
   before any is counted. When the shared store can't record a wrong token, the process's own count still limits
-  the address.
+  the address. So that a screen left on an old link doesn't lock the gym's other screens out this way, every
+  display page that reads by itself (the leaderboard's refresh, the timer page's link check) stops at its first
+  404 and says the page is no longer available, waits out a 429's `Retry-After`, and has no timed reload: an old
+  link's screen sends at most one more wrong token.
 * **Not kept or passed on.** Every display page answers `Cache-Control: no-store`, `X-Robots-Tag: noindex,
-  nofollow` and `Referrer-Policy: no-referrer`, under its own strict Content Security Policy. No log line, audit
+  nofollow` and `Referrer-Policy: no-referrer`, under its own strict Content Security Policy (no inline script:
+  the leaderboard's refresh script is served from the app, reads the page without cookies and swaps in the board
+  as inert markup). No log line, audit
   row or error carries the token: errors name the route pattern, a CSP report's page becomes `/display/[link]`,
   and Caddy's access log cuts the token from the path (`deploy/README.md`, "Access log").
 * **Run actions only.** The one write a display page makes is a timer's run action

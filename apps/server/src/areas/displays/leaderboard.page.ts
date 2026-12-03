@@ -3,9 +3,11 @@ import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import { displayLayout } from './hub.page.js';
 import type { Leaderboard } from './leaderboard.js';
+import { displayRefreshScriptPath } from './refresh.browser.js';
 
-/** The page reloads itself this often, with a meta refresh that needs no script. */
+/** The page reads its board again this often, by script (`refresh.browser.ts`), without reloading the document. */
 export const leaderboardRefreshSeconds = 60;
+const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-base font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
 
 const text = (t: Translator, key: string, values?: Record<string, string | number>) => t('displays/leaderboard:' + key, values);
 /** A gym-local calendar date as words, such as "Monday, November 30". */
@@ -16,9 +18,10 @@ function dayLabel(date: string, locale: string) {
 
 /**
  * The weekly leaderboard under the display link: the week's dates, then each place with the member's first name, last
- * initial and check-in count, or an empty state. It reloads every minute.
+ * initial and check-in count, or an empty state. Its script reads the page at `path` again every minute and swaps in
+ * the board (`data-refresh-region`), with a Pause updates / Resume updates button; there is no timed reload.
  */
-export function leaderboardPage(input: { gymName: string; board: Leaderboard; t: Translator; locale?: string }) {
+export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string }) {
   const { t, board } = input, locale = input.locale ?? 'en';
   const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
     text(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
@@ -35,7 +38,17 @@ export function leaderboardPage(input: { gymName: string; board: Leaderboard; t:
         text(t, 'name', { firstName: entry.firstName, lastInitial: entry.lastInitial })),
       h('span', { class: 'shrink-0 text-right text-lg tabular-nums sm:text-3xl' },
         entry.count === 1 ? text(t, 'checkinsOne') : text(t, 'checkinsOther', { count: entry.count })))));
+  const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
   return displayLayout({ gymName: input.gymName, title: text(t, 'title'), t, locale,
-    content: h('div', { class: 'space-y-6' }, week, list),
-    head: [h('meta', { 'http-equiv': 'refresh', content: String(leaderboardRefreshSeconds) })] });
+    content: h('div', { class: 'space-y-6', 'data-display-refresh': '', 'data-refresh-url': input.path,
+      'data-refresh-seconds': String(leaderboardRefreshSeconds) },
+    h('p', { 'data-refresh-note': '', role: 'status', hidden: true,
+      class: 'rounded-xl border border-border bg-card px-4 py-3 text-lg text-card-foreground sm:text-2xl' }),
+    h('div', { class: 'space-y-6', 'data-refresh-region': '' }, week, list),
+    h('div', { class: 'flex flex-wrap gap-3' },
+      h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: tool }, t('displays/link:pauseUpdates'))),
+    h('noscript', null, h('p', { class: 'text-base text-muted-foreground' }, text(t, 'noScript'))),
+    h('div', { hidden: true, 'data-messages': '' },
+      message('pause', 'pauseUpdates'), message('resume', 'resumeUpdates'), message('gone', 'pageGone'))),
+    head: [h('script', { src: displayRefreshScriptPath, defer: true })] });
 }

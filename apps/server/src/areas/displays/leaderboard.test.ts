@@ -18,6 +18,7 @@ import { createHubRoutes } from './hub.routes.js';
 import { adultBornOnOrBefore, createLeaderboardQuery, createLeaderboardSettingsService, placesOf } from './leaderboard.js';
 import { createLeaderboardRoutes, createLeaderboardTiles } from './leaderboard.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware } from './link.js';
+import { displayRefreshBrowserScript, displayRefreshScriptPath } from './refresh.browser.js';
 
 // Wednesday 2 December 2026, 12:00 in Los Angeles: the week started Monday 30 November at 08:00 UTC.
 const timezone = 'America/Los_Angeles', now = '2026-12-02T20:00:00Z';
@@ -216,7 +217,7 @@ describe('the leaderboard page', () => {
     await settings.update(context(g), { enabled: false, includeMinors: false, revision: (await settings.read(g.gymId)).revision });
     expect((await app.request(displayPagePath(token, 'leaderboard'))).status).toBe(404);
   });
-  it('shows the week, each place with first name, last initial and count, refreshing every minute', async () => {
+  it('shows the week, each place with first name, last initial and count, refreshed by its script with no timed reload', async () => {
     const g = await gym(), token = await linkOf(g); await turnOn(g);
     const first = await member(g, { firstName: 'Rosa', lastName: 'Quintana-Secretname' });
     const second = await member(g, { firstName: 'Ty', lastName: 'Brooks' });
@@ -226,10 +227,35 @@ describe('the leaderboard page', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
     const html = await response.text();
-    expect(html).toMatch(/<meta http-equiv="refresh" content="60"\/?>/);
+    expect(html).not.toContain('http-equiv');
+    expect(html).toContain(`<script src="${displayRefreshScriptPath}" defer=""></script>`);
+    expect(html).toContain(`data-refresh-url="${displayPagePath(token, 'leaderboard')}" data-refresh-seconds="60"`);
+    expect(html).not.toMatch(/<script>/);
     expect(html).toContain('Monday, November 30 to Sunday, December 6');
     expect(html).toMatch(/data-place="1".*Rosa Q\..*3 check-ins.*data-place="2".*Ty B\..*1 check-in</s);
     for (const secret of ['Quintana', 'Secretname', 'Brooks', first.id, second.id, first.householdId]) expect(html).not.toContain(secret);
+  });
+  it('answers its script\'s read again with the new check-ins, and an old link\'s read with a 404 after Regenerate', async () => {
+    const g = await gym(), old = await linkOf(g), app = server(g); await turnOn(g);
+    const rosa = await member(g, { firstName: 'Rosa' });
+    await checkins(g, rosa.id, 1);
+    expect(await (await app.request(displayPagePath(old, 'leaderboard'))).text()).not.toContain('Ty ');
+    await checkins(g, (await member(g, { firstName: 'Ty' })).id, 2);
+    expect(await (await app.request(displayPagePath(old, 'leaderboard'))).text()).toMatch(/data-place="1".*Ty .*data-place="2".*Rosa /s);
+    const token = await linkOf(g);
+    const stale = await app.request(displayPagePath(old, 'leaderboard'));
+    expect(stale.status).toBe(404);
+    expect(stale.headers.get('Cache-Control')).toBe('no-store');
+    expect(await stale.text()).not.toContain(old);
+    expect((await app.request(displayPagePath(token, 'leaderboard'))).status).toBe(200);
+  });
+  it('serves its script from the app with the display headers', async () => {
+    const response = await server(await gym()).request(displayRefreshScriptPath);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe('text/javascript; charset=utf-8');
+    for (const [name, value] of [['Cache-Control', 'no-store'], ['X-Robots-Tag', 'noindex, nofollow'], ['Referrer-Policy', 'no-referrer'],
+      ['X-Content-Type-Options', 'nosniff']]) expect(response.headers.get(name!)).toBe(value);
+    expect(await response.text()).toBe(displayRefreshBrowserScript);
   });
   it('shows an empty state with no check-ins this week', async () => {
     const g = await gym(), token = await linkOf(g); await turnOn(g);

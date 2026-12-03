@@ -13,6 +13,7 @@ import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { createLeaderboardQuery, createLeaderboardSettingsService, type LeaderboardSettingsService } from './leaderboard.js';
 import { leaderboardPage } from './leaderboard.page.js';
 import { displayAccess } from './link.js';
+import { displayRefreshBrowserScript, displayRefreshScriptPath } from './refresh.browser.js';
 import type { DisplayTileProvider } from './tiles.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
@@ -26,6 +27,15 @@ function staffGym(c: Context<RequestEnvironment>) {
   c.header('Cache-Control', 'no-store');
   return { gymId: gym.gymId, actor: { kind: 'user' as const, userId: principal.userId } };
 }
+
+/** The refresh script's answer carries the display pages' headers: never cached, never indexed, no Referer. */
+const displayScriptHeaders: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Robots-Tag', 'noindex, nofollow');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('X-Content-Type-Options', 'nosniff');
+  await next();
+};
 
 export interface LeaderboardRouteOptions {
   readonly access?: MiddlewareHandler<RequestEnvironment>;
@@ -50,8 +60,8 @@ export function createLeaderboardTiles(options: Pick<LeaderboardRouteOptions, 's
 }
 
 /**
- * The weekly check-in leaderboard: its page under the display link (not found while the leaderboard is off), and
- * its settings in Settings → Gym displays under `displays.manage`.
+ * The weekly check-in leaderboard: its page under the display link (not found while the leaderboard is off), the
+ * page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
  */
 export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): readonly RouteRegistration[] {
   const scoped = options.scope ? { scope: options.scope } : {};
@@ -69,7 +79,12 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       const [board, gym] = await Promise.all([
         query(gymId, context.gym.timezone, { includeMinors: current.includeMinors, now: context.clock.now() }), gymSettings.get(gymId)]);
       setPolicy(c, displayPageDirectives);
-      return c.html(leaderboardPage({ gymName: gym.name, board, t }), 200);
+      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(c.req.valid('param').token, 'leaderboard'), t }), 200);
+    }),
+    route({ method: 'get', path: displayRefreshScriptPath, permission: { kind: 'public' }, middleware: displayScriptHeaders,
+      responses: { 200: { description: 'The script of a display page that refreshes itself' } } }, (c) => {
+      c.header('Content-Type', 'text/javascript; charset=utf-8');
+      return c.body(displayRefreshBrowserScript);
     }),
     route({ ...leaderboardSettings, responses: json('The leaderboard settings', leaderboardSettings.response) },
       async (c) => c.json({ data: await settings.read(staffGym(c).gymId) }, 200)),

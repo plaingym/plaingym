@@ -5,7 +5,7 @@ import { createTranslator } from '@plaingym/shared';
 import type { TimerState } from '@plaingym/shared/contracts';
 import { timerPhaseAt, timerTotalSeconds, timerElapsedMs, type TimerRunState, type TimerShape } from '@plaingym/shared/timer-phase';
 import { showcaseReason } from '../../demo/guard.js';
-import { showcaseReadOnlyReason, timerPhaseSource, timerScreenBrowserScript } from './screen.browser.js';
+import { showcaseReadOnlyReason, timerLinkCheckIntervalMs, timerPhaseSource, timerScreenBrowserScript } from './screen.browser.js';
 import { timerScreenPage } from './screen.page.js';
 import messages from '../../../../../locales/en/timers/screen.json' with { type: 'json' };
 
@@ -338,6 +338,52 @@ describe("the display link's controls", () => {
     await click('start');
     expect(reads()).toBe(before + 1);
     expect(document.querySelector<HTMLElement>('[data-timer-note]')!.hidden).toBe(true);
+  });
+  const pageChecks = () => calls.filter((call) => call.path === '/display/token/timers/k').length;
+  it('after its link is replaced, stops after one check of its own page, says so, and reads no more', async () => {
+    let replaced = false;
+    load(stateOf(), { controls: true, server: (call) => call.path === '/display/token/timers/k'
+      ? (replaced ? { status: 404, body: { error: { code: 'not_found' } } } : { status: 200 })
+      : { status: 200, body: { data: { ...stateOf(), serverTime: serverTime() } } } });
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs);
+    expect(pageChecks()).toBe(1);
+    expect(calls.find((call) => call.path === '/display/token/timers/k')!.init).toMatchObject({ cache: 'no-store', credentials: 'omit' });
+    replaced = true;
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs);
+    expect(pageChecks()).toBe(2);
+    expect(text('[data-timer-note]')).toBe('This page is no longer available. Scan the display link again.');
+    const readsThen = reads();
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs * 10);
+    hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+    hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs * 2);
+    expect(pageChecks()).toBe(2);
+    expect(reads()).toBe(readsThen);
+  });
+  it('waits as long as Retry-After says after a 429 on its link check, and keeps counting', async () => {
+    let first = true;
+    load(stateOf(), { controls: true, server: (call) => {
+      if (call.path !== '/display/token/timers/k') return { status: 200, body: { data: { ...stateOf(), serverTime: serverTime() } } };
+      if (first) { first = false; return { status: 429, headers: { 'Retry-After': '300' } }; }
+      return { status: 200 };
+    } });
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs);
+    expect(pageChecks()).toBe(1);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(pageChecks()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(pageChecks()).toBe(2);
+    expect(document.querySelector<HTMLElement>('[data-timer-note]')!.hidden).toBe(true);
+  });
+  it('checks no link on the public screen, nor while hidden', async () => {
+    load(stateOf());
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs * 3);
+    expect(calls.every((call) => call.path === '/timer/k/state')).toBe(true);
+    load(stateOf(), { controls: true });
+    hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+    calls = [];
+    await vi.advanceTimersByTimeAsync(timerLinkCheckIntervalMs * 3);
+    expect(calls).toHaveLength(0);
   });
   it("recognises the demo guard's read-only refusal", () => {
     expect(showcaseReadOnlyReason).toBe(showcaseReason);

@@ -16,6 +16,18 @@ characters). A gym has at most one. In **Settings → Gym displays**:
   from that moment, on every screen; open the new link on each screen again.
 * **Turn off** (after a confirmation) removes the link. Every display page is then not found.
 
+### Screens on an old link
+
+Wrong display link tokens count per gym and public address, and from the 11th in a minute every display page
+from that address is refused for the rest of the minute, the right link included
+([security-model.md](security-model.md#display-link)). A gym's screens usually share one address, so a screen left
+on an old link that kept reading would take the others offline. The display pages that read by themselves (the
+leaderboard and the display link's timer page; the hub and documents don't) therefore stop at the first not
+found: after **Regenerate** or **Turn off**, an open page makes at most one more read on the old link, says "This
+page is no longer available. Scan the display link again." and reads no more. Open the new link on that screen.
+When the app asks a screen to slow down (a 429), it waits as long as the answer's `Retry-After` says; a failed
+read keeps what the screen shows and tries again at the next interval.
+
 Each change is audited (`display.link.created`, `display.link.regenerated`, `display.link.removed`) without the
 token. A change made from two places at once is refused for the later one, which reloads the link.
 
@@ -45,7 +57,15 @@ exists. The page is `/display/<token>/leaderboard`.
   share a place (1, 2, 2, 4) and are listed by name. Each place shows only the first name, the first letter of
   the last name and the count; nothing else about a member reaches the screen. With no check-ins yet, the page
   says so.
-* The page reloads itself every minute.
+* **Updates.** While the page is visible it reads the board again every minute and shows the new one in place,
+  without reloading the page, so a check-in reaches the screen within a minute and a member hidden from the
+  leaderboard leaves it at the next read. **Pause updates** stops the reads (for someone reading the board);
+  **Resume updates** reads at once and carries on. A hidden page reads nothing until it is shown again. A failed
+  read (the network or the server down) keeps the board as it was and tries again a minute later; a screen asked
+  to slow down waits as long as the app says. Without JavaScript the page shows the board as it was when it opened.
+* **On an old link.** Once the display link is regenerated or turned off, or the leaderboard turned off, the page's
+  next read is not found: the page then says "This page is no longer available. Scan the display link again." and
+  reads no more ([Screens on an old link](#screens-on-an-old-link)).
 
 Saving the leaderboard settings is audited (`display.leaderboard.updated`). They share the display link's
 revision, so a change made from two places at once is refused for the later one, which reloads them.
@@ -159,9 +179,12 @@ Each timer has two screens:
   (`/display/<token>/timers/<key>`). It shows the same screen with **Start**, **Pause**, **Resume** and
   **Reset**, so the gym's tablet can run the timer without a staff sign-in. The display link is its only key: it
   can run that gym's timers and nothing else, and when the link is regenerated or turned off its controls stop
-  working too. A timer page already open keeps showing the timer, as its public page does, and the timers' keys
-  don't change with the link: whoever had the old link can still open the timers' public pages until a timer is
-  given a new public address (Timers in the admin, above).
+  working too. The page reads the timer from its public state, which the display link doesn't gate, so once a
+  minute while visible it also reads its own page: when that is not found (or a control is), the page says "This
+  page is no longer available. Scan the display link again." and stops reading
+  ([Screens on an old link](#screens-on-an-old-link)). The timers' keys don't change with the link: whoever had
+  the old link can still open the timers' public pages until a timer is given a new public address (Timers in the
+  admin, above).
 
 A screen shows the phase large (get ready, round 2 of 5, rest, finished), the seconds left, and the next step
 (the next round while resting, otherwise the timer's rounds and rest). In a round's last warning seconds the

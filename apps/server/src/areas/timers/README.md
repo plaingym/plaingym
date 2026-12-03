@@ -53,4 +53,8 @@ kind of timer and moment, so change both together. The script reads the state ea
 visible, keeps the server-minus-device clock offset of the quickest of its last ten reads, redraws five times a
 second, plays Web Audio beeps only after the first tap, holds a wake lock, offers full screen, and posts run
 actions without cookies. On the demo showcase's read-only refusal (`demo_showcase_read_only`) it runs the
-countdown in the browser only and shows the showcase note.
+countdown in the browser only and shows the showcase note. On a screen with controls it also reads its own page
+(the run path without `/run`) every `timerLinkCheckIntervalMs` (a minute) while visible, since the state it reads
+isn't gated by the display link: a 404 there or on a run action, with the timer still there, says the page is no
+longer available and stops every read, so a screen on a replaced link sends at most one more wrong token; a 429
+waits for `Retry-After`.

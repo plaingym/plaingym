@@ -30,5 +30,8 @@
   "hubEmpty": "Nothing to show yet",
   "hubEmptyHelp": "Staff add the leaderboard, documents and timers in Settings, Gym displays.",
   "hubTiles": "Pages on this display",
+  "pauseUpdates": "Pause updates",
+  "resumeUpdates": "Resume updates",
+  "pageGone": "This page is no longer available. Scan the display link again.",
   "source": "Source code"
 }
