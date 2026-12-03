@@ -46,9 +46,11 @@ export const portalMemberSchema = z.strictObject({
   emergencyContacts: z.array(portalEmergencyContactSchema),
   /** Kept off the gym's check-in leaderboard; changed through its own route under `leaderboard.self`. */
   leaderboardHidden: z.boolean().optional(),
+  /** Whether the member's photo may show on the gym's leaderboard; changed through its own route under `leaderboard.self`. */
+  leaderboardPhoto: z.boolean().optional(),
   /**
    * Whether this login decides for this member: an adult for themselves, the payer for the household's children.
-   * The photo routes (`photo.self`) accept a change only when it is true.
+   * The photo routes (`photo.self`) and the leaderboard switches (`leaderboard.self`) accept a change only when it is true.
    */
   manageable: z.boolean().optional(),
   revision: revisionSchema,

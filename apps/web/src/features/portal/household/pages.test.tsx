@@ -983,23 +983,52 @@ describe('portal household page', () => {
     expect(screen.queryByRole('button', { name: 'Hide from the leaderboard' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Leaderboard' })).toBeNull();
   });
-  it('lets a payer hide any household member while the leaderboard is on', async () => {
+  it('lets a payer hide themselves and a child, and shows another adult\'s choices without switches', async () => {
     const endpoint = `/api/portal/members/${ids.child}/leaderboard`;
-    let kim = { ...people[1]!, leaderboardHidden: false };
+    let kim = { ...people[1]!, leaderboardHidden: false, leaderboardPhoto: false, manageable: true };
     const view = mount(<PortalHousehold />, (path, init) => {
       if (path === '/api/portal/household') return { data: household };
-      if (path.startsWith('/api/portal/members?')) return page([people[0]!, kim, people[2]!]);
+      if (path.startsWith('/api/portal/members?')) return page([{ ...people[0]!, manageable: true }, kim,
+        { ...people[2]!, leaderboardHidden: true, leaderboardPhoto: true, manageable: false }]);
       if (path === endpoint && init?.method === 'PUT') { kim = { ...kim, leaderboardHidden: true, revision: 2 }; return { data: kim }; }
       return undefined;
     }, { context: payer, leaderboard: true });
     await screen.findByText('Kim Rivera');
-    for (const name of ['Pat', 'Kim', 'Alex']) expect(within(memberRow(name)).getByRole('button', { name: 'Hide from the leaderboard' })).toBeDefined();
+    for (const name of ['Pat', 'Kim']) expect(within(memberRow(name)).getByRole('button', { name: 'Hide from the leaderboard' })).toBeDefined();
     expect(within(memberRow('Pat')).getByText(/^Your first name and last initial can appear/)).toBeDefined();
+    const alex = within(memberRow('Alex'));
+    expect(alex.getByText('Alex Rivera is hidden from the gym\'s check-in leaderboard.')).toBeDefined();
+    expect(alex.getByText('Alex Rivera\'s photo can show on the leaderboard while they have one.')).toBeDefined();
+    expect(alex.getByText('Alex Rivera decides these themselves.')).toBeDefined();
+    expect(within(alex.getByRole('region', { name: 'Leaderboard' })).queryAllByRole('button')).toEqual([]);
     await userEvent.setup().click(within(memberRow('Kim')).getByRole('button', { name: 'Hide from the leaderboard' }));
     await waitFor(() => expect(view.calls('PUT', endpoint)).toHaveLength(1));
     expect(JSON.parse(String(view.calls('PUT', endpoint)[0]![1]!.body))).toEqual({ hidden: true, revision: 1 });
     expect(await within(memberRow('Kim')).findByText('Kim Rivera is hidden from the gym\'s check-in leaderboard.')).toBeDefined();
     expect(within(memberRow('Kim')).getByRole('button', { name: 'Show on the leaderboard' })).toBeDefined();
+  });
+  it('lets a payer show a child\'s photo on the leaderboard', async () => {
+    const endpoint = `/api/portal/members/${ids.child}/leaderboard-photo`;
+    let kim = { ...people[1]!, leaderboardPhoto: false, manageable: true };
+    const view = mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([{ ...people[0]!, manageable: true }, kim]);
+      if (path === endpoint && init?.method === 'PUT') { kim = { ...kim, leaderboardPhoto: true, revision: 2 }; return { data: kim }; }
+      return undefined;
+    }, { context: payer, leaderboard: true });
+    await screen.findByText('Kim Rivera');
+    expect(within(memberRow('Pat')).getByRole('button', { name: 'Show my photo on the leaderboard' })).toBeDefined();
+    await userEvent.setup().click(within(memberRow('Kim')).getByRole('button', { name: 'Show Kim Rivera\'s photo on the leaderboard' }));
+    await waitFor(() => expect(view.calls('PUT', endpoint)).toHaveLength(1));
+    expect(JSON.parse(String(view.calls('PUT', endpoint)[0]![1]!.body))).toEqual({ showPhoto: true, revision: 1 });
+    expect(await within(memberRow('Kim')).findByText('Kim Rivera\'s photo can show on the leaderboard while they have one.')).toBeDefined();
+    expect(within(memberRow('Kim')).getByRole('button', { name: 'Stop showing Kim Rivera\'s photo' })).toBeDefined();
+  });
+  it('shows a child\'s own login its choices without switches', async () => {
+    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.child}` ? { data: { ...people[1], leaderboardPhoto: false, manageable: false } } : undefined,
+      { context: { role: 'member', memberId: ids.child }, leaderboard: true });
+    expect(await screen.findByText('Your household\'s account holder decides these for you.')).toBeDefined();
+    expect(within(screen.getByRole('region', { name: 'Leaderboard' })).queryAllByRole('button')).toEqual([]);
   });
   it('lets a payer upload and remove a child\'s photo, and shows another adult\'s photo without the control', async () => {
     const endpoint = `/api/portal/members/${ids.child}/photo`;
@@ -1071,10 +1100,12 @@ describe('portal household page', () => {
     await userEvent.setup().upload(input, new File(['x'], 'alex.png', { type: 'image/png' }));
     expect(view.calls('POST', `/api/portal/members/${ids.adult}/photo`)).toEqual([]);
   });
-  it('shows an adult member their own hidden choice', async () => {
-    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: { ...people[2], leaderboardHidden: true } } : undefined, { context: adult, leaderboard: true });
+  it('shows an adult member their own choices with both switches', async () => {
+    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: { ...people[2], leaderboardHidden: true, leaderboardPhoto: true, manageable: true } } : undefined, { context: adult, leaderboard: true });
     expect(await screen.findByText('You are hidden from the gym\'s check-in leaderboard.')).toBeDefined();
     expect(screen.getAllByRole('button', { name: 'Show on the leaderboard' })).toHaveLength(1);
+    expect(screen.getByText('Your photo can show beside your name on the leaderboard while you have one.')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Stop showing my photo' })).toBeDefined();
   });
   it('tells a payer to have the gym add a missing birth date before text consent', async () => {
     mount(<PortalHousehold />, path => path === '/api/portal/household' ? { data: household }

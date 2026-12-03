@@ -83,7 +83,13 @@ initials otherwise:
 * the member has opted in to showing it on the leaderboard (`members.leaderboard_photo`, off for everyone). A member
   under 18 shows, with their photo, only while the gym includes under-18s, like any other under-18 member.
 
-No screen in the app sets a member's opt-in yet, so every avatar shows initials.
+Members set the opt-in in the portal: while the gym's leaderboard is on, the household page shows **Show my photo
+on the leaderboard** beside **Hide from the leaderboard** (`PUT /api/portal/members/{memberId}/leaderboard-photo`,
+member permission `leaderboard.self`). Each adult decides their own, and the payer decides for the household's
+children, by the rule that decides who manages a member's photo (`apps/server/src/areas/portal/household.md`).
+Staff who manage members (`members.manage`) can turn an opt-in off on the member page, through the member update
+(`leaderboardPhoto: false`), but never on. Each change writes a `member.leaderboard_photo_changed` audit row
+naming where it was made (`staff` or `portal`); saving the same choice again writes no such row.
 
 The page never links the photo file itself. Each photo is served under the display link as
 `/display/<token>/leaderboard/photos/<reference>`, where the reference is opaque: it names no member, file or
@@ -114,9 +120,12 @@ entirely (the members after them move up); their check-ins are still recorded as
 * **Staff** who manage members (`members.manage`) use **Hide from the leaderboard** on the member page, which
   saves at once through the member update (`leaderboardHidden`). The member read shows the flag.
 * **In the portal**, while the gym's leaderboard is on, each member row on the household page has the same switch
-  (`PUT /api/portal/members/{memberId}/leaderboard`, member permission `leaderboard.self`): a member changes it for
-  themselves, and a payer for any member of the household. Another member's or another household's ID answers not
-  found. The switch isn't shown while the leaderboard is off. The portal reads the gym's switch from the bootstrap
+  (`PUT /api/portal/members/{memberId}/leaderboard`, member permission `leaderboard.self`), under the same rule as
+  the photo opt-in: each adult decides their own, both ways, and the payer decides for the household's children. The
+  payer sees another adult's choices without the switches, and changing them answers forbidden, so an adult's own
+  hide sticks; a child's own login sees its choices without the switches too. An adult with no portal login of their
+  own is hidden by staff. Another household's ID, or a member
+  an adult's login doesn't see, answers not found. The switches aren't shown while the leaderboard is off. The portal reads the gym's switch from the bootstrap
   (`leaderboardEnabled`), which tells it only to a signed-in login.
 
 Each change writes a `member.leaderboard_hidden_changed` audit row naming where it was made (`staff` or `portal`);

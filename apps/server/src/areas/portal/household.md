@@ -15,13 +15,21 @@ Changing a phone clears its consents atomically. The screen explains why an
 invalid phone cannot be opted in; each choice can be withdrawn in one tap.
 
 `PUT /api/portal/members/{memberId}/leaderboard` (`{ hidden, revision }`) keeps a
-member off the gym's check-in leaderboard or puts them back. It uses
-`leaderboard.self`: a member acts for themselves, and a payer for any member of the
-household, adults included. It crosses the household boundary before the members
+member off the gym's check-in leaderboard or puts them back, and
+`PUT /api/portal/members/{memberId}/leaderboard-photo` (`{ showPhoto, revision }`)
+opts the member's photo in to showing on it or out. Both use `leaderboard.self` and
+the manage check below (`requireManaged`), both ways: an adult decides for
+themselves, and the payer for each child of the household. A payer's request for
+another adult, and a child's own login's request, are 403, so an adult's own hide
+sticks; a member outside the login's scope is 404. After the check the members
 service writes the flag with the revision check and a
-`member.leaderboard_hidden_changed` audit (`changeSource: 'portal'`); the same choice
-again writes nothing. Member reads report `leaderboardHidden` from the household
-query.
+`member.leaderboard_hidden_changed` or `member.leaderboard_photo_changed` audit
+(`changeSource: 'portal'`); the same choice again writes nothing. Member reads
+report `leaderboardHidden` from the household query and `leaderboardPhoto` from the
+members service's `leaderboardPhotoChoices`, for the members the household query
+returned. The household page shows both switches only while the gym's leaderboard
+is on, and a member this login doesn't decide for (`manageable: false`) with their
+choices but no switches.
 
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route

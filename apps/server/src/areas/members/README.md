@@ -53,6 +53,16 @@ Either way a change writes `member.leaderboard_hidden_changed` with the old and 
 value and `changeSource` (`staff` or `portal`), beside the update's own
 `member.updated`; an unchanged value writes no such audit.
 
+`leaderboardPhoto` is the member's opt-in to showing their photo on the leaderboard,
+off for everyone. Staff member reads report it. Staff with `members.manage` can turn it
+off through the member update (`leaderboardPhoto: false`); an update with `true` is
+refused (403), since only the member, or the payer for a child, opts in. The portal
+changes it both ways through `changeMemberLeaderboardPhoto` after its manage check
+(`areas/portal/household.md`), which refuses `showPhoto: true` from staff too, and
+reads it for its household members through `leaderboardPhotoChoices`. A change writes
+`member.leaderboard_photo_changed` with the old and new value and `changeSource`; an
+unchanged value writes no such audit.
+
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;
 `memberIds` and `householdIds` identify whom the notice covers. Pass the separate

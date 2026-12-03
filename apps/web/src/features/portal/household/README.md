@@ -36,10 +36,14 @@ actions are disabled during a household contact save or a discard refresh.
 Contact Save and Discard edits are disabled while a billing-phone consent
 change and its refresh are pending.
 While the bootstrap says the gym's leaderboard is on (`leaderboardEnabled`), each
-member row also has a **Hide from the leaderboard** switch (`leaderboard.tsx` in
-`features/members`, shared with the staff member page): an adult member sees it for
-themselves, a payer for every household member. It saves at once with the member's
-revision and is absent while the leaderboard is off.
+member row also shows the member's leaderboard choices (`LeaderboardChoices` in
+`features/members/leaderboard.tsx`, shared with the staff member page): whether they
+are hidden from the leaderboard and whether their photo may show on it. Where the
+member read says `manageable` (an adult for themselves, the payer for each child),
+the row has the **Hide from the leaderboard** and **Show my photo on the leaderboard**
+switches, which save at once with the member's revision; another adult's choices, and
+a child's own on the child's login, show without switches. All of it is absent while
+the leaderboard is off.
 Each member row shows the member's photo, read from
 `/api/portal/members/{memberId}/photo`. Where the member read says `manageable`
 (an adult for themselves, the payer for each child), the row also has a file

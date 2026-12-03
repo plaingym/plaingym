@@ -22,7 +22,7 @@ import { MemberForm } from './member-form.js';
 import { HouseholdDetails } from './households.js';
 import { MemberTabActivity } from './tab-activity.js';
 import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
-import { StaffLeaderboardHidden } from './leaderboard.js';
+import { StaffLeaderboardChoices } from './leaderboard.js';
 
 function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
@@ -76,7 +76,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
             : <p className="text-sm text-muted-foreground">{text('noContacts')}</p>}
         </>}</Panel>
         {manage && <StaffSmsConsent record={member} samePhone={samePhoneAs(member, household.data?.data, { other: 'household' })}/>}
-        {manage && <StaffLeaderboardHidden member={member}/>}
+        {manage && <StaffLeaderboardChoices member={member}/>}
         <Photo member={member} manage={manage}/><MemberTags gymId={gymId} memberId={memberId} manage={canStaff(roles, 'tags.manage')}/>
       </div><div className="min-w-0 space-y-6">{manage && <HouseholdDetails key={member.householdId} gymId={gymId} householdId={member.householdId} member={member} pricing={canStaff(roles, 'plans.manage')}/>}
         {canStaff(roles, 'medical.read') && <MedicalNotes gymId={gymId} memberId={memberId} manage={manage}/>}

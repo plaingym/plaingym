@@ -63,6 +63,11 @@ export const householdMemberSchema = z.strictObject({
   emailOptOut: z.boolean(),
   /** Kept off the gym's check-in leaderboard. Reads that don't select it leave it out. */
   leaderboardHidden: z.boolean().optional(),
+  /**
+   * Whether the member's photo may show on the leaderboard: the member decides, or the payer for a child. Staff may
+   * only turn it off. Reads that don't select it leave it out.
+   */
+  leaderboardPhoto: z.boolean().optional(),
   anonymizedAt: instantSchema.nullable(),
   revision: revisionSchema,
   createdAt: instantSchema,
@@ -84,8 +89,12 @@ export const createMemberRequestSchema = memberEditableFieldsSchema.partial().ex
   firstName: nameSchema,
   lastName: nameSchema,
 });
-/** The household is immutable here; moving a member needs an explicit service operation. */
+/**
+ * The household is immutable here; moving a member needs an explicit service operation. Staff may turn a member's
+ * leaderboard photo off (`leaderboardPhoto: false`); turning it on is refused.
+ */
 export const updateMemberRequestSchema = memberEditableFieldsSchema.partial().extend({
+  leaderboardPhoto: z.boolean().optional(),
   revision: revisionSchema,
 });
 export const updateMemberMedicalNotesRequestSchema = z.strictObject({

@@ -11,7 +11,7 @@ import { createPortalHouseholdService, ok, type PortalHouseholdService } from '.
 const photoBodyLimit = bodyLimit({ maxSize: 720_000, onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
 
 export function createPortalHouseholdProfileRoutes(service: PortalHouseholdService = createPortalHouseholdService()) {
-  const { profile, members, updateMember, household, updateHousehold, memberships, uploadMemberPhoto, removeMemberPhoto } = contracts, { changeMemberHidden } = portalLeaderboardContracts;
+  const { profile, members, updateMember, household, updateHousehold, memberships, uploadMemberPhoto, removeMemberPhoto } = contracts, { changeMemberHidden, changeMemberPhoto } = portalLeaderboardContracts;
   return [
     route({ ...uploadMemberPhoto, middleware: photoBodyLimit, request: { params: uploadMemberPhoto.params, body: { required: true, content: { 'application/json': { schema: uploadMemberPhoto.body } } } }, responses: ok('Member with the new photo', uploadMemberPhoto.response) }, async c => {
       const context = c.get('context'); c.header('Cache-Control', 'no-store');
@@ -33,8 +33,12 @@ export function createPortalHouseholdProfileRoutes(service: PortalHouseholdServi
       return c.json({ data: await service.changeMemberSmsConsent(portalIdentity(context), c.req.valid('param').memberId, c.req.valid('json'), context.gym.timezone) }, 200);
     }),
     route({ ...changeMemberHidden, request: { params: changeMemberHidden.params, body: { required: true, content: { 'application/json': { schema: changeMemberHidden.body } } } }, responses: ok('Updated leaderboard choice', changeMemberHidden.response) }, async c => {
-      c.header('Cache-Control', 'no-store');
-      return c.json({ data: await service.changeLeaderboardHidden(portalIdentity(c.get('context')), c.req.valid('param').memberId, c.req.valid('json')) }, 200);
+      const context = c.get('context'); c.header('Cache-Control', 'no-store');
+      return c.json({ data: await service.changeLeaderboardHidden(portalIdentity(context), c.req.valid('param').memberId, c.req.valid('json'), context.gym.timezone) }, 200);
+    }),
+    route({ ...changeMemberPhoto, request: { params: changeMemberPhoto.params, body: { required: true, content: { 'application/json': { schema: changeMemberPhoto.body } } } }, responses: ok('Updated leaderboard photo choice', changeMemberPhoto.response) }, async c => {
+      const context = c.get('context'); c.header('Cache-Control', 'no-store');
+      return c.json({ data: await service.changeLeaderboardPhoto(portalIdentity(context), c.req.valid('param').memberId, c.req.valid('json'), context.gym.timezone) }, 200);
     }),
     route({ ...contracts.changeHouseholdSmsConsent, request: { body: { required: true, content: { 'application/json': { schema: contracts.changeHouseholdSmsConsent.body } } } }, responses: ok('Updated billing phone SMS consent', contracts.changeHouseholdSmsConsent.response) }, async c => {
       c.header('Cache-Control', 'no-store');

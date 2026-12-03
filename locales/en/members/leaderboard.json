@@ -7,7 +7,17 @@
   "hidden_other": "{name} is hidden from the gym's check-in leaderboard.",
   "hide": "Hide from the leaderboard",
   "show": "Show on the leaderboard",
+  "photoOn_own": "Your photo can show beside your name on the leaderboard while you have one.",
+  "photoOff_own": "Your photo isn't shown on the leaderboard; your initials show instead.",
+  "photoOn_other": "{name}'s photo can show on the leaderboard while they have one.",
+  "photoOff_other": "{name}'s photo isn't shown on the leaderboard.",
+  "photoShow_own": "Show my photo on the leaderboard",
+  "photoShow_other": "Show {name}'s photo on the leaderboard",
+  "photoStop_own": "Stop showing my photo",
+  "photoStop_other": "Stop showing {name}'s photo",
   "memberNote": "Check-ins are still recorded as usual; a hidden member is left off the gym's leaderboard.",
-  "staffNote": "Applies while the gym shows its leaderboard. Members and payers can change it in the portal too.",
+  "staffNote": "Applies while the gym shows its leaderboard. Members change these in the portal, and the payer for a child; staff can turn a photo off but not on.",
+  "decidedByThemselves": "{name} decides these themselves.",
+  "decidedForYou": "Your household's account holder decides these for you.",
   "failed": "The leaderboard choice could not be saved. Reload and try again."
 }

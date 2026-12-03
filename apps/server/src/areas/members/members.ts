@@ -40,7 +40,7 @@ const memberFields = { id: members.id, householdId: members.householdId, firstNa
   lastName: members.lastName, email: members.email, phone: members.phone, photoKey: members.photoKey,
   dateOfBirth: members.dateOfBirth, status: members.status, emergencyContacts: members.emergencyContacts,
   emailOptOut: members.emailOptOut, emailDeliverable: members.emailDeliverable, leaderboardHidden: members.leaderboardHidden,
-  anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
+  leaderboardPhoto: members.leaderboardPhoto, anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
 const householdFields = { id: households.id, name: households.name, email: households.email,
   phoneE164: households.phoneE164, smsNoticesConsentAt: households.smsNoticesConsentAt, smsNoticesConsentSource: households.smsNoticesConsentSource,
   phone: households.phone, address: households.address, revision: households.revision, createdAt: households.createdAt,
@@ -91,6 +91,11 @@ export function createMembersService(options: MembersOptions = {}) {
   /** Each change of the leaderboard flag has its own audit row, naming where it was made. */
   const auditLeaderboardHidden = (tx: Transaction, context: MutationContext, id: string, hidden: boolean, source: SmsSource) =>
     audit(tx, context, 'member.leaderboard_hidden_changed', 'member', id, { hidden: String(!hidden) }, { hidden: String(hidden), changeSource: source });
+  /** Each change of the leaderboard photo opt-in has its own audit row, naming where it was made. */
+  const auditLeaderboardPhoto = (tx: Transaction, context: MutationContext, id: string, showPhoto: boolean, source: SmsSource) =>
+    audit(tx, context, 'member.leaderboard_photo_changed', 'member', id, { showPhoto: String(!showPhoto) }, { showPhoto: String(showPhoto), changeSource: source });
+  /** Staff may turn a member's photo opt-in off but never on: only the member, or the payer for a child, opts in. */
+  const refuseOptIn = () => { throw new AppError('forbidden', 'Members opt in to showing their photo themselves'); };
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
   const getHouseholdRow = async (tx: Transaction, id: string) => missing((await tx.select(householdFields).from(households).where(eq(households.id, id)).for('update'))[0]);
   async function freeUpcomingPlaces(tx: Transaction, memberId: string, now: Date, context: MutationContext, mode: 'cancel' | 'delete' = 'cancel') {
@@ -150,6 +155,8 @@ export function createMembersService(options: MembersOptions = {}) {
     async updateMember(context: MutationContext, id: string, input: c.UpdateMemberRequest, source: SmsSource = 'staff') {
       const { revision, ...changes } = c.updateMemberRequestSchema.parse(input);
       if (changes.photoKey) throw new AppError('invalid_request', 'Use the photo upload endpoint');
+      // An update only turns the photo opt-in off; the portal turns it on through its own change.
+      if (changes.leaderboardPhoto) refuseOptIn();
       const { updated, bookable } = await scope(context.gymId, async (tx) => {
         const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
         const country = await phoneCountry(tx, context.gymId, [changes.phone === undefined ? before.phone : changes.phone]);
@@ -162,6 +169,8 @@ export function createMembersService(options: MembersOptions = {}) {
         await audit(tx, context, 'member.updated', 'member', id);
         if (changes.leaderboardHidden !== undefined && changes.leaderboardHidden !== before.leaderboardHidden)
           await auditLeaderboardHidden(tx, context, id, changes.leaderboardHidden, source);
+        if (changes.leaderboardPhoto !== undefined && changes.leaderboardPhoto !== before.leaderboardPhoto)
+          await auditLeaderboardPhoto(tx, context, id, changes.leaderboardPhoto, source);
         // Only a new status the portal accepts (a prospect needs a usable class credit) can let the member book again;
         // a freeze or cancellation never does.
         const bookable = changes.status !== undefined && changes.status !== before.status
@@ -212,6 +221,32 @@ export function createMembersService(options: MembersOptions = {}) {
         await auditLeaderboardHidden(tx, context, id, hidden, source);
         return member(row, country);
       });
+    },
+    /**
+     * Shows a member's photo on the gym's leaderboard or stops showing it; an unchanged choice writes nothing. Staff may
+     * only turn it off; whoever decides for the member (checked by the caller) turns it on.
+     */
+    async changeMemberLeaderboardPhoto(context: MutationContext, id: string, input: c.ChangeLeaderboardPhotoRequest, source: SmsSource = 'staff') {
+      const { showPhoto, revision } = c.changeLeaderboardPhotoRequestSchema.parse(input);
+      if (showPhoto && source === 'staff') refuseOptIn();
+      return scope(context.gymId, async tx => {
+        const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
+        if (before.revision !== revision) throw new RevisionConflictError();
+        const country = await phoneCountry(tx, context.gymId, [before.phone]);
+        if (before.leaderboardPhoto === showPhoto) return member(await getMemberRow(tx, id), country);
+        const guard = revisionGuard(members.revision, revision);
+        const row = assertRevised(await tx.update(members).set({ leaderboardPhoto: showPhoto, revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
+        await auditLeaderboardPhoto(tx, context, id, showPhoto, source);
+        return member(row, country);
+      });
+    },
+    /** Each listed member's leaderboard photo choice, for the portal's household reads; IDs of other gyms are left out. */
+    async leaderboardPhotoChoices(gymId: string, ids: readonly string[]): Promise<ReadonlyMap<string, boolean>> {
+      if (!ids.length) return new Map();
+      const rows = await scope(gymId, tx => tx.select({ id: members.id, leaderboardPhoto: members.leaderboardPhoto }).from(members)
+        .where(inArray(members.id, [...ids])));
+      return new Map(rows.map(row => [row.id, row.leaderboardPhoto]));
     },
     async changeHouseholdSmsConsent(context: MutationContext, id: string, input: c.ChangeHouseholdSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {
       const { consent, revision } = c.changeHouseholdSmsConsentRequestSchema.parse(input);

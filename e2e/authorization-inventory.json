@@ -3,6 +3,7 @@
   {"method": "PUT", "path": "/api/households/{householdId}/sms-consent", "permission": {"kind": "staff", "capability": "households.manage"}},
   {"method": "PUT", "path": "/api/portal/members/{memberId}/sms-consent", "permission": {"kind": "member", "capability": "sms_consent.manage"}},
   {"method": "PUT", "path": "/api/portal/members/{memberId}/leaderboard", "permission": {"kind": "member", "capability": "leaderboard.self"}},
+  {"method": "PUT", "path": "/api/portal/members/{memberId}/leaderboard-photo", "permission": {"kind": "member", "capability": "leaderboard.self"}},
   {"method": "POST", "path": "/api/portal/members/{memberId}/photo", "permission": {"kind": "member", "capability": "photo.self"}},
   {"method": "DELETE", "path": "/api/portal/members/{memberId}/photo", "permission": {"kind": "member", "capability": "photo.self"}},
   {"method": "GET", "path": "/api/portal/members/{memberId}/photo", "permission": {"kind": "member", "capability": "profile.read"}},

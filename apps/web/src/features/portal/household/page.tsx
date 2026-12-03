@@ -19,7 +19,7 @@ import { Badge, StackedItem, StackedList } from '../../../components/ui/table.js
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { conflict, gymToday, knownMinor, usePortalContext, usePortalScope, type PortalScope } from './api.js';
 import { samePhoneAs, SmsConsentControls, type SamePhone } from '../../members/sms-consent.js';
-import { LeaderboardHiddenControl } from '../../members/leaderboard.js';
+import { LeaderboardChoices } from '../../members/leaderboard.js';
 import { resizeMemberPhoto } from '../../members/api.js';
 import { useDemoSandbox } from '../../demo/notice.js';
 import { ApiError } from '../../../lib/api.js';
@@ -65,6 +65,14 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
   }, [editingId, members.data, editing]);
   const timezone = bootstrap.data?.gym.timezone ?? 'UTC', today = gymToday(timezone);
   const editable = (member: PortalMember) => payer && (member.id === context.memberId || knownMinor(member.dateOfBirth, today));
+  /** Saves one leaderboard switch for a member, then reads the household again. */
+  async function changeLeaderboard(member: PortalMember, contract: typeof portalLeaderboardContracts[keyof typeof portalLeaderboardContracts], input: unknown) {
+    if (!startMemberAction(member.id)) return;
+    try {
+      own(await scope.call(contract, input, { memberId: member.id }));
+      await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
+    } finally { finishMemberAction(member.id); }
+  }
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text(payer ? 'title' : 'profileTitle')} description={text(payer ? 'description' : 'profileDescription')} />
     {/* A failed refetch keeps its data, so the form and its draft stay. */}
@@ -100,16 +108,12 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
                 await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
               } finally { finishMemberAction(member.id); }
             }}/>}
-          {/* A member hides themselves, a payer any member of the household; offered only while the gym shows its leaderboard. */}
-          {leaderboardOn && <LeaderboardHiddenControl hidden={member.leaderboardHidden ?? false} disabled={pending}
+          {/* An adult decides their own choices, the payer each child's; another adult's show without switches. Offered only while the gym shows its leaderboard. */}
+          {leaderboardOn && <LeaderboardChoices hidden={member.leaderboardHidden ?? false} showPhoto={member.leaderboardPhoto ?? false}
+            readOnly={member.manageable !== true} disabled={pending}
             name={member.id === context.memberId ? undefined : `${member.firstName} ${member.lastName}`}
-            onChange={async hidden => {
-              if (!startMemberAction(member.id)) return;
-              try {
-                own(await scope.call(portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision }, { memberId: member.id }));
-                await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
-              } finally { finishMemberAction(member.id); }
-            }}/>}
+            onHiddenChange={hidden => changeLeaderboard(member, portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision })}
+            onPhotoChange={showPhoto => changeLeaderboard(member, portalLeaderboardContracts.changeMemberPhoto, { showPhoto, revision: member.revision })}/>}
           {payer && member.id !== context.memberId && member.dateOfBirth === null && <p className="text-sm text-muted-foreground">{text('smsNeedsBirthDate', { name: `${member.firstName} ${member.lastName}` })}</p>}
           {editable(member) && <div><Button variant="outline" disabled={pending} onClick={() => setEditingId(member.id)}>{text('edit')}</Button></div>}
         </StackedItem>;

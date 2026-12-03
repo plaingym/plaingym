@@ -66,6 +66,7 @@ async function sweepPortal(own: Household, target: Household, sessionId: string,
   const bodies: Record<string, unknown> = {
     'PUT /api/portal/members/{memberId}/sms-consent': { revision: 1, kind: 'notices', consent: false },
     'PUT /api/portal/members/{memberId}/leaderboard': { revision: 1, hidden: true },
+    'PUT /api/portal/members/{memberId}/leaderboard-photo': { revision: 1, showPhoto: true },
     'POST /api/portal/members/{memberId}/photo': { revision: 1, contentType: 'image/png', base64: image },
     'DELETE /api/portal/members/{memberId}/photo': { revision: 1 },
     'PATCH /api/portal/members/{memberId}': { revision: 1, firstName: 'Leaked' },
