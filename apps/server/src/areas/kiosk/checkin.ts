@@ -11,6 +11,10 @@ export const checkinOpensBeforeMs = 60 * 60_000;
 const photoUrlSeconds = 300;
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export type KioskMemberRow = { id: string; firstName: string; lastName: string; photoKey: string | null };
+/** The first character of a last name as a reader sees it, the only part of it a shared screen shows. */
+export function lastInitial(lastName: string): string {
+  return segmenter.segment(lastName.trim()).containing(0)?.segment ?? '?';
+}
 
 /** Shared privacy, session selection and attendance rules for PIN and QR check-in. */
 export function createKioskCheckinHelpers(options: {
@@ -24,8 +28,7 @@ export function createKioskCheckinHelpers(options: {
     const result = new Map<string, KioskMemberIdentity>();
     for (const row of rows) {
       const photoUrl = uploads && row.photoKey ? await uploads.signedUrl(row.photoKey, photoUrlSeconds).catch(() => null) : null;
-      const lastInitial = segmenter.segment(row.lastName.trim()).containing(0)?.segment ?? '?';
-      result.set(row.id, { id: row.id, firstName: row.firstName, lastInitial, photoUrl });
+      result.set(row.id, { id: row.id, firstName: row.firstName, lastInitial: lastInitial(row.lastName), photoUrl });
     }
     return result;
   }

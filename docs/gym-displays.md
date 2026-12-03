@@ -26,8 +26,29 @@ regenerate it when it has gone further. What protects it is in
 
 ## The leaderboard
 
-The display settings hold two leaderboard switches: whether the gym shows its leaderboard, and whether it
-includes members under 18. Both are off for every gym. No leaderboard page is shown.
+The weekly leaderboard shows the members with the most check-ins this week. It is off until an owner or admin
+turns it on in **Settings → Gym displays → Weekly leaderboard** (**Show the leaderboard**, then **Save**). While
+it is off, its page under the display link is not found and the hub has no tile for it. While it is on, the hub
+shows a **Weekly leaderboard** tile, and the settings show the page's address and QR code once the display link
+exists. The page is `/display/<token>/leaderboard`.
+
+* **The week** runs from Monday 00:00 in the gym's timezone to now; the page shows its dates, Monday to Sunday.
+* **What counts:** each check-in at the kiosk or by a coach, for classes and open mat alike, counts once.
+  Imported attendance history doesn't count.
+* **Who shows:** members who are active, on trial or frozen. Cancelled, prospect and visitor members never show,
+  nor erased members or members hidden from the leaderboard (below).
+* **Members under 18**, on the gym's local date, show only when **Include members under 18** is on (off by
+  default). A birth date decides. A member without one counts as an adult only when a payer login of their
+  household is linked to them (they pay for themselves) or they are their household's only member; otherwise they
+  count as under 18. To show an adult left out this way, add their birth date.
+* **The board** lists the top 10 members with at least one check-in, most first. Members with the same count
+  share a place (1, 2, 2, 4) and are listed by name. Each place shows only the first name, the first letter of
+  the last name and the count; nothing else about a member reaches the screen. With no check-ins yet, the page
+  says so.
+* The page reloads itself every minute.
+
+Saving the leaderboard settings is audited (`display.leaderboard.updated`). They share the display link's
+revision, so a change made from two places at once is refused for the later one, which reloads them.
 
 ## Hiding a member from the leaderboard
 

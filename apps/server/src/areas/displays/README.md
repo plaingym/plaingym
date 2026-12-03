@@ -30,8 +30,14 @@ token is never logged, audited or put in an error.
 stylesheet, the source code link).
 
 Each display page has its own route file, which exports its `routes` and a hub tile provider (`tiles.ts`):
-`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. The leaderboard and documents files serve
-no page yet and give no tiles.
+`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. `documents.routes.ts` serves no page yet
+and gives no tiles.
+
+`leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
+leaderboard is off), its hub tile (only while on), and its settings, `GET` and `PUT /api/displays/leaderboard`
+under `displays.manage`. `leaderboard.ts` holds the settings service and the week's query: one query through
+`forGym` on `attendances_gym_occurred_at_idx` that returns only first names, last initials (the kiosk's
+`lastInitial`) and counts. `leaderboard.page.ts` renders the page, which reloads every 60 seconds by meta refresh.
 
 `timers.routes.ts` gives a tile per timer, oldest first, with its rounds and rest, and serves, behind
 `displayAccess()`:
