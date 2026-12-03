@@ -54,6 +54,19 @@ it('proxies signed pages, assets, returns and POSTs with sandbox authority, cook
   expect((await fetch(`http://127.0.0.1:${port}/joined`)).status).toBe(418);
   // Without a demo entry host, every root and /demo stays on Vite.
   for (const path of ['/', '/demo', '/demo-assets/landing.css']) expect((await get(path)).status).toBe(418);
+  // The display link's pages, the public timer page with its state read, and the scripts those pages load.
+  const screens = ['/display/example', '/display/example/leaderboard', '/display/example/documents/sample',
+    '/display/example/documents/sample/file', '/display/example/timers/sample', '/timer/sample', '/timer/sample/state',
+    '/public/displays/refresh.js', '/public/timers/screen.js'];
+  seen.length = 0;
+  for (const path of screens) expect(await get(path)).toMatchObject({ status: 200, text: 'server-rendered' });
+  await get('/display/example/timers/sample/run', 'POST');
+  expect(seen).toEqual([...screens.map(url => ({ url, host: headers.host, cookie: headers.cookie, method: 'GET' })),
+    { url: '/display/example/timers/sample/run', host: headers.host, cookie: headers.cookie, method: 'POST' }]);
+  // Web app paths that only start with the same letters stay on Vite.
+  for (const path of ['/display', '/displays', '/displays/example', '/timer', '/timers', '/timers/example', '/admin/timers', '/public/timers', '/public/displays-other/x.js']) {
+    expect((await get(path)).status).toBe(418);
+  }
 });
 it('sends only the demo entry host\'s root, /demo and page assets to the server', async () => {
   const seen: { url: string | undefined; host: string | undefined }[] = [];

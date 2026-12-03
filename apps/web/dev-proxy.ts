@@ -8,7 +8,8 @@ import type { IncomingMessage } from 'node:http';
 export function developmentProxy(port: string, demoEntryHost?: string) {
   const target = `http://127.0.0.1:${port}`;
   const proxy: Record<string, { target: string; changeOrigin: boolean; bypass?: (request: IncomingMessage) => string | undefined }> = Object.fromEntries(
-    ['/healthz', '/api', '/source', '^/public/pages/', '^/l(?:[/?]|$)', '^/(?:join|trial|drop-in)(?:[/?]|$)', '^/webhooks(?:[/?]|$)']
+    ['/healthz', '/api', '/source', '^/public/(?:pages|displays|timers)/', '^/(?:display|timer)/', '^/l(?:[/?]|$)',
+      '^/(?:join|trial|drop-in)(?:[/?]|$)', '^/webhooks(?:[/?]|$)']
       .map(path => [path, { target, changeOrigin: false }]));
   if (demoEntryHost) {
     // Returning the URL hands the request back to Vite; returning nothing proxies it.
