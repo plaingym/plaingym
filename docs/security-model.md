@@ -407,7 +407,8 @@ and change nothing. The key is 128 random bits, unchanged by edits; an unknown, 
 whoever had an old link can still read the timers' public pages. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, the page under
 its own strict Content Security Policy (scripts from the app only). State reads are limited to 240 a minute per
-client address, besides the app's flood limit.
+client address and don't count toward the app's flood limit (below, Requests), so screens behind the gym's one
+address don't use up what its kiosk and staff share.
 
 ## Sign-in
 
@@ -640,7 +641,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   resolving the gym. The one-click unsubscribe `POST /l/<token>` (that route alone,
   matched from its contract where the flood limit is mounted) uses its own
   10,000/minute per gym/client budget instead, with tokens that don't resolve held
-  to 300/minute per gym/client. Sign-in,
+  to 300/minute per gym/client. A timer screen's state read (`GET /timer/<key>/state`)
+  also skips it for its own 240/minute per gym/client budget, which is checked after
+  the gym lookup ([Timer pages](#timer-pages)). Sign-in,
   kiosk PINs and CSP reports have their own limits. Behind Caddy, `TRUST_PROXY=true`
   makes the last `X-Forwarded-For` entry the client address; nothing else trusts
   forwarded headers, except that with `TRUST_CLOUDFLARE=true` (set by the installer

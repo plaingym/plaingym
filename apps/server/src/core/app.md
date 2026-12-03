@@ -131,10 +131,14 @@ also set, when that address is in Cloudflare's published ranges
 client instead, if it's a valid address. Pass the same `clientIp` helper and proxy
 options to the auth binding.
 
-The flood limit is mounted with `skip` set to the one-click unsubscribe contract
-(`contractRequest`), so that route alone (`POST /l/<token>`) uses its named
-10,000/minute per-gym/client budget instead of the general flood budget; a route's own
-limiter never skips anything. GETs, other `/l/` paths and the preference API retain
+The flood limit is mounted with `skip` matching two contracts (`contractRequest`):
+one-click unsubscribe and a timer screen's state read. A route's own limiter never
+skips anything. `GET /timer/<key>/state` keeps its route's 240/minute per-gym/client
+budget (`areas/timers/screen.routes.ts`), so screens reading each second behind the
+gym's one address don't use up the budget its kiosk and staff share; in single-gym
+mode a read over that budget is refused after the gym lookup. The one-click
+unsubscribe route (`POST /l/<token>`) uses its named 10,000/minute per-gym/client
+budget instead of the general flood budget. GETs, other `/l/` paths and the preference API retain
 general flood protection. This permits one mail provider to unsubscribe many members
 without sharing a budget with junk requests from other addresses, while an unknown or
 malformed token is charged to a 300/minute per-gym/client `failureBudget` that refuses

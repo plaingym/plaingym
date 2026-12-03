@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { AppError } from '@plaingym/shared';
-import { demoContracts, portalSignedLinkContracts, ranksContracts, setupContracts } from '@plaingym/shared/contracts';
+import { demoContracts, portalSignedLinkContracts, ranksContracts, setupContracts, timerScreenContracts } from '@plaingym/shared/contracts';
 import type { MiddlewareHandler } from 'hono';
 import { clock as systemClock, type Clock } from './clock.js';
 import type { RequestContext, RequestEnvironment } from './context.js';
@@ -157,7 +157,10 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   // multi-gym install budgets each gym separately, so its limit runs after resolution.
   // RFC 8058 providers share source addresses, so the one-click unsubscribe POST skips this budget: it has its own
   // budget for valid tokens and, near this one, for tokens that don't resolve (public/links/links.routes.ts).
-  const floodLimit = rateLimit({ ...options.rateLimit, skip: contractRequest(portalSignedLinkContracts.oneClickUnsubscribe) });
+  // A gym's timer screens read their state every second from behind one address, so those reads skip it too and
+  // keep their route's own budget (areas/timers/screen.routes.ts).
+  const ownBudgets = [portalSignedLinkContracts.oneClickUnsubscribe, timerScreenContracts.state].map(contractRequest);
+  const floodLimit = rateLimit({ ...options.rateLimit, skip: (context) => ownBudgets.some((matches) => matches(context)) });
   for (const handler of mode === 'single' ? [floodLimit, options.resolveGym] : [options.resolveGym, floodLimit]) app.use('*', handler);
   if (options.demoGuard) app.use('*', options.demoGuard);
   app.use('*', options.session);

@@ -20,7 +20,7 @@ export const timerScreenPath = (key: string) => '/timer/' + encodeURIComponent(k
 export const timerStatePath = (key: string) => timerScreenContracts.state.path.replace('{key}', encodeURIComponent(key));
 /**
  * State reads one client address may make each minute. One screen reads once a second (60); a gym's screens behind
- * one address share it, as they share the app's flood limit.
+ * one address share it. These reads don't count toward the app's flood limit (`core/app.ts`).
  */
 export const timerStateLimit = 240;
 
