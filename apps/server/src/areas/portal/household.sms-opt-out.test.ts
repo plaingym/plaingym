@@ -58,12 +58,12 @@ async function optedOut() {
 it('returns the STOP date on the household, a member and the payer\'s member list, the list through one lookup', async () => {
   const { f, stopAt, payer, adult } = await optedOut(), { calls, service } = recording();
   expect((await service.household(payer)).sms.optedOutAt).toBe(stopAt);
-  for (const person of [f.payer, f.child]) expect((await service.profile(payer, person.id)).sms.optedOutAt).toBe(stopAt);
+  for (const person of [f.payer, f.child]) expect((await service.profile(payer, person.id, 'UTC')).sms.optedOutAt).toBe(stopAt);
   // A member without a phone has no STOP date and needs no lookup.
   calls.length = 0;
-  expect((await service.profile(adult, f.adult.id)).sms.optedOutAt).toBeNull();
+  expect((await service.profile(adult, f.adult.id, 'UTC')).sms.optedOutAt).toBeNull();
   expect(calls).toEqual([]);
-  const list = await service.list(payer, { limit: 50, offset: 0 });
+  const list = await service.list(payer, { limit: 50, offset: 0 }, 'UTC');
   expect(Object.fromEntries(list.data.map(row => [row.id, row.sms.optedOutAt])))
     .toEqual({ [f.payer.id]: stopAt, [f.child.id]: stopAt, [f.adult.id]: null });
   expect(calls).toHaveLength(1);
@@ -75,18 +75,18 @@ it('ends the STOP date when consent is recorded again, for that record only', as
   const { f, stopAt, payer } = await optedOut(), { service } = recording();
   const home = await service.household(payer);
   expect((await service.changeHouseholdSmsConsent(payer, { consent: true, revision: home.revision })).sms.optedOutAt).toBeNull();
-  const child = await service.profile(payer, f.child.id);
+  const child = await service.profile(payer, f.child.id, 'UTC');
   const recorded = await service.changeMemberSmsConsent(payer, f.child.id, { kind: 'notices', consent: true, revision: child.revision }, 'UTC');
   expect(recorded.sms.optedOutAt).toBeNull();
-  expect((await service.profile(payer, f.payer.id)).sms.optedOutAt).toBe(stopAt);
+  expect((await service.profile(payer, f.payer.id, 'UTC')).sms.optedOutAt).toBe(stopAt);
   expect((await service.household(payer)).sms.optedOutAt).toBeNull();
 });
 
 it('never gives another household\'s login a STOP date or a sign the record exists', async () => {
   const { f, payer, adult, other } = await optedOut(), { service } = recording();
-  for (const id of [f.payer.id, f.child.id]) await expect(service.profile(other, id)).rejects.toMatchObject({ code: 'not_found' });
+  for (const id of [f.payer.id, f.child.id]) await expect(service.profile(other, id, 'UTC')).rejects.toMatchObject({ code: 'not_found' });
   expect((await service.household(other)).sms.optedOutAt).toBeNull();
-  expect((await service.list(other, { limit: 50, offset: 0 })).data.map(row => row.id)).toEqual([f.outsider.id]);
+  expect((await service.list(other, { limit: 50, offset: 0 }, 'UTC')).data.map(row => row.id)).toEqual([f.outsider.id]);
   // The lookup itself, with the other household's grant and this household's IDs, finds nothing.
   for (const type of ['member', 'household'] as const) {
     const ids = type === 'member' ? [f.payer.id, f.child.id] : [f.household.id];
@@ -94,7 +94,7 @@ it('never gives another household\'s login a STOP date or a sign the record exis
   }
   // The adult non-payer reads no household and no other member of their own household.
   await expect(service.household(adult)).rejects.toMatchObject({ code: 'not_found' });
-  await expect(service.profile(adult, f.child.id)).rejects.toMatchObject({ code: 'not_found' });
+  await expect(service.profile(adult, f.child.id, 'UTC')).rejects.toMatchObject({ code: 'not_found' });
   expect((await db.forHousehold({ kind: 'user', ...adult }, queries => queries.smsOptedOut('household', [f.household.id]))).size).toBe(0);
   expect((await db.forHousehold({ kind: 'user', ...payer }, queries => queries.smsOptedOut('household', [f.household.id]))).size).toBe(1);
 });

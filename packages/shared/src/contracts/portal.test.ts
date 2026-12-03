@@ -151,7 +151,7 @@ describe('portal access and safe projections', () => {
   });
   it('uses fields that exist in the locked schema', () => {
     expectTypeOf<Pick<PortalMember, 'id' | 'email' | 'phone' | 'dateOfBirth' | 'photoKey' | 'revision'>>().toEqualTypeOf<Pick<typeof members.$inferSelect, 'id' | 'email' | 'phone' | 'dateOfBirth' | 'photoKey' | 'revision'>>();
-    expectTypeOf<Exclude<keyof PortalMember, keyof typeof members.$inferSelect>>().toEqualTypeOf<'sms'>();
+    expectTypeOf<Exclude<keyof PortalMember, keyof typeof members.$inferSelect>>().toEqualTypeOf<'sms' | 'manageable'>();
     expectTypeOf<Exclude<keyof PortalHousehold, keyof typeof households.$inferSelect>>().toEqualTypeOf<'sms'>();
     expectTypeOf<Exclude<keyof PortalMembership, keyof typeof memberships.$inferSelect>>().toEqualTypeOf<never>();
     expectTypeOf<Exclude<keyof PortalSession, keyof typeof classSessions.$inferSelect>>().toEqualTypeOf<never>();

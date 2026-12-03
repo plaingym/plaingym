@@ -447,7 +447,11 @@ JPEG/PNG/WebP signatures, and stores at most 512 KiB through an injected
 `(gymId) => Promise<Uploads>`. Keys are immutable and scoped to both gym and
 member. Reads require member-read staff access and use private, uncached binary
 responses. Uploads happen outside transactions; attaching a photo compares the
-member revision. Replaced, removed and anonymized photos are marked for deferred
+member revision and writes `member.photo.updated` with the change's source
+(`changeSource: 'staff'`, or `'portal'` when a member sets it from the portal,
+`areas/portal/household.md`); the photo service's `remove`, which the portal
+uses, clears it the same way with `member.photo.removed`. Staff remove a photo
+through the profile update (`photoKey: null`), audited as `member.updated`. Replaced, removed and anonymized photos are marked for deferred
 deletion. Storage failures after a database commit are repaired by the cleanup
 job; already completed database changes remain committed.
 If attachment fails, cleanup errors are logged and the original save error reaches

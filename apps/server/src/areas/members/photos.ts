@@ -15,9 +15,11 @@ export function validatePhoto(bytes: Uint8Array, contentType: string) {
   if (!bytes.length || bytes.length > maxPhotoBytes || !(contentType === 'image/png' && png || contentType === 'image/jpeg' && jpeg || contentType === 'image/webp' && webp))
     throw new AppError('invalid_request', 'Invalid photo');
 }
+/** Where a photo change was made: staff on the member page, or the member's portal. */
+export type PhotoSource = 'staff' | 'portal';
 export function createMemberPhotoService(members: MembersService, uploadsFor: MemberUploads) {
   return {
-    async upload(context: MutationContext, memberId: string, revision: number, bytes: Uint8Array, contentType: string) {
+    async upload(context: MutationContext, memberId: string, revision: number, bytes: Uint8Array, contentType: string, source: PhotoSource = 'staff') {
       const before = await members.getMember(context.gymId, memberId);
       if (before.anonymizedAt) throw new AppError('conflict', 'Anonymized profiles cannot be edited');
       if (before.revision !== revision) throw new RevisionConflictError();
@@ -25,9 +27,19 @@ export function createMemberPhotoService(members: MembersService, uploadsFor: Me
       const uploads = await uploadsFor(context.gymId), key = `${context.gymId}/members/${memberId}/${uuidv7()}`;
       await uploads.put(key, bytes, contentType);
       let saved;
-      try { saved = await members.attachPhoto(context, memberId, revision, key); }
+      try { saved = await members.attachPhoto(context, memberId, revision, key, source); }
       catch (error) { await releaseFiles(context.gymId, [key], async () => uploads, 'member.photo.release_failed'); throw error; }
       if (before.photoKey) await releaseFiles(context.gymId, [before.photoKey], async () => uploads, 'member.photo.release_failed');
+      return saved;
+    },
+    /** Removes the photo with the revision check and an audit row naming its source, then releases the old file. */
+    async remove(context: MutationContext, memberId: string, revision: number, source: PhotoSource = 'staff') {
+      const before = await members.getMember(context.gymId, memberId);
+      if (before.anonymizedAt) throw new AppError('conflict', 'Anonymized profiles cannot be edited');
+      if (before.revision !== revision) throw new RevisionConflictError();
+      if (!before.photoKey) return before;
+      const saved = await members.attachPhoto(context, memberId, revision, null, source);
+      await releaseFiles(context.gymId, [before.photoKey], uploadsFor, 'member.photo.release_failed');
       return saved;
     },
     async read(gymId: string, memberId: string) {

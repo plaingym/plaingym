@@ -22,6 +22,7 @@ import { endDiscount } from '../billing/discounts/apply.js';
 import { promoteWaitlistForMember } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
+import type { PhotoSource } from './photos.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
@@ -621,13 +622,17 @@ export function createMembersService(options: MembersOptions = {}) {
         if (removed.length) await audit(tx, context, 'member.tag.removed', 'member', id);
       });
     },
-    /** Internal photo compare-and-set: only the photo service may supply a generated storage key. */
-    async attachPhoto(context: MutationContext, id: string, revision: number, photoKey: string) {
-      if (!photoKey.startsWith(`${context.gymId}/members/${id}/`)) throw new AppError('invalid_request', 'Invalid photo key');
+    /**
+     * Internal photo compare-and-set: only the photo service may supply a generated storage key; `null` removes the
+     * photo. The audit row names where the change was made.
+     */
+    async attachPhoto(context: MutationContext, id: string, revision: number, photoKey: string | null, source: PhotoSource = 'staff') {
+      if (photoKey !== null && !photoKey.startsWith(`${context.gymId}/members/${id}/`)) throw new AppError('invalid_request', 'Invalid photo key');
       return scope(context.gymId, async (tx) => {
         editable(await getMemberRow(tx, id)); const guard = revisionGuard(members.revision, c.revisionSchema.parse(revision));
         const row = assertRevised(await tx.update(members).set({ photoKey, revision: guard.next }).where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
-        await audit(tx, context, 'member.photo.updated', 'member', id); return member(row, await phoneCountry(tx, context.gymId, [row.phone]));
+        await audit(tx, context, photoKey === null ? 'member.photo.removed' : 'member.photo.updated', 'member', id, undefined, { changeSource: source });
+        return member(row, await phoneCountry(tx, context.gymId, [row.phone]));
       });
     },
     /** Invalidates any unfinished attachment before storage retires its immutable key. */

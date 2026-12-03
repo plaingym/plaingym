@@ -20,6 +20,9 @@ import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/sta
 import { conflict, gymToday, knownMinor, usePortalContext, usePortalScope, type PortalScope } from './api.js';
 import { samePhoneAs, SmsConsentControls, type SamePhone } from '../../members/sms-consent.js';
 import { LeaderboardHiddenControl } from '../../members/leaderboard.js';
+import { resizeMemberPhoto } from '../../members/api.js';
+import { useDemoSandbox } from '../../demo/notice.js';
+import { ApiError } from '../../../lib/api.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/household:' + key, values);
 
@@ -82,6 +85,8 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
             </div>
             <Badge tone={member.status === 'active' ? 'success' : 'muted'}>{text('status_' + member.status)}</Badge>
           </div>
+          <MemberPhoto member={member} scope={scope} self={member.id === context.memberId} pending={pending}
+            start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />
           {member.emergencyContacts.length > 0 && <div className="text-sm"><p className="font-medium">{text('contacts')}</p>
             <ul className="space-y-1">{member.emergencyContacts.map((item, index) => <li key={index}>{item.name}
               {item.relationship && <span className="text-muted-foreground"> · {item.relationship}</span>} · {item.phone}{item.email && ` · ${item.email}`}</li>)}</ul></div>}
@@ -114,6 +119,55 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
     {editing && <EditMember key={editing.id} member={editing} scope={scope} pending={pendingMembers.has(editing.id)}
       start={() => startMemberAction(editing.id)} finish={() => finishMemberAction(editing.id)} close={() => setEditingId(null)} />}
   </PortalRecovery></Page>;
+}
+type PhotoStatus = 'photoSaved' | 'photoRemoved' | 'photoInvalid' | 'photoChanged' | 'photoFailed';
+/** Thrown in place of the resize's own error, so a file the browser can't read isn't mistaken for a failed request. */
+const unreadablePhoto = new Error('Unreadable photo');
+/**
+ * The member's photo and, for a member this login decides for (an adult themselves, the payer each child), a control to
+ * choose or remove it. The demo shows the control disabled; the server refuses there too.
+ */
+function MemberPhoto({ member, scope, self, pending, start, finish }: {
+  member: PortalMember; scope: PortalScope; self: boolean; pending: boolean; start(): boolean; finish(): void;
+}) {
+  const cache = useQueryClient(), demo = useDemoSandbox();
+  const [status, setStatus] = useState<PhotoStatus | null>(null);
+  const name = `${member.firstName} ${member.lastName}`, manageable = member.manageable === true;
+  if (!member.photoKey && !manageable) return null;
+  async function change(action: () => Promise<unknown>, done: PhotoStatus) {
+    if (!start()) return;
+    setStatus(null);
+    try {
+      await action();
+      await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
+      setStatus(done);
+    } catch (error) {
+      // A file the browser can't resize, or one the server refuses, is the file's fault; anything else (offline, a server error) may pass on retry.
+      setStatus(conflict(error) ? 'photoChanged' : error === unreadablePhoto || error instanceof ApiError && error.status === 400 ? 'photoInvalid' : 'photoFailed');
+    } finally { finish(); }
+  }
+  const disabled = pending || demo;
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-3">
+      {member.photoKey ? <img className="size-16 shrink-0 rounded-full object-cover" alt={text('photoAlt', { name })}
+        src={`/api/portal/members/${member.id}/photo?revision=${member.revision}`} />
+        : <p className="text-sm text-muted-foreground">{text('photoNone')}</p>}
+      {manageable && member.photoKey && <Button variant="outline" disabled={disabled}
+        onClick={() => void change(async () => scope.own(await scope.call(contracts.removeMemberPhoto, { revision: member.revision }, { memberId: member.id })), 'photoRemoved')}>
+        {text(self ? 'photoRemove' : 'photoRemoveFor', { name })}</Button>}
+    </div>
+    {manageable && <Label className="grid min-w-0 gap-2">{text(self ? 'photoUpload' : 'photoUploadFor', { name })}
+      <Input type="file" accept="image/jpeg,image/png,image/webp" className="min-w-0 py-2" disabled={disabled} onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (file) void change(async () => scope.own(await scope.call(contracts.uploadMemberPhoto,
+          { revision: member.revision, contentType: 'image/jpeg', base64: await resizeMemberPhoto(file).catch(() => { throw unreadablePhoto; }) }, { memberId: member.id })), 'photoSaved');
+      }} /></Label>}
+    {manageable && <p className="text-sm text-muted-foreground">{text(demo ? 'photoDemo' : 'photoHint')}</p>}
+    {!manageable && self && <p className="text-sm text-muted-foreground">{text('photoChildNote')}</p>}
+    {status && (status === 'photoSaved' || status === 'photoRemoved' ? <Alert role="status">{text(status)}</Alert>
+      : <Alert variant="error" role="alert">{text(status)}</Alert>)}
+  </div>;
 }
 /** Memberships are shown for reference; the gym makes every membership change. */
 function Memberships({ memberId, scope }: { memberId: string; scope: PortalScope }) {

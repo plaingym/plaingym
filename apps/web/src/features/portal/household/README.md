@@ -40,7 +40,15 @@ member row also has a **Hide from the leaderboard** switch (`leaderboard.tsx` in
 `features/members`, shared with the staff member page): an adult member sees it for
 themselves, a payer for every household member. It saves at once with the member's
 revision and is absent while the leaderboard is off.
-Each member's SMS consent controls, leaderboard switch and editor share one pending
+Each member row shows the member's photo, read from
+`/api/portal/members/{memberId}/photo`. Where the member read says `manageable`
+(an adult for themselves, the payer for each child), the row also has a file
+picker and **Remove photo**: the picked image is resized and re-encoded as JPEG
+with `resizeMemberPhoto` (`features/members/api.ts`, shared with the staff member
+page) and sent with the member's revision. A child's own login sees its photo with
+a note that the account holder manages it. In the demo the picker and button stay
+visible but disabled, with "Photo uploads are off in the demo".
+Each member's SMS consent controls, photo, leaderboard switch and editor share one pending
 flag. While either request and its refresh are pending, the other control is
 disabled and sends nothing; after a failure both are available again. The flag
 is per member, so another member's card and editor stay available. Saves still

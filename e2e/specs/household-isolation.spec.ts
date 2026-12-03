@@ -66,6 +66,8 @@ async function sweepPortal(own: Household, target: Household, sessionId: string,
   const bodies: Record<string, unknown> = {
     'PUT /api/portal/members/{memberId}/sms-consent': { revision: 1, kind: 'notices', consent: false },
     'PUT /api/portal/members/{memberId}/leaderboard': { revision: 1, hidden: true },
+    'POST /api/portal/members/{memberId}/photo': { revision: 1, contentType: 'image/png', base64: image },
+    'DELETE /api/portal/members/{memberId}/photo': { revision: 1 },
     'PATCH /api/portal/members/{memberId}': { revision: 1, firstName: 'Leaked' },
     'POST /api/portal/members/{memberId}/checkin-code': { revision: target.codeRevision },
     'POST /api/portal/members/{memberId}/bookings': { sessionId, allowWaitlist: true },
@@ -119,7 +121,8 @@ async function sweepReads(own: Household, target: Household) {
     expect(entry.path.endsWith('/receipt') ? [200, 404, 409, 503] : entry.path.includes('{') ? [200, 404, 503]
       : entry.path === '/api/portal/bookings' || entry.path.startsWith('/api/portal/waivers') || entry.path.startsWith('/api/portal/privates/') ? [200, 404] : [200, 503],
       `${key(entry)}: ${response.text}`).toContain(response.status);
-    if (response.status === 200 && !entry.path.includes('/bookings')) expect((response.body as { householdId: string }).householdId, key(entry)).toBe(own.householdId);
+    // A member's photo is image bytes, not a household answer.
+    if (response.status === 200 && !entry.path.includes('/bookings') && !entry.path.endsWith('/photo')) expect((response.body as { householdId: string }).householdId, key(entry)).toBe(own.householdId);
     for (const secret of secrets(target)) expect(response.text, `${key(entry)} leaks`).not.toContain(secret);
   }
 }

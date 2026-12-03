@@ -95,6 +95,7 @@ const memberRows: readonly [MemberPermission, readonly MemberRole[]][] = [
       'profile.read',
       'sms_consent.manage',
       'leaderboard.self',
+      'photo.self',
       'progress.read',
       'attendance.read',
       'checkin.manage',

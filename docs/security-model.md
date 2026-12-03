@@ -358,6 +358,7 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 | `profile.read` | yes | yes |
 | `sms_consent.manage` | yes | yes |
 | `leaderboard.self` | yes | yes |
+| `photo.self` | yes | yes |
 | `progress.read` | yes | yes |
 | `attendance.read` | yes | yes |
 | `checkin.manage` | yes | yes |
@@ -369,6 +370,25 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 | `waivers.household` | yes | |
 | `household.manage` | yes | |
 | `memberships.manage` | | |
+
+### Member photos
+
+Staff with `members.manage` upload and remove any member's photo; staff with
+`members.read` read it. In the portal, `photo.self` lets a login change a photo
+only for a member it decides for, checked after the household boundary: an adult
+for themselves, and the payer for each child of the household. Adulthood is the
+leaderboard's rule (a recorded date of birth of 18 or more in the gym's timezone;
+without one, a member linked to a payer login of the household or the household's
+only member). A payer's change to another adult's photo, whether or not that adult
+has a login, and a child's own login's change are 403; a member of another
+household is 404. A login reads the photo of any member it may read
+(`profile.read`), through `forHousehold`, as a private, uncached response. Both
+paths take PNG, JPEG or WebP by file signature, at most 512 KiB, store it under a
+new gym- and member-scoped key, check the member's revision, release the old file,
+and audit the change: uploads with their source (`staff` or `portal`), portal
+removals as `portal`, and a staff removal (the profile update clearing the photo)
+as a member update. The portal's profile edit never
+sets a photo key. Demo mode refuses portal uploads and removals.
 
 ### Display link
 

@@ -54,6 +54,8 @@ export const memberPermissions = {
   'profile.read': ['payer', 'member'],
   'sms_consent.manage': ['payer', 'member'],
   'leaderboard.self': ['payer', 'member'],
+  /** An adult's own photo, and a payer's for the household's children; the route checks which member. */
+  'photo.self': ['payer', 'member'],
   'progress.read': ['payer', 'member'],
   'attendance.read': ['payer', 'member'],
   'checkin.manage': ['payer', 'member'],

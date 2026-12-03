@@ -15,6 +15,11 @@ const person = (memberId: string, firstName: string, dateOfBirth: string | null)
   phone: '555-0100', sms: { phoneValid: false, phoneE164: null, notices: null, announcements: null }, dateOfBirth, photoKey: null, status: 'active', emergencyContacts: [{ name: 'Grandparent with a long name', relationship: null, phone: '555-0101' }], revision: 1 });
 // Jordan is an imported adult with no recorded birth date: shown, but the payer may not edit or sign for them.
 const people = [person(ids.payer, 'Pat', '1980-04-02'), person(ids.child, 'Kim', '2016-06-01'), person(ids.adult, 'Alex', '1990-01-01'), person(id(11), 'Jordan', null)];
+// Kim and Alex have photos. The payer decides photos for themselves, Kim and Jordan (undated, with no payer login of
+// their own); Alex decides only their own.
+const photos: Record<string, string> = { [ids.child]: 'gym/members/kim/1', [ids.adult]: 'gym/members/alex/1' };
+const portalPeople = (self: boolean) => people.map(member => ({ ...member, photoKey: photos[member.id] ?? null, manageable: self ? member.id === ids.adult : member.id !== ids.adult }));
+const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 const list = <T>(data: T[]) => ({ data, pagination: { limit: 100, offset: 0, total: data.length } });
 const invoice = (invoiceId: string, number: number, status: string, paidAt: string | null) => ({ id: invoiceId, number, kind: 'cycle', status, dueOn: '2026-10-20', amountCents: 12_500, currency: 'USD', paidAt });
 const template = { id: ids.template, name: 'Participation waiver and release of liability', kind: 'waiver', version: 3, body: 'I agree to the terms.\n'.repeat(20), retiredAt: null, createdAt: '2026-10-01T00:00:00.000Z' };
@@ -36,8 +41,8 @@ const api = (path: string): unknown => {
     { id: id(21), kind: 'tax', description: 'Sales tax', amountCents: 2500, currency: 'USD', quantity: 1, taxRateMillionths: 25_000, taxInclusive: false }] } };
   if (path === '/api/portal/payment-methods') return { data: [{ id: id(30), type: 'card', bankName: null, brand: 'visa', last4: '4242', expiryMonth: 4, expiryYear: 2029, isDefault: true }, { id: id(31), type: 'card', bankName: null, brand: null, last4: null, expiryMonth: null, expiryYear: null, isDefault: false }] };
   if (path === '/api/portal/household') return { data: { id: ids.household, name: 'Rivera household', email: 'payer@example.test', phone: null, sms: { phoneValid: false, phoneE164: null, notices: null }, address: { line1: '1 Main St', city: 'Springfield', countryCode: 'US' }, billingDay: 1, revision: 1 } };
-  if (path === '/api/portal/members') return list(people);
-  if (path === `/api/portal/members/${ids.adult}`) return { data: people[2] };
+  if (path === '/api/portal/members') return list(portalPeople(false));
+  if (path === `/api/portal/members/${ids.adult}`) return { data: portalPeople(true)[2] };
   if (path.endsWith('/memberships')) return list([{ id: id(40), memberId: ids.child, planId: id(41), status: 'active', interval: 'monthly', startsOn: '2026-01-01', nextDueOn: '2026-11-01', trialEndsOn: null, commitmentEndsOn: null, revision: 1 }]);
   if (path === '/api/portal/household/waivers/pending') return list([{ memberId: ids.child, template }, { memberId: ids.payer, template }, { memberId: id(11), template }]);
   if (path === '/api/portal/household/waivers') return list([signature]);
@@ -47,6 +52,7 @@ const api = (path: string): unknown => {
 };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (path.startsWith('/api/portal/members/') && path.endsWith('/photo')) { res.setHeader('Content-Type', 'image/png'); res.end(photo); return; }
   if (path.startsWith('/api/')) {
     // Every portal answer but the household lists names the household it was read for, as the server does.
     const answer = api(path), body = answer !== undefined && path.startsWith('/api/portal/') && path !== '/api/portal/households' ? { ...answer as object, householdId: ids.household } : answer;
@@ -102,6 +108,10 @@ try {
     await page.goto(origin + '/portal/household'); await expect(page.getByRole('heading', { name: 'Household contact details' })).toBeVisible();
     await page.getByRole('button', { name: 'Show memberships' }).nth(1).click(); await expect(page.getByText('Monthly membership')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(2);
+    // Photo pickers for the payer, Kim and Jordan; Alex's photo shows without one.
+    await expect(page.getByLabel(/^Choose a photo/)).toHaveCount(3);
+    await expect(page.getByRole('img', { name: 'Photo of Alex Rivera-Montgomery' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Kim Rivera-Montgomery\'s photo' })).toBeVisible();
     await check('household-payer');
     await page.getByRole('button', { name: 'Edit details' }).nth(1).click(); await expect(page.getByRole('dialog')).toBeVisible(); await check('edit-dialog');
     await page.getByRole('button', { name: 'Close' }).last().click();
@@ -166,7 +176,8 @@ try {
     await page.unroute('**/api/portal/members/*'); await page.unroute('**/api/portal/households');
     role = 'member';
     await page.goto(origin + '/portal/household'); await expect(page.getByRole('heading', { name: 'My profile' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(0); await check('household-member');
+    await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(0);
+    await expect(page.getByLabel('Choose a photo', { exact: true })).toBeVisible(); await check('household-member');
     await page.goto(origin + '/portal/waivers'); await expect(page.getByRole('button', { name: 'Review and sign' })).toBeVisible(); await check('waivers-member');
     if (width === 360) { await page.getByRole('button', { name: 'Menu' }).click(); await expect(page.getByRole('link', { name: 'Billing' })).toHaveCount(0); }
   }

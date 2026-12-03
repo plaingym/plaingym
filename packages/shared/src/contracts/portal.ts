@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { memberStatusSchema, classSessionStatusSchema, membershipStatusSchema, billingIntervalSchema,
   attendanceSourceSchema, classKindSchema, invoiceKindSchema, invoiceStatusSchema } from './states.js';
 import type { EndpointContract } from './definition.js';
-import { householdParamsSchema, householdUserParamsSchema, householdUserSchema, memberSmsSchema, householdSmsSchema, changeSmsConsentRequestSchema, changeHouseholdSmsConsentRequestSchema } from './members.js';
+import { householdParamsSchema, householdUserParamsSchema, householdUserSchema, memberSmsSchema, householdSmsSchema, changeSmsConsentRequestSchema, changeHouseholdSmsConsentRequestSchema, uploadMemberPhotoRequestSchema } from './members.js';
 import {
   amountCentsSchema, currencySchema, dateSchema, idSchema, instantSchema,
   listResponseSchema, paginationSchema, revisionSchema, taxRateMillionthsSchema,
@@ -46,9 +46,16 @@ export const portalMemberSchema = z.strictObject({
   emergencyContacts: z.array(portalEmergencyContactSchema),
   /** Kept off the gym's check-in leaderboard; changed through its own route under `leaderboard.self`. */
   leaderboardHidden: z.boolean().optional(),
+  /**
+   * Whether this login decides for this member: an adult for themselves, the payer for the household's children.
+   * The photo routes (`photo.self`) accept a change only when it is true.
+   */
+  manageable: z.boolean().optional(),
   revision: revisionSchema,
 });
 export const portalMemberResponseSchema = z.strictObject({ data: portalMemberSchema });
+/** Removes the member's photo; the revision is the member's, as for an upload. */
+export const portalRemoveMemberPhotoRequestSchema = z.strictObject({ revision: revisionSchema });
 export const portalMemberListResponseSchema = listResponseSchema(portalMemberSchema);
 // Payers edit household contacts and children's profiles; membership state and
 // check-in credentials are absent. A stale revision returns the shared conflict error.
@@ -199,6 +206,12 @@ export const portalSignedLinkResponseSchema = z.strictObject({ data: portalSigne
 // household endpoints require the payer grant. An ID outside the grant returns not_found, including another household's ID.
 // Every answer names the household it was read for (portalAnswerSchema). Booking endpoints and projections are owned by bookings.ts.
 export const portalContracts = {
+  /**
+   * An adult sets their own photo, the payer each child's, under the staff upload's file rules. The photo itself is read
+   * from `GET /api/portal/members/{memberId}/photo` (`profile.read`), a binary response outside these JSON contracts.
+   */
+  uploadMemberPhoto: { method: 'post', path: '/api/portal/members/{memberId}/photo', permission: { kind: 'member', capability: 'photo.self' }, params: portalMemberParamsSchema, body: uploadMemberPhotoRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
+  removeMemberPhoto: { method: 'delete', path: '/api/portal/members/{memberId}/photo', permission: { kind: 'member', capability: 'photo.self' }, params: portalMemberParamsSchema, body: portalRemoveMemberPhotoRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
   changeMemberSmsConsent: { method: 'put', path: '/api/portal/members/{memberId}/sms-consent', permission: { kind: 'member', capability: 'sms_consent.manage' }, params: portalMemberParamsSchema, body: changeSmsConsentRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
   changeHouseholdSmsConsent: { method: 'put', path: '/api/portal/household/sms-consent', permission: { kind: 'member', capability: 'household.manage' }, body: changeHouseholdSmsConsentRequestSchema, response: portalAnswerSchema(portalHouseholdResponseSchema) },
   context: { method: 'get', path: '/api/portal/context', permission: { kind: 'member', capability: 'profile.read' }, response: portalAnswerSchema(portalContextResponseSchema) },

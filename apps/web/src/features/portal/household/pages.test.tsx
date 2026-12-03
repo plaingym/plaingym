@@ -18,6 +18,12 @@ import { gymToday, knownMinor, needsGuardian, portalHouseholdKey, portalHousehol
 import { PortalRecoveryNotice } from './recovery.js';
 import { portalTestCache } from './test-cache.test-helper.js';
 
+/** Whether the page runs in a demo; jsdom has no canvas, so the photo resize answers a fixed JPEG body. */
+const demo = vi.hoisted(() => ({ sandbox: false }));
+vi.mock('../../demo/notice.js', async original => ({ ...await original<typeof import('../../demo/notice.js')>(), useDemoSandbox: () => demo.sandbox }));
+vi.mock('../../members/api.js', async original => ({ ...await original<typeof import('../../members/api.js')>(), resizeMemberPhoto: async () => 'cGhvdG8=' }));
+afterEach(() => { demo.sandbox = false; });
+
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const ids = { gym: id(1), user: id(2), household: id(3), payer: id(4), child: id(5), adult: id(6), invoice: id(7), paid: id(8), card: id(9), template: id(10), signature: id(11) };
 const payer: PortalContext = { role: 'payer', memberId: ids.payer };
@@ -31,7 +37,7 @@ const page = <T,>(data: T[]) => ({ data, pagination: { limit: 100, offset: 0, to
 const contactable = (member: ReturnType<typeof person>): PortalMember => ({ ...member, status: 'active', phone: '+12025550123',
   sms: { phoneValid: true, phoneE164: '+12025550123', notices: null, announcements: null } });
 function memberRow(name: string) {
-  const items = screen.getAllByRole('listitem').filter(item => within(item).queryByText(/Rivera$/));
+  const items = screen.getAllByRole('listitem').filter(item => within(item).queryAllByText(/Rivera$/).length > 0);
   // The row's leaderboard line may name the member too.
   return items.find(item => within(item).queryAllByText(new RegExp('^' + name)).length > 0)!;
 }
@@ -782,7 +788,7 @@ describe('portal household page', () => {
     await waitFor(() => expect(view.calls('PATCH', '/api/portal/household')).toHaveLength(1));
     expect(await screen.findByText('Saved.')).toBeDefined();
     expect(JSON.parse(String(view.calls('PATCH', '/api/portal/household')[0]![1]!.body))).toEqual({ phone: '555-0199', revision: 3 });
-    const items = screen.getAllByRole('listitem').filter(item => within(item).queryByText(/Rivera$/));
+    const items = screen.getAllByRole('listitem').filter(item => within(item).queryAllByText(/Rivera$/).length > 0);
     const row = (name: string) => items.find(item => within(item).queryByText(new RegExp('^' + name)))!;
     expect(within(row('Kim')).getByRole('button', { name: 'Edit details' })).toBeDefined();
     expect(within(row('Pat')).getByRole('button', { name: 'Edit details' })).toBeDefined();
@@ -994,6 +1000,76 @@ describe('portal household page', () => {
     expect(JSON.parse(String(view.calls('PUT', endpoint)[0]![1]!.body))).toEqual({ hidden: true, revision: 1 });
     expect(await within(memberRow('Kim')).findByText('Kim Rivera is hidden from the gym\'s check-in leaderboard.')).toBeDefined();
     expect(within(memberRow('Kim')).getByRole('button', { name: 'Show on the leaderboard' })).toBeDefined();
+  });
+  it('lets a payer upload and remove a child\'s photo, and shows another adult\'s photo without the control', async () => {
+    const endpoint = `/api/portal/members/${ids.child}/photo`;
+    let kim: PortalMember = { ...people[1]!, manageable: true } as PortalMember;
+    const view = mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([{ ...people[0]!, manageable: true }, kim, { ...people[2]!, photoKey: 'gym/members/alex/1', manageable: false }]);
+      if (path === endpoint && init?.method === 'POST') { kim = { ...kim, photoKey: 'gym/members/kim/1', revision: 2 }; return { data: kim }; }
+      if (path === endpoint && init?.method === 'DELETE') { kim = { ...kim, photoKey: null, revision: 3 }; return { data: kim }; }
+      return undefined;
+    }, { context: payer });
+    await screen.findByText('Kim Rivera');
+    const user = userEvent.setup();
+    expect(within(memberRow('Pat')).getByLabelText('Choose a photo')).toBeDefined();
+    const alex = within(memberRow('Alex'));
+    expect(alex.getByRole('img', { name: 'Photo of Alex Rivera' }).getAttribute('src')).toBe(`/api/portal/members/${ids.adult}/photo?revision=1`);
+    expect(alex.queryByLabelText(/^Choose a photo/)).toBeNull();
+    expect(alex.queryByRole('button', { name: /photo/ })).toBeNull();
+    expect(within(memberRow('Kim')).getByText('No photo yet.')).toBeDefined();
+    await user.upload(within(memberRow('Kim')).getByLabelText('Choose a photo for Kim Rivera'), new File(['x'], 'kim.png', { type: 'image/png' }));
+    await waitFor(() => expect(view.calls('POST', endpoint)).toHaveLength(1));
+    expect(JSON.parse(String(view.calls('POST', endpoint)[0]![1]!.body))).toEqual({ revision: 1, contentType: 'image/jpeg', base64: 'cGhvdG8=' });
+    expect(await within(memberRow('Kim')).findByText('Photo saved.')).toBeDefined();
+    expect(within(memberRow('Kim')).getByRole('img', { name: 'Photo of Kim Rivera' })).toBeDefined();
+    await user.click(within(memberRow('Kim')).getByRole('button', { name: 'Remove Kim Rivera\'s photo' }));
+    await waitFor(() => expect(view.calls('DELETE', endpoint)).toHaveLength(1));
+    expect(JSON.parse(String(view.calls('DELETE', endpoint)[0]![1]!.body))).toEqual({ revision: 2 });
+    expect(await within(memberRow('Kim')).findByText('Photo removed.')).toBeDefined();
+    expect(within(memberRow('Kim')).queryByRole('img')).toBeNull();
+  });
+  it('explains a refused or stale photo upload', async () => {
+    const endpoint = `/api/portal/members/${ids.child}/photo`;
+    let status = 400;
+    mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([{ ...people[1]!, manageable: true }]);
+      if (path === endpoint && init?.method === 'POST') {
+        if (status === 0) throw new TypeError('Failed to fetch');
+        return Response.json({ error: { code: status === 409 ? 'conflict' : 'invalid_request', message: 'No' } }, { status });
+      }
+      return undefined;
+    }, { context: payer });
+    const user = userEvent.setup(), input = await screen.findByLabelText('Choose a photo for Kim Rivera');
+    await user.upload(input, new File(['x'], 'kim.png', { type: 'image/png' }));
+    expect(await screen.findByText('Choose a JPEG, PNG or WebP image of at most 10 MB.')).toBeDefined();
+    status = 409;
+    await user.upload(input, new File(['x'], 'kim.png', { type: 'image/png' }));
+    expect(await screen.findByText('This profile was changed somewhere else. Reload the page and try again.')).toBeDefined();
+    // A request that never reached the server is worth retrying with the same file.
+    status = 0;
+    await user.upload(input, new File(['x'], 'kim.png', { type: 'image/png' }));
+    expect(await screen.findByText('We couldn\'t change the photo. Try again.')).toBeDefined();
+  });
+  it('shows a child\'s own login its photo without the control', async () => {
+    const child: PortalContext = { role: 'member', memberId: ids.child };
+    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.child}` ? { data: { ...people[1], photoKey: 'gym/members/kim/1', manageable: false } } : undefined, { context: child });
+    expect(await screen.findByRole('img', { name: 'Photo of Kim Rivera' })).toBeDefined();
+    expect(screen.getByText('Your household\'s account holder manages your photo.')).toBeDefined();
+    expect(screen.queryByLabelText(/^Choose a photo/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /photo/ })).toBeNull();
+  });
+  it('shows the photo control disabled in the demo and sends nothing', async () => {
+    demo.sandbox = true;
+    const view = mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: { ...people[2], photoKey: 'gym/members/alex/1', manageable: true } } : undefined, { context: adult });
+    const input = await screen.findByLabelText('Choose a photo');
+    expect((input as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Remove photo' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Photo uploads are off in the demo')).toBeDefined();
+    await userEvent.setup().upload(input, new File(['x'], 'alex.png', { type: 'image/png' }));
+    expect(view.calls('POST', `/api/portal/members/${ids.adult}/photo`)).toEqual([]);
   });
   it('shows an adult member their own hidden choice', async () => {
     mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: { ...people[2], leaderboardHidden: true } } : undefined, { context: adult, leaderboard: true });

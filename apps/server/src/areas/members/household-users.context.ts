@@ -36,6 +36,23 @@ export function createMemberHouseholdContext(scope = forGym): MemberHouseholdCon
   };
 }
 
+/** What the leaderboard's adulthood rule needs for members without a recorded birth date. */
+export interface HouseholdAdultFacts {
+  /** Members a payer login of the household is linked to. */
+  readonly payerMemberIds: ReadonlySet<string>;
+  /** The household's members that aren't erased. */
+  readonly memberIds: ReadonlySet<string>;
+}
+/** Authorization snapshot only: the household's payer-linked members and its current members, for the adulthood rule. */
+export function createHouseholdAdultFacts(scope = forGym) {
+  return (gymId: string, householdId: string): Promise<HouseholdAdultFacts> => scope(gymId, async tx => {
+    const payers = await tx.select({ memberId: householdUsers.memberId }).from(householdUsers)
+      .where(and(eq(householdUsers.householdId, householdId), eq(householdUsers.scope, 'payer')));
+    const current = await tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, householdId), isNull(members.anonymizedAt)));
+    return { payerMemberIds: new Set(payers.flatMap(row => row.memberId ? [row.memberId] : [])), memberIds: new Set(current.map(row => row.id)) };
+  });
+}
+
 type Login = typeof householdUsers.$inferSelect;
 const usable = (login: Login) => login.scope === 'payer' || (login.scope === 'member' && Boolean(login.memberId));
 function memberPrincipal(gymId: string, userId: string, login: Login): Principal {

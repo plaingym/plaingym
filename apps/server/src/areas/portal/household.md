@@ -50,8 +50,45 @@ event with the member's user ID.
 
 Membership state, the billing day, family discount, status, email preferences,
 medical notes and check-in credentials are not editable here: the request
-schemas reject those fields and no portal route changes a membership. Photos are
-managed by the gym; an update may only repeat the current photo key.
+schemas reject those fields and no portal route changes a membership. A profile
+update may only repeat the current photo key; photos change through their own
+routes (below).
+
+## Photos
+
+`POST /api/portal/members/{memberId}/photo` (`{ revision, contentType, base64 }`)
+uploads or replaces a member's photo, and `DELETE` on the same path
+(`{ revision }`) removes it. Both use `photo.self` and the manage check: an adult
+decides for themselves only, and the payer for each child of the household. A
+payer's request for another adult, with or without a login of their own, and a
+child's own login's request are 403; a member outside the login's scope is 404.
+`managesMember` and `householdAdult` in `household.ts` hold the rule, which the
+service's `requireManaged` applies after the household check. Adulthood is the
+leaderboard's rule: a recorded date of birth decides (18 or older in the gym's
+timezone); without one, a member is an adult when a payer login of the household
+is linked to them or they are the household's only member, so an undated member
+in a larger household with no payer login of their own is managed by the payer.
+The household facts the rule needs come from `createHouseholdAdultFacts`
+(`areas/members/household-users.context.ts`), an authorization read like the
+login context.
+
+Uploads keep the staff upload's file rules (`validatePhoto`: PNG, JPEG or WebP
+by its signature, at most 512 KiB; the page resizes with `resizeMemberPhoto`
+first) and its storage path (`createMemberPhotoService`): the member's revision is
+checked, the old file is released, and each upload or removal writes
+`member.photo.updated` or `member.photo.removed` with `changeSource: 'portal'`. A
+wrong type or an oversized file is 400, a stale revision 409. In the demo the
+gym's uploads are `DemoUploads`, so both routes answer 403 before the file is
+examined. Until the runtime calls `configurePortalPhotos({ uploadsFor })` the
+routes answer 503.
+
+`GET /api/portal/members/{memberId}/photo` (`profile.read`) returns the image
+bytes of a member the login may read, through `forHousehold`, with
+`Cache-Control: private, no-store`; it is declared in `household.routes.ts`
+rather than as a JSON contract. A child's own login sees its photo this way, and
+the page shows it without the control. Member reads (`profile` and the payer's
+list) carry `manageable`, the manage check's answer for the login, so the page
+offers the control only where the server accepts it; photo answers set it too.
 
 A contact saved by staff without a relationship is shown as `-`, because the
 portal contract requires a relationship; saving `-` stores no relationship.
