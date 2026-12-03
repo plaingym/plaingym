@@ -47,9 +47,15 @@ or other gym's key is not found. `screen.routes.ts` serves, with no sign-in and 
 The display link's timer page and its run action live in `areas/displays/timers.routes.ts` and render the same
 page with `runPath`, which adds Start, Pause, Resume and Reset.
 
-`screen.browser.ts` is plain browser JavaScript in a string, with no build step. It carries its own copy of the
-phase arithmetic (`timerPhaseSource`); `screen.browser.test.ts` checks the copy against `timerPhaseAt` over every
-kind of timer and moment, so change both together. The script reads the state each second while the page is
+`screen.browser.ts` is the script's source, and takes the phase from the same `timerPhaseAt`. `screen.build.mjs`
+bundles the two, with no other code (the build test fails on any other input, so other imports there must be types),
+into `timer-screen.js`. `pnpm build` and `pnpm dev` make it with the signed-link assets (`buildLinkAssets`,
+`public/links/README.md`), and the app reads `./public/timer-screen.js` from the server's working directory once per
+process: a missing file is logged and answers 503. `screen.browser.test.ts` runs the cases against the built bundle.
+After changing the script or the phase rule, rebuild (`node apps/server/src/areas/timers/screen.build.mjs
+apps/server/public` for a development server) and restart.
+
+The script reads the state each second while the page is
 visible, keeps the server-minus-device clock offset of the quickest of its last ten reads, redraws five times a
 second, plays Web Audio beeps only after the first tap, holds a wake lock, offers full screen, and posts run
 actions without cookies. On the demo showcase's read-only refusal (`demo_showcase_read_only`) it runs the

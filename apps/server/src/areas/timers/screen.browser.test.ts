@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createTranslator } from '@plaingym/shared';
 import type { TimerState } from '@plaingym/shared/contracts';
-import { timerPhaseAt, timerTotalSeconds, timerElapsedMs, type TimerRunState, type TimerShape } from '@plaingym/shared/timer-phase';
+import type { TimerShape } from '@plaingym/shared/timer-phase';
 import { showcaseReason } from '../../demo/guard.js';
-import { showcaseReadOnlyReason, timerLinkCheckIntervalMs, timerPhaseSource, timerScreenBrowserScript } from './screen.browser.js';
+import { showcaseReadOnlyReason, timerLinkCheckIntervalMs } from './screen.browser.js';
 import { timerScreenPage } from './screen.page.js';
 import messages from '../../../../../locales/en/timers/screen.json' with { type: 'json' };
+
+// The cases run the script as the app serves it: the bundle `screen.build.mjs` writes. It runs in its own process,
+// since esbuild doesn't run inside the jsdom environment.
+let script = '';
+beforeAll(() => {
+  const directory = mkdtempSync(join(tmpdir(), 'plaingym-timer-browser-'));
+  try {
+    execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'screen.build.mjs'), directory]);
+    script = readFileSync(join(directory, 'timer-screen.js'), 'utf8');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
 
 const t = createTranslator({ 'timers/screen': messages });
 const serverNow = Date.parse('2026-12-02T18:00:00Z');
@@ -33,7 +49,7 @@ function load(state: TimerState, options: { controls?: boolean; error?: number; 
   answer = options.server ?? (() => ({ status: 200, body: { data: { ...current, serverTime: serverTime() } } }));
   document.documentElement.innerHTML = timerScreenPage({ gymName: 'Harbour Gym', state, statePath: '/timer/k/state', t,
     ...(options.controls ? { runPath: '/display/token/timers/k/run', hubPath: '/display/token' } : {}) });
-  new Function(timerScreenBrowserScript)();
+  new Function(script)();
   return { set(next: TimerState) { current = next; } };
 }
 const text = (selector: string) => document.querySelector(selector)!.textContent;
@@ -68,28 +84,6 @@ afterEach(() => {
   listeners = [];
   Reflect.deleteProperty(document, 'addEventListener');
   document.documentElement.innerHTML = '';
-});
-
-describe("the script's phase arithmetic", () => {
-  it('gives the same phase as the shared one for every kind of timer and moment', () => {
-    const copy = new Function(`${timerPhaseSource}; return { phaseAt, totalSeconds, elapsedAt };`)() as {
-      phaseAt: typeof timerPhaseAt; totalSeconds: typeof timerTotalSeconds; elapsedAt: typeof timerElapsedMs };
-    const start = Date.parse('2026-12-02T18:00:00Z');
-    let compared = 0;
-    for (const rounds of [1, 3]) for (const prepSeconds of [0, 10]) for (const restSeconds of [0, 15]) for (const warningSeconds of [0, 5]) {
-      const timer = { rounds, roundSeconds: 20, restSeconds, prepSeconds, warningSeconds };
-      const runs: TimerRunState[] = [{ status: 'idle', startedAt: null, elapsedMs: 0 },
-        { status: 'running', startedAt: new Date(start).toISOString(), elapsedMs: 0 },
-        { status: 'running', startedAt: start, elapsedMs: 7_250 }, { status: 'paused', startedAt: null, elapsedMs: 31_500 }];
-      expect(copy.totalSeconds(timer)).toBe(timerTotalSeconds(timer));
-      for (const run of runs) for (let at = start - 2_000; at <= start + (timerTotalSeconds(timer) + 3) * 1000; at += 250) {
-        expect(copy.phaseAt(timer, run, at)).toEqual(timerPhaseAt(timer, run, at));
-        expect(copy.elapsedAt(timer, run, at)).toBe(timerElapsedMs(timer, run, at));
-        compared++;
-      }
-    }
-    expect(compared).toBeGreaterThan(1000);
-  });
 });
 
 describe('the timer screen', () => {

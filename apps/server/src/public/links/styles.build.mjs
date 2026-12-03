@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildTimerScreenScript } from '../../areas/timers/screen.build.mjs';
 
 /** Core public pages, feature modules (the website), the demo's public copy prompt and the gym's display and timer screens
  * share this stylesheet. */
@@ -31,9 +32,11 @@ export async function buildLinkStyles(destination, files) {
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, compiler.build(candidates));
 }
-/** @param {string} destination */
+/** The shared public stylesheet and the public pages' browser scripts: signed links' and the timer screen's.
+ * @param {string} destination */
 export async function buildLinkAssets(destination) {
   await buildLinkStyles(join(destination, 'links.css'));
+  await buildTimerScreenScript(destination);
   const result = await build({ stdin: { contents: 'import { linkBrowser } from "./browser.ts"; linkBrowser();',
     resolveDir: dirname(fileURLToPath(import.meta.url)), sourcefile: 'signed-link-client.ts' },
     bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', legalComments: 'eof' });

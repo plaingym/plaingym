@@ -32,7 +32,7 @@ a DNS-only record: any other proxy fails the installer's DNS check.
    used to get past Cloudflare's cache to your server. A few pages the app builds itself,
    such as the website's theme stylesheet, take a version query and are answered by their
    own routes. Files outside `/assets/` keep their names across updates (today the app's
-   `index.html`, `links.css` and `links.js`), so the app serves them `no-cache`:
+   `index.html`, `links.css`, `links.js` and `timer-screen.js`), so the app serves them `no-cache`:
    Cloudflare asks the server for each one, and the rate-limiting rule above counts those
    requests.
    The current build serves the same HTML for admin, portal and kiosk: each shell loads

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -15,8 +18,9 @@ import { authorize } from '../staff/auth.permissions.js';
 import { createTimerRuns } from './run.js';
 import { clockText, createTimerScreens } from './screen.js';
 import { timerScreenScriptPath } from './screen.page.js';
-import { createTimerScreenRoutes, timerStateLimit } from './screen.routes.js';
-import { timerScreenBrowserScript } from './screen.browser.js';
+import { createTimerScreenRoutes, timerScreenScriptFile, timerStateLimit } from './screen.routes.js';
+import { buildTimerScreenScript } from './screen.build.mjs';
+import { cachedLinkAsset } from '../../public/links/assets.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-02T18:00:00Z');
 const shape = { rounds: 3, roundSeconds: 180, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 };
@@ -25,7 +29,7 @@ async function gym(name = 'Harbour Gym') {
   const timer = await factory('roundTimers', gymId, { name: 'Evening rounds', ...shape });
   return { gymId, key: timer.publicKey as string };
 }
-function server(gymId: string, options: { stateLimit?: number; principal?: Principal } = {}) {
+function server(gymId: string, options: { stateLimit?: number; principal?: Principal; script?: () => Promise<string> } = {}) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
     ctx.set('context', { gym: { gymId, timezone: 'UTC', enabledModules: new Set() }, principal: options.principal ?? { kind: 'anonymous' }, clock,
@@ -33,7 +37,7 @@ function server(gymId: string, options: { stateLimit?: number; principal?: Princ
     await next();
   });
   app.onError(errorHandler);
-  const routes = createTimerScreenRoutes({ scope: db.forGym, clock,
+  const routes = createTimerScreenRoutes({ scope: db.forGym, clock, ...(options.script ? { script: options.script } : {}),
     ...(options.stateLimit ? { stateLimit: rateLimit({ limit: options.stateLimit }) } : {}) });
   createServerRegistry({ routes }).mount(app, authorize, () => new Set());
   return app;
@@ -134,12 +138,18 @@ describe('the timer state', () => {
 });
 
 describe('the timer screen script', () => {
-  it('is served as JavaScript, never cached', async () => {
-    const g = await gym(), response = await server(g.gymId).request(timerScreenScriptPath);
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
-    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(await response.text()).toBe(timerScreenBrowserScript);
+  it('serves the built script as JavaScript, never cached', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'plaingym-timer-screen-'));
+    try {
+      await buildTimerScreenScript(directory);
+      const file = join(directory, basename(timerScreenScriptFile));
+      const g = await gym(), response = await server(g.gymId, { script: cachedLinkAsset(file) }).request(timerScreenScriptPath);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+      privateHeaders(response);
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(await response.text()).toBe(await readFile(file, 'utf8'));
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });
 

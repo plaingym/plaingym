@@ -270,7 +270,8 @@ The public-area barrel includes these routes. The runtime calls
   an explicit 503; build the files and restart the server to retry.
 
 `pnpm build` calls `buildLinkAssets` from `styles.build.mjs` after the web build,
-writing into `apps/web/dist` before copying public assets into the image. The
+writing into `apps/web/dist` before copying public assets into the image. It also
+makes the timer screen's script, `timer-screen.js` (`areas/timers/README.md`). The
 asset-only command from the repository root is:
 
 ```sh

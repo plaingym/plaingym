@@ -26,6 +26,8 @@ const sourceScanningTests = [
   'apps/server/src/areas/imports/export.catalog.test.ts',
   'apps/server/src/areas/reports/local-midnight.test.ts',
   'apps/server/src/areas/settings/go-live.inventory.test.ts',
+  'apps/server/src/areas/timers/screen.browser.test.ts',
+  'apps/server/src/areas/timers/screen.build.test.ts',
   'apps/server/src/areas/waivers/pdf.test.ts',
   'apps/server/src/core/cloudflare.test.ts',
   'apps/server/src/core/registry.test.ts',

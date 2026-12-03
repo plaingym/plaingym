@@ -8,10 +8,14 @@ import { setPolicy } from '../../core/csp.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createSettingsService } from '../settings/settings.js';
+import { cachedLinkAsset } from '../../public/links/assets.js';
 import { createTimerScreens, type TimerScreens } from './screen.js';
 import { timerScreenScriptPath, timerScreenDirectives, timerScreenPage } from './screen.page.js';
-import { timerScreenBrowserScript } from './screen.browser.js';
 import messages from '../../../../../locales/en/timers/screen.json' with { type: 'json' };
+
+/** The built screen script (`screen.build.mjs`), read from the server's working directory once per process. */
+export const timerScreenScriptFile = './public/timer-screen.js';
+const builtScript = cachedLinkAsset(timerScreenScriptFile);
 
 export const timerScreenTranslator = createTranslator({ 'timers/screen': messages });
 /** The public timer page's path for a key. */
@@ -44,6 +48,8 @@ export interface TimerScreenRouteOptions {
   readonly t?: Translator;
   /** The per-address limit on state reads; `timerStateLimit` a minute by default. */
   readonly stateLimit?: MiddlewareHandler<RequestEnvironment>;
+  /** Reads the page's script; the built `timerScreenScriptFile` by default. */
+  readonly script?: () => Promise<string>;
 }
 
 /**
@@ -57,9 +63,9 @@ export function createTimerScreenRoutes(options: TimerScreenRouteOptions = {}): 
   const { state } = timerScreenContracts;
   return [
     route({ method: 'get', path: timerScreenScriptPath, permission: { kind: 'public' }, middleware: timerScreenHeaders,
-      responses: { 200: { description: 'Timer screen script' } } }, (c) => {
+      responses: { 200: { description: 'Timer screen script' } } }, async (c) => {
       c.header('Content-Type', 'text/javascript; charset=utf-8');
-      return c.body(timerScreenBrowserScript);
+      return c.body(await (options.script ?? builtScript)());
     }),
     route({ method: 'get', path: '/timer/{key}', permission: { kind: 'public' }, middleware: timerScreenHeaders,
       request: { params: state.params }, responses: { 200: { description: 'Timer screen' }, 404: { description: 'No such timer' } } }, async (c) => {
