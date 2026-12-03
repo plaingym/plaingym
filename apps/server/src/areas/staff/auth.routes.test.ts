@@ -103,7 +103,7 @@ it('lets front desk read bootstrap billing fields and plan names and create a ca
   const response = await server.request('/api/auth/bootstrap');
   expect(response.status).toBe(200);
   const bootstrap = shellBootstrapResponseSchema.parse(await response.json()).data;
-  expect(bootstrap.gym).toEqual({ id: f.gymId, name: 'Test Gym', timezone: 'America/Vancouver', currency: 'CAD', enabledModules: [] });
+  expect(bootstrap.gym).toEqual({ id: f.gymId, name: 'Test Gym', timezone: 'America/Vancouver', currency: 'CAD', enabledModules: [], leaderboardEnabled: false });
   expect(bootstrap.session?.roles).toEqual(['front_desk']);
   expect((await server.request('/api/settings')).status).toBe(403);
   const plans = await server.request('/api/billing/plans');

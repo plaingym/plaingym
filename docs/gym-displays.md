@@ -52,8 +52,20 @@ revision, so a change made from two places at once is refused for the later one,
 
 ## Hiding a member from the leaderboard
 
-Every member has a hidden-from-the-leaderboard flag, off for everyone. Staff who manage members can set it with
-the member update (`leaderboardHidden`).
+Every member has a hidden-from-the-leaderboard flag, off for everyone. A hidden member is left off the leaderboard
+entirely (the members after them move up); their check-ins are still recorded as usual.
+
+* **Staff** who manage members (`members.manage`) use **Hide from the leaderboard** on the member page, which
+  saves at once through the member update (`leaderboardHidden`). The member read shows the flag.
+* **In the portal**, while the gym's leaderboard is on, each member row on the household page has the same switch
+  (`PUT /api/portal/members/{memberId}/leaderboard`, member permission `leaderboard.self`): a member changes it for
+  themselves, and a payer for any member of the household. Another member's or another household's ID answers not
+  found. The switch isn't shown while the leaderboard is off. The portal reads the gym's switch from the bootstrap
+  (`leaderboardEnabled`), which tells it only to a signed-in login.
+
+Each change writes a `member.leaderboard_hidden_changed` audit row naming where it was made (`staff` or `portal`);
+saving the same choice again writes no such row (in the portal, nothing at all; a staff member update still
+counts as an update). The flag is part of the gym's data export (`members.leaderboard_hidden`).
 
 ## Documents
 

@@ -4,7 +4,7 @@ import { PortalRecovery } from './recovery.js';
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import { useDraft } from '../../../lib/use-draft.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { portalContracts as contracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
+import { portalContracts as contracts, portalLeaderboardContracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { t } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
@@ -19,6 +19,7 @@ import { Badge, StackedItem, StackedList } from '../../../components/ui/table.js
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { conflict, gymToday, knownMinor, usePortalContext, usePortalScope, type PortalScope } from './api.js';
 import { samePhoneAs, SmsConsentControls, type SamePhone } from '../../members/sms-consent.js';
+import { LeaderboardHiddenControl } from '../../members/leaderboard.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/household:' + key, values);
 
@@ -30,7 +31,7 @@ export function PortalHousehold() {
 }
 function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope: PortalScope }) {
   const bootstrap = useBootstrap(), cache = useQueryClient(), { ready, own } = scope, payer = context.role === 'payer';
-  const gymName = bootstrap.data?.gym.name ?? '';
+  const gymName = bootstrap.data?.gym.name ?? '', leaderboardOn = bootstrap.data?.gym.leaderboardEnabled === true;
   const [editingId, setEditingId] = useState<string | null>(null), [saved, setSaved] = useState<'saved' | 'unchanged' | null>(null);
   // One pending flag per member, shared by their consent controls and editor. The ref guards
   // handlers before React Query publishes the new pending state.
@@ -91,6 +92,16 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
               if (!startMemberAction(member.id)) return;
               try {
                 own(await scope.call(contracts.changeMemberSmsConsent, { kind, consent, revision: member.revision }, { memberId: member.id }));
+                await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
+              } finally { finishMemberAction(member.id); }
+            }}/>}
+          {/* A member hides themselves, a payer any member of the household; offered only while the gym shows its leaderboard. */}
+          {leaderboardOn && <LeaderboardHiddenControl hidden={member.leaderboardHidden ?? false} disabled={pending}
+            name={member.id === context.memberId ? undefined : `${member.firstName} ${member.lastName}`}
+            onChange={async hidden => {
+              if (!startMemberAction(member.id)) return;
+              try {
+                own(await scope.call(portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision }, { memberId: member.id }));
                 await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
               } finally { finishMemberAction(member.id); }
             }}/>}

@@ -45,6 +45,14 @@ own number is also their household's billing phone, the staff and portal panels
 each say so with the other record's notices consent; consent stays with each
 record.
 
+`leaderboardHidden` keeps a member's name off the gym's check-in leaderboard. Staff
+member reads report it, and staff with `members.manage` change it through the member
+update (`PATCH /api/members/{memberId}`). The portal changes it through
+`changeMemberLeaderboardHidden`, after the household check (`areas/portal/household.md`).
+Either way a change writes `member.leaderboard_hidden_changed` with the old and new
+value and `changeSource` (`staff` or `portal`), beside the update's own
+`member.updated`; an unchanged value writes no such audit.
+
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;
 `memberIds` and `householdIds` identify whom the notice covers. Pass the separate

@@ -35,7 +35,12 @@ an existing consent while the phone has unsaved edits. Both billing-phone consen
 actions are disabled during a household contact save or a discard refresh.
 Contact Save and Discard edits are disabled while a billing-phone consent
 change and its refresh are pending.
-Each member's SMS consent controls and that member's editor share one pending
+While the bootstrap says the gym's leaderboard is on (`leaderboardEnabled`), each
+member row also has a **Hide from the leaderboard** switch (`leaderboard.tsx` in
+`features/members`, shared with the staff member page): an adult member sees it for
+themselves, a payer for every household member. It saves at once with the member's
+revision and is absent while the leaderboard is off.
+Each member's SMS consent controls, leaderboard switch and editor share one pending
 flag. While either request and its refresh are pending, the other control is
 disabled and sends nothing; after a failure both are available again. The flag
 is per member, so another member's card and editor stay available. Saves still

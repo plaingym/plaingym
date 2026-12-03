@@ -1,0 +1,13 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Leaderboard",
+  "shown_own": "Your first name and last initial can appear on the gym's check-in leaderboard.",
+  "hidden_own": "You are hidden from the gym's check-in leaderboard.",
+  "shown_other": "{name} can appear on the gym's check-in leaderboard.",
+  "hidden_other": "{name} is hidden from the gym's check-in leaderboard.",
+  "hide": "Hide from the leaderboard",
+  "show": "Show on the leaderboard",
+  "memberNote": "Check-ins are still recorded as usual; a hidden member is left off the gym's leaderboard.",
+  "staffNote": "Applies while the gym shows its leaderboard. Members and payers can change it in the portal too.",
+  "failed": "The leaderboard choice could not be saved. Reload and try again."
+}

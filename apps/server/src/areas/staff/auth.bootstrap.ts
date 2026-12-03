@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import { forGym, householdUsers, members, staffProfiles } from '@plaingym/db';
+import { displaySettings, forGym, householdUsers, members, staffProfiles } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { shellContracts, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { route } from '../../core/registry.js';
@@ -31,7 +31,7 @@ export function createAuthBootstrapRoutes(options: {
   }, async (context) => {
     const { gym, principal } = context.get('context');
     const details = await settings.get(gym.gymId);
-    let session: ShellBootstrap['session'] = null;
+    let session: ShellBootstrap['session'] = null, leaderboardEnabled: boolean | undefined;
     if (principal.kind === 'staff' || principal.kind === 'member') {
       const principalGym = principal.kind === 'staff' ? principal.gymId : principal.scope.gymId;
       if (principalGym !== gym.gymId) throw new AppError('forbidden', 'Authentication gym mismatch');
@@ -51,6 +51,9 @@ export function createAuthBootstrapRoutes(options: {
           && (!portal || link.householdId === portal.householdId) && (!portal?.memberId || link.memberId === portal.memberId));
         // Without a request session there is no login name either: the shell shows its generic label, never the user ID.
         const displayName = [profile?.name, linked && `${linked.firstName} ${linked.lastName}`, loginName].map(value => value?.trim()).find(Boolean) ?? null;
+        // Whether the leaderboard is on is told only to a signed-in login, whose portal offers its hide switch.
+        const [display] = await tx.select({ leaderboardEnabled: displaySettings.leaderboardEnabled }).from(displaySettings).limit(1);
+        leaderboardEnabled = display?.leaderboardEnabled ?? false;
         return { userId: principal.userId, staffProfileId: profile?.id ?? null, displayName, roles: principal.kind === 'staff' ? [...principal.roles] : [], member: links.length > 0 };
       });
     }
@@ -58,6 +61,6 @@ export function createAuthBootstrapRoutes(options: {
     context.header('Cache-Control', 'no-store');
     context.header('Vary', 'Cookie');
     return context.json({ data: { gym: { id: gym.gymId, name: details.name, timezone: gym.timezone, currency: details.currency, enabledModules: [...gym.enabledModules].sort(),
-      ...(details.address.country ? { country: details.address.country } : {}) }, session, login } }, 200);
+      ...(details.address.country ? { country: details.address.country } : {}), ...(leaderboardEnabled === undefined ? {} : { leaderboardEnabled }) }, session, login } }, 200);
   })];
 }

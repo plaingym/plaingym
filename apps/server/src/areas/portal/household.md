@@ -14,6 +14,15 @@ a household selector. Both cross the household boundary before any write.
 Changing a phone clears its consents atomically. The screen explains why an
 invalid phone cannot be opted in; each choice can be withdrawn in one tap.
 
+`PUT /api/portal/members/{memberId}/leaderboard` (`{ hidden, revision }`) keeps a
+member off the gym's check-in leaderboard or puts them back. It uses
+`leaderboard.self`: a member acts for themselves, and a payer for any member of the
+household, adults included. It crosses the household boundary before the members
+service writes the flag with the revision check and a
+`member.leaderboard_hidden_changed` audit (`changeSource: 'portal'`); the same choice
+again writes nothing. Member reads report `leaderboardHidden` from the household
+query.
+
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route
 declares its member permission, `createPortalAuthorization` reloads the login's

@@ -38,7 +38,7 @@ const memberFields = { id: members.id, householdId: members.householdId, firstNa
   smsAnnouncementsConsentAt: members.smsAnnouncementsConsentAt, smsAnnouncementsConsentSource: members.smsAnnouncementsConsentSource,
   lastName: members.lastName, email: members.email, phone: members.phone, photoKey: members.photoKey,
   dateOfBirth: members.dateOfBirth, status: members.status, emergencyContacts: members.emergencyContacts,
-  emailOptOut: members.emailOptOut, emailDeliverable: members.emailDeliverable,
+  emailOptOut: members.emailOptOut, emailDeliverable: members.emailDeliverable, leaderboardHidden: members.leaderboardHidden,
   anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
 const householdFields = { id: households.id, name: households.name, email: households.email,
   phoneE164: households.phoneE164, smsNoticesConsentAt: households.smsNoticesConsentAt, smsNoticesConsentSource: households.smsNoticesConsentSource,
@@ -87,6 +87,9 @@ export function createMembersService(options: MembersOptions = {}) {
     writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
       ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
       action, targetType, targetId, occurredAt: clock.now(), ...(before ? { before } : {}), ...(after ? { after } : {}) }); // No PII or PINs in the append-only log.
+  /** Each change of the leaderboard flag has its own audit row, naming where it was made. */
+  const auditLeaderboardHidden = (tx: Transaction, context: MutationContext, id: string, hidden: boolean, source: SmsSource) =>
+    audit(tx, context, 'member.leaderboard_hidden_changed', 'member', id, { hidden: String(!hidden) }, { hidden: String(hidden), changeSource: source });
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
   const getHouseholdRow = async (tx: Transaction, id: string) => missing((await tx.select(householdFields).from(households).where(eq(households.id, id)).for('update'))[0]);
   async function freeUpcomingPlaces(tx: Transaction, memberId: string, now: Date, context: MutationContext, mode: 'cancel' | 'delete' = 'cancel') {
@@ -156,6 +159,8 @@ export function createMembersService(options: MembersOptions = {}) {
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         if (changedNumber) await auditSmsCleared(tx, context, 'member', id, before, source, clock.now());
         await audit(tx, context, 'member.updated', 'member', id);
+        if (changes.leaderboardHidden !== undefined && changes.leaderboardHidden !== before.leaderboardHidden)
+          await auditLeaderboardHidden(tx, context, id, changes.leaderboardHidden, source);
         // Only a new status the portal accepts (a prospect needs a usable class credit) can let the member book again;
         // a freeze or cancellation never does.
         const bookable = changes.status !== undefined && changes.status !== before.status
@@ -189,6 +194,21 @@ export function createMembersService(options: MembersOptions = {}) {
         if (after.at !== null) await clearSmsOptOut(tx, phoneE164);
         if (changedNumber) await auditSmsCleared(tx, context, 'member', id, before, source, now);
         if (at !== after.at || from !== after.source) await auditSmsConsent(tx, context, 'member', id, kind, { at, source: from }, after, source, now);
+        return member(row, country);
+      });
+    },
+    /** Keeps a member off the gym's leaderboard or puts them back; an unchanged choice writes nothing. */
+    async changeMemberLeaderboardHidden(context: MutationContext, id: string, input: c.ChangeLeaderboardHiddenRequest, source: SmsSource = 'staff') {
+      const { hidden, revision } = c.changeLeaderboardHiddenRequestSchema.parse(input);
+      return scope(context.gymId, async tx => {
+        const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
+        if (before.revision !== revision) throw new RevisionConflictError();
+        const country = await phoneCountry(tx, context.gymId, [before.phone]);
+        if (before.leaderboardHidden === hidden) return member(await getMemberRow(tx, id), country);
+        const guard = revisionGuard(members.revision, revision);
+        const row = assertRevised(await tx.update(members).set({ leaderboardHidden: hidden, revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
+        await auditLeaderboardHidden(tx, context, id, hidden, source);
         return member(row, country);
       });
     },

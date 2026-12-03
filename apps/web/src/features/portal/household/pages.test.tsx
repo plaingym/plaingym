@@ -32,7 +32,8 @@ const contactable = (member: ReturnType<typeof person>): PortalMember => ({ ...m
   sms: { phoneValid: true, phoneE164: '+12025550123', notices: null, announcements: null } });
 function memberRow(name: string) {
   const items = screen.getAllByRole('listitem').filter(item => within(item).queryByText(/Rivera$/));
-  return items.find(item => within(item).queryByText(new RegExp('^' + name)))!;
+  // The row's leaderboard line may name the member too.
+  return items.find(item => within(item).queryAllByText(new RegExp('^' + name)).length > 0)!;
 }
 type Handler = (path: string, init?: RequestInit) => unknown;
 function PageHost({ children }: { children: ReactNode }) {
@@ -48,8 +49,10 @@ function PageHost({ children }: { children: ReactNode }) {
  * (the open household unless a test says otherwise); the household lists, which the pages read again after an answer for
  * another household, keep naming the open one.
  */
-function mount(element: ReactNode, handle: Handler, { context, answeredFor, householdLists, usePageHost = true, country }: {
+function mount(element: ReactNode, handle: Handler, { context, answeredFor, householdLists, usePageHost = true, country, leaderboard }: {
   context?: PortalContext; answeredFor?: string; householdLists?: () => Promise<Response>; usePageHost?: boolean; country?: string;
+  /** Whether the bootstrap says the gym's leaderboard is on. */
+  leaderboard?: boolean;
 } = {}) {
   vi.stubGlobal('scrollTo', vi.fn());
   let current = ids.household;
@@ -68,7 +71,8 @@ function mount(element: ReactNode, handle: Handler, { context, answeredFor, hous
     return result instanceof Response ? result : result === undefined ? new Response(null, { status: 404 }) : Response.json({ ...result as object, householdId: answeredFor ?? current });
   });
   vi.stubGlobal('fetch', fetcher);
-  const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: ids.gym, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [], ...(country ? { country } : {}) },
+  const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: ids.gym, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [], ...(country ? { country } : {}),
+    ...(leaderboard === undefined ? {} : { leaderboardEnabled: leaderboard }) },
     session: { userId: ids.user, displayName: 'Test User', roles: [], member: true }, login: { password: true, magicLink: false } }), signOut: vi.fn(), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   const cache = portalTestCache(ids.gym, ids.user, ids.household, { defaultOptions: { queries: { retry: false } } });
   render(<ShellServicesContext.Provider value={services}><QueryClientProvider client={cache}>
@@ -965,6 +969,36 @@ describe('portal household page', () => {
     expect(screen.queryByRole('button', { name: 'Edit details' })).toBeNull();
     expect(screen.queryByLabelText('Household name')).toBeNull();
     expect(view.fetcher.mock.calls.map(([path]) => String(path)).filter(path => path.startsWith('/api/portal/'))).toEqual(['/api/portal/context', `/api/portal/members/${ids.adult}`]);
+  });
+  it.each([undefined, false])('offers no leaderboard switch while the gym\'s leaderboard is off (%s)', async leaderboard => {
+    mount(<PortalHousehold />, path => path === '/api/portal/household' ? { data: household }
+      : path.startsWith('/api/portal/members?') ? page(people) : undefined, { context: payer, ...(leaderboard === undefined ? {} : { leaderboard }) });
+    await screen.findByText('Kim Rivera');
+    expect(screen.queryByRole('button', { name: 'Hide from the leaderboard' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Leaderboard' })).toBeNull();
+  });
+  it('lets a payer hide any household member while the leaderboard is on', async () => {
+    const endpoint = `/api/portal/members/${ids.child}/leaderboard`;
+    let kim = { ...people[1]!, leaderboardHidden: false };
+    const view = mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([people[0]!, kim, people[2]!]);
+      if (path === endpoint && init?.method === 'PUT') { kim = { ...kim, leaderboardHidden: true, revision: 2 }; return { data: kim }; }
+      return undefined;
+    }, { context: payer, leaderboard: true });
+    await screen.findByText('Kim Rivera');
+    for (const name of ['Pat', 'Kim', 'Alex']) expect(within(memberRow(name)).getByRole('button', { name: 'Hide from the leaderboard' })).toBeDefined();
+    expect(within(memberRow('Pat')).getByText(/^Your first name and last initial can appear/)).toBeDefined();
+    await userEvent.setup().click(within(memberRow('Kim')).getByRole('button', { name: 'Hide from the leaderboard' }));
+    await waitFor(() => expect(view.calls('PUT', endpoint)).toHaveLength(1));
+    expect(JSON.parse(String(view.calls('PUT', endpoint)[0]![1]!.body))).toEqual({ hidden: true, revision: 1 });
+    expect(await within(memberRow('Kim')).findByText('Kim Rivera is hidden from the gym\'s check-in leaderboard.')).toBeDefined();
+    expect(within(memberRow('Kim')).getByRole('button', { name: 'Show on the leaderboard' })).toBeDefined();
+  });
+  it('shows an adult member their own hidden choice', async () => {
+    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: { ...people[2], leaderboardHidden: true } } : undefined, { context: adult, leaderboard: true });
+    expect(await screen.findByText('You are hidden from the gym\'s check-in leaderboard.')).toBeDefined();
+    expect(screen.getAllByRole('button', { name: 'Show on the leaderboard' })).toHaveLength(1);
   });
   it('tells a payer to have the gym add a missing birth date before text consent', async () => {
     mount(<PortalHousehold />, path => path === '/api/portal/household' ? { data: household }

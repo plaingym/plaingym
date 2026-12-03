@@ -107,6 +107,22 @@ describe('bootstrap gym country', () => {
   });
 });
 
+describe('bootstrap leaderboard switch', () => {
+  it('tells a signed-in login whether this gym\'s leaderboard is on, and an anonymous visitor nothing', async () => {
+    const f = await fixture();
+    const household = await factory('households', f.gymId);
+    await factory('householdUsers', f.gymId, { userId: f.user.id, householdId: household.id, scope: 'payer', memberId: null });
+    const app = routeApp(f, { tenancy: 'single', principal: memberOf(f.gymId, household.id) });
+    // No display settings yet reads as off, and another gym's switch is its own.
+    await factory('displaySettings', f.otherGymId, { leaderboardEnabled: true });
+    expect((await bootstrapGym(app, f, f.gymId)).leaderboardEnabled).toBe(false);
+    await factory('displaySettings', f.gymId, { leaderboardEnabled: true });
+    expect((await bootstrapGym(app, f, f.gymId)).leaderboardEnabled).toBe(true);
+    const anonymous = await app.request(f.origins[f.gymId] + '/api/auth/bootstrap');
+    expect(shellBootstrapResponseSchema.parse(await anonymous.json()).data.gym).not.toHaveProperty('leaderboardEnabled');
+  });
+});
+
 describe('bootstrap session identity', () => {
   it('names a staff login by its profile, with the roles the request already resolved', async () => {
     const f = await fixture();

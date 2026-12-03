@@ -4,7 +4,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import {
   paginationSchema, portalHouseholdSchema, portalHouseholdUpdateRequestSchema, portalMemberSchema, portalMemberUpdateRequestSchema,
   portalMembershipSchema, type Pagination, type PortalEmergencyContact, type PortalHouseholdUpdateRequest, type PortalMemberUpdateRequest,
-  type ChangeSmsConsentRequest, type ChangeHouseholdSmsConsentRequest,
+  type ChangeSmsConsentRequest, type ChangeHouseholdSmsConsentRequest, type ChangeLeaderboardHiddenRequest,
 } from '@plaingym/shared/contracts';
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
 import { notFound } from '../../core/interfaces/common.js';
@@ -36,7 +36,7 @@ function sms<T extends { phoneE164: string | null }>(state: T, id: string, opted
 function project(row: Awaited<ReturnType<HouseholdQueries['members']>>[number], country: string | null | undefined, optedOut: OptedOut) {
   return portalMemberSchema.parse({ id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone,
     sms: sms(smsState(row, row.phone, country), row.id, optedOut),
-    dateOfBirth: row.dateOfBirth, photoKey: row.photoKey, status: row.status, revision: row.revision,
+    dateOfBirth: row.dateOfBirth, photoKey: row.photoKey, status: row.status, leaderboardHidden: row.leaderboardHidden, revision: row.revision,
     emergencyContacts: ('emergencyContacts' in row ? row.emergencyContacts as StoredContact[] | null : null)?.map(contact) ?? [] });
 }
 
@@ -133,6 +133,17 @@ export function createPortalHouseholdService(options: {
       const current = await member(identity, memberId);
       if (!payerMayActFor(context, current, clock.now(), timezone)) throw new AppError('forbidden', 'Adults manage their own consent');
       await members.changeMemberSmsConsent(actor(identity), memberId, input, 'portal');
+      return member(identity, memberId);
+    },
+    /**
+     * A member hides themselves from the gym's leaderboard; a payer may hide any member of the household. Another
+     * member, or one outside the household, is not found.
+     */
+    async changeLeaderboardHidden(identity: PortalIdentity, memberId: string, input: ChangeLeaderboardHiddenRequest) {
+      await households.requireMember(identity, memberId, 'leaderboard.self');
+      // Through the household boundary first; the members service then writes with the revision check and audit.
+      await member(identity, memberId);
+      await members.changeMemberLeaderboardHidden(actor(identity), memberId, input, 'portal');
       return member(identity, memberId);
     },
     async changeHouseholdSmsConsent(identity: PortalIdentity, input: ChangeHouseholdSmsConsentRequest) {
