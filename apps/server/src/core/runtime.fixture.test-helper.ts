@@ -60,7 +60,8 @@ export function useDemoRuntime(options: { sandbox?: boolean } = {}) {
     });
     vi.spyOn(PostgresJobs.prototype, 'start').mockImplementation(function (this: PostgresJobs) { workers.push(this); return { async stop() {} }; });
     directory = await mkdtemp(join(tmpdir(), 'runtime-demo-'));
-    storage = await s3Server();
+    // Uploads are dated as they arrive: the demo seed names its files only while they're new.
+    storage = await s3Server({ now: () => new Date() });
     runtime = await startRuntime(env());
     if (options.sandbox) sandbox = await createSandbox();
   }, 90_000);

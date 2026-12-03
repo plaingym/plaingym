@@ -1,5 +1,14 @@
 [
   {
+    "path": "apps/server/src/assets/demo/display-poster.png",
+    "kind": "image",
+    "name": "Fictional demo academy poster",
+    "license": "CC0-1.0",
+    "sha256": "0d388c136b9efa6c1263197ba1112c0c139f6bc5bd99c434e2aa752b4958c56f",
+    "notice": "apps/server/src/assets/demo/README.md",
+    "upstream": "Original demo artwork; provenance in the notice"
+  },
+  {
     "path": "apps/server/src/assets/demo/website-photo.jpg",
     "kind": "image",
     "name": "Fictional demo academy photo",

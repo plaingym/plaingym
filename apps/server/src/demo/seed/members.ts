@@ -80,7 +80,8 @@ export async function findDemoMembers(service: Pick<MembersService, 'listHouseho
   }
   return found;
 }
-async function findHousehold(service: Pick<MembersService, 'listHouseholds'>, gymId: string, home: DemoHousehold) {
+/** A seeded household by its name and sample address, so a gym's own household of the same name is never matched. */
+export async function findHousehold(service: Pick<MembersService, 'listHouseholds'>, gymId: string, home: DemoHousehold) {
   return (await service.listHouseholds(gymId, { ...page, search: home.name })).data.find((row) => row.name === home.name && row.email === householdEmail(home));
 }
 /** PINs need the gym key; without `APP_ENCRYPTION_KEY` (a bare development shell) households get no PIN. */
@@ -101,11 +102,10 @@ export function membersSeed(options: { scope?: typeof forGym; clock?: Clock; pin
     await inBatches(demoHouseholds, async (home) => {
       const joined = settableClock(now.getTime() - Math.max(...home.members.map((member) => member.joinedDaysAgo)) * day), members = service(joined);
       let household = await findHousehold(members, context.gymId, home);
-      if (!household) {
-        household = await members.createHousehold(actor, { name: home.name, email: householdEmail(home), phone: home.phone,
-          address: { city: 'Riverside', countryCode: 'US' } });
-        if (pinSecret) household = (await members.setHouseholdPin(actor, household.id, { pin: demoPin, revision: household.revision })).data;
-      }
+      household ??= await members.createHousehold(actor, { name: home.name, email: householdEmail(home), phone: home.phone,
+        address: { city: 'Riverside', countryCode: 'US' } });
+      // Also for a household an interrupted run created without getting as far as its PIN.
+      if (pinSecret && !household.pinSet) household = (await members.setHouseholdPin(actor, household.id, { pin: demoPin, revision: household.revision })).data;
       const existing = new Map((await members.listMembers(context.gymId, { ...page, householdId: household.id })).data.map((row) => [memberKey(row), row]));
       const guardian = home.members.find((member) => member.age >= 18);
       for (const person of home.members) {

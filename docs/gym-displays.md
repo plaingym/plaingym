@@ -177,4 +177,4 @@ minutes off. A hidden screen stops reading until it is shown again.
 
 The demo showcase is shared and read-only, so there the display link's controls run the countdown on that screen
 only, and the screen says so; nothing is saved and other screens don't follow it. A private copy of the demo uses
-the shared run like any gym.
+the shared run like any gym. Every demo gym comes with its displays set up; see [demo.md](demo.md#what-a-sandbox-is).

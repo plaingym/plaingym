@@ -7,11 +7,15 @@ import { once } from 'node:events';
 type Stored = { bytes: Buffer; contentType: string; etag: string; modified: string };
 type Multipart = { key: string; contentType: string; parts: Map<number, Stored> };
 const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
-const stored = (bytes: Buffer, contentType: string): Stored => ({ bytes, contentType,
-  etag: '"' + createHash('md5').update(bytes).digest('hex') + '"', modified: 'Thu, 22 Oct 2026 12:00:00 GMT' });
+const fixedTime = new Date('2026-10-22T12:00:00Z');
+const stored = (bytes: Buffer, contentType: string, now: () => Date): Stored => ({ bytes, contentType,
+  etag: '"' + createHash('md5').update(bytes).digest('hex') + '"', modified: now().toUTCString() });
 
-/** Loopback S3 protocol fixture: requests travel through the real SDK and HTTP stack. */
-export async function s3Server() {
+/**
+ * Loopback S3 protocol fixture: requests travel through the real SDK and HTTP stack. Objects are dated 22 October
+ * 2026 unless `now` gives the time they are stored, for code that checks an upload's age.
+ */
+export async function s3Server({ now = () => fixedTime }: { now?: () => Date } = {}) {
   const objects = new Map<string, Stored>();
   const uploads = new Map<string, Multipart>();
   const state = { aborted: 0, failPart: 0, failComplete: false, failAbort: false,
@@ -59,7 +63,7 @@ export async function s3Server() {
       if (request.method === 'PUT') {
         const part = Number(url.searchParams.get('partNumber'));
         if (state.failPart === part) { failure(response, 'InternalError', 500); return; }
-        const object = stored(bytes, type); upload.parts.set(part, object);
+        const object = stored(bytes, type, now); upload.parts.set(part, object);
         response.writeHead(200, { ETag: object.etag }); response.end(); return;
       }
       if (request.method === 'POST') {
@@ -74,7 +78,7 @@ export async function s3Server() {
           failure(response, 'EntityTooSmall', 400); return;
         }
         state.completedPartSizes.push(sizes);
-        const object = stored(Buffer.concat(parts.map(([, part]) => part.bytes)), upload.contentType);
+        const object = stored(Buffer.concat(parts.map(([, part]) => part.bytes)), upload.contentType, now);
         objects.set(key, object); uploads.delete(id);
         xml(response, `<CompleteMultipartUploadResult><Bucket>storage</Bucket><Key>${escape(key)}</Key><ETag>${escape(object.etag)}</ETag></CompleteMultipartUploadResult>`); return;
       }
@@ -92,7 +96,7 @@ export async function s3Server() {
     }
     if (request.method === 'PUT') {
       if (request.headers['if-none-match'] === '*' && objects.has(key)) { failure(response, 'PreconditionFailed', 412); return; }
-      const object = stored(bytes, type); objects.set(key, object);
+      const object = stored(bytes, type, now); objects.set(key, object);
       response.writeHead(200, { ETag: object.etag }); response.end(); return;
     }
     if (request.method === 'DELETE') { objects.delete(key); response.writeHead(204); response.end(); return; }

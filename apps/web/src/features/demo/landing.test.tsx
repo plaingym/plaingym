@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DemoPage } from './landing.js';
 import { instantLabel } from '../../lib/instant.js';
+import { qrDataUrl } from '../../lib/qr.js';
 
 const context = vi.hoisted(() => ({ mode: undefined as 'disabled' | 'entry' | 'sandbox' | 'showcase' | undefined, join: true, login: vi.fn(), pending: false, error: false,
   members: [] as { id: string; name: string }[] }));
@@ -85,6 +86,19 @@ it('offers the members who joined by name, as sign-in buttons', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Sign in as Sam Joiner' }));
   expect(context.login).toHaveBeenLastCalledWith({ member: '019a0000-0000-7000-8000-0000000000ab' });
   expect(screen.getByRole('button', { name: 'Sign in as Riley Visitor' })).toBeDefined();
+});
+it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link and a QR code of the same address (%s)', (mode) => {
+  context.mode = mode;
+  render(<DemoPage />);
+  const section = within(screen.getByRole('heading', { level: 2, name: 'Gym screens' }).closest('section')!);
+  expect(section.getByText('Scan a code with a tablet, or open its link on a TV.')).toBeDefined();
+  const screens = [['Gym display', 'display'], ['Weekly leaderboard', 'leaderboard'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+  expect(section.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')]))
+    .toEqual(screens.map(([name, path]) => [name, `/api/demo/screens/${path}`]));
+  for (const [name, path] of screens)
+    expect(section.getByRole('img', { name: `QR code for ${name}` }).getAttribute('src')).toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/${path}`));
+  // Only a private copy's timer can be started from a phone; the shared demo is read-only.
+  expect(section.queryByText(/the owner can start the timer from a phone/) !== null).toBe(mode === 'sandbox');
 });
 it('uses one control style: navigation is a full-width menu link, signing in is a button', () => {
   context.mode = 'sandbox';

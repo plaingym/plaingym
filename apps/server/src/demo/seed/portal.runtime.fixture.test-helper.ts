@@ -49,7 +49,8 @@ export function useSandboxRuntime(db: TestDatabase, count: number) {
         return id;
       } };
     });
-    storage = await s3Server();
+    // Uploads are dated as they arrive: the demo seed names its files only while they're new.
+    storage = await s3Server({ now: () => new Date() });
     directory = await mkdtemp(join(tmpdir(), 'demo-portal-runtime-'));
     runtime = await startRuntime({ DATABASE_URL: db.appUrl, APP_ENCRYPTION_KEY: 'ab'.repeat(32), AUTH_SECRET: 'demo-portal-runtime-secret-with-32-characters',
       TENANCY: 'multi', DEMO_MODE: 'true', DEMO_DOMAIN: 'demo.example.test', PUBLIC_ORIGIN: install, NODE_ENV: 'production',

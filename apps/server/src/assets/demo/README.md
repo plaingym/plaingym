@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
-# Demo website images
+# Demo images
 
 These fictional sample images are dedicated to the public domain under CC0-1.0.
 They depict no real gym or gym brand.
@@ -16,3 +16,8 @@ The trusted website seed uploads these files through the website service. Genera
 visitor uploads stay disabled in demo mode. Existing photos and logos are kept on
 seed retries. The seed turns the public website on once; demo gyms ask search engines
 not to index their pages.
+
+`display-poster.png` is an original sample poster for the demo gym's displays: text
+set in the app's own Noto Sans beside the same four squares, drawn as an HTML page
+and rendered with Chromium at 1600 × 900. The trusted displays seed uploads it as a
+display document, through the same checks as a manager's upload.

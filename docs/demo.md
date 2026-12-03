@@ -15,8 +15,9 @@ Each private copy keeps its start page at `/demo`, ending with the current delet
 time and a reminder that using the copy moves that time later, up to 24 hours
 after it was created. The read-only showcase has no deletion notice. The product
 page explains the private copy's lifetime without showing a specific deletion time.
-Its ten feature sections include seeded screenshots in both color schemes and
-densities, with native popovers and full-size links. After them, the page shows
+Its eleven feature sections, [gym displays](gym-displays.md) among them, include
+seeded screenshots in both color schemes and densities, with native popovers and
+full-size links. After them, the page shows
 what a gym pays (Stripe's card fees and Twilio's text prices, paid to them directly)
 and a summary of how PlainGym protects members' data. All assets come from the entry
 host. A small script closes the phone menu after a visitor follows one of its links.
@@ -48,11 +49,20 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   Coaches have asked for cover: three past classes were covered (two taken by another coach, one
   swapped by the owner), so the coaching report counts covers. Upcoming, one of Sam's classes and one of
   the coach login's own still need cover, and another coach already took one of the owner's classes.
+* **Gym displays are set up.** The display link is on, with three sample documents (a student creed,
+  gym rules as a PDF and a poster image), two round timers (**BJJ rounds**: five 5-minute rounds with a
+  minute's rest; **Tabata**: eight of 20 seconds with 10 seconds' rest) and the weekly leaderboard,
+  filled with this week's check-ins up to the time you get the copy or the gym becomes the showcase. A
+  copy still in use when a new week starts shows only the new week's check-ins, like any gym. One sample
+  adult is hidden from the leaderboard, and members under 18 are left out. The start page's **Gym
+  screens** step links the display's first page, the leaderboard, the creed and **BJJ rounds**, each
+  with a QR code to scan from a tablet. Every private copy has a display link of its own.
 * **One-click logins** as owner, coach and student, and as the latest members who
   joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
   button in the bottom corner of every page opens the menu (on wider screens it
   also shows when the sandbox expires), without pushing the page down. The menu
-  also goes to the start page, the admin, the member portal, the kiosk, the join
+  also goes to the start page, the admin, the member portal, the kiosk, the gym
+  display, a round timer, the join
   page, the private lesson booking page (`/privates`, while private lessons are on),
   the gym's website (when it's on) and the outbox. If you're signed out,
   **Gym admin** and **Demo outbox** sign you in as the owner, and **Member portal**
@@ -84,8 +94,9 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   showcase, pool and queued reservations.
 
 The showcase uses `showcase.<DEMO_DOMAIN>`, one level below the demo domain, and
-is replaced 24 hours after promotion, remaining available until the replacement
-is ready if capacity delays the swap. Each gym records the release whose seed filled
+is replaced 24 hours after promotion, or when a new week starts on Monday (demo gyms
+run on UTC), remaining available until the replacement is ready if capacity delays
+the swap. Each gym records the release whose seed filled
 it, so after an update the showcase is replaced as soon as a gym the running release
 seeded is ready, and visitors get such gyms first; older pool gyms are removed once
 current ones fill the pool, or sooner when the cap leaves no room. It refuses changes including kiosk check-ins, bookings, public
@@ -139,10 +150,13 @@ billing, and updating a demo are in [`deploy/demo/README.md`](../deploy/demo/REA
 4. Open **Gym website** from the **Demo menu** to see the public site, and **Book a private
    lesson** to book as a visitor.
 5. Open the kiosk and check in a sample member by name and PIN `2468`.
-6. If test billing is configured, follow the start page's join steps: join through
+6. From the start page's **Gym screens**, open the [gym displays](gym-displays.md) on a tablet or TV. In
+   a private copy, sign in as **Owner** on your phone and press **Start** under **Settings → Timers**:
+   the **BJJ rounds** screen follows. On the showcase the timer runs only on the screen you start it on.
+7. If test billing is configured, follow the start page's join steps: join through
    `/join` with the test card number it shows (any future expiry and any CVC; no real
    money moves), then find the invoice as the owner.
-7. As the owner, open the **Demo outbox** to read the emails the actions sent; the
+8. As the owner, open the **Demo outbox** to read the emails the actions sent; the
    sign-in link for your new member portal is there. After that, sign in again as
    your new member from the start page or the **Demo menu**.
 

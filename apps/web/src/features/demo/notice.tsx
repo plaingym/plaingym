@@ -262,7 +262,10 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
     ...menu.data?.website ? [['/', 'website', false] as [string, string, boolean]] : [],
     ['/admin', 'admin', within('/admin') && !within('/admin/outbox'), 'owner'],
     ['/portal', 'portal', within('/portal'), 'student'],
-    ['/kiosk', 'kiosk', within('/kiosk')], ...join ? [['/join', 'join', false] as [string, string, boolean]] : [],
+    ['/kiosk', 'kiosk', within('/kiosk')],
+    // Full page loads: the server answers each with the page under this gym's own display link.
+    ['/api/demo/screens/display', 'display', false], ['/api/demo/screens/timer', 'timer', false],
+    ...join ? [['/join', 'join', false] as [string, string, boolean]] : [],
     ...menu.data?.privates ? [['/privates', 'privates', false] as [string, string, boolean]] : [],
     ['/admin/outbox', 'outbox', within('/admin/outbox'), 'owner'],
   ];

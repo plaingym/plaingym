@@ -12,7 +12,7 @@ const destination = new URL('screenshots/', root);
 // Set by product.mjs, which also freezes the demo container's clock at it.
 const fixedTime = new Date(process.env.CAPTURE_CLOCK_INSTANT ?? '');
 
-test('capture ten seeded product screens in both themes and densities', async ({ browser, sandboxes }) => {
+test('capture eleven seeded product screens in both themes and densities', async ({ browser, sandboxes }) => {
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
@@ -38,10 +38,10 @@ test('capture ten seeded product screens in both themes and densities', async ({
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
   }, png.toString('base64')));
   try {
-    for (const key of ['members', 'ranks', 'schedule', 'kiosk', 'portal', 'billing', 'waivers', 'join', 'reports', 'server']) {
+    for (const key of ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server']) {
       // The Health overview excludes variable host disk/version details below its first row.
       const viewport = ['portal', 'waivers'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
-        : { width: 1280, height: key === 'server' ? 490 : 900 };
+        : { width: 1280, height: key === 'server' ? 490 : key === 'displays' ? 720 : 900 };
       const shot = manifest[key] = { ...viewport, light: [] as string[], dark: [] as string[] };
       const lightCaptures = new Map<number, { file: string; bytes: Buffer }>();
       for (const theme of themes) for (const density of [1, 2]) {
@@ -52,6 +52,8 @@ test('capture ten seeded product screens in both themes and densities', async ({
           else if (key === 'waivers') { await page.goto(sandbox.origin + '/l/' + link.token); await expect(page.locator('canvas').first()).toBeVisible(); }
           else if (key === 'join') await page.goto(sandbox.origin + '/join');
           else if (key === 'kiosk') await kiosk(page, sandbox.origin, sandbox.kioskToken);
+          // The display's first page: its tiles carry no address or code, so no token is pictured.
+          else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/display');
           else {
             await owner.browser(context);
             // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.

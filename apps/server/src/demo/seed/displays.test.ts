@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { and, eq, inArray, lte } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { attendances, auditEvents, households, members } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
+import { createDisplayDocumentService } from '../../areas/displays/documents.js';
+import { adultBornOnOrBefore, createLeaderboardQuery, createLeaderboardSettingsService, leaderboardSources } from '../../areas/displays/leaderboard.js';
+import { createDisplayLinkService } from '../../areas/displays/link.js';
+import { createTimerService } from '../../areas/timers/service.js';
+import { TestClock } from '../../core/clock.js';
+import { parseEncryptionKey } from '../../core/secrets.js';
+import { FakeUploads } from '../../infra/storage/index.js';
+import { createDemoPool } from '../pool.js';
+import { demoUploads } from '../uploads.js';
+import { checkInTimes, demoBoardCounts, demoCreed, demoHiddenMember, demoPoster, demoRules, demoTimers, displaysSeed, displaysSeeded,
+  displaysToppedUp, topUpBoardCheckIns } from './displays.js';
+import { matHarness } from './mat.fixture.test-helper.js';
+import { baseEnv, pinKey, portalFixture } from './portal.fixture.test-helper.js';
+
+const db = useTestDatabase(), mat = matHarness(db);
+const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });
+/** One tie, between the eighth and ninth places. */
+const places = [1, 2, 3, 4, 5, 6, 7, 8, 8, 10];
+
+const board = (gymId: string, now: Date) => createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC', { includeMinors: false, now });
+/** Every check-in recorded at the gym since the week of `now` began, with the member it belongs to. */
+async function weekCheckIns(gymId: string, now: Date) {
+  const from = localMidnight(startOfWeek(localDate(now, 'UTC')), 'UTC');
+  const rows = await db.forGym(gymId, (tx) => tx.select({ visit: attendances, member: members }).from(attendances)
+    .innerJoin(members, and(eq(members.gymId, attendances.gymId), eq(members.id, attendances.memberId)))
+    .where(and(eq(attendances.gymId, gymId), inArray(attendances.source, [...leaderboardSources]))));
+  return rows.filter((row) => row.visit.occurredAt >= from);
+}
+async function expectFullBoard(gymId: string, now: Date) {
+  const { entries } = await board(gymId, now);
+  expect(entries.map((entry) => entry.place)).toEqual(places);
+  expect(entries.map((entry) => `${entry.firstName} ${entry.lastInitial}`)).not.toContain('Kenji W.');
+  const week = await weekCheckIns(gymId, now);
+  expect(week.filter((row) => row.visit.occurredAt > now)).toEqual([]);
+  const adultsBorn = adultBornOnOrBefore(localDate(now, 'UTC'));
+  expect(new Set(week.filter((row) => row.member.dateOfBirth! <= adultsBorn).map((row) => row.member.id)).size).toBeGreaterThanOrEqual(12);
+  // The hidden adult checks in as often as the best of the board and is still left off it.
+  const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
+  expect(hidden[0]!.member.leaderboardHidden).toBe(true);
+  expect(hidden.length).toBeGreaterThanOrEqual(entries[1]!.count);
+  return week;
+}
+
+describe('demo displays seed', { timeout: 90_000 }, () => {
+  it('gives a new demo gym a display link, a full leaderboard, two timers and three documents', async () => {
+    const clock = new TestClock('2026-12-06T20:00:00Z'), uploads = new Map<string, FakeUploads>();
+    const { gymId } = await portalFixture(db, false, clock, uploads).service.create(), now = clock.now();
+    expect(localDate(now, 'UTC')).toBe(addDays(startOfWeek(localDate(now, 'UTC')), 6));
+
+    const week = await expectFullBoard(gymId, now);
+    expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC'))).size).toBeGreaterThanOrEqual(5);
+    expect((await createDisplayLinkService({ scope: db.forGym }).read(gymId)).link).not.toBeNull();
+    expect(await createLeaderboardSettingsService({ scope: db.forGym }).read(gymId)).toMatchObject({ enabled: true, includeMinors: false });
+    const timers = await createTimerService({ scope: db.forGym }).list(gymId);
+    expect(timers.map(({ name, rounds, roundSeconds, restSeconds, prepSeconds, warningSeconds }) =>
+      ({ name, rounds, roundSeconds, restSeconds, prepSeconds, warningSeconds }))).toEqual(demoTimers);
+    // The gym's history never runs ahead of the time it was seeded.
+    const history = await db.forGym(gymId, (tx) => tx.select().from(auditEvents));
+    expect(history.filter((row) => row.occurredAt > now)).toEqual([]);
+
+    const files = uploads.get(gymId)!;
+    const documents = createDisplayDocumentService({ scope: db.forGym, uploadsFor: async () => files });
+    const listed = await documents.list(gymId);
+    expect(listed.map((document) => [document.kind, document.title])).toEqual([
+      ['text', demoCreed.title], ['pdf', demoRules.title], ['image', demoPoster.title]]);
+    expect(listed[0]!.body).toBe(demoCreed.body);
+    expect(listed[1]!.file).toMatchObject({ contentType: 'application/pdf', pages: 1 });
+    expect(listed[2]!.file).toMatchObject({ contentType: 'image/png' });
+    // Both files stay far inside the smallest allowance a demo gym's uploads have.
+    for (const document of listed.slice(1)) {
+      expect(document.file!.bytes).toBeLessThanOrEqual(512 * 1024);
+      const file = await documents.file(gymId, document.id);
+      expect((await new Response(file.body).arrayBuffer()).byteLength).toBe(document.file!.bytes);
+    }
+    await expect(demoUploads(files).put(`${gymId}/displays/documents/visitor.pdf`, new Uint8Array([1]), 'application/pdf'))
+      .rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('fits the week\'s check-ins into the first minutes of a Monday', async () => {
+    const clock = new TestClock('2026-11-30T00:05:00Z');
+    const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
+    await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files, pinSecret: async () => pinKey }).run(context(gymId));
+    const week = await expectFullBoard(gymId, now);
+    expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC')))).toEqual(new Set(['2026-11-30']));
+    expect((await board(gymId, now)).entries[0]!.count).toBe(demoBoardCounts[0]);
+  });
+
+  it('resumes an interrupted run without repeating anything, then keeps the owner\'s later changes', async () => {
+    const clock = new TestClock('2026-12-02T14:00:00Z');
+    const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
+    const options = { scope: db.forGym, clock, uploadsFor: async () => files, pinSecret: async () => pinKey };
+    const crash = new Error('Interrupted before the check-ins committed');
+    const interrupted = displaysSeed({ ...options, scope: (id, run) => db.forGym(id, async (tx) => {
+      const result = await run(tx);
+      if ((await tx.select().from(auditEvents).where(eq(auditEvents.action, displaysSeeded))).length) throw crash;
+      return result;
+    }) });
+    const counted = async () => db.forGym(gymId, async (tx) => ({
+      households: (await tx.select().from(households)).length, members: (await tx.select().from(members)).length,
+      checkIns: (await tx.select().from(attendances).where(lte(attendances.occurredAt, now))).length,
+    }));
+    const before = await counted();
+    await expect(interrupted.run(context(gymId))).rejects.toBe(crash);
+    const partial = await counted();
+    expect(partial).toEqual({ households: before.households + 3, members: before.members + 3, checkIns: before.checkIns });
+    const link = createDisplayLinkService({ scope: db.forGym, clock }), timers = createTimerService({ scope: db.forGym, clock });
+    const first = await link.read(gymId);
+
+    await displaysSeed(options).run(context(gymId));
+    await expectFullBoard(gymId, now);
+    const complete = await counted();
+    expect(complete).toMatchObject({ households: partial.households, members: partial.members });
+    expect(complete.checkIns).toBeGreaterThan(partial.checkIns);
+    expect(await link.read(gymId)).toEqual(first);
+    expect(await timers.list(gymId)).toHaveLength(2);
+    expect(await createDisplayDocumentService({ scope: db.forGym }).list(gymId)).toHaveLength(3);
+    expect(await files.list()).toHaveLength(2);
+
+    const actor = { gymId, actor: { kind: 'system' as const } };
+    await link.remove(actor, { revision: first.revision });
+    const [timer] = await timers.list(gymId);
+    await timers.remove(actor, timer!.id, { revision: timer!.revision });
+    await displaysSeed(options).run(context(gymId));
+    expect((await link.read(gymId)).link).toBeNull();
+    expect(await timers.list(gymId)).toHaveLength(1);
+    expect(await counted()).toEqual(complete);
+  });
+});
+
+describe('demo gyms seeded one week and shown the next', { timeout: 120_000 }, () => {
+  /** Sunday evening: the gym is seeded, waits in the pool, and is first shown five minutes into Monday. */
+  async function waitingGym() {
+    const clock = new TestClock('2026-12-06T20:00:00Z'), demo = portalFixture(db, false, clock);
+    const { gymId } = await demo.service.reserve('pool');
+    await demo.service.prepare(gymId);
+    clock.advance(4 * 3_600_000 + 300_000);
+    expect(startOfWeek(localDate(clock.now(), 'UTC'))).toBe('2026-12-07');
+    expect((await board(gymId, clock.now())).entries).toEqual([]);
+    const pool = createDemoPool({ config: { ...demo.config, poolSize: 0 }, service: demo.service,
+      key: parseEncryptionKey(baseEnv.APP_ENCRYPTION_KEY), clock, scope: db.forGym, system: db.forSystem });
+    return { clock, demo, gymId, pool };
+  }
+  const topUps = (gymId: string) => db.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, displaysToppedUp)));
+
+  it('hands out a private copy with this week\'s full leaderboard, and never writes it again', async () => {
+    const { clock, gymId, pool } = await waitingGym();
+    const copy = await pool.request({ role: 'owner', page: '/admin' });
+    expect(copy).toMatchObject({ gymId });
+    const week = await expectFullBoard(gymId, clock.now());
+    expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC')))).toEqual(new Set(['2026-12-07']));
+    expect(await topUps(gymId)).toHaveLength(1);
+    // The copy is the visitor's from now on: another week adds nothing to it.
+    clock.advance(7 * 86_400_000);
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    expect(await weekCheckIns(gymId, clock.now())).toEqual([]);
+    expect(await topUps(gymId)).toHaveLength(1);
+  });
+
+  it('fills the leaderboard before a waiting gym becomes the showcase', async () => {
+    const { clock, demo, gymId, pool } = await waitingGym();
+    // A second top-up of the same waiting gym finds its week complete.
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    const first = await expectFullBoard(gymId, clock.now());
+    clock.advance(3_600_000);
+    await pool.refill();
+    expect(await pool.showcase()).toContain(demo.service.kioskTokenFor(gymId));
+    expect(await expectFullBoard(gymId, clock.now())).toHaveLength(first.length);
+    expect(await topUps(gymId)).toHaveLength(1);
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock: new TestClock('2026-12-15T09:00:00Z') });
+    expect(await topUps(gymId)).toHaveLength(1);
+  });
+});
+
+describe('demo check-in times', () => {
+  const monday = new Date('2026-11-30T00:00:00Z');
+  it.each(['2026-11-30T00:00:00Z', '2026-11-30T00:05:00Z', '2026-11-30T12:00:00Z', '2026-12-02T08:00:00Z', '2026-12-06T23:59:00Z'])(
+    'keeps every time between the start of the week and %s', (at) => {
+      const now = new Date(at);
+      for (const [count, phase] of [[0, 0], [1, 3], [11, 0], [40, 12]] as const) {
+        const times = checkInTimes(monday, now, count, 'UTC', phase);
+        expect(times).toHaveLength(count);
+        for (const time of times) {
+          expect(time.getTime()).toBeGreaterThanOrEqual(monday.getTime());
+          expect(time.getTime()).toBeLessThanOrEqual(now.getTime());
+        }
+      }
+    });
+  it('spreads a full week over its days at opening times', () => {
+    const times = checkInTimes(monday, new Date('2026-12-06T23:00:00Z'), 7, 'Europe/London', 2);
+    expect(new Set(times.map((time) => localDate(time, 'Europe/London'))).size).toBe(7);
+    expect(times.every((time) => time.getUTCHours() === 18)).toBe(true);
+  });
+});

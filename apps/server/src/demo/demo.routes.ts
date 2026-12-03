@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MiddlewareHandler } from 'hono';
+import { z } from 'zod';
 import type { RequestEnvironment } from '../core/context.js';
 import { AppError, type Translator } from '@plaingym/shared';
 import { route, type RouteRegistration } from '../core/registry.js';
@@ -9,6 +10,7 @@ import { setPolicy } from '../core/csp.js';
 import { createTenantResolver, type TenancyMode } from '../core/tenancy.js';
 import { demoContracts, demoTestCard } from '@plaingym/shared/contracts';
 import { createOutboxQuery } from './outbox.js';
+import { demoScreenPath, demoScreens } from './screens.js';
 import type { DemoService } from './service.js';
 import type { DemoPool } from './pool.js';
 import { demoLoginRateLimit, demoLoginRedirect, joinedMembers } from './identities.js';
@@ -113,6 +115,15 @@ export function createDemoRoutes(service: DemoService, options: {
       const gymId = c.get('context').gym.gymId; await service.live(gymId);
       c.header('cache-control', 'no-store'); c.header('referrer-policy', 'no-referrer');
       return c.json({ data: await outbox.signInLink(gymId, c.req.valid('json').email) }, 200);
+    }),
+    // The start page's and the demo menu's links to the gym's displays. The display link opens these pages for anyone who
+    // holds it, and anyone in a sandbox may sign in as its owner and read it, so leading there hides nothing.
+    route({ method: 'get', path: '/api/demo/screens/{screen}', permission: { kind: 'public' }, middleware: [modeGuard],
+      request: { params: z.object({ screen: z.enum(demoScreens) }) }, responses: { 302: { description: 'The display page' } },
+    }, async (c) => {
+      const gymId = c.get('context').gym.gymId; await service.live(gymId);
+      c.header('cache-control', 'no-store'); c.header('referrer-policy', 'no-referrer');
+      return c.redirect(await demoScreenPath(gymId, c.req.valid('param').screen, options.scope), 302);
     }),
     route({ ...list, request: { query: list.query },
       responses: { 200: { description: 'Outbox', content: { 'application/json': { schema: list.response } } } },

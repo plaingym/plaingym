@@ -29,7 +29,7 @@ import { areaContributions } from '../../core/registry-areas.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
 const db = useTestDatabase();
 it('fully seeds a demo sandbox, serves PDFs, permits bounded waiver images and blocks general uploads', async () => {
-  const s3 = await s3Server(), key = parseEncryptionKey('cd'.repeat(32)), clock = new TestClock('2026-10-24T12:00:00Z');
+  const clock = new TestClock('2026-10-24T12:00:00Z'), s3 = await s3Server({ now: () => clock.now() }), key = parseEncryptionKey('cd'.repeat(32));
   const env = { DEMO_MODE: 'true', TENANCY: 'multi', DEMO_DOMAIN: 'demo.example.test', APP_ENCRYPTION_KEY: 'cd'.repeat(32),
     AUTH_SECRET: 'demo-waivers-test-secret-with-more-than-32-characters', AUTH_PASSWORD_LOGIN: 'off',
     UPLOADS_S3_BUCKET: 'waivers', UPLOADS_S3_ENDPOINT: s3.endpoint, UPLOADS_S3_REGION: 'us-east-1',

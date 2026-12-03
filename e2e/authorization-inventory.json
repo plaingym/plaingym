@@ -1272,6 +1272,7 @@
   {"method": "GET", "path": "/api/demo/outbox/{id}", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "GET", "path": "/api/demo/outbox/{id}/preview", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "POST", "path": "/api/demo/sandboxes", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/api/demo/screens/{screen}", "permission": {"kind": "public"}},
   {"method": "POST", "path": "/api/demo/sign-in-link", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/api/demo/status", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/api/health", "permission": {"kind": "staff", "capability": "settings.manage"}},

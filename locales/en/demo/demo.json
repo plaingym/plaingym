@@ -62,6 +62,8 @@
   "admin": "Gym admin",
   "portal": "Member portal",
   "kiosk": "Kiosk",
+  "display": "Gym display",
+  "timer": "Round timer",
   "join": "Join page",
   "privates": "Book a private lesson",
   "website": "Gym website",

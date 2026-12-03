@@ -309,7 +309,8 @@ it('opens the demo menu with its labelled groups and returns focus to the bar on
   const portal = within(goTo).getByRole('button', { name: 'Member portal' });
   const outbox = within(goTo).getByRole('link', { name: 'Demo outbox' });
   expect(within(goTo).getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')])).toEqual([
-    ['Start page', '/demo'], ['Gym admin', '/admin'], ['Kiosk', '/kiosk'], ['Join page', '/join'], ['Demo outbox', '/admin/outbox']]);
+    ['Start page', '/demo'], ['Gym admin', '/admin'], ['Kiosk', '/kiosk'], ['Gym display', '/api/demo/screens/display'],
+    ['Round timer', '/api/demo/screens/timer'], ['Join page', '/join'], ['Demo outbox', '/admin/outbox']]);
   expect(portal.getAttribute('aria-current')).toBe('page');
   expect(admin.getAttribute('aria-current')).toBeNull();
   for (const link of [admin, outbox]) {

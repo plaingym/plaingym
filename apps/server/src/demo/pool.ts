@@ -3,24 +3,35 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
 import { forGym, forSystem, gyms, gymDomains, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
+import { localDate, startOfWeek } from '@plaingym/shared/time';
 import { demoCopyRequest, idSchema, type DemoRole } from '@plaingym/shared/contracts';
 import type { DemoService } from './service.js';
 import { logError } from '../core/log.js';
 import { gymsWithLiveJobs } from '../infra/jobs/postgres.js';
 import { requireDemo, sandboxSettings, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
 import { demoText } from './queries.js';
+import { topUpBoardCheckIns } from './seed/displays.js';
 
 const day = 86_400_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Gym = typeof gyms.$inferSelect;
 const settingsOf = (gym: Gym) => gym.settings as Record<string, unknown>;
+const weekOf = (instant: Date, timezone: string) => startOfWeek(localDate(instant, timezone));
 const queueOrder = (gym: Gym) => sandboxSettings(gym.settings)?.ticketOrder ?? `${gym.createdAt.toISOString()}:${gym.id}`;
 /** Reservations, ready claims and bearer consumption commit under row locks. No seed holds a transaction. */
 export function createDemoPool(options: {
   config: DemoConfig; service: DemoService; key: Buffer; clock: Clock;
   scope?: typeof forGym; system?: typeof forSystem;
+  /** Brings a waiting gym's sample check-ins into the current week; the demo's leaderboard top-up by default. */
+  topUp?: (gymId: string) => Promise<void>;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem;
+  const topUp = options.topUp ?? ((gymId: string) => topUpBoardCheckIns(gymId, { scope, clock: options.clock }));
+  /** Runs just before a waiting gym is first shown: it may have been seeded last week. A failure costs only those check-ins. */
+  async function freshen(gymId: string) {
+    try { await topUp(gymId); }
+    catch (error) { logError('demo.top_up_failed', { gymId }, error); }
+  }
   const showcaseHostname = `showcase.${options.config.domain}`;
   let wake: () => Promise<void> = async () => {};
   let checkpoint: (recovery: SeedRecovery) => Promise<void> = async () => {};
@@ -65,6 +76,7 @@ export function createDemoPool(options: {
   const ticketRow = async (ticket: string) => (await system(tx => tx.select().from(gyms)
     .where(eq(demoText('ticketHash'), hash(ticket))).limit(1)))[0];
   async function finishAllocation(gym: Gym) {
+    await freshen(gym.id);
     const completed = await update(gym.id, demo => {
       if (!demo.allocationPending || demo.kind !== 'queued' || !demo.ready || !demo.ticketHash || !demo.copy) return demo;
       if (!liveTicket(demo, options.clock.now())) return demo;
@@ -275,13 +287,18 @@ export function createDemoPool(options: {
           continue;
         }
         const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase');
-        // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready.
-        const replace = !showcase || outdated(showcase) || now.getTime() - Date.parse(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt.toISOString()) >= day;
+        const shownSince = showcase && new Date(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt);
+        // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready. A new week
+        // replaces it too: the leaderboard counts only the current week, and the read-only showcase gains no check-ins.
+        const replace = !showcase || outdated(showcase) || now.getTime() - shownSince!.getTime() >= day
+          || weekOf(shownSince!, showcase.timezone) !== weekOf(now, showcase.timezone);
         const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool');
         // Outdated pool gyms don't count toward the pool size and never become the showcase.
         const current = pool.filter(gym => !outdated(gym));
         const next = current.find(gym => !busy.has(gym.id) && sandboxSettings(gym.settings)?.ready);
         if (replace && next && (!showcase || !busy.has(showcase.id))) {
+          // Before the swap: from then on the gym is the showcase, which nothing writes.
+          await freshen(next.id);
           await system(async tx => {
             const locked = await tx.select().from(gyms).where(inArray(gyms.id, showcase ? [showcase.id, next.id] : [next.id])).orderBy(asc(gyms.id)).for('update');
             const candidate = locked.find(gym => gym.id === next.id);

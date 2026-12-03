@@ -19,6 +19,14 @@
   "kioskTitle": "Try the kiosk",
   "kioskHelp": "Scan your portal QR code in another browser window, or use your name and PIN.",
   "kioskOpen": "Open the kiosk",
+  "screensTitle": "Gym screens",
+  "screensHelp": "Scan a code with a tablet, or open its link on a TV.",
+  "screenDisplay": "Gym display",
+  "screenLeaderboard": "Weekly leaderboard",
+  "screenCreed": "Student creed",
+  "screenTimer": "BJJ rounds",
+  "screenCode": "QR code for {name}",
+  "screensPhone": "In your own copy, the owner can start the timer from a phone: use Sign in as owner, then open Settings → Timers.",
   "joinedTitle": "Members who joined",
   "joinedHelp": "Sign in again as a member who joined this demo gym, newest first."
 }

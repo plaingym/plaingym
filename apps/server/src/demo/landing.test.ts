@@ -84,7 +84,7 @@ it('renders without a mounted source link and uses a non-GitHub source URL as pr
   expect(html).toMatch(/<a href="\/source"[^>]*>Self-hosting guide<\/a>/);
   expect(html).not.toContain('/blob/main/');
 });
-it('has ten linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
+it('has eleven linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
   const html = demoLandingPage('/demo', source);
   const pictures = [...html.matchAll(/<picture>.*?<\/picture>/gs)].map(([picture]) => picture);
   for (const key of featureKeys) {

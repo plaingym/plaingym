@@ -24,7 +24,7 @@ policy allows only the current content-hashed menu script, or disallows scripts
 when that asset is unavailable.
 Its controls have their own hover, active and keyboard-focus styles in light and
 dark, and colour transitions stop under reduced motion.
-Ten feature sections have inline SVG icons and seeded screenshots; each lists the
+Eleven feature sections have inline SVG icons and seeded screenshots; each lists the
 `<key>BulletN` entries the locale file has. A feature with no bullets in the
 supplied catalogue lists its English bullets. Images use light/dark sources,
 responsive densities and lazy loading (the hero's loads first). Native popovers
@@ -66,8 +66,17 @@ intake, signed links and gym deletion. One-click demo login and sign-out remain
 available. Magic-link requests are refused so visitors cannot change the shared
 outbox. The SPA and public intake forms offer a private copy. Scheduled gym
 enumeration, job execution and shared payment webhooks exclude the showcase and
-pooled gyms. A ready seed replaces the fixed hostname 24 hours after promotion.
+pooled gyms. A ready seed replaces the fixed hostname 24 hours after promotion,
+or when a new week starts in the gym's timezone (UTC for demo gyms): the
+leaderboard counts only the current week, and the showcase gains no check-ins.
 If the cap delays replacement, the current showcase keeps serving until the swap.
+
+A pool gym waits up to a day, so it may have been seeded last week. Just before
+one is handed out or becomes the showcase, the pool tops up its sample check-ins
+for the current week (`topUpBoardCheckIns`, `demo.displays_topped_up`). It
+writes only a gym still in the pool or claimed and not yet handed out, and adds
+nothing when the week already has its check-ins. A failure is logged
+(`demo.top_up_failed`) and the gym is shown anyway.
 
 Each seed records the running release (`seedRevision`, the version and commit
 `createDemoRuntime` passes to the service) when the gym becomes ready. A ready
@@ -244,7 +253,8 @@ The [demo installer](../../../../deploy/demo/README.md) sets up the server, wild
 TLS, and S3 configuration. Open its printed link, then **Try the demo** to explore
 the showcase. **Make my own copy** creates a private sandbox. A new sandbox
 opens on its start page (`/demo`), which offers one-click owner, coach and student
-logins, the members who joined, the public join with the test card, and the kiosk.
+logins, the members who joined, the public join with the test card, the kiosk, and
+**Gym screens** (below).
 The private copy's start page ends with its current deletion time from `expiresAt`,
 that activity moves it later (up to 24 hours after allocation), and the outbox/upload limits. The showcase has no deletion notice.
 Every page of a sandbox has floating demo controls (`DemoNotice`) in its bottom-right
@@ -254,8 +264,8 @@ sidebar moves down for them; the root layout leaves room below the page so they 
 cover its end. A sign-in error with no page card to show it appears above the button.
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
-**Go to** (start page, the website when it's on, admin, member portal, kiosk, the join
-page when the sandbox takes joins, the private lesson booking page `/privates` while
+**Go to** (start page, the website when it's on, admin, member portal, kiosk, **Gym
+display**, **Round timer**, the join page when the sandbox takes joins, the private lesson booking page `/privates` while
 private lessons are on, outbox) and **About this demo**. From
 **Go to**, **Gym admin** and **Demo outbox** sign a signed-out visitor in as the
 owner, and **Member portal** signs them in as the student. A visitor signed in
@@ -267,6 +277,27 @@ shows only where it is used: the sample household on the kiosk's Name and PIN se
 the test card on the start page's join step, and the outbox note on a private
 copy's `/login` page after requesting a sign-in link. The showcase's `/login`
 page offers the seeded roles. No command line setup is needed in a sandbox.
+
+### Gym screens
+
+Every demo gym has its [gym displays](../../../../docs/gym-displays.md) set up by the
+displays seed (below). The start page's **Gym screens** step offers the display's first
+page, the weekly leaderboard, the student creed and **BJJ rounds**, each as a link and a
+QR code of the same address, and on a private copy says that the owner can start the
+timer from a phone. The menu's **Gym display** and **Round timer** are the first and last
+of these.
+
+All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,
+`timer`), which redirects to that page under the gym's own display link as it is now
+(`screens.ts`), so no page of the app holds the token and a code scanned on a tablet
+lands on the gym that showed it. The timer is the display link's timer page, which has
+the run controls. On a private copy whose owner has changed the displays, a missing
+timer or creed gives way to another one or to the display's first page, a leaderboard
+that is off to the first page, and with the link off all four lead to the start page.
+The route answers 404 outside demo mode and outside an active demo gym. The display
+link already opens these pages for anyone who has it, and anyone in a sandbox can sign
+in as its owner and read it, so the redirect opens no boundary inside a sandbox. On the
+showcase the timer controls run the countdown on that screen only and nothing is saved.
 
 ### Signing in again
 
@@ -362,8 +393,8 @@ Runtime and shared composition use these exports:
   runtime exposes it and the server runtime passes it to `configureJoin`, so the
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid>` script.
-  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS, private lesson, cover
-  and private lesson booking seeds.
+  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS, private lesson, cover,
+  private lesson booking and displays seeds.
   The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type, taught by two
   sample coaches at their own prices, with weekday availability (rows written directly, once).
   The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach
@@ -378,6 +409,17 @@ Runtime and shared composition use these exports:
   open). Past lessons are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
   It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
   are the only ones a sandbox without the shared test account has.
+  The displays seed (`seed/displays.ts`) runs last and once (`demo.displays_seeded`), so an owner's later changes are
+  kept. It creates the display link, turns the leaderboard on without members under 18, adds the **BJJ rounds**
+  (5 × 5:00, 1:00 rest, 10 s get-ready, 30 s warning) and **Tabata** (8 × 0:20, 0:10 rest) timers and three documents:
+  a text student creed, a gym rules PDF rendered at seed time and a poster image
+  (`assets/demo/display-poster.png`), both stored through the trusted seed upload resolver and checked like a
+  manager's upload. It adds three one-adult households, hides one seeded adult (Kenji Watanabe) from the
+  leaderboard, and records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
+  earlier that day, so ten adults fill the board with one tie, whatever the day. The check-ins are written directly,
+  several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
+  shown the next gets the new week's check-ins the same way just before it is shown (above). A private copy still in
+  use when a new week starts is left as it is.
   The SMS seed enables the sample gym's SMS switch, gives three active members
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending

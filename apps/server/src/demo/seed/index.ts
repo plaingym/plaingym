@@ -15,6 +15,7 @@ import { smsSeed } from './sms.js';
 import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
 import { privateBookingsSeed } from './private-bookings.js';
+import { displaysSeed } from './displays.js';
 import type { WaiverOptions } from '../../areas/waivers/waivers.js';
 import { createRuntimeUploads } from '../../infra/storage/runtime.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
@@ -34,7 +35,7 @@ export function createSeeds(options: SeedOptions): readonly SeedStep[] {
     },
   };
   return [foundationSeed(options), membersSeed(options), billing, waiversSeed(options), matSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options),
-    privatesSeed(options), coverSeed(options), privateBookingsSeed(options)];
+    privatesSeed(options), coverSeed(options), privateBookingsSeed(options), displaysSeed(options)];
 }
 /** Each step owns its transactions and must tolerate retrying the seed. */
 export async function runSeeds(context: GymContext, steps?: readonly SeedStep[], options: Partial<SeedOptions> & { env?: NodeJS.ProcessEnv } = {}): Promise<void> {

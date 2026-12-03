@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createElement } from 'react';
-import { Users, Award, CalendarDays, ScanLine, Smartphone, CreditCard, FileSignature, UserPlus, ChartNoAxesCombined, Server, Database, Code, LockKeyhole, HeartHandshake, Play, Github, Menu, MessageSquareText, ShieldCheck } from 'lucide-react';
+import { Users, Award, CalendarDays, ScanLine, Smartphone, CreditCard, FileSignature, UserPlus, ChartNoAxesCombined, Server, Database, Code, LockKeyhole, HeartHandshake, Play, Github, Menu, MessageSquareText, ShieldCheck, Tv } from 'lucide-react';
 
 const icons = { members: Users, ranks: Award, schedule: CalendarDays, kiosk: ScanLine, portal: Smartphone,
-  billing: CreditCard, waivers: FileSignature, join: UserPlus, reports: ChartNoAxesCombined, server: Server,
+  displays: Tv, billing: CreditCard, waivers: FileSignature, join: UserPlus, reports: ChartNoAxesCombined, server: Server,
   data: Database, standards: LockKeyhole, open: Code, selfHost: Server, owner: HeartHandshake, coach: Award, student: Smartphone,
   play: Play, github: Github, menu: Menu, cardFees: CreditCard, sms: MessageSquareText, security: ShieldCheck };
 export type DemoIconName = keyof typeof icons;

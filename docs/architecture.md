@@ -408,7 +408,8 @@ and no feature reads across gyms.
 ## Demo mode
 
 In demo mode, one install job maintains a ready seed pool and replaces a read-only
-showcase 24 hours after promotion, keeping it available until the swap commits.
+showcase 24 hours after promotion or when a new week starts, keeping it available
+until the swap commits.
 Failed or interrupted seeds are discarded rather than replayed on partial data.
 Gym metadata stores reservations, hashed queue tickets and copy
 handoffs. Row locks protect claims and one-time consumption. The scheduler and

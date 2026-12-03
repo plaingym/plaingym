@@ -11,7 +11,8 @@ and student logins and the kiosk remain available. An edit offers
 Private copies keep their own `/demo` start page with a deletion notice at the bottom:
 the current expiry time, which activity moves later up to the 24-hour limit. The product page and showcase
 show no deletion notice. Ordinary installs and gym website roots are unchanged.
-The showcase is replaced 24 hours after promotion and runs no gym jobs. It stays
+The showcase is replaced 24 hours after promotion, or when a new week starts on
+Monday (UTC), and runs no gym jobs. It stays
 available until a replacement is ready if capacity delays the swap. After an
 update, the showcase and the ready pool are reseeded by the new release (the
 showcase first), so new sample data shows without waiting a day. Use the

@@ -96,7 +96,8 @@ it.each([false, true])('recovers another ticket claim without failing a visitor 
   const visitor = await f.makePool({ scope }).request({});
   expect(visitor).toMatchObject(own ? { gymId: own.gymId } : { pending: true });
   expect(demoCreationResponse.safeParse({ data: visitor }).success).toBe(true);
-  if (own) expect(finished.slice(0, 2)).toEqual([own.gymId, ready.gymId]);
+  // The visitor's own claim is worked on first.
+  if (own) expect([...new Set(finished)].slice(0, 2)).toEqual([own.gymId, ready.gymId]);
   expect(sandboxSettings((await rows()).find(row => row.id === ready.gymId)?.settings)).toMatchObject({ kind: 'queued', allocationPending: true });
   await f.pool.refill();
   const complete = await f.pool.progress(pending.ticket);
@@ -698,6 +699,46 @@ it('leaves gyms alone with no release configured, and a release replaces gyms se
   const after = await rows();
   expect(after.some(gym => before.some(old => old.id === gym.id))).toBe(false);
   expect(after.map(gym => sandboxSettings(gym.settings)?.seedRevision)).toEqual(['v2', 'v2']);
+});
+
+it('replaces the showcase when a new week starts, and no pool gym outlives a day', async () => {
+  const f = fixture();
+  // Saturday noon, then Sunday evening: a showcase promoted this week stays for its day.
+  await f.pool.refill();
+  const first = await rows();
+  f.clock.advance(32 * 3_600_000); await f.pool.refill();
+  const sunday = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  expect((await rows()).some(gym => first.some(old => old.id === gym.id))).toBe(false);
+  f.clock.advance(3 * 3_600_000); await f.pool.refill();
+  expect(await f.pool.showcase()).toContain(f.service.kioskTokenFor(sunday.id));
+  // Five minutes into Monday, four hours after promotion.
+  f.clock.advance(3_900_000); await f.pool.refill();
+  expect(f.clock.now().toISOString()).toBe('2026-11-16T00:05:00.000Z');
+  const monday = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  expect(monday.id).not.toBe(sunday.id);
+  expect(sandboxSettings(monday.settings)?.promotedAt).toBe(f.clock.now().toISOString());
+  await f.pool.refill();
+  expect(await f.pool.showcase()).toContain(f.service.kioskTokenFor(monday.id));
+});
+
+it('tops a waiting gym up before it is shown, and shows it even when that fails', async () => {
+  const f = fixture(), seen: [string, string | undefined][] = [];
+  const topUp = vi.fn(async (gymId: string) => {
+    const gym = (await rows()).find(row => row.id === gymId)!;
+    seen.push([gymId, sandboxSettings(gym.settings)?.kind]);
+    throw new Error('No check-ins today');
+  });
+  const pool = f.makePool({ topUp });
+  await pool.refill();
+  const shared = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  // The gym is still waiting when it is topped up, so the showcase itself is never written.
+  expect(seen).toEqual([[shared.id, 'pool']]);
+  const copy = await pool.request({ role: 'owner', page: '/admin' });
+  if ('pending' in copy) throw new Error('Expected a ready copy');
+  expect(seen[1]).toEqual([copy.gymId, 'queued']);
+  await expect(f.service.live(copy.gymId)).resolves.toHaveProperty('expiresAt');
+  await pool.refill();
+  expect(topUp).toHaveBeenCalledTimes(2);
 });
 
 it('swaps the fixed one-level showcase hostname daily and excludes pooled and shared gyms from jobs', async () => {

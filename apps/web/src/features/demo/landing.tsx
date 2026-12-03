@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { demoTestCard } from '@plaingym/shared/contracts';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { DemoIcon } from '../../components/demo-icon.js';
 import { t } from '../../lib/i18n.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
@@ -9,8 +9,11 @@ import { Button } from '../../components/ui/button.js';
 import { DemoMenuLink, useDemoExpiry, useDemoJoin, useDemoLogin, useDemoMenu, useDemoMode } from './notice.js';
 import { instantLabel } from '../../lib/instant.js';
 import { CreateCopyButton } from './copy.js';
+import { qrDataUrl } from '../../lib/qr.js';
 
 const roles = ['owner', 'coach', 'student'] as const;
+/** Each gym screen the start page offers, with its label's key. */
+const gymScreens = [['display', 'screenDisplay'], ['leaderboard', 'screenLeaderboard'], ['creed', 'screenCreed'], ['timer', 'screenTimer']] as const;
 
 function TestCard() {
   const [status, setStatus] = useState<'copyCard' | 'copied' | 'copyFailed'>('copyCard');
@@ -79,9 +82,38 @@ function SandboxLanding() {
           <p>{t('demo/landing:kioskHelp')}</p><DemoMenuLink href="/kiosk">{t('demo/landing:kioskOpen')}</DemoMenuLink>
         </PageSection>
       </Card>
+      <GymScreens showcase={showcase} />
       {expires && <p className="text-sm text-muted-foreground" data-demo-deletion>{t('demo/demo:banner', { time: instantLabel(expires) })}</p>}
     </Page>
   </main>;
+}
+
+/** The gym's display pages, to put on a tablet or TV: each as a link and a QR code of the same address, which the
+ * server answers with the page under this gym's own display link. */
+function GymScreens({ showcase }: { showcase: boolean }) {
+  const screens = useMemo(() => gymScreens.map(([screen, key]) => {
+    const path = `/api/demo/screens/${screen}`;
+    let code = '';
+    // An address too long for a code leaves its link.
+    try { code = qrDataUrl(window.location.origin + path); } catch { /* Shown without a code. */ }
+    return { screen, key, path, code };
+  }), []);
+  return <Card className="p-4 sm:p-6">
+    <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="displays" /></span>
+    <PageSection title={t('demo/landing:screensTitle')}>
+      <p>{t('demo/landing:screensHelp')}</p>
+      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-4">{screens.map(({ screen, key, path, code }) => {
+        const name = t(`demo/landing:${key}`);
+        return <li key={screen} className="flex min-w-0 flex-col justify-between gap-2">
+          {/* The code draws its own white ground, so it scans in the dark theme too. */}
+          {code && <img className="mx-auto aspect-square w-full max-w-44 rounded-md border border-border" width={176} height={176}
+            src={code} alt={t('demo/landing:screenCode', { name })} />}
+          <DemoMenuLink href={path}>{name}</DemoMenuLink>
+        </li>;
+      })}</ul>
+      {!showcase && <p>{t('demo/landing:screensPhone')}</p>}
+    </PageSection>
+  </Card>;
 }
 
 function StepNumber({ number }: { number: number }) {

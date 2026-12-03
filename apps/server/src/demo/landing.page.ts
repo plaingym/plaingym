@@ -20,7 +20,7 @@ export function demoLandingDirectives(menuScriptSource?: string): readonly strin
   return ["default-src 'none'", `script-src ${menuScriptSource ?? "'none'"}`, "style-src 'self'", "img-src 'self'",
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"];
 }
-export const featureKeys = ['members', 'ranks', 'schedule', 'kiosk', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'] as const;
+export const featureKeys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'] as const;
 type FeatureKey = typeof featureKeys[number];
 export const costKeys = ['cardFees', 'sms'] as const;
 type CostKey = typeof costKeys[number];
@@ -182,7 +182,7 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
         h('div', { class: 'border-y border-border bg-muted dark:border-gray-800 dark:bg-gray-900/50' },
           h('section', { class: container + ' py-16 sm:py-24', 'aria-labelledby': 'features' },
             h('h2', { id: 'features', class: sectionTitle }, text('features')),
-            h('nav', { 'aria-labelledby': 'features', class: 'mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5' }, ...featureKeys.map(key =>
+            h('nav', { 'aria-labelledby': 'features', class: 'mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4' }, ...featureKeys.map(key =>
               h('a', { href: '#feature-' + key, class: `flex min-h-11 min-w-0 items-center gap-3 rounded-xl border border-border bg-white px-3 py-3 text-sm font-semibold ${ring} ${motion} hover:border-primary hover:bg-secondary active:bg-teal-100 sm:px-4 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-teal-400 dark:hover:bg-gray-800 dark:active:bg-gray-700` },
                 h('span', { class: 'shrink-0 text-primary dark:text-teal-300' }, icon(key)), h('span', { class: 'min-w-0' }, text(key + 'Title'))))))),
         h('div', { class: container + ' py-4 sm:py-8' }, ...featureKeys.map(feature)),
@@ -201,7 +201,7 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
         h('div', { class: container + ' py-16 sm:py-24' },
           h('section', { class: 'rounded-3xl bg-primary px-6 py-12 text-white sm:px-12 sm:py-16 dark:bg-teal-950', 'aria-labelledby': 'explore' },
             h('h2', { id: 'explore', class: sectionTitle }, text('explore')),
-            h('ol', { class: 'mt-8 grid gap-8 md:grid-cols-3' }, ...[1, 2, 3].map(step => h('li', { class: 'space-y-3' },
+            h('ol', { class: 'mt-8 grid gap-8 md:grid-cols-2 lg:grid-cols-4' }, ...[1, 2, 3, 4].map(step => h('li', { class: 'space-y-3' },
               h('span', { class: 'inline-flex h-11 w-11 items-center justify-center rounded-full bg-white text-lg font-bold text-teal-900', 'aria-hidden': 'true' }, step),
               h('h3', { class: 'text-lg font-semibold' }, text('step' + step + 'Title')), h('p', { class: 'text-teal-50' }, text('step' + step + 'Body'))))),
             h('div', { class: 'mt-10' }, actions(true))))),
