@@ -32,8 +32,8 @@ or other gym's key is not found. `screen.routes.ts` serves, with no sign-in and 
 * `GET /timer/{key}`: the public page (`screen.page.ts`), with no controls, under its own strict policy
   (`timerScreenDirectives`: scripts, styles and reads from the app only).
 * `GET /timer/{key}/state`: the timer's settings, run and the server's time (`timerStateOf`), limited to
-  `timerStateLimit` (240) reads a minute per client address. These reads don't count toward the app's flood limit
-  (`core/app.ts`).
+  `timerStateLimit` (240) reads a minute per client address. These reads don't count toward the app's flood limit,
+  and a single-gym install refuses a read over their own limit before it looks up the gym (`core/app.ts`).
 * `GET /public/timers/screen.js`: the page's script (`screen.browser.ts`).
 
 The display link's timer page and its run action live in `areas/displays/timers.routes.ts` and render the same

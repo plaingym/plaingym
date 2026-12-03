@@ -397,7 +397,9 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
 * **Run actions only.** The one write a display page makes is a timer's run action
   (`POST /display/<token>/timers/<key>/run`): Start, Pause, Resume or Reset on that gym's timer, under the run
   revision the screen saw, and nothing else in the body. The screen posts it without cookies, the token being its
-  only credential. The demo showcase refuses it as read-only.
+  only credential. The demo showcase refuses it as read-only. Run actions write no audit row, here or when staff make
+  them: they are the exception to the audit rule ([Audit](#secrets-and-personal-data)), since a run is transient
+  state that changes every few minutes.
 * **Documents shown as stored, never run.** A text document is always shown as text, escaped. A PDF passes the
   waiver template document checks (10 MiB, 20 pages, no scripts, forms, attachments or other active content) when
   uploaded and again when a document names it; an image must be a PNG or JPEG by its bytes. Files live under the
@@ -652,9 +654,11 @@ Details: `apps/server/src/infra/auth/README.md`.
   matched from its contract where the flood limit is mounted) uses its own
   10,000/minute per gym/client budget instead, with tokens that don't resolve held
   to 300/minute per gym/client. A timer screen's state read (`GET /timer/<key>/state`)
-  also skips it for its own 240/minute per gym/client budget, which is checked after
-  the gym lookup ([Timer pages](#timer-pages)). Sign-in,
-  kiosk PINs and CSP reports have their own limits. Behind Caddy, `TRUST_PROXY=true`
+  also skips it for its own 240/minute per gym/client budget ([Timer pages](#timer-pages)).
+  A single-gym install checks that budget too before the gym is looked up, keyed per
+  client for the whole install, so a refused read costs no database work; a multi-gym
+  install checks it after the gym and session lookups. Sign-in, kiosk PINs and CSP
+  reports have their own limits. Behind Caddy, `TRUST_PROXY=true`
   makes the last `X-Forwarded-For` entry the client address; nothing else trusts
   forwarded headers, except that with `TRUST_CLOUDFLARE=true` (set by the installer
   when the hostname is proxied by Cloudflare) the app takes the client from
@@ -1096,7 +1100,8 @@ Old versions and documents referenced by signatures remain retained after retire
   returned to signed links or the portal's household view.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can
   insert and read audits, never change or delete them), with secrets and
-  sensitive fields left out.
+  sensitive fields left out. The one exception is a round timer's run actions
+  ([Display link](#display-link)).
 * **Logs.** The app logs one JSON line per event with IDs, never error messages,
   request bodies or credentials. A `billing.webhooks.handler_failed` line can
   include an allowlisted handler failure message in its `reason` field under

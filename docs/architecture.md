@@ -163,7 +163,8 @@ PostgreSQL holds everything except file contents. The rules that matter most:
   Timestamps are `timestamptz`; billing dates are computed in the gym's timezone.
 * Secrets stored in the database (Stripe keys, SMTP passwords, SMS credentials, backup credentials,
   the gym's QR key) are encrypted with `APP_ENCRYPTION_KEY`.
-* State changes write an `audit_events` row.
+* State changes write an `audit_events` row, except a round timer's run actions (start, pause, resume, reset), which
+  change transient state every few minutes.
 
 The table inventory, the security SQL and the scoped-access helpers are in
 `packages/db/README.md`.

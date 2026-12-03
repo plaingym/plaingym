@@ -10,6 +10,7 @@ import type { RequestEnvironment } from './context.js';
 import { TestClock } from './clock.js';
 import { route, type PermissionMiddleware } from './registry.js';
 import { areaContributions } from './registry-areas.js';
+import { timerStateLimit } from '../areas/timers/screen.routes.js';
 
 const clock = new TestClock('2026-01-01T00:00:00Z');
 const resolveGym: MiddlewareHandler<RequestEnvironment> = async (context, next) => {
@@ -106,6 +107,43 @@ describe('server application composition', () => {
     expect(resolutions).toBe(2);
   });
 
+  it('refuses a timer state read over its own limit before gym resolution and sessions in single-gym mode', async () => {
+    let resolutions = 0, sessions = 0, address = '127.0.0.31';
+    const app = createApp({ clock, tenancy: 'single', authorize: allow, rateLimit: { limit: 1, peerAddress: () => address },
+      resolveGym: async (context, next) => { resolutions++; return resolveGym(context, next); },
+      session: async (_context, next) => { sessions++; await next(); },
+    });
+    app.get('/timer/:key/state', (c) => c.json({ ok: true }));
+    app.get('/api/plain', (c) => c.json({ ok: true }));
+    const read = (key = 'abc') => app.request(`/timer/${key}/state`, { headers: { cookie: 'session=anything' } });
+    for (let i = 0; i < timerStateLimit; i++) expect((await read()).status).toBe(200);
+    expect([resolutions, sessions]).toEqual([timerStateLimit, timerStateLimit]);
+    // One budget for the client, whichever key it reads.
+    for (const refused of [await read(), await read('other')]) {
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get('retry-after')).toBe('60');
+      expect(refused.headers.get('cache-control')).toBe('no-store');
+      expect(refused.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(refused.headers.get('referrer-policy')).toBe('no-referrer');
+    }
+    expect([resolutions, sessions]).toEqual([timerStateLimit, timerStateLimit]);
+    // The reads spent none of the flood budget, and its other paths keep their own headers.
+    const plain = await app.request('/api/plain');
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get('x-robots-tag')).toBeNull();
+    expect((await app.request('/api/plain')).status).toBe(429);
+    address = '127.0.0.32';
+    expect((await read()).status).toBe(200);
+  });
+  it('leaves timer state reads to their route\'s own limit after gym resolution in multi-gym mode', async () => {
+    let resolutions = 0;
+    const app = createApp({ clock, tenancy: 'multi', authorize: allow, session, rateLimit: { limit: 1, peerAddress: () => '127.0.0.33' },
+      resolveGym: async (context, next) => { resolutions++; return resolveGym(context, next); },
+    });
+    app.get('/timer/:key/state', (c) => c.json({ ok: true }));
+    for (let i = 0; i <= timerStateLimit; i++) expect((await app.request('/timer/abc/state')).status).toBe(200);
+    expect(resolutions).toBe(timerStateLimit + 1);
+  });
   it('enforces the default policy, which forbids framing, on every response without its own', async () => {
     const app = createApp({ resolveGym, session: async (_context, next) => { await next(); }, authorize: () => async (_context, next) => { await next(); } });
     app.get('/api/plain', (context) => context.json({ ok: true }));

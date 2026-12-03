@@ -114,7 +114,7 @@ Prefer Web-standard APIs (`fetch`, `Request`/`Response`, WebCrypto, Web Streams)
 * Store money as integers in the currency's minor units (cents for USD, whole yen for JPY) with an explicit `currency` column; display amounts and parse typed prices only with `@plaingym/shared/money`, never by multiplying or dividing by 100. Store timestamps as `timestamptz`. Compute billing dates in the gym's IANA `timezone`. Convert between local times, calendar dates, and instants only with `@plaingym/shared/time`; formatting for display may use `Intl` directly.
 * Enums are `text` with `CHECK` constraints; structured data uses `jsonb`.
 * Secrets stored in the database are encrypted with `APP_ENCRYPTION_KEY`.
-* State-changing service calls write an `audit_events` row.
+* State-changing service calls write an `audit_events` row. The one exception is a round timer's run actions (start, pause, resume, reset), by staff or through the display link: a run is transient state that changes every few minutes, so they aren't audited.
 * Share Zod validation schemas across API routes, frontend forms, and the OpenAPI spec.
 
 ### 3. PostgreSQL Rules

@@ -30,8 +30,10 @@ describe('settings section navigation', () => {
     expect(screen.getByRole('link', { name: 'Gym details' }).className).not.toContain('scroll-mt');
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
-  it('leaves a section only its gap below the page scroll padding', () => {
+  it('leaves a section only its gap below the page scroll padding', async () => {
+    // Run with the web app's Vite config, the page is a lazy route component: load it before rendering.
+    await SettingsPage.preload?.();
     render(<SettingsPage/>);
-    expect(screen.getByRole('region', { name: 'Gym details' }).classList).toContain('scroll-mt-2');
+    expect((await screen.findByRole('region', { name: 'Gym details' })).classList).toContain('scroll-mt-2');
   });
 });

@@ -19,6 +19,7 @@ import { contentSecurityPolicy, imageOrigins, issuedNonce, reportingEndpoints, t
 import { mountCspReports } from './csp-report.js';
 import { normalizeHostname, tenancyMode, type TenancyMode } from './tenancy.js';
 import { requireSetupToken } from '../areas/setup/setup.token.js';
+import { timerScreenHeaders, timerStateLimit } from '../areas/timers/screen.routes.js';
 
 export interface AppOptions {
   readonly resolveGym: MiddlewareHandler<RequestEnvironment>;
@@ -158,10 +159,17 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   // RFC 8058 providers share source addresses, so the one-click unsubscribe POST skips this budget: it has its own
   // budget for valid tokens and, near this one, for tokens that don't resolve (public/links/links.routes.ts).
   // A gym's timer screens read their state every second from behind one address, so those reads skip it too and
-  // keep their route's own budget (areas/timers/screen.routes.ts).
+  // keep their route's own budget (areas/timers/screen.routes.ts). A single-gym install also counts that budget
+  // here, so a read over it is refused before gym resolution.
   const ownBudgets = [portalSignedLinkContracts.oneClickUnsubscribe, timerScreenContracts.state].map(contractRequest);
   const floodLimit = rateLimit({ ...options.rateLimit, skip: (context) => ownBudgets.some((matches) => matches(context)) });
-  for (const handler of mode === 'single' ? [floodLimit, options.resolveGym] : [options.resolveGym, floodLimit]) app.use('*', handler);
+  const stateRead = contractRequest(timerScreenContracts.state), stateBudget = rateLimit({ limit: timerStateLimit });
+  const stateLimit: MiddlewareHandler<RequestEnvironment> = async (context, next) => {
+    if (!stateRead(context)) return next();
+    // A refusal here answers with the same headers as every other timer screen answer.
+    await timerScreenHeaders(context, async () => { await stateBudget(context, next); });
+  };
+  for (const handler of mode === 'single' ? [floodLimit, stateLimit, options.resolveGym] : [options.resolveGym, floodLimit]) app.use('*', handler);
   if (options.demoGuard) app.use('*', options.demoGuard);
   app.use('*', options.session);
   app.use('*', csrf(options.origin));
