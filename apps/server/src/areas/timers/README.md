@@ -4,12 +4,17 @@
 A gym's round timers (`round_timers`; `docs/gym-displays.md`). `routes.ts` holds the staff routes under
 `timers.manage` (`/api/timers`, `/api/timers/{id}`, `/api/timers/{id}/public-key` and `/api/timers/{id}/run`) and
 spreads in `screen.routes.ts`, the public timer screen. The list answer carries the server's time (`serverTime`),
-which the admin's control panels correct their clock by. `service.ts` lists, reads, creates (at most 50 a gym,
-under an advisory lock; a random 128-bit public key), edits (resets the run, keeps the key), gives a new public key
-(`newPublicKey`: under the row lock and the timer's `revision`; the old key is not found from then on, the run and
-run revision are kept) and deletes timers, each change audited without a key; run actions go through `run.ts`. `presets.ts` serves `GET /api/timer-presets` (`timers.manage`): the
-`timerPresets` of every content pack in the catalog, grouped by pack, the gym's applied packs first. They are read
-from the pack files, never stored.
+which the admin's control panels correct their clock by. Each open **Settings → Timers** screen reads the list every
+second, so that read doesn't count toward the app's flood limit: it is limited to `timerListLimit` (720) reads a
+minute per client address, counted before the sign-in and permission checks, and before gym resolution on a
+single-gym install (`core/app.ts`). Every other staff timer route counts toward the flood limit.
+
+`service.ts` lists, reads, creates (at most 50 a gym, under an advisory lock; a random 128-bit public key), edits
+(resets the run, keeps the key), gives a new public key (`newPublicKey`: under the row lock and the timer's
+`revision`; the old key is not found from then on, the run and run revision are kept) and deletes timers, each
+change audited without a key; run actions go through `run.ts`. `presets.ts` serves `GET /api/timer-presets`
+(`timers.manage`): the `timerPresets` of every content pack in the catalog, grouped by pack, the gym's applied packs
+first. They are read from the pack files, never stored.
 
 ## Runs
 
@@ -34,8 +39,9 @@ or other gym's key is not found. `screen.routes.ts` serves, with no sign-in and 
 * `GET /timer/{key}`: the public page (`screen.page.ts`), with no controls, under its own strict policy
   (`timerScreenDirectives`: scripts, styles and reads from the app only).
 * `GET /timer/{key}/state`: the timer's settings, run and the server's time (`timerStateOf`), limited to
-  `timerStateLimit` (240) reads a minute per client address. These reads don't count toward the app's flood limit,
-  and a single-gym install refuses a read over their own limit before it looks up the gym (`core/app.ts`).
+  `timerStateLimit` (720, room for ten screens reading each second) reads a minute per client address. These reads
+  don't count toward the app's flood limit, and a single-gym install refuses a read over their own limit before it
+  looks up the gym (`core/app.ts`).
 * `GET /public/timers/screen.js`: the page's script (`screen.browser.ts`).
 
 The display link's timer page and its run action live in `areas/displays/timers.routes.ts` and render the same

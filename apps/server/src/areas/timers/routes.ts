@@ -9,6 +9,14 @@ import { createTimerPresetService, type TimerPresetService } from './presets.js'
 import { routes as screenRoutes } from './screen.routes.js';
 import { createTimerService, type TimerService } from './service.js';
 
+/**
+ * Staff timer list reads one client address may make each minute. Each open Settings → Timers screen reads the list
+ * once a second (60) and a gym's screens behind one address share the budget: room for ten of them and some slack.
+ * These reads don't count toward the app's flood limit; the app counts them against this budget before the sign-in
+ * and permission checks (`core/app.ts`).
+ */
+export const timerListLimit = 720;
+
 /** The signed-in staff member of this gym; every timer answer carries the public key, so none is cached. */
 function staff(c: Context<RequestEnvironment>) {
   const { gym, principal } = c.get('context');
@@ -26,7 +34,8 @@ export function createTimerRoutes(service: TimerService = createTimerService(), 
   return [
     route({ ...presets, responses: json(200, 'The content packs\' ready-made timers, the gym\'s applied packs first', presets.response) },
       async (c) => c.json({ data: await presetService.list(staff(c).gymId) }, 200)),
-    route({ ...list, responses: json(200, 'The gym\'s timers, oldest first, and the server\'s time', list.response) },
+    route({ ...list, responses: { ...json(200, 'The gym\'s timers, oldest first, and the server\'s time', list.response),
+      429: { description: 'Too many reads from this address' } } },
       async (c) => {
         const data = await service.list(staff(c).gymId);
         return c.json({ data, serverTime: c.get('context').clock.now().toISOString() }, 200);

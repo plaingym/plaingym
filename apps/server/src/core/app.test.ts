@@ -10,6 +10,7 @@ import type { RequestEnvironment } from './context.js';
 import { TestClock } from './clock.js';
 import { route, type PermissionMiddleware } from './registry.js';
 import { areaContributions } from './registry-areas.js';
+import { timerListLimit } from '../areas/timers/routes.js';
 import { timerStateLimit } from '../areas/timers/screen.routes.js';
 
 const clock = new TestClock('2026-01-01T00:00:00Z');
@@ -143,6 +144,55 @@ describe('server application composition', () => {
     app.get('/timer/:key/state', (c) => c.json({ ok: true }));
     for (let i = 0; i <= timerStateLimit; i++) expect((await app.request('/timer/abc/state')).status).toBe(200);
     expect(resolutions).toBe(timerStateLimit + 1);
+  });
+  it('refuses a staff timer list read over its own limit before gym resolution and sessions in single-gym mode', async () => {
+    let resolutions = 0, sessions = 0, address = '127.0.0.34';
+    const app = createApp({ clock, tenancy: 'single', authorize: allow, rateLimit: { limit: 1, peerAddress: () => address },
+      resolveGym: async (context, next) => { resolutions++; return resolveGym(context, next); },
+      session: async (_context, next) => { sessions++; await next(); },
+    });
+    // The reads are refused after the lookups, as an anonymous caller's are: they count toward the budget all the same.
+    app.get('/api/timers', (c) => c.json({ ok: false }, 401));
+    app.post('/api/timers', (c) => c.json({ ok: true }));
+    app.get('/api/timers/:id', (c) => c.json({ ok: true }));
+    const read = async () => app.request('/api/timers');
+    const write = async () => (await app.request('/api/timers', { method: 'POST' })).status;
+    const one = async () => (await app.request('/api/timers/abc')).status;
+    for (let i = 0; i < timerListLimit; i++) expect((await read()).status).toBe(401);
+    expect([resolutions, sessions]).toEqual([timerListLimit, timerListLimit]);
+    const refused = await read();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('60');
+    expect([resolutions, sessions]).toEqual([timerListLimit, timerListLimit]);
+    // Only the list read leaves the flood limit: a write to the same path and one timer's read count toward it,
+    // and the list reads spent none of it.
+    expect(await write()).toBe(200);
+    expect(await one()).toBe(429);
+    address = '127.0.0.35';
+    expect(await one()).toBe(200);
+    expect(await write()).toBe(429);
+    expect((await read()).status).toBe(401);
+  });
+  it('counts staff timer list reads per gym after gym resolution, ahead of sessions, in multi-gym mode', async () => {
+    let sessions = 0;
+    const app = createApp({ clock, tenancy: 'multi', authorize: allow, rateLimit: { limit: 1, peerAddress: () => '127.0.0.36' },
+      resolveGym: async (context, next) => {
+        const gymId = new URL(context.req.url).hostname.split('.')[0]!;
+        context.set('context', { ...context.get('context'), gym: { gymId, timezone: 'UTC', enabledModules: new Set() } });
+        await next();
+      },
+      session: async (_context, next) => { sessions++; await next(); },
+    });
+    app.get('/api/timers', (c) => c.json({ ok: true }));
+    app.get('/api/plain', (c) => c.json({ ok: true }));
+    const status = async (gym: string, path: string) => (await app.request(`https://${gym}.example.test${path}`)).status;
+    for (let i = 0; i < timerListLimit; i++) expect(await status('a', '/api/timers')).toBe(200);
+    expect(await status('a', '/api/timers')).toBe(429);
+    expect(sessions).toBe(timerListLimit);
+    // Another gym on the same install has its own list budget, and the reads spent none of the gym's flood budget.
+    expect(await status('b', '/api/timers')).toBe(200);
+    expect(await status('a', '/api/plain')).toBe(200);
+    expect(await status('a', '/api/plain')).toBe(429);
   });
   it('enforces the default policy, which forbids framing, on every response without its own', async () => {
     const app = createApp({ resolveGym, session: async (_context, next) => { await next(); }, authorize: () => async (_context, next) => { await next(); } });

@@ -118,8 +118,8 @@ describe('the timer state', () => {
     await runs.apply(g.gymId, { publicKey: g.key }, { action: 'resume', runRevision: 3 });
     expect((await read()).run).toMatchObject({ status: 'running', elapsedMs: 20_000, startedAt: clock.now().toISOString(), revision: 4 });
   });
-  it('limits reads per address, far above one screen reading each second', async () => {
-    expect(timerStateLimit).toBeGreaterThanOrEqual(120);
+  it('limits reads per address, above ten screens each reading every second', async () => {
+    expect(timerStateLimit).toBeGreaterThan(10 * 60);
     const g = await gym(), app = server(g.gymId, { stateLimit: 3 });
     for (let i = 0; i < 3; i++) expect((await app.request(`/timer/${g.key}/state`)).status).toBe(200);
     expect((await app.request(`/timer/${g.key}/state`)).status).toBe(429);

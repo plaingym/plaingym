@@ -420,9 +420,12 @@ them, so whoever had an old link can still read the timers' public pages until s
 address (`POST /api/timers/{id}/public-key`, `timers.manage`, audited without either key): a new random key, the
 old one a 404 from that commit on, the run kept. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, the page under
-its own strict Content Security Policy (scripts from the app only). State reads are limited to 240 a minute per
-client address and don't count toward the app's flood limit (below, Requests), so screens behind the gym's one
-address don't use up what its kiosk and staff share.
+its own strict Content Security Policy (scripts from the app only). State reads are limited to 720 a minute per
+client address (ten screens reading each second, and some slack) and don't count toward the app's flood limit
+(below, Requests), so screens behind the gym's one address don't use up what its kiosk and staff share. The staff
+list (`GET /api/timers`, `timers.manage`), which each open **Settings → Timers** screen reads every second, is
+treated the same way, with its own 720 a minute per client address counted before the sign-in and permission
+checks.
 
 ## Sign-in
 
@@ -656,10 +659,15 @@ Details: `apps/server/src/infra/auth/README.md`.
   matched from its contract where the flood limit is mounted) uses its own
   10,000/minute per gym/client budget instead, with tokens that don't resolve held
   to 300/minute per gym/client. A timer screen's state read (`GET /timer/<key>/state`)
-  also skips it for its own 240/minute per gym/client budget ([Timer pages](#timer-pages)).
+  also skips it for its own 720/minute per gym/client budget ([Timer pages](#timer-pages)).
   A single-gym install checks that budget too before the gym is looked up, keyed per
   client for the whole install, so a refused read costs no database work; a multi-gym
-  install checks it after the gym and session lookups. Sign-in, kiosk PINs and CSP
+  install checks it after the gym and session lookups. The staff timer list read
+  (`GET /api/timers`, that read alone: timer writes and every other staff route stay
+  under the flood limit) skips it as well for its own 720/minute per gym/client budget,
+  counted before the session and permission checks, so anonymous reads count too; a
+  single-gym install checks it before the gym is looked up, keyed per client for the
+  whole install, and a multi-gym install right after. Sign-in, kiosk PINs and CSP
   reports have their own limits. Behind Caddy, `TRUST_PROXY=true`
   makes the last `X-Forwarded-For` entry the client address; nothing else trusts
   forwarded headers, except that with `TRUST_CLOUDFLARE=true` (set by the installer

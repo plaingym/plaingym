@@ -131,15 +131,21 @@ also set, when that address is in Cloudflare's published ranges
 client instead, if it's a valid address. Pass the same `clientIp` helper and proxy
 options to the auth binding.
 
-The flood limit is mounted with `skip` matching two contracts (`contractRequest`):
-one-click unsubscribe and a timer screen's state read. A route's own limiter never
-skips anything. `GET /timer/<key>/state` keeps its route's 240/minute per-gym/client
-budget (`areas/timers/screen.routes.ts`), so screens reading each second behind the
-gym's one address don't use up the budget its kiosk and staff share. In single-gym
-mode a second limiter beside the flood limit, matching only that read, counts the
-same 240/minute per client for the install, so a read over it is refused before the
-gym and session lookups, with the headers of any timer screen answer; in multi-gym
-mode only the route's limiter counts, after both lookups. The one-click
+The flood limit is mounted with `skip` matching three contracts (`contractRequest`):
+one-click unsubscribe, a timer screen's state read and the staff timer list read. A
+route's own limiter never skips anything. The two timer reads are made every second
+by each open screen behind a gym's one address, so each has its own budget and they
+don't use up the one its kiosk and staff share. `GET /timer/<key>/state` keeps its
+route's 720/minute per-gym/client budget (`areas/timers/screen.routes.ts`). In
+single-gym mode a second limiter beside the flood limit, matching only that read,
+counts the same 720/minute per client for the install, so a read over it is refused
+before the gym and session lookups, with the headers of any timer screen answer; in
+multi-gym mode only the route's limiter counts, after both lookups. `GET /api/timers`
+has a 720/minute budget (`timerListLimit`, `areas/timers/routes.ts`) counted only by
+a limiter beside the flood limit, matching only that read and ahead of the session
+and permission checks, so anonymous reads count too: per client for the install,
+before the gym lookup, in single-gym mode, and per gym and client, after it, in
+multi-gym mode. The one-click
 unsubscribe route (`POST /l/<token>`) uses its named 10,000/minute per-gym/client
 budget instead of the general flood budget. GETs, other `/l/` paths and the preference API retain
 general flood protection. This permits one mail provider to unsubscribe many members

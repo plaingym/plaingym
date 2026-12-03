@@ -114,6 +114,8 @@ public link `/timer/<key>` with a QR code, and a large control panel: the phase 
 timers again every second while it is open, so a Pause on one admin shows on every other within about a second.
 Each read carries the server's time, and the panel counts from it as a timer screen does, so the admin and the
 timer's screens agree even when the browser's clock is off.
+These reads have their own limit of 720 a minute for each public address, room for ten open **Settings → Timers**
+screens on the same network, and don't count toward the app's general request limit.
 The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
 settings resets its run to idle on every screen.
 
@@ -167,6 +169,9 @@ countdown changes color, and a paused run says **Paused**. While the screen is v
 second, so a start, pause or reset made anywhere reaches every screen within about a second. Each read carries the
 server's time, and the screen counts from it, so screens agree with each other even when a device's own clock is
 minutes off. A hidden screen stops reading until it is shown again.
+The screens behind one public address (a gym's network, usually) share a limit of 720 reads a minute, room for ten
+visible screens of either kind; these reads don't count toward the app's general request limit. A screen over the
+limit waits as long as the app asks and then catches up.
 
 * **Sound.** Browsers play sound only after a tap, so a screen shows **Tap to enable sound** until it is tapped
   anywhere. From then it beeps three short times at a round's warning, and plays a long tone at each round's start
