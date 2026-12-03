@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { roundTimerLimit, roundTimerListResponseSchema, timerPresetListResponseSchema, type RoundTimer, type TimerPreset,
-  type TimerPresetGroup } from '@plaingym/shared/contracts';
+import { roundTimerLimit, roundTimerListResponseSchema, roundTimerResponseSchema, timerPresetListResponseSchema, type RoundTimer,
+  type TimerPreset, type TimerPresetGroup } from '@plaingym/shared/contracts';
 import { timerTotalSeconds } from '@plaingym/shared/timer-phase';
 import { api, reasonsIn } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
@@ -12,7 +12,7 @@ import { Button, nameWrapClass, nameWrapMarker } from '../../components/ui/butto
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
-import { formatClock } from './clock.js';
+import { formatClock, sampleClock, type ClockSample } from './clock.js';
 import { TimerControls } from './controls.js';
 import { TimerForm } from './form.js';
 
@@ -25,7 +25,8 @@ const newer = (a: RoundTimer, b: RoundTimer) => a.revision !== b.revision ? (a.r
 
 /**
  * Settings → Timers: the gym's round timers, each with its total length, public link, QR code and a live control panel;
- * create, edit and delete. The panel's phase comes from the shared run, read again every second while this is open.
+ * create, edit, give a new public address and delete. The panel's phase comes from the shared run, read again every
+ * second while this is open, on a clock corrected by the server's time in each read.
  */
 export function TimersSettings() {
   const [timers, setTimers] = useState<RoundTimer[] | null>(null);
@@ -33,25 +34,25 @@ export function TimersSettings() {
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<RoundTimer | 'new' | null>(null);
   const [deleting, setDeleting] = useState<RoundTimer | null>(null);
+  const [moving, setMoving] = useState<RoundTimer | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const reading = useRef<Promise<void> | null>(null);
   /** Counts this screen's own changes: a list asked for before one would undo it on screen. */
   const writes = useRef(0);
+  /** The server's time from recent reads, which corrects this browser's clock as a timer screen does. */
+  const samples = useRef<readonly ClockSample[]>([]);
   const load = useCallback(async () => {
     const asked = writes.current;
     try {
+      const sentAt = Date.now();
       const result = await api.GET('/api/timers');
+      const receivedAt = Date.now();
       if (!result.response.ok) throw new Error();
-      const next = parseResponse(roundTimerListResponseSchema, result.data).data;
+      const { data: next, serverTime } = parseResponse(roundTimerListResponseSchema, result.data);
+      const sampled = sampleClock(samples.current, serverTime, sentAt, receivedAt);
+      samples.current = sampled.samples;
+      setOffset(sampled.offset);
       if (asked !== writes.current) return;
-      const server = Date.parse(result.response.headers.get('date') ?? '');
-      if (Number.isFinite(server)) {
-        // The Date header drops the milliseconds, so the middle of its second is the best guess.
-        const measured = server + 500 - Date.now();
-        // Only a clock well apart from the server's is corrected, and a correction is held while it still fits:
-        // following every read would make the countdown jump back and forth.
-        setOffset((held) => Math.abs(measured - held) <= 1_500 ? held : Math.abs(measured) > 2_000 ? measured : 0);
-      }
       setTimers((current) => next.map((timer) => { const held = current?.find((entry) => entry.id === timer.id); return held ? newer(held, timer) : timer; }));
       setFailed(false);
     } catch { setFailed(true); }
@@ -82,6 +83,18 @@ export function TimersSettings() {
       setMessage({ error: false, text: text('deleted', { name: timer.name }) });
     } catch { setMessage({ error: true, text: text('deleteError') }); }
   }
+  /** Gives the timer a new public key: its old link stops working at once, and its run carries on. */
+  async function newAddress(timer: RoundTimer) {
+    setMoving(null); setMessage(null);
+    try {
+      const result = await api.POST('/api/timers/{id}/public-key', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
+      if (result.response.status === 409) { await reread(); setMessage({ error: true, text: text('newAddressConflict') }); return; }
+      if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
+      if (!result.response.ok) throw new Error();
+      replace(parseResponse(roundTimerResponseSchema, result.data).data);
+      setMessage({ error: false, text: text('newAddressDone', { name: timer.name }) });
+    } catch { setMessage({ error: true, text: text('newAddressError') }); }
+  }
   const full = (timers?.length ?? 0) >= roundTimerLimit;
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
@@ -95,7 +108,7 @@ export function TimersSettings() {
     </div>}
     {timers?.length === 0 && <p>{text('empty')}</p>}
     {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={() => void reread()}
-      onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} />)}
+      onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} onNewAddress={() => setMoving(timer)} />)}
     {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={() => void reread()}
       onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }}
       presets={(fill) => <PresetPicker onPick={fill} />} />}
@@ -103,6 +116,13 @@ export function TimersSettings() {
       <p>{text('deleteConfirm', { name: deleting.name })}</p>
       <DialogActions>
         <Button onClick={() => void remove(deleting)}>{text('deleteButton')}</Button>
+        <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
+      </DialogActions>
+    </Dialog>}
+    {moving && <Dialog title={text('newAddressTitle')} closeLabel={text('close')} onClose={() => setMoving(null)}>
+      <p>{text('newAddressConfirm', { name: moving.name })}</p>
+      <DialogActions>
+        <Button onClick={() => void newAddress(moving)}>{text('newAddressButton')}</Button>
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}
@@ -165,8 +185,9 @@ interface CardProps {
   readonly onStale: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
+  readonly onNewAddress: () => void;
 }
-function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete }: CardProps) {
+function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, onNewAddress }: CardProps) {
   const url = window.location.origin + timerPath(timer.publicKey);
   const qr = useMemo(() => { try { return qrDataUrl(url); } catch { return ''; } }, [url]);
   const [copied, setCopied] = useState(false);
@@ -198,6 +219,7 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete }:
         <Button variant="outline" onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
         <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
         <Button variant="outline" onClick={onEdit}>{text('edit')}</Button>
+        <Button variant="outline" onClick={onNewAddress}>{text('newAddress')}</Button>
         <Button variant="outline" onClick={onDelete}>{text('delete')}</Button>
       </div>
     </div>

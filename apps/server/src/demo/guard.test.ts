@@ -39,7 +39,7 @@ it('reads the gym once for guard, throttled touch and repeated liveness checks i
 const writes = [
   ['POST', '/api/members'], ['PATCH', '/api/members/any'], ['DELETE', '/api/settings/gym'],
   ['POST', '/api/kiosk/lookup'], ['POST', '/api/kiosk/checkin'], ['POST', '/api/kiosk/checkin/qr'],
-  ['POST', '/api/portal/bookings'], ['POST', '/api/billing/charges'],
+  ['POST', '/api/portal/bookings'], ['POST', '/api/billing/charges'], ['POST', '/api/timers/any/public-key'],
   ['POST', '/api/auth/sign-in/magic-link'],
   ['POST', '/join'], ['POST', '/trial'], ['POST', '/drop-in'], ['POST', '/api/public/join'],
   ['POST', '/join/signatures'], ['POST', '/drop-in/signatures'], ['POST', '/api/public/trial'], ['POST', '/api/public/drop-in'],

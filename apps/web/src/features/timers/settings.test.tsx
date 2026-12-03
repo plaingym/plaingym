@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { RoundTimer, TimerPresetGroup } from '@plaingym/shared/contracts';
 import { TimersSettings } from './settings.js';
-import { formatClock, formatMinutes, parseClock } from './clock.js';
+import { formatClock, formatMinutes, parseClock, sampleClock } from './clock.js';
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
@@ -23,7 +23,9 @@ const presets: TimerPresetGroup[] = [
   { packId: 'first', packName: 'Alpha classes', applied: false, presets: [
     { id: 'tabata', name: 'Rounds', rounds: 5, roundSeconds: 180, restSeconds: 60, prepSeconds: 0, warningSeconds: 10 }] },
 ];
-const reads = async (path: string) => reply(200, { data: path === '/api/timer-presets' ? presets : server });
+/** The timer list as the server sends it, with its time `ahead` ms past this browser's clock. */
+const listed = (data: RoundTimer[], ahead = 0) => ({ data, serverTime: new Date(Date.now() + ahead).toISOString() });
+const reads = async (path: string) => reply(200, path === '/api/timer-presets' ? { data: presets } : listed(server));
 const clock = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const showcase = { error: { code: 'forbidden', details: { reason: ['demo_showcase_read_only'] } } };
 /** Fake timers don't reach Testing Library's waiting, so every wait here is an explicit `clock`. */
@@ -47,6 +49,20 @@ describe('clock text', () => {
     expect([formatClock(300), formatClock(1750), formatClock(3725), formatClock(0)]).toEqual(['5:00', '29:10', '1:02:05', '0:00']);
     expect([parseClock('5:00'), parseClock(' 12:30 '), parseClock('5'), parseClock('5:7'), parseClock('x'), parseClock('1:60')]).toEqual([300, 750, 300, null, null, null]);
     expect([formatMinutes(3600), parseClock(formatMinutes(3600)), formatMinutes(65)]).toEqual(['60:00', 3600, '1:05']);
+  });
+  it('corrects the clock by the quickest of the last ten reads', () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    // A 200 ms read whose server time sits at its middle: the server is 1.5 s ahead.
+    let state = sampleClock([], at(11_600), 10_000, 10_200);
+    expect(state.offset).toBe(1_500);
+    // A slow read with a different estimate is kept but doesn't move the correction.
+    state = sampleClock(state.samples, at(13_000), 10_000, 12_000);
+    expect(state.offset).toBe(1_500);
+    expect(state.samples).toEqual([{ offset: 1_500, trip: 200 }, { offset: 2_000, trip: 2_000 }]);
+    // Ten later reads push the quick one out.
+    for (let index = 0; index < 10; index++) state = sampleClock(state.samples, at(20_400), 20_000, 20_400);
+    expect(state.offset).toBe(200);
+    expect(state.samples).toHaveLength(10);
   });
 });
 
@@ -151,7 +167,7 @@ describe('creating and editing', () => {
     const user = setup(); await show();
     let answer = () => {};
     const before = [...server];
-    client.GET.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(reply(200, { data: before })); }));
+    client.GET.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(reply(200, listed(before))); }));
     await clock(1_000);
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete timer' }));
@@ -169,6 +185,47 @@ describe('creating and editing', () => {
     expect(client.DELETE).toHaveBeenCalledWith('/api/timers/{id}', { params: { path: { id: server[0]!.id } }, body: { revision: 1 } });
     expect(screen.queryByRole('region', { name: 'BJJ rounds' })).toBeNull();
     expect(screen.getByText('Deleted BJJ rounds.')).toBeDefined();
+  });
+});
+
+describe('a new public address', () => {
+  const fresh = 'n'.repeat(22);
+  async function confirm(user: ReturnType<typeof setup>, button = 'Make a new link') {
+    await user.click(screen.getByRole('button', { name: 'New public address' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: button }));
+    await clock(0);
+  }
+  it('asks first, then shows the new link in place of the old one', async () => {
+    client.POST.mockImplementation(async () => { server = [timer({ publicKey: fresh, revision: 2 })]; return reply(200, { data: server[0] }); });
+    const user = setup(); await show();
+    await confirm(user, 'Cancel');
+    expect(client.POST).not.toHaveBeenCalled();
+    await confirm(user);
+    expect(client.POST).toHaveBeenCalledWith('/api/timers/{id}/public-key', { params: { path: { id: server[0]!.id } }, body: { revision: 1 } });
+    const card = screen.getByRole('region', { name: 'BJJ rounds' });
+    expect(within(card).getByText(window.location.origin + '/timer/' + fresh)).toBeDefined();
+    expect(within(card).queryByText(window.location.origin + '/timer/' + key)).toBeNull();
+    expect(within(card).getByRole('link', { name: 'Open timer' }).getAttribute('href')).toBe(window.location.origin + '/timer/' + fresh);
+    expect(screen.getByText(/BJJ rounds has a new public link/)).toBeDefined();
+  });
+  it('reads the timers again when the timer changed elsewhere', async () => {
+    client.POST.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
+    const user = setup(); await show();
+    const before = client.GET.mock.calls.length;
+    await confirm(user);
+    expect(client.GET.mock.calls.length).toBeGreaterThan(before);
+    expect(screen.getByRole('alert').textContent).toContain('changed somewhere else');
+  });
+  it('changes nothing on the read-only showcase, and says so when it fails', async () => {
+    client.POST.mockResolvedValue(reply(403, showcase));
+    const user = setup(); await show();
+    await confirm(user);
+    expect(screen.getByText(window.location.origin + '/timer/' + key)).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    client.POST.mockResolvedValue(reply(500, { error: { code: 'internal' } }));
+    await confirm(user);
+    expect(screen.getByRole('alert').textContent).toContain('could not be changed');
+    expect(screen.getByText(window.location.origin + '/timer/' + key)).toBeDefined();
   });
 });
 
@@ -256,7 +313,7 @@ describe('adding from a preset', () => {
     expect(client.POST).toHaveBeenCalledTimes(1);
   });
   it('shows no picker when no pack has presets', async () => {
-    client.GET.mockImplementation(async (path: string) => reply(200, { data: path === '/api/timer-presets' ? [] : server }));
+    client.GET.mockImplementation(async (path: string) => path === '/api/timer-presets' ? reply(200, { data: [] }) : reads(path));
     const user = setup(); await show();
     await user.click(screen.getByRole('button', { name: 'Add timer' }));
     await clock(0);
@@ -308,20 +365,16 @@ describe('the control panel', () => {
     expect(screen.getByLabelText('Time left 0:04')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined();
   });
-  it('holds one clock correction while the whole-second Date header wavers', async () => {
+  it('counts with the server when this browser\'s clock is 1.5 s behind', async () => {
     server = [running(start)];
-    let reads = 0;
-    client.GET.mockImplementation(async () => {
-      const headers = new Headers({ date: new Date(Date.now() + (reads++ ? 2_000 : 3_000)).toUTCString() });
-      const answer = reply(200, { data: server });
-      return { ...answer, response: { ...answer.response, headers } };
-    });
+    client.GET.mockImplementation(async () => reply(200, listed(server, 1_500)));
     await show();
+    // 1.5 s of the 10 s get-ready have passed on the server: 8.5 s left, shown as 0:09 (0:10 on the browser's own clock).
+    expect(screen.getByLabelText('Time left 0:09')).toBeDefined();
+    await clock(1_000);
+    expect(screen.getByLabelText('Time left 0:08')).toBeDefined();
+    await clock(1_000);
     expect(screen.getByLabelText('Time left 0:07')).toBeDefined();
-    await clock(1_000);
-    expect(screen.getByLabelText('Time left 0:06')).toBeDefined();
-    await clock(1_000);
-    expect(screen.getByLabelText('Time left 0:05')).toBeDefined();
   });
   it('offers Start for a run paused at its end, and says to try again when the server still counts it', async () => {
     server = [timer({ run: { status: 'paused', startedAt: null, elapsedMs: 1_750_000, revision: 4 } })];

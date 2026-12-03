@@ -8,7 +8,7 @@ const manage = { kind: 'staff', capability: 'timers.manage' } as const satisfies
 const open = { kind: 'public' } as const satisfies RoutePermission;
 /** A gym keeps at most this many round timers. */
 export const roundTimerLimit = 50;
-/** A timer's public key: 128 random bits as base64url, in its page's address. Never changed by an edit. */
+/** A timer's public key: 128 random bits as base64url, in its page's address. Never changed by an edit; staff can replace it. */
 export const timerPublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 const settingsShape = {
   name: z.string().trim().min(1).max(100),
@@ -55,8 +55,11 @@ export const roundTimerSchema = z.strictObject({
   run: timerRunSchema, revision: revisionSchema, createdAt: instantSchema,
 });
 export const roundTimerResponseSchema = z.strictObject({ data: roundTimerSchema });
-export const roundTimerListResponseSchema = z.strictObject({ data: z.array(roundTimerSchema).max(roundTimerLimit) });
+/** The gym's timers, with the server's time so the admin's countdowns correct its clock as a timer screen does. */
+export const roundTimerListResponseSchema = z.strictObject({ data: z.array(roundTimerSchema).max(roundTimerLimit), serverTime: instantSchema });
 export const roundTimerParamsSchema = z.strictObject({ id: idSchema });
+/** A new public address names the timer's revision; the old key stops working at once and the run is kept. */
+export const newTimerPublicKeyRequestSchema = z.strictObject({ revision: revisionSchema });
 export const deleteRoundTimerResponseSchema = z.strictObject({ data: z.strictObject({ id: idSchema }) });
 
 /** What a timer screen reads: the timer's settings and shared run, and the server's time to correct the screen's clock. No IDs. */
@@ -77,6 +80,8 @@ export const timerContracts = {
   update: { method: 'put', path: '/api/timers/{id}', permission: manage, params: roundTimerParamsSchema, body: updateRoundTimerRequestSchema, response: roundTimerResponseSchema },
   remove: { method: 'delete', path: '/api/timers/{id}', permission: manage, params: roundTimerParamsSchema, body: deleteRoundTimerRequestSchema, response: deleteRoundTimerResponseSchema },
   run: { method: 'post', path: '/api/timers/{id}/run', permission: manage, params: roundTimerParamsSchema, body: timerRunRequestSchema, response: roundTimerResponseSchema },
+  newPublicKey: { method: 'post', path: '/api/timers/{id}/public-key', permission: manage, params: roundTimerParamsSchema,
+    body: newTimerPublicKeyRequestSchema, response: roundTimerResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 
 /**
@@ -95,6 +100,7 @@ export type TimerPreset = z.infer<typeof timerPresetSchema>;
 export type TimerPresetListResponse = z.infer<typeof timerPresetListResponseSchema>;
 export type TimerPresetGroup = TimerPresetListResponse['data'][number];
 export type UpdateRoundTimerRequest = z.infer<typeof updateRoundTimerRequestSchema>;
+export type NewTimerPublicKeyRequest = z.infer<typeof newTimerPublicKeyRequestSchema>;
 export type TimerRun = z.infer<typeof timerRunSchema>;
 export type TimerRunAction = z.infer<typeof timerRunActionSchema>;
 export type TimerRunRequest = z.infer<typeof timerRunRequestSchema>;

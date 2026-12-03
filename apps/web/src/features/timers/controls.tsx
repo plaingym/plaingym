@@ -25,7 +25,7 @@ function localRun(timer: RoundTimer, run: TimerRunState, action: TimerRunAction,
 
 export interface TimerControlsProps {
   readonly timer: RoundTimer;
-  /** Milliseconds to add to this browser's clock to get the server's, 0 unless the two clocks are well apart. */
+  /** Milliseconds to add to this browser's clock to get the server's, from the quickest of the recent reads (`sampleClock`). */
   readonly clockOffset: number;
   /** The timer as the server answered a run action. */
   readonly onChanged: (timer: RoundTimer) => void;

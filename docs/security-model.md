@@ -414,9 +414,11 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
 ### Timer pages
 
 A timer's public page (`/timer/<key>`) and the state it reads each second (`/timer/<key>/state`) need no sign-in
-and change nothing. The key is 128 random bits, unchanged by edits; an unknown, malformed or other gym's key is a
-404 alike. The display link's hub and timer pages carry the keys, and regenerating the link doesn't change them, so
-whoever had an old link can still read the timers' public pages. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
+and change nothing. The key is 128 random bits, unchanged by edits; an unknown, malformed, replaced or other gym's
+key is a 404 alike. The display link's hub and timer pages carry the keys, and regenerating the link doesn't change
+them, so whoever had an old link can still read the timers' public pages until staff give a timer a new public
+address (`POST /api/timers/{id}/public-key`, `timers.manage`, audited without either key): a new random key, the
+old one a 404 from that commit on, the run kept. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, the page under
 its own strict Content Security Policy (scripts from the app only). State reads are limited to 240 a minute per
 client address and don't count toward the app's flood limit (below, Requests), so screens behind the gym's one

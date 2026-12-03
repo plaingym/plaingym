@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { auditEvents, roundTimers, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { roundTimerLimit, roundTimerResponseSchema, type RoundTimer } from '@plaingym/shared/contracts';
+import { roundTimerLimit, roundTimerListResponseSchema, roundTimerResponseSchema, type RoundTimer } from '@plaingym/shared/contracts';
 import type { StaffRole } from '@plaingym/shared';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry } from '../../core/registry.js';
@@ -13,6 +13,7 @@ import { errorHandler } from '../../core/errors.js';
 import { TestClock } from '../../core/clock.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createTimerRoutes } from './routes.js';
+import { createTimerScreenRoutes } from './screen.routes.js';
 import { createTimerService } from './service.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-02T18:00:00Z');
@@ -28,11 +29,13 @@ const staff = (g: Gym, role: StaffRole = 'coach'): Principal => ({ kind: 'staff'
 function server(g: Gym, principal: Principal) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
-    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal, clock, requestId: 'timer-test' });
+    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal, clock, requestId: 'timer-test',
+      clientIp: '203.0.113.9' });
     await next();
   });
   app.onError(errorHandler);
-  createServerRegistry({ routes: createTimerRoutes(service) }).mount(app, authorize, () => new Set());
+  const routes = [...createTimerRoutes(service), ...createTimerScreenRoutes({ scope: db.forGym, clock })];
+  createServerRegistry({ routes }).mount(app, authorize, () => new Set());
   return app;
 }
 const settings = { name: 'Rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 };
@@ -81,6 +84,21 @@ describe('the timer service', () => {
     expect(await service.list(g.gymId)).toEqual([]);
     await expect(service.read(g.gymId, made.id)).rejects.toMatchObject({ code: 'not_found' });
   });
+  it('gives a timer a new public key, keeping its run, and audits it without either key', async () => {
+    const g = await gym(), real = createTimerService({ scope: db.forGym, clock });
+    const made = await real.create(context(g), settings);
+    const running = await real.run(g.gymId, made.id, { action: 'start', runRevision: 1 });
+    await expect(real.newPublicKey(context(g), made.id, { revision: 9 })).rejects.toMatchObject({ name: 'RevisionConflictError' });
+    const moved = await real.newPublicKey(context(g), made.id, { revision: made.revision });
+    expect(moved.publicKey).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(moved.publicKey).not.toBe(made.publicKey);
+    expect(moved).toMatchObject({ ...settings, revision: made.revision + 1, run: running.run });
+    expect(await real.list(g.gymId)).toEqual([moved]);
+    const audits = await db.forGym(g.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'timer.public_key_changed')));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ targetId: made.id, actorUserId: g.user.id });
+    for (const key of [made.publicKey, moved.publicKey]) expect(JSON.stringify(audits[0])).not.toContain(key);
+  });
   it('runs start, pause, resume and reset, and refuses a stale run revision', async () => {
     const g = await gym(), made = await service.create(context(g), settings);
     const running = await service.run(g.gymId, made.id, { action: 'start', runRevision: 1 });
@@ -102,8 +120,9 @@ describe('the staff timer routes', () => {
     const created = await send(app, 'POST', '/api/timers', settings);
     expect(created.status).toBe(201);
     const timer = roundTimerResponseSchema.parse(await created.json()).data;
-    const listed = await (await send(app, 'GET', '/api/timers')).json() as { data: RoundTimer[] };
+    const listed = roundTimerListResponseSchema.parse(await (await send(app, 'GET', '/api/timers')).json());
     expect(listed.data.map((t) => t.id)).toEqual([timer.id]);
+    expect(listed.serverTime).toBe(clock.now().toISOString());
     expect((await send(app, 'GET', '/api/timers/' + timer.id)).status).toBe(200);
     const ran = await send(app, 'POST', `/api/timers/${timer.id}/run`, { action: 'start', runRevision: 1 });
     expect(ran.status).toBe(200);
@@ -116,24 +135,44 @@ describe('the staff timer routes', () => {
     expect((await send(app, 'DELETE', '/api/timers/' + timer.id, { revision: 2 })).status).toBe(200);
     expect((await send(app, 'GET', '/api/timers/' + timer.id)).status).toBe(404);
   });
+  it('lets a coach give a timer a new public address, which ends the old one at once', async () => {
+    const g = await gym(), app = server(g, staff(g)), made = await service.create(context(g), settings);
+    await service.run(g.gymId, made.id, { action: 'start', runRevision: 1 });
+    for (const path of ['/timer/' + made.publicKey, `/timer/${made.publicKey}/state`]) expect((await send(app, 'GET', path)).status, path).toBe(200);
+    expect((await send(app, 'POST', `/api/timers/${made.id}/public-key`, { revision: 7 })).status).toBe(409);
+    const response = await send(app, 'POST', `/api/timers/${made.id}/public-key`, { revision: made.revision });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const moved = roundTimerResponseSchema.parse(await response.json()).data;
+    expect(moved.publicKey).not.toBe(made.publicKey);
+    expect(moved.run).toMatchObject({ status: 'running', revision: 2 });
+    for (const path of ['/timer/' + made.publicKey, `/timer/${made.publicKey}/state`]) expect((await send(app, 'GET', path)).status, path).toBe(404);
+    expect((await send(app, 'GET', '/timer/' + moved.publicKey)).status).toBe(200);
+    const state = await send(app, 'GET', `/timer/${moved.publicKey}/state`);
+    expect(state.status).toBe(200);
+    expect(await state.json()).toMatchObject({ data: { name: 'Rounds', run: { status: 'running', revision: 2 } } });
+    expect((await send(app, 'POST', `/api/timers/${made.id}/public-key`, { revision: made.revision })).status).toBe(409);
+  });
   it('refuses front desk and members, and answers 401 with no sign-in', async () => {
     const g = await gym(), made = await service.create(context(g), settings);
     const desk = server(g, staff(g, 'front_desk'));
     for (const [method, path, body] of [['GET', '/api/timers'], ['POST', '/api/timers', settings], ['GET', '/api/timers/' + made.id],
       ['PUT', '/api/timers/' + made.id, { ...settings, revision: 1 }], ['DELETE', '/api/timers/' + made.id, { revision: 1 }],
-      ['POST', `/api/timers/${made.id}/run`, { action: 'start', runRevision: 1 }]] as const)
+      ['POST', `/api/timers/${made.id}/run`, { action: 'start', runRevision: 1 }], ['POST', `/api/timers/${made.id}/public-key`, { revision: 1 }]] as const)
       expect((await send(desk, method, path, body)).status, `${method} ${path}`).toBe(403);
     expect((await send(server(g, { kind: 'anonymous' }), 'GET', '/api/timers')).status).toBe(401);
-    expect(await service.list(g.gymId)).toHaveLength(1);
+    expect((await send(server(g, { kind: 'anonymous' }), 'POST', `/api/timers/${made.id}/public-key`, { revision: 1 })).status).toBe(401);
+    expect(await service.list(g.gymId)).toEqual([made]);
   });
   it('answers 404 for another gym\'s timer on every route and changes nothing there', async () => {
     const a = await gym(), b = await gym(), theirs = await service.create(context(b), settings), app = server(a, staff(a));
     for (const [method, path, body] of [['GET', '/api/timers/' + theirs.id], ['PUT', '/api/timers/' + theirs.id, { ...settings, revision: 1 }],
-      ['DELETE', '/api/timers/' + theirs.id, { revision: 1 }], ['POST', `/api/timers/${theirs.id}/run`, { action: 'start', runRevision: 1 }]] as const)
+      ['DELETE', '/api/timers/' + theirs.id, { revision: 1 }], ['POST', `/api/timers/${theirs.id}/run`, { action: 'start', runRevision: 1 }],
+      ['POST', `/api/timers/${theirs.id}/public-key`, { revision: 1 }]] as const)
       expect((await send(app, method, path, body)).status, `${method} ${path}`).toBe(404);
     expect((await (await send(app, 'GET', '/api/timers')).json() as { data: unknown[] }).data).toEqual([]);
     const [row] = await db.forGym(b.gymId, (tx) => tx.select().from(roundTimers).where(eq(roundTimers.id, theirs.id)));
-    expect(row).toMatchObject({ name: 'Rounds', runStatus: 'idle', revision: 1 });
+    expect(row).toMatchObject({ name: 'Rounds', runStatus: 'idle', revision: 1, publicKey: theirs.publicKey });
   });
   it('refuses the 51st timer with a conflict', async () => {
     const g = await gym(), app = server(g, staff(g));

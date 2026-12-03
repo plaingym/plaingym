@@ -20,14 +20,17 @@ const json = <T extends z.ZodType>(status: 200 | 201, description: string, schem
   ({ [status]: { description, content: { 'application/json': { schema } } } }) as { [K in typeof status]: { description: string; content: { 'application/json': { schema: T } } } };
 const body = <T extends z.ZodType>(schema: T) => ({ body: { required: true, content: { 'application/json': { schema } } } });
 
-/** The staff timer API (`timerContracts`, under `timers.manage`): presets, settings and run control from the admin. */
+/** The staff timer API (`timerContracts`, under `timers.manage`): presets, settings, public keys and run control from the admin. */
 export function createTimerRoutes(service: TimerService = createTimerService(), presetService: TimerPresetService = createTimerPresetService()): readonly RouteRegistration[] {
-  const { presets, list, get, create, update, remove, run } = timerContracts;
+  const { presets, list, get, create, update, remove, run, newPublicKey } = timerContracts;
   return [
     route({ ...presets, responses: json(200, 'The content packs\' ready-made timers, the gym\'s applied packs first', presets.response) },
       async (c) => c.json({ data: await presetService.list(staff(c).gymId) }, 200)),
-    route({ ...list, responses: json(200, 'The gym\'s timers, oldest first', list.response) },
-      async (c) => c.json({ data: await service.list(staff(c).gymId) }, 200)),
+    route({ ...list, responses: json(200, 'The gym\'s timers, oldest first, and the server\'s time', list.response) },
+      async (c) => {
+        const data = await service.list(staff(c).gymId);
+        return c.json({ data, serverTime: c.get('context').clock.now().toISOString() }, 200);
+      }),
     route({ ...get, request: { params: get.params }, responses: json(200, 'The timer', get.response) },
       async (c) => c.json({ data: await service.read(staff(c).gymId, c.req.valid('param').id) }, 200)),
     route({ ...create, request: body(create.body), responses: json(201, 'The new timer', create.response) },
@@ -39,6 +42,9 @@ export function createTimerRoutes(service: TimerService = createTimerService(), 
       async (c) => c.json({ data: await service.remove(staff(c), c.req.valid('param').id, c.req.valid('json')) }, 200)),
     route({ ...run, request: { params: run.params, ...body(run.body) }, responses: json(200, 'The timer with its run after the action', run.response) },
       async (c) => c.json({ data: (await service.run(staff(c).gymId, c.req.valid('param').id, c.req.valid('json'))) }, 200)),
+    route({ ...newPublicKey, request: { params: newPublicKey.params, ...body(newPublicKey.body) },
+      responses: json(200, 'The timer with its new public key; the old key no longer works', newPublicKey.response) },
+    async (c) => c.json({ data: await service.newPublicKey(staff(c), c.req.valid('param').id, c.req.valid('json')) }, 200)),
   ];
 }
 const staffRoutes = createTimerRoutes();

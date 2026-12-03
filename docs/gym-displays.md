@@ -107,15 +107,26 @@ rounds, a round length of 10 seconds to 60 minutes, a rest of up to 10 minutes b
 get-ready of up to 60 seconds, and an optional warning up to 60 seconds before a round ends (shorter than the
 round). A gym has at most 50 timers.
 
-The section lists the timers, with **Add timer**, **Edit** and **Delete** (after a confirm). Each timer shows its
-total length (get-ready, every round and the rests between rounds), its public link `/timer/<key>` with a QR code,
-and a large control panel: the phase (ready, get ready, round *n* of *m*, rest, finished), the seconds left, and
+The section lists the timers, with **Add timer**, **Edit**, **New public address** and **Delete** (the last two
+after a confirm). Each timer shows its total length (get-ready, every round and the rests between rounds), its
+public link `/timer/<key>` with a QR code, and a large control panel: the phase (ready, get ready, round *n* of *m*, rest, finished), the seconds left, and
 **Start**, **Pause**, **Resume** and **Reset** buttons sized for a phone held in one hand. The section reads the
 timers again every second while it is open, so a Pause on one admin shows on every other within about a second.
+Each read carries the server's time, and the panel counts from it as a timer screen does, so the admin and the
+timer's screens agree even when the browser's clock is off.
 The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
-settings resets its run to idle on every screen. Creating, editing and deleting are audited (`timer.created`,
-`timer.updated`, `timer.deleted`, without the key). On the shared demo every change is refused as read-only; the
-control panel then runs the countdown in that browser only and says so.
+settings resets its run to idle on every screen.
+
+**New public address** gives the timer a new random key, for when its link went further than it should have (or
+was shown on a display link that has since been regenerated). The old link is not found from then on: a screen
+still showing it, the display link's timer page included, says the timer is no longer available until it is
+opened again from the new link or a reloaded display hub (a hub page loaded before the change still links to the
+old key). The timer's settings and its run stay as they are, so a running
+timer keeps counting on the new link. Regenerating the display link changes no timer's key.
+
+Creating, editing, a new public address and deleting are audited (`timer.created`, `timer.updated`,
+`timer.public_key_changed`, `timer.deleted`, never with a key). On the shared demo every change is refused as
+read-only; the control panel then runs the countdown in that browser only and says so.
 
 **Add timer** opens the new-timer form with **Add from a preset** above its fields: the ready-made timers of every
 [content pack](../packs/README.md) that has some, grouped under the pack's name, with the packs the gym has applied
@@ -123,9 +134,10 @@ first. Picking one fills the form (name, rounds, round length, rest, get-ready a
 **Save** to create the timer. Nothing is saved before that, and applying a content pack creates no timers.
 
 The staff API is `GET /api/timer-presets` (the presets by pack, each pack marked `applied` when the gym has applied
-it), `GET` and `POST /api/timers`, `GET`, `PUT` and `DELETE /api/timers/{id}` (an edit or delete
-sends the timer's `revision`) and `POST /api/timers/{id}/run` (an `action` and the `runRevision` it saw), all
-under `timers.manage`.
+it), `GET` and `POST /api/timers` (the list carries the server's time as `serverTime`), `GET`, `PUT` and
+`DELETE /api/timers/{id}` (an edit or delete sends the timer's `revision`), `POST /api/timers/{id}/public-key`
+(a new public address; sends the timer's `revision`) and `POST /api/timers/{id}/run` (an `action` and the
+`runRevision` it saw), all under `timers.manage`.
 
 ## The timer screen
 
@@ -140,13 +152,14 @@ Each timer has two screens:
 * **The public page**, `https://<gym host>/timer/<key>`, where the key is the timer's own 128 random bits (22
   base64url characters). It needs no sign-in and has no controls: it only shows the timer. No website or portal page
   links to it and search engines are told not to index it; share it with whoever should see the timer. An
-  unknown key, or another gym's, is not found.
+  unknown key, a replaced one, or another gym's, is not found.
 * **The display link's timer page**, opened from a timer's tile on the display hub
   (`/display/<token>/timers/<key>`). It shows the same screen with **Start**, **Pause**, **Resume** and
   **Reset**, so the gym's tablet can run the timer without a staff sign-in. The display link is its only key: it
   can run that gym's timers and nothing else, and when the link is regenerated or turned off its controls stop
   working too. A timer page already open keeps showing the timer, as its public page does, and the timers' keys
-  don't change with the link: whoever had the old link can still open the timers' public pages.
+  don't change with the link: whoever had the old link can still open the timers' public pages until a timer is
+  given a new public address (Timers in the admin, above).
 
 A screen shows the phase large (get ready, round 2 of 5, rest, finished), the seconds left, and the next step
 (the next round while resting, otherwise the timer's rounds and rest). In a round's last warning seconds the
