@@ -39,6 +39,8 @@
   "empty": "No check-ins yet this week",
   "emptyHelp": "Check in at the kiosk or with a coach, and the week's most regular members show up here.",
   "noScript": "This page updates by itself only with JavaScript on. Reload it to see the latest check-ins.",
+  "raceText": "Place {place}: {name}, {checkins}. By day: {days}",
+  "raceDay": "{day}: {checkins}",
   "settingsTitle": "Weekly leaderboard",
   "settingsHelp": "Shows the 10 members with the most check-ins this week, from Monday, by first name and last initial. Cancelled, prospect and visitor members, erased members and members who are hidden from it never show. The Gym pulse style names no one and counts everyone's check-ins at the kiosk or by a coach.",
   "enabled": "Show the leaderboard",

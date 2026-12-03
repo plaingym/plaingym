@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
 import type { Leaderboard } from './leaderboard.js';
 import { leaderboardPage, leaderboardRefreshSeconds, listBoard } from './leaderboard.page.js';
+import { raceBoard } from './leaderboard.race.js';
 import { displayRefreshBrowserScript } from './refresh.browser.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
@@ -171,5 +172,142 @@ describe('the display refresh script on the leaderboard', () => {
     expect(reads()).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(reads()).toBe(1);
+  });
+});
+
+/** A Race board on Wednesday: each row's name and its check-ins from Monday. */
+const racing = (...rows: [string, number[]][]): Leaderboard => ({ ...board(), entries: rows.map(([firstName, week], index) => ({
+  place: index + 1, firstName, lastInitial: 'B', initials: firstName[0] + 'B', count: week.reduce((sum, count) => sum + count, 0),
+  days: days.map((_, day) => week[day] ?? 0), photo: null })) });
+const racePage = (value: Leaderboard) => leaderboardPage({ gymName: 'Harbour Gym', board: value, path, t, style: 'race', draw: raceBoard });
+const bars = () => [...document.querySelectorAll('[data-race-bar]')].map((bar) => bar.getAttribute('width'));
+const widthsNow = () => bars().map((width) => parseFloat(width!));
+const marked = () => [...document.querySelectorAll('[data-race-day][data-race-current]')].map((day) => day.textContent);
+const week = racing(['Ana', [2, 0, 2]], ['Ben', [1, 1, 0]]);
+/** Long enough for a replay of Monday to Wednesday to end. */
+const replayed = 2_200, fiveMinutes = 300_000;
+
+describe('the Race board\'s motion', () => {
+  let slides: { name: string; from: string }[] = [];
+  /** Each row sits 100 px below the one before it, as a browser would lay them out; jsdom lays nothing out. */
+  beforeEach(() => {
+    slides = [];
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const index = this.matches('li[data-move-key]') ? [...this.parentElement!.children].indexOf(this) : 0;
+      return { top: 40 + index * 100 } as DOMRect;
+    });
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, value(this: HTMLElement, frames: { transform: string }[]) {
+      slides.push({ name: this.dataset.moveKey!, from: frames[0]!.transform });
+    } });
+  });
+  afterEach(() => { Reflect.deleteProperty(Element.prototype, 'animate'); });
+
+  /** Loads a Race page whose server answers with `next()`. */
+  function race(value: Leaderboard, next: () => Leaderboard = () => value) {
+    answer = () => ({ status: 200, html: racePage(next()) });
+    document.documentElement.innerHTML = racePage(value);
+    new Function(displayRefreshBrowserScript)();
+  }
+  const reducedMotion = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
+
+  it('replays the week on load: the bars grow day by day from Monday to today', async () => {
+    race(week);
+    expect(bars()).toEqual(['0%', '0%']);
+    expect(marked()).toEqual(['Mon']);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(widthsNow()[0]).toBeGreaterThan(15);
+    expect(widthsNow()[0]).toBeLessThan(35);
+    await vi.advanceTimersByTimeAsync(354);
+    expect(widthsNow()[0]).toBeCloseTo(50, 0);
+    expect(widthsNow()[1]).toBeCloseTo(25, 0);
+    expect(marked()).toEqual(['Tue']);
+    await vi.advanceTimersByTimeAsync(replayed - 704);
+    expect(bars()).toEqual(['100%', '50%']);
+    expect(marked()).toEqual(['Wed']);
+    expect(slides).toEqual([]);
+  });
+  it('replays again every 5 minutes, through the reads in between', async () => {
+    const loaded = Date.now();
+    /** Runs the clock on to `ms` after the page loaded. */
+    const until = (ms: number) => vi.advanceTimersByTimeAsync(loaded + ms - Date.now());
+    race(week);
+    for (const due of [fiveMinutes, 2 * fiveMinutes]) {
+      await until(due - 1);
+      expect(bars()).toEqual(['100%', '50%']);
+      await until(due + 16);
+      expect(widthsNow()[0]).toBeLessThan(10);
+      expect(marked()).toEqual(['Mon']);
+      await until(due + replayed);
+      expect(bars()).toEqual(['100%', '50%']);
+      expect(marked()).toEqual(['Wed']);
+    }
+    expect(reads()).toBe(10);
+  });
+  it('carries a replay under way on in the board a read swaps in', async () => {
+    race(week, () => racing(['Ana', [2, 0, 2]], ['Ben', [1, 1, 1]]));
+    await vi.advanceTimersByTimeAsync(704);
+    const before = document.querySelector('[data-refresh-region]');
+    // Resume reads at once, while the load's replay is still going.
+    toggle().click(); toggle().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toBe(1);
+    expect(document.querySelector('[data-refresh-region]')).not.toBe(before);
+    expect(widthsNow()[0]).toBeCloseTo(50, 0);
+    expect(marked()).toEqual(['Tue']);
+    await vi.advanceTimersByTimeAsync(replayed - 704);
+    expect(bars()).toEqual(['100%', '75%']);
+    expect(marked()).toEqual(['Wed']);
+  });
+  it('slides the two rows a read swaps from where they were, and no others', async () => {
+    let current = racing(['Ana', [4, 0, 0]], ['Ben', [3, 0, 0]], ['Cal', [2, 0, 0]], ['Dee', [1, 0, 0]]);
+    race(current, () => current);
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(reads()).toBe(1);
+    expect(slides).toEqual([]);
+    current = racing(['Ana', [4, 0, 0]], ['Cal', [2, 0, 2]], ['Ben', [3, 0, 0]], ['Dee', [1, 0, 0]]);
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(slides).toEqual([{ name: 'Cal B.', from: 'translateY(100px)' }, { name: 'Ben B.', from: 'translateY(-100px)' }]);
+  });
+  it('tells apart two rows shown alike by their weeks', async () => {
+    let current = racing(['Ana', [3, 0, 0]], ['Ana', [0, 2, 0]]);
+    race(current, () => current);
+    current = racing(['Ana', [0, 2, 2]], ['Ana', [3, 0, 0]]);
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(slides).toEqual([{ name: 'Ana B.', from: 'translateY(100px)' }, { name: 'Ana B.', from: 'translateY(-100px)' }]);
+  });
+  it('moves nothing while the device asks for reduced motion: no replay and no slide', async () => {
+    reducedMotion();
+    let current = racing(['Ana', [4, 0, 0]], ['Ben', [2, 0, 0]]);
+    race(current, () => current);
+    expect(bars()).toEqual(['100%', '50%']);
+    expect(marked()).toEqual(['Wed']);
+    current = racing(['Ben', [2, 0, 6]], ['Ana', [4, 0, 0]]);
+    await vi.advanceTimersByTimeAsync(interval);
+    expect([...document.querySelectorAll('[data-move-key]')].map((row) => row.getAttribute('data-move-key'))).toEqual(['Ben B.', 'Ana B.']);
+    expect(bars()).toEqual(['100%', '50%']);
+    await vi.advanceTimersByTimeAsync(fiveMinutes - interval + 16);
+    expect(bars()).toEqual(['100%', '50%']);
+    expect(marked()).toEqual(['Wed']);
+    expect(slides).toEqual([]);
+  });
+  it('does not replay while updates are paused or the page is hidden', async () => {
+    race(week);
+    await vi.advanceTimersByTimeAsync(replayed);
+    toggle().click();
+    await vi.advanceTimersByTimeAsync(fiveMinutes - replayed + 16);
+    expect(bars()).toEqual(['100%', '50%']);
+    toggle().click();
+    await vi.advanceTimersByTimeAsync(0);
+    hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(fiveMinutes);
+    expect(bars()).toEqual(['100%', '50%']);
+    expect(marked()).toEqual(['Wed']);
+  });
+  it('stops replaying once the link no longer opens the page', async () => {
+    race(week);
+    answer = () => ({ status: 404 });
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(document.querySelector('[data-refresh-region]')).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

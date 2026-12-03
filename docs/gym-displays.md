@@ -122,16 +122,22 @@ scrolling sideways.
   and a cell for each day from Monday to Sunday, shaded by that day's check-ins (none, one, two, three or more;
   a legend shows the shades). Days still to come are outlined and today's weekday is marked. The cells go under
   the name on a phone or tablet and beside it on a wider screen. With no check-ins yet, the board says so.
+* **Race**: a lane for each place, with the place, the avatar, the name and the week's check-ins over a bar as long
+  as the member's share of the leader's, under the week's days with today marked. When the page opens, and every 5
+  minutes after, it replays the week: the bars grow day by day from Monday to today, the day being drawn marked.
+  When a read changes places, the rows slide to their new ones. **Pause updates** also holds off the next replays. On
+  a screen set to reduce motion (`prefers-reduced-motion`) nothing moves: the board shows the week as it stands, as
+  it does without JavaScript. A row is followed from one read to the next by the name it shows, so the page carries
+  no member ID for it.
 * **Gym pulse** names no one and shows no avatars. It draws the gym's own totals: every check-in at the kiosk or
   by a coach, whoever made it, members who are hidden, under 18, cancelled or erased included. Above the chart
   are the week so far, last week's check-ins up to the same weekday and time, and the difference. The chart has a
   column for each day from Monday to Sunday with a marker at last week's count for that day; today's column is
   marked as partial and days still to come have no column. After a week with no check-ins it says there is
   nothing to compare with, and draws no markers; a week with none so far shows zeros.
-* **Race** draws the List board.
 
-Where a board is drawn as a chart (Week grid's cells, Gym pulse's columns), screen readers get its numbers day by
-day as text instead.
+Where a board is drawn as a chart (Week grid's cells, Race's bars, Gym pulse's columns), screen readers get its
+numbers day by day as text instead.
 
 ## Hiding a member from the leaderboard
 
