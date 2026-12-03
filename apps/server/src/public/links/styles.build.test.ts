@@ -22,7 +22,7 @@ describe('public stylesheet sources', () => {
     const sources: string[] = await linkStyleSources();
     const pages = (await readdir(publicRoot, { recursive: true })).filter(file => /(^|[\\/])([^\\/]+\.)?page\.ts$/.test(file));
     expect(names(sources.filter(file => file.startsWith(publicRoot)))).toEqual(names(pages.map(file => join(publicRoot, file)).sort()));
-    expect(names(sources)).toEqual(['../areas/displays/hub.page.ts', '../areas/displays/leaderboard.page.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
+    expect(names(sources)).toEqual(['../areas/displays/documents.page.ts', '../areas/displays/hub.page.ts', '../areas/displays/leaderboard.page.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
   });
 
   it('compiles dark utilities for both the explicit and device-following classes', async () => {

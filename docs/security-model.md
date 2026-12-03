@@ -398,6 +398,13 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   (`POST /display/<token>/timers/<key>/run`): Start, Pause, Resume or Reset on that gym's timer, under the run
   revision the screen saw, and nothing else in the body. The screen posts it without cookies, the token being its
   only credential. The demo showcase refuses it as read-only.
+* **Documents shown as stored, never run.** A text document is always shown as text, escaped. A PDF passes the
+  waiver template document checks (10 MiB, 20 pages, no scripts, forms, attachments or other active content) when
+  uploaded and again when a document names it; an image must be a PNG or JPEG by its bytes. Files live under the
+  gym's own upload prefix and are served under the link with their stored type, `nosniff`, `inline` and a
+  sandboxed policy, as the waiver template document is, and each client address reads them within the waiver
+  documents' budget (300 a minute). Another gym's document IDs are not found, and replacing or deleting a document
+  marks its old file deleted.
 
 ### Timer pages
 

@@ -30,8 +30,7 @@ token is never logged, audited or put in an error.
 stylesheet, the source code link).
 
 Each display page has its own route file, which exports its `routes` and a hub tile provider (`tiles.ts`):
-`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. `documents.routes.ts` serves no page yet
-and gives no tiles.
+`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`.
 
 `leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
 leaderboard is off), its hub tile (only while on), and its settings, `GET` and `PUT /api/displays/leaderboard`
@@ -48,3 +47,20 @@ under `displays.manage`. `leaderboard.ts` holds the settings service and the wee
   revision, nothing else) on that gym's timer with that key, answering the state after it. A stale revision or an
   action that doesn't apply is a 409; another gym's or an unknown key is a 404. Run actions aren't audited. The
   demo showcase's guard refuses it as read-only before it runs.
+
+## Documents
+
+`documents.ts` is the documents service: list, upload a file, create, update, delete and reorder, each change
+audited (`display.document.*`) without the text or the file's key. An upload is checked when it arrives (a PDF by
+the waiver template checks in `infra/pdf/document.ts`, an image as a PNG or JPEG by its bytes) and stored under
+`<gymId>/displays/documents/<id>.<pdf|png|jpg>`; a create or update names it by key and digest, and the service
+reads it back and checks it again. A gym keeps at most 50 (the create locks the gym's documents before counting).
+Replacing or deleting a document marks its old file deleted after the change commits (`releaseFiles`). The service
+needs the gym's file storage, passed once by the runtime with `configureDisplayDocuments({ uploadsFor, clock })`;
+without it text documents work and files answer 503.
+
+`documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
+up to 10 MiB plus framing) and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
+`documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF) and
+`GET /display/{token}/documents/{id}/file` (the stored file inline, with the waiver template document's sandboxed
+policy and per-address read budget, `documentReadLimit()`). Its hub tiles follow the gym's order; a PDF's tile opens the file.

@@ -69,9 +69,33 @@ counts as an update). The flag is part of the gym's data export (`members.leader
 
 ## Documents
 
-A gym can hold up to 50 display documents, each a text (up to 10,000 characters), a PDF (up to 10 MiB and 20
-pages) or a PNG or JPEG image (up to 10 MiB), in the order staff give them. Staff can't add one yet, and no
-document page is shown.
+Documents put the gym's own words on its screens: your rules, a code of conduct, a class guide or a poster. A gym
+can hold up to 50, each one of:
+
+* **Text**, up to 10,000 characters, shown large with its paragraphs (an empty line starts a new one). It is
+  always shown as text: markup in it shows as written.
+* **PDF**, up to 10 MiB and 20 pages, checked as a waiver template document is (no scripts, forms or
+  attachments). It opens in the screen's own PDF viewer. Some TV browsers can't show PDFs: scan its QR code on a
+  phone, or add the words as text or an image instead.
+* **Image**, a PNG or JPEG of up to 10 MiB, shown filling the screen. The admin redraws a chosen PNG, JPEG or
+  WebP image in the browser as a JPEG of at most 3840 pixels on its long side, so no camera details are uploaded.
+
+The **Documents** panel in **Settings → Gym displays** lists them in the order the hub shows them. Staff add one
+(choosing its kind and title, then its text or file), edit its title and text or replace its file (a document's
+kind stays as it was added), move it up or down, and delete it after a confirmation. While the display link is on,
+each document shows its address, **Open** and a QR code. A change made from two places at once is refused for the
+later one, which reloads the list. Each change is audited (`display.document.created`, `updated`, `deleted` and
+`reordered`) with the document's title, kind and size, not its text.
+
+On the display, the hub has a tile per document in that order. A text or image tile opens the document's page,
+`/display/<token>/documents/<id>`; a PDF's tile opens the file itself, `/display/<token>/documents/<id>/file`,
+which every document with a file has. Under a regenerated or removed link, for a deleted document, or for another
+gym's document, both are not found.
+
+Files are stored under `<gym id>/displays/documents/` in the gym's uploads: a file is uploaded first
+(`POST /api/displays/document-files`, checked then), and a document names it by its key and digest when it is
+added or its file replaced, when the file is checked again. Replacing or deleting a document marks its old file
+deleted once the change is saved. A file uploaded but never named by a document stays in the uploads.
 
 ## Timers in the admin
 

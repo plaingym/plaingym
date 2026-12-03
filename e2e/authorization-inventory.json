@@ -1359,6 +1359,12 @@
   {"method": "GET", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "POST", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "DELETE", "path": "/api/displays/link", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "GET", "path": "/api/displays/documents", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "POST", "path": "/api/displays/document-files", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "POST", "path": "/api/displays/documents", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "PUT", "path": "/api/displays/documents/{id}", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "DELETE", "path": "/api/displays/documents/{id}", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "PUT", "path": "/api/displays/document-order", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "GET", "path": "/api/displays/leaderboard", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "PUT", "path": "/api/displays/leaderboard", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "GET", "path": "/api/timers", "permission": {"kind": "staff", "capability": "timers.manage"}},
@@ -1373,5 +1379,7 @@
   {"method": "GET", "path": "/public/timers/screen.js", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/timer/{key}", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/timer/{key}/state", "permission": {"kind": "public"}},
-  {"method": "GET", "path": "/display/{token}/leaderboard", "permission": {"kind": "public"}}
+  {"method": "GET", "path": "/display/{token}/leaderboard", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/display/{token}/documents/{id}", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/display/{token}/documents/{id}/file", "permission": {"kind": "public"}}
 ]

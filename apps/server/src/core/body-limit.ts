@@ -22,6 +22,8 @@ export const cspReportBytes = 16 * 1024;
 export const defaultBodyLimits: BodyLimits = {
   default: 1024 * 1024,
   routes: { '/api/auth/*': 64 * 1024, '/api/imports/uploads': MAX_CSV_BYTES + 1024 * 1024,
+    // A display document's PDF or image (10 MiB) with its multipart framing; the route checks it again.
+    '/api/displays/document-files': 11 * 1024 * 1024,
     '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
 };
 

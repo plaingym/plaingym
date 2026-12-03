@@ -83,6 +83,11 @@ export async function targetOf(gym: Context): Promise<Target> {
   const photo = website.photos[0] ?? (await owner.json<{ data: { photos: RecordId[] } }>('/api/website/photos', 'POST',
     { revision: website.revision, contentType: 'image/png', base64: signaturePng().toString('base64'), alt: gym.name + ' mats' })).data.photos.at(-1)!;
   expect((await owner.request('/api/website/photos/' + photo.id)).status).toBe(200);
+  // A text display document, reused across sweep slices so they stay under the gym's 50.
+  const documentTitle = gym.name + ' house rules';
+  const documents = (await owner.json<{ data: (RecordId & { title: string })[] }>('/api/displays/documents')).data;
+  const displayDocument = documents.find((row) => row.title === documentTitle) ?? (await owner.json<{ data: RecordId }>('/api/displays/documents', 'POST',
+    { kind: 'text', title: documentTitle, body: 'Be kind to every training partner.' })).data;
   const ids: Record<string, string> = { memberId: gym.student.id, householdId: gym.householdId, sessionId: gym.sessionId, bookingId: gym.bookingId,
     invoiceId: gym.invoiceId, signatureId: gym.signatureId, deviceId: gym.deviceId, tagId: gym.tagId, programId: gym.program.id, rankSystemId: gym.rankSystemId,
     rankId: gym.rankId, staffRoleId: roles.at(-1)?.id ?? missingId, userId: roles.at(-1)?.userId ?? missingId, staffProfileId: profiles[0]?.id ?? missingId,
@@ -91,7 +96,7 @@ export async function targetOf(gym: Context): Promise<Target> {
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
     instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId,
-    timerId: gym.timerId, coverSessionId: cover.sessionId, coverRequestId: cover.requestId };
+    timerId: gym.timerId, coverSessionId: cover.sessionId, coverRequestId: cover.requestId, displayDocumentId: displayDocument.id };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,
@@ -115,7 +120,7 @@ export function idFor(route: Route, name: string, target: Target) {
   if (name !== 'id') return ids[name] ?? missingId;
   const kinds: [RegExp, string][] = [[/^\/api\/(portal\/)?bookings(\/|$)|\/bookings\/\{id\}/, 'bookingId'], [/^\/api\/attendance/, 'attendanceId'],[/^\/api\/programs/, 'programId'], [/^\/api\/rank-systems/, 'rankSystemId'],
     [/^\/api\/ranks/, 'rankId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
-    [/^\/api\/kiosk\/devices/, 'deviceId'], [/^\/api\/exports/, 'exportId'], [/^\/api\/imports/, 'importId'], [/^\/api\/timers/, 'timerId']];
+    [/^\/api\/kiosk\/devices/, 'deviceId'], [/^\/api\/exports/, 'exportId'], [/^\/api\/imports/, 'importId'], [/^\/api\/timers/, 'timerId'], [/^\/api\/displays\/documents/, 'displayDocumentId']];
   const kind = kinds.find(([pattern]) => pattern.test(route.path));
   return (kind && ids[kind[1]]) ?? missingId;
 }
