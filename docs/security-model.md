@@ -815,6 +815,11 @@ Link issuance reads metadata only; the download checks the complete content hash
 Document reads and capability downloads are rate-limited per client within each
 gym, separately from uploads. Bad tokens cannot consume a gym-wide download budget.
 Old versions and documents referenced by signatures remain retained after retirement.
+An hourly gym job marks deleted the gym's uploaded template documents that no
+template version and no signed record names once they are a day old; a version may
+newly name only an upload less than 23 hours old, so no save names a file that job
+removes. It reads only the gym's own template upload prefix, never signature images
+or signed copies.
 
 ## Secrets and personal data
 

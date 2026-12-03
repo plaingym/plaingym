@@ -19,6 +19,7 @@ import { parseSignatureImageKey } from './signature-image-key.js';
 import { validateDocumentPdf } from '../../infra/pdf/document.js';
 import { headWaiverDocument, readWaiverDocument, verifyWaiverDocument, type WaiverDocumentDelivery } from './document-delivery.js';
 import { checkSignatureImage } from './signature-images.js';
+import { templateDocumentNamingAge } from './template-documents.sweep.js';
 import { hasControlCharacter } from '../../lib/control-characters.js';
 
 export interface WaiverOptions {
@@ -90,12 +91,25 @@ export function createWaiversService(options: WaiverOptions) {
   async function documentBytes(gymId: string, document: c.WaiverDocument) {
     return readWaiverDocument(await options.uploadsFor(gymId), gymId, document);
   }
-  async function validateTemplate(gymId: string, input: c.WaiverCreateTemplateRequest) {
-    if (!input.document) return validateTemplatePdf(input);
+  /** Checks the template's text or document; for a document, answers when its upload was stored. */
+  async function validateTemplate(gymId: string, input: c.WaiverCreateTemplateRequest): Promise<Date | undefined> {
+    if (!input.document) { await validateTemplatePdf(input); return undefined; }
     service.documentDelivery();
     const result = await validateDocumentPdf(() => documentBytes(gymId, input.document!), gymId);
     if (result.pages !== input.document.pages) invalid(waiverValidation('documentPageCount'));
     await validateTemplatePdf({ name: input.name, body: '' });
+    const info = await (await options.uploadsFor(gymId)).head(input.document.key);
+    if (!info || info.deletedAt) notFound();
+    return info.createdAt;
+  }
+  /**
+   * Inside the saving transaction: a version may name an upload the sweep could already have judged unnamed only when
+   * another version names it already, so no save commits naming a file the sweep marks deleted.
+   */
+  async function nameable(tx: Transaction, document: c.WaiverDocument | undefined, uploadedAt: Date | undefined) {
+    if (!document || !uploadedAt || clock.now().getTime() - uploadedAt.getTime() < templateDocumentNamingAge) return;
+    const [named] = await tx.select({ id: waiverTemplates.id }).from(waiverTemplates).where(eq(waiverTemplates.documentKey, document.key)).limit(1);
+    if (!named) invalid(waiverValidation('documentExpired'));
   }
   const service = {
     /** Complete an already-signed member link on first open, using the same locked rule as signing. */
@@ -123,8 +137,9 @@ export function createWaiversService(options: WaiverOptions) {
     },
     async createTemplate(ctx: MutationContext, input: c.WaiverCreateTemplateRequest) {
       const parsed = boundedTemplate(input);
-      await validateTemplate(ctx.gymId, parsed);
+      const uploadedAt = await validateTemplate(ctx.gymId, parsed);
       try { return await scope(ctx.gymId, async tx => {
+        await nameable(tx, parsed.document, uploadedAt);
         const [row] = await tx.insert(waiverTemplates).values({ ...base(ctx.gymId), name: parsed.name, kind: parsed.kind,
           body: parsed.body, ...documentColumns(parsed.document), version: 1 }).returning();
         await audit(tx, ctx, 'waiver.template.created', row!.id); return template(row!);
@@ -137,11 +152,12 @@ export function createWaiversService(options: WaiverOptions) {
       const parsed = c.waiverPublishTemplateRequestSchema.parse(input), body = boundedTemplate({ name: parsed.name, body: parsed.body, kind: parsed.kind, ...(parsed.document ? { document: parsed.document } : {}) });
       // Check authorization/existence before spending time on a trial layout.
       await scope(ctx.gymId, tx => family(tx, id));
-      await validateTemplate(ctx.gymId, body);
+      const uploadedAt = await validateTemplate(ctx.gymId, body);
       return scope(ctx.gymId, async tx => {
         const current = await family(tx, id);
         if (current.version !== parsed.expectedVersion) conflict(waiverValidation('templateSave'));
         if (body.name !== current.name || body.kind !== current.kind) invalid(waiverValidation('templateFamily'));
+        await nameable(tx, body.document, uploadedAt);
         const [row] = await tx.insert(waiverTemplates).values({ ...base(ctx.gymId), name: body.name, kind: body.kind,
           body: body.body, ...documentColumns(body.document), version: current.version + 1 }).returning();
         await audit(tx, ctx, 'waiver.template.published', row!.id); return template(row!);

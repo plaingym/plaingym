@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { TestClock } from './clock.js';
 import { defaultBodyLimits } from './body-limit.js';
+import { documentUploadBytes } from '../areas/displays/documents.js';
 
 function fixture() {
   let reached = 0;
@@ -78,4 +79,15 @@ it('applies the default cap elsewhere and the CSV cap to uploads only', async ()
   expect((await post(app, '/api/members', new Uint8Array(defaultBodyLimits.default))).status).toBe(200);
   expect(await (await post(app, '/api/imports/uploads', twoMegabytes)).json()).toEqual({ bytes: twoMegabytes.length });
   expect((await post(app, '/api/imports/uploads', new Uint8Array(defaultBodyLimits.routes['/api/imports/uploads']! + 1))).status).toBe(400);
+});
+it('answers an oversized display document upload with the route\'s own reason, and other routes as before', async () => {
+  const { app } = fixture();
+  app.post('/api/displays/document-files', async (context) => context.json({ bytes: (await context.req.arrayBuffer()).byteLength }));
+  const response = await post(app, '/api/displays/document-files', new Uint8Array(documentUploadBytes + 1));
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'The file must be no larger than 10 MiB.' } });
+  expect(await (await post(app, '/api/displays/document-files', new Uint8Array(documentUploadBytes))).json()).toEqual({ bytes: documentUploadBytes });
+  const other = await post(app, '/api/members', new Uint8Array(defaultBodyLimits.default + 1));
+  expect(other.status).toBe(400);
+  expect(await other.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Request too large' } });
 });

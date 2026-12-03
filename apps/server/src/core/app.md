@@ -44,6 +44,9 @@ installs receive it with an image update.
 Body limits run before tenant resolution and route parsing. Routes allowing more
 than 1 MiB require a valid `Content-Length` and refuse transfer encoding before
 reading the body. This covers join forms, signature admission and CSV uploads.
+A body over its cap answers `Request too large`, except where the route has its
+own refusal in `refusals`: the display document upload answers with its own
+too-large reason (`documentUploadTooLarge`), as the route itself would.
 
 ## Content-Security-Policy reports
 

@@ -68,7 +68,8 @@ older than `documentFileSweepAge` (24 hours) that no document names. The hour be
 read the names without the lock: no transaction naming a file can last that long. Marking twice changes nothing.
 
 `documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
-up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, and each gym
+up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, which answers
+an oversized body with the route's own too-large reason, and each gym
 gets 10 a minute) and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
 `documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF) and
 `GET /display/{token}/documents/{id}/file` (the stored file inline, with the waiver template document's sandboxed

@@ -2,7 +2,7 @@
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
-import { documentUploadBytes } from '../areas/displays/documents.js';
+import { documentsText, documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
 import type { RequestEnvironment } from './context.js';
 import { cspReportPath } from './csp.js';
@@ -12,7 +12,12 @@ export interface BodyLimits {
   readonly default: number;
   /** Exact path or `prefix/*` → bytes. */
   readonly routes: Readonly<Record<string, number>>;
+  /** A `routes` key → the refusal a body over that route's cap gets, so it reads as the route's own; others get the generic one. */
+  readonly refusals?: Readonly<Record<string, () => AppError>>;
 }
+/** The display document upload's refusal of a file over its size, shared by the route and the app's body limit. */
+export const documentUploadTooLarge = () =>
+  new AppError('invalid_request', documentsText('displays/documents:tooLarge'), { reason: ['tooLarge'] });
 /** Photos are the largest JSON bodies (720 kB); a CSV upload carries its multipart framing. Join's form and admission
  * carry a family's signature images (4 MiB, checked again by join itself). The native join form gets twice that here,
  * so join's own check answers a declared oversized length with its page. Large routes require a declared length.
@@ -26,6 +31,7 @@ export const defaultBodyLimits: BodyLimits = {
     // A display document's PDF or image (10 MiB) with its multipart framing; the route checks it again.
     '/api/displays/document-files': documentUploadBytes,
     '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
+  refusals: { '/api/displays/document-files': documentUploadTooLarge },
 };
 
 /**
@@ -37,7 +43,10 @@ export function requestBodyLimit(limits: BodyLimits = defaultBodyLimits): Middle
   if (!sizes.every((size) => Number.isSafeInteger(size) && size > 0)) throw new Error('Body limits must be positive integers');
   const onError = () => { throw new AppError('invalid_request', 'Request too large'); };
   const limiter = new Map([...new Set(sizes)].map((size) => [size, bodyLimit({ maxSize: size, onError })]));
-  const routes = Object.entries(limits.routes);
+  const routes = Object.entries(limits.routes), refusals = limits.refusals ?? {};
+  // A route with its own refusal gets its own limiter; it is the only one that answers differently.
+  const routeLimiter = new Map(Object.entries(refusals).flatMap(([route, refusal]) => limits.routes[route] === undefined ? []
+    : [[route, bodyLimit({ maxSize: limits.routes[route], onError: () => { throw refusal(); } })]]));
   return async (context, next) => {
     const path = context.req.path;
     const match = routes.find(([route]) => route.endsWith('/*')
@@ -48,6 +57,6 @@ export function requestBodyLimit(limits: BodyLimits = defaultBodyLimits): Middle
       if (context.req.header('transfer-encoding') !== undefined || length === undefined || !/^\d+$/.test(length)
         || !Number.isSafeInteger(Number(length))) throw new AppError('invalid_request', 'Content-Length required');
     }
-    return limiter.get(size)!(context, next);
+    return ((match && routeLimiter.get(match[0])) ?? limiter.get(size)!)(context, next);
   };
 }

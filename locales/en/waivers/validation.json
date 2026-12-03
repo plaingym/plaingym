@@ -3,6 +3,7 @@
   "templateBounds": "Template too large or empty",
   "imageDigest": "Signature image digest mismatch",
   "documentPageCount": "Waiver document page count mismatch",
+  "documentExpired": "This uploaded document is too old to use; upload it again",
   "templateFamily": "Template family name and kind cannot change",
   "guardian": "A guardian must sign for this member",
   "signerDetails": "Check the signer's name and relationship.",

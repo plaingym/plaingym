@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { forGym } from '@plaingym/db';
 import { AppError, createTranslator, type Translator } from '@plaingym/shared';
 import { displayContracts, displayPagePath, displayPagePaths, idSchema } from '@plaingym/shared/contracts';
+import { documentUploadTooLarge } from '../../core/body-limit.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
@@ -12,7 +13,7 @@ import { rateLimit } from '../../core/rate-limit.js';
 import { createSettingsService } from '../settings/settings.js';
 import { documentReadLimit } from '../waivers/document-read.js';
 import { documentDetail, documentPage } from './documents.page.js';
-import { displayDocumentService, documentsText, documentUploadBytes, type DisplayDocumentService } from './documents.js';
+import { displayDocumentService, documentUploadBytes, type DisplayDocumentService } from './documents.js';
 import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { displayAccess } from './link.js';
@@ -66,7 +67,7 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
     route({ ...staff(documents), responses: json(200, 'The gym\'s display documents, in order', documents.response) },
       async (c) => c.json({ data: await service().list(mutation(c).gymId) }, 200)),
     route({ ...staff(uploadDocumentFile), middleware: [uploadLimit, multipartOnly, bodyLimit({ maxSize: documentUploadBytes,
-      onError: () => { throw new AppError('invalid_request', documentsText('displays/documents:tooLarge'), { reason: ['tooLarge'] }); } })],
+      onError: () => { throw documentUploadTooLarge(); } })],
     request: { body: { required: true, content: { 'multipart/form-data': { schema: uploadSchema } } } },
     responses: json(200, 'The checked file, named for creating or changing a document', uploadDocumentFile.response) },
     async (c) => {
