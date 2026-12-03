@@ -61,15 +61,18 @@ style draws with: `listBoard` (the List board), `avatar` (photo or initials, hid
 screen readers), `emptyBoard`, `dayLabel`, `weekdayName` and `todayIndex`. Each other style has its own file,
 `leaderboard.podium.ts` (the top three on gold, silver and bronze steps, places below as SVG bars against the
 leader's count, since the display pages' policy allows no inline style), `leaderboard.pips.ts` (a dot per
-check-in, today's ringed), `leaderboard.week-grid.ts` (each entry's seven day cells), `leaderboard.race.ts`, which
-draws the List board today, and `leaderboard.pulse.ts` (only `totals`, never an entry, its columns as SVG); the
-public stylesheet scans these files too (`public/links/styles.build.mjs`). The page has no timed reload: its board sits in
+check-in, today's ringed), `leaderboard.week-grid.ts` (each entry's seven day cells), `leaderboard.race.ts` (a bar
+per place as an SVG width, with each row's check-ins through the week and its `data-move-key`, the name it shows)
+and `leaderboard.pulse.ts` (only `totals`, never an entry, its columns as SVG); the public stylesheet scans these
+files too (`public/links/styles.build.mjs`). The page has no timed reload: its board sits in
 `[data-refresh-region]` and `refresh.browser.ts` (plain browser JavaScript in a string, no build step, served by
 `leaderboard.routes.ts` at `GET /public/displays/refresh.js` with the display headers) reads the page again every
 60 seconds while visible and not paused, and swaps in the new board without reloading the document. It offers
 **Pause updates** / **Resume updates** (Resume reads at once); on a 404 it removes the board, says the page is no
 longer available and reads no more, so a screen on an old link sends at most one more wrong token; on a 429 it
-waits for `Retry-After`; a failed read keeps the board until the next interval.
+waits for `Retry-After`; a failed read keeps the board until the next interval. The same script moves the Race
+board: it replays the week on load and every 5 minutes (not while paused or hidden), slides rows that change
+places after a read, and moves nothing under `prefers-reduced-motion`.
 
 The display link's timer page reads the timer's public state, which `displayAccess()` doesn't gate, so its script
 (`areas/timers/screen.browser.ts`) also reads its own page once a minute while visible and stops the same way on a

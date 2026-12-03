@@ -102,7 +102,7 @@ export const reorderDisplayDocumentsRequestSchema = z.strictObject({
 export const displayDocumentParamsSchema = z.strictObject({ id: idSchema });
 export const deleteDisplayDocumentResponseSchema = z.strictObject({ data: z.strictObject({ id: idSchema }) });
 
-/** The leaderboard hide switch a member sets for themselves, or a payer for a member of the household. */
+/** The leaderboard hide switch: each adult sets their own, and the payer sets it for the household's children. */
 export const changeLeaderboardHiddenRequestSchema = z.strictObject({ hidden: z.boolean(), revision: revisionSchema });
 /** Whether a member's photo shows on the leaderboard: off until the member, or the payer for a member they manage, turns it on. */
 export const changeLeaderboardPhotoRequestSchema = z.strictObject({ showPhoto: z.boolean(), revision: revisionSchema });
