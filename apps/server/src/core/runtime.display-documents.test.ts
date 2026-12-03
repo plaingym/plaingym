@@ -38,7 +38,9 @@ it("gives gym documents the install's file storage, so a PDF uploads and reads b
   // Without the runtime's configuration an upload is refused as unavailable.
   const file = await documents.uploadFile(context, bytes);
   const document = await documents.create(context, { kind: 'pdf', title: 'House rules', file: { key: file.key, hash: file.hash } });
-  const token = (await createDisplayLinkService().create(context, { revision: 0 })).link!.token;
+  // The gym's first document makes its display settings row, so the link is created at the revision read now.
+  const links = createDisplayLinkService();
+  const token = (await links.create(context, { revision: (await links.read(gymId)).revision })).link!.token;
   const response = await runtime!.app.request(`${origin}/display/${token}/documents/${document.id}/file`,
     { headers: { host: 'gym.example.test' } });
   expect(response.status).toBe(200);
