@@ -420,6 +420,16 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   row or error carries the token: errors name the route pattern, a CSP report's page becomes `/display/[link]`,
   and Caddy cuts the token, and a timer page's key, from the path, in its access log and in the error and warning
   lines it writes whether or not that log is on (`deploy/README.md`, "Access log").
+* **Member photos by opaque reference.** The leaderboard shows a member's photo only while the gym's photo switch
+  is on and the member has a photo and opted in; the page names no member ID, last name or storage key, and never
+  carries a storage provider's signed link (whose key names the member). Each photo is linked as
+  `/display/<token>/leaderboard/photos/<reference>`, the reference an HMAC-SHA256 keyed by the display link token
+  over the gym, the member, the photo's storage key and the hour. The app answers it from the gym's own uploads
+  (the key must sit under that member's own photo prefix and the object be a stored image, served `nosniff` under a sandboxed
+  policy) only while it matches the photo of an entry on the board as read now by the board's own rules, made this
+  hour or the last. An opt-out, a hide, a removed or replaced photo, a member dropping off the board, the switch or
+  the leaderboard turned off, and a regenerated or removed link each make the old reference a 404, and another
+  gym's reference is a 404 under this gym's link. The page keeps `img-src 'self'`.
 * **Run actions only.** The one write a display page makes is a timer's run action
   (`POST /display/<token>/timers/<key>/run`): Start, Pause, Resume or Reset on that gym's timer, under the run
   revision the screen saw, and nothing else in the body. The screen posts it without cookies, the token being its

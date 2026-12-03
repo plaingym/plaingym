@@ -57,6 +57,23 @@ export interface Leaderboard {
   readonly totals: LeaderboardTotals;
 }
 
+/** A member's stored photo, which the board may show: it never leaves the server, only the path `photo` makes of it. */
+export interface LeaderboardPhotoSource {
+  readonly memberId: string;
+  readonly photoKey: string;
+}
+export interface LeaderboardQueryInput {
+  readonly includeMinors: boolean;
+  readonly now?: Date;
+  /**
+   * The path the page shows for an entry's photo. Called only for an entry whose member has a photo and opted in;
+   * without it every entry shows initials. The caller passes it only while the gym's photo switch is on.
+   */
+  readonly photo?: (source: LeaderboardPhotoSource) => string;
+  /** Reads only the entries: per-day counts and the gym's totals stay 0 (for a photo request, which needs no more). */
+  readonly entriesOnly?: boolean;
+}
+
 /** A name's first letter, as the board shows a last initial. */
 const initial = (name: string) => lastInitial(name);
 /** The week's seven dates from its Monday. */
@@ -90,12 +107,13 @@ export function placesOf(counts: readonly number[]): number[] {
  * 18, they are an adult on the gym's local date: a birth date decides when set; without one, a member is an adult
  * only when a payer login of their household is linked to them, or they are their household's only member. Each
  * entry also gets its check-ins per gym-local day; the gym's totals count every check-in, naming no one. Only the
- * first name, initials and counts leave this function.
+ * first name, initials, counts and, for a member with a photo who opted in, the path `input.photo` makes leave this
+ * function.
  */
 export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?: Clock } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   /** `now` is the request's clock where there is one; the query's own clock otherwise. */
-  return async function weeklyLeaderboard(gymId: string, timezone: string, input: { includeMinors: boolean; now?: Date }): Promise<Leaderboard> {
+  return async function weeklyLeaderboard(gymId: string, timezone: string, input: LeaderboardQueryInput): Promise<Leaderboard> {
     const now = input.now ?? clock.now(), today = localDate(now, timezone), weekStart = startOfWeek(today);
     const days = weekDays(weekStart), todayIndex = days.indexOf(today), lastWeek = weekDays(addDays(weekStart, -7));
     const from = localMidnight(weekStart, timezone), lastWeekPoint = sameTimeOn(addDays(today, -7), now, timezone);
@@ -112,13 +130,15 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
       const week = tx.select({ memberId: attendances.memberId, count: count(attendances.id).as('checkins') }).from(attendances)
         .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now)))
         .groupBy(attendances.memberId).as('week');
-      const rows = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName, count: week.count })
+      const rows = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName, count: week.count,
+        photoKey: members.photoKey, showPhoto: members.leaderboardPhoto })
         .from(week)
         .innerJoin(members, and(eq(members.gymId, gymId), eq(members.id, week.memberId)))
         .where(and(inArray(members.status, [...leaderboardStatuses]), isNull(members.anonymizedAt), eq(members.leaderboardHidden, false),
           input.includeMinors ? undefined : adult))
         .orderBy(desc(week.count), asc(members.firstName), asc(members.lastName), asc(members.id))
         .limit(leaderboardSize);
+      if (input.entriesOnly) return { rows, checkins: [], totals: { thisWeek: days.map(() => 0), lastWeek: days.map(() => 0), lastWeekToDate: 0 } };
       /** The gym's check-ins from `start` up to `end`, and at `end` itself when `through`. */
       const between = (start: Date, end: Date, through = false) => tx.$count(attendances,
         and(counted, gte(attendances.occurredAt, start), through ? lte(attendances.occurredAt, end) : lt(attendances.occurredAt, end)));
@@ -140,10 +160,12 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
       if (counts && index >= 0) counts[index]! += 1;
     }
     const places = placesOf(rows.map((row) => row.count));
+    const photo = (row: typeof rows[number]) =>
+      input.photo && row.showPhoto && row.photoKey ? input.photo({ memberId: row.id, photoKey: row.photoKey }) : null;
     return {
       weekStart, weekEnd: days[6]!, days, today, totals,
       entries: rows.map((row, index) => ({ place: places[index]!, firstName: row.firstName, lastInitial: lastInitial(row.lastName),
-        initials: initial(row.firstName) + initial(row.lastName), count: row.count, days: perDay.get(row.id)!, photo: null })),
+        initials: initial(row.firstName) + initial(row.lastName), count: row.count, days: perDay.get(row.id)!, photo: photo(row) })),
     };
   };
 }

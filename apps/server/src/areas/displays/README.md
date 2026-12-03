@@ -33,13 +33,26 @@ Each display page has its own route file, which exports its `routes` and a hub t
 `leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`.
 
 `leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
-leaderboard is off), its hub tile (only while on), and its settings, `GET` and `PUT /api/displays/leaderboard`
-under `displays.manage`. `leaderboard.ts` holds the settings service (the switches, the board `style`, one of
-`leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`) and the week's query: one `forGym`
-transaction on `attendances_gym_occurred_at_idx` that returns only first names, last initials (the kiosk's
-`lastInitial`), initials, each entry's count and check-ins per gym-local day (Monday to Sunday), an empty `photo`
-slot, and the gym's totals: check-ins per day this week and last week and last week up to the same weekday and
-gym-local time (`sameTimeOn`), counting every kiosk and coach check-in at the gym, naming no one.
+leaderboard is off), each shown member photo, `GET /display/{token}/leaderboard/photos/{photo}` (not found while
+the leaderboard or its photos are off), its hub tile (only while on), and its settings, `GET` and
+`PUT /api/displays/leaderboard` under `displays.manage`. `leaderboard.ts` holds the settings service (the switches,
+the board `style`, one of `leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`) and the
+week's query: one `forGym` transaction on `attendances_gym_occurred_at_idx` that returns only first names, last
+initials (the kiosk's `lastInitial`), initials, each entry's count and check-ins per gym-local day (Monday to
+Sunday), its `photo` path (null for initials), and the gym's totals: check-ins per day this week and last week and
+last week up to the same weekday and gym-local time (`sameTimeOn`), counting every kiosk and coach check-in at the
+gym, naming no one. The query makes a `photo` path only through its `photo` option, which the page passes while
+`showPhotos` is on and the gym's uploads are configured, and only for a member with a photo and
+`leaderboard_photo` on; `entriesOnly` skips the per-day counts and totals.
+
+`leaderboard.photos.ts` makes and answers the photo paths. A reference (`leaderboardPhotoReference`) is an
+HMAC-SHA256 keyed by the display link token over the gym, member, photo key and hour
+(`leaderboardPhotoWindowMs`), so it names none of them. `readLeaderboardPhoto` reads the board's entries again with
+the page's rules and accepts the reference only when it is an entry's photo for this hour or the last, then reads
+the object from the gym's uploads: under the member's own photo prefix (`<gymId>/members/<memberId>/`), not deleted, and stored as JPEG, PNG or WebP. The route
+serves it with its stored type, `nosniff` and a sandboxed policy, under the display middleware's headers. The
+runtime passes the gym's uploads with `configureLeaderboardPhotos({ uploadsFor })`; until then (and in tests that
+pass no `uploadsFor`) the board shows initials only.
 
 `leaderboard.page.ts` renders the page frame and draws the board through the gym's style's renderer
 (`BoardRenderer`; `leaderboardBoards` in `leaderboard.routes.ts` maps each style to one). It also holds what every

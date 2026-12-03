@@ -122,6 +122,33 @@ describe('the leaderboard settings panel', () => {
     expect(onRevision).toHaveBeenLastCalledWith(3);
     expect((within(group).getByRole('radio', { name: 'Race' }) as HTMLInputElement).checked).toBe(true);
   });
+  it('turns member photos off and on with the switch, explaining whose photo shows, as a full-width touch target', async () => {
+    client.GET.mockResolvedValue(reply(200, settings(true, false, 4)));
+    client.PUT.mockResolvedValueOnce(reply(200, settings(true, false, 5, 'podium', false)))
+      .mockResolvedValueOnce(reply(200, settings(true, false, 6, 'podium', true)));
+    const onRevision = vi.fn(), user = userEvent.setup();
+    const { rerender } = render(<LeaderboardDisplaySettings token={token} revision={4} onRevision={onRevision}/>);
+    const photos = await screen.findByRole('checkbox', { name: 'Show member photos' }) as HTMLInputElement;
+    expect(photos.checked).toBe(true);
+    expect(photos.getAttribute('aria-describedby')).toBe('leaderboard-photos-hint');
+    expect(screen.getByText(/photo shows only while they have one and have opted in to showing it/)).toBeDefined();
+    // Phone first: the whole row is the touch target, at least 44 px tall.
+    expect(photos.closest('label')!.className).toMatch(/\bflex\b.*\bmin-h-11\b/);
+    await user.click(photos);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(client.PUT).toHaveBeenLastCalledWith('/api/displays/leaderboard',
+      { body: { enabled: true, includeMinors: false, style: 'podium', showPhotos: false, revision: 4 } });
+    expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(onRevision).toHaveBeenLastCalledWith(5);
+    rerender(<LeaderboardDisplaySettings token={token} revision={5} onRevision={onRevision}/>);
+    const off =screen.getByRole('checkbox', { name: 'Show member photos' }) as HTMLInputElement;
+    expect(off.checked).toBe(false);
+    await user.click(off);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(client.PUT).toHaveBeenLastCalledWith('/api/displays/leaderboard',
+      { body: { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 5 } });
+    expect(onRevision).toHaveBeenLastCalledWith(6);
+  });
   it('shows an error when the settings cannot load', async () => {
     client.GET.mockResolvedValue(reply(500));
     render(<LeaderboardDisplaySettings token={token} revision={0} onRevision={() => {}}/>);

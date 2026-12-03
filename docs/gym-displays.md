@@ -55,11 +55,12 @@ exists. The page is `/display/<token>/leaderboard`.
   count as under 18. To show an adult left out this way, add their birth date.
 * **The board** names the top 10 members with at least one check-in, most first, drawn in the gym's
   [board style](#board-styles). Members with the same count share a place (1, 2, 2, 4) and are listed by name.
-  Each place shows only the first name, the first letter of the last name, their initials and the week's
-  check-ins; nothing else about a member reaches the screen. With no check-ins yet, the page says so.
+  Each place shows only the first name, the first letter of the last name, their photo or initials
+  ([Member photos](#member-photos)) and the week's check-ins; nothing else about a member reaches the screen.
+  With no check-ins yet, the page says so.
 * **Updates.** While the page is visible it reads the board again every minute and shows the new one in place,
   without reloading the page, so a check-in reaches the screen within a minute and a member hidden from the
-  leaderboard leaves it at the next read. **Pause updates** stops the reads (for someone reading the board);
+  leaderboard, or whose photo stops showing, leaves it at the next read. **Pause updates** stops the reads (for someone reading the board);
   **Resume updates** reads at once and carries on. A hidden page reads nothing until it is shown again. A failed
   read (the network or the server down) keeps the board as it was and tries again a minute later; a screen asked
   to slow down waits as long as the app says. Without JavaScript the page shows the board as it was when it opened.
@@ -72,6 +73,26 @@ photo switch before and after). They share the display link's revision, so a cha
 is refused for the later one, which reloads them. Through the API (`PUT /api/displays/leaderboard`) a save that
 leaves out `style` or `showPhotos` keeps what is stored; `showPhotos` is on unless a save turns it off.
 
+### Member photos
+
+A place's avatar shows the member's photo (the one on their member profile) when all of these hold, and their
+initials otherwise:
+
+* the gym's **Show member photos** switch in the leaderboard settings is on (on by default; `showPhotos`);
+* the member has a photo;
+* the member has opted in to showing it on the leaderboard (`members.leaderboard_photo`, off for everyone). A member
+  under 18 shows, with their photo, only while the gym includes under-18s, like any other under-18 member.
+
+The page never links the photo file itself. Each photo is served under the display link as
+`/display/<token>/leaderboard/photos/<reference>`, where the reference is opaque: it names no member, file or
+storage key, and is made afresh for every hour. The app answers a reference from the gym's own uploads only while
+it is the photo of a member on the board right now, by the board's own rules, and only for the hour it was made in
+and the next one. Once the member turns their photo off, is hidden from the leaderboard, removes or replaces their
+photo or drops off the board, or once the photo switch is turned off, the page shows initials at its next read
+and the old reference is not found. Once the leaderboard is turned off or the display link is regenerated or
+removed, the page itself is no longer available (above) and every old reference is not found too. Another gym's
+references are never found under this gym's link.
+
 ### Board styles
 
 Each gym draws its leaderboard in one style, picked under **Board style** in the leaderboard settings. Every
@@ -79,7 +100,7 @@ style counts the same check-ins (above). Gyms start on **Podium**, existing ones
 picked, **List** among them. Every style is readable across a room on a TV and fits a 360 px phone without
 scrolling sideways.
 
-* **List**: a row for each place, with the place, an avatar showing the member's initials, the first name and
+* **List**: a row for each place, with the place, an avatar showing the member's photo or initials, the first name and
   last initial, and the week's check-ins (under the name on a phone).
 * **Podium**, **Pips**, **Week grid**, **Race** and **Gym pulse** draw the List board.
 

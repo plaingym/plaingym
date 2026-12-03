@@ -20,8 +20,8 @@ const sameDraft = (a: Draft, b: Draft) =>
 
 /**
  * The leaderboard's settings in Gym displays: on or off, whether members under 18 show, with the hint on how a member
- * without a birth date counts, and the board's style. A save sends the stored photo switch back unchanged. While the
- * leaderboard is on and the display link exists, it shows the page's URL and QR code.
+ * without a birth date counts, whether member photos show, with the hint on whose photo shows, and the board's style.
+ * While the leaderboard is on and the display link exists, it shows the page's URL and QR code.
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
@@ -103,6 +103,12 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
         {text('includeMinors')}
       </Label>
       <p id="leaderboard-minors-hint" className="text-sm text-muted-foreground">{text('minorsHint')}</p>
+      <Label className="flex min-h-11 items-center gap-3">
+        <input type="checkbox" className="size-5 shrink-0" checked={draft.showPhotos} disabled={busy} aria-describedby="leaderboard-photos-hint"
+          onChange={(event) => setDraft((current) => ({ ...current, showPhotos: event.target.checked }))}/>
+        {text('showPhotos')}
+      </Label>
+      <p id="leaderboard-photos-hint" className="text-sm text-muted-foreground">{text('photosHint')}</p>
       <fieldset className="min-w-0 space-y-2" aria-describedby="leaderboard-style-help">
         <legend className="font-medium">{text('style')}</legend>
         <p id="leaderboard-style-help" className="text-sm text-muted-foreground">{text('styleHelp')}</p>

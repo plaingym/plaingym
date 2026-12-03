@@ -6,7 +6,7 @@ import { accessibleLayout } from '../responsive.js';
 
 interface Timer { id: string; name: string; revision: number; run: { status: string } }
 interface LinkState { link: { token: string } | null; revision: number }
-interface Leaderboard { enabled: boolean; includeMinors: boolean; style: string; revision: number }
+interface Leaderboard { enabled: boolean; includeMinors: boolean; style: string; showPhotos: boolean; revision: number }
 const styleNames: Record<string, string> = { list: 'List', podium: 'Podium', pips: 'Pips', week_grid: 'Week grid', race: 'Race', pulse: 'Gym pulse' };
 
 const timers = async (owner: Client) => (await owner.json<{ data: Timer[] }>('/api/timers')).data;
@@ -96,6 +96,10 @@ for (const width of [360, 1280]) {
       const openLeaderboard = panel.getByRole('link', { name: 'Open leaderboard', exact: true });
       await expect(openLeaderboard).toBeVisible();
       expect(await leaderboard(owner)).toMatchObject({ enabled: true, style: pickedStyle });
+      // The photo switch shows the gym's stored choice, laid out with the rest of the panel at this width.
+      const photos = panel.getByRole('checkbox', { name: 'Show member photos', exact: true });
+      await expect(photos).toBeVisible();
+      if (before.showPhotos) await expect(photos).toBeChecked(); else await expect(photos).not.toBeChecked();
       await accessibleLayout(page, info, `gym-displays-${width}`);
       const hubUrl = (await openDisplay.getAttribute('href'))!, boardUrl = (await openLeaderboard.getAttribute('href'))!;
 

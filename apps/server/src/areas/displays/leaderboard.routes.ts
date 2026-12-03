@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Context, MiddlewareHandler } from 'hono';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { forGym } from '@plaingym/db';
 import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
 import { displayContracts, displayPagePath, displayPagePaths, type LeaderboardStyle } from '@plaingym/shared/contracts';
@@ -12,6 +12,7 @@ import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { createLeaderboardQuery, createLeaderboardSettingsService, type LeaderboardSettingsService } from './leaderboard.js';
 import { leaderboardPage, listBoard, type BoardRenderer } from './leaderboard.page.js';
+import { configuredLeaderboardPhotos, leaderboardPhotoPaths, readLeaderboardPhoto, type LeaderboardPhotoUploads } from './leaderboard.photos.js';
 import { pipsBoard } from './leaderboard.pips.js';
 import { podiumBoard } from './leaderboard.podium.js';
 import { pulseBoard } from './leaderboard.pulse.js';
@@ -29,6 +30,8 @@ export const leaderboardBoards: Readonly<Record<LeaderboardStyle, BoardRenderer>
   list: listBoard, podium: podiumBoard, pips: pipsBoard, week_grid: weekGridBoard, race: raceBoard, pulse: pulseBoard,
 };
 const json = <T extends z.ZodType>(description: string, schema: T) => ({ 200: { description, content: { 'application/json': { schema } } } });
+const photoParams = tokenParams.extend({ photo: z.string().max(128) });
+const binary = { schema: z.string().meta({ format: 'binary' }) };
 /** Settings answers are per gym and change with every save, so none is cached. */
 function staffGym(c: Context<RequestEnvironment>) {
   const { gym, principal } = c.get('context');
@@ -52,6 +55,8 @@ export interface LeaderboardRouteOptions {
   readonly clock?: Clock;
   readonly settings?: LeaderboardSettingsService;
   readonly t?: Translator;
+  /** The gym's uploads the photos are read from; the runtime's (`configureLeaderboardPhotos`) by default. Without any, no photo shows. */
+  readonly uploadsFor?: LeaderboardPhotoUploads;
 }
 
 /** The leaderboard's hub tile: shown only while the leaderboard is on. */
@@ -70,7 +75,8 @@ export function createLeaderboardTiles(options: Pick<LeaderboardRouteOptions, 's
 
 /**
  * The weekly check-in leaderboard: its page under the display link in the gym's board style (not found while the
- * leaderboard is off), the page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
+ * leaderboard is off), each shown member photo under the same link (not found while the leaderboard or its photos are
+ * off), the page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
  */
 export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): readonly RouteRegistration[] {
   const scoped = options.scope ? { scope: options.scope } : {};
@@ -78,18 +84,32 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
   const query = createLeaderboardQuery(scoped);
   const gymSettings = createSettingsService(scoped);
   const t = options.t ?? defaultTranslator;
+  const uploads = () => options.uploadsFor ?? configuredLeaderboardPhotos();
   const { leaderboardSettings, updateLeaderboardSettings } = displayContracts;
   return [
     route({ method: 'get', path: displayPagePaths.leaderboard, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
       request: { params: tokenParams }, responses: displayPageResponses }, async (c) => {
-      const context = c.get('context'), gymId = context.gym.gymId;
+      const context = c.get('context'), gymId = context.gym.gymId, { token } = c.req.valid('param'), now = context.clock.now();
       const current = await settings.read(gymId);
       if (!current.enabled) throw new AppError('not_found', 'Not found.');
+      const photo = current.showPhotos && uploads() ? { photo: leaderboardPhotoPaths(token, gymId, now) } : {};
       const [board, gym] = await Promise.all([
-        query(gymId, context.gym.timezone, { includeMinors: current.includeMinors, now: context.clock.now() }), gymSettings.get(gymId)]);
+        query(gymId, context.gym.timezone, { includeMinors: current.includeMinors, now, ...photo }), gymSettings.get(gymId)]);
       setPolicy(c, displayPageDirectives);
-      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(c.req.valid('param').token, 'leaderboard'), t,
+      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(token, 'leaderboard'), t,
         style: current.style, draw: leaderboardBoards[current.style] }), 200);
+    }),
+    route({ method: 'get', path: displayPagePaths.leaderboardPhoto, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
+      request: { params: photoParams }, responses: { ...displayPageResponses, 200: { description: 'A member\'s photo on the leaderboard',
+        content: { 'image/jpeg': binary, 'image/png': binary, 'image/webp': binary } } } }, async (c) => {
+      const context = c.get('context'), gymId = context.gym.gymId, { token, photo } = c.req.valid('param');
+      const current = await settings.read(gymId), uploadsFor = uploads();
+      if (!current.enabled || !current.showPhotos || !uploadsFor) throw new AppError('not_found', 'Not found.');
+      const file = await readLeaderboardPhoto({ query, uploadsFor, gymId, timezone: context.gym.timezone, token, reference: photo,
+        includeMinors: current.includeMinors, now: context.clock.now() });
+      // The image is shown inside the page; opened on its own it can run nothing.
+      setPolicy(c, ["default-src 'none'", 'sandbox', "frame-ancestors 'none'"]);
+      return c.body(file.body, 200, { 'Content-Type': file.contentType, 'Content-Length': String(file.bytes), 'X-Content-Type-Options': 'nosniff' });
     }),
     route({ method: 'get', path: displayRefreshScriptPath, permission: { kind: 'public' }, middleware: displayScriptHeaders,
       responses: { 200: { description: 'The script of a display page that refreshes itself' } } }, (c) => {
