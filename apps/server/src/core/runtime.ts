@@ -57,6 +57,7 @@ import { configureKiosk } from '../areas/kiosk/standing/standing.routes.js';
 import { configureWaivers } from '../areas/waivers/waivers.routes.js';
 import { createWaiverDocumentDelivery } from '../areas/waivers/document-delivery.js';
 import { configureDisplayDocuments } from '../areas/displays/documents.js';
+import { configureLeaderboardPhotos } from '../areas/displays/leaderboard.photos.js';
 import { documentByteLimit } from '../infra/pdf/document.js';
 import { defaultBodyLimits } from './body-limit.js';
 import { configureLinkPages } from '../public/links/links.routes.js';
@@ -69,6 +70,7 @@ import { configureBookingJobs } from '../areas/bookings/bookings.jobs.js';
 import { configureBookingRoutes } from '../areas/bookings/bookings.routes.js';
 import { configurePortalBookingRoutes } from '../areas/portal/bookings.routes.js';
 import { configurePortalCheckin } from '../areas/portal/checkin.routes.js';
+import { configurePortalPhotos } from '../areas/portal/household.js';
 import { configurePortalProgress } from '../areas/portal/progress.routes.js';
 import { configurePortalBilling } from '../areas/portal/billing.routes.js';
 import { configurePortalWaivers } from '../areas/portal/waivers.routes.js';
@@ -345,6 +347,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePortalWaivers(waivers);
   // Gym documents' PDFs and images use the same storage; without it only text documents work.
   configureDisplayDocuments({ uploadsFor: uploads.forGym, clock });
+  // The leaderboard's member photos are read from it too; without it the board shows initials only.
+  configureLeaderboardPhotos({ uploadsFor: uploads.forGym });
   // Trial and drop-in staff notices are queued after the intake commits and sent to owners and admins by a job.
   const publicNotices = createPublicStaffNotices({ jobs: queue, accounts, clock,
     // Ordinary installs can accept intake before SMTP is configured (the notice is then skipped); demos use the outbox.
@@ -483,6 +487,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     redactCustomer: guardRedaction(async (gymId, customerId) => (await requirePayments(gymId)).redactCustomer(customerId), { clock }),
     clearBillingEmail: async (gymId, customerId, options) => (await requirePayments(gymId)).clearCustomerEmail(customerId, options),
     releaseCheckout: (gymId, invoiceId, sessionId) => payments.releaseStoredCheckout({ gymId, actor: { kind: 'system' } }, invoiceId, sessionId) });
+  // Photos a login sets from the portal go to the same storage as the staff upload.
+  configurePortalPhotos({ uploadsFor: uploads.forGym });
   // A zero-total pack sale settles at once through the publishing transitions, so its credits are granted without waiting for the hourly sweep.
   configurePackSales(createPackSalesService({ clock, settings, transitions: billing.transitions }));
   const privatePackSales = createPrivatePackSalesService({ clock, settings, transitions: billing.transitions });

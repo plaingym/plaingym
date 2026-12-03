@@ -83,6 +83,8 @@ initials otherwise:
 * the member has opted in to showing it on the leaderboard (`members.leaderboard_photo`, off for everyone). A member
   under 18 shows, with their photo, only while the gym includes under-18s, like any other under-18 member.
 
+No screen in the app sets a member's opt-in yet, so every avatar shows initials.
+
 The page never links the photo file itself. Each photo is served under the display link as
 `/display/<token>/leaderboard/photos/<reference>`, where the reference is opaque: it names no member, file or
 storage key, and is made afresh for every hour. The app answers a reference from the gym's own uploads only while
