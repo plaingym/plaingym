@@ -398,7 +398,8 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   the leaderboard's refresh script is served from the app, reads the page without cookies and swaps in the board
   as inert markup). No log line, audit
   row or error carries the token: errors name the route pattern, a CSP report's page becomes `/display/[link]`,
-  and Caddy's access log cuts the token from the path (`deploy/README.md`, "Access log").
+  and Caddy's access log cuts the token, and a timer page's key, from the path (`deploy/README.md`,
+  "Access log").
 * **Run actions only.** The one write a display page makes is a timer's run action
   (`POST /display/<token>/timers/<key>/run`): Start, Pause, Resume or Reset on that gym's timer, under the run
   revision the screen saw, and nothing else in the body. The screen posts it without cookies, the token being its
@@ -425,7 +426,9 @@ them, so whoever had an old link can still read the timers' public pages until s
 address (`POST /api/timers/{id}/public-key`, `timers.manage`, audited without either key): a new random key, the
 old one a 404 from that commit on, the run kept. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, the page under
-its own strict Content Security Policy (scripts from the app only). State reads are limited to 720 a minute per
+its own strict Content Security Policy (scripts from the app only). Caddy's access log, off unless the owner turns
+it on, cuts the key from both paths, from the display link's timer paths and from the address in the redirect from
+plain HTTP (`deploy/README.md`, "Access log"). State reads are limited to 720 a minute per
 client address (ten screens reading each second, and some slack) and don't count toward the app's flood limit
 (below, Requests), so screens behind the gym's one address don't use up what its kiosk and staff share. The staff
 list (`GET /api/timers`, `timers.manage`), which each open **Settings → Timers** screen reads every second, is

@@ -32,11 +32,11 @@ const docker = (args, options = {}) => execFileSync('docker', args, {
 const prefix = ['compose', '--project-directory', root, '--env-file', envFile, '-p', project, '-f', join(root, 'compose.yaml')];
 const compose = (args, options) => docker([...prefix, ...args], options);
 const sql = (query) => compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-qtAc', query]);
-const get = (protocol, port, ca, path = '/healthz', accept = 'application/json', payload) => new Promise((resolveRequest, reject) => {
+const get = (protocol, port, ca, path = '/healthz', accept = 'application/json', payload, extra = {}) => new Promise((resolveRequest, reject) => {
   const request = protocol.request({
     hostname: '127.0.0.1', port, path, servername: 'gym.localhost',
     method: payload ? 'POST' : 'GET',
-    headers: { host: 'gym.localhost', accept, ...(payload ? { 'content-type': 'application/json', origin: 'https://gym.localhost' } : {}) }, ca, timeout: 5000,
+    headers: { host: 'gym.localhost', accept, ...(payload ? { 'content-type': 'application/json', origin: 'https://gym.localhost' } : {}), ...extra }, ca, timeout: 5000,
   }, (response) => {
     let body = '';
     response.setEncoding('utf8');
@@ -230,6 +230,70 @@ try {
   await waitForJobs(['succeeded:', 'succeeded:']);
   sql(`DELETE FROM jobs WHERE id IN ('${retried}', '${exhausted}')`);
   assert.equal(sql(`SELECT count(*) FROM jobs WHERE idempotency_key LIKE '${jobKey}:%'`).trim(), '0');
+  // Caddy's access log is off unless turned on. Turned on, it keeps no link token, round timer key, query string or
+  // setup token, neither in the logged address nor in the Location of the redirect from plain HTTP.
+  const accessEntries = () => {
+    const logs = spawnSync('docker', [...prefix, 'logs', '--no-color', '--no-log-prefix', 'caddy'],
+      { env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    assert.equal(logs.status, 0, logs.stderr);
+    return `${logs.stdout}\n${logs.stderr}`.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))
+      .filter((entry) => entry.logger?.startsWith('http.log.access'));
+  };
+  assert.deepEqual(accessEntries(), [], 'the access log is off by default');
+  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'caddy'], { env: { ...env, CADDY_ACCESS_LOG: 'stderr' } });
+  const publishedPort = (inside) => Number(compose(['port', 'caddy', inside]).trim().split(':').at(-1));
+  const loggedPorts = { http: publishedPort('80'), https: publishedPort('443') };
+  const pause = () => new Promise((resolveWait) => setTimeout(resolveWait, 1000));
+  const servingBy = Date.now() + 60_000;
+  while ((await get(https, loggedPorts.https, ca).catch(() => undefined))?.status !== 200) {
+    assert.ok(Date.now() < servingBy, 'Caddy must serve again with its access log on');
+    await pause();
+  }
+  const secret = (bytes) => randomBytes(bytes).toString('base64url');
+  const secrets = { timerKey: secret(16), linkToken: secret(32), query: secret(16), setupToken: secret(32) };
+  const { timerKey, linkToken, query } = secrets;
+  // The requested address, the address the log keeps and, for a POST, its body.
+  const addresses = [
+    [`/timer/${timerKey}`, '/timer/'],
+    [`/timer/${timerKey}?v=${query}`, '/timer/'],
+    [`/timer/${timerKey}/state`, '/timer//state'],
+    [`/timer/${timerKey}/state?v=${query}`, '/timer//state'],
+    [`/display/${linkToken}/timers/${timerKey}?v=${query}`, '/display//timers/'],
+    [`/display/${linkToken}/timers/${timerKey}/run`, '/display//timers//run', {}],
+    [`/l/${linkToken}?v=${query}`, '/l/'],
+    [`/display/${linkToken}`, '/display/'],
+    [`/display/${linkToken}/leaderboard?v=${query}`, '/display//leaderboard'],
+    [`/healthz?v=${query}`, '/healthz'],
+    ['/public/timers/screen.js', '/public/timers/screen.js'],
+  ];
+  const sent = [];
+  for (const [path, kept, payload] of addresses) {
+    for (const [scheme, protocol] of [['https', https], ['http', http]]) {
+      // The user agent, which the log keeps, tells the entries apart.
+      const agent = 'access-log-' + sent.length;
+      const { status } = await get(protocol, loggedPorts[scheme], ca, path, 'application/json', payload,
+        { 'user-agent': agent, 'x-setup-token': secrets.setupToken });
+      sent.push({ agent, scheme, kept, status });
+    }
+  }
+  const loggedBy = Date.now() + 30_000;
+  let entries;
+  for (;;) {
+    entries = new Map(accessEntries().map((entry) => [entry.request.headers['User-Agent']?.[0], entry]));
+    if (sent.every(({ agent }) => entries.has(agent))) break;
+    assert.ok(Date.now() < loggedBy, 'every request must reach the access log');
+    await pause();
+  }
+  for (const { agent, scheme, kept, status } of sent) {
+    const entry = entries.get(agent);
+    assert.equal(entry.request.uri, kept, `the ${scheme} address kept for ${kept}`);
+    if (scheme === 'http') {
+      assert.equal(status, 308);
+      assert.deepEqual(entry.resp_headers.Location, ['https://gym.localhost' + kept], `the redirect kept for ${kept}`);
+    }
+  }
+  const accessLog = JSON.stringify([...entries.values()]);
+  for (const [name, value] of Object.entries(secrets)) assert.ok(!accessLog.includes(value), `the access log must not hold ${name}`);
   // Rollback availability is read-only and must terminate with Postgres down, including pool startup/cleanup.
   compose(['stop', 'postgres']);
   const checkStarted = Date.now();
@@ -240,7 +304,7 @@ try {
   assert.equal(snapshotCheck.status, 1, snapshotCheck.stderr);
   assert.ok(Date.now() - checkStarted < 40_000, 'snapshot-check must stop within its deadline with Postgres down');
   assert.match(snapshotCheck.stderr, /Snapshot availability check timed out|Maintenance command failed/);
-  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry.');
+  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry, access log redaction.');
 } catch (error) {
   try { console.error(compose(['logs', '--no-color', '--tail', '30', 'app'])); }
   catch { /* Preserve the original failure if diagnostics are unavailable. */ }

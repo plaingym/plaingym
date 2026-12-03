@@ -6,14 +6,16 @@
 {$GYM_HOSTNAME} {
 	encode zstd gzip
 	# Access log: off unless CADDY_ACCESS_LOG=stderr (see "Access log" in deploy/README.md). The filter drops every query
-	# string, the token in a signed-link or display link path and the setup token header (Caddy itself masks Cookie and
-	# Authorization).
+	# string, the token in a signed-link or display link path, a round timer's key in its public or display link path and
+	# the setup token header (Caddy itself masks Cookie and Authorization). The redirect from plain HTTP is logged too,
+	# and its Location header repeats the address, so that header gets the same cuts.
 	log {
 		output {$CADDY_ACCESS_LOG:discard}
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^(/l/|/display/)[^/?]*|\?.*$" "$1"
+				request>uri regexp "^(/l/|/display/|/timer/)[^/?]*(?:(/timers/)[^/?]*)?|\?.*$" "$1$2"
+				resp_headers>Location regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/))[^/?]*(?:(/timers/)[^/?]*)?|\?.*$" "$1$2"
 				request>headers>X-Setup-Token delete
 			}
 		}

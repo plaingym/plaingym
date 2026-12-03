@@ -491,10 +491,14 @@ the same rotating container log: time, client address, method, host, path,
 status, response size, duration and the request headers (such as the user
 agent). It records no query string and no request body, Caddy masks the
 `Cookie` and `Authorization` headers as `REDACTED`, the setup token header is
-removed, and a signed link's token (`/l/<token>`) and the gym's display link
-token (`/display/<token>`) are cut from the path. Client addresses are personal data
-in many places; keep the log only as long as you need it. Remove the line (or
-set `CADDY_ACCESS_LOG=discard`) and run the same command to turn it off again.
+removed, and these are cut from the path: a signed link's token (`/l/<token>`),
+the gym's display link token (`/display/<token>`) and a round timer's key
+(`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link).
+The redirect from plain HTTP to HTTPS is logged too; the address in its
+`Location` response header is cut the same way. Client addresses are personal
+data in many places; keep the log only as long as you need it. Remove the line
+(or set `CADDY_ACCESS_LOG=discard`) and run the same command to turn it off
+again.
 
 ## Updates and recovery
 
