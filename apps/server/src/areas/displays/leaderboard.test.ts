@@ -7,7 +7,8 @@ import { attendances, auditEvents, households, members, RevisionConflictError, u
 import { openConnection } from '@plaingym/db/client';
 import { databaseUrl, useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { displayContracts, displayPagePath, leaderboardSettingsResponseSchema } from '@plaingym/shared/contracts';
+import { displayContracts, displayPagePath, leaderboardSettingsResponseSchema, leaderboardStyles, updateLeaderboardSettingsRequestSchema,
+  type LeaderboardStyle } from '@plaingym/shared/contracts';
 import type { StaffRole } from '@plaingym/shared';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry } from '../../core/registry.js';
@@ -47,6 +48,10 @@ async function checkins(g: Gym, memberId: string, times: number | readonly strin
 }
 async function turnOn(g: Gym, includeMinors = false) {
   return settings.update(context(g), { enabled: true, includeMinors, revision: (await settings.read(g.gymId)).revision });
+}
+async function style(g: Gym, value: LeaderboardStyle) {
+  const current = await settings.read(g.gymId);
+  return settings.update(context(g), { ...current, style: value });
 }
 const names = async (g: Gym, includeMinors: boolean) =>
   (await query(g.gymId, timezone, { includeMinors })).entries.map((entry) => entry.firstName);
@@ -92,7 +97,15 @@ describe('the weekly leaderboard query', () => {
     const result = await query(g.gymId, timezone, { includeMinors: false });
     expect(result.weekStart).toBe('2026-11-30');
     expect(result.weekEnd).toBe('2026-12-06');
-    expect(result.entries).toEqual([
+    expect(result.days).toEqual(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']);
+    expect(result.today).toBe('2026-12-02');
+    // Every check-in was this Wednesday morning; each entry has initials and no photo yet.
+    for (const entry of result.entries) {
+      expect(entry.days).toEqual([0, 0, entry.count, 0, 0, 0, 0]);
+      expect(entry.initials).toBe(entry.firstName[0] + 'Ö');
+      expect(entry.photo).toBeNull();
+    }
+    expect(result.entries.map(({ place, firstName, lastInitial, count }) => ({ place, firstName, lastInitial, count }))).toEqual([
       { place: 1, firstName: 'Ana', lastInitial: 'Ö', count: 9 }, { place: 2, firstName: 'Ben', lastInitial: 'Ö', count: 7 },
       { place: 2, firstName: 'Zoe', lastInitial: 'Ö', count: 7 }, { place: 4, firstName: 'Cal', lastInitial: 'Ö', count: 6 },
       { place: 5, firstName: 'Dee', lastInitial: 'Ö', count: 5 }, { place: 6, firstName: 'Eve', lastInitial: 'Ö', count: 4 },
@@ -156,7 +169,75 @@ describe('the weekly leaderboard query', () => {
     expect(await names(a, true)).toEqual(['Home']);
     expect(await names(b, true)).toEqual(['Away']);
   });
-  it('stays under 50 ms at 1,000 members with 5,000 check-ins in the week', async () => {
+  it('splits each entry\'s check-ins by the gym\'s local days across a daylight-saving change', async () => {
+    // Los Angeles leaves daylight saving at 02:00 on Sunday 1 November 2026; now is that Sunday at 22:00 (PST).
+    const g = await gym(), at = new Date('2026-11-02T06:00:00Z');
+    const dana = await member(g, { firstName: 'Dana', lastName: 'Reyes' });
+    await checkins(g, dana.id, [
+      '2026-10-26T06:45:00Z', // Sunday 25 October 23:45 PDT: last week
+      '2026-10-26T07:15:00Z', // Monday 00:15 PDT
+      '2026-11-01T06:30:00Z', // Saturday 23:30 PDT, Sunday in UTC
+      '2026-11-01T07:30:00Z', // Sunday 00:30 PDT
+      '2026-11-01T09:30:00Z', // Sunday 01:30 PST, the second 01:30
+      '2026-11-02T06:30:00Z', // Sunday 22:30 PST, after now
+    ]);
+    const result = await query(g.gymId, timezone, { includeMinors: false, now: at });
+    expect(result.days[0]).toBe('2026-10-26');
+    expect(result.today).toBe('2026-11-01');
+    expect(result.entries).toEqual([{ place: 1, firstName: 'Dana', lastInitial: 'R', initials: 'DR', count: 4, days: [1, 0, 0, 0, 0, 1, 2], photo: null }]);
+    expect(result.totals.thisWeek).toEqual([1, 0, 0, 0, 0, 1, 2]);
+    expect(result.totals.lastWeek).toEqual([0, 0, 0, 0, 0, 0, 1]);
+  });
+});
+
+describe('the gym\'s totals', () => {
+  it('count every kiosk and coach check-in at the gym, hidden and under-18 members included, and never another gym\'s', async () => {
+    const a = await gym(), b = await gym();
+    const adult = await member(a, { firstName: 'Adult' }), hidden = await member(a, { firstName: 'Hidden', leaderboardHidden: true });
+    const teen = await member(a, { firstName: 'Teen', dateOfBirth: '2012-01-01' }), gone = await member(a, { firstName: 'Gone', status: 'cancelled' });
+    await checkins(a, adult.id, ['2026-11-30T17:00:00Z', '2026-11-30T18:00:00Z']); // Monday
+    await checkins(a, hidden.id, ['2026-12-01T17:00:00Z'], 'coach'); // Tuesday
+    await checkins(a, teen.id, ['2026-12-02T17:00:00Z']); // Wednesday morning
+    await checkins(a, gone.id, ['2026-12-02T18:00:00Z']);
+    await checkins(a, adult.id, ['2026-12-02T18:30:00Z'], 'import');
+    await checkins(a, adult.id, ['2026-12-02T21:00:00Z']); // after now
+    // Last week: Monday, Wednesday before and after noon, and Sunday.
+    await checkins(a, teen.id, ['2026-11-23T17:00:00Z', '2026-11-25T19:00:00Z', '2026-11-25T21:00:00Z', '2026-11-30T03:00:00Z']);
+    const otherMember = await member(b, { firstName: 'Away' });
+    await checkins(b, otherMember.id, ['2026-11-23T17:00:00Z', '2026-11-30T17:00:00Z', '2026-12-01T17:00:00Z', '2026-12-02T17:00:00Z']);
+    const result = await query(a.gymId, timezone, { includeMinors: false });
+    expect(result.entries.map((entry) => entry.firstName)).toEqual(['Adult']);
+    expect(result.totals).toEqual({ thisWeek: [2, 1, 2, 0, 0, 0, 0], lastWeek: [1, 0, 2, 0, 0, 0, 1], lastWeekToDate: 2 });
+    expect((await query(b.gymId, timezone, { includeMinors: true })).totals)
+      .toEqual({ thisWeek: [1, 1, 1, 0, 0, 0, 0], lastWeek: [1, 0, 0, 0, 0, 0, 0], lastWeekToDate: 1 });
+  });
+  it('set this week against last week up to the same point on a Monday morning and a Sunday night', async () => {
+    const g = await gym(), regular = await member(g, { firstName: 'Regular' });
+    await checkins(g, regular.id, [
+      '2026-11-22T20:00:00Z', // Sunday 22 November: the week before last
+      '2026-11-23T14:59:00Z', // Monday 23 November 06:59
+      '2026-11-23T15:01:00Z', // Monday 23 November 07:01
+      '2026-11-30T07:00:00Z', // Sunday 29 November 23:00
+      '2026-11-30T07:45:00Z', // Sunday 29 November 23:45
+      '2026-11-30T14:00:00Z', // Monday 30 November 06:00
+    ]);
+    // Monday 30 November at 07:00: last week up to Monday 23 November 07:00.
+    const monday = await query(g.gymId, timezone, { includeMinors: false, now: new Date('2026-11-30T15:00:00Z') });
+    expect(monday.today).toBe('2026-11-30');
+    expect(monday.totals).toEqual({ thisWeek: [1, 0, 0, 0, 0, 0, 0], lastWeek: [2, 0, 0, 0, 0, 0, 2], lastWeekToDate: 1 });
+    // Sunday 6 December at 23:30: last week up to Sunday 29 November 23:30.
+    const sunday = await query(g.gymId, timezone, { includeMinors: false, now: new Date('2026-12-07T07:30:00Z') });
+    expect(sunday.today).toBe('2026-12-06');
+    expect(sunday.totals).toEqual({ thisWeek: [1, 0, 0, 0, 0, 0, 0], lastWeek: [2, 0, 0, 0, 0, 0, 2], lastWeekToDate: 3 });
+  });
+  it('take last week\'s same point at the same wall-clock time across a daylight-saving change', async () => {
+    // Sunday 1 November 2026 at 22:00 PST; a week earlier, 22:00 was PDT, an hour more than seven days of 24 hours back.
+    const g = await gym(), regular = await member(g, { firstName: 'Regular' });
+    await checkins(g, regular.id, ['2026-10-26T04:30:00Z', '2026-10-26T05:30:00Z']); // Sunday 25 October 21:30 and 22:30 PDT
+    const result = await query(g.gymId, timezone, { includeMinors: false, now: new Date('2026-11-02T06:00:00Z') });
+    expect(result.totals).toEqual({ thisWeek: [0, 0, 0, 0, 0, 0, 0], lastWeek: [0, 0, 0, 0, 0, 0, 2], lastWeekToDate: 1 });
+  });
+  it('come with the whole board in under 50 ms at 1,000 members with 5,000 check-ins in the week', async () => {
     const g = await gym();
     const householdRows = Array.from({ length: 100 }, () => ({ id: uuidv7(), gymId: g.gymId, name: 'Household' }));
     const memberRows = Array.from({ length: 1000 }, (_, index) => ({ id: uuidv7(), gymId: g.gymId, householdId: householdRows[index % 100]!.id,
@@ -178,6 +259,7 @@ describe('the weekly leaderboard query', () => {
       const result = await query(g.gymId, timezone, { includeMinors: false });
       timings.push(performance.now() - started);
       expect(result.entries).toHaveLength(10);
+      expect(result.totals.thisWeek.reduce((sum, value) => sum + value, 0)).toBe(5000);
     }
     expect(Math.min(...timings.slice(1)), timings.join(', ')).toBeLessThan(50);
   });
@@ -186,20 +268,40 @@ describe('the weekly leaderboard query', () => {
 describe('the leaderboard settings', () => {
   it('are off until turned on, share the link\'s revision and are audited', async () => {
     const g = await gym();
-    expect(await settings.read(g.gymId)).toEqual({ enabled: false, includeMinors: false, revision: 0 });
+    expect(await settings.read(g.gymId)).toEqual({ enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: 0 });
     await linkOf(g);
     await expect(settings.update(context(g), { enabled: true, includeMinors: false, revision: 0 })).rejects.toBeInstanceOf(RevisionConflictError);
-    expect(await settings.update(context(g), { enabled: true, includeMinors: true, revision: 1 })).toEqual({ enabled: true, includeMinors: true, revision: 2 });
-    expect(await settings.update(context(g), { enabled: true, includeMinors: true, revision: 2 })).toEqual({ enabled: true, includeMinors: true, revision: 2 });
+    expect(await settings.update(context(g), { enabled: true, includeMinors: true, revision: 1 }))
+      .toEqual({ enabled: true, includeMinors: true, style: 'podium', showPhotos: true, revision: 2 });
+    expect(await settings.update(context(g), { enabled: true, includeMinors: true, style: 'podium', showPhotos: true, revision: 2 }))
+      .toEqual({ enabled: true, includeMinors: true, style: 'podium', showPhotos: true, revision: 2 });
     expect((await links.read(g.gymId)).revision).toBe(2);
     const audits = await db.forGym(g.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'display.leaderboard.updated')));
     expect(audits).toHaveLength(1);
-    expect(audits[0]!.before).toEqual({ enabled: false, includeMinors: false });
-    expect(audits[0]!.after).toEqual({ enabled: true, includeMinors: true });
+    expect(audits[0]!.before).toEqual({ enabled: false, includeMinors: false, style: 'podium', showPhotos: true });
+    expect(audits[0]!.after).toEqual({ enabled: true, includeMinors: true, style: 'podium', showPhotos: true });
+  });
+  it('save the style and the photo switch with the revision and an audit row, and keep them when a save leaves them out', async () => {
+    const g = await gym();
+    await turnOn(g);
+    expect(await settings.update(context(g), { enabled: true, includeMinors: false, style: 'week_grid', showPhotos: false, revision: 1 }))
+      .toEqual({ enabled: true, includeMinors: false, style: 'week_grid', showPhotos: false, revision: 2 });
+    await expect(settings.update(context(g), { enabled: true, includeMinors: false, style: 'list', showPhotos: false, revision: 1 }))
+      .rejects.toBeInstanceOf(RevisionConflictError);
+    expect(await settings.update(context(g), { enabled: true, includeMinors: true, revision: 2 }))
+      .toEqual({ enabled: true, includeMinors: true, style: 'week_grid', showPhotos: false, revision: 3 });
+    expect(() => updateLeaderboardSettingsRequestSchema.parse({ enabled: true, includeMinors: true, style: 'carousel', revision: 3 })).toThrow();
+    const audits = await db.forGym(g.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'display.leaderboard.updated')));
+    expect(audits).toHaveLength(3);
+    expect(audits.map((audit) => [audit.before, audit.after])).toEqual(expect.arrayContaining([
+      [{ enabled: false, includeMinors: false, style: 'podium', showPhotos: true }, { enabled: true, includeMinors: false, style: 'podium', showPhotos: true }],
+      [{ enabled: true, includeMinors: false, style: 'podium', showPhotos: true }, { enabled: true, includeMinors: false, style: 'week_grid', showPhotos: false }],
+      [{ enabled: true, includeMinors: false, style: 'week_grid', showPhotos: false }, { enabled: true, includeMinors: true, style: 'week_grid', showPhotos: false }],
+    ]));
   });
   it('create the settings row on a gym\'s first save', async () => {
     const g = await gym();
-    expect(await turnOn(g)).toEqual({ enabled: true, includeMinors: false, revision: 1 });
+    expect(await turnOn(g)).toEqual({ enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 1 });
     expect((await links.read(g.gymId)).link).toBeNull();
   });
 });
@@ -264,6 +366,43 @@ describe('the leaderboard page', () => {
     expect(html).toContain('No check-ins yet this week');
     expect(html).not.toContain('data-place');
   });
+  it('draws List with an avatar of initials before each name, ties sharing a place, and an empty week', async () => {
+    const g = await gym(), token = await linkOf(g), app = server(g);
+    await turnOn(g);
+    await style(g, 'list');
+    expect(await (await app.request(displayPagePath(token, 'leaderboard'))).text()).toContain('No check-ins yet this week');
+    await checkins(g, (await member(g, { firstName: 'Ana', lastName: 'Silva' })).id, 3);
+    await checkins(g, (await member(g, { firstName: 'Ben', lastName: 'Okafor' })).id, 2);
+    await checkins(g, (await member(g, { firstName: 'Cal', lastName: 'Dunn' })).id, 2);
+    const html = await (await app.request(displayPagePath(token, 'leaderboard'))).text();
+    expect(html).toContain('data-board="list"');
+    expect(html).not.toContain('No check-ins yet this week');
+    expect(html).toMatch(new RegExp(['data-place="1".*data-avatar=""[^>]*>AS<.*Ana S\\..*3 check-ins',
+      'data-place="2".*data-avatar=""[^>]*>BO<.*Ben O\\..*2 check-ins', 'data-place="2".*data-avatar=""[^>]*>CD<.*Cal D\\..*2 check-ins'].join('.*'), 's'));
+    expect(html).toMatch(/<span aria-hidden="true" data-avatar=""/);
+    expect(html).not.toContain('<img');
+  });
+  it('draws every style the gym can pick for the same week, never with a member ID, last name or storage key', async () => {
+    const g = await gym(), token = await linkOf(g), app = server(g);
+    await turnOn(g, true);
+    const people = [await member(g, { firstName: 'Rosa', lastName: 'Quintana-Secretname' }), await member(g, { firstName: 'Ty', lastName: 'Brooks' }),
+      await member(g, { firstName: 'Kai', lastName: 'Nakamura', dateOfBirth: '2012-02-02' })];
+    const keys = people.map((person) => `${g.gymId}/members/${person.id}/photo-0193.webp`);
+    for (const [index, person] of people.entries()) {
+      await db.forGym(g.gymId, (tx) => tx.update(members).set({ photoKey: keys[index], leaderboardPhoto: true }).where(eq(members.id, person.id)));
+      await checkins(g, person.id, 3 - index);
+    }
+    for (const value of leaderboardStyles) {
+      await style(g, value);
+      const response = await app.request(displayPagePath(token, 'leaderboard'));
+      expect(response.status, value).toBe(200);
+      const html = await response.text();
+      expect(html, value).toContain(`data-board="${value}"`);
+      expect(html, value).toContain('data-refresh-region');
+      for (const secret of ['Quintana', 'Secretname', 'Brooks', 'Nakamura', 'photo-0193', '/members/', ...people.flatMap((person) => [person.id, person.householdId])])
+        expect(html, value + ': ' + secret).not.toContain(secret);
+    }
+  });
   it('shows only its own gym\'s board, and another gym\'s token is not found', async () => {
     const a = await gym(), b = await gym(), tokenA = await linkOf(a), tokenB = await linkOf(b);
     await turnOn(a); await turnOn(b);
@@ -279,7 +418,7 @@ describe('the leaderboard page', () => {
 describe('leaderboard settings routes', () => {
   const operations = ['leaderboardSettings', 'updateLeaderboardSettings'] as const;
   const call = (app: OpenAPIHono<RequestEnvironment>, operation: typeof operations[number],
-    body: unknown = { enabled: true, includeMinors: false, revision: 0 }) => {
+    body: unknown = { enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 0 }) => {
     const contract = displayContracts[operation];
     return app.request(contract.path, { method: contract.method.toUpperCase(),
       ...(contract.method === 'get' ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
@@ -302,15 +441,26 @@ describe('leaderboard settings routes', () => {
       ] as const) expect((await call(server(g, principal), operation)).status).toBe(status);
     });
   }
-  it('saves, answers a stale revision with 409, and changes only the requesting gym', async () => {
+  it('saves the style and photos, answers a stale revision with 409, and changes only the requesting gym', async () => {
     const a = await gym(), b = await gym();
     const saved = leaderboardSettingsResponseSchema.parse(await (await call(server(a, staff(a)), 'updateLeaderboardSettings')).json());
-    expect(saved.data).toEqual({ enabled: true, includeMinors: false, revision: 1 });
-    expect((await call(server(a, staff(a)), 'updateLeaderboardSettings', { enabled: false, includeMinors: false, revision: 0 })).status).toBe(409);
+    expect(saved.data).toEqual({ enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 1 });
+    expect((await call(server(a, staff(a)), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'list', revision: 0 })).status).toBe(409);
+    expect((await call(server(a, staff(a)), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'carousel', revision: 1 })).status).toBe(400);
+    expect((await call(server(a, staff(a, 'coach')), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'list', revision: 1 })).status)
+      .toBe(403);
     // Gym B's owner at gym A's host.
-    expect((await call(server(a, staff(b)), 'updateLeaderboardSettings', { enabled: false, includeMinors: true, revision: 1 })).status).toBe(403);
+    expect((await call(server(a, staff(b)), 'updateLeaderboardSettings', { enabled: false, includeMinors: true, style: 'pips', revision: 1 })).status).toBe(403);
     expect((await call(server(a, staff(b)), 'leaderboardSettings')).status).toBe(403);
-    expect(await settings.read(a.gymId)).toEqual({ enabled: true, includeMinors: false, revision: 1 });
-    expect(await settings.read(b.gymId)).toEqual({ enabled: false, includeMinors: false, revision: 0 });
+    expect(await settings.read(a.gymId)).toEqual({ enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 1 });
+    expect(await settings.read(b.gymId)).toEqual({ enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: 0 });
+    const audits = await db.forGym(a.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'display.leaderboard.updated')));
+    expect(audits.map((audit) => audit.after)).toEqual([{ enabled: true, includeMinors: false, style: 'race', showPhotos: false }]);
+    // Gym B saves its own style at its own host; gym A's board keeps gym A's, and gym B's link is not found at gym A.
+    const tokenA = await linkOf(a), tokenB = await linkOf(b);
+    await call(server(b, staff(b)), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'pulse', revision: 1 });
+    expect(await (await server(a).request(displayPagePath(tokenA, 'leaderboard'))).text()).toContain('data-board="race"');
+    expect(await (await server(b).request(displayPagePath(tokenB, 'leaderboard'))).text()).toContain('data-board="pulse"');
+    expect((await server(a).request(displayPagePath(tokenB, 'leaderboard'))).status).toBe(404);
   });
 });

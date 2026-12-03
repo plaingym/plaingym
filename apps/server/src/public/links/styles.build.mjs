@@ -10,15 +10,17 @@ import { buildTimerScreenScript } from '../../areas/timers/screen.build.mjs';
  * share this stylesheet. */
 export const publicPageRoots = [fileURLToPath(new URL('..', import.meta.url)), fileURLToPath(new URL('../../modules', import.meta.url)), fileURLToPath(new URL('../../demo', import.meta.url)),
   fileURLToPath(new URL('../../areas/displays', import.meta.url)), fileURLToPath(new URL('../../areas/timers', import.meta.url))];
+/** The leaderboard's board styles, each drawn in its own file beside `leaderboard.page.ts`. */
+const leaderboardBoards = ['podium', 'pips', 'week-grid', 'race', 'pulse'].map(style => `../../areas/displays/leaderboard.${style}.ts`);
 /** The public files that render markup, `page.ts` and `*.page.ts` under public, modules, demo, displays and timers, so a class used in any
- * public page compiles. The staff invitation page and shared build label are also explicit sources. Services, jobs and notices are left out:
- * their identifiers would otherwise match a utility and emit CSS.
+ * public page compiles. The staff invitation page, shared build label and the leaderboard's board styles are also explicit sources. Services,
+ * jobs and notices are left out: their identifiers would otherwise match a utility and emit CSS.
  * @param {string | string[]} [roots] the directories to scan, `publicPageRoots` by default
  * @returns {Promise<string[]>} absolute paths, sorted */
 export async function linkStyleSources(roots = publicPageRoots) {
   const found = await Promise.all([roots].flat().map(async root => (await readdir(root, { recursive: true }))
     .filter(file => /(^|[\\/])([^\\/]+\.)?page\.ts$/.test(file)).map(file => join(root, file))));
-  return [...found.flat(), ...(roots === publicPageRoots ? ['../../areas/staff/profiles.accept.ts', '../../areas/health/build-label.ts'].map(file => fileURLToPath(new URL(file, import.meta.url))) : [])].sort();
+  return [...found.flat(), ...(roots === publicPageRoots ? ['../../areas/staff/profiles.accept.ts', '../../areas/health/build-label.ts', ...leaderboardBoards].map(file => fileURLToPath(new URL(file, import.meta.url))) : [])].sort();
 }
 /** Build with the web app's already-pinned Tailwind toolchain and shared tokens.
  * @param {string} destination

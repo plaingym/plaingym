@@ -4,17 +4,22 @@ import { boolean, check, index, integer, pgTable, text, unique } from 'drizzle-o
 import { base, choice, instant, revision, revisionCheck, scoped } from './common.js';
 
 /**
- * One row per gym: its display link and the leaderboard's switches. The link token is kept as written (43 base64url
- * characters, 256 random bits) so staff can always see the link and its QR code; removing it turns the link off.
+ * One row per gym: its display link and the leaderboard's settings. The link token is kept as written (43 base64url
+ * characters, 256 random bits) so staff can always see the link and its QR code; removing it turns the link off. The
+ * leaderboard draws in one style per gym, `podium` unless a manager picks another, and shows member photos while
+ * `leaderboard_photos` is on.
  */
 export const displaySettings = pgTable('display_settings', {
   ...base(), linkToken: text('link_token'), linkCreatedAt: instant('link_created_at'),
   leaderboardEnabled: boolean('leaderboard_enabled').notNull().default(false),
   leaderboardIncludeMinors: boolean('leaderboard_include_minors').notNull().default(false),
+  leaderboardStyle: text('leaderboard_style').notNull().default('podium'),
+  leaderboardPhotos: boolean('leaderboard_photos').notNull().default(true),
   ...revision(),
 }, (t) => [...scoped('display_settings', t), unique('display_settings_gym_key').on(t.gymId),
   check('display_settings_link_check', sql`(${t.linkToken} is null) = (${t.linkCreatedAt} is null)
     and (${t.linkToken} is null or ${t.linkToken} ~ '^[A-Za-z0-9_-]{43}$')`),
+  choice('display_settings_leaderboard_style_check', t.leaderboardStyle, ['list', 'podium', 'pips', 'week_grid', 'race', 'pulse']),
   revisionCheck('display_settings_revision_check', t.revision)]).enableRLS();
 
 /** A document shown through the display link: text kept here, or a PDF or image kept in uploads under the gym's ID. */

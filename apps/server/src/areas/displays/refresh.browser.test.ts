@@ -3,16 +3,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
 import type { Leaderboard } from './leaderboard.js';
-import { leaderboardPage, leaderboardRefreshSeconds } from './leaderboard.page.js';
+import { leaderboardPage, leaderboardRefreshSeconds, listBoard } from './leaderboard.page.js';
 import { displayRefreshBrowserScript } from './refresh.browser.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
 
 const t = createTranslator({ 'displays/link': linkMessages, 'displays/leaderboard': messages });
 const path = '/display/old-token/leaderboard', interval = leaderboardRefreshSeconds * 1000;
-const board = (...names: string[]): Leaderboard => ({ weekStart: '2026-11-30', weekEnd: '2026-12-06',
-  entries: names.map((firstName, index) => ({ place: index + 1, firstName, lastInitial: 'B', count: names.length - index })) });
-const page = (value: Leaderboard) => leaderboardPage({ gymName: 'Harbour Gym', board: value, path, t });
+const days = ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'];
+const board = (...names: string[]): Leaderboard => ({ weekStart: '2026-11-30', weekEnd: '2026-12-06', days, today: '2026-12-02',
+  entries: names.map((firstName, index) => ({ place: index + 1, firstName, lastInitial: 'B', initials: firstName[0] + 'B',
+    count: names.length - index, days: [names.length - index, 0, 0, 0, 0, 0, 0], photo: null })),
+  totals: { thisWeek: [names.length, 0, 0, 0, 0, 0, 0], lastWeek: [0, 0, 0, 0, 0, 0, 0], lastWeekToDate: 0 } });
+const page = (value: Leaderboard) => leaderboardPage({ gymName: 'Harbour Gym', board: value, path, t, style: 'list', draw: listBoard });
 type Answer = { status: number; html?: string; headers?: Record<string, string> } | 'offline';
 
 let hidden = false, calls: { path: string; init: RequestInit }[] = [], answer: () => Answer;
@@ -47,7 +50,9 @@ function load(value: Leaderboard, server: () => Answer) {
   document.body.dataset.loaded = 'once';
   new Function(displayRefreshBrowserScript)();
 }
-const shown = () => [...document.querySelectorAll('li[data-place]')].map((item) => item.textContent);
+/** Each place as a screen reader reads it, without the avatar hidden from them. */
+const shown = () => [...document.querySelectorAll('li[data-place]')]
+  .map((item) => [...item.querySelectorAll(':scope > :not([aria-hidden="true"])')].map((part) => part.textContent).join(''));
 const toggle = () => document.querySelector<HTMLButtonElement>('[data-refresh-toggle]')!;
 const note = () => document.querySelector<HTMLElement>('[data-refresh-note]')!;
 const reads = () => calls.length;

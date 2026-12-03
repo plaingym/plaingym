@@ -266,6 +266,13 @@ round; `public_key` (22 base64url characters) is unique per gym; `round_timers_r
 default false) keeps a member off the leaderboard. Every table has forced gym RLS, all three are
 included in gym exports (without the link's token), and no existing row changes.
 
+Migration `0053_leaderboard_styles.sql` adds three columns. `members.leaderboard_photo` (not null, default false)
+is the member's opt-in to show their photo on the leaderboard. `display_settings.leaderboard_style` (not null,
+default `podium`, checked by `display_settings_leaderboard_style_check` as `list`, `podium`, `pips`, `week_grid`,
+`race` or `pulse`) is how the gym's leaderboard is drawn, and `display_settings.leaderboard_photos` (not null,
+default true) whether member photos show on it. Existing gyms' settings read `podium` with photos on, and every
+existing member's opt-in is off; nothing else changes. All three are included in gym exports.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -624,7 +631,7 @@ guaranteed order either.
 | announcement_opt_outs | Per-member consent to announcement email |
 | leads | One lead per member, with source, stage, follow-up and lifecycle history |
 | lead_contacts | Staff contact history for a lead |
-| display_settings | The gym's display link and leaderboard switches |
+| display_settings | The gym's display link and leaderboard settings: switches, board style and photo switch |
 | display_documents | Text, PDF and image documents for the gym's displays, in order |
 | round_timers | Round timers, their public keys and their shared run state |
 

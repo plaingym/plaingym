@@ -93,6 +93,19 @@ describe('export schema coverage and secret exclusions', () => {
     }]);
     expect(await exportCatalog.class_cover_requests.page(database.forGym, gymA, new Date(0))).toEqual([]);
   });
+  it('exports a member\'s leaderboard photo opt-in beside the hide flag, and the board\'s style and photo switch', async () => {
+    const gymA = uuidv7(), gymB = uuidv7();
+    await factory('gyms', gymA); await factory('gyms', gymB);
+    const member = await factory('members', gymA, { leaderboardHidden: true, leaderboardPhoto: true });
+    await factory('members', gymB, { leaderboardPhoto: true });
+    const settings = await factory('displaySettings', gymA, { leaderboardStyle: 'race', leaderboardPhotos: false });
+    await factory('displaySettings', gymB, { leaderboardStyle: 'pips' });
+    const cutoff = new Date('2099-01-01T00:00:00Z');
+    expect(await exportCatalog.members.page(database.forGym, gymA, cutoff)).toEqual([
+      expect.objectContaining({ id: member.id, leaderboard_hidden: true, leaderboard_photo: true })]);
+    expect(await exportCatalog.display_settings.page(database.forGym, gymA, cutoff)).toEqual([
+      expect.objectContaining({ id: settings.id, leaderboard_style: 'race', leaderboard_photos: false })]);
+  });
   it('exports announcement history and member consent only for the requested gym', async () => {
     const gymA = uuidv7(), gymB = uuidv7();
     await factory('gyms', gymA); await factory('gyms', gymB);

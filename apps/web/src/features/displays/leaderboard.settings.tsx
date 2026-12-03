@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { displayPagePath, leaderboardSettingsResponseSchema, type LeaderboardSettings } from '@plaingym/shared/contracts';
+import { defaultLeaderboardStyle, displayPagePath, leaderboardSettingsResponseSchema, leaderboardStyles, type LeaderboardSettings }
+  from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { qrDataUrl } from '../../lib/qr.js';
@@ -11,11 +12,16 @@ import { Label } from '../../components/ui/label.js';
 import type { DisplayPanelProps } from './panel.js';
 
 const text = (key: string) => t('displays/leaderboard:' + key);
-type Draft = Pick<LeaderboardSettings, 'enabled' | 'includeMinors'>;
+type Draft = Omit<LeaderboardSettings, 'revision'>;
+const draftOf = (settings: LeaderboardSettings): Draft =>
+  ({ enabled: settings.enabled, includeMinors: settings.includeMinors, style: settings.style, showPhotos: settings.showPhotos });
+const sameDraft = (a: Draft, b: Draft) =>
+  a.enabled === b.enabled && a.includeMinors === b.includeMinors && a.style === b.style && a.showPhotos === b.showPhotos;
 
 /**
- * The leaderboard's settings in Gym displays: on or off, and whether members under 18 show, with the hint on how a
- * member without a birth date counts. While it is on and the display link exists, it shows the page's URL and QR code.
+ * The leaderboard's settings in Gym displays: on or off, whether members under 18 show, with the hint on how a member
+ * without a birth date counts, and the board's style. A save sends the stored photo switch back unchanged. While the
+ * leaderboard is on and the display link exists, it shows the page's URL and QR code.
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
@@ -24,7 +30,7 @@ type Draft = Pick<LeaderboardSettings, 'enabled' | 'includeMinors'>;
  */
 export function LeaderboardDisplaySettings({ token, revision, onRevision }: DisplayPanelProps) {
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
-  const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false });
+  const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false, style: defaultLeaderboardStyle, showPhotos: true });
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const shown = useRef<LeaderboardSettings | null>(null);
@@ -35,7 +41,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   }, []);
   const show = useCallback((next: LeaderboardSettings, keepDraft = false) => {
     shown.current = next; setSaved(next);
-    if (!keepDraft) setDraft({ enabled: next.enabled, includeMinors: next.includeMinors });
+    if (!keepDraft) setDraft(draftOf(next));
   }, []);
   useEffect(() => {
     let active = true;
@@ -49,7 +55,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     let active = true;
     void load().then((next) => {
       if (!active) return;
-      const before = shown.current, same = before !== null && before.enabled === next.enabled && before.includeMinors === next.includeMinors;
+      const before = shown.current, same = before !== null && sameDraft(draftOf(before), draftOf(next));
       show(next, same);
       if (!same) setMessage({ error: true, text: text('conflict') });
     }).catch(() => { if (active) setMessage({ error: true, text: text('error') }); });
@@ -79,7 +85,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     } catch { setMessage({ error: true, text: text('error') }); }
     finally { setBusy(false); }
   }
-  const changed = saved !== null && (saved.enabled !== draft.enabled || saved.includeMinors !== draft.includeMinors);
+  const changed = saved !== null && !sameDraft(draftOf(saved), draft);
   return <section className="min-w-0 space-y-3" aria-labelledby="leaderboard-settings-title">
     <h3 id="leaderboard-settings-title" className="font-semibold">{text('settingsTitle')}</h3>
     <p>{text('settingsHelp')}</p>
@@ -97,6 +103,22 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
         {text('includeMinors')}
       </Label>
       <p id="leaderboard-minors-hint" className="text-sm text-muted-foreground">{text('minorsHint')}</p>
+      <fieldset className="min-w-0 space-y-2" aria-describedby="leaderboard-style-help">
+        <legend className="font-medium">{text('style')}</legend>
+        <p id="leaderboard-style-help" className="text-sm text-muted-foreground">{text('styleHelp')}</p>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          {leaderboardStyles.map((style) => <Label key={style}
+            className="flex min-h-11 min-w-0 items-start gap-3 rounded-md border border-border p-3 has-[:checked]:border-primary">
+            <input type="radio" name="leaderboard-style" value={style} className="mt-0.5 size-5 shrink-0 accent-primary" checked={draft.style === style}
+              disabled={busy} aria-labelledby={'leaderboard-style-' + style} aria-describedby={'leaderboard-style-' + style + '-help'}
+              onChange={() => setDraft((current) => ({ ...current, style }))}/>
+            <span className="min-w-0 space-y-1">
+              <span id={'leaderboard-style-' + style} className="block font-medium">{text('style.' + style)}</span>
+              <span id={'leaderboard-style-' + style + '-help'} className="block text-sm font-normal text-muted-foreground">{text('style.' + style + 'Help')}</span>
+            </span>
+          </Label>)}
+        </div>
+      </fieldset>
       <Button disabled={busy || !changed} onClick={() => void save()}>{text('save')}</Button>
       {saved.enabled && !token && <p>{text('linkOff')}</p>}
       {url && <div className="space-y-2">

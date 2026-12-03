@@ -6,14 +6,15 @@ import { accessibleLayout } from '../responsive.js';
 
 interface Timer { id: string; name: string; revision: number; run: { status: string } }
 interface LinkState { link: { token: string } | null; revision: number }
-interface Leaderboard { enabled: boolean; includeMinors: boolean; revision: number }
+interface Leaderboard { enabled: boolean; includeMinors: boolean; style: string; revision: number }
+const styleNames: Record<string, string> = { list: 'List', podium: 'Podium', pips: 'Pips', week_grid: 'Week grid', race: 'Race', pulse: 'Gym pulse' };
 
 const timers = async (owner: Client) => (await owner.json<{ data: Timer[] }>('/api/timers')).data;
 const displayLink = async (owner: Client) => (await owner.json<{ data: LinkState }>('/api/displays/link')).data;
 const leaderboard = async (owner: Client) => (await owner.json<{ data: Leaderboard }>('/api/displays/leaderboard')).data;
-async function setLeaderboard(owner: Client, enabled: boolean, includeMinors: boolean) {
+async function setLeaderboard(owner: Client, enabled: boolean, includeMinors: boolean, style?: string) {
   const { revision } = await leaderboard(owner);
-  await owner.json('/api/displays/leaderboard', 'PUT', { enabled, includeMinors, revision });
+  await owner.json('/api/displays/leaderboard', 'PUT', { enabled, includeMinors, ...(style ? { style } : {}), revision });
 }
 
 for (const width of [360, 1280]) {
@@ -84,11 +85,17 @@ for (const width of [360, 1280]) {
       const enabled = panel.getByRole('checkbox', { name: 'Show the leaderboard', exact: true });
       await expect(enabled).not.toBeChecked();
       await enabled.check();
+      // The board style: one radio per style, the gym's own checked; the screen draws the one saved.
+      const styles = panel.getByRole('group', { name: 'Board style', exact: true });
+      await expect(styles.getByRole('radio')).toHaveCount(6);
+      await expect(styles.getByRole('radio', { name: styleNames[before.style], exact: true })).toBeChecked();
+      const pickedStyle = before.style === 'list' ? 'podium' : 'list';
+      await styles.getByRole('radio', { name: styleNames[pickedStyle], exact: true }).check();
       await panel.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(panel.getByText('Leaderboard settings saved.', { exact: true })).toBeVisible();
       const openLeaderboard = panel.getByRole('link', { name: 'Open leaderboard', exact: true });
       await expect(openLeaderboard).toBeVisible();
-      expect((await leaderboard(owner)).enabled).toBe(true);
+      expect(await leaderboard(owner)).toMatchObject({ enabled: true, style: pickedStyle });
       await accessibleLayout(page, info, `gym-displays-${width}`);
       const hubUrl = (await openDisplay.getAttribute('href'))!, boardUrl = (await openLeaderboard.getAttribute('href'))!;
 
@@ -101,12 +108,15 @@ for (const width of [360, 1280]) {
       await expect(screen).toHaveURL(boardUrl);
       await expect(screen.getByRole('heading', { level: 1, name: "This week's check-ins", exact: true })).toBeVisible();
       await expect(screen.locator('[data-week]')).toBeVisible();
+      await expect(screen.locator(`[data-board="${pickedStyle}"]`)).toHaveCount(1);
       await expect(screen.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
       await accessibleLayout(screen, info, `display-leaderboard-${width}`);
     } finally {
       await screenContext?.close();
       const now = await leaderboard(owner);
-      if (now.enabled !== before.enabled || now.includeMinors !== before.includeMinors) await setLeaderboard(owner, before.enabled, before.includeMinors);
+      if (now.enabled !== before.enabled || now.includeMinors !== before.includeMinors || now.style !== before.style) {
+        await setLeaderboard(owner, before.enabled, before.includeMinors, before.style);
+      }
       const link = await displayLink(owner);
       if (!linkBefore.link && link.link) await owner.json('/api/displays/link', 'DELETE', { revision: link.revision });
     }

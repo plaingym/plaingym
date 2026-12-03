@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
 
@@ -9,7 +9,9 @@ const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
 const token = 'A'.repeat(43);
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
-const settings = (enabled: boolean, includeMinors: boolean, revision: number) => ({ data: { enabled, includeMinors, revision } });
+const settings = (enabled: boolean, includeMinors: boolean, revision: number, style = 'podium', showPhotos = true) =>
+  ({ data: { enabled, includeMinors, style, showPhotos, revision } });
+const kept = { style: 'podium', showPhotos: true };
 const page = window.location.origin + '/display/' + token + '/leaderboard';
 beforeEach(() => { client.GET.mockReset(); client.PUT.mockReset(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -26,7 +28,7 @@ describe('the leaderboard settings panel', () => {
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     await user.click(enabled);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: false, revision: 3 } });
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: false, ...kept, revision: 3 } });
     expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
     expect(onRevision).toHaveBeenLastCalledWith(4);
     expect(screen.getByRole('link', { name: 'Open leaderboard' }).getAttribute('href')).toBe(page);
@@ -43,7 +45,7 @@ describe('the leaderboard settings panel', () => {
     expect(screen.getByText(/without a birth date counts as under 18 unless they pay for themselves/)).toBeDefined();
     await user.click(minors);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: true, revision: 1 } });
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: true, ...kept, revision: 1 } });
     expect(((await screen.findByRole('checkbox', { name: 'Include members under 18' })) as HTMLInputElement).checked).toBe(true);
   });
   it('says the display link is needed while the leaderboard is on without one', async () => {
@@ -64,7 +66,7 @@ describe('the leaderboard settings panel', () => {
     // The link still shows what it loaded at revision 1, so it must keep that revision and refuse its own next change.
     await user.click(screen.getByRole('checkbox', { name: 'Show the leaderboard' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(client.PUT).toHaveBeenLastCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: true, revision: 5 } });
+    expect(client.PUT).toHaveBeenLastCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: true, ...kept, revision: 5 } });
     expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
     expect(onRevision).not.toHaveBeenCalled();
   });
@@ -88,9 +90,37 @@ describe('the leaderboard settings panel', () => {
     expect((screen.getByRole('checkbox', { name: 'Include members under 18' }) as HTMLInputElement).checked).toBe(true);
     await user.click(enabled);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: true, revision: 4 } });
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: true, ...kept, revision: 4 } });
     expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
     expect(onRevision).toHaveBeenLastCalledWith(5);
+  });
+  it('picks the board style from six choices, each with its help, and saves it keeping the stored photo switch', async () => {
+    client.GET.mockResolvedValue(reply(200, settings(true, false, 2, 'podium', false)));
+    client.PUT.mockResolvedValue(reply(200, settings(true, false, 3, 'race', false)));
+    const onRevision = vi.fn(), user = userEvent.setup();
+    render(<LeaderboardDisplaySettings token={token} revision={2} onRevision={onRevision}/>);
+    const group = await screen.findByRole('group', { name: 'Board style' });
+    const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((radio) => radio.value)).toEqual(['list', 'podium', 'pips', 'week_grid', 'race', 'pulse']);
+    for (const [index, name] of ['List', 'Podium', 'Pips', 'Week grid', 'Race', 'Gym pulse'].entries())
+      expect(within(group).getByRole('radio', { name })).toBe(radios[index]);
+    expect((within(group).getByRole('radio', { name: 'Podium' }) as HTMLInputElement).checked).toBe(true);
+    const race = within(group).getByRole('radio', { name: 'Race' });
+    expect(race.getAttribute('aria-describedby')).toBe('leaderboard-style-race-help');
+    expect(screen.getByText('Bars that grow through the week as places change.')).toBeDefined();
+    // Phone first: the choices stack, each a full-width touch target, two columns from the sm breakpoint.
+    expect(group.querySelector('div.grid')!.className).toMatch(/^grid min-w-0 gap-2 sm:grid-cols-2$/);
+    for (const radio of radios) expect(radio.closest('label')!.className).toMatch(/\bmin-h-11\b.*\bmin-w-0\b/);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    // A click anywhere on the choice picks it.
+    await user.click(screen.getByText('Bars that grow through the week as places change.'));
+    expect((race as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard',
+      { body: { enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 2 } });
+    expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(onRevision).toHaveBeenLastCalledWith(3);
+    expect((within(group).getByRole('radio', { name: 'Race' }) as HTMLInputElement).checked).toBe(true);
   });
   it('shows an error when the settings cannot load', async () => {
     client.GET.mockResolvedValue(reply(500));

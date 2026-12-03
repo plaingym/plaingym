@@ -16,15 +16,19 @@ export const displayLinkTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const displayPagePaths = {
   hub: '/display/{token}',
   leaderboard: '/display/{token}/leaderboard',
+  /** A member's photo on the leaderboard, by an opaque reference that names no member, file or storage key. */
+  leaderboardPhoto: '/display/{token}/leaderboard/photos/{photo}',
   document: '/display/{token}/documents/{id}',
   documentFile: '/display/{token}/documents/{id}/file',
   timer: '/display/{token}/timers/{key}',
 } as const;
-/** The path of a display page for a token, with the item's ID or timer key where the page names one. */
+/** The path of a display page for a token, with the item's ID, timer key or photo reference where the page names one. */
 export function displayPagePath(token: string, page: keyof typeof displayPagePaths = 'hub', item?: string): string {
   return displayPagePaths[page].replace('{token}', encodeURIComponent(token))
-    .replace(/\{(?:id|key)\}/, encodeURIComponent(item ?? ''));
+    .replace(/\{(?:id|key|photo)\}/, encodeURIComponent(item ?? ''));
 }
+/** A leaderboard photo's reference in its path: opaque base64url, never a member ID or storage key. */
+export const leaderboardPhotoReferenceSchema = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/);
 
 /**
  * The gym's display settings: its link (null while off) and the leaderboard's switches. They share one revision, 0
@@ -37,10 +41,24 @@ export const displayLinkResponseSchema = z.strictObject({ data: displayLinkState
 /** Creating a link while one exists replaces it (Regenerate): every URL of the old token is not found from then on. */
 export const changeDisplayLinkRequestSchema = z.strictObject({ revision: displayRevisionSchema });
 
-/** The leaderboard is off until a manager turns it on; members under 18 are left out unless `includeMinors`. */
-export const leaderboardSettingsSchema = z.strictObject({ enabled: z.boolean(), includeMinors: z.boolean(), revision: displayRevisionSchema });
+/**
+ * The leaderboard's board styles. `list` is the ranked list; `podium` puts the top three on steps; `pips` draws a dot
+ * per check-in; `week_grid` a cell per day; `race` bars that grow through the week; `pulse` the gym's check-ins per
+ * day, naming no one.
+ */
+export const leaderboardStyles = ['list', 'podium', 'pips', 'week_grid', 'race', 'pulse'] as const;
+export const leaderboardStyleSchema = z.enum(leaderboardStyles);
+/** The style of a gym that hasn't picked one. */
+export const defaultLeaderboardStyle = 'podium' satisfies z.infer<typeof leaderboardStyleSchema>;
+/**
+ * The leaderboard is off until a manager turns it on; members under 18 are left out unless `includeMinors`. It draws
+ * in the gym's `style`, and shows member photos while `showPhotos` is on (both their defaults until a manager saves).
+ */
+export const leaderboardSettingsSchema = z.strictObject({ enabled: z.boolean(), includeMinors: z.boolean(), style: leaderboardStyleSchema,
+  showPhotos: z.boolean(), revision: displayRevisionSchema });
 export const leaderboardSettingsResponseSchema = z.strictObject({ data: leaderboardSettingsSchema });
-export const updateLeaderboardSettingsRequestSchema = leaderboardSettingsSchema;
+/** A save that leaves out `style` or `showPhotos` keeps what is stored. */
+export const updateLeaderboardSettingsRequestSchema = leaderboardSettingsSchema.partial({ style: true, showPhotos: true });
 
 /** A gym keeps at most this many display documents. */
 export const displayDocumentLimit = 50;
@@ -86,6 +104,8 @@ export const deleteDisplayDocumentResponseSchema = z.strictObject({ data: z.stri
 
 /** The leaderboard hide switch a member sets for themselves, or a payer for a member of the household. */
 export const changeLeaderboardHiddenRequestSchema = z.strictObject({ hidden: z.boolean(), revision: revisionSchema });
+/** Whether a member's photo shows on the leaderboard: off until the member, or the payer for a member they manage, turns it on. */
+export const changeLeaderboardPhotoRequestSchema = z.strictObject({ showPhoto: z.boolean(), revision: revisionSchema });
 
 /** Settings → Gym displays: the link, the leaderboard settings and the documents, under `displays.manage`. */
 export const displayContracts = {
@@ -103,16 +123,22 @@ export const displayContracts = {
   reorderDocuments: { method: 'put', path: '/api/displays/document-order', permission: manage, body: reorderDisplayDocumentsRequestSchema, response: displayDocumentListResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 
-/** The portal's leaderboard hide switch, on the pattern of the SMS consent switch: an ID outside the login's grant is not found. */
+/**
+ * The portal's leaderboard switches, on the pattern of the SMS consent switch: hide from the board, and show the
+ * member's photo on it. An ID outside the login's grant is not found.
+ */
 export const portalLeaderboardContracts = {
   changeMemberHidden: { method: 'put', path: '/api/portal/members/{memberId}/leaderboard', permission: { kind: 'member', capability: 'leaderboard.self' },
     params: portalMemberParamsSchema, body: changeLeaderboardHiddenRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
+  changeMemberPhoto: { method: 'put', path: '/api/portal/members/{memberId}/leaderboard-photo', permission: { kind: 'member', capability: 'leaderboard.self' },
+    params: portalMemberParamsSchema, body: changeLeaderboardPhotoRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
 } as const satisfies Record<string, EndpointContract>;
 
 export type DisplayLink = z.infer<typeof displayLinkSchema>;
 export type DisplayLinkState = z.infer<typeof displayLinkStateSchema>;
 export type DisplayLinkResponse = z.infer<typeof displayLinkResponseSchema>;
 export type ChangeDisplayLinkRequest = z.infer<typeof changeDisplayLinkRequestSchema>;
+export type LeaderboardStyle = z.infer<typeof leaderboardStyleSchema>;
 export type LeaderboardSettings = z.infer<typeof leaderboardSettingsSchema>;
 export type UpdateLeaderboardSettingsRequest = z.infer<typeof updateLeaderboardSettingsRequestSchema>;
 export type DisplayDocumentKind = z.infer<typeof displayDocumentKindSchema>;
@@ -122,3 +148,4 @@ export type CreateDisplayDocumentRequest = z.infer<typeof createDisplayDocumentR
 export type UpdateDisplayDocumentRequest = z.infer<typeof updateDisplayDocumentRequestSchema>;
 export type ReorderDisplayDocumentsRequest = z.infer<typeof reorderDisplayDocumentsRequestSchema>;
 export type ChangeLeaderboardHiddenRequest = z.infer<typeof changeLeaderboardHiddenRequestSchema>;
+export type ChangeLeaderboardPhotoRequest = z.infer<typeof changeLeaderboardPhotoRequestSchema>;

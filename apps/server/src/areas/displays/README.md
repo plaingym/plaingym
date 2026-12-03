@@ -34,9 +34,21 @@ Each display page has its own route file, which exports its `routes` and a hub t
 
 `leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
 leaderboard is off), its hub tile (only while on), and its settings, `GET` and `PUT /api/displays/leaderboard`
-under `displays.manage`. `leaderboard.ts` holds the settings service and the week's query: one query through
-`forGym` on `attendances_gym_occurred_at_idx` that returns only first names, last initials (the kiosk's
-`lastInitial`) and counts. `leaderboard.page.ts` renders the page, with no timed reload: its board sits in
+under `displays.manage`. `leaderboard.ts` holds the settings service (the switches, the board `style`, one of
+`leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`) and the week's query: one `forGym`
+transaction on `attendances_gym_occurred_at_idx` that returns only first names, last initials (the kiosk's
+`lastInitial`), initials, each entry's count and check-ins per gym-local day (Monday to Sunday), an empty `photo`
+slot, and the gym's totals: check-ins per day this week and last week and last week up to the same weekday and
+gym-local time (`sameTimeOn`), counting every kiosk and coach check-in at the gym, naming no one.
+
+`leaderboard.page.ts` renders the page frame and draws the board through the gym's style's renderer
+(`BoardRenderer`; `leaderboardBoards` in `leaderboard.routes.ts` maps each style to one). It also holds what every
+style draws with: `listBoard` (the List board), `avatar` (photo or initials, hidden from screen readers),
+`checkinColour` (the one theme colour for check-ins), `chartText` and `placesText` (a chart's numbers as text for
+screen readers), `emptyBoard`, `dayLabel`, `weekdayName` and `todayIndex`. Each other style has its own file,
+`leaderboard.podium.ts`, `leaderboard.pips.ts`, `leaderboard.week-grid.ts`, `leaderboard.race.ts` and
+`leaderboard.pulse.ts`, each of which draws the List board today; the public stylesheet scans these files
+too (`public/links/styles.build.mjs`). The page has no timed reload: its board sits in
 `[data-refresh-region]` and `refresh.browser.ts` (plain browser JavaScript in a string, no build step, served by
 `leaderboard.routes.ts` at `GET /public/displays/refresh.js` with the display headers) reads the page again every
 60 seconds while visible and not paused, and swaps in the new board without reloading the document. It offers

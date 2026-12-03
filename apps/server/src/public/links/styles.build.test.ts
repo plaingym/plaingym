@@ -18,11 +18,13 @@ async function stylesheet(sources?: string[]) {
 }
 
 describe('public stylesheet sources', () => {
-  it('scan exactly the files that render markup: every page.ts and *.page.ts under public, modules, demo, displays and timers', async () => {
+  it('scan exactly the files that render markup: every page.ts and *.page.ts under public, modules, demo, displays and timers, and the leaderboard\'s board styles', async () => {
     const sources: string[] = await linkStyleSources();
     const pages = (await readdir(publicRoot, { recursive: true })).filter(file => /(^|[\\/])([^\\/]+\.)?page\.ts$/.test(file));
     expect(names(sources.filter(file => file.startsWith(publicRoot)))).toEqual(names(pages.map(file => join(publicRoot, file)).sort()));
-    expect(names(sources)).toEqual(['../areas/displays/documents.page.ts', '../areas/displays/hub.page.ts', '../areas/displays/leaderboard.page.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
+    expect(names(sources)).toEqual(['../areas/displays/documents.page.ts', '../areas/displays/hub.page.ts', '../areas/displays/leaderboard.page.ts',
+      '../areas/displays/leaderboard.pips.ts', '../areas/displays/leaderboard.podium.ts', '../areas/displays/leaderboard.pulse.ts',
+      '../areas/displays/leaderboard.race.ts', '../areas/displays/leaderboard.week-grid.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
   });
 
   it('compiles dark utilities for both the explicit and device-following classes', async () => {

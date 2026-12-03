@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { z } from 'zod';
 import type { forGym } from '@plaingym/db';
 import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
-import { displayContracts, displayPagePath, displayPagePaths } from '@plaingym/shared/contracts';
+import { displayContracts, displayPagePath, displayPagePaths, type LeaderboardStyle } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
@@ -11,7 +11,12 @@ import { createSettingsService } from '../settings/settings.js';
 import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { createLeaderboardQuery, createLeaderboardSettingsService, type LeaderboardSettingsService } from './leaderboard.js';
-import { leaderboardPage } from './leaderboard.page.js';
+import { leaderboardPage, listBoard, type BoardRenderer } from './leaderboard.page.js';
+import { pipsBoard } from './leaderboard.pips.js';
+import { podiumBoard } from './leaderboard.podium.js';
+import { pulseBoard } from './leaderboard.pulse.js';
+import { raceBoard } from './leaderboard.race.js';
+import { weekGridBoard } from './leaderboard.week-grid.js';
 import { displayAccess } from './link.js';
 import { displayRefreshBrowserScript, displayRefreshScriptPath } from './refresh.browser.js';
 import type { DisplayTileProvider } from './tiles.js';
@@ -19,6 +24,10 @@ import linkMessages from '../../../../../locales/en/displays/link.json' with { t
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
 
 const defaultTranslator = createTranslator({ 'displays/link': linkMessages, 'displays/leaderboard': messages });
+/** Each board style's renderer; the page draws the gym's own. */
+export const leaderboardBoards: Readonly<Record<LeaderboardStyle, BoardRenderer>> = {
+  list: listBoard, podium: podiumBoard, pips: pipsBoard, week_grid: weekGridBoard, race: raceBoard, pulse: pulseBoard,
+};
 const json = <T extends z.ZodType>(description: string, schema: T) => ({ 200: { description, content: { 'application/json': { schema } } } });
 /** Settings answers are per gym and change with every save, so none is cached. */
 function staffGym(c: Context<RequestEnvironment>) {
@@ -60,8 +69,8 @@ export function createLeaderboardTiles(options: Pick<LeaderboardRouteOptions, 's
 }
 
 /**
- * The weekly check-in leaderboard: its page under the display link (not found while the leaderboard is off), the
- * page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
+ * The weekly check-in leaderboard: its page under the display link in the gym's board style (not found while the
+ * leaderboard is off), the page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
  */
 export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): readonly RouteRegistration[] {
   const scoped = options.scope ? { scope: options.scope } : {};
@@ -79,7 +88,8 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       const [board, gym] = await Promise.all([
         query(gymId, context.gym.timezone, { includeMinors: current.includeMinors, now: context.clock.now() }), gymSettings.get(gymId)]);
       setPolicy(c, displayPageDirectives);
-      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(c.req.valid('param').token, 'leaderboard'), t }), 200);
+      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(c.req.valid('param').token, 'leaderboard'), t,
+        style: current.style, draw: leaderboardBoards[current.style] }), 200);
     }),
     route({ method: 'get', path: displayRefreshScriptPath, permission: { kind: 'public' }, middleware: displayScriptHeaders,
       responses: { 200: { description: 'The script of a display page that refreshes itself' } } }, (c) => {

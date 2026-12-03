@@ -53,10 +53,10 @@ exists. The page is `/display/<token>/leaderboard`.
   default). A birth date decides. A member without one counts as an adult only when a payer login of their
   household is linked to them (they pay for themselves) or they are their household's only member; otherwise they
   count as under 18. To show an adult left out this way, add their birth date.
-* **The board** lists the top 10 members with at least one check-in, most first. Members with the same count
-  share a place (1, 2, 2, 4) and are listed by name. Each place shows only the first name, the first letter of
-  the last name and the count; nothing else about a member reaches the screen. With no check-ins yet, the page
-  says so.
+* **The board** names the top 10 members with at least one check-in, most first, drawn in the gym's
+  [board style](#board-styles). Members with the same count share a place (1, 2, 2, 4) and are listed by name.
+  Each place shows only the first name, the first letter of the last name, their initials and the week's
+  check-ins; nothing else about a member reaches the screen. With no check-ins yet, the page says so.
 * **Updates.** While the page is visible it reads the board again every minute and shows the new one in place,
   without reloading the page, so a check-in reaches the screen within a minute and a member hidden from the
   leaderboard leaves it at the next read. **Pause updates** stops the reads (for someone reading the board);
@@ -67,8 +67,21 @@ exists. The page is `/display/<token>/leaderboard`.
   next read is not found: the page then says "This page is no longer available. Scan the display link again." and
   reads no more ([Screens on an old link](#screens-on-an-old-link)).
 
-Saving the leaderboard settings is audited (`display.leaderboard.updated`). They share the display link's
-revision, so a change made from two places at once is refused for the later one, which reloads them.
+Saving the leaderboard settings is audited (`display.leaderboard.updated`, with the switches, the style and the
+photo switch before and after). They share the display link's revision, so a change made from two places at once
+is refused for the later one, which reloads them. Through the API (`PUT /api/displays/leaderboard`) a save that
+leaves out `style` or `showPhotos` keeps what is stored; `showPhotos` is on unless a save turns it off.
+
+### Board styles
+
+Each gym draws its leaderboard in one style, picked under **Board style** in the leaderboard settings. Every
+style counts the same check-ins (above). Gyms start on **Podium**, existing ones included; any other style can be
+picked, **List** among them. Every style is readable across a room on a TV and fits a 360 px phone without
+scrolling sideways.
+
+* **List**: a row for each place, with the place, an avatar showing the member's initials, the first name and
+  last initial, and the week's check-ins (under the name on a phone).
+* **Podium**, **Pips**, **Week grid**, **Race** and **Gym pulse** draw the List board.
 
 ## Hiding a member from the leaderboard
 
@@ -85,7 +98,9 @@ entirely (the members after them move up); their check-ins are still recorded as
 
 Each change writes a `member.leaderboard_hidden_changed` audit row naming where it was made (`staff` or `portal`);
 saving the same choice again writes no such row (in the portal, nothing at all; a staff member update still
-counts as an update). The flag is part of the gym's data export (`members.leaderboard_hidden`).
+counts as an update). The flag is part of the gym's data export (`members.leaderboard_hidden`), beside each
+member's leaderboard photo opt-in (`members.leaderboard_photo`, off for everyone); the board style and photo switch
+are exported with the display settings (`display_settings.leaderboard_style` and `leaderboard_photos`).
 
 ## Documents
 

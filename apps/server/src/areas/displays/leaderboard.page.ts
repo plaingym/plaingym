@@ -1,53 +1,123 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
+import type { LeaderboardStyle } from '@plaingym/shared/contracts';
 import { displayLayout } from './hub.page.js';
-import type { Leaderboard } from './leaderboard.js';
+import type { Leaderboard, LeaderboardEntry } from './leaderboard.js';
 import { displayRefreshScriptPath } from './refresh.browser.js';
+
+type Node = ReturnType<typeof h>;
 
 /** The page reads its board again this often, by script (`refresh.browser.ts`), without reloading the document. */
 export const leaderboardRefreshSeconds = 60;
 const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-base font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
 
-const text = (t: Translator, key: string, values?: Record<string, string | number>) => t('displays/leaderboard:' + key, values);
+/** What every board style draws from: the week's board, and the page's translator and locale. */
+export interface BoardInput {
+  readonly board: Leaderboard;
+  readonly t: Translator;
+  readonly locale: string;
+}
+/**
+ * One board style. It draws the board below the page's dates, inside the region the page's script swaps on every
+ * read, readable across a room on a TV and at 360 px on a phone without sideways scrolling.
+ */
+export type BoardRenderer = (input: BoardInput) => Node;
+
+/** A message from the leaderboard's locale file. */
+export const boardText = (t: Translator, key: string, values?: Record<string, string | number>) => t('displays/leaderboard:' + key, values);
+/** A member as the board names them: first name and last initial. */
+export const entryName = (t: Translator, entry: Pick<LeaderboardEntry, 'firstName' | 'lastInitial'>) =>
+  boardText(t, 'name', { firstName: entry.firstName, lastInitial: entry.lastInitial });
+/** "1 check-in", "3 check-ins". */
+export const checkinsText = (t: Translator, count: number) => count === 1 ? boardText(t, 'checkinsOne') : boardText(t, 'checkinsOther', { count });
 /** A gym-local calendar date as words, such as "Monday, November 30". */
-function dayLabel(date: string, locale: string) {
+export function dayLabel(date: string, locale: string) {
   return new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
     .format(new Date(date + 'T00:00:00Z'));
 }
+/** A gym-local calendar date's weekday, such as "Mon" (`short`) or "Monday" (`long`). */
+export function weekdayName(date: string, locale: string, width: 'short' | 'long' = 'short') {
+  return new Intl.DateTimeFormat(locale, { weekday: width, timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'));
+}
+/** Today's place in the board's week, 0 for Monday to 6 for Sunday. */
+export const todayIndex = (board: Pick<Leaderboard, 'days' | 'today'>) => board.days.indexOf(board.today);
 
 /**
- * The weekly leaderboard under the display link: the week's dates, then each place with the member's first name, last
- * initial and check-in count, or an empty state. Its script reads the page at `path` again every minute and swaps in
- * the board (`data-refresh-region`), with a Pause updates / Resume updates button; there is no timed reload.
+ * The one theme colour every style draws check-ins in, the theme's own primary colour in light and dark: `fill` for
+ * bars, dots and cells, `onFill` for text on them, `text` and `border` for marks and outlines. Gold, silver and bronze
+ * are the podium's alone.
  */
-export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string }) {
+export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foreground', text: 'text-primary', border: 'border-primary' } as const;
+
+const avatarSizes = {
+  small: 'size-10 text-base sm:size-16 sm:text-2xl',
+  large: 'size-20 text-3xl sm:size-36 sm:text-6xl',
+} as const;
+/**
+ * A member's avatar: their photo when the board has one for them, their initials otherwise. Screen readers skip it,
+ * since the name beside it says who it is.
+ */
+export function avatar(entry: Pick<LeaderboardEntry, 'initials' | 'photo'>, size: keyof typeof avatarSizes = 'small'): Node {
+  return h('span', { 'aria-hidden': 'true', 'data-avatar': '',
+    class: 'inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full border-2 border-border bg-secondary font-bold leading-none text-secondary-foreground ' + avatarSizes[size] },
+  entry.photo ? h('img', { src: entry.photo, alt: '', class: 'size-full object-cover' }) : entry.initials);
+}
+
+/**
+ * A chart's numbers as text for screen readers: a visually hidden list named `label`. The chart it describes is
+ * hidden from them (`aria-hidden`), so they hear each number once.
+ */
+export function chartText(label: string, lines: readonly string[]): Node {
+  return h('ul', { class: 'sr-only', 'aria-label': label, 'data-chart-text': '' }, ...lines.map((line, index) => h('li', { key: String(index) }, line)));
+}
+/** The text version of a board that names members: each place with its name and check-ins. */
+export function placesText(t: Translator, board: Pick<Leaderboard, 'entries'>): Node {
+  return chartText(boardText(t, 'entries'), board.entries.map((entry) =>
+    boardText(t, 'placeText', { place: entry.place, name: entryName(t, entry), checkins: checkinsText(t, entry.count) })));
+}
+
+/** The board before anyone has checked in this week. */
+export function emptyBoard(t: Translator): Node {
+  return h('section', { class: 'space-y-2 rounded-xl border border-border bg-card p-6 sm:p-10', 'data-empty': '' },
+    h('h2', { class: 'text-2xl font-semibold sm:text-4xl' }, boardText(t, 'empty')),
+    h('p', { class: 'text-lg sm:text-2xl' }, boardText(t, 'emptyHelp')));
+}
+
+/** The List board: each place with the member's avatar, first name, last initial and check-ins. */
+export const listBoard: BoardRenderer = ({ board, t }) => board.entries.length === 0 ? emptyBoard(t)
+  : h('ol', { class: 'm-0 list-none space-y-3 p-0', 'aria-label': boardText(t, 'entries') },
+    ...board.entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
+      class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5' },
+    h('span', { class: 'w-10 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl', 'aria-label': boardText(t, 'placeLabel', { place: entry.place }) },
+      boardText(t, 'place', { place: entry.place })),
+    avatar(entry),
+    // On a phone the count goes under the name, so a long name keeps its width.
+    h('span', { class: 'flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-8' },
+      h('span', { class: 'min-w-0 break-words text-2xl font-semibold sm:flex-1 sm:text-5xl' }, entryName(t, entry)),
+      h('span', { class: 'shrink-0 text-lg tabular-nums sm:text-right sm:text-3xl' }, checkinsText(t, entry.count))))));
+
+/**
+ * The weekly leaderboard under the display link: the week's dates, then the board in the gym's style (`draw`), each
+ * style's own drawing of the same week. Its script reads the page at `path` again every minute and swaps in the
+ * dates and board (`data-refresh-region`), with a Pause updates / Resume updates button; there is no timed reload.
+ */
+export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string;
+  style: LeaderboardStyle; draw: BoardRenderer }) {
   const { t, board } = input, locale = input.locale ?? 'en';
   const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
-    text(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
-  const list = board.entries.length === 0
-    ? h('section', { class: 'space-y-2 rounded-xl border border-border bg-card p-6 sm:p-10' },
-      h('h2', { class: 'text-2xl font-semibold sm:text-4xl' }, text(t, 'empty')),
-      h('p', { class: 'text-lg sm:text-2xl' }, text(t, 'emptyHelp')))
-    : h('ol', { class: 'm-0 list-none space-y-3 p-0', 'aria-label': text(t, 'entries') },
-      ...board.entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-        class: 'flex min-w-0 items-center gap-4 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5' },
-      h('span', { class: 'w-12 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl', 'aria-label': text(t, 'placeLabel', { place: entry.place }) },
-        text(t, 'place', { place: entry.place })),
-      h('span', { class: 'min-w-0 flex-1 break-words text-2xl font-semibold sm:text-5xl' },
-        text(t, 'name', { firstName: entry.firstName, lastInitial: entry.lastInitial })),
-      h('span', { class: 'shrink-0 text-right text-lg tabular-nums sm:text-3xl' },
-        entry.count === 1 ? text(t, 'checkinsOne') : text(t, 'checkinsOther', { count: entry.count })))));
+    boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
   const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
-  return displayLayout({ gymName: input.gymName, title: text(t, 'title'), t, locale,
+  return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t, locale,
     content: h('div', { class: 'space-y-6', 'data-display-refresh': '', 'data-refresh-url': input.path,
       'data-refresh-seconds': String(leaderboardRefreshSeconds) },
     h('p', { 'data-refresh-note': '', role: 'status', hidden: true,
       class: 'rounded-xl border border-border bg-card px-4 py-3 text-lg text-card-foreground sm:text-2xl' }),
-    h('div', { class: 'space-y-6', 'data-refresh-region': '' }, week, list),
+    h('div', { class: 'space-y-6', 'data-refresh-region': '' }, week,
+      h('div', { class: 'min-w-0', 'data-board': input.style }, input.draw({ board, t, locale }))),
     h('div', { class: 'flex flex-wrap gap-3' },
       h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: tool }, t('displays/link:pauseUpdates'))),
-    h('noscript', null, h('p', { class: 'text-base text-muted-foreground' }, text(t, 'noScript'))),
+    h('noscript', null, h('p', { class: 'text-base text-muted-foreground' }, boardText(t, 'noScript'))),
     h('div', { hidden: true, 'data-messages': '' },
       message('pause', 'pauseUpdates'), message('resume', 'resumeUpdates'), message('gone', 'pageGone'))),
     head: [h('script', { src: displayRefreshScriptPath, defer: true })] });

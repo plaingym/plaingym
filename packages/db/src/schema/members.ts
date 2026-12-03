@@ -48,6 +48,7 @@ export const members = pgTable('members', {
   checkinCodeVersion: integer('checkin_code_version').notNull().default(1),
   checkinCodeHash: text('checkin_code_hash'), anonymizedAt: instant('anonymized_at'),
   leaderboardHidden: boolean('leaderboard_hidden').notNull().default(false),
+  leaderboardPhoto: boolean('leaderboard_photo').notNull().default(false),
   ...revision(),
 }, (t) => [
   ...scoped('members', t), ref('members_household_fk', t.gymId, t.householdId, households),
