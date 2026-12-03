@@ -22,7 +22,7 @@ describe('public stylesheet sources', () => {
     const sources: string[] = await linkStyleSources();
     const pages = (await readdir(publicRoot, { recursive: true })).filter(file => /(^|[\\/])([^\\/]+\.)?page\.ts$/.test(file));
     expect(names(sources.filter(file => file.startsWith(publicRoot)))).toEqual(names(pages.map(file => join(publicRoot, file)).sort()));
-    expect(names(sources)).toEqual(['../areas/displays/hub.page.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
+    expect(names(sources)).toEqual(['../areas/displays/hub.page.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
   });
 
   it('compiles dark utilities for both the explicit and device-following classes', async () => {
@@ -33,6 +33,12 @@ describe('public stylesheet sources', () => {
     expect(css).toContain('@media screen and (prefers-color-scheme: dark)');
     expect(css).toContain('--color-background: #0c1514');
     expect(css).toContain('--color-foreground: #e6f0ee');
+  });
+
+  it("compiles the timer screen's large countdown and its phase colors, set by presence attributes", async () => {
+    const css = await stylesheet([fileURLToPath(new URL('../../areas/timers/screen.page.ts', import.meta.url))]);
+    for (const selector of ['.text-\\[22vw\\]', '.sm\\:text-\\[18vw\\]', '.group-data-warning\\:text-amber-600', '.group-data-rest\\:text-sky-700',
+      '.group-data-paused\\:opacity-60', '.tabular-nums']) expect(css).toContain(selector);
   });
 
   it('keeps the staff invitation layout classes even without any other page', async () => {

@@ -63,10 +63,39 @@ under `timers.manage`.
 
 ## The timer screen
 
-No public timer screen is shown yet. A timer's run is kept on the server, for every screen to follow once there
-are screens: idle, running or paused, with the time
-counted so far. **Start** starts an idle or finished run from the top, **Pause** keeps the time counted,
-**Resume** continues from it, and **Reset** returns to idle. Each action names the run it saw; when the run has
-changed since (another screen acted first, or the timer's settings were saved, which resets its run), the action
-is refused and the screen shows the run as it is. A screen works out the phase (get ready, a round, the rest after
-it, finished) and the seconds left from the run and the server's time. Run actions aren't audited.
+A timer's run is kept on the server, and every screen showing the timer follows it: idle, running or paused,
+with the time counted so far. **Start** starts an idle or finished run from the top, **Pause** keeps the time
+counted, **Resume** continues from it, and **Reset** returns to idle. Each action names the run it saw; when the
+run has changed since (another screen acted first, or the timer's settings were saved, which resets its run), the
+action is refused and the screen reads the run again and shows it as it is. Run actions aren't audited.
+
+Each timer has two screens:
+
+* **The public page**, `https://<gym host>/timer/<key>`, where the key is the timer's own 128 random bits (22
+  base64url characters). It needs no sign-in and has no controls: it only shows the timer. No website or portal page
+  links to it and search engines are told not to index it; share it with whoever should see the timer. An
+  unknown key, or another gym's, is not found.
+* **The display link's timer page**, opened from a timer's tile on the display hub
+  (`/display/<token>/timers/<key>`). It shows the same screen with **Start**, **Pause**, **Resume** and
+  **Reset**, so the gym's tablet can run the timer without a staff sign-in. The display link is its only key: it
+  can run that gym's timers and nothing else, and when the link is regenerated or turned off its controls stop
+  working too. A timer page already open keeps showing the timer, as its public page does, and the timers' keys
+  don't change with the link: whoever had the old link can still open the timers' public pages.
+
+A screen shows the phase large (get ready, round 2 of 5, rest, finished), the seconds left, and the next step
+(the next round while resting, otherwise the timer's rounds and rest). In a round's last warning seconds the
+countdown changes color, and a paused run says **Paused**. While the screen is visible it reads the timer once a
+second, so a start, pause or reset made anywhere reaches every screen within about a second. Each read carries the
+server's time, and the screen counts from it, so screens agree with each other even when a device's own clock is
+minutes off. A hidden screen stops reading until it is shown again.
+
+* **Sound.** Browsers play sound only after a tap, so a screen shows **Tap to enable sound** until it is tapped
+  anywhere. From then it beeps three short times at a round's warning, and plays a long tone at each round's start
+  and end (the end of the get-ready countdown is round 1's start). A hidden screen plays nothing, and one that just
+  opened or came back into view stays quiet until the next change.
+* **Staying on.** Where the browser supports it, the screen keeps the device from sleeping while it is visible.
+* **Full screen.** Where the browser offers it for a page, **Full screen** hides the browser's bars.
+
+The demo showcase is shared and read-only, so there the display link's controls run the countdown on that screen
+only, and the screen says so; nothing is saved and other screens don't follow it. A private copy of the demo uses
+the shared run like any gym.

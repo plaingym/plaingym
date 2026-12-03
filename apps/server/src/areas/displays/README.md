@@ -30,5 +30,15 @@ token is never logged, audited or put in an error.
 stylesheet, the source code link).
 
 Each display page has its own route file, which exports its `routes` and a hub tile provider (`tiles.ts`):
-`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. Each serves no page yet and gives no
-tiles.
+`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. The leaderboard and documents files serve
+no page yet and give no tiles.
+
+`timers.routes.ts` gives a tile per timer, oldest first, with its rounds and rest, and serves, behind
+`displayAccess()`:
+
+* `GET /display/{token}/timers/{key}`: the timer screen (`areas/timers/screen.page.ts`) with Start, Pause,
+  Resume and Reset and a link back to the hub. It reads the state from the timer's public state path.
+* `POST /display/{token}/timers/{key}/run`: one run action (`timerRunRequestSchema`: the action and the run
+  revision, nothing else) on that gym's timer with that key, answering the state after it. A stale revision or an
+  action that doesn't apply is a 409; another gym's or an unknown key is a 404. Run actions aren't audited. The
+  demo showcase's guard refuses it as read-only before it runs.

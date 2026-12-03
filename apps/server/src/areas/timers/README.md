@@ -3,9 +3,9 @@
 
 A gym's round timers (`round_timers`; `docs/gym-displays.md`). `routes.ts` holds the staff routes under
 `timers.manage` (`/api/timers`, `/api/timers/{id}` and `/api/timers/{id}/run`) and spreads in `screen.routes.ts`,
-the public timer screen, which serves no route yet. `service.ts` lists, reads, creates (at most 50 a gym, under an
-advisory lock; a random 128-bit public key), edits (resets the run, keeps the key) and deletes timers, each
-change audited without the key; run actions go through `run.ts`.
+the public timer screen. `service.ts` lists, reads, creates (at most 50 a gym, under an advisory lock; a random
+128-bit public key), edits (resets the run, keeps the key) and deletes timers, each change audited without the
+key; run actions go through `run.ts`.
 
 ## Runs
 
@@ -19,3 +19,27 @@ found. Saving a timer's settings resets its run with `resetRunColumns()`. Run ac
 
 The phase a screen shows (get ready, each round with its warning, each rest, finished) and its seconds left come
 from `timerPhaseAt` in `@plaingym/shared/timer-phase`, from the timer, the run and the server's time.
+
+## The timer screen
+
+`screen.ts` (`createTimerScreens`) reads a timer's state by its public key within the request's gym, applies a
+run action by key through `createTimerRuns`, and lists the gym's timers for the display hub; a malformed, unknown
+or other gym's key is not found. `screen.routes.ts` serves, with no sign-in and each answer `no-store`,
+`noindex` and `no-referrer`:
+
+* `GET /timer/{key}`: the public page (`screen.page.ts`), with no controls, under its own strict policy
+  (`timerScreenDirectives`: scripts, styles and reads from the app only).
+* `GET /timer/{key}/state`: the timer's settings, run and the server's time (`timerStateOf`), limited to
+  `timerStateLimit` (240) reads a minute per client address.
+* `GET /public/timers/screen.js`: the page's script (`screen.browser.ts`).
+
+The display link's timer page and its run action live in `areas/displays/timers.routes.ts` and render the same
+page with `runPath`, which adds Start, Pause, Resume and Reset.
+
+`screen.browser.ts` is plain browser JavaScript in a string, with no build step. It carries its own copy of the
+phase arithmetic (`timerPhaseSource`); `screen.browser.test.ts` checks the copy against `timerPhaseAt` over every
+kind of timer and moment, so change both together. The script reads the state each second while the page is
+visible, keeps the server-minus-device clock offset of the quickest of its last ten reads, redraws five times a
+second, plays Web Audio beeps only after the first tap, holds a wake lock, offers full screen, and posts run
+actions without cookies. On the demo showcase's read-only refusal (`demo_showcase_read_only`) it runs the
+countdown in the browser only and shows the showcase note.

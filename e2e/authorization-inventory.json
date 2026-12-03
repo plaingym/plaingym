@@ -1364,5 +1364,10 @@
   {"method": "PUT", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "DELETE", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "POST", "path": "/api/timers/{id}/run", "permission": {"kind": "staff", "capability": "timers.manage"}},
-  {"method": "GET", "path": "/display/{token}", "permission": {"kind": "public"}}
+  {"method": "GET", "path": "/display/{token}", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/display/{token}/timers/{key}", "permission": {"kind": "public"}},
+  {"method": "POST", "path": "/display/{token}/timers/{key}/run", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/public/timers/screen.js", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/timer/{key}", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/timer/{key}/state", "permission": {"kind": "public"}}
 ]

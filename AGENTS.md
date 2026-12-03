@@ -45,6 +45,7 @@ The full picture is in [`docs/architecture.md`](docs/architecture.md) and [`docs
 | `/privates` | Core public page for booking a private lesson (independent of the website module; only while the gym has private lessons on) |
 | `/l/*` | Signed-link pages: one purpose, one resource, expiring |
 | `/display/*` | The gym's display pages for its tablet or TV, opened only by the gym's one display link token |
+| `/timer/*` | A round timer's public screen, read-only, opened by the timer's own random key |
 | `/webhooks/stripe` | Stripe webhook inbox (signature-verified) |
 | `/portal` | Member portal (SPA, installable PWA): booking, QR check-in code, progress, invoices, waivers, household |
 | `/admin` | Staff admin (SPA) |

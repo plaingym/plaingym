@@ -69,6 +69,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `/privates` | Public private lesson booking, with its return, released and signed cancel link pages. Only while the gym has private lessons on; 404 otherwise. |
 | `/l/*` | Signed-link pages: pay an invoice, update a card, sign a waiver, onboarding, announcement preferences. |
 | `/display/<token>` | The gym's display pages for its tablet or TV, opened by the gym's one display link; 404 for any other token ([gym-displays.md](gym-displays.md)). |
+| `/timer/<key>` | A round timer's public screen and the state it reads, with no sign-in and no controls; 404 for an unknown key ([gym-displays.md](gym-displays.md)). |
 | `/webhooks/stripe` | The Stripe webhook inbox. |
 | `/admin` | Staff admin. |
 | `/portal` | Member portal, an installable PWA. |
