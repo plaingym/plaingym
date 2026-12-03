@@ -251,6 +251,21 @@ every status but `open` and `covered_by` (the covering coach's profile) to `cove
 unique index `class_cover_requests_open_key` allows one open request per session. It has forced gym
 RLS and composite references, is included in gym exports, and changes no existing row.
 
+Migration `0052_gym_displays.sql` adds three empty gym-owned tables (`src/schema/displays.ts`) and one
+column. `display_settings` holds at most one row per gym (`display_settings_gym_key`): the display
+link's token (43 base64url characters, kept as written so staff can see the link; null while the link
+is off, with `link_created_at` null exactly then) and the leaderboard's `leaderboard_enabled` and
+`leaderboard_include_minors` switches, both off by default. `display_documents` holds the documents a
+display shows: text (`body`, at most 10,000 characters), or a PDF or PNG/JPEG image kept in uploads
+under `<gym_id>/displays/documents/`; `display_documents_content_check` ties each kind to its columns
+(a PDF has 1–20 pages and every file at most 10 MiB). `round_timers` holds round timers with their
+shared run: `round_timers_bounds_check` keeps rounds 1–50, a round of 10 seconds to 60 minutes, a rest
+of up to 10 minutes, a get-ready of up to 60 seconds and a warning of up to 60 seconds shorter than the
+round; `public_key` (22 base64url characters) is unique per gym; `round_timers_run_state_check` ties
+`run_started_at` to a running run and keeps an idle one at zero. `members.leaderboard_hidden` (not null,
+default false) keeps a member off the leaderboard. Every table has forced gym RLS, all three are
+included in gym exports (without the link's token), and no existing row changes.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -609,6 +624,9 @@ guaranteed order either.
 | announcement_opt_outs | Per-member consent to announcement email |
 | leads | One lead per member, with source, stage, follow-up and lifecycle history |
 | lead_contacts | Staff contact history for a lead |
+| display_settings | The gym's display link and leaderboard switches |
+| display_documents | Text, PDF and image documents for the gym's displays, in order |
+| round_timers | Round timers, their public keys and their shared run state |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:

@@ -4,7 +4,8 @@ import { t } from '../../lib/i18n.js';
 
 const order = ['settingsSections.settings.general', 'settingsSections.settings.billing', 'settingsSections.settings.drop-in',
   'settingsSections.settings.private-lessons', 'settingsSections.settings.integrations', 'settingsSections.settings.auth', 'settingsSections.website',
-  'settingsSections.privates.catalog', 'settingsSections.privates.packs', 'settingsSections.kiosk.devices', 'settingsSections.settings.updates',
+  'settingsSections.privates.catalog', 'settingsSections.privates.packs', 'settingsSections.kiosk.devices', 'settingsSections.displays.link',
+  'settingsSections.timers.settings', 'settingsSections.settings.updates',
   'settingsSections.settings.go-live'];
 export function orderSettingsSections(sections: SettingsSection[]) {
   const position = (id: string) => { const index = order.indexOf(id); return index < 0 ? order.length : index; };

@@ -1,0 +1,34 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Gym displays
+
+The gym's display pages for its tablet or TV, behind its one display link (`docs/gym-displays.md`; the
+protections are in `docs/security-model.md`, "Display link").
+
+## The link
+
+`link.ts` holds the gym's one link in `display_settings` (one row per gym, made on its first change; revision 0
+until then). `createDisplayLinkService` reads it, creates or replaces it (Regenerate) with 32 random bytes as
+base64url, and removes it, under the row's revision; each change writes a `display.link.*` audit whose before and
+after hold only whether the link was on and when it was made. `matches(gymId, token)` checks a well-formed token
+against the gym's own in constant time.
+
+`link.routes.ts` serves `GET`, `POST` and `DELETE /api/displays/link` under `displays.manage`, each `no-store`.
+
+## Display pages
+
+Every page under `/display/{token}` mounts the one shared middleware, `displayAccess()` (`link.ts`), after tenancy
+has resolved the gym from the host. It sets `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and
+`Referrer-Policy: no-referrer`, lets the request through only for the gym's current token, and answers anything
+else with a 404. Wrong tokens count per gym and client address, in a local bucket and in the shared rate-limit
+store (`display.link.failures`); from the 11th in a minute every display request from that address is a 429 (in
+another app process, from its first refused wrong token on; the limit in `docs/security-model.md`, "Display link"). The
+token is never logged, audited or put in an error.
+
+`hub.routes.ts` serves the hub, `GET /display/{token}`: the gym's name and the tiles of every provider in
+`routes.ts`'s `tileProviders`, in their `order`, or "Nothing to show yet". `hub.page.ts` holds the page and
+`displayLayout`, the shared shell of every display page (strict CSP from `displayPageDirectives`, the public
+stylesheet, the source code link).
+
+Each display page has its own route file, which exports its `routes` and a hub tile provider (`tiles.ts`):
+`leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`. Each serves no page yet and gives no
+tiles.

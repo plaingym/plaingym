@@ -47,6 +47,7 @@ export const members = pgTable('members', {
   emailOptOut: boolean('email_opt_out').notNull().default(false), emailDeliverable: boolean('email_deliverable').notNull().default(true),
   checkinCodeVersion: integer('checkin_code_version').notNull().default(1),
   checkinCodeHash: text('checkin_code_hash'), anonymizedAt: instant('anonymized_at'),
+  leaderboardHidden: boolean('leaderboard_hidden').notNull().default(false),
   ...revision(),
 }, (t) => [
   ...scoped('members', t), ref('members_household_fk', t.gymId, t.householdId, households),

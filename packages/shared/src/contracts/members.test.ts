@@ -194,8 +194,10 @@ describe('people contract permissions and schema compatibility', () => {
     expect(canStaff([role], membersContracts.createHouseholdUser.permission.capability)).toBe(role !== 'coach');
   });
   it('exposes only columns present in the locked tables, with timestamps serialized as strings', () => {
-    expectTypeOf<Omit<Member, 'sms'>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof Member, 'sms'>>>>();
-    expectTypeOf<Omit<HouseholdMember, 'sms'>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof HouseholdMember, 'sms'>>>>();
+    // Optional fields (the leaderboard switch, which some reads leave out) are checked as the column's type.
+    type Present<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
+    expectTypeOf<Present<Omit<Member, 'sms'>>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof Member, 'sms'>>>>();
+    expectTypeOf<Present<Omit<HouseholdMember, 'sms'>>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof HouseholdMember, 'sms'>>>>();
     expectTypeOf<MemberMedicalNotes>().toExtend<Pick<typeof members.$inferSelect, keyof MemberMedicalNotes>>();
     // `pinSet` is derived from the PIN hash column, which no response carries.
     expectTypeOf<Omit<Household, 'sms' | 'pinSet'>>().toExtend<Wire<Pick<typeof households.$inferSelect, Exclude<keyof Household, 'sms' | 'pinSet'>>>>();

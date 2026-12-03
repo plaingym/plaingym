@@ -35,6 +35,12 @@ describe('import and export contracts', () => {
       expect(exportDatasetSchema.parse(name)).toBe(name);
     }
   });
+  it('includes the gym display tables in every export', () => {
+    for (const name of ['display_settings', 'display_documents', 'round_timers']) {
+      expect(exportDatasets).toContain(name);
+      expect(exportDatasetSchema.parse(name)).toBe(name);
+    }
+  });
   it('accepts multipart CSV files within the upload size limit', () => {
     expect(uploadCsvRequestSchema.safeParse({ file: new File(['name\nA\n'], 'members.csv', { type: 'text/csv' }) }).success).toBe(true);
     expect(uploadCsvRequestSchema.safeParse({ file: new File([], 'empty.csv') }).success).toBe(false);

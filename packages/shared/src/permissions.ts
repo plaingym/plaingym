@@ -43,6 +43,8 @@ export const staffPermissions = {
   'privates.manage': managers,
   'privates.book': desk,
   'privates.teach': staffRoles,
+  'timers.manage': coaches,
+  'displays.manage': managers,
 } as const satisfies Record<string, readonly StaffRole[]>;
 
 export type StaffPermission = keyof typeof staffPermissions;
@@ -51,6 +53,7 @@ export type MemberRole = (typeof memberRoles)[number];
 export const memberPermissions = {
   'profile.read': ['payer', 'member'],
   'sms_consent.manage': ['payer', 'member'],
+  'leaderboard.self': ['payer', 'member'],
   'progress.read': ['payer', 'member'],
   'attendance.read': ['payer', 'member'],
   'checkin.manage': ['payer', 'member'],

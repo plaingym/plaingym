@@ -6,6 +6,7 @@ import type { ExportDataset } from '@plaingym/shared/contracts';
 import { classPacks, classPackTaxRates, classPackSales, classCreditEntries } from '@plaingym/db';
 import { discounts, discountPlans, membershipDiscounts } from '@plaingym/db';
 import { classCoverRequests } from '@plaingym/db';
+import { displayDocuments, displaySettings, roundTimers } from '@plaingym/db';
 import {
   privateAvailabilityWindows, privateBookingRefunds, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPackTaxRates, privateLessonPacks, privateLessonTypeTaxRates, privateLessonTypes, privateTimeOff,
@@ -43,7 +44,7 @@ export const exportCatalog = {
   staff_roles: dataset(staffRoles, { id: staffRoles.id, gym_id: staffRoles.gymId, created_at: staffRoles.createdAt, user_id: staffRoles.userId, role: staffRoles.role, revision: staffRoles.revision }),
   staff_profiles: dataset(staffProfiles, { id: staffProfiles.id, gym_id: staffProfiles.gymId, created_at: staffProfiles.createdAt, user_id: staffProfiles.userId, member_id: staffProfiles.memberId, display_name: staffProfiles.displayName, bio: staffProfiles.bio, photo_key: staffProfiles.photoKey, rank: staffProfiles.rank, is_public: staffProfiles.isPublic, revision: staffProfiles.revision }),
   households: dataset(households, { id: households.id, gym_id: households.gymId, created_at: households.createdAt, name: households.name, email: households.email, phone: households.phone, phone_e164: households.phoneE164, sms_notices_consent_at: households.smsNoticesConsentAt, sms_notices_consent_source: households.smsNoticesConsentSource, address: households.address, billing_day: households.billingDay, stripe_customer_id: households.stripeCustomerId, family_discount_basis_points: households.familyDiscountBasisPoints, collection: households.collection, revision: households.revision }),
-  members: dataset(members, { id: members.id, gym_id: members.gymId, created_at: members.createdAt, household_id: members.householdId, first_name: members.firstName, last_name: members.lastName, email: members.email, phone: members.phone, phone_e164: members.phoneE164, sms_notices_consent_at: members.smsNoticesConsentAt, sms_notices_consent_source: members.smsNoticesConsentSource, sms_announcements_consent_at: members.smsAnnouncementsConsentAt, sms_announcements_consent_source: members.smsAnnouncementsConsentSource, photo_key: members.photoKey, date_of_birth: members.dateOfBirth, status: members.status, emergency_contacts: members.emergencyContacts, medical_notes: members.medicalNotes, email_opt_out: members.emailOptOut, email_deliverable: members.emailDeliverable, anonymized_at: members.anonymizedAt, revision: members.revision }),
+  members: dataset(members, { id: members.id, gym_id: members.gymId, created_at: members.createdAt, household_id: members.householdId, first_name: members.firstName, last_name: members.lastName, email: members.email, phone: members.phone, phone_e164: members.phoneE164, sms_notices_consent_at: members.smsNoticesConsentAt, sms_notices_consent_source: members.smsNoticesConsentSource, sms_announcements_consent_at: members.smsAnnouncementsConsentAt, sms_announcements_consent_source: members.smsAnnouncementsConsentSource, photo_key: members.photoKey, date_of_birth: members.dateOfBirth, status: members.status, emergency_contacts: members.emergencyContacts, medical_notes: members.medicalNotes, email_opt_out: members.emailOptOut, email_deliverable: members.emailDeliverable, anonymized_at: members.anonymizedAt, leaderboard_hidden: members.leaderboardHidden, revision: members.revision }),
   household_users: dataset(householdUsers, { id: householdUsers.id, gym_id: householdUsers.gymId, created_at: householdUsers.createdAt, household_id: householdUsers.householdId, user_id: householdUsers.userId, scope: householdUsers.scope, member_id: householdUsers.memberId }),
   member_tags: dataset(memberTags, { id: memberTags.id, gym_id: memberTags.gymId, created_at: memberTags.createdAt, name: memberTags.name, color: memberTags.color, revision: memberTags.revision }),
   member_tag_links: dataset(memberTagLinks, { id: memberTagLinks.id, gym_id: memberTagLinks.gymId, created_at: memberTagLinks.createdAt, member_id: memberTagLinks.memberId, tag_id: memberTagLinks.tagId }),
@@ -125,4 +126,17 @@ export const exportCatalog = {
     kind: privateCreditEntries.kind, credits: privateCreditEntries.credits, lot_id: privateCreditEntries.lotId, sale_id: privateCreditEntries.saleId,
     booking_id: privateCreditEntries.bookingId, expires_at: privateCreditEntries.expiresAt, created_by: privateCreditEntries.createdBy }),
   email_outbox: dataset(emailOutbox, { id: emailOutbox.id, gym_id: emailOutbox.gymId, created_at: emailOutbox.createdAt, recipient: emailOutbox.recipient, sent_at: emailOutbox.sentAt }),
+  // The display link's token is a credential and never leaves the server; whether the link is on does.
+  display_settings: dataset(displaySettings, { id: displaySettings.id, gym_id: displaySettings.gymId, created_at: displaySettings.createdAt,
+    link_created_at: displaySettings.linkCreatedAt, leaderboard_enabled: displaySettings.leaderboardEnabled,
+    leaderboard_include_minors: displaySettings.leaderboardIncludeMinors, revision: displaySettings.revision }),
+  display_documents: dataset(displayDocuments, { id: displayDocuments.id, gym_id: displayDocuments.gymId, created_at: displayDocuments.createdAt,
+    title: displayDocuments.title, kind: displayDocuments.kind, body: displayDocuments.body, file_key: displayDocuments.fileKey,
+    content_type: displayDocuments.contentType, bytes: displayDocuments.bytes, pages: displayDocuments.pages, position: displayDocuments.position,
+    revision: displayDocuments.revision }),
+  round_timers: dataset(roundTimers, { id: roundTimers.id, gym_id: roundTimers.gymId, created_at: roundTimers.createdAt, name: roundTimers.name,
+    public_key: roundTimers.publicKey, rounds: roundTimers.rounds, round_seconds: roundTimers.roundSeconds, rest_seconds: roundTimers.restSeconds,
+    prep_seconds: roundTimers.prepSeconds, warning_seconds: roundTimers.warningSeconds, run_status: roundTimers.runStatus,
+    run_started_at: roundTimers.runStartedAt, run_elapsed_ms: roundTimers.runElapsedMs, run_revision: roundTimers.runRevision,
+    revision: roundTimers.revision }),
 } satisfies Record<ExportDataset, ReturnType<typeof dataset>>;

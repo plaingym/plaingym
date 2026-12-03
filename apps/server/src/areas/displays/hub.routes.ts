@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { z } from 'zod';
+import type { MiddlewareHandler } from 'hono';
+import type { forGym } from '@plaingym/db';
+import { createTranslator, type Translator } from '@plaingym/shared';
+import { displayPagePaths } from '@plaingym/shared/contracts';
+import type { RequestEnvironment } from '../../core/context.js';
+import { setPolicy } from '../../core/csp.js';
+import { route, type RouteRegistration } from '../../core/registry.js';
+import { createSettingsService } from '../settings/settings.js';
+import { displayPageDirectives, hubPage } from './hub.page.js';
+import { displayAccess } from './link.js';
+import type { DisplayTileProvider } from './tiles.js';
+import messages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
+
+const defaultTranslator = createTranslator({ 'displays/link': messages });
+/** The OpenAPI form of a display page path (`{token}` and the item's parameter). */
+export const tokenParams = z.strictObject({ token: z.string().max(128) });
+export const displayPageResponses = {
+  200: { description: 'Display page' },
+  404: { description: 'No such display link, or the page is off' },
+  429: { description: 'Too many wrong display link tokens from this address' },
+};
+
+export interface HubRouteOptions {
+  readonly access?: MiddlewareHandler<RequestEnvironment>;
+  readonly providers?: readonly DisplayTileProvider[];
+  readonly scope?: typeof forGym;
+  readonly t?: Translator;
+}
+/** `GET /display/{token}`: the display hub, with each provider's tiles in provider order. */
+export function createHubRoutes(options: HubRouteOptions = {}): readonly RouteRegistration[] {
+  const settings = createSettingsService(options.scope ? { scope: options.scope } : {});
+  const gymName = async (gymId: string) => (await settings.get(gymId)).name;
+  const t = options.t ?? defaultTranslator;
+  const providers = [...options.providers ?? []].sort((a, b) => a.order - b.order);
+  return [
+    route({ method: 'get', path: displayPagePaths.hub, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
+      request: { params: tokenParams }, responses: displayPageResponses }, async (c) => {
+      const context = c.get('context'), { token } = c.req.valid('param');
+      const tileContext = { gymId: context.gym.gymId, timezone: context.gym.timezone, token, clock: context.clock, t };
+      const [name, ...tiles] = await Promise.all([gymName(context.gym.gymId), ...providers.map((provider) => provider.tiles(tileContext))]);
+      setPolicy(c, displayPageDirectives);
+      return c.html(hubPage({ gymName: name, tiles: tiles.flat(), t }), 200);
+    }),
+  ];
+}

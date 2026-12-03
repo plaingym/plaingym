@@ -185,6 +185,8 @@ describe('export schema coverage and secret exclusions', () => {
       // The folded lookup values are generated from last_name and email, which are already exported.
       members: ['checkin_code_version', 'checkin_code_hash', 'last_name_folded', 'email_folded', 'email_address'],
       kiosk_devices: ['token_hash'],
+      // The display link's token opens the gym's display pages, so it stays on the server.
+      display_settings: ['link_token'],
       signed_links: ['token_hash'],
       payment_attempts: ['error'],
       audit_events: ['before', 'after'],

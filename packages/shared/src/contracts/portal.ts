@@ -43,7 +43,10 @@ export const portalMemberSchema = z.strictObject({
   email: z.email().nullable(), phone: z.string().nullable(), dateOfBirth: dateSchema.nullable(),
   photoKey: z.string().nullable(),
   status: memberStatusSchema,
-  emergencyContacts: z.array(portalEmergencyContactSchema), revision: revisionSchema,
+  emergencyContacts: z.array(portalEmergencyContactSchema),
+  /** Kept off the gym's check-in leaderboard; changed through its own route under `leaderboard.self`. */
+  leaderboardHidden: z.boolean().optional(),
+  revision: revisionSchema,
 });
 export const portalMemberResponseSchema = z.strictObject({ data: portalMemberSchema });
 export const portalMemberListResponseSchema = listResponseSchema(portalMemberSchema);

@@ -28,8 +28,8 @@ it('adds three empty discount tables to a populated database without changing ex
     const after = await connection.sql`select row_to_json(g) as gym, row_to_json(h) as household, row_to_json(m) as member,
       row_to_json(p) as plan, row_to_json(ms) as membership, row_to_json(i) as invoice
       from gyms g, households h, members m, plans p, memberships ms, invoices i`;
-    // Later migrations add nullable scheduling and consent fields, disabled settings defaults, an empty kiosk PIN lock
-    // and automatic collection.
+    // Later migrations add nullable scheduling and consent fields, disabled settings defaults, an empty kiosk PIN lock,
+    // automatic collection and a leaderboard flag that hides no one.
     const consent = { phone_e164: null, sms_notices_consent_at: null, sms_notices_consent_source: null };
     expect(after).toEqual(before.map(row => ({ ...row,
       gym: { ...row.gym, sms_config_encrypted: null, member_sms_enabled: false, sms_daily_cap: 1000, bank_debits_enabled: false,
@@ -37,7 +37,7 @@ it('adds three empty discount tables to a populated database without changing ex
         private_late_cancel_keeps: true, private_booking_window_days: 30, private_min_notice_hours: 12, private_cancel_cutoff_hours: 24,
         private_start_step_minutes: 30 },
       household: { ...row.household, ...consent, pin_failed_count: 0, pin_locked_until: null, pin_failed_at: null, collection: 'automatic' },
-      member: { ...row.member, ...consent, sms_announcements_consent_at: null, sms_announcements_consent_source: null },
+      member: { ...row.member, ...consent, sms_announcements_consent_at: null, sms_announcements_consent_source: null, leaderboard_hidden: false },
       membership: { ...row.membership, scheduled_origin: null },
     })));
     expect(await database.forGym(gymId, tx => tx.select().from(discounts))).toEqual([]);

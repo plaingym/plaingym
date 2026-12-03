@@ -5,9 +5,11 @@ import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Core public pages, feature modules (the website), and the demo's public copy prompt share this stylesheet. */
-export const publicPageRoots = [fileURLToPath(new URL('..', import.meta.url)), fileURLToPath(new URL('../../modules', import.meta.url)), fileURLToPath(new URL('../../demo', import.meta.url))];
-/** The public files that render markup, `page.ts` and `*.page.ts` under public, modules and demo, so a class used in any
+/** Core public pages, feature modules (the website), the demo's public copy prompt and the gym's display and timer screens
+ * share this stylesheet. */
+export const publicPageRoots = [fileURLToPath(new URL('..', import.meta.url)), fileURLToPath(new URL('../../modules', import.meta.url)), fileURLToPath(new URL('../../demo', import.meta.url)),
+  fileURLToPath(new URL('../../areas/displays', import.meta.url)), fileURLToPath(new URL('../../areas/timers', import.meta.url))];
+/** The public files that render markup, `page.ts` and `*.page.ts` under public, modules, demo, displays and timers, so a class used in any
  * public page compiles. The staff invitation page and shared build label are also explicit sources. Services, jobs and notices are left out:
  * their identifiers would otherwise match a utility and emit CSS.
  * @param {string | string[]} [roots] the directories to scan, `publicPageRoots` by default

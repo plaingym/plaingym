@@ -45,6 +45,10 @@ import { routes as publicRoutes } from '../areas/public/routes.js';
 import { jobs as publicJobs } from '../areas/public/jobs.js';
 import { routes as privatesRoutes } from '../areas/privates/routes.js';
 import { jobs as privatesJobs } from '../areas/privates/jobs.js';
+import { routes as displaysRoutes } from '../areas/displays/routes.js';
+import { jobs as displaysJobs } from '../areas/displays/jobs.js';
+import { routes as timersRoutes } from '../areas/timers/routes.js';
+import { jobs as timersJobs } from '../areas/timers/jobs.js';
 import { templates as email0 } from '../emails/settings/settings.js';
 import { templates as email1 } from '../emails/settings/gym-delete.js';
 import { templates as email2 } from '../emails/settings/go-live.js';
@@ -129,6 +133,8 @@ export const areaContributions = {
     ...setupRoutes,
     ...publicRoutes,
     ...privatesRoutes,
+    ...displaysRoutes,
+    ...timersRoutes,
   ],
   jobs: [
     ...demoJobs,
@@ -153,6 +159,8 @@ export const areaContributions = {
     ...setupJobs,
     ...publicJobs,
     ...privatesJobs,
+    ...displaysJobs,
+    ...timersJobs,
   ],
   emails: [
     ...demoEmails,

@@ -51,6 +51,8 @@ import { registration as part46 } from '../features/privates/book/registrations.
 import { registration as part47 } from '../features/privates/list/registrations.js';
 import { registration as part48 } from '../features/portal/privates/book/registrations.js';
 import { registration as part49 } from '../features/portal/privates/packs/registrations.js';
+import { registration as part50 } from '../features/displays/registrations.js';
+import { registration as part51 } from '../features/timers/registrations.js';
 
 export interface ExtensionViewProps {
   memberId?: string;
@@ -115,6 +117,8 @@ export const webContributions: readonly WebRegistration[] = [
   part47,
   part48,
   part49,
+  part50,
+  part51,
 ];
 export function createRegistries(additional: readonly WebRegistration[] = []) {
   const contributions = [...webContributions, ...additional];

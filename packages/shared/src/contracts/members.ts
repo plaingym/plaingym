@@ -61,6 +61,8 @@ export const householdMemberSchema = z.strictObject({
   status: memberStatusSchema,
   emergencyContacts: z.array(emergencyContactSchema),
   emailOptOut: z.boolean(),
+  /** Kept off the gym's check-in leaderboard. Reads that don't select it leave it out. */
+  leaderboardHidden: z.boolean().optional(),
   anonymizedAt: instantSchema.nullable(),
   revision: revisionSchema,
   createdAt: instantSchema,
@@ -75,7 +77,7 @@ export const memberMedicalNotesSchema = z.strictObject({
 
 const memberEditableFieldsSchema = householdMemberSchema.pick({
   firstName: true, lastName: true, email: true, phone: true, photoKey: true,
-  dateOfBirth: true, status: true, emergencyContacts: true, emailOptOut: true,
+  dateOfBirth: true, status: true, emergencyContacts: true, emailOptOut: true, leaderboardHidden: true,
 });
 export const createMemberRequestSchema = memberEditableFieldsSchema.partial().extend({
   householdId: idSchema,

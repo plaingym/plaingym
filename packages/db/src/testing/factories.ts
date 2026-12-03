@@ -95,6 +95,10 @@ const defaults = {
     duplicatePolicy: 'error', dryRun: false }, actor: { kind: 'system' }, timezone: 'UTC', dryRun: false, totalRows: 1, updatedAt: date }),
   importChunks: () => ({ position: 0, rowCount: 1 }),
   exportRuns: () => ({ datasets: [], updatedAt: date }),
+  displaySettings: () => ({}),
+  displayDocuments: () => ({ title: 'Test document', kind: 'text', body: 'Show up.', position: 0 }),
+  roundTimers: () => ({ name: 'Test rounds', publicKey: createHash('sha256').update(uuidv7()).digest('base64url').slice(0, 22),
+    rounds: 3, roundSeconds: 180, restSeconds: 60 }),
 } satisfies { [K in TableName]: () => Partial<Insert<K>> };
 export const factoryTableNames = Object.keys(defaults) as TableName[];
 const bySqlName = new Map<string, TableName>(Object.entries(schema).map(([key, table]) => [getTableName(table), key as TableName]));

@@ -184,8 +184,10 @@ export async function adminScreens(browser: Browser, install: Install, info: Tes
       await expect(roster.getByText('Checked in without spending a credit. This member needs more credits.')).toBeVisible();
       await check(coachPage, info, `${size}-coach-roster`);
       await coachPage.getByRole('button', { name: 'Close dialog', exact: true }).click();
+      // A coach's only settings section is the gym's round timers.
       await coachPage.goto(gymOrigin + '/admin/settings');
-      await expect(coachPage.getByText('No settings available for your role', { exact: true })).toBeVisible();
+      await expect(coachPage.getByRole('region', { name: 'Timers', exact: true })).toBeVisible();
+      await expect(coachPage.getByRole('region', { name: 'Gym displays', exact: true })).toHaveCount(0);
       await check(coachPage, info, `${size}-coach-settings`);
     } finally { await coachContext.close(); }
     const attendance = await install.clients.coach.json<{ data: { memberId: string }[] }>('/api/attendance?sessionId=' + first.id);

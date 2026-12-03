@@ -32,6 +32,7 @@ const matrix: Record<string, Role[]> = {
   'ownership.transfer': ['owner'], 'taxes.manage': managers, 'refunds.create': managers, 'links.send': desk,
   'payments.custom': managers, 'emergency_contacts.read': all,
   'privates.manage': managers, 'privates.book': desk, 'privates.teach': all,
+  'timers.manage': coaches, 'displays.manage': managers,
 };
 const key = (entry: Pick<Entry, 'method' | 'path'>) => `${entry.method} ${entry.path}`;
 // Each intake form and its API route share ten attempts per gym/IP per fifteen minutes, before validation.
@@ -42,6 +43,9 @@ const noContent = new Set(['POST /csp-report']);
 // A visitor's private lesson booking shares that budget.
 const budgetedPublicIntake = new Set(['POST /api/public/trial', 'POST /api/public/drop-in', 'POST /trial', 'POST /drop-in',
   'POST /api/public/join', 'POST /join', 'POST /api/public/privates/bookings']);
+// A gym display page answers a wrong link token with 404, and every request from an address with 429 after its tenth
+// wrong token in a minute; the sweep's probes carry no link token, so they may reach that limit.
+const displayPage = (entry: Entry) => entry.permission.kind === 'public' && /^\/display\/\{token\}(\/|$)/.test(entry.path);
 
 // The signed-link Checkout return finds its link from the receipt cookie the link's page set; without one it is unavailable.
 const receiptReturn = 'GET /l/return';
@@ -152,6 +156,7 @@ async function sweepRoles(install: Install, info: TestInfo) {
       || (permission.kind === 'staff' && all.includes(role as Role) && matrix[permission.capability!].includes(role as Role))
       || (permission.kind === 'kiosk' && role === 'device'));
     if (response.status === 429 && entry.permission.kind === 'public' && budgetedPublicIntake.has(key(entry))) continue;
+    if (response.status === 429 && displayPage(entry)) continue;
     // Routes that are off on this install, whoever calls them; see each set above.
     if (finishedSetup.has(key(entry))) expect.soft([403, 404], detail).toContain(response.status);
     else if (demoOnly.test(entry.path) && key(entry) !== 'GET /api/demo' && allowed && role !== 'device') expect.soft(response.status, detail).toBe(404);

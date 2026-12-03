@@ -222,6 +222,12 @@ keeps these tables in step with it.
 | `privates.manage` | yes | yes | | |
 | `privates.book` | yes | yes | | yes |
 | `privates.teach` | yes | yes | yes | yes |
+| `timers.manage` | yes | yes | yes | |
+| `displays.manage` | yes | yes | | |
+
+`timers.manage` covers the gym's round timers (**Settings → Timers**) and `displays.manage` the gym's
+display link, its leaderboard settings and documents (**Settings → Gym displays**); see
+[gym-displays.md](gym-displays.md) and [Display link](#display-link) below.
 
 The `privates.*` capabilities belong to private lessons ([private-lessons.md](private-lessons.md)):
 `privates.manage` for the gym's private lesson setup, `privates.book` for booking on a member's behalf,
@@ -351,6 +357,7 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 | :--- | :---: | :---: |
 | `profile.read` | yes | yes |
 | `sms_consent.manage` | yes | yes |
+| `leaderboard.self` | yes | yes |
 | `progress.read` | yes | yes |
 | `attendance.read` | yes | yes |
 | `checkin.manage` | yes | yes |
@@ -362,6 +369,31 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 | `waivers.household` | yes | |
 | `household.manage` | yes | |
 | `memberships.manage` | | |
+
+### Display link
+
+A gym's display pages (`/display/<token>` and the pages under it) need no sign-in: the token in the path is the
+only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
+
+* **One per gym, random.** The token is 256 random bits (43 base64url characters). Owners and admins
+  (`displays.manage`) create, regenerate and remove it; each change is audited without the token.
+* **Stored as written.** Unlike other link tokens it isn't hashed, so Settings can always show the link and its
+  QR code again. It is left out of gym exports and audit rows. Anyone who can read the database or a backup can
+  read it; regenerate it after such an exposure.
+* **Only its own gym, only while current.** A request's gym comes from its host as for every tenant route, and
+  the path's token must be that gym's current token, compared in constant time. Any other token (a regenerated or
+  removed one, another gym's, a malformed one) is a 404 that names nothing, from the moment the link changes.
+* **Limited guessing.** Wrong tokens count per gym and client address, in memory and in the shared rate-limit
+  store, so every app process sees them: from the 11th in a minute, every display request from that address
+  answers 429 (with `Retry-After`) until the minute ends. In the app process that counted them the right token
+  gets 429 too; another process refuses the right token from that address once it has refused one wrong token
+  itself. A right token costs nothing. Wrong tokens sent at once count each, but all of them may be checked
+  before any is counted. When the shared store can't record a wrong token, the process's own count still limits
+  the address.
+* **Not kept or passed on.** Every display page answers `Cache-Control: no-store`, `X-Robots-Tag: noindex,
+  nofollow` and `Referrer-Policy: no-referrer`, under its own strict Content Security Policy. No log line, audit
+  row or error carries the token: errors name the route pattern, a CSP report's page becomes `/display/[link]`,
+  and Caddy's access log cuts the token from the path (`deploy/README.md`, "Access log").
 
 ## Sign-in
 
@@ -749,7 +781,8 @@ Old versions and documents referenced by signatures remain retained after retire
   credentials, a gym's own Google OAuth client, OAuth tokens (Google sign-in stores none), the gym's QR key and the backup blob-naming key are
   encrypted in the database with AES-256-GCM under `APP_ENCRYPTION_KEY`
   (`packages/db/src/encrypted-fields.ts`, `apps/server/src/core/secrets.ts`).
-  Passwords, PINs, check-in codes and link tokens are hashed, not encrypted.
+  Passwords, PINs, check-in codes and link tokens are hashed, not encrypted. The gym's display link token is
+  stored as written ([Display link](#display-link)).
 * **Bound to their row.** Each value is a `v2` envelope whose authenticated data
   is its secret class, its table and column, and the ID of the row holding it
   (the gym for `gyms` columns, the account for sign-in tokens). Someone who can

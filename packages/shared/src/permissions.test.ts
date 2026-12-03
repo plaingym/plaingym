@@ -33,6 +33,7 @@ const rows: readonly [StaffPermission, readonly StaffRole[]][] = [
       'announcements.send',
       'reports.revenue',
       'privates.manage',
+      'displays.manage',
     ] as const
   ).map((permission): [StaffPermission, StaffRole[]] => [permission, ['owner', 'admin']]),
   ...(
@@ -51,7 +52,7 @@ const rows: readonly [StaffPermission, readonly StaffRole[]][] = [
     permission,
     ['owner', 'admin', 'front_desk'],
   ]),
-  ...(['medical.read', 'schedule.manage', 'promotions.manage', 'reports.read'] as const).map(
+  ...(['medical.read', 'schedule.manage', 'promotions.manage', 'reports.read', 'timers.manage'] as const).map(
     (permission): [StaffPermission, StaffRole[]] => [permission, ['owner', 'admin', 'coach']],
   ),
   ...(
@@ -93,6 +94,7 @@ const memberRows: readonly [MemberPermission, readonly MemberRole[]][] = [
     [
       'profile.read',
       'sms_consent.manage',
+      'leaderboard.self',
       'progress.read',
       'attendance.read',
       'checkin.manage',

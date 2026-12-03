@@ -54,8 +54,8 @@ export function reportedResource(value: unknown): string {
 
 /**
  * The document's path with everything that identifies a person or a resource replaced: a signed link's token
- * (`/l/:token`) and every segment that is not one of the app's own route words (UUIDs, numbers, tokens, names).
- * No origin, query or fragment; at most eight segments.
+ * (`/l/:token`), a display link's (`/display/[link]`, whatever follows it) and every segment that is not one of the
+ * app's own route words (UUIDs, numbers, tokens, names). No origin, query or fragment; at most eight segments.
  */
 export function reportedDocumentPath(value: unknown): string {
   if (typeof value !== 'string') return 'unknown';
@@ -64,6 +64,7 @@ export function reportedDocumentPath(value: unknown): string {
   if (!['http:', 'https:'].includes(url.protocol)) return 'unknown';
   const segments = url.pathname.split('/').filter(Boolean);
   if (segments[0] === 'l') return segments.length > 1 ? '/l/:token' : '/l';
+  if (segments[0] === 'display') return segments.length > 1 ? '/display/[link]' : '/display';
   const kept = segments.slice(0, maxPathSegments).map((segment) => routeWords.has(segment) ? segment : ':id');
   return '/' + kept.join('/') + (segments.length > maxPathSegments ? '/*' : '');
 }

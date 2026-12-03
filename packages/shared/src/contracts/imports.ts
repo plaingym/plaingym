@@ -75,6 +75,7 @@ export const exportDatasets = [
   'private_lesson_types', 'private_lesson_type_tax_rates', 'private_instructors', 'private_instructor_rates',
   'private_availability_windows', 'private_time_off', 'private_bookings', 'private_booking_refunds',
   'private_lesson_packs', 'private_lesson_pack_tax_rates', 'private_lesson_pack_sales', 'private_credit_entries',
+  'display_settings', 'display_documents', 'round_timers',
 ] as const;
 export const exportDatasetSchema = z.enum(exportDatasets);
 export const createExportRequestSchema = z.strictObject({ format: z.literal('csv') });

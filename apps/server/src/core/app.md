@@ -73,7 +73,7 @@ report, up to five per request, holding only the format, the effective directive
 (a known name or `other`), the blocked resource's origin, scheme (`data:`) or keyword
 (`inline`), the origin, scheme or keyword of the script that caused it (`source`),
 and the document's path. In that path a signed link's token becomes
-`/l/:token` and every segment that is not one of the app's own route words (`admin`,
+`/l/:token`, a display link's path becomes `/display/[link]` (with nothing after it), and every segment that is not one of the app's own route words (`admin`,
 `members`, `invoices`, ...) becomes `:id`, so IDs, tokens and names never appear; the
 document's query, fragment and host, samples, referrers, source file paths and the raw
 body are never logged. The blocked and source origins can be the install's own address,

@@ -298,6 +298,11 @@ describe('sanitizers', () => {
     expect(reportedDocumentPath('https://gym.example.test/l')).toBe('/l');
     expect(reportedDocumentPath('https://gym.example.test/l/')).toBe('/l');
     expect(reportedDocumentPath('https://gym.example.test/l/return')).toBe('/l/:token');
+    // A display link's token, and whatever page follows it, never appears.
+    const displayToken = 'Ab'.repeat(21) + 'c';
+    expect(reportedDocumentPath(`https://gym.example.test/display/${displayToken}`)).toBe('/display/[link]');
+    expect(reportedDocumentPath(`https://gym.example.test/display/${displayToken}/timers/abc?x=1#y`)).toBe('/display/[link]');
+    expect(reportedDocumentPath('https://gym.example.test/display')).toBe('/display');
     expect(reportedDocumentPath('https://gym.example.test/drop-in/received')).toBe('/drop-in/received');
     expect(reportedDocumentPath('https://gym.example.test/a/b/c/d/e/f/g/h/i/j')).toBe('/:id/:id/:id/:id/:id/:id/:id/:id/*');
     expect(reportedDocumentPath('https://gym.example.test/%E2%9C%93/caf%C3%A9')).toBe('/:id/:id');

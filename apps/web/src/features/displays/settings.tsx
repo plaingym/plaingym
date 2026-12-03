@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { displayLinkResponseSchema, displayPagePath, type DisplayLinkState } from '@plaingym/shared/contracts';
+import { api } from '../../lib/api.js';
+import { t } from '../../lib/i18n.js';
+import { useGymTime } from '../../lib/instant.js';
+import { qrDataUrl } from '../../lib/qr.js';
+import { parseResponse } from '../../lib/response.js';
+import { Alert } from '../../components/ui/alert.js';
+import { Button } from '../../components/ui/button.js';
+import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
+import { DocumentsDisplaySettings } from './documents.settings.js';
+import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
+
+const text = (key: string, values?: Record<string, string>) => t('displays/link:' + key, values);
+type Change = 'create' | 'regenerate' | 'off';
+
+/**
+ * Settings → Gym displays: the display link with its URL and QR code, Regenerate (after a confirm, as every screen's
+ * old link stops) and Turn off, then the leaderboard and documents panels.
+ */
+export function GymDisplaysSettings() {
+  const { instantLabel } = useGymTime();
+  const [state, setState] = useState<DisplayLinkState | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const [confirming, setConfirming] = useState<'regenerate' | 'off' | null>(null);
+  const [copied, setCopied] = useState(false);
+  const load = useCallback(async () => {
+    const result = await api.GET('/api/displays/link');
+    if (!result.response.ok) throw new Error();
+    return parseResponse(displayLinkResponseSchema, result.data).data;
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void load().then((next) => { if (active) setState(next); })
+      .catch(() => { if (active) setMessage({ error: true, text: text('error') }); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [load]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 3_000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const url = state?.link ? window.location.origin + displayPagePath(state.link.token) : '';
+  const qr = useMemo(() => {
+    if (!url) return '';
+    try { return qrDataUrl(url); } catch { return ''; }
+  }, [url]);
+  async function change(kind: Change) {
+    if (!state) return;
+    setBusy(true); setMessage(null); setConfirming(null); setCopied(false);
+    try {
+      const body = { revision: state.revision };
+      const result = kind === 'off' ? await api.DELETE('/api/displays/link', { body }) : await api.POST('/api/displays/link', { body });
+      if (result.response.status === 409) {
+        setState(await load());
+        setMessage({ error: true, text: text('conflict') });
+        return;
+      }
+      if (!result.response.ok) throw new Error();
+      setState(parseResponse(displayLinkResponseSchema, result.data).data);
+      setMessage({ error: false, text: text(kind === 'off' ? 'removed' : kind === 'regenerate' ? 'regenerated' : 'created') });
+    } catch { setMessage({ error: true, text: text('error') }); }
+    finally { setBusy(false); }
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setCopied(true); }
+    catch { setCopied(false); setMessage({ error: true, text: text('copyFailed') }); }
+  }
+  const onRevision = useCallback((revision: number) => setState((current) => current && { ...current, revision }), []);
+  return <div className="min-w-0 space-y-4">
+    <h2 className="text-lg font-semibold">{text('title')}</h2>
+    <p>{text('help')}</p>
+    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {busy && !state && <p role="status">{text('loading')}</p>}
+    {state && <div className="space-y-3">
+      <h3 className="font-semibold">{text('linkTitle')}</h3>
+      {!state.link && <>
+        <p>{text('off')}</p>
+        <Button disabled={busy} onClick={() => void change('create')}>{text('create')}</Button>
+      </>}
+      {state.link && <>
+        {qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-64 bg-white"/> : <p role="status">{text('qrFailed')}</p>}
+        <code className="block break-all select-all">{url}</code>
+        <p className="text-sm text-muted-foreground">{text('since', { date: instantLabel(state.link.createdAt) })}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
+          <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
+          <Button variant="outline" disabled={busy} onClick={() => setConfirming('regenerate')}>{text('regenerate')}</Button>
+          <Button variant="outline" disabled={busy} onClick={() => setConfirming('off')}>{text('turnOff')}</Button>
+        </div>
+      </>}
+    </div>}
+    {state && <LeaderboardDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}/>}
+    {state && <DocumentsDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}/>}
+    {confirming && <Dialog title={text(confirming === 'off' ? 'turnOff' : 'regenerate')} closeLabel={text('close')} onClose={() => setConfirming(null)}>
+      <p>{text(confirming === 'off' ? 'turnOffConfirm' : 'regenerateConfirm')}</p>
+      <DialogActions>
+        <Button onClick={() => void change(confirming)}>{text(confirming === 'off' ? 'turnOffConfirmButton' : 'regenerateConfirmButton')}</Button>
+        <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
+      </DialogActions>
+    </Dialog>}
+  </div>;
+}

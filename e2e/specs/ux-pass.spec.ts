@@ -326,7 +326,8 @@ test('the demo sandbox: populated admin, portal, kiosk, signed links, public pag
     await coach.step(coachPage, 'schedule', async () => { await adminGo(coachPage, origin, '/admin/schedule'); });
     await coach.step(coachPage, 'settings', async () => {
       await visit(coachPage, origin + '/admin/settings');
-      await expect(coachPage.getByText('No settings available for your role', { exact: true })).toBeVisible();
+      await expect(coachPage.getByRole('region', { name: 'Timers', exact: true })).toBeVisible();
+      await expect(coachPage.getByRole('region', { name: 'Gym displays', exact: true })).toHaveCount(0);
     });
   } finally { await coachContext.close(); }
 

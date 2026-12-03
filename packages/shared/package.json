@@ -11,6 +11,7 @@
     "./phone": "./src/phone.ts",
     "./phone-countries": "./src/phone-countries.ts",
     "./time": "./src/time.ts",
+    "./timer-phase": "./src/timer-phase.ts",
     "./transaction": {
       "node": "./src/transaction.ts"
     },
