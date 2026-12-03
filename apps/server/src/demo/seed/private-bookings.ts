@@ -49,7 +49,8 @@ export const demoLessons: readonly DemoLesson[] = [
   { member: 'student', type: hour, instructor: 'Sam Okafor', days: 6, time: '15:00', pay: 'credit', cancel: true },
   { member: 'Marcus Rivera', type: halfHour, instructor: 'Sam Okafor', days: -6, time: '14:00', pay: 'gym', mark: 'attended' },
   { member: 'Kenji Watanabe', type: halfHour, instructor: 'Ana Ribeiro', days: -4, time: '12:00', pay: 'gym', mark: 'no_show' },
-  { member: 'Marcus Rivera', type: hour, instructor: 'Sam Okafor', days: 2, time: '14:00', pay: 'gym' },
+  // Not a sample kiosk member: this invoice is overdue from the next day, and the kiosk then refuses the household.
+  { member: 'Aisha Khan', type: hour, instructor: 'Sam Okafor', days: 2, time: '14:00', pay: 'gym' },
   { member: 'Daniel Chen', type: halfHour, instructor: 'Ana Ribeiro', days: 1, time: '12:30', pay: 'gym' },
 ];
 /** No seed job is queued: the booking and cancellation emails stay unsent. */

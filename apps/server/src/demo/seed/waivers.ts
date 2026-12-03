@@ -19,6 +19,9 @@ export function waiversSeed(options: WaiverOptions): SeedStep {
       ['Marcus Rivera', { kind: 'self', name: 'Marcus Rivera' }],
       ['Ava Chen', { kind: 'guardian', name: 'Daniel Chen', relationship: 'Parent' }],
       ['Elena Petrova', { kind: 'self', name: 'Elena Petrova' }],
+      ['Rosa Delgado', { kind: 'self', name: 'Rosa Delgado' }],
+      ['Jonas Weber', { kind: 'self', name: 'Jonas Weber' }],
+      ['Maya Lindqvist', { kind: 'self', name: 'Maya Lindqvist' }],
     ] as const) {
       const member = people.get(memberName); if (!member) continue;
       const existing = await service.listSignatures(context.gymId, { memberId: member.id, templateId: template.id });

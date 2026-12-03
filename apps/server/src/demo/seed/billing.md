@@ -19,15 +19,18 @@ preparations finish before invoice generation and collection, which retain the
 seed calendar and ordering. A failure drains in-flight preparations before the
 billing switch is restored and sandbox rollback starts.
 
-The seed adds three plans (adult monthly, youth monthly, annual), 21 memberships
+The seed adds three plans (adult monthly, youth monthly, annual), 24 memberships
 with active/trial/pending/frozen/cancelled examples, and customers and cards for
-the 14 fictional households. The runner's cycle generator creates three monthly
+the 17 fictional households. The runner's cycle generator creates three monthly
 periods per active household, with one consolidated family invoice per period.
 Elena has an annual plan. Older periods are paid in cash through the invoice
 transitions; the current period is collected by the test-only runner. Grace
 O'Neill and Owen Murphy have declining cards and past-due invoices. Their first
 failure uses the existing default day-3/7 retry schedule. Annual renewals and the
-next monthly dates remain in the future. Trial/prospect households have no invoice.
+next monthly dates remain in the future. Trial/prospect households have no invoice,
+and neither do the three extra leaderboard households (Delgado, Weber, Lindqvist):
+their memberships are first billed next cycle, so they add no invoice work for a new
+gym's job worker to catch up on.
 
 The existing go-live service enables billing for collection, confirming any
 memberships an interrupted run left past due, and restores its

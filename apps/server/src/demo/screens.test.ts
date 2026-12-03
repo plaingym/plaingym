@@ -42,7 +42,7 @@ const identities = createDemoIdentities({ config, authConfig: authentication, cl
 const service = createDemoService({ config, key: parseEncryptionKey('cd'.repeat(32)), clock, scope: db.forGym, system: db.forSystem, identities,
   deletion: createGymDeleteService({ clock, scope: db.forGym, system: db.forSystem, removeUploads: async () => {} }),
   seed: (context) => runSeeds(context, [foundationSeed({ scope: db.forGym, clock }),
-    displaysSeed({ scope: db.forGym, clock, uploadsFor, pinSecret: null })]) });
+    displaysSeed({ scope: db.forGym, clock, uploadsFor })]) });
 const routes = createDemoRoutes(service, { installOrigin: 'https://demo.example.test', scope: db.forGym });
 
 function appFor(gymId: string, registrations: readonly RouteRegistration[] = routes) {

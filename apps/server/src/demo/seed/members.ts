@@ -19,7 +19,11 @@ export interface DemoMember {
   readonly firstName: string; readonly lastName: string; readonly age: number; readonly status: MemberStatus;
   readonly joinedDaysAgo: number; readonly tags?: readonly string[]; readonly medicalNotes?: string;
 }
-export interface DemoHousehold { readonly name: string; readonly slug: string; readonly phone: string; readonly members: readonly DemoMember[] }
+export interface DemoHousehold {
+  readonly name: string; readonly slug: string; readonly phone: string; readonly members: readonly DemoMember[];
+  /** The billing seed gives its members a membership first billed next cycle, with no invoices yet. */
+  readonly billsNextCycle?: true;
+}
 const adult = (firstName: string, lastName: string, age: number, joinedDaysAgo: number, extra: Partial<DemoMember> = {}): DemoMember =>
   ({ firstName, lastName, age, status: 'active', joinedDaysAgo, ...extra });
 /** Fictional people; every address uses the reserved `.invalid` domain and 555-01xx numbers. */
@@ -42,6 +46,11 @@ export const demoHouseholds: readonly DemoHousehold[] = [
   { name: 'Hannah Schmidt', slug: 'schmidt', phone: '555-0112', members: [adult('Hannah', 'Schmidt', 24, 5, { status: 'trial' })] },
   { name: 'Noah Williams', slug: 'williams', phone: '555-0113', members: [adult('Noah', 'Williams', 35, 2, { status: 'prospect' })] },
   { name: 'Marta Novak', slug: 'novak', phone: '555-0114', members: [adult('Marta', 'Novak', 34, 800, { status: 'cancelled' })] },
+  // More adults, so the weekly leaderboard has ten places to fill and a couple of people just below it. A new gym's job
+  // worker catches up on its seeded invoices one at a time, so these add none.
+  { name: 'Rosa Delgado', slug: 'delgado', phone: '555-0115', billsNextCycle: true, members: [adult('Rosa', 'Delgado', 34, 200)] },
+  { name: 'Jonas Weber', slug: 'weber', phone: '555-0116', billsNextCycle: true, members: [adult('Jonas', 'Weber', 29, 120)] },
+  { name: 'Maya Lindqvist', slug: 'lindqvist', phone: '555-0117', billsNextCycle: true, members: [adult('Maya', 'Lindqvist', 41, 90)] },
 ];
 const memberTags: Readonly<Record<string, string>> = { 'Competition team': '#dc2626', 'Founding member': '#ca8a04', 'Needs follow-up': '#2563eb' };
 /** The owner and coach profiles link to the gym's first owner (or admin) and coach accounts when they have none yet. */

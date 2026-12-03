@@ -14,7 +14,7 @@ describe('demo billing seed reruns', { timeout: 90_000 }, () => {
     await f.seed.run(f.context); const before = await snapshot(f.gymId);
     f.clock.advance(32 * 86_400_000); await f.seed.run(f.context);
     expect(await snapshot(f.gymId)).toEqual(before); expect(await snapshot(other.gymId)).toEqual(otherBefore);
-    expect(f.gateway.createCustomer).toHaveBeenCalledTimes(14); expect(f.gateway.seedCard).toHaveBeenCalledTimes(14);
+    expect(f.gateway.createCustomer).toHaveBeenCalledTimes(17); expect(f.gateway.seedCard).toHaveBeenCalledTimes(17);
     const customer = createCustomersService({ scope: db.forGym, clock: f.clock, paymentsFor: async () => f.gateway.payments });
     await expect(customer.ensureCustomer(f.gymId, otherBefore.households[0]!.id)).rejects.toMatchObject({ code: 'not_found' });
     f.gateway.payments.seedCustomer({ id: 'cus_foreign', email: 'foreign@example.invalid', gymId: other.gymId });

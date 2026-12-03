@@ -3,8 +3,8 @@
 
 `createSeeds({ uploadsFor, clock?, scope? })` in `demo/seed/index.ts` registers
 `waiversSeed` immediately after members. Its step ID is `waivers`. It creates a fictional participation
-waiver, signed by Marcus Rivera and Elena Petrova, and by Daniel Chen as Ava's
-guardian. Other seeded members remain unsigned. All writes go through the waiver
+waiver, signed by Marcus Rivera, Elena Petrova, Rosa Delgado, Jonas Weber and Maya
+Lindqvist, and by Daniel Chen as Ava's guardian. Other seeded members remain unsigned. All writes go through the waiver
 service with the system actor; signatures use an obviously synthetic scribble.
 Retries reuse the template and existing signed records.
 

@@ -18,11 +18,15 @@ it('seeds signed and unsigned members, including a guardian, with retries and is
   await membersSeed({ scope: db.forGym, clock, pinSecret: null }).run(context);
   const step = waiversSeed(options); await step.run(context); await step.run(context);
   const service = createWaiversService(options), signatures = await service.listSignatures(gymId);
-  expect(signatures.pagination.total).toBe(3);
+  expect(signatures.pagination.total).toBe(6);
   expect((await service.listTemplates(gymId)).pagination.total).toBe(1);
   expect((await service.listSignatures(other)).data).toEqual([]);
   expect((await service.listTemplates(other)).data).toEqual([]);
   const snapshots = signatures.data.map(r => readSnapshot(r.snapshot, r.snapshotHash));
   expect(snapshots.find(s => s.member.firstName === 'Ava')?.signer).toEqual({ kind: 'guardian', name: 'Daniel Chen', relationship: 'Parent' });
-  expect((await uploads.list()).filter(r => r.contentType === 'image/png')).toHaveLength(3);
+  const [template] = (await service.listTemplates(gymId)).data;
+  for (const lastName of ['Delgado', 'Weber', 'Lindqvist'])
+    expect(snapshots.filter(s => s.member.lastName === lastName)).toHaveLength(1);
+  expect(signatures.data.every(r => r.templateId === template!.id && readSnapshot(r.snapshot, r.snapshotHash).template.version === template!.version)).toBe(true);
+  expect((await uploads.list()).filter(r => r.contentType === 'image/png')).toHaveLength(6);
 }, 60_000);

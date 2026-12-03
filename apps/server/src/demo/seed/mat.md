@@ -9,7 +9,7 @@ send no email and write no upload, so they are safe in demo mode and as the deve
 
 ## What a sandbox gets
 
-* **Members:** 14 households (families with children and single adults), 22 fictional members
+* **Members:** 17 households (families with children and single adults), 24 fictional members
   with mixed statuses (active, trial, prospect, frozen, cancelled), emergency contacts, member
   tags, and one medical note. Contact details use the reserved `example.invalid` domain and
   555-01xx numbers. Join dates are backdated by giving the services a seed-local clock.
@@ -26,7 +26,9 @@ send no email and write no upload, so they are safe in demo mode and as the deve
   time-at-rank criteria (the gym can edit them). Ranks that already have criteria are untouched.
 * **History:** promotion history in the pack's adult and kids programs, and four weeks of class
   and open-mat attendance (kiosk and coach sources, recorded at check-in time). With these
-  criteria five members are promotion-ready and two haven't been seen for 14+ days.
+  criteria five members are promotion-ready and two haven't been seen for 14+ days. Three adults
+  (Rosa Delgado, Jonas Weber, Maya Lindqvist) get no history here; the displays seed records
+  their visits of the current week.
 
 ## Retries
 

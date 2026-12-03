@@ -75,8 +75,8 @@ A pool gym waits up to a day, so it may have been seeded last week. Just before
 one is handed out or becomes the showcase, the pool tops up its sample check-ins
 for the current week (`topUpBoardCheckIns`, `demo.displays_topped_up`). It
 writes only a gym still in the pool or claimed and not yet handed out, and adds
-nothing when the week already has its check-ins. A failure is logged
-(`demo.top_up_failed`) and the gym is shown anyway.
+nothing when the seed or an earlier top-up already filled the current week. A
+failure is logged (`demo.top_up_failed`) and the gym is shown anyway.
 
 Each seed records the running release (`seedRevision`, the version and commit
 `createDemoRuntime` passes to the service) when the gym becomes ready. A ready
@@ -321,7 +321,8 @@ boundary inside a sandbox.
 The [mat seed guide](seed/mat.md) describes the sample households, schedule and
 promotion history; the [portal seed guide](seed/portal.md) describes the student's
 portal and the full demo walkthrough. Seeded households use kiosk PIN **2468**. On the kiosk, choose **Name and PIN**, then search by a **full
-member name**, for example **Marcus Rivera**, then enter that PIN. A broad search
+member name**, for example **Marcus Rivera** or **Elena Petrova** (an open-mat check-in of either adds to
+their weekly leaderboard count), then enter that PIN. A broad search
 such as "family" or "Ma" can match several households; the kiosk refuses ambiguous
 matches. Staff can find other sample members' full names in the members page.
 
@@ -405,8 +406,9 @@ Runtime and shared composition use these exports:
   The private lesson booking seed (`seed/private-bookings.ts`) adds two lesson packs through the pack catalog, sells
   the first to the one-click student, records it paid in cash and grants its credits, then books sample lessons as
   staff, each two days before it starts: the student's past and upcoming lessons with a credit (one the gym cancels,
-  returning its credit), other members' at the gym (a past one's invoice paid in cash, an upcoming one's left
-  open). Past lessons are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
+  returning its credit), other members' at the gym (past ones' invoices paid in cash, upcoming ones' left open; no
+  upcoming one is a sample kiosk member's, whose household the kiosk would refuse once it fell overdue). Past lessons
+  are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
   It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
   are the only ones a sandbox without the shared test account has.
   The displays seed (`seed/displays.ts`) runs last and once (`demo.displays_seeded`), so an owner's later changes are
@@ -414,12 +416,15 @@ Runtime and shared composition use these exports:
   (5 × 5:00, 1:00 rest, 10 s get-ready, 30 s warning) and **Tabata** (8 × 0:20, 0:10 rest) timers and three documents:
   a text student creed, a gym rules PDF rendered at seed time and a poster image
   (`assets/demo/display-poster.png`), both stored through the trusted seed upload resolver and checked like a
-  manager's upload. It adds three one-adult households, hides one seeded adult (Kenji Watanabe) from the
+  manager's upload. It hides one seeded adult (Kenji Watanabe) from the
   leaderboard, and records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
-  earlier that day, so ten adults fill the board with one tie, whatever the day. The check-ins are written directly,
+  earlier that day, so ten adults fill the board with one tie, whatever the day. Two of the adults, **Marcus Rivera**
+  and **Elena Petrova**, are free to check in at the kiosk: none of these open-mat check-ins of theirs is dated today
+  (on a Monday they get none, and stay below the ten places). A gym counts one open-mat visit per member a day, so a
+  visitor's open-mat check-in of either adds a visit to their count for the week. The check-ins are written directly,
   several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
-  shown the next gets the new week's check-ins the same way just before it is shown (above). A private copy still in
-  use when a new week starts is left as it is.
+  shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that
+  week gets no more. A private copy still in use when a new week starts is left as it is.
   The SMS seed enables the sample gym's SMS switch, gives three active members
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending

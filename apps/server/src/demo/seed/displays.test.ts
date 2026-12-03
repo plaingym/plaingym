@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, lte } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, auditEvents, households, members } from '@plaingym/db';
+import { attendances, auditEvents, households, kioskDevices, members } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
 import { createDisplayDocumentService } from '../../areas/displays/documents.js';
 import { adultBornOnOrBefore, createLeaderboardQuery, createLeaderboardSettingsService, leaderboardSources } from '../../areas/displays/leaderboard.js';
 import { createDisplayLinkService } from '../../areas/displays/link.js';
+import { createKioskCheckin } from '../../areas/kiosk/standing/checkin.js';
 import { createTimerService } from '../../areas/timers/service.js';
 import { TestClock } from '../../core/clock.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { createDemoPool } from '../pool.js';
 import { demoUploads } from '../uploads.js';
-import { checkInTimes, demoBoardCounts, demoCreed, demoHiddenMember, demoPoster, demoRules, demoTimers, displaysSeed, displaysSeeded,
-  displaysToppedUp, topUpBoardCheckIns } from './displays.js';
+import { checkInTimes, demoBoardCounts, demoCreed, demoHiddenMember, demoKioskMembers, demoPoster, demoRules, demoTimers, displaysSeed,
+  displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
+import { demoPin, memberKey } from './members.js';
 import { matHarness } from './mat.fixture.test-helper.js';
 import { baseEnv, pinKey, portalFixture } from './portal.fixture.test-helper.js';
 
@@ -38,8 +40,13 @@ async function expectFullBoard(gymId: string, now: Date) {
   expect(entries.map((entry) => `${entry.firstName} ${entry.lastInitial}`)).not.toContain('Kenji W.');
   const week = await weekCheckIns(gymId, now);
   expect(week.filter((row) => row.visit.occurredAt > now)).toEqual([]);
-  const adultsBorn = adultBornOnOrBefore(localDate(now, 'UTC'));
-  expect(new Set(week.filter((row) => row.member.dateOfBirth! <= adultsBorn).map((row) => row.member.id)).size).toBeGreaterThanOrEqual(12);
+  const today = localDate(now, 'UTC'), adultsBorn = adultBornOnOrBefore(today);
+  // The board, the hidden adult and the two below it; on a Monday the kiosk members may have nothing yet.
+  expect(new Set(week.filter((row) => row.member.dateOfBirth! <= adultsBorn).map((row) => row.member.id)).size)
+    .toBeGreaterThanOrEqual(today === startOfWeek(today) ? 11 : 13);
+  // A visitor's kiosk check-in of these adults still counts today: the seed writes no open-mat visit of theirs today.
+  expect(week.filter((row) => demoKioskMembers.includes(memberKey(row.member)) && row.visit.sessionId === null
+    && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
   // The hidden adult checks in as often as the best of the board and is still left off it.
   const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
   expect(hidden[0]!.member.leaderboardHidden).toBe(true);
@@ -85,7 +92,7 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
   it('fits the week\'s check-ins into the first minutes of a Monday', async () => {
     const clock = new TestClock('2026-11-30T00:05:00Z');
     const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
-    await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files, pinSecret: async () => pinKey }).run(context(gymId));
+    await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files }).run(context(gymId));
     const week = await expectFullBoard(gymId, now);
     expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC')))).toEqual(new Set(['2026-11-30']));
     expect((await board(gymId, now)).entries[0]!.count).toBe(demoBoardCounts[0]);
@@ -94,7 +101,7 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
   it('resumes an interrupted run without repeating anything, then keeps the owner\'s later changes', async () => {
     const clock = new TestClock('2026-12-02T14:00:00Z');
     const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
-    const options = { scope: db.forGym, clock, uploadsFor: async () => files, pinSecret: async () => pinKey };
+    const options = { scope: db.forGym, clock, uploadsFor: async () => files };
     const crash = new Error('Interrupted before the check-ins committed');
     const interrupted = displaysSeed({ ...options, scope: (id, run) => db.forGym(id, async (tx) => {
       const result = await run(tx);
@@ -108,7 +115,7 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
     const before = await counted();
     await expect(interrupted.run(context(gymId))).rejects.toBe(crash);
     const partial = await counted();
-    expect(partial).toEqual({ households: before.households + 3, members: before.members + 3, checkIns: before.checkIns });
+    expect(partial).toEqual(before);
     const link = createDisplayLinkService({ scope: db.forGym, clock }), timers = createTimerService({ scope: db.forGym, clock });
     const first = await link.read(gymId);
 
@@ -174,6 +181,45 @@ describe('demo gyms seeded one week and shown the next', { timeout: 120_000 }, (
     expect(await topUps(gymId)).toHaveLength(1);
     await topUpBoardCheckIns(gymId, { scope: db.forGym, clock: new TestClock('2026-12-15T09:00:00Z') });
     expect(await topUps(gymId)).toHaveLength(1);
+  });
+});
+
+describe('a visitor checking in at the demo kiosk', { timeout: 120_000 }, () => {
+  /** A private copy seeded at `at`, or a waiting gym seeded at `seededAt` and topped up at `at`. */
+  async function gymAt(at: string, seededAt?: string) {
+    const clock = new TestClock(seededAt ?? at), demo = portalFixture(db, false, clock);
+    if (!seededAt) return { clock, gymId: (await demo.service.create()).gymId };
+    const { gymId } = await demo.service.reserve('pool');
+    await demo.service.prepare(gymId);
+    clock.advance(Date.parse(at) - Date.parse(seededAt));
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    return { clock, gymId };
+  }
+
+  it.each([
+    ['a new gym on a Monday', '2026-11-30T12:00:00Z', undefined],
+    ['a new gym on a Sunday', '2026-12-06T20:00:00Z', undefined],
+    ['a topped-up gym on a Monday', '2026-12-07T12:00:00Z', '2026-12-06T20:00:00Z'],
+    ['a topped-up gym on a Sunday', '2026-12-06T20:00:00Z', '2026-11-29T20:00:00Z'],
+  ])('raises each sample kiosk member\'s count in %s', async (_name, at, seededAt) => {
+    const { clock, gymId } = await gymAt(at, seededAt), now = clock.now();
+    const week = await expectFullBoard(gymId, now);
+    const kiosk = createKioskCheckin({ scope: db.forGym, clock, pinSecret: async () => pinKey });
+    const everyone = await db.forGym(gymId, (tx) => tx.select().from(members));
+    const [device] = await db.forGym(gymId, (tx) => tx.select().from(kioskDevices));
+    for (const name of demoKioskMembers) {
+      const member = everyone.find((row) => memberKey(row) === name)!;
+      const before = week.filter((row) => row.member.id === member.id).length;
+      const [result] = await kiosk.checkin(gymId, device!.id, { name, pin: demoPin, checkins: [{ memberId: member.id, sessionId: null }] });
+      expect(result!.status).toBe('checked_in');
+      expect((await weekCheckIns(gymId, now)).filter((row) => row.member.id === member.id)).toHaveLength(before + 1);
+    }
+  });
+
+  it('adds nothing to a gym already filled earlier in the same week', async () => {
+    const { clock, gymId } = await gymAt('2026-12-08T12:00:00Z', '2026-12-07T12:00:00Z');
+    expect(await db.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, displaysToppedUp)))).toEqual([]);
+    expect((await board(gymId, clock.now())).entries.map((entry) => entry.place)).toEqual(places);
   });
 });
 

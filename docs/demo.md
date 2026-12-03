@@ -70,7 +70,9 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   links use your current session; as anyone else, **Gym admin** and **Demo outbox**
   sign you in as the owner, and **Member portal** signs you in as the student if your
   session has no member access. The sample kiosk members check in by full name and PIN `2468`. The
-  kiosk's name search shows one.
+  kiosk's name search shows one. An open-mat check-in (one without a class) of **Marcus Rivera** or
+  **Elena Petrova** adds to their count on this week's leaderboard: the sample open-mat check-ins
+  skip both on the day they are added.
 * **No outside effects.** Emails and texts are captured in an in-app **outbox** the owner
   and admins can read. On a private copy's `/login` page, **Open my sign-in link**
   opens the link sent to the address you entered after choosing **Email me a

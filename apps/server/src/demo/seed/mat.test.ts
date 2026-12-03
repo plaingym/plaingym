@@ -49,7 +49,8 @@ describe('demo mat seed', { timeout: 60_000 }, () => {
     const view = await dashboard(f.time).get({ gymId: sandbox.gymId, roles: ['owner'], clock: f.time });
     const named = (list: readonly { firstName: string; lastName: string }[]) => list.map((row) => `${row.firstName} ${row.lastName}`).sort();
     expect(named(widget(view.data.widgets, 'promotion_ready').members)).toEqual(['Ava Chen', 'Leo Becker', 'Marcus Rivera', 'Sofia Rivera', 'Tom Becker']);
-    expect(named(widget(view.data.widgets, 'not_seen').members)).toEqual(["Grace O'Neill", 'Owen Murphy']);
+    // The leaderboard's extra adults get their visits from the displays seed, which these steps leave out.
+    expect(named(widget(view.data.widgets, 'not_seen').members)).toEqual(["Grace O'Neill", 'Jonas Weber', 'Maya Lindqvist', 'Owen Murphy', 'Rosa Delgado']);
     expect(widget(view.data.widgets, 'active_members').count).toBe(seeded.filter((row) => row.status === 'active').length + 1);
   }, 90_000);
 

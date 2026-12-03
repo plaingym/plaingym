@@ -15,7 +15,7 @@ describe('demo billing seed after a lost provider response', { timeout: 90_000 }
     expect((await snapshot(db, f.gymId)).gym.billingEnabled).toBe(false);
     await f.seed.run(f.context);
     expect((await f.gateway.payments.findCustomerByEmail('rivera@example.invalid'))).toHaveLength(1);
-    expect((await snapshot(db, f.gymId)).cards).toHaveLength(14);
+    expect((await snapshot(db, f.gymId)).cards).toHaveLength(17);
   });
 
   it('resumes after a saved card response is lost, preserving the seed calendar across midnight', async () => {
@@ -25,7 +25,7 @@ describe('demo billing seed after a lost provider response', { timeout: 90_000 }
     await expect(f.seed.run(f.context)).rejects.toThrow(/Card response lost/);
     f.clock.advance(9 * 60 * 60 * 1000); await f.seed.run(f.context);
     const rows = await snapshot(db, f.gymId);
-    expect(rows.cards).toHaveLength(14);
+    expect(rows.cards).toHaveLength(17);
     expect(rows.invoices.filter(row => row.status === 'past_due').map(row => row.dueOn)).toEqual(['2026-10-23', '2026-10-23']);
   });
 

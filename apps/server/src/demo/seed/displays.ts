@@ -12,24 +12,22 @@ import { createDisplayDocumentService, type DisplayDocumentUploads } from '../..
 import { adultBornOnOrBefore, createLeaderboardSettingsService, leaderboardSources, leaderboardStatuses } from '../../areas/displays/leaderboard.js';
 import { createDisplayLinkService } from '../../areas/displays/link.js';
 import { createMembersService } from '../../areas/members/members.js';
-import type { HouseholdPinSecret } from '../../areas/members/pin.js';
 import { createTimerService } from '../../areas/timers/service.js';
 import { renderPdf } from '../../infra/pdf/index.js';
 import { sandboxSettings } from '../config.js';
-import { day, demoPin, environmentPinSecret, findDemoMembers, findHousehold, householdEmail, memberKey, settableClock, type DemoHousehold } from './members.js';
+import { findDemoMembers, memberKey, settableClock } from './members.js';
 import type { SeedStep } from './index.js';
 
 export const displaysSeeded = 'demo.displays_seeded';
 export const displaysToppedUp = 'demo.displays_topped_up';
 
-/** Added by this step: more adults, so the weekly leaderboard has ten places to fill and a couple of people just below it. */
-export const demoBoardHouseholds: readonly DemoHousehold[] = [
-  { name: 'Rosa Delgado', slug: 'delgado', phone: '555-0115', members: [{ firstName: 'Rosa', lastName: 'Delgado', age: 34, status: 'active', joinedDaysAgo: 200 }] },
-  { name: 'Jonas Weber', slug: 'weber', phone: '555-0116', members: [{ firstName: 'Jonas', lastName: 'Weber', age: 29, status: 'active', joinedDaysAgo: 120 }] },
-  { name: 'Maya Lindqvist', slug: 'lindqvist', phone: '555-0117', members: [{ firstName: 'Maya', lastName: 'Lindqvist', age: 41, status: 'active', joinedDaysAgo: 90 }] },
-];
 /** This adult asked to be left off the leaderboard, however often they check in. */
 export const demoHiddenMember = 'Kenji Watanabe';
+/**
+ * Adults a visitor can check in at the kiosk and see the leaderboard move: this step never dates their check-ins today,
+ * as a gym counts one open-mat visit per member a day. On a Monday they therefore get none.
+ */
+export const demoKioskMembers: readonly string[] = ['Marcus Rivera', 'Elena Petrova'];
 /** The adults this step checks in this week, in the order they are preferred when their earlier visits are equal. */
 export const demoBoardRoster = [
   'Marcus Rivera', 'Tobi Adeyemi', 'Sofia Rivera', 'Tom Becker', 'Rosa Delgado', 'Aisha Khan', 'Daniel Chen', 'Jonas Weber',
@@ -94,14 +92,13 @@ export function checkInTimes(from: Date, now: Date, count: number, timezone: str
 
 export interface DisplaysSeedOptions {
   readonly scope?: typeof forGym; readonly clock?: Clock; readonly uploadsFor?: DisplayDocumentUploads;
-  readonly pinSecret?: HouseholdPinSecret | null;
 }
 
 /**
  * Shows off the gym's displays: the display link, the leaderboard (on, without members under 18), two round timers,
- * three documents, a few more adult members, one adult who hides from the leaderboard, and this week's check-ins up to
- * the time of the seed. It runs once; a retry after an interruption adds only what is missing, and an owner's later
- * changes are kept. Documents go through the same checks as a manager's upload, with the seed's own upload resolver.
+ * three documents, one adult who hides from the leaderboard, and this week's check-ins of the sample members up to the
+ * time of the seed. It runs once; a retry after an interruption adds only what is missing, and an owner's later changes
+ * are kept. Documents go through the same checks as a manager's upload, with the seed's own upload resolver.
  */
 export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
   const scope = options.scope ?? forGym;
@@ -118,11 +115,10 @@ export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
     await seedTimers(scope, now, actor);
     await seedDocuments({ ...options, scope }, now, actor);
 
-    const pinSecret = options.pinSecret === undefined ? environmentPinSecret(scope) : options.pinSecret;
-    const found = await seedBoardMembers(scope, now, context.timezone, pinSecret, actor);
+    const people = createMembersService({ scope, clock }), found = await findDemoMembers(people, gymId);
     const hidden = found.get(demoHiddenMember);
     if (hidden && !hidden.leaderboardHidden)
-      await createMembersService({ scope, clock }).changeMemberLeaderboardHidden(actor, hidden.id, { hidden: true, revision: hidden.revision });
+      await people.changeMemberLeaderboardHidden(actor, hidden.id, { hidden: true, revision: hidden.revision });
 
     await scope(gymId, async (tx) => {
       // The gym row is locked so two runs of this step can't both add the week's check-ins.
@@ -138,8 +134,8 @@ export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
 /**
  * Brings the leaderboard of a seeded demo gym into the week of `now`: a gym can wait to be handed out into a week
  * after the one it was seeded in. Only a gym still waiting (in the pool, or claimed and not yet handed out) is written,
- * so no visitor's changes are met and the shared showcase stays read-only. It adds nothing to a gym whose week already
- * has its check-ins, or to one seeded without the displays.
+ * so no visitor's changes are met and the shared showcase stays read-only. It adds nothing to a gym the seed or an
+ * earlier top-up has already filled this week, or to one seeded without the displays.
  */
 export async function topUpBoardCheckIns(gymId: string, options: { scope?: typeof forGym; clock?: Clock } = {}): Promise<void> {
   const scope = options.scope ?? forGym;
@@ -148,6 +144,10 @@ export async function topUpBoardCheckIns(gymId: string, options: { scope?: typeo
     const kind = sandboxSettings(gym?.settings)?.kind;
     if (!gym || (kind !== 'pool' && kind !== 'queued') || !(await displaysWereSeeded(tx, gymId))) return;
     const now = (options.clock ?? defaultClock).now();
+    const weekStart = localMidnight(startOfWeek(localDate(now, gym.timezone)), gym.timezone);
+    const [filled] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+      inArray(auditEvents.action, [displaysSeeded, displaysToppedUp]), gte(auditEvents.occurredAt, weekStart))).limit(1);
+    if (filled) return;
     // Nobody has used this gym yet, so its members are the seed's own; the earliest of a name is kept.
     const rows = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName }).from(members)
       .where(eq(members.gymId, gymId)).orderBy(desc(members.createdAt));
@@ -163,9 +163,9 @@ async function displaysWereSeeded(tx: Transaction, gymId: string) {
 }
 
 /**
- * Adds the open-mat check-ins the week of `now` still lacks, up to `now`, so the leaderboard shows the roster in the
- * order of `demoBoardCounts` with the hidden adult left off. Visits already recorded count towards them. `ids` names
- * the seeded members. Returns how many check-ins it added.
+ * Adds the open-mat check-ins the week of `now` still lacks, up to `now` (up to yesterday for `demoKioskMembers`), so
+ * the leaderboard shows the roster in the order of `demoBoardCounts` with the hidden adult left off. Visits already
+ * recorded count towards them. `ids` names the seeded members. Returns how many check-ins it added.
  */
 async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone: string; now: Date }, ids: ReadonlyMap<string, string>) {
   const { gymId, timezone, now } = week, today = localDate(now, timezone), weekStart = localMidnight(startOfWeek(today), timezone);
@@ -176,11 +176,17 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
   const everyone = await tx.select({ id: members.id, status: members.status, dateOfBirth: members.dateOfBirth, createdAt: members.createdAt })
     .from(members).where(eq(members.gymId, gymId));
   const rows = new Map(everyone.map((row) => [row.id, row]));
+  const yesterdayEnd = new Date(localMidnight(today, timezone).getTime() - 1);
+  /** The member and the times this week their check-ins can be placed in; nothing when there are none. */
   const attending = (name: string) => {
     const row = rows.get(ids.get(name) ?? '');
-    return row ? { row, earlier: earlier.get(row.id) ?? 0 } : undefined;
+    if (!row) return undefined;
+    const from = row.createdAt > weekStart && row.createdAt <= now ? row.createdAt : weekStart;
+    const until = demoKioskMembers.includes(name) ? yesterdayEnd : now;
+    return from <= until ? { row, from, until, earlier: earlier.get(row.id) ?? 0 } : undefined;
   };
-  // Those already seen most this week take the higher places; the sort keeps the roster's order between equals.
+  // Those already seen most this week take the higher places; the sort keeps the roster's order between equals. A
+  // kiosk member with no day to fill (on a Monday) is left out, and stays below the board like any other member.
   const roster = demoBoardRoster.flatMap((name) => attending(name) ?? []).sort((a, b) => b.earlier - a.earlier);
   const listed = new Set([...roster.map(({ row }) => row.id), ids.get(demoHiddenMember)]);
   // Every target is raised by the same amount until nobody's earlier visits break the order, on the roster or off it.
@@ -194,13 +200,11 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
   const absent = attending(demoHiddenMember);
   // The hidden adult trains as much as the second place, and is still left off.
   if (absent) targets.push({ ...absent, target: Math.max(absent.earlier, demoBoardCounts[1] + raise) });
-  const added = targets.flatMap((entry, phase) => {
-    const from = entry.row.createdAt > weekStart && entry.row.createdAt <= now ? entry.row.createdAt : weekStart;
-    return checkInTimes(from, now, entry.target - entry.earlier, timezone, phase).map((occurredAt, index) => ({
+  const added = targets.flatMap((entry, phase) =>
+    checkInTimes(entry.from, entry.until, entry.target - entry.earlier, timezone, phase).map((occurredAt, index) => ({
       id: uuidv7(occurredAt.getTime()), gymId, createdAt: now, memberId: entry.row.id, sessionId: null, programId: null,
       occurredAt, source: index % 4 === 3 ? 'coach' : 'kiosk', sourceKey: null, kind: 'open_mat',
-    }));
-  });
+    })));
   if (added.length) await tx.insert(attendances).values(added);
   return added.length;
 }
@@ -229,26 +233,4 @@ async function seedDocuments(options: DisplaysSeedOptions & { scope: typeof forG
     blocks: [{ kind: 'text', text: demoRules.title, size: 22 },
       ...demoRules.rules.map((rule, index) => ({ kind: 'text' as const, text: `${index + 1}. ${rule}`, size: 14 }))] }));
   await addFile('image', demoPoster.title, async () => new Uint8Array(await readFile(demoDisplayPosterUrl)));
-}
-
-/** The seeded members by name, after adding this step's own households where they are missing. */
-async function seedBoardMembers(scope: typeof forGym, now: Date, timezone: string, pinSecret: HouseholdPinSecret | null, actor: MutationContext) {
-  const joined = settableClock(now), service = createMembersService({ scope, clock: joined, ...(pinSecret ? { pinSecret } : {}) });
-  const today = localDate(now, timezone), found = await findDemoMembers(service, actor.gymId);
-  for (const home of demoBoardHouseholds) {
-    const person = home.members[0]!;
-    joined.set(now.getTime() - person.joinedDaysAgo * day);
-    let household = await findHousehold(service, actor.gymId, home);
-    household ??= await service.createHousehold(actor, { name: home.name, email: householdEmail(home), phone: home.phone,
-      address: { city: 'Riverside', countryCode: 'US' } });
-    // Also for a household an interrupted run created without getting as far as its PIN.
-    if (pinSecret && !household.pinSet) household = (await service.setHouseholdPin(actor, household.id, { pin: demoPin, revision: household.revision })).data;
-    const existing = (await service.listMembers(actor.gymId, { limit: 100, offset: 0, householdId: household.id })).data
-      .find((row) => memberKey(row) === memberKey(person));
-    found.set(memberKey(person), existing ?? await service.createMember(actor, { householdId: household.id, firstName: person.firstName,
-      lastName: person.lastName, status: person.status, dateOfBirth: addDays(today, -(person.age * 365 + person.joinedDaysAgo % 200)),
-      email: `${person.firstName.toLowerCase()}.${home.slug}@example.invalid`, phone: home.phone,
-      emergencyContacts: [{ name: 'Sam Doe', relationship: 'Partner', phone: '555-0199', email: null }] }));
-  }
-  return found;
 }

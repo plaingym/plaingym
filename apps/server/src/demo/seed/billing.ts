@@ -6,7 +6,7 @@ import { clock as defaultClock, type Clock } from '../../core/clock.js';
 import { createCatalogService } from '../../areas/billing/catalog.js';
 import { createCustomersService } from '../../areas/billing/customers.js';
 import { createMembershipService } from '../../areas/billing/memberships.js';
-import { previousBillingDate } from '../../areas/billing/invoicing/index.js';
+import { nextBillingDate, previousBillingDate } from '../../areas/billing/invoicing/index.js';
 import { createChargeRunner } from '../../areas/billing/runner/index.js';
 import { nextRetryDeadline } from '../../areas/billing/runner/eligibility.js';
 import { audit, generateCycle, system } from '../../areas/billing/runner/store.js';
@@ -98,8 +98,9 @@ export function billingSeed(options: {
             const plan = plans.get(home.slug === 'petrova' ? demoPlans[2].name : person.age < 18 ? demoPlans[1].name : demoPlans[0].name)!;
             const trial = person.status === 'trial', pending = person.status === 'prospect';
             at.set(zonedInstant(trial || pending ? today : startsOn, '12:00', gym.timezone, { gap: 'shift' })!);
+            const firstDue = home.billsNextCycle ? nextBillingDate({ dueOn: calendar.dueOn, interval: 'monthly', billingDay }) : startsOn;
             membership = await lifecycle.assign(actor, { id: uuidv7(), householdId: household.id, memberId: member.id, planId: plan.id,
-              startsOn: trial || pending ? today : startsOn, nextDueOn: trial || pending ? addDays(today, 7) : startsOn,
+              startsOn: trial || pending ? today : startsOn, nextDueOn: trial || pending ? addDays(today, 7) : firstDue,
               initialStatus: trial ? 'trial' : pending ? 'pending' : 'active',
               ...(trial ? { trialEndsOn: addDays(today, 7) } : {}), firstPeriod: 'next_billing_date' });
           }

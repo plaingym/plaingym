@@ -53,8 +53,8 @@ it('fully seeds a demo sandbox, serves PDFs, permits bounded waiver images and b
     expect((await new Response(photo.stream).arrayBuffer()).byteLength).toBeGreaterThan(0);
     const service = configureWaivers({ scope: db.forGym, clock, uploadsFor: uploads.forGym });
     const copies = await service.listSignatures(gymId);
-    // Three sample members and the one-click student (portal seed).
-    expect(copies.pagination.total).toBe(4); expect((await service.listTemplates(gymId)).pagination.total).toBe(1);
+    // Six sample members and the one-click student (portal seed).
+    expect(copies.pagination.total).toBe(7); expect((await service.listTemplates(gymId)).pagination.total).toBe(1);
     const [owner] = await db.forGym(gymId, tx => tx.select().from(staffRoles).where(eq(staffRoles.role, 'owner')));
     const app = createApp({ clock, origin: sandbox.origin, skipSetup: true, authorize, contributions: areaContributions,
       resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
@@ -89,6 +89,6 @@ it('fully seeds a demo sandbox, serves PDFs, permits bounded waiver images and b
     expect(cli.stdout).toContain('Seed complete');
     expect((await website.settings(gymId)).photos).toEqual(site.photos);
     expect((await website.settings(gymId)).logoVersion).toBe(site.logoVersion);
-    expect((await createWaiversService({ scope: db.forGym, clock, uploadsFor: uploads.forGym }).listSignatures(gymId)).pagination.total).toBe(4);
+    expect((await createWaiversService({ scope: db.forGym, clock, uploadsFor: uploads.forGym }).listSignatures(gymId)).pagination.total).toBe(7);
   } finally { uploads.close(); await s3.close(); }
 }, 90_000);

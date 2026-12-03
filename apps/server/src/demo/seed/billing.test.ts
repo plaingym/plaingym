@@ -51,7 +51,14 @@ describe('demo billing seed', { timeout: 90_000 }, () => {
     expect(new Set(rows.memberships.map(row => row.status))).toEqual(new Set(['active', 'trial', 'pending', 'frozen', 'cancelled']));
     expect(rows.memberships.filter(row => row.status === 'active').every(row => row.nextDueOn > today)).toBe(true);
     expect(rows.memberships.find(row => row.interval === 'annual')?.anniversaryOn).toBe('2026-08-23');
-    expect(rows.households).toHaveLength(14); expect(rows.cards).toHaveLength(14);
+    expect(rows.households).toHaveLength(17); expect(rows.cards).toHaveLength(17);
+    // The leaderboard's extra adults train on a plan like everyone else.
+    for (const slug of ['delgado', 'weber', 'lindqvist']) {
+      const home = rows.households.find(row => row.email === `${slug}@example.invalid`)!;
+      expect(rows.memberships.filter(row => row.householdId === home.id).map(row => row.status)).toEqual(['active']);
+      // First billed next cycle: they add no invoice, and so no work for the gym's job worker.
+      expect(rows.invoices.filter(row => row.householdId === home.id)).toEqual([]);
+    }
     expect(rows.households.every(row => row.stripeCustomerId)).toBe(true);
     expect(rows.cards.every(row => row.isDefault && !row.revokedAt && row.processorCreatedAt)).toBe(true);
     expect(rows.cards.filter(row => row.last4 === '0341')).toHaveLength(2);
@@ -84,7 +91,7 @@ describe('demo billing seed', { timeout: 90_000 }, () => {
     const retryDays = rows.audit.filter(row => row.action === 'billing.transition.effect.created')
       .map(row => row.after as { kind: string; retryDay?: number }).filter(work => work.kind === 'retry').map(work => work.retryDay).sort();
     expect(retryDays).toEqual([3, 3, 7, 7]);
-    expect(f.gateway.createCustomer).toHaveBeenCalledTimes(14);
+    expect(f.gateway.createCustomer).toHaveBeenCalledTimes(17);
     for (const call of f.gateway.createCustomer.mock.calls) expect(call[0]).toMatchObject({
       householdId: expect.any(String), email: expect.stringMatching(/@example[.]invalid$/),
       idempotencyKey: expect.stringMatching(/^household:.*:customer$/),

@@ -42,7 +42,9 @@ describe('demo private lesson bookings seed', () => {
     expect(past.map(row => row.booking.status).sort()).toEqual(['attended', 'attended', 'no_show']);
     expect(past.filter(row => row.booking.payment === 'invoice').map(row => row.invoice)).toEqual(['paid', 'paid']);
     expect(upcoming.map(row => row.booking.status).sort()).toEqual(['cancelled', 'confirmed', 'confirmed', 'confirmed']);
-    expect(upcoming.filter(row => row.booking.payment === 'invoice').map(row => row.invoice)).toEqual(['open', 'open']);
+    // Neither is a sample kiosk member's: an open invoice soon falls overdue and sends the household to the front desk.
+    expect(upcoming.filter(row => row.booking.payment === 'invoice').map(row => [row.member, row.invoice]).sort())
+      .toEqual([['Aisha', 'open'], ['Daniel', 'open']]);
     expect(bookings.filter(row => row.booking.payment === 'credit').map(row => row.member)).toEqual(['Alex', 'Alex', 'Alex']);
   });
 
