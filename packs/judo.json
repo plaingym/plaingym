@@ -162,5 +162,16 @@
       "id": "tachi-waza",
       "name": "Tachi-waza"
     }
+  ],
+  "timerPresets": [
+    {
+      "id": "randori",
+      "name": "Randori",
+      "rounds": 4,
+      "roundSeconds": 240,
+      "restSeconds": 60,
+      "prepSeconds": 10,
+      "warningSeconds": 30
+    }
   ]
 }

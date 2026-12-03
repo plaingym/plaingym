@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { RoundTimer } from '@plaingym/shared/contracts';
+import type { RoundTimer, TimerPresetGroup } from '@plaingym/shared/contracts';
 import { TimersSettings } from './settings.js';
 import { formatClock, formatMinutes, parseClock } from './clock.js';
 
@@ -16,6 +16,14 @@ const idle = { status: 'idle', startedAt: null, elapsedMs: 0, revision: 1 } as c
 const timer = (changes: Partial<RoundTimer> = {}): RoundTimer => ({ id: '0198a2b1-0000-7000-8000-000000000001', name: 'BJJ rounds', rounds: 5, roundSeconds: 300,
   restSeconds: 60, prepSeconds: 10, warningSeconds: 30, publicKey: key, run: idle, revision: 1, createdAt: '2026-12-02T17:00:00.000Z', ...changes });
 let server: RoundTimer[];
+const presets: TimerPresetGroup[] = [
+  { packId: 'second', packName: 'Zeta classes', applied: true, presets: [
+    { id: 'tabata', name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 10, warningSeconds: 0 },
+    { id: 'long', name: 'Long block', rounds: 1, roundSeconds: 1200, restSeconds: 0, prepSeconds: 10, warningSeconds: 60 }] },
+  { packId: 'first', packName: 'Alpha classes', applied: false, presets: [
+    { id: 'tabata', name: 'Rounds', rounds: 5, roundSeconds: 180, restSeconds: 60, prepSeconds: 0, warningSeconds: 10 }] },
+];
+const reads = async (path: string) => reply(200, { data: path === '/api/timer-presets' ? presets : server });
 const clock = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const showcase = { error: { code: 'forbidden', details: { reason: ['demo_showcase_read_only'] } } };
 /** Fake timers don't reach Testing Library's waiting, so every wait here is an explicit `clock`. */
@@ -30,7 +38,7 @@ beforeEach(() => {
   vi.setSystemTime(start);
   server = [timer()];
   for (const mock of Object.values(client)) mock.mockReset();
-  client.GET.mockImplementation(async () => reply(200, { data: server }));
+  client.GET.mockImplementation(reads);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -161,6 +169,113 @@ describe('creating and editing', () => {
     expect(client.DELETE).toHaveBeenCalledWith('/api/timers/{id}', { params: { path: { id: server[0]!.id } }, body: { revision: 1 } });
     expect(screen.queryByRole('region', { name: 'BJJ rounds' })).toBeNull();
     expect(screen.getByText('Deleted BJJ rounds.')).toBeDefined();
+  });
+});
+
+describe('adding from a preset', () => {
+  const field = (dialog: HTMLElement, label: string | RegExp) => within(dialog).getByLabelText(label) as HTMLInputElement;
+  const values = (dialog: HTMLElement) => ['Name', 'Rounds', 'Round length', 'Rest between rounds', 'Get-ready countdown (seconds)', /^Warning before/]
+    .map((label) => field(dialog, label).value);
+  async function openNew() {
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: 'Add timer' }));
+    await clock(0);
+    const dialog = screen.getByRole('dialog');
+    return { user, dialog, picker: within(dialog).getByLabelText('Add from a preset') as HTMLSelectElement };
+  }
+  it('offers every preset in the new-timer form, grouped by pack in the order sent', async () => {
+    const { dialog, picker } = await openNew();
+    expect(client.GET).toHaveBeenCalledWith('/api/timer-presets');
+    const groups = [...picker.querySelectorAll('optgroup')].map((group) => [group.label, ...[...group.querySelectorAll('option')].map((option) => option.textContent)]);
+    expect(groups).toEqual([['Zeta classes', 'Tabata: 8 × 0:20, rest 0:10', 'Long block: 1 × 20:00'], ['Alpha classes', 'Rounds: 5 × 3:00, rest 1:00']]);
+    expect(picker.value).toBe('');
+    expect(values(dialog)).toEqual(['', '', '', '0:00', '0', '0']);
+  });
+  it('fills the form with the picked preset and saves it', async () => {
+    client.POST.mockResolvedValue(reply(201, { data: timer({ id: '0198a2b1-0000-7000-8000-0000000000aa', name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, warningSeconds: 0 }) }));
+    const { user, dialog, picker } = await openNew();
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    expect(values(dialog)).toEqual(['Tabata', '8', '0:20', '0:10', '10', '0']);
+    expect(client.POST).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(client.POST).toHaveBeenCalledWith('/api/timers', { body: { name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 10, warningSeconds: 0 } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Saved Tabata.')).toBeDefined();
+  });
+  it('saves what was changed after picking, and another pick replaces it', async () => {
+    client.POST.mockResolvedValue(reply(201, { data: timer({ id: '0198a2b1-0000-7000-8000-0000000000aa', name: 'Tabata' }) }));
+    const { user, dialog, picker } = await openNew();
+    await user.selectOptions(picker, 'Rounds: 5 × 3:00, rest 1:00');
+    expect(values(dialog)).toEqual(['Rounds', '5', '3:00', '1:00', '0', '10']);
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    await user.clear(field(dialog, 'Rounds')); await user.type(field(dialog, 'Rounds'), '6');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(client.POST).toHaveBeenCalledWith('/api/timers', { body: { name: 'Tabata', rounds: 6, roundSeconds: 20, restSeconds: 10, prepSeconds: 10, warningSeconds: 0 } });
+  });
+  it('goes back to the prompt after a pick, so the same preset restores its settings', async () => {
+    const { user, dialog, picker } = await openNew();
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    expect(picker.value).toBe('');
+    await user.clear(field(dialog, 'Rounds')); await user.type(field(dialog, 'Rounds'), '6');
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    expect(field(dialog, 'Rounds').value).toBe('8');
+  });
+  it('keeps telling of a refused save after another pick', async () => {
+    client.POST.mockResolvedValue(reply(409, { error: { code: 'conflict', details: { reason: ['timer_limit'] } } }));
+    const { user, dialog, picker } = await openNew();
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const refusal = within(dialog).getByRole('alert').textContent;
+    await user.selectOptions(picker, 'Long block: 1 × 20:00');
+    expect(within(dialog).getByRole('alert').textContent).toBe(refusal);
+  });
+  it('clears the marks on fields a pick replaces', async () => {
+    const { user, dialog, picker } = await openNew();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(field(dialog, 'Rounds').getAttribute('aria-invalid')).toBe('true');
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    expect(field(dialog, 'Rounds').getAttribute('aria-invalid')).toBeNull();
+    expect(client.POST).not.toHaveBeenCalled();
+  });
+  it('is not offered when editing', async () => {
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(within(screen.getByRole('dialog')).queryByLabelText('Add from a preset')).toBeNull();
+    expect(client.GET).not.toHaveBeenCalledWith('/api/timer-presets');
+  });
+  it('says so when the presets cannot be loaded, and the form still saves', async () => {
+    client.GET.mockImplementation(async (path: string) => path === '/api/timer-presets' ? reply(500, { error: { code: 'internal' } }) : reads(path));
+    client.POST.mockResolvedValue(reply(201, { data: timer({ id: '0198a2b1-0000-7000-8000-0000000000aa' }) }));
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: 'Add timer' }));
+    await clock(0);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/presets could not be loaded/)).toBeDefined();
+    await user.type(field(dialog, 'Name'), 'Open mat'); await user.type(field(dialog, 'Rounds'), '3'); await user.type(field(dialog, 'Round length'), '2:00');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(client.POST).toHaveBeenCalledTimes(1);
+  });
+  it('shows no picker when no pack has presets', async () => {
+    client.GET.mockImplementation(async (path: string) => reply(200, { data: path === '/api/timer-presets' ? [] : server }));
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: 'Add timer' }));
+    await clock(0);
+    expect(within(screen.getByRole('dialog')).queryByLabelText('Add from a preset')).toBeNull();
+  });
+  it('is refused like any timer write on the read-only showcase', async () => {
+    client.POST.mockResolvedValue(reply(403, showcase));
+    const { user, dialog, picker } = await openNew();
+    await user.selectOptions(picker, 'Tabata: 8 × 0:20, rest 0:10');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(client.POST).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Tabata' })).toBeNull();
+    expect(screen.queryByText('Saved Tabata.')).toBeNull();
+  });
+  it('tells of a one-round timer without a rest between rounds', async () => {
+    server = [timer({ rounds: 1, roundSeconds: 1200, restSeconds: 60 })];
+    await show();
+    expect(screen.getByText('1 round of 20:00')).toBeDefined();
   });
 });
 

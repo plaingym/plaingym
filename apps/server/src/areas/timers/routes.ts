@@ -5,6 +5,7 @@ import { AppError } from '@plaingym/shared';
 import { timerContracts } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { createTimerPresetService, type TimerPresetService } from './presets.js';
 import { routes as screenRoutes } from './screen.routes.js';
 import { createTimerService, type TimerService } from './service.js';
 
@@ -19,10 +20,12 @@ const json = <T extends z.ZodType>(status: 200 | 201, description: string, schem
   ({ [status]: { description, content: { 'application/json': { schema } } } }) as { [K in typeof status]: { description: string; content: { 'application/json': { schema: T } } } };
 const body = <T extends z.ZodType>(schema: T) => ({ body: { required: true, content: { 'application/json': { schema } } } });
 
-/** The staff timer API (`timerContracts`, under `timers.manage`): settings and run control from the admin. */
-export function createTimerRoutes(service: TimerService = createTimerService()): readonly RouteRegistration[] {
-  const { list, get, create, update, remove, run } = timerContracts;
+/** The staff timer API (`timerContracts`, under `timers.manage`): presets, settings and run control from the admin. */
+export function createTimerRoutes(service: TimerService = createTimerService(), presetService: TimerPresetService = createTimerPresetService()): readonly RouteRegistration[] {
+  const { presets, list, get, create, update, remove, run } = timerContracts;
   return [
+    route({ ...presets, responses: json(200, 'The content packs\' ready-made timers, the gym\'s applied packs first', presets.response) },
+      async (c) => c.json({ data: await presetService.list(staff(c).gymId) }, 200)),
     route({ ...list, responses: json(200, 'The gym\'s timers, oldest first', list.response) },
       async (c) => c.json({ data: await service.list(staff(c).gymId) }, 200)),
     route({ ...get, request: { params: get.params }, responses: json(200, 'The timer', get.response) },

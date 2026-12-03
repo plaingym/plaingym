@@ -1367,6 +1367,7 @@
   {"method": "PUT", "path": "/api/displays/document-order", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "GET", "path": "/api/displays/leaderboard", "permission": {"kind": "staff", "capability": "displays.manage"}},
   {"method": "PUT", "path": "/api/displays/leaderboard", "permission": {"kind": "staff", "capability": "displays.manage"}},
+  {"method": "GET", "path": "/api/timer-presets", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "GET", "path": "/api/timers", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "POST", "path": "/api/timers", "permission": {"kind": "staff", "capability": "timers.manage"}},
   {"method": "GET", "path": "/api/timers/{id}", "permission": {"kind": "staff", "capability": "timers.manage"}},

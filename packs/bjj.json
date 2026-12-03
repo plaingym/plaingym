@@ -271,5 +271,16 @@
       "id": "competition",
       "name": "Competition Training"
     }
+  ],
+  "timerPresets": [
+    {
+      "id": "rolling-rounds",
+      "name": "Rolling rounds",
+      "rounds": 5,
+      "roundSeconds": 300,
+      "restSeconds": 60,
+      "prepSeconds": 10,
+      "warningSeconds": 30
+    }
   ]
 }

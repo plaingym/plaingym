@@ -151,5 +151,16 @@
       "id": "kumite",
       "name": "Kumite"
     }
+  ],
+  "timerPresets": [
+    {
+      "id": "kumite",
+      "name": "Kumite",
+      "rounds": 3,
+      "roundSeconds": 120,
+      "restSeconds": 30,
+      "prepSeconds": 10,
+      "warningSeconds": 15
+    }
   ]
 }

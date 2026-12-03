@@ -32,5 +32,16 @@
       "id": "sparring",
       "name": "Sparring"
     }
+  ],
+  "timerPresets": [
+    {
+      "id": "rounds",
+      "name": "Rounds",
+      "rounds": 5,
+      "roundSeconds": 180,
+      "restSeconds": 120,
+      "prepSeconds": 10,
+      "warningSeconds": 10
+    }
   ]
 }

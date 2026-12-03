@@ -44,5 +44,34 @@
       "id": "open-gym",
       "name": "Open Gym"
     }
+  ],
+  "timerPresets": [
+    {
+      "id": "tabata",
+      "name": "Tabata",
+      "rounds": 8,
+      "roundSeconds": 20,
+      "restSeconds": 10,
+      "prepSeconds": 10,
+      "warningSeconds": 0
+    },
+    {
+      "id": "emom",
+      "name": "EMOM",
+      "rounds": 10,
+      "roundSeconds": 60,
+      "restSeconds": 0,
+      "prepSeconds": 10,
+      "warningSeconds": 10
+    },
+    {
+      "id": "amrap-20",
+      "name": "AMRAP 20",
+      "rounds": 1,
+      "roundSeconds": 1200,
+      "restSeconds": 0,
+      "prepSeconds": 10,
+      "warningSeconds": 60
+    }
   ]
 }

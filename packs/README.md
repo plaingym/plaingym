@@ -2,8 +2,15 @@
 # Discipline content packs
 
 These v1 JSON files provide editable starting points for rank systems, programs,
-and class tags. They contain original data assembled from public grading facts;
-they include no technique syllabus, promotion requirements, or copied curriculum.
+class tags, and round timers. They contain original data assembled from public grading facts and
+common round formats; they include no technique syllabus, promotion requirements, or copied curriculum.
+
+A pack may list `timerPresets`, ready-made round timers staff can start a new timer
+from in **Settings → Timers**. Each has an `id` unique in its pack, a `name`, the
+number of `rounds`, and in seconds `roundSeconds` (10 to 3600), `restSeconds` (0 to
+600), `prepSeconds` (the get-ready countdown, 0 to 60) and `warningSeconds` (0 to 60,
+shorter than the round), with at most 50 rounds. Presets are plain round and rest
+facts to edit, not a syllabus; applying a pack creates no timers.
 
 Ranks and sub-ranks appear in progression order. IDs are stable within each pack.
 A rank's base grade means no stripe or degree; its sub-ranks represent subsequent

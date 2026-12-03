@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoundTimerRequestSchema, roundTimerResponseSchema, type CreateRoundTimerRequest, type RoundTimer } from '@plaingym/shared/contracts';
 import { api, reasonsIn } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
@@ -16,9 +16,12 @@ type Field = 'name' | 'rounds' | 'roundSeconds' | 'restSeconds' | 'prepSeconds' 
 type Values = Record<Field, string>;
 const seconds = (value: string) => /^\d{1,3}$/.test(value.trim()) ? Number(value) : null;
 
-/** The form's text for a timer being edited; a new timer starts empty so the gym's own sport sets every number. */
-const initial = (timer?: RoundTimer): Values => timer ? { name: timer.name, rounds: String(timer.rounds), roundSeconds: formatMinutes(timer.roundSeconds),
-  restSeconds: formatMinutes(timer.restSeconds), prepSeconds: String(timer.prepSeconds), warningSeconds: String(timer.warningSeconds) }
+/** Settings as the form's text. */
+const valuesOf = (settings: CreateRoundTimerRequest): Values => ({ name: settings.name, rounds: String(settings.rounds),
+  roundSeconds: formatMinutes(settings.roundSeconds), restSeconds: formatMinutes(settings.restSeconds),
+  prepSeconds: String(settings.prepSeconds), warningSeconds: String(settings.warningSeconds) });
+/** The form's text for a timer being edited; a new timer starts empty so the gym sets every number. */
+const initial = (timer?: RoundTimer): Values => timer ? valuesOf(timer)
   : { name: '', rounds: '', roundSeconds: '', restSeconds: '0:00', prepSeconds: '0', warningSeconds: '0' };
 
 /** Reads the form's text as the settings, or the fields that don't read. */
@@ -40,18 +43,22 @@ export interface TimerFormProps {
   /** The timer changed elsewhere while this form was open: read the timers again. */
   readonly onStale: () => void;
   readonly onClose: () => void;
+  /** A new timer's choice of ready-made settings, shown above the fields: `fill` puts them in the form, still unsaved. */
+  readonly presets?: ((fill: (settings: CreateRoundTimerRequest) => void) => ReactNode) | undefined;
 }
 
 /**
  * Create or edit one timer. Saving an edit resets the timer's run, and the form says so.
  */
-export function TimerForm({ timer, onSaved, onStale, onClose }: TimerFormProps) {
+export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFormProps) {
   const id = useId();
   const [values, setValues] = useState(() => initial(timer));
   const [bad, setBad] = useState<Field[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'conflict' | 'limit' | 'error' | null>(null);
   const set = (field: Field) => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
+  // A pick replaces the fields, so their marks go; a refused save stays told until the next one, as when typing.
+  const fill = (settings: CreateRoundTimerRequest) => { setValues(valuesOf(settings)); setBad([]); };
   async function submit(event: FormEvent) {
     event.preventDefault();
     const { settings, bad: invalid } = settingsOf(values);
@@ -84,8 +91,7 @@ export function TimerForm({ timer, onSaved, onStale, onClose }: TimerFormProps) 
   </div>;
   return <Dialog title={text(timer ? 'editTitle' : 'newTitle')} closeLabel={text('close')} onClose={onClose} dismissible={!busy}>
     <form className="space-y-3" onSubmit={(event) => void submit(event)} noValidate>
-      {/* Room for "Add from a preset" above the fields. */}
-      <div data-slot="timer-presets" />
+      {!timer && presets?.(fill)}
       {error && <Alert variant="error" focusOnReveal>{text(error === 'conflict' ? 'saveConflict' : error === 'limit' ? 'limit' : 'saveError')}</Alert>}
       {timer && <Alert>{text('editResets')}</Alert>}
       {field('name', text('fieldName'), { inputMode: 'text' })}

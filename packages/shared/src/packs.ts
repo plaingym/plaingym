@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
+import { timerPresetSchema } from './contracts/timers.js';
 
 const id = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const named = { id, name: z.string().trim().min(1) };
@@ -18,6 +19,8 @@ export const contentPackSchema = z
     rankSystems: z.array(z.strictObject({ ...named, ranks: z.array(rank).min(1) })),
     programs: z.array(z.strictObject({ ...named, rankSystemId: id.optional() })),
     classTags: z.array(z.strictObject(named)),
+    /** Ready-made round timers a new timer can start from. Applying a pack creates none. */
+    timerPresets: z.array(timerPresetSchema).optional(),
   })
   .superRefine((pack, context) => {
     const unique = (items: readonly { id: string }[], path: (string | number)[]) => {
@@ -31,6 +34,7 @@ export const contentPackSchema = z
     unique(pack.rankSystems, ['rankSystems']);
     unique(pack.programs, ['programs']);
     unique(pack.classTags, ['classTags']);
+    unique(pack.timerPresets ?? [], ['timerPresets']);
     pack.rankSystems.forEach((system, index) => {
       unique(system.ranks, ['rankSystems', index, 'ranks']);
       system.ranks.forEach((item, i) =>

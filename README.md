@@ -186,8 +186,8 @@ updates with rollback, health checks, CSV import and export, and an optional gym
 </p>
 
 Nothing in the app assumes one martial art. [Content packs](packs/README.md) bring the
-rank systems for BJJ, judo and karate, and suggested programs and class tags for those
-and for Muay Thai and functional fitness.
+rank systems for BJJ, judo and karate, and suggested programs, class tags and round
+timer presets for those and for Muay Thai and functional fitness.
 
 ## Get started
 

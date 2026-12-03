@@ -54,7 +54,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `apps/web/` | The React app for `/admin`, `/portal`, `/kiosk`, `/setup` and `/login` (`apps/web/README.md`). |
 | `packages/db/` | Drizzle schema, generated migrations, the security SQL, and the only code that opens database connections (`packages/db/README.md`). |
 | `packages/shared/` | Zod contracts shared by server and web, the permission maps, time helpers and the registry types (`packages/shared/README.md`). |
-| `packs/` | Content packs: rank systems, suggested programs and class tags, as versioned JSON (`packs/README.md`). |
+| `packs/` | Content packs: rank systems, suggested programs, class tags and round timer presets, as versioned JSON (`packs/README.md`). |
 | `locales/` | Translation catalogs, validated by `pnpm generate`. |
 | `deploy/` | Dockerfile, Compose file, Caddyfile, installer and updater (`deploy/README.md`). |
 | `e2e/` | Browser tests against the production image, and the VM test fixture (`e2e/README.md`). |

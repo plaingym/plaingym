@@ -26,6 +26,13 @@ const warningInRound = { check: (value: { warningSeconds: number; roundSeconds: 
   issue: { path: ['warningSeconds'], message: 'The warning must be shorter than the round' } };
 export const roundTimerSettingsSchema = z.strictObject(settingsShape).refine(warningInRound.check, warningInRound.issue);
 export const createRoundTimerRequestSchema = roundTimerSettingsSchema;
+/** A ready-made timer a content pack suggests: its ID, stable within the pack, and the settings a new timer starts from. */
+export const timerPresetSchema = roundTimerSettingsSchema.safeExtend({ id: z.string().regex(/^[a-z][a-z0-9-]*$/) });
+/** The presets of each content pack that has any; `applied` when this gym has applied the pack. Applied packs come first. */
+export const timerPresetListResponseSchema = z.strictObject({ data: z.array(z.strictObject({
+  packId: z.string().regex(/^[a-z][a-z0-9-]*$/), packName: z.string().min(1), applied: z.boolean(),
+  presets: z.array(timerPresetSchema).min(1),
+})) });
 /** Saving a timer's settings resets its run to idle. */
 export const updateRoundTimerRequestSchema = z.strictObject({ ...settingsShape, revision: revisionSchema })
   .refine(warningInRound.check, warningInRound.issue);
@@ -63,6 +70,7 @@ export const displayTimerParamsSchema = z.strictObject({ token: z.string().max(1
 
 /** Staff timer settings and run control (Settings → Timers). */
 export const timerContracts = {
+  presets: { method: 'get', path: '/api/timer-presets', permission: manage, response: timerPresetListResponseSchema },
   list: { method: 'get', path: '/api/timers', permission: manage, response: roundTimerListResponseSchema },
   get: { method: 'get', path: '/api/timers/{id}', permission: manage, params: roundTimerParamsSchema, response: roundTimerResponseSchema },
   create: { method: 'post', path: '/api/timers', permission: manage, body: createRoundTimerRequestSchema, response: roundTimerResponseSchema, successStatus: 201 },
@@ -83,6 +91,9 @@ export const timerScreenContracts = {
 
 export type RoundTimerSettings = z.infer<typeof roundTimerSettingsSchema>;
 export type CreateRoundTimerRequest = z.infer<typeof createRoundTimerRequestSchema>;
+export type TimerPreset = z.infer<typeof timerPresetSchema>;
+export type TimerPresetListResponse = z.infer<typeof timerPresetListResponseSchema>;
+export type TimerPresetGroup = TimerPresetListResponse['data'][number];
 export type UpdateRoundTimerRequest = z.infer<typeof updateRoundTimerRequestSchema>;
 export type TimerRun = z.infer<typeof timerRunSchema>;
 export type TimerRunAction = z.infer<typeof timerRunActionSchema>;

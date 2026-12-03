@@ -114,7 +114,13 @@ settings resets its run to idle on every screen. Creating, editing and deleting 
 `timer.updated`, `timer.deleted`, without the key). On the shared demo every change is refused as read-only; the
 control panel then runs the countdown in that browser only and says so.
 
-The staff API is `GET` and `POST /api/timers`, `GET`, `PUT` and `DELETE /api/timers/{id}` (an edit or delete
+**Add timer** opens the new-timer form with **Add from a preset** above its fields: the ready-made timers of every
+[content pack](../packs/README.md) that has some, grouped under the pack's name, with the packs the gym has applied
+first. Picking one fills the form (name, rounds, round length, rest, get-ready and warning); change anything and
+**Save** to create the timer. Nothing is saved before that, and applying a content pack creates no timers.
+
+The staff API is `GET /api/timer-presets` (the presets by pack, each pack marked `applied` when the gym has applied
+it), `GET` and `POST /api/timers`, `GET`, `PUT` and `DELETE /api/timers/{id}` (an edit or delete
 sends the timer's `revision`) and `POST /api/timers/{id}/run` (an `action` and the `runRevision` it saw), all
 under `timers.manage`.
 

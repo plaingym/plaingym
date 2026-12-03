@@ -16,6 +16,7 @@ async function catalog(files: Record<string, unknown>) {
   return directory;
 }
 const definition = { version: 1, id: 'example', name: 'Example', rankSystems: [], programs: [], classTags: [] };
+const preset = { id: 'rounds', name: 'Rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 };
 afterEach(async () => {
   vi.unstubAllEnvs();
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
@@ -55,6 +56,39 @@ describe('content pack disk loader', () => {
     { ...definition, unknown: 'field' },
   ])('rejects unknown versions, references, colors, duplicate IDs and fields: %j', async (invalid) => {
     await expect(loadContentPacks(await catalog({ 'invalid.json': invalid }))).rejects.toThrow();
+  });
+  it('ships timer presets with every pack, as name, rounds, round, rest, get-ready and warning', async () => {
+    vi.stubEnv('PACKS_DIR', '');
+    const shipped = Object.fromEntries((await loadContentPacks()).map((pack) => [pack.id,
+      pack.timerPresets?.map((p) => [p.name, p.rounds, p.roundSeconds, p.restSeconds, p.prepSeconds, p.warningSeconds])]));
+    expect(shipped).toEqual({
+      bjj: [['Rolling rounds', 5, 300, 60, 10, 30]],
+      judo: [['Randori', 4, 240, 60, 10, 30]],
+      karate: [['Kumite', 3, 120, 30, 10, 15]],
+      'muay-thai': [['Rounds', 5, 180, 120, 10, 10]],
+      'functional-fitness': [['Tabata', 8, 20, 10, 10, 0], ['EMOM', 10, 60, 0, 10, 10], ['AMRAP 20', 1, 1200, 0, 10, 60]],
+    });
+  });
+  it('loads a pack with presets at the timer bounds, and one without presets as before', async () => {
+    const edges = [{ ...preset, id: 'longest', rounds: 50, roundSeconds: 3600, restSeconds: 600, prepSeconds: 60, warningSeconds: 60 },
+      { ...preset, id: 'shortest', rounds: 1, roundSeconds: 10, restSeconds: 0, prepSeconds: 0, warningSeconds: 0 }];
+    const [plain, timed] = await loadContentPacks(await catalog({ 'a.json': definition, 'b.json': { ...definition, id: 'timed', timerPresets: edges } }));
+    expect(plain).not.toHaveProperty('timerPresets');
+    expect(timed!.timerPresets).toEqual(edges);
+  });
+  it.each([
+    ['a 61-minute round', [{ ...preset, roundSeconds: 3660 }]],
+    ['a repeated preset ID', [preset, { ...preset, name: 'Again' }]],
+    ['too many rounds', [{ ...preset, rounds: 51 }]],
+    ['a rest over ten minutes', [{ ...preset, restSeconds: 601 }]],
+    ['a get-ready over a minute', [{ ...preset, prepSeconds: 61 }]],
+    ['a warning as long as the round', [{ ...preset, roundSeconds: 30 }]],
+    ['no name', [{ ...preset, name: '  ' }]],
+    ['a malformed ID', [{ ...preset, id: 'Not an ID' }]],
+    ['a missing setting', [{ id: 'rounds', name: 'Rounds', rounds: 5, roundSeconds: 300 }]],
+    ['an unknown field', [{ ...preset, sound: 'bell' }]],
+  ])('refuses a pack whose preset has %s', async (_case, timerPresets) => {
+    await expect(loadContentPacks(await catalog({ 'invalid.json': { ...definition, timerPresets } }))).rejects.toThrow();
   });
   it('rejects malformed JSON and duplicate pack identities', async () => {
     const directory = await catalog({ 'a.json': definition });

@@ -5,7 +5,9 @@ A gym's round timers (`round_timers`; `docs/gym-displays.md`). `routes.ts` holds
 `timers.manage` (`/api/timers`, `/api/timers/{id}` and `/api/timers/{id}/run`) and spreads in `screen.routes.ts`,
 the public timer screen. `service.ts` lists, reads, creates (at most 50 a gym, under an advisory lock; a random
 128-bit public key), edits (resets the run, keeps the key) and deletes timers, each change audited without the
-key; run actions go through `run.ts`.
+key; run actions go through `run.ts`. `presets.ts` serves `GET /api/timer-presets` (`timers.manage`): the
+`timerPresets` of every content pack in the catalog, grouped by pack, the gym's applied packs first. They are read
+from the pack files, never stored.
 
 ## Runs
 

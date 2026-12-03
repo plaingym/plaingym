@@ -101,7 +101,7 @@ change an existing database: the roles keep the password they were created with.
 | `UPLOADS_S3_REGION` | `us-east-1` without an endpoint; `auto` with one | The bucket's region, used for both the S3 client and the browser's image allowlist. Set this to the bucket's region for AWS S3 outside `us-east-1`; `auto` suits most S3-compatible providers with `UPLOADS_S3_ENDPOINT`. |
 | `UPLOADS_S3_ACCESS_KEY_ID` | unset | Access key for the bucket. Without the key pair, the SDK's default credential chain is used. |
 | `UPLOADS_S3_SECRET_ACCESS_KEY` | unset | Secret key for the bucket. |
-| `PACKS_DIR` | bundled | A directory of content packs (rank systems, programs, class tags) to use instead of the bundled `packs/`. |
+| `PACKS_DIR` | bundled | A directory of content packs (rank systems, programs, class tags, timer presets) to use instead of the bundled `packs/`. |
 
 ## Backups
 

@@ -8,6 +8,12 @@ development and adjacent `packs/` in a server bundle. `PACKS_DIR` overrides it;
 an explicit directory argument takes precedence. It returns definitions, including rank colors;
 it does not install them. Duplicate catalog IDs fail validation.
 
+A definition may list `timerPresets`: an `id`, unique in the pack, with a round
+timer's settings (`name`, `rounds`, `roundSeconds`, `restSeconds`, `prepSeconds`,
+`warningSeconds`) within the same bounds as a saved timer. A preset outside them or
+a repeated ID fails validation. Applying a pack ignores presets and creates no
+timers; `areas/timers/presets.ts` reads them from the catalog for the new-timer form.
+
 `createContentPackService({ scope, clock })` provides `list(gymId, pagination)`
 and `apply(mutationContext, definition)`. The registered endpoints list **installed**
 packs and apply a submitted definition, as specified by `ranksContracts`.

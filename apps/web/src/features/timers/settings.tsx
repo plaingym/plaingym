@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { roundTimerLimit, roundTimerListResponseSchema, type RoundTimer } from '@plaingym/shared/contracts';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { roundTimerLimit, roundTimerListResponseSchema, timerPresetListResponseSchema, type RoundTimer, type TimerPreset,
+  type TimerPresetGroup } from '@plaingym/shared/contracts';
 import { timerTotalSeconds } from '@plaingym/shared/timer-phase';
 import { api, reasonsIn } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
@@ -9,6 +10,8 @@ import { parseResponse } from '../../lib/response.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button, nameWrapClass, nameWrapMarker } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
+import { Label } from '../../components/ui/label.js';
+import { Select } from '../../components/ui/select.js';
 import { formatClock } from './clock.js';
 import { TimerControls } from './controls.js';
 import { TimerForm } from './form.js';
@@ -94,7 +97,8 @@ export function TimersSettings() {
     {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={() => void reread()}
       onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} />)}
     {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={() => void reread()}
-      onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }} />}
+      onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }}
+      presets={(fill) => <PresetPicker onPick={fill} />} />}
     {deleting && <Dialog title={text('deleteTitle')} closeLabel={text('close')} onClose={() => setDeleting(null)}>
       <p>{text('deleteConfirm', { name: deleting.name })}</p>
       <DialogActions>
@@ -102,6 +106,55 @@ export function TimersSettings() {
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}
+  </div>;
+}
+
+/** A preset's name with its rounds, short enough for a phone's picker. */
+function presetLabel(preset: TimerPreset) {
+  const rest = preset.restSeconds > 0 && preset.rounds > 1 ? text('presetOptionRest', { rest: formatClock(preset.restSeconds) }) : '';
+  return text('presetOption', { name: preset.name, rounds: String(preset.rounds), round: formatClock(preset.roundSeconds), rest });
+}
+
+/**
+ * **Add from a preset**, in the new-timer form: the content packs' ready-made timers, grouped by pack in the server's
+ * order (the gym's applied packs first). Picking one fills the form; nothing is saved until the form is.
+ */
+function PresetPicker({ onPick }: { onPick: (preset: TimerPreset) => void }) {
+  const id = useId();
+  const [groups, setGroups] = useState<TimerPresetGroup[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let open = true;
+    void (async () => {
+      try {
+        const result = await api.GET('/api/timer-presets');
+        if (!result.response.ok) throw new Error();
+        const next = parseResponse(timerPresetListResponseSchema, result.data).data;
+        if (open) setGroups(next);
+      } catch { if (open) setFailed(true); }
+    })();
+    return () => { open = false; };
+  }, []);
+  if (failed) return <p role="status" className="text-sm text-muted-foreground">{text('presetsError')}</p>;
+  if (groups?.length === 0) return null;
+  // IDs hold no slash, so the pair reads back unambiguously.
+  const valueOf = (group: TimerPresetGroup, preset: TimerPreset) => `${group.packId}/${preset.id}`;
+  function pick(value: string) {
+    for (const group of groups ?? []) {
+      const preset = group.presets.find((entry) => valueOf(group, entry) === value);
+      if (preset) onPick(preset);
+    }
+  }
+  return <div className="space-y-1">
+    <Label htmlFor={id}>{text('presetField')}</Label>
+    {/* Always back on the prompt: the fields can change after a pick, and picking the same preset again restores them. */}
+    <Select id={id} value="" disabled={!groups} aria-describedby={`${id}-hint`} onChange={(event) => pick(event.target.value)}>
+      <option value="" disabled>{text(groups ? 'presetChoose' : 'presetsLoading')}</option>
+      {groups?.map((group) => <optgroup key={group.packId} label={group.packName}>
+        {group.presets.map((preset) => <option key={preset.id} value={valueOf(group, preset)}>{presetLabel(preset)}</option>)}
+      </optgroup>)}
+    </Select>
+    <p id={`${id}-hint`} className="text-sm text-muted-foreground">{text('presetHint')}</p>
   </div>;
 }
 
@@ -126,10 +179,13 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete }:
     try { await navigator.clipboard.writeText(url); setCopied(true); } catch { setCopied(false); }
   }
   const rest = timer.restSeconds > 0 ? text('summaryRest', { rest: formatClock(timer.restSeconds) }) : '';
+  // One round has no rest between rounds to tell of.
+  const summary = timer.rounds === 1 ? text('summaryOne', { round: formatClock(timer.roundSeconds) })
+    : text('summary', { rounds: String(timer.rounds), round: formatClock(timer.roundSeconds), rest });
   return <section aria-label={timer.name} className="min-w-0 space-y-3 rounded-lg border p-3">
     <div className="space-y-1">
       <h3 className={`font-semibold ${nameWrapClass}`} {...nameWrapMarker}>{timer.name}</h3>
-      <p className="text-sm text-muted-foreground">{text('summary', { rounds: String(timer.rounds), round: formatClock(timer.roundSeconds), rest })}</p>
+      <p className="text-sm text-muted-foreground">{summary}</p>
       <p className="text-sm">{text('totalLength', { time: formatClock(timerTotalSeconds(timer)) })}</p>
     </div>
     {/* Keyed on the settings, so a save returns the panel to ready and drops a local countdown. */}
