@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { addDays, isCalendarDate, localDate, localMidnight, monthStart, nextMonth, sqlInstant, startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
+import { addDays, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, monthStart, nextMonth, sqlInstant, startOfWeek,
+  timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
 
 describe('shared time conversions', () => {
   it.each([
@@ -52,5 +53,55 @@ describe('shared time conversions', () => {
   it('rejects impossible dates and times instead of rolling them over', () => {
     expect(() => zonedInstant('2026-02-30', '10:00', 'UTC', { gap: 'skip' })).toThrow(RangeError);
     expect(() => zonedInstant('2026-02-10', '24:30', 'UTC', { gap: 'skip' })).toThrow(RangeError);
+  });
+});
+
+describe('the age rule', () => {
+  it.each([
+    // The day before, the day of and the day after a birthday.
+    ['2008-06-15', '2026-06-14', false], ['2008-06-15', '2026-06-15', true], ['2008-06-15', '2026-06-16', true],
+    // Born on 29 February, in a year without that day: the age is reached on 1 March.
+    ['2008-02-29', '2026-02-28', false], ['2008-02-29', '2026-03-01', true], ['2008-02-29', '2026-03-02', true],
+    // The last day of December and the first of January.
+    ['2008-12-31', '2026-12-30', false], ['2008-12-31', '2026-12-31', true], ['2008-12-31', '2027-01-01', true],
+    ['2009-01-01', '2026-12-31', false], ['2009-01-01', '2027-01-01', true], ['2009-01-01', '2027-01-02', true],
+  ])('someone born on %s has reached 18 on %s: %s', (birthDate, date, reached) => {
+    expect(hasReachedAge(birthDate, 18, date)).toBe(reached);
+  });
+  it('reaches an age on 29 February itself for someone born that day, in a leap year', () => {
+    expect(hasReachedAge('2008-02-29', 20, '2028-02-28')).toBe(false);
+    expect(hasReachedAge('2008-02-29', 20, '2028-02-29')).toBe(true);
+    expect(hasReachedAge('2008-02-29', 20, '2028-03-01')).toBe(true);
+  });
+  it('refuses a birth date that is not a calendar date', () => {
+    for (const birthDate of ['2008-6-15', '2007-02-29', '2008-06-15T00:00:00Z', ''])
+      expect(() => hasReachedAge(birthDate, 18, '2026-06-15')).toThrow(RangeError);
+  });
+  it.each([
+    [18, '2026-12-02', '2008-12-02'], [18, '2027-01-01', '2009-01-01'], [18, '2028-02-29', '2010-02-28'],
+    [20, '2028-02-29', '2008-02-29'], [18, '2034-02-28', '2016-02-28'],
+  ])('the latest birth date for %i years on %s is %s', (years, date, latest) => {
+    expect(latestBirthDateForAge(years, date)).toBe(latest);
+  });
+  it('answers the same in both forms on every day of four years', () => {
+    // Completed years counted from the calendar fields, as the answer both forms must give.
+    const completed = (birthDate: string, date: string) =>
+      Number(date.slice(0, 4)) - Number(birthDate.slice(0, 4)) - Number(date.slice(5) < birthDate.slice(5));
+    const differences: string[] = [];
+    let days = 0;
+    for (let date = '2027-01-01'; date <= '2030-12-31'; date = addDays(date, 1), days++) {
+      // 16 years before 29 February 2028 is a leap year; 18 years before it isn't.
+      for (const years of [16, 18]) {
+        const latest = latestBirthDateForAge(years, date);
+        // The birth dates around the latest one, where the answer changes.
+        for (let offset = -3; offset <= 3; offset++) {
+          const birthDate = addDays(latest, offset), expected = completed(birthDate, date) >= years;
+          if (hasReachedAge(birthDate, years, date) !== expected || (birthDate <= latest) !== expected)
+            differences.push(`${birthDate} ${years} on ${date}`);
+        }
+      }
+    }
+    expect(days).toBe(1461);
+    expect(differences).toEqual([]);
   });
 });

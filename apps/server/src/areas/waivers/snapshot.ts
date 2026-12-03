@@ -5,16 +5,15 @@ import { crc32, inflateSync } from 'node:zlib';
 import { AppError } from '@plaingym/shared';
 import { waiverSigningSnapshotSchema } from '@plaingym/shared/contracts';
 import type { WaiverSigningSnapshot } from '@plaingym/shared/contracts';
-import { localDate } from '@plaingym/shared/time';
+import { hasReachedAge, localDate } from '@plaingym/shared/time';
 
 export const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export function invalid(message: string): never { throw new AppError('invalid_request', message); }
+/** The age from which someone counts as an adult. */
+export const adultAge = 18;
 export function needsGuardian(birth: string | null, now: Date, timezone: string) {
   // An unknown birthday cannot establish adulthood.
-  if (!birth) return true;
-  const today = localDate(now, timezone);
-  const years = Number(today.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(today.slice(5) < birth.slice(5));
-  return years < 18;
+  return !birth || !hasReachedAge(birth, adultAge, localDate(now, timezone));
 }
 export function serializeSnapshot(value: WaiverSigningSnapshot) {
   const snapshot = JSON.stringify(waiverSigningSnapshotSchema.parse(value));

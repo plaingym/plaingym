@@ -6,10 +6,11 @@ import { assertRevised, attendances, displaySettings, forGym, householdUsers, me
   writeAudit } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { updateLeaderboardSettingsRequestSchema, type LeaderboardSettings } from '@plaingym/shared/contracts';
-import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
+import { addDays, latestBirthDateForAge, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { lastInitial } from '../kiosk/checkin.js';
+import { adultAge } from '../waivers/snapshot.js';
 
 /** The board shows this many members at most. */
 export const leaderboardSize = 10;
@@ -33,14 +34,9 @@ export interface Leaderboard {
   readonly entries: readonly LeaderboardEntry[];
 }
 
-/**
- * The latest birth date of someone who is 18 on `today` (a gym-local calendar date), by the waiver's rule: the
- * birthday has come this year. In a year without 29 February the cutoff for that day is 28 February.
- */
+/** The latest birth date of an adult on `today` (a gym-local calendar date), by the same rule as waiver guardians. */
 export function adultBornOnOrBefore(today: string): string {
-  const year = Number(today.slice(0, 4)) - 18, monthDay = today.slice(5);
-  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-  return String(year).padStart(4, '0') + '-' + (monthDay === '02-29' && !leap ? '02-28' : monthDay);
+  return latestBirthDateForAge(adultAge, today);
 }
 
 /** Places for counts sorted from most to fewest: equal counts share the place of the first of them. */

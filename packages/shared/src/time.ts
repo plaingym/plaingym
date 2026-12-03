@@ -30,6 +30,18 @@ export function localDate(instant: Date, timezone: string): string {
 export function addDays(date: string, days: number): string {
   return Temporal.PlainDate.from(date, { overflow: 'reject' }).add({ days }).toString();
 }
+/**
+ * The latest birth date of someone who has reached `years` years of age on `date`. An age is reached on the birthday;
+ * someone born on 29 February reaches it on 1 March in a year without that day, so a 29 February whose year `years`
+ * earlier has none answers the 28th.
+ */
+export function latestBirthDateForAge(years: number, date: string): string {
+  return Temporal.PlainDate.from(date, { overflow: 'reject' }).subtract({ years }).toString();
+}
+/** Whether someone born on `birthDate` has reached `years` years of age on `date`. Throws for a birth date that isn't a calendar date. */
+export function hasReachedAge(birthDate: string, years: number, date: string): boolean {
+  return Temporal.PlainDate.compare(Temporal.PlainDate.from(birthDate, { overflow: 'reject' }), latestBirthDateForAge(years, date)) <= 0;
+}
 /** First day of the containing month, or of the next/previous month. */
 export function monthStart(date: string): string {
   return Temporal.PlainDate.from(date, { overflow: 'reject' }).with({ day: 1 }).toString();
