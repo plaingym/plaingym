@@ -59,8 +59,10 @@ pass no `uploadsFor`) the board shows initials only.
 style draws with: `listBoard` (the List board), `avatar` (photo or initials, hidden from screen readers),
 `checkinColour` (the one theme colour for check-ins), `chartText` and `placesText` (a chart's numbers as text for
 screen readers), `emptyBoard`, `dayLabel`, `weekdayName` and `todayIndex`. Each other style has its own file,
-`leaderboard.podium.ts`, `leaderboard.pips.ts`, `leaderboard.week-grid.ts`, `leaderboard.race.ts` and
-`leaderboard.pulse.ts`, each of which draws the List board today; the public stylesheet scans these files
+`leaderboard.podium.ts` (the top three on gold, silver and bronze steps, places below as SVG bars against the
+leader's count, since the display pages' policy allows no inline style), `leaderboard.pips.ts` (a dot per
+check-in, today's ringed), `leaderboard.week-grid.ts`, `leaderboard.race.ts` and `leaderboard.pulse.ts`, the last
+three of which draw the List board today; the public stylesheet scans these files
 too (`public/links/styles.build.mjs`). The page has no timed reload: its board sits in
 `[data-refresh-region]` and `refresh.browser.ts` (plain browser JavaScript in a string, no build step, served by
 `leaderboard.routes.ts` at `GET /public/displays/refresh.js` with the display headers) reads the page again every

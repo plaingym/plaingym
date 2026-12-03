@@ -11,6 +11,8 @@
   "checkinsOne": "1 check-in",
   "checkinsOther": "{count} check-ins",
   "placeText": "Place {place}: {name}, {checkins}",
+  "pipsKey": "A ringed dot is a check-in from today.",
+  "pipsText": "Place {place}: {name}, {checkins}, {today} today",
   "empty": "No check-ins yet this week",
   "emptyHelp": "Check in at the kiosk or with a coach, and the week's most regular members show up here.",
   "noScript": "This page updates by itself only with JavaScript on. Reload it to see the latest check-ins.",

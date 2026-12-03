@@ -110,7 +110,14 @@ scrolling sideways.
 
 * **List**: a row for each place, with the place, an avatar showing the member's photo or initials, the first name and
   last initial, and the week's check-ins (under the name on a phone).
-* **Podium**, **Pips**, **Week grid**, **Race** and **Gym pulse** draw the List board.
+* **Podium**: the top three places on gold, silver and bronze steps with large avatars, and places 4 to 10 below as
+  bars measured against the leader's check-ins. Members sharing a place share its step, and a place nobody holds
+  (second after a tie for first) has no step. A phone or an upright tablet stacks the steps, first place on top; a
+  wide screen sets second, first and third side by side, with the bars below in two columns. Screen readers get each place, name and
+  check-ins as text.
+* **Pips**: a row for each place with a dot for every check-in this week, Monday's first, today's ringed. Screen
+  readers get each place, name and check-ins as text, with how many of them are today's.
+* **Week grid**, **Race** and **Gym pulse** draw the List board.
 
 ## Hiding a member from the leaderboard
 
