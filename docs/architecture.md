@@ -77,6 +77,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `/setup` | First-boot setup wizard (single-gym mode). |
 | `/api` | JSON API. `/api/openapi.json` is the generated OpenAPI document. |
 | `/api/operator` | The operator API of a multi-gym install with `OPERATOR_API_TOKEN` set, with its own document at `/api/operator/openapi.json`; 404 otherwise ([operator-api.md](operator-api.md)). |
+| `/.well-known/plaingym-hostname` | In a multi-gym install, whether or not the operator API is on: the one-time check token of the unverified hostname the request names, while the operator verifies it; 404 otherwise ([operator-api.md](operator-api.md#hostnames)). |
 | `/healthz`, `/api/source`, `/source` | Liveness and the running release's source link. |
 
 The join, trial, drop-in, signed-link, staff invitation and sign-in email
@@ -99,7 +100,8 @@ use a light palette.
    serves one gym for any hostname, so this is the same budget as per gym, and
    running it before the lookup means a refused request costs no database work.
 6. **Tenant resolution** (`core/tenancy.ts`). Single-gym mode takes the install's
-   one gym; multi-gym mode looks up the request's `Host` in `gym_domains`. No gym,
+   one gym; multi-gym mode looks up the request's `Host` among the verified
+   hostnames in `gym_domains`. No gym,
    or an inactive one, is a 404. Multi-gym mode then applies its **rate limit**
    per gym and client address.
 7. **Session loading.** A staff or member session from Better Auth, a kiosk device

@@ -13,6 +13,8 @@ in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api
 | `operator.ts` | `createOperatorApi` (the app, its route list and the gym app's middleware), `operatorRoute`, `OperatorServices`. |
 | `token.ts` | The token check and its failed-attempt limit; `assertOperatorToken`. |
 | `create.routes.ts`, `hostnames.routes.ts`, `status.routes.ts`, `delete.routes.ts` | Each action's routes, one file per action group. |
+| `hostnames.ts` | `createOperatorHostnameService`: add, verify and remove a gym's hostnames, for the routes and `gyms hostnames`. |
+| `hostname-check.ts` | `createHostnameCheck`: the gym app's middleware serving a hostname's check token at `/.well-known/plaingym-hostname`. |
 | `routes.ts`, `jobs.ts` | The area's barrels: `routes.ts` lists every route file for the operator app (never `core/registry-areas.ts`); the area has no jobs. |
 | `fixture.test-helper.ts` | The two-gym test fixture and the operator test app. |
 
@@ -69,6 +71,24 @@ An action fills its own route file and `cli/gyms-*.ts` list; no action changes
   test both against the two-gym fixture: the action changes gym A and leaves gym B's
   `gymRows` exactly as they were.
 * Write the action's section in `docs/operator-api.md`.
+
+## Hostnames
+
+Only a verified `gym_domains` row resolves (`gymForHostname` and
+`reportHostnameSnapshot` in `core/tenancy.ts`); a test that resolves a hostname it
+makes with the `gymDomains` factory sets `verifiedAt`. `createOperatorHostnameService`
+changes a gym's rows in its own context (`scope`), which sees only that gym's
+hostnames, so a hostname another gym holds shows up only as the unique constraint's
+conflict (409). Each change locks the gym's row first, so one gym's changes run one at
+a time. Verify runs in three steps: store a new random token and commit; fetch it back
+through `https://<hostname>/.well-known/plaingym-hostname` with `fetch`, outside every
+transaction (no redirect, 10 s, 1 KB); then, in a new transaction, set `verified_at`
+and clear the token only on the row still holding that token.
+
+`createHostnameCheck` is the other half: mounted in every multi-gym install's gym app
+beside the operator middleware (with or without the operator API, since
+`gyms hostnames verify` needs no token), before tenant resolution, it answers `GET` or `HEAD` at the check path with
+the token of the unverified row for the request's `Host`, else 404, both `no-store`.
 
 ## Gym statuses
 

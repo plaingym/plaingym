@@ -90,7 +90,10 @@ Isolation is enforced in the database, not only in application code.
   B's resource is a 404).
 
 In multi-gym mode the gym comes from the request's `Host` header, matched against
-`gym_domains`; forwarded host headers are never trusted. Sessions, magic-link
+the verified hostnames in `gym_domains`; forwarded host headers are never trusted.
+A hostname the operator adds stays unverified, naming no gym, until the operator's
+check fetches the install's one-time token back through `https://<hostname>`
+([Operator API](#operator-api)). Sessions, magic-link
 tokens and OAuth state record the gym that issued them and are refused on any
 other gym. Uploads are stored under a per-gym key prefix. Only an `active` gym is
 served: a `suspended` gym, or one being deleted (`deleting`, from the moment its
@@ -832,9 +835,10 @@ Details: `apps/server/src/infra/auth/README.md`.
   each route's own, reports its violations to `/csp-report`, where they are logged
   without IDs, tokens or query strings, within per-client, per-gym and install-wide
   budgets held in memory, so a report costs no database read. In multi mode the
-  runtime loads a hostname-to-gym map at start and refreshes it every minute,
-  outside report requests: aliases share a gym budget and unknown hostnames share
-  the install budget. A domain added or removed takes effect within a minute.
+  runtime loads a map of active gyms' verified hostnames at start and refreshes it
+  every minute, outside report requests: aliases share a gym budget and unknown or
+  unverified hostnames share the install budget. A hostname verified or removed
+  takes effect within a minute.
   In production only the gym's default hostname from the resolver gets
   `Strict-Transport-Security` in multi mode; aliases do not. Single mode uses the
   configured HTTPS install origin (one year, no `includeSubDomains`).
@@ -1234,6 +1238,19 @@ A multi-gym install's operator runs its gyms through the operator API under
   gym permission, so they can't be mounted as gym routes.
 * **Audited as the operator.** An operator action writes its gym's audit row with the
   `operator` actor, which names no user and no device.
+* **Hostnames are proved before they resolve.** An added hostname is unverified and
+  names no gym. Verify stores a new random token (32 bytes), commits, then fetches
+  `https://<hostname>/.well-known/plaingym-hostname` outside every transaction, with
+  no redirect followed, a 10-second limit and at most 1 KB read; the hostname is
+  verified, in a new transaction, only if the body is exactly the token still stored
+  for it, so a verify that raced a remove or a newer verify changes nothing. The
+  install serves the token, before tenant resolution, only for the unverified
+  hostname the request's `Host` names, as `no-store` plain text; every other
+  hostname gets a 404 there, so the path reveals no gym. A gym changes only its own
+  hostnames (its own context), and one held by another gym is a 409. The default
+  hostname and a gym's last verified one can't be removed. The fetched body never
+  appears in an answer or a log. The operator chooses the hostname the install
+  fetches; the fetch carries no credentials and returns only a failure reason.
 
 ## Demo mode
 

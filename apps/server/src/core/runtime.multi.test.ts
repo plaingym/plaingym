@@ -35,7 +35,7 @@ it('builds no restore gate in multi mode and answers setup restore as unavailabl
   // A closed restore state that only a gate would act on: nothing in multi mode reopens it.
   await atomicJson(join(directory, 'restore-state.json'), { phase: 'database' });
   const gymId = uuidv7();
-  await factory('gyms', gymId); await factory('gymDomains', gymId, { hostname: 'gym.multi.example.test' });
+  await factory('gyms', gymId); await factory('gymDomains', gymId, { hostname: 'gym.multi.example.test', verifiedAt: new Date() });
   const env = { DATABASE_URL: database.appUrl, APP_ENCRYPTION_KEY: 'ef'.repeat(32), TENANCY: 'multi', NODE_ENV: 'production',
     AUTH_SECRET: 'multi-runtime-secret-with-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'off', PUBLIC_ORIGIN: origin,
     SETUP_TOKEN: setupToken, SMTP_HOST: 'smtp.example.test', SMTP_FROM: 'gym@example.test', BACKUP_STAGING_DIR: staging,
@@ -54,7 +54,7 @@ it('builds no restore gate in multi mode and answers setup restore as unavailabl
   const hostnames = vi.mocked(createApp).mock.calls.at(-1)![0].cspReportHostnames as Map<string, string>;
   expect(hostnames.get('gym.multi.example.test')).toBe(gymId);
   const laterGym = uuidv7();
-  await factory('gyms', laterGym); await factory('gymDomains', laterGym, { hostname: 'later.multi.example.test' });
+  await factory('gyms', laterGym); await factory('gymDomains', laterGym, { hostname: 'later.multi.example.test', verifiedAt: new Date() });
   expect(hostnames.has('later.multi.example.test')).toBe(false);
   minuteTimers.at(-1)!();
   await vi.waitFor(() => expect(hostnames.get('later.multi.example.test')).toBe(laterGym));

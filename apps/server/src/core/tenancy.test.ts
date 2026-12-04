@@ -10,11 +10,13 @@ import { createTenantResolver, defaultHostname, gymForHostname, listGyms, normal
 import type { RequestEnvironment } from './context.js';
 const database = useTestDatabase(), factory = createFactories(database);
 const gymA = uuidv7(), gymB = uuidv7();
+/** Only a verified hostname resolves, so every hostname here is verified unless a test says otherwise. */
+const verifiedAt = new Date('2026-12-01T12:00:00Z');
 beforeAll(async () => {
   await factory('gyms', gymA, { timezone: 'America/Vancouver', websiteEnabled: true });
   await factory('gyms', gymB, { timezone: 'Asia/Tokyo' });
-  await factory('gymDomains', gymA, { hostname: 'a.example.test', kind: 'default' });
-  await factory('gymDomains', gymB, { hostname: 'b.example.test', kind: 'default' });
+  await factory('gymDomains', gymA, { hostname: 'a.example.test', kind: 'default', verifiedAt });
+  await factory('gymDomains', gymB, { hostname: 'b.example.test', kind: 'default', verifiedAt });
 });
 function app(mode: 'single' | 'multi') {
   const app = new Hono<RequestEnvironment>();
@@ -24,13 +26,22 @@ function app(mode: 'single' | 'multi') {
 }
 describe('tenant resolution', () => {
   it('supplies the default hostname when resolving an alias and snapshots both under the same gym', async () => {
-    await factory('gymDomains', gymA, { hostname: 'alias.example.test', kind: 'custom' });
+    await factory('gymDomains', gymA, { hostname: 'alias.example.test', kind: 'custom', verifiedAt });
     const response = await app('multi').request('https://alias.example.test/');
     expect(await response.json()).toMatchObject({ gymId: gymA, defaultHostname: 'a.example.test' });
     const hosts = await reportHostnameSnapshot(database.forSystem);
     expect(hosts.get('alias.example.test')).toBe(gymA);
     expect(hosts.get('a.example.test')).toBe(gymA);
     expect(hosts.get('unknown.example.test')).toBeUndefined();
+  });
+  it('neither resolves nor snapshots an unverified hostname, of an active gym, until it is verified', async () => {
+    await factory('gymDomains', gymA, { hostname: 'pending.example.test', kind: 'custom', verificationToken: 'check-token' });
+    expect((await app('multi').request('https://pending.example.test/')).status).toBe(404);
+    expect(await gymForHostname('pending.example.test', { mode: 'multi', system: database.forSystem })).toBeUndefined();
+    expect((await reportHostnameSnapshot(database.forSystem)).has('pending.example.test')).toBe(false);
+    await database.forSystem((tx) => tx.update(gymDomains).set({ verifiedAt, verificationToken: null }).where(eq(gymDomains.hostname, 'pending.example.test')));
+    expect((await (await app('multi').request('https://pending.example.test/')).json()).gymId).toBe(gymA);
+    expect((await reportHostnameSnapshot(database.forSystem)).get('pending.example.test')).toBe(gymA);
   });
   it('resolves normalized hosts concurrently and ignores forwarded host headers', async () => {
     const server = app('multi');
@@ -88,8 +99,8 @@ describe('runtime tenancy helpers', () => {
   it('finds the gym a hostname names whatever its status, while tenant resolution serves only an active one', async () => {
     const gymD = uuidv7();
     await factory('gyms', gymD, { name: 'Gym D', timezone: 'Europe/Oslo' });
-    await factory('gymDomains', gymD, { hostname: 'd.example.test', kind: 'default' });
-    await factory('gymDomains', gymD, { hostname: 'alias-d.example.test', kind: 'custom' });
+    await factory('gymDomains', gymD, { hostname: 'd.example.test', kind: 'default', verifiedAt });
+    await factory('gymDomains', gymD, { hostname: 'alias-d.example.test', kind: 'custom', verifiedAt });
     const found = { id: gymD, name: 'Gym D', status: 'active', timezone: 'Europe/Oslo', websiteEnabled: false, privateLessonsEnabled: false,
       defaultHostname: 'd.example.test' };
     expect(await gymForHostname('alias-d.example.test', { mode: 'multi', system: database.forSystem })).toEqual(found);

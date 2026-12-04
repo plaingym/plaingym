@@ -61,8 +61,8 @@ it('starts and serves gyms in multi mode without maintenance credentials, never 
   const locked = vi.spyOn(PostgresMaintenance.prototype, 'locked');
   const sweep = vi.spyOn(DurableUploads.prototype, 'sweep').mockResolvedValue([]);
   const gymA = uuidv7(), gymB = uuidv7();
-  await factory('gyms', gymA); await factory('gymDomains', gymA, { hostname: 'a.multi.example.test' });
-  await factory('gyms', gymB); await factory('gymDomains', gymB, { hostname: 'b.multi.example.test' });
+  await factory('gyms', gymA); await factory('gymDomains', gymA, { hostname: 'a.multi.example.test', verifiedAt: new Date() });
+  await factory('gyms', gymB); await factory('gymDomains', gymB, { hostname: 'b.multi.example.test', verifiedAt: new Date() });
   const env = { DATABASE_URL: database.appUrl, APP_ENCRYPTION_KEY: 'cd'.repeat(32), TENANCY: 'multi', NODE_ENV: 'production',
     AUTH_SECRET: 'multi-runtime-secret-with-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'off',
     SMTP_HOST: 'smtp.example.test', SMTP_FROM: 'gym@example.test',

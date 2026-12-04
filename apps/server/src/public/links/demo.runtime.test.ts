@@ -32,7 +32,7 @@ it('completes card and waiver onboarding through the demo production runtime wit
   const gymId = uuidv7(), hostname = gymId + '.demo.example.test', origin = 'https://' + hostname;
   const expiresAt = new Date(clock.now().getTime() + 86_400_000).toISOString();
   await factory('gyms', gymId, { settings: { setupComplete: true, demo: { sandbox: true, ready: true, expiresAt } } });
-  await factory('gymDomains', gymId, { hostname, kind: 'default' });
+  await factory('gymDomains', gymId, { hostname, kind: 'default', verifiedAt: new Date() });
   const household = await factory('households', gymId, { stripeCustomerId: 'cus_fixture' });
   const member = await factory('members', gymId, { householdId: household.id, dateOfBirth: '1990-01-01' });
   const template = await factory('waiverTemplates', gymId);
@@ -83,7 +83,7 @@ it('wires the demo job policy, one-query gym enumeration and the post-limiter gu
   const make = async (demo: Record<string, unknown>) => {
     const id = uuidv7();
     await factory('gyms', id, { settings: { setupComplete: true, demo: { sandbox: true, expiresAt: future, ...demo } } });
-    await factory('gymDomains', id, { hostname: id + '.demo.example.test', kind: 'default' });
+    await factory('gymDomains', id, { hostname: id + '.demo.example.test', kind: 'default', verifiedAt: new Date() });
     return id;
   };
   const ready = await make({ ready: true }), seeding = await make({ kind: 'pool', ready: false }), showcase = await make({ kind: 'showcase', ready: true });

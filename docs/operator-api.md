@@ -112,7 +112,46 @@ which prints the same `gymId`, `userId` and `delivery` as JSON.
 
 ## Hostnames
 
-This version doesn't serve these actions yet.
+A gym is served at each of its verified hostnames: the `default` one it was created
+with, and any `custom` ones added here. A hostname added here doesn't resolve until
+it is verified, which proves it reaches this install. Each action names the gym by ID
+and the hostname as typed; the server lower-cases it, drops a trailing dot and a
+port, and converts an international name to its ASCII form, as it does a request's
+`Host`. A hostname that isn't valid answers 400, an unknown gym, or a hostname the
+gym doesn't hold, 404, and a gym being deleted 409. Each change writes the gym's audit row with the `operator`
+actor (`gym.hostname_added`, `gym.hostname_verified`, `gym.hostname_removed`).
+
+| Action | Request | `gym-app` |
+| :--- | :--- | :--- |
+| Add | `POST /api/operator/gyms/{gymId}/hostnames` with `{ "hostname": "…" }` | `gym-app gyms hostnames add <gym-id> <hostname>` |
+| Verify | `POST /api/operator/gyms/{gymId}/hostnames/{hostname}/verify` | `gym-app gyms hostnames verify <gym-id> <hostname>` |
+| Remove | `DELETE /api/operator/gyms/{gymId}/hostnames/{hostname}` | `gym-app gyms hostnames remove <gym-id> <hostname>` |
+
+Add and verify answer the hostname, `{ "data": { "hostname", "kind", "verifiedAt" } }`
+(`verifiedAt` is null while it is unverified); remove answers
+`{ "data": { "removed": true } }`. The `gym-app` commands print the same `data` as
+JSON, or the refusal's message (with a failed verify's reason in brackets) and exit 1.
+
+* **Add** stores the hostname unverified. Adding one the gym already holds answers it
+  unchanged; one another gym holds is 409 and changes nothing.
+* **Verify** proves the hostname reaches this install. Point the hostname's DNS at the
+  install and give the proxy a certificate for it first (TLS is yours to set up). The
+  server stores a new random token for the hostname, then requests
+  `https://<hostname>/.well-known/plaingym-hostname`, where the install serves that
+  token for that hostname while it is unverified (404 otherwise, never cached); every
+  multi-gym install serves this path, so `gym-app gyms hostnames verify` works with
+  or without `OPERATOR_API_TOKEN`. The
+  request follows no redirect, waits at most 10 seconds, and reads at most 1 KB. Only
+  a 200 whose body is exactly the token verifies the hostname, which then resolves to
+  the gym at once. Anything else answers 409 with `details.reason` (`unreachable`,
+  `timeout`, `redirect`, `status`, `too_large` or `mismatch`), and the hostname stays
+  unverified; verify again once it's fixed. Verifying a verified hostname answers it
+  unchanged without a request.
+* **Remove** deletes a `custom` hostname, which stops resolving at once. The `default`
+  hostname, and a gym's last verified hostname, are 409.
+
+A hostname's reach is checked once, at verify: moving its DNS elsewhere later doesn't
+unverify it. Remove a hostname the gym no longer uses.
 
 ## Suspend and resume
 

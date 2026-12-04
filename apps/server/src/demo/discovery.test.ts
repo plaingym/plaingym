@@ -37,7 +37,7 @@ describe('ordinary runtime discovery', () => {
     const gymId = uuidv7();
     await factory('gyms', gymId, { settings: { setupComplete: true } });
     // A restored single-gym database can still contain the previous server's hostname.
-    await factory('gymDomains', gymId, { hostname: 'previous.example.test' });
+    await factory('gymDomains', gymId, { hostname: 'previous.example.test', verifiedAt: new Date() });
     runtime = await startRuntime(env());
   });
   afterAll(async () => { await runtime?.stop(); });
@@ -66,7 +66,7 @@ describe.each([undefined, ordinaryOrigin])('ordinary multi-tenant runtime discov
     for (const name of ['gym-a', 'gym-b', 'suspended-gym']) {
       const gymId = uuidv7();
       await factory('gyms', gymId, { status: name === 'suspended-gym' ? 'suspended' : 'active', settings: { setupComplete: true } });
-      await factory('gymDomains', gymId, { hostname: `${name}.${publicOrigin ? 'configured' : 'unconfigured'}.example.test` });
+      await factory('gymDomains', gymId, { hostname: `${name}.${publicOrigin ? 'configured' : 'unconfigured'}.example.test`, verifiedAt: new Date() });
     }
     const environment: NodeJS.ProcessEnv = env();
     delete environment.PUBLIC_ORIGIN;
@@ -139,7 +139,7 @@ describe('demo runtime discovery', () => {
     const gymId = uuidv7(), hostname = `${scenario.name}.demo.example.test`;
     await factory('gyms', gymId, { status: scenario.status,
       settings: { demo: { sandbox: true, ready: scenario.ready, expiresAt: scenario.expiresAt } } });
-    await factory('gymDomains', gymId, { hostname });
+    await factory('gymDomains', gymId, { hostname, verifiedAt: new Date() });
     const response = await get('https://' + hostname);
     expect(response.status).toBe(scenario.expected);
     if (scenario.expected === 200)
@@ -159,7 +159,7 @@ describe('demo runtime discovery', () => {
     try {
       await factory('gyms', gymId, { settings: { demo: { sandbox: true, ready: true, kind: 'private',
         allocatedAt: allocatedAt.toISOString(), lastActivityAt: allocatedAt.toISOString(), expiresAt: deadline } } });
-      await factory('gymDomains', gymId, { hostname });
+      await factory('gymDomains', gymId, { hostname, verifiedAt: new Date() });
       for (let minutes = 5; minutes < 120; minutes += 5) {
         now.mockReturnValue(new Date(allocatedAt.getTime() + minutes * 60_000));
         expect((await get('https://' + hostname)).status).toBe(200);
@@ -184,7 +184,7 @@ describe('demo runtime discovery with sandbox billing configured', () => {
   it('keeps join unavailable for a sandbox with billing off, even with an install key', async () => {
     const gymId = uuidv7(), hostname = 'billing.demo.example.test';
     await factory('gyms', gymId, { settings: { demo: { sandbox: true, ready: true, expiresAt } } });
-    await factory('gymDomains', gymId, { hostname });
+    await factory('gymDomains', gymId, { hostname, verifiedAt: new Date() });
     const response = await get('https://' + hostname), text = await response.text();
     expect(demoEntryResponse.parse(JSON.parse(text))).toEqual({ data: { mode: 'sandbox', expiresAt, join: false } });
     expect(text).not.toMatch(/rk_test|whsec_|discovery"/);

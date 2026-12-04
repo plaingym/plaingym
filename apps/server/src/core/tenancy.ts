@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { domainToASCII } from 'node:url';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { forSystem, gymDomains, gyms } from '@plaingym/db';
 import type { MiddlewareHandler } from 'hono';
 import { enabledModules } from './modules.js';
@@ -47,7 +47,8 @@ export interface HostnameGym {
 }
 /**
  * The gym a normalized hostname names: in single mode the install's one gym whatever the hostname (none when there
- * isn't exactly one), in multi mode the gym holding the hostname in `gym_domains`. Callers decide what a gym that
+ * isn't exactly one), in multi mode the gym holding the hostname in `gym_domains`, once the hostname is verified (an
+ * unverified one names no gym until the operator's check proves it reaches this install). Callers decide what a gym that
  * isn't `active` gets; tenant resolution serves only an active one.
  */
 export async function gymForHostname(hostname: string, options: { mode: TenancyMode; system?: typeof forSystem }): Promise<HostnameGym | undefined> {
@@ -60,7 +61,8 @@ export async function gymForHostname(hostname: string, options: { mode: TenancyM
       return rows.length === 1 ? rows[0] : undefined;
     }
     const [row] = await tx.select({ ...fields, kind: gymDomains.kind })
-      .from(gymDomains).innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(eq(gymDomains.hostname, hostname)).limit(1);
+      .from(gymDomains).innerJoin(gyms, eq(gymDomains.gymId, gyms.id))
+      .where(and(eq(gymDomains.hostname, hostname), isNotNull(gymDomains.verifiedAt))).limit(1);
     if (!row) return undefined;
     const { kind, ...gym } = row;
     if (kind === 'default') return { ...gym, defaultHostname: hostname };
@@ -84,10 +86,10 @@ export function createTenantResolver(options: { mode?: TenancyMode; system?: typ
 }
 export const resolveGym = createTenantResolver();
 
-/** Snapshot for report budgets. Call it under a restore-gate lease, never from a report request. */
+/** Snapshot for report budgets: the verified hostnames of active gyms. Call it under a restore-gate lease, never from a report request. */
 export async function reportHostnameSnapshot(system: typeof forSystem = forSystem): Promise<ReadonlyMap<string, string>> {
   const rows = await system((tx) => tx.select({ hostname: gymDomains.hostname, gymId: gyms.id }).from(gymDomains)
-    .innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(eq(gyms.status, 'active')));
+    .innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(and(eq(gyms.status, 'active'), isNotNull(gymDomains.verifiedAt))));
   return new Map(rows.map((row) => [row.hostname, row.gymId]));
 }
 

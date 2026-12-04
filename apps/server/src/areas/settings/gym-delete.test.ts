@@ -77,7 +77,7 @@ it('waits for a running gym job to store its upload before removing the prefix a
 it('marks a gym deleting before its uploads go: unreachable at its hostname and claiming no job; a failure leaves it deleting', async () => {
   const gym = await factory('gyms', uuidv7()), other = await factory('gyms', uuidv7());
   for (const [id, hostname] of [[gym.id, 'deleting.example.test'], [other.id, 'staying.example.test']] as const)
-    await factory('gymDomains', id, { hostname, kind: 'default' });
+    await factory('gymDomains', id, { hostname, kind: 'default', verifiedAt: new Date() });
   const clock = new TestClock('2026-01-01T00:00:00Z'), handler = vi.fn(async () => {});
   const queue = new PostgresJobs({ database, clock, eligibleGym: createGymJobPolicy({ system: database.forSystem }) });
   queue.handle('deletion.waiting', handler);
