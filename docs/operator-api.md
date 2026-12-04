@@ -185,4 +185,45 @@ While a gym is suspended:
 
 ## Delete a gym
 
-This version doesn't serve this action yet.
+```
+DELETE /api/operator/gyms/{gymId}
+{ "slug": "<the gym's slug>" }
+```
+
+Deletes the gym, every row it owns and every upload under its storage prefix
+(its folder in `UPLOADS_DIR`, or its prefix in the S3 bucket); no other gym's rows
+or uploads change. The body repeats the gym's slug as confirmation. It answers
+`200 { "data": { "deleted": true } }` once the gym is gone. An `active` or
+`suspended` gym can be deleted.
+
+It works in this order:
+
+1. Mark the gym `deleting`, with a `gym.deletion_started` audit row whose actor is
+   `operator`. From here the gym is unreachable at its hostnames and runs no new jobs.
+2. Wait for the gym's running jobs to finish.
+3. Remove its uploads.
+4. Delete its rows.
+
+If a step after the first fails (storage unreachable, say), the call answers an
+error and the gym stays `deleting`, unreachable, with its rows and any uploads not
+yet removed. Send the same call again: it takes a `deleting` gym on from step 2,
+without a second audit row. The audit row is one of the gym's rows, so it goes
+with them once the deletion finishes.
+
+| Answer | When |
+| :--- | :--- |
+| 400 `invalid_request` | The body has no slug, or it isn't a slug. |
+| 404 `not_found` | No gym has that ID, including one already deleted. |
+| 409 `conflict` | The slug isn't the gym's (`details.reason`: `slug_mismatch`; nothing changed), or the gym changed while the call ran (`revision_conflict`), for instance because another deletion of it ran at the same time. After a `revision_conflict` the gym may already be `deleting` or gone: send the same call again, which finishes a `deleting` gym or answers 404 once it's gone. |
+| 503 `unavailable` | The gym's running jobs didn't finish in time (step 2). The gym stays `deleting`; send the same call again. |
+
+From the command line:
+
+```
+gym-app gyms delete <gym-id> <slug>
+```
+
+does the same with the install's own database and uploads settings. It prints
+`{"deleted":true}` and exits 0, or prints the error and exits 1 (2 for wrong
+arguments); after a failure partway, the same command finishes the deletion. It
+refuses a single-gym install.

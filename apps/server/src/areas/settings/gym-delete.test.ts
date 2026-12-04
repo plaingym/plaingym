@@ -2,7 +2,8 @@
 import { expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { Hono } from 'hono';
-import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
+import { eq } from 'drizzle-orm';
+import { auditEvents, gyms, RevisionConflictError, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, errorResponse } from '@plaingym/shared';
@@ -101,4 +102,27 @@ it('marks a gym deleting before its uploads go: unreachable at its hostname and 
   expect((await database.forGym(gym.id, tx => tx.select({ action: auditEvents.action, actorKind: auditEvents.actorKind }).from(auditEvents))))
     .toEqual([{ action: 'gym.deletion_started', actorKind: 'system' }]);
   expect((await database.forGym(other.id, tx => tx.select().from(gyms)))[0]).toMatchObject({ status: 'active', revision: other.revision });
+});
+
+it('audits the operator as the actor, and a retry takes a deleting gym on from the drain without marking it again', async () => {
+  const gym = await factory('gyms', uuidv7()), clock = new TestClock('2026-01-01T00:00:00Z');
+  const removeUploads = vi.fn<(gymId: string) => Promise<void>>().mockRejectedValueOnce(new Error('storage down'));
+  const deletion = createGymDeleteService({ clock, scope: database.forGym, system: database.forSystem, removeUploads });
+  const audits = () => database.forGym(gym.id, tx => tx.select({ actorKind: auditEvents.actorKind, actorUserId: auditEvents.actorUserId })
+    .from(auditEvents).where(eq(auditEvents.action, 'gym.deletion_started')));
+  await expect(deletion.remove(gym.id, gym.revision, undefined, { actor: 'operator', retry: true })).rejects.toThrow('storage down');
+  const [deleting] = await database.forGym(gym.id, tx => tx.select().from(gyms));
+  expect(deleting).toMatchObject({ status: 'deleting', revision: gym.revision + 1 });
+  expect(await audits()).toEqual([{ actorKind: 'operator', actorUserId: null }]);
+  // Without a retry, the staff and demo deletes keep their revision check: the revision they read before the mark is stale.
+  await expect(deletion.remove(gym.id, gym.revision)).rejects.toBeInstanceOf(RevisionConflictError);
+  await expect(deletion.remove(gym.id, gym.revision, undefined, { actor: 'operator', retry: true })).rejects.toBeInstanceOf(RevisionConflictError);
+  expect(removeUploads).toHaveBeenCalledOnce();
+  removeUploads.mockImplementationOnce(async () => {
+    expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]).toEqual(deleting);
+    expect(await audits()).toHaveLength(1);
+  });
+  expect(await deletion.remove(gym.id, deleting!.revision, undefined, { actor: 'operator', retry: true })).toBe('removed');
+  expect(removeUploads).toHaveBeenCalledTimes(2);
+  expect(await database.forGym(gym.id, tx => tx.select().from(gyms))).toEqual([]);
 });

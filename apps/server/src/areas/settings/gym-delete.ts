@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq } from 'drizzle-orm';
-import { forGym, forSystem, gyms, writeAudit, revisionGuard, assertRevised, RevisionConflictError } from '@plaingym/db';
+import { auditActor, forGym, forSystem, gyms, writeAudit, revisionGuard, assertRevised, RevisionConflictError } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { deleteDemoIdentities } from '../../infra/auth/demo-cleanup.js';
@@ -12,8 +12,15 @@ export function createGymDeleteService(options: {
   clock: Clock; removeUploads(gymId: string): Promise<void>; scope?: typeof forGym; system?: typeof forSystem;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem;
-  return { async remove(gymId: string, revision: number, actorUserId?: string,
-    removal?: { drain?: boolean }): Promise<'removed' | 'deferred'> {
+  return {
+  /**
+   * Deletes the gym at `revision`: marks it `deleting` (with a `gym.deletion_started` audit row), waits for its jobs,
+   * removes its uploads, then deletes its rows. `removal.actor: 'operator'` records the install's operator as the actor
+   * instead of `actorUserId` or the system, and `removal.retry` takes a gym already `deleting` at `revision` on from the
+   * drain, without marking or auditing it again; without it, every call marks the gym afresh.
+   */
+  async remove(gymId: string, revision: number, actorUserId?: string,
+    removal?: { drain?: boolean; actor?: 'operator'; retry?: boolean }): Promise<'removed' | 'deferred'> {
     assertNoTransaction('gym.delete');
     // Marking the gym `deleting` closes tenant resolution and its jobs before any external storage work. A failed or
     // deferred cleanup leaves a `deleting`, retryable gym; never an active gym missing files.
@@ -21,13 +28,16 @@ export function createGymDeleteService(options: {
       const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
       if (!gym) throw new AppError('not_found', 'Gym not found');
       if (gym.revision !== revision) throw new RevisionConflictError();
+      const sandbox = sandboxSettings(gym.settings) !== null ||
+        /^demo-reservation\.[0-9a-f-]{36}@example[.]invalid$/.test(String((gym.settings as { bootstrapOwnerEmail?: string }).bootstrapOwnerEmail ?? ''));
+      if (removal?.retry && gym.status === 'deleting') return { revision: gym.revision, sandbox };
       const guard = revisionGuard(gyms.revision, revision);
       const updated = assertRevised(await tx.update(gyms).set({ status: 'deleting', revision: guard.next, updatedAt: options.clock.now() })
         .where(and(eq(gyms.id, gymId), guard.matches)).returning({ revision: gyms.revision }));
-      await writeAudit(tx, { gymId, actorKind: actorUserId ? 'user' : 'system', ...(actorUserId ? { actorUserId } : {}),
-        action: 'gym.deletion_started', targetType: 'gym', targetId: gymId, occurredAt: options.clock.now() });
-      return { revision: updated.revision, sandbox: sandboxSettings(gym.settings) !== null ||
-        /^demo-reservation\.[0-9a-f-]{36}@example[.]invalid$/.test(String((gym.settings as { bootstrapOwnerEmail?: string }).bootstrapOwnerEmail ?? '')) };
+      const actor = removal?.actor === 'operator' ? auditActor({ kind: 'operator' })
+        : auditActor(actorUserId ? { kind: 'user', userId: actorUserId } : { kind: 'system' });
+      await writeAudit(tx, { gymId, ...actor, action: 'gym.deletion_started', targetType: 'gym', targetId: gymId, occurredAt: options.clock.now() });
+      return { revision: updated.revision, sandbox };
     });
     if (removal?.drain === false) {
       // The `deleting` mark already stops new claims from running. If a job still holds a lease, leave the
