@@ -122,8 +122,11 @@ export function createDemoRoutes(service: DemoService, options: {
     // The start page's and the demo menu's links to the gym's displays. The display link opens these pages for anyone who
     // holds it, and anyone in a sandbox may sign in as its owner and read it, so leading there hides nothing.
     // The leaderboard's link may name a board style: the page then shows it for that visitor, saving nothing.
+    // A style it doesn't know is left out, as the page itself falls back to the gym's own.
     route({ method: 'get', path: '/api/demo/screens/{screen}', permission: { kind: 'public' }, middleware: [modeGuard],
-      request: { params: z.object({ screen: z.enum(demoScreens) }), query: z.object({ style: leaderboardStyleSchema.optional() }) },
+      request: { params: z.object({ screen: z.enum(demoScreens) }),
+        // The API description can't be derived from a schema with a fallback, so it is spelled out.
+        query: z.object({ style: leaderboardStyleSchema.optional().catch(undefined).openapi({ type: 'string', enum: [...leaderboardStyleSchema.options] }) }) },
       responses: { 302: { description: 'The display page' } },
     }, async (c) => {
       const gymId = c.get('context').gym.gymId; await service.live(gymId);

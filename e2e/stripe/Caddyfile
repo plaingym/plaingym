@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The demo install reaches the fake Stripe API as api.stripe.com through this proxy's own local CA.
+# The demo install reaches the fake Stripe API as api.stripe.com, and its object storage as s3.localhost,
+# through this proxy's own local CA.
 {
   admin off
   skip_install_trust
@@ -7,4 +8,8 @@
 https://api.stripe.com {
   tls internal
   reverse_proxy stripe:12111
+}
+https://s3.localhost {
+  tls internal
+  reverse_proxy demo-s3:7070
 }

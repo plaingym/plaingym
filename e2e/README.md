@@ -96,6 +96,9 @@ including a Common Name and the stack's hostnames as Subject Alternative Names, 
 open it too. Caddy mounts them read-only; the API helper trusts only that certificate
 (`E2E_CA_FILE`). Browser TLS verification is disabled only for the local certificate.
 The separate internal Stripe proxy continues to use its own Caddy CA.
+The demo install's object storage is `https://s3.localhost`, so signed links load on its https pages
+under the app's own Content Security Policy: inside the Compose network that name is the internal
+proxy, and the browser reaches it through the public one. The multi-gym install's storage stays internal.
 The runner removes its containers, volumes and fixture cache after the tests,
 including on a test failure.
 

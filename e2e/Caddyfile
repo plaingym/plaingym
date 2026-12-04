@@ -35,6 +35,11 @@ https://stripe.localhost {
   tls /certs/leaf.crt /certs/leaf.key
   reverse_proxy stripe:12111
 }
+# The demo install's object storage, for the signed links the browser loads.
+https://s3.localhost {
+  tls /certs/leaf.crt /certs/leaf.key
+  reverse_proxy demo-s3:7070
+}
 https://localhost {
   tls /certs/leaf.crt /certs/leaf.key
   respond /health 200

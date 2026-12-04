@@ -296,8 +296,8 @@ display** and **Round timer** lead to the leaderboard and the first and last of 
 All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,
 `timer`), which redirects to that page under the gym's own display link as it is now. The
 leaderboard's link may add `?style=` with a board style (`list`, `podium`, `pips`,
-`week_grid`, `race`, `pulse`), which the redirect keeps: in a demo gym the leaderboard
-page then shows that style for that visitor only. That page also has a row of buttons,
+`week_grid`, `race`, `pulse`), which the redirect keeps (any other value is left out): in
+a demo gym the leaderboard page then shows that style for that visitor only. That page also has a row of buttons,
 one per style, that does the same: nothing is saved, so it works on the read-only
 showcase, the page's refresh keeps the style, and the gym's own setting decides again
 without it. Outside a demo gym the page has no buttons and ignores `?style=`

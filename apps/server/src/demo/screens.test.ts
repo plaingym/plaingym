@@ -99,7 +99,14 @@ describe('the links to a demo gym’s displays', () => {
     for (const style of ['race', 'week_grid'] as const)
       expect((await open(showcase, `leaderboard?style=${style}`)).headers.get('location')).toBe(`${pages.leaderboard}?style=${style}`);
     expect((await open(showcase, 'display?style=race')).headers.get('location')).toBe(pages.display);
-    expect((await open(showcase, 'leaderboard?style=unknown')).status).toBe(400);
+  });
+  it('leads a link with a board style it doesn\'t know to the page without one', async () => {
+    const pages = await pagesOf(showcase);
+    for (const [link, page] of [['leaderboard?style=x', pages.leaderboard], ['leaderboard?style=', pages.leaderboard], ['display?style=x', pages.display]] as const) {
+      const response = await open(showcase, link);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(page);
+    }
   });
   it('serves the start page\'s podium picture in each theme and density on a live demo gym\'s own host', async () => {
     const pictures = Object.fromEntries(leaderboardPictureVariants.map((variant) => {

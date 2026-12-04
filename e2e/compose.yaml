@@ -69,7 +69,8 @@ services:
       MAINTENANCE_PASSWORD: ${E2E_MAINTENANCE_PASSWORD:?required}
       MAINTENANCE_DATABASE_URL: postgres://maintenance:${E2E_MAINTENANCE_PASSWORD}@demo-postgres:5432/plaingym
       APP_ENCRYPTION_KEY: ${E2E_ENCRYPTION_KEY:?required}
-  # S3-compatible storage for demo sandboxes: the seed stores waiver signature images.
+  # S3-compatible storage for demo sandboxes: the seed stores waiver signature images and member photos.
+  # Pages are https, so signed links are too: the app and the browser both reach it as https://s3.localhost.
   demo-s3:
     image: versity/versitygw:v1.0.20@sha256:c2f9b9289d237b85736214dfbef376b7d092b8540e1456d547aaa35dd03ad0b3
     entrypoint: [sh, -c, 'mkdir -p /data/plaingym && exec versitygw --port :7070 --region auto posix /data']
@@ -93,7 +94,7 @@ services:
       DATABASE_URL: postgres://app:${E2E_APP_PASSWORD}@demo-postgres:5432/plaingym
       # Visitor uploads stay disabled; only the seed and generated waiver PDFs write here.
       UPLOADS_S3_BUCKET: plaingym
-      UPLOADS_S3_ENDPOINT: http://demo-s3:7070
+      UPLOADS_S3_ENDPOINT: https://s3.localhost
       UPLOADS_S3_ACCESS_KEY_ID: e2e
       UPLOADS_S3_SECRET_ACCESS_KEY: ${E2E_S3_SECRET}
       # Sandbox billing uses the fake Stripe below; the specs sign its webhooks with this secret.
@@ -176,7 +177,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-  # Serves the fake as api.stripe.com on this network; the demo install trusts its exported local CA.
+  # Serves the fake as api.stripe.com, and the demo storage as s3.localhost, on this network; the demo
+  # install trusts its exported local CA.
   stripe-tls:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     init: true
@@ -184,7 +186,7 @@ services:
     entrypoint: [sh, -c, 'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile & until [ -s /data/caddy/pki/authorities/local/root.crt ]; do sleep 0.2; done; cp /data/caddy/pki/authorities/local/root.crt /ca/.root.crt && chmod 0644 /ca/.root.crt && mv -f /ca/.root.crt /ca/root.crt; wait']
     volumes: ['./stripe/Caddyfile:/etc/caddy/Caddyfile:ro', 'stripe-ca:/ca', 'stripe-tls-data:/data']
     networks:
-      default: {aliases: [api.stripe.com]}
+      default: {aliases: [api.stripe.com, s3.localhost]}
     depends_on:
       stripe: {condition: service_healthy}
     healthcheck:

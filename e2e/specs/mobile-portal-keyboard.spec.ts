@@ -10,9 +10,9 @@ import { viewports } from './mobile-screens.js';
 test.use({ trace: 'off', screenshot: 'off' });
 test.beforeEach(() => { test.setTimeout(270_000); });
 
-/** The demo fixture's S3 hostname is internal; pass the bearer URL on stdin, keeping it out of errors. */
+/** Fetches inside the stack, as the demo app reaches its storage; pass the bearer URL on stdin, keeping it out of errors. */
 async function receiptBytes(href: string) {
-  expect(new URL(href).origin).toBe('http://demo-s3:7070');
+  expect(new URL(href).origin).toBe('https://s3.localhost');
   const code = "try { let href = ''; for await (const chunk of process.stdin) href += chunk; "
     + "const response = await fetch(href, { signal: AbortSignal.timeout(15000) }); const bytes = Buffer.from(await response.arrayBuffer()); "
     + "console.log(JSON.stringify({ status: response.status, contentType: response.headers.get('content-type'), pdf: bytes.subarray(0, 5).toString() === '%PDF-' })); "
