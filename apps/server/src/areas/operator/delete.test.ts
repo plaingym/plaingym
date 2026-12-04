@@ -15,6 +15,7 @@ import { FakeBackupObjectStore } from '../../infra/storage/index.js';
 import { createDeleteSubcommand } from '../../cli/gyms-delete.js';
 import { createGymDeleteService } from '../settings/gym-delete.js';
 import { createOperatorGymDelete } from './delete.js';
+import { createGymStatusService } from './status.js';
 import { createTwoGyms, gymRows, operatorTestApi, type TestGym } from './fixture.test-helper.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
@@ -124,6 +125,98 @@ describe('DELETE /api/operator/gyms/{gymId}', () => {
     expect((await del(a.id, { slug: a.slug })).status).toBe(200);
     expect(await everything(a)).toEqual({ gym: [], hostnames: [], audits: [], households: [], uploads: [] });
     expect((await everything(b)).gym).toMatchObject([{ status: 'active' }]);
+  });
+});
+
+describe('overlapping deletions of one gym', () => {
+  function latch() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+  /** The delete service, holding the first calls until `count` of them have arrived: each has read the gym by then. */
+  function meeting(count: number) {
+    const service = gymDelete(), all = latch();
+    let arrived = 0;
+    return { remove: async (...args: Parameters<typeof service.remove>) => {
+      if (++arrived === count) all.resolve();
+      await all.promise;
+      return service.remove(...args);
+    } };
+  }
+  const send = (target: ReturnType<typeof api>) => target.request(path(a.id),
+    { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: a.slug }) });
+  const deleted = { gym: [], hostnames: [], audits: [], households: [], uploads: [] };
+
+  /**
+   * Two calls that both read the gym before either goes on. Whichever reaches the upload removal first waits there until
+   * the other has answered, so it finds the gym's rows already gone; `afterwards` is what it then does.
+   */
+  async function race(afterwards: (gymId: string) => Promise<void>) {
+    const released = latch(), clean = createUploadPrefixCleaner(store);
+    const marks: Array<{ gym: Array<{ status: string }>; audits: number }> = [];
+    const note = async () => { marks.push({ gym: await database.forGym(a.id, (tx) => tx.select({ status: gyms.status }).from(gyms)),
+      audits: (await deletionAudits(a.id)).length }); };
+    removeUploads.mockImplementationOnce(async (gymId) => { await note(); await released.promise; await afterwards(gymId); });
+    removeUploads.mockImplementationOnce(async (gymId) => { await note(); await clean(gymId); });
+    const target = operatorTestApi(database, { clock, gymDelete: meeting(2) });
+    const calls = [send(target), send(target)];
+    let first: Response;
+    try {
+      first = await Promise.race(calls);
+      expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, a.id)))).toEqual([]);
+    } finally { released.resolve(); }
+    const responses = await Promise.all(calls);
+    expect(first.status).toBe(200);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    // Both calls reached the upload removal under one mark, audited once.
+    expect(marks).toEqual([{ gym: [{ status: 'deleting' }], audits: 1 }, { gym: [{ status: 'deleting' }], audits: 1 }]);
+  }
+
+  it('deletes an active gym once for two calls at once, both answering success, and leaves B as it was', async () => {
+    const before = await everything(b);
+    await race((gymId) => createUploadPrefixCleaner(store)(gymId));
+    expect(await everything(a)).toEqual(deleted);
+    expect(await everything(b)).toEqual(before);
+  });
+
+  it('finishes a deleting gym once for two calls at once, even if one then fails after the gym is gone', async () => {
+    removeUploads.mockRejectedValueOnce(new Error('storage down'));
+    expect((await del(a.id, { slug: a.slug })).status).toBe(500);
+    const before = await everything(b);
+    await race(async () => { throw new Error('storage down'); });
+    expect(await everything(a)).toEqual(deleted);
+    expect(await everything(b)).toEqual(before);
+  });
+
+  it('answers success to a call that read the gym before another call deleted it', async () => {
+    const before = await everything(b), service = gymDelete(), arrived = latch(), released = latch();
+    const late = operatorTestApi(database, { clock, gymDelete: { remove: async (...args: Parameters<typeof service.remove>) => {
+      arrived.resolve(); await released.promise; return service.remove(...args);
+    } } });
+    const waiting = send(late);
+    try {
+      await arrived.promise;
+      expect((await del(a.id, { slug: a.slug })).status).toBe(200);
+    } finally { released.resolve(); }
+    expect((await waiting).status).toBe(200);
+    expect(await everything(a)).toEqual(deleted);
+    expect(await everything(b)).toEqual(before);
+  });
+
+  it('still answers 409 when something other than a deletion changed the gym after the call read it', async () => {
+    const service = gymDelete(), beforeB = await everything(b);
+    const changed = operatorTestApi(database, { clock, gymDelete: { remove: async (...args: Parameters<typeof service.remove>) => {
+      await createGymStatusService({ scope: database.forGym, clock })(a.id, 'suspend');
+      return service.remove(...args);
+    } } });
+    const response = await send(changed);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['revision_conflict'] } } });
+    expect((await everything(a)).gym).toMatchObject([{ status: 'suspended' }]);
+    expect(await deletionAudits(a.id)).toEqual([]);
+    expect(removeUploads).not.toHaveBeenCalled();
+    expect(await everything(b)).toEqual(beforeB);
   });
 });
 

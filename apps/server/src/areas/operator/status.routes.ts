@@ -7,14 +7,15 @@ import { createGymStatusService, type GymStatusAction } from './status.js';
 export function createOperatorStatusRoutes(services: OperatorServices): readonly OperatorRoute[] {
   const change = createGymStatusService(services);
   const statusRoute = (contract: typeof operatorContracts.suspendGym | typeof operatorContracts.resumeGym, action: GymStatusAction,
-    description: string) => operatorRoute({ ...contract, request: { params: contract.params },
+    description: string, refused: string) => operatorRoute({ ...contract, request: { params: contract.params },
     responses: {
       200: { description, content: { 'application/json': { schema: contract.response } } },
       404: { description: 'No gym has this ID' },
-      409: { description: 'The gym is being deleted' },
+      409: { description: refused },
     } }, async (context) => context.json({ data: await change(context.req.valid('param').gymId, action) }, 200));
   return [
-    statusRoute(operatorContracts.suspendGym, 'suspend', 'The gym is suspended'),
-    statusRoute(operatorContracts.resumeGym, 'resume', 'The gym is active'),
+    statusRoute(operatorContracts.suspendGym, 'suspend', 'The gym is suspended', 'The gym is being deleted'),
+    statusRoute(operatorContracts.resumeGym, 'resume', 'The gym is active',
+      "The gym is being deleted, or is suspended with a deletion that started and didn't finish"),
   ];
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { eq } from 'drizzle-orm';
-import { gyms, uuidv7 } from '@plaingym/db';
+import { gyms, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createApp } from '../../core/app.js';
 import { TestClock } from '../../core/clock.js';
@@ -16,6 +16,7 @@ import { createGymJobPolicy } from '../../core/tenancy-jobs.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { createGymsCommand } from '../../cli/gyms.js';
 import { createStatusSubcommands } from '../../cli/gyms-status.js';
+import { createGymDeleteService } from '../settings/gym-delete.js';
 import { createTwoGyms, gymRows, operatorTestApi, type TestGym } from './fixture.test-helper.js';
 import { createSuspendedNotice, isPageNavigation, suspendedNoticePage } from './suspended-notice.js';
 
@@ -88,6 +89,80 @@ describe('suspend and resume', () => {
     }
     expect(await gymRows(database, a.id)).toEqual(before);
     expect(await gymRows(database, b.id)).toEqual(otherBefore);
+  });
+});
+
+describe("resuming a gym whose deletion didn't finish", () => {
+  /** What an earlier release's deletion left when it failed partway: the gym marked `suspended`, and its start audited. */
+  const startEarlierDeletion = (gym: TestGym, at: Date) => database.forGym(gym.id, async (tx) => {
+    const [row] = await tx.select({ revision: gyms.revision }).from(gyms).where(eq(gyms.id, gym.id));
+    await tx.update(gyms).set({ status: 'suspended', revision: row!.revision + 1, updatedAt: at }).where(eq(gyms.id, gym.id));
+    await writeAudit(tx, { gymId: gym.id, actorKind: 'system', action: 'gym.deletion_started', targetType: 'gym', targetId: gym.id,
+      occurredAt: at });
+  });
+  const refusal = "A gym whose deletion started can't be resumed. Delete it to finish.";
+
+  it('answers 409 and changes nothing, from the API and the command, and deleting the gym is the way out', async () => {
+    const { a, b } = await createTwoGyms(database), clock = new TestClock('2026-12-01T12:00:00Z');
+    const removeUploads = vi.fn(async () => {});
+    const api = operatorTestApi(database, { clock,
+      gymDelete: createGymDeleteService({ clock, scope: database.forGym, system: database.forSystem, removeUploads }) });
+    await startEarlierDeletion(a, clock.now());
+    const before = await gymRows(database, a.id), otherBefore = await gymRows(database, b.id);
+
+    const response = await change(api, a, 'resume');
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatchObject({ code: 'conflict', message: refusal, details: { reason: ['deletion_started'] } });
+    const stdout = vi.fn(), stderr = vi.fn();
+    const command = createGymsCommand(undefined, createStatusSubcommands({ mode: 'multi', scope: database.forGym, clock }));
+    expect(await command.run(['resume', a.id], { stdout, stderr })).toBe(1);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(refusal);
+    expect(stdout).not.toHaveBeenCalled();
+    // Suspending it again is the usual no-op, so it can't clear the refusal.
+    expect((await change(api, a, 'suspend')).status).toBe(200);
+    expect((await change(api, a, 'resume')).status).toBe(409);
+    expect(await gymRows(database, a.id)).toEqual(before);
+    expect(await gymRows(database, b.id)).toEqual(otherBefore);
+
+    const deleted = await api.request(`/api/operator/gyms/${a.id}`,
+      { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: a.slug }) });
+    expect(deleted.status).toBe(200);
+    expect(removeUploads).toHaveBeenCalledExactlyOnceWith(a.id);
+    expect(await gymRows(database, a.id)).toEqual({ gym: [], hostnames: [], audits: [] });
+    expect(await gymRows(database, b.id)).toEqual(otherBefore);
+  });
+
+  it('goes by whichever is newer, the latest suspend or the latest deletion start', async () => {
+    const { a, b } = await createTwoGyms(database), api = operatorTestApi(database);
+    const cycle = async () => {
+      for (const action of ['suspend', 'resume'] as const) {
+        api.clock.advance(60_000);
+        expect((await change(api, a, action)).status, action).toBe(200);
+      }
+    };
+    // Another gym's unfinished deletion says nothing about this one, and earlier suspends don't stand in the way.
+    await startEarlierDeletion(b, api.clock.now());
+    await cycle();
+    await cycle();
+
+    // A deletion started after an earlier suspend and resume.
+    api.clock.advance(60_000);
+    await startEarlierDeletion(a, api.clock.now());
+    const before = await gymRows(database, a.id);
+    expect((await change(api, a, 'resume')).status).toBe(409);
+    expect(await gymRows(database, a.id)).toEqual(before);
+
+    // A gym that is active again (by hand, say) and suspended since that start resumes.
+    await setStatus(a, 'active');
+    await cycle();
+    expect((await gymRows(database, a.id)).gym).toMatchObject([{ status: 'active' }]);
+
+    // A start at the same instant as the latest suspend counts as after it.
+    api.clock.advance(60_000);
+    expect((await change(api, a, 'suspend')).status).toBe(200);
+    await startEarlierDeletion(a, api.clock.now());
+    expect((await change(api, a, 'resume')).status).toBe(409);
+    expect((await change(api, b, 'resume')).status).toBe(409);
   });
 });
 

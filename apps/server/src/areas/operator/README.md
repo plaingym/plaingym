@@ -17,7 +17,7 @@ in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api
 | `hostname-check.ts` | `createHostnameCheck`: the gym app's middleware serving a hostname's check token at `/.well-known/plaingym-hostname`. |
 | `status.ts` | `createGymStatusService`: suspend and resume, shared by the routes and `gyms suspend` and `gyms resume`. |
 | `suspended-notice.ts` | `createSuspendedNotice`, the gym app's middleware that shows a suspended gym's notice to page navigations at its hostnames. |
-| `delete.ts` | `createOperatorGymDelete`: checks the confirming slug, then runs `areas/settings/gym-delete.ts`'s service with the operator actor and its retry of a `deleting` gym; the delete route and `gyms delete` both call it. |
+| `delete.ts` | `createOperatorGymDelete`: checks the confirming slug, then runs `areas/settings/gym-delete.ts`'s service with the operator actor and its retry of a `deleting` gym, so that overlapping deletions of one gym succeed once it is gone; the delete route and `gyms delete` both call it. |
 | `routes.ts`, `jobs.ts` | The area's barrels: `routes.ts` lists every route file for the operator app (never `core/registry-areas.ts`); the area has no jobs. |
 | `fixture.test-helper.ts` | The two-gym test fixture and the operator test app. |
 
@@ -113,8 +113,12 @@ status, for code that answers a gym that isn't active differently.
 `active` to `suspended` (suspend) or back (resume), bumping the revision and
 `updated_at` and writing `gym.suspended` or `gym.resumed` by the `operator` actor in
 the same transaction. The status the gym already has is a no-op; a `deleting` gym is
-a 409 conflict. Nothing else changes: sessions and links are kept, and tenant
-resolution and the job policy already refuse a gym that isn't `active`.
+a 409 conflict. So is resuming a `suspended` gym whose latest `gym.deletion_started`
+audit row is at or after its latest `gym.suspended` one, or that has a
+`gym.deletion_started` row and no `gym.suspended` row: earlier releases
+marked a gym `suspended` while deleting it, so its uploads may be partly gone.
+Nothing else changes: sessions and links are kept, and tenant resolution and the job
+policy already refuse a gym that isn't `active`.
 
 `createSuspendedNotice` is middleware for the gym app of a multi-gym install,
 mounted before static assets so it also covers the admin and portal pages. A page

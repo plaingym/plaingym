@@ -48,7 +48,7 @@ export function createDeleteSubcommand(options: { mode?: TenancyMode; remove?: R
       io.stdout(JSON.stringify({ deleted: true })); return 0;
     } catch (error) {
       io.stderr(error instanceof AppError ? error.message
-        : error instanceof RevisionConflictError ? 'The gym changed while the command ran; run the same command again to finish its deletion'
+        : error instanceof RevisionConflictError ? 'The gym changed while the command ran; run the same command again'
           : 'Unable to delete the gym. If its deletion started, it stays deleting: run the same command again to finish it');
       return 1;
     }

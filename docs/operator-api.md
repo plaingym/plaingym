@@ -186,6 +186,14 @@ nothing else about the gym changes. Asking for the status the gym already has
 changes nothing and answers the same. A `deleting` gym answers 409, an unknown
 gym ID 404. The command refuses a single-gym install.
 
+Resume also answers 409 `conflict` (`details.reason`: `deletion_started`) and
+changes nothing for a `suspended` gym whose deletion started at or after its last
+suspend (by the audit rows' times), or that has such a start and was never
+suspended here. Earlier releases
+marked a gym `suspended` while deleting it, so a deletion that failed partway under
+one of them, on an install that had since returned to it, can leave a `suspended`
+gym with uploads missing. [Delete](#delete-a-gym) it to finish.
+
 While a gym is suspended:
 
 * A browser opening a page at one of its hostnames (a `GET` or `HEAD` that
@@ -226,11 +234,17 @@ yet removed. Send the same call again: it takes a `deleting` gym on from step 2,
 without a second audit row. The audit row is one of the gym's rows, so it goes
 with them once the deletion finishes.
 
+Deletions of one gym may overlap, for instance when a request is sent again while
+the first is still waiting. A call that finds another deletion's mark takes the gym
+on from step 2 beside it, without a second audit row, and a call whose gym is gone
+by the time it finishes, or fails, answers 200. A call made after the gym is gone
+answers 404.
+
 | Answer | When |
 | :--- | :--- |
 | 400 `invalid_request` | The body has no slug, or it isn't a slug. |
 | 404 `not_found` | No gym has that ID, including one already deleted. |
-| 409 `conflict` | The slug isn't the gym's (`details.reason`: `slug_mismatch`; nothing changed), or the gym changed while the call ran (`revision_conflict`), for instance because another deletion of it ran at the same time. After a `revision_conflict` the gym may already be `deleting` or gone: send the same call again, which finishes a `deleting` gym or answers 404 once it's gone. |
+| 409 `conflict` | The slug isn't the gym's (`details.reason`: `slug_mismatch`; nothing changed), or the gym changed between the call reading it and marking it and no other deletion has marked it since (`revision_conflict`; nothing deleted), such as a suspend at the same moment. Send the same call again. |
 | 503 `unavailable` | The gym's running jobs didn't finish in time (step 2). The gym stays `deleting`; send the same call again. |
 
 From the command line:
