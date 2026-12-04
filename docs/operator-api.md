@@ -128,8 +128,11 @@ it is verified, which proves it reaches this install. Each action names the gym 
 and the hostname as typed; the server lower-cases it, drops a trailing dot and a
 port, and converts an international name to its ASCII form, as it does a request's
 `Host`. A hostname that isn't valid answers 400, an unknown gym, or a hostname the
-gym doesn't hold, 404, and a gym being deleted 409. Each change writes the gym's audit row with the `operator`
-actor (`gym.hostname_added`, `gym.hostname_verified`, `gym.hostname_removed`).
+gym doesn't hold, 404, and a gym being deleted 409. Add and verify also answer 400
+for an IP address, IPv4 or IPv6 however it is written, and for a name with no dot,
+such as `localhost`; remove still takes one the gym holds from before. Each change
+writes the gym's audit row with the `operator` actor (`gym.hostname_added`,
+`gym.hostname_verified`, `gym.hostname_removed`).
 
 | Action | Request | `gym-app` |
 | :--- | :--- | :--- |
@@ -154,9 +157,12 @@ JSON, or the refusal's message (with a failed verify's reason in brackets) and e
   request follows no redirect, waits at most 10 seconds, and reads at most 1 KB. Only
   a 200 whose body is exactly the token verifies the hostname, which then resolves to
   the gym at once. Anything else answers 409 with `details.reason` (`unreachable`,
-  `timeout`, `redirect`, `status`, `too_large` or `mismatch`), and the hostname stays
-  unverified; verify again once it's fixed. Verifying a verified hostname answers it
-  unchanged without a request.
+  `timeout`, `redirect`, `status`, `too_large` or `mismatch`); the hostname stays
+  unverified and its token is no longer served. Verify again once it's fixed. If
+  another verify of the hostname, or its removal, overtakes a verify while it is
+  checking, that verify answers 409 with no `details.reason`, saying the hostname
+  changed while it was being checked: its result says nothing about the hostname.
+  Verifying a verified hostname answers it unchanged without a request.
 * **Remove** deletes a `custom` hostname, which stops resolving at once. The `default`
   hostname, and a gym's last verified hostname, are 409.
 

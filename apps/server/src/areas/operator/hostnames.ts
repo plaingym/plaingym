@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { and, asc, eq, isNotNull, ne } from 'drizzle-orm';
 import { auditActor, gymDomains, gyms, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
@@ -21,7 +22,10 @@ export type HostnameCheckFailure = 'unreachable' | 'timeout' | 'redirect' | 'sta
 export interface OperatorHostnameService {
   /** Adds an unverified `custom` hostname; adding one the gym already holds answers it unchanged. */
   add(gymId: string, hostname: string): Promise<OperatorHostname>;
-  /** Fetches the check token back through `https://<hostname>`; only a match verifies the hostname. */
+  /**
+   * Fetches the check token back through `https://<hostname>`; only a match verifies the hostname. A failed check
+   * leaves no token served; one overtaken by another change answers that conflict, with no `reason`.
+   */
   verify(gymId: string, hostname: string): Promise<OperatorHostname>;
   /** Removes a `custom` hostname, never the `default` one or the gym's last verified one. */
   remove(gymId: string, hostname: string): Promise<void>;
@@ -42,6 +46,17 @@ function normalized(hostname: string): string {
   if (!value) throw new AppError('invalid_request', 'Invalid hostname.');
   return value;
 }
+/**
+ * What `add` and `verify` take: a domain name with a dot, never an IP address. Normalizing already refuses an IPv6
+ * address and writes every spelling of an IPv4 one as four dotted numbers. `remove` takes any hostname a gym holds.
+ */
+function domainName(hostname: string): string {
+  const value = normalized(hostname);
+  if (isIP(value) || !value.includes('.')) {
+    throw new AppError('invalid_request', 'A hostname must be a domain name with a dot, not an IP address.');
+  }
+  return value;
+}
 /** Locks the gym's row, so one gym's hostname changes run one at a time; a missing gym is 404, a deleting one 409. */
 async function lockGym(tx: Transaction, gymId: string): Promise<void> {
   const [gym] = await tx.select({ status: gyms.status }).from(gyms).where(eq(gyms.id, gymId)).for('update');
@@ -55,6 +70,10 @@ async function ownRow(tx: Transaction, gymId: string, hostname: string): Promise
 function failed(reason: HostnameCheckFailure): AppError {
   return new AppError('conflict', 'The hostname did not serve its check token, so it stays unverified.', { reason: [reason] });
 }
+const changed = () => new AppError('conflict', 'The hostname changed while it was being checked; verify it again.');
+/** The gym's row for `hostname` only while it still holds `token`: a newer verify, or a remove, takes it away. */
+const holding = (gymId: string, hostname: string, token: string) =>
+  and(eq(gymDomains.gymId, gymId), eq(gymDomains.hostname, hostname), eq(gymDomains.verificationToken, token));
 
 /**
  * A gym's hostnames, for the operator API and `gym-app gyms hostnames`. Every change runs in the gym's own context
@@ -98,7 +117,7 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
 
   return {
     async add(gymId, input) {
-      const hostname = normalized(input);
+      const hostname = domainName(input);
       const row = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
         const existing = await ownRow(tx, gymId, hostname);
@@ -114,7 +133,7 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
     },
 
     async verify(gymId, input) {
-      const hostname = normalized(input), token = randomBytes(32).toString('base64url');
+      const hostname = domainName(input), token = randomBytes(32).toString('base64url');
       // First commit a new token, which the check route serves for this hostname while it is unverified.
       const pending = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
@@ -127,14 +146,20 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
       if (pending) return answer(pending);
       // Then fetch it back outside every transaction.
       const failure = await check(hostname, token);
-      if (failure) throw failed(failure);
+      if (failure) {
+        // Stop serving this verify's token. One compare-and-set, so it needs no gym lock and also works once a deletion
+        // has started. If the token is already gone, the check raced another change, and its failure says nothing
+        // about the hostname.
+        const cleared = await scope(gymId, (tx) => tx.update(gymDomains).set({ verificationToken: null })
+          .where(holding(gymId, hostname, token)).returning({ id: gymDomains.id }));
+        throw cleared.length ? failed(failure) : changed();
+      }
       // Then verify only the row still holding this token: a newer verify, or a remove, in between wins.
       const verified = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
         const [row] = await tx.update(gymDomains).set({ verifiedAt: clock.now(), verificationToken: null })
-          .where(and(eq(gymDomains.gymId, gymId), eq(gymDomains.hostname, hostname), eq(gymDomains.verificationToken, token)))
-          .returning();
-        if (!row) throw new AppError('conflict', 'The hostname changed while it was being checked; verify it again.');
+          .where(holding(gymId, hostname, token)).returning();
+        if (!row) throw changed();
         await audit(tx, gymId, 'gym.hostname_verified', row);
         return row;
       });

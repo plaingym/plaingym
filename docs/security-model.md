@@ -1245,14 +1245,18 @@ A multi-gym install's operator runs its gyms through the operator API under
   `https://<hostname>/.well-known/plaingym-hostname` outside every transaction, with
   no redirect followed, a 10-second limit and at most 1 KB read; the hostname is
   verified, in a new transaction, only if the body is exactly the token still stored
-  for it, so a verify that raced a remove or a newer verify changes nothing. The
+  for it, so a verify that raced a remove or a newer verify verifies nothing. A
+  failed check clears its own token, never a newer verify's, and one that was raced
+  answers that the hostname changed rather than a failure reason. The
   install serves the token, before tenant resolution, only for the unverified
   hostname the request's `Host` names, as `no-store` plain text; every other
   hostname gets a 404 there, so the path reveals no gym. A gym changes only its own
   hostnames (its own context), and one held by another gym is a 409. The default
   hostname and a gym's last verified one can't be removed. The fetched body never
   appears in an answer or a log. The operator chooses the hostname the install
-  fetches; the fetch carries no credentials and returns only a failure reason.
+  fetches; add and verify refuse an IP address and a name with no dot, though a
+  domain name can still point at any address, the install's own network included.
+  The fetch carries no credentials and returns only a failure reason.
 
 ## Demo mode
 

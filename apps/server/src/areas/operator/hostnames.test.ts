@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, gymDomains, gyms, uuidv7 } from '@plaingym/db';
@@ -46,6 +46,18 @@ const send = (api: ReturnType<typeof operatorTestApi>, method: string, path: str
   method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) });
 const hostnamePath = (gym: TestGym, hostname?: string, verify = false) =>
   `/api/operator/gyms/${gym.id}/hostnames${hostname ? `/${hostname}` : ''}${verify ? '/verify' : ''}`;
+/** `gym-app gyms hostnames`, run against the test database. */
+const run = async (args: string[], fetch: Fetch = throughInstall) => {
+  const out: string[] = [], err: string[] = [];
+  const service = () => createOperatorHostnameService({ scope: database.forGym, clock: operatorTestApi(database).clock, fetch });
+  const code = await createHostnamesSubcommand(service).run(args, { stdout: (line) => out.push(line), stderr: (line) => err.push(line) });
+  return { code, out, err };
+};
+/** What the check path answers for `hostname`: the token it serves, or 404. */
+const servedToken = async (hostname: string) => {
+  const response = await served.request(hostnameCheckPath, { headers: { host: hostname } });
+  return response.status === 200 ? response.text() : response.status;
+};
 
 describe('adding a hostname', () => {
   it('stores an unverified custom hostname that doesn\'t resolve, once, with an operator audit row', async () => {
@@ -119,7 +131,8 @@ describe('verifying a hostname', () => {
     const body = await response.json();
     expect(body.error).toMatchObject({ code: 'conflict', details: { reason: [reason] } });
     expect(JSON.stringify(body)).not.toContain('some other body');
-    expect(await rowOf(hostname)).toMatchObject({ verifiedAt: null });
+    expect(await rowOf(hostname)).toMatchObject({ verifiedAt: null, verificationToken: null });
+    expect(await servedToken(hostname)).toBe(404);
     expect(await resolves(hostname)).toBe(404);
     expect(await audits(a.id, 'gym.hostname_verified').then((rows) => rows.filter((row) => (row.after as { hostname: string }).hostname === hostname)))
       .toEqual([]);
@@ -133,7 +146,8 @@ describe('verifying a hostname', () => {
     const hostname = custom(a, 'slow');
     await service.add(a.id, hostname);
     await expect(service.verify(a.id, hostname)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['timeout'] } });
-    expect(await rowOf(hostname)).toMatchObject({ verifiedAt: null });
+    expect(await rowOf(hostname)).toMatchObject({ verifiedAt: null, verificationToken: null });
+    expect(await servedToken(hostname)).toBe(404);
     expect(await resolves(hostname)).toBe(404);
   });
 
@@ -172,6 +186,116 @@ describe('verifying a hostname', () => {
     }
     expect(fetches).toEqual([]);
     expect(await gymRows(database, b.id)).toEqual(before);
+  });
+});
+
+describe('two verifies of one hostname at once', () => {
+  const overtaken = { error: { code: 'conflict', message: 'The hostname changed while it was being checked; verify it again.' } };
+  const elsewhere = fetchReturning(() => new Response('some other server'));
+
+  /** An added hostname with two verifies under way: each has stored its token, and neither check is answered yet. */
+  async function overlap(label: string) {
+    // Each check waits here until the test answers it with a fetch of its choice.
+    const held: ((answerWith: Fetch) => void)[] = [];
+    const holding = ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      held.push((answerWith) => { answerWith(input, init).then(resolve, reject); });
+    })) as Fetch;
+    const api = operatorTestApi(database, { fetch: holding }), hostname = custom(a, label);
+    await send(api, 'POST', hostnamePath(a), { hostname });
+    const start = async (count: number) => {
+      const response = send(api, 'POST', hostnamePath(a, hostname, true));
+      await vi.waitFor(() => expect(held).toHaveLength(count), { timeout: 10_000 });
+      const token = (await rowOf(hostname))!.verificationToken!;
+      return { token, finish: async (answerWith: Fetch) => {
+        held[count - 1]!(answerWith);
+        const answered = await response;
+        return { status: answered.status, body: await answered.json() };
+      } };
+    };
+    const older = await start(1), newer = await start(2);
+    expect(newer.token).not.toBe(older.token);
+    return { hostname, older, newer };
+  }
+
+  it('tells the older one the hostname changed, keeps serving the newer token, and the newer one verifies', async () => {
+    const { hostname, older, newer } = await overlap('overlap-older-first');
+    // The install serves the newer token, so the older check reads a body that isn't its own.
+    const lost = await older.finish(throughInstall);
+    expect(lost.status).toBe(409);
+    expect(lost.body).toMatchObject(overtaken);
+    expect(lost.body.error.details).toBeUndefined();
+    expect(await servedToken(hostname)).toBe(newer.token);
+    expect((await newer.finish(throughInstall)).status).toBe(200);
+    expect(await resolves(hostname)).toBe(a.id);
+  });
+
+  it('tells the older one the hostname changed after the newer one has verified it', async () => {
+    const { hostname, older, newer } = await overlap('overlap-newer-first');
+    expect((await newer.finish(throughInstall)).status).toBe(200);
+    // The check path now answers 404, which is no fault of the hostname's.
+    const lost = await older.finish(throughInstall);
+    expect(lost.status).toBe(409);
+    expect(lost.body).toMatchObject(overtaken);
+    expect(lost.body.error.details).toBeUndefined();
+    expect(await resolves(hostname)).toBe(a.id);
+  });
+
+  it('never clears the newer token when the older check fails, and the newer failure gives its own reason', async () => {
+    const { hostname, older, newer } = await overlap('overlap-both-fail');
+    expect((await older.finish(elsewhere)).body).toMatchObject(overtaken);
+    expect(await servedToken(hostname)).toBe(newer.token);
+    const failure = await newer.finish(elsewhere);
+    expect(failure.status).toBe(409);
+    expect(failure.body.error.details).toEqual({ reason: ['mismatch'] });
+    expect(await servedToken(hostname)).toBe(404);
+    expect(await resolves(hostname)).toBe(404);
+  });
+
+  it('tells the older one the hostname changed after the newer one has failed', async () => {
+    const { hostname, older, newer } = await overlap('overlap-newer-fails');
+    expect((await newer.finish(elsewhere)).body.error.details).toEqual({ reason: ['mismatch'] });
+    expect(await servedToken(hostname)).toBe(404);
+    const lost = await older.finish(throughInstall);
+    expect(lost.body).toMatchObject(overtaken);
+    expect(lost.body.error.details).toBeUndefined();
+    expect(await rowOf(hostname)).toMatchObject({ verifiedAt: null, verificationToken: null });
+  });
+});
+
+describe('IP addresses and single-label names', () => {
+  const refused = ['10.0.0.5', '10.0.0.5:443', '2130706433', '0x7f.1', '::1', '[::1]', '[2001:db8::1]:443', 'localhost', 'LocalHost.'];
+
+  it('are refused by add with 400, through the API and the command, writing nothing', async () => {
+    const api = operatorTestApi(database), before = await gymRows(database, a.id);
+    for (const hostname of refused) {
+      const response = await send(api, 'POST', hostnamePath(a), { hostname });
+      expect(response.status, hostname).toBe(400);
+      expect((await response.json()).error.code).toBe('invalid_request');
+      const command = await run(['add', a.id, hostname]);
+      expect(command, hostname).toMatchObject({ code: 1, out: [] });
+      expect(command.err[0], hostname).toMatch(/hostname/i);
+    }
+    expect(await gymRows(database, a.id)).toEqual(before);
+  });
+
+  it('are refused by verify with 400, fetching nothing, and one stored earlier can still be removed', async () => {
+    // Gym B holds them, so the removals leave gym A's audit rows to the removal tests below.
+    await database.forSystem((tx) => tx.insert(gymDomains).values([
+      { gymId: b.id, hostname: '10.0.0.9', kind: 'custom', verifiedAt: new Date() },
+      { gymId: b.id, hostname: 'intranet', kind: 'custom' },
+    ]));
+    const api = operatorTestApi(database, { fetch: throughInstall }), before = await gymRows(database, b.id);
+    fetches.length = 0;
+    for (const hostname of ['10.0.0.9', 'intranet']) {
+      expect((await send(api, 'POST', hostnamePath(b, hostname, true))).status, hostname).toBe(400);
+      expect(await run(['verify', b.id, hostname]), hostname).toMatchObject({ code: 1, out: [] });
+    }
+    expect(fetches).toEqual([]);
+    expect(await gymRows(database, b.id)).toEqual(before);
+    expect((await send(api, 'DELETE', hostnamePath(b, '10.0.0.9'))).status).toBe(200);
+    expect(await run(['remove', b.id, 'intranet'])).toEqual({ code: 0, out: [JSON.stringify({ removed: true })], err: [] });
+    expect(await rowOf('10.0.0.9')).toBeUndefined();
+    expect(await rowOf('intranet')).toBeUndefined();
   });
 });
 
@@ -227,13 +351,6 @@ describe('removing a hostname', () => {
 });
 
 describe('gym-app gyms hostnames', () => {
-  const run = async (args: string[], fetch: Fetch = throughInstall) => {
-    const out: string[] = [], err: string[] = [];
-    const service = () => createOperatorHostnameService({ scope: database.forGym, clock: operatorTestApi(database).clock, fetch });
-    const code = await createHostnamesSubcommand(service).run(args, { stdout: (line) => out.push(line), stderr: (line) => err.push(line) });
-    return { code, out, err };
-  };
-
   it('adds, verifies and removes with the operator API\'s answers', async () => {
     const hostname = custom(a, 'cli');
     expect(await run(['add', a.id, hostname])).toEqual({ code: 0, out: [JSON.stringify({ hostname, kind: 'custom', verifiedAt: null })], err: [] });
