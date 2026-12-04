@@ -37,6 +37,11 @@ export interface AppOptions {
   readonly publicDirectory?: string;
   /** Install-local gate, before any tenant database access. */
   readonly restoreGate?: MiddlewareHandler<RequestEnvironment>;
+  /**
+   * The operator API of a multi-gym install: answers `/api/operator/` itself and passes every other request on, after
+   * the restore gate and before static assets, the flood limit, gym resolution and sessions.
+   */
+  readonly operatorApi?: MiddlewareHandler<RequestEnvironment>;
   /** First-boot requests have no resolved gym from which to derive an origin. */
   readonly installOrigin?: string;
   readonly setupToken?: string;
@@ -145,6 +150,7 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
     });
   }
   if (options.restoreGate) app.use('*', options.restoreGate);
+  if (options.operatorApi) app.use('*', options.operatorApi);
   const demoInstallIds = new Set([demoContracts.create, demoContracts.progress, demoContracts.entry].map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
   const demoInstallRoutes = (contributions.routes ?? []).filter((entry) => demoInstallIds.has(entry.id));
   // Demo creation checks its own configured entry/showcase origin; the install origin alone is too narrow.

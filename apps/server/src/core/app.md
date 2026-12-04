@@ -28,6 +28,12 @@ drains. Other first-boot handlers, the catalog, assets and gym routes use the ga
 Liveness, source metadata and CSP reports (which read no database) remain reachable
 while restore runs.
 
+Pass the operator API's middleware (`areas/operator`) as `operatorApi` in a
+multi-gym install that serves it. It mounts after the restore gate and before
+assets, the flood limit, tenancy, sessions and CSRF: it answers every path under
+`/api/operator/` itself, with its own token check, and passes every other
+request on.
+
 ## Transport security
 
 With `strictTransportSecurity` set (production only), responses for the
@@ -204,6 +210,9 @@ command when started with arguments (`deploy/container/gym-app.sh`).
 Kiosk authentication wraps session loading. Demo startup verifies environment and
 stored Stripe keys, routes every email to the outbox, disables setup and uploads,
 mounts entry/creation before tenancy, and schedules cleanup behind the restore gate.
+In multi mode with `OPERATOR_API_TOKEN` set it builds the operator API, with the
+services `gym-app gyms create` and the staff gym deletion use; a token the
+operator API refuses stops the start.
 
 The public origin is `PUBLIC_ORIGIN`, or `https://` plus `GYM_HOSTNAME`, in
 single mode; in multi mode it is the hostname the tenant resolver matched.

@@ -959,7 +959,7 @@ export async function earliestLiveGymJobLease(gymId: string, now: Date, scope: t
   return active?.lockedUntil ?? null;
 }
 
-/** Call after suspending the gym, before removing its uploads. No transaction spans the wait. */
+/** Call after marking the gym `deleting`, before removing its uploads. No transaction spans the wait. */
 export async function waitForGymJobs(gymId: string, options: {
   clock: Clock; scope?: typeof forGym; timeoutMs?: number;
   /** Tests can advance their clock instead of waiting in real time. */

@@ -162,6 +162,10 @@ import { configureAccount } from '../areas/staff/auth.account.js';
 import { createEmailChangeService } from '../infra/auth/email-change.js';
 import type { JobRecovery, Jobs } from '../infra/jobs/index.js';
 import { createGymJobPolicy } from './tenancy-jobs.js';
+import { createOperatorApi } from '../areas/operator/operator.js';
+import { createGymDeleteService } from '../areas/settings/gym-delete.js';
+import { createOwnerService } from '../areas/staff/auth.owner.js';
+import { createGymService } from '../cli/gyms.js';
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
@@ -286,7 +290,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   const restoreStaging = restoreStagingDirectory(env);
   const gate = restoreStaging ? new RestoreGate(dirname(restoreStaging)) : undefined;
   const queue = new PostgresJobs({ clock, listGyms: demo ? () => demo.pool.listEligibleGyms() : listGyms,
-    // A suspended gym's due jobs stay pending in every mode; the demo pool's own rules apply on top.
+    // A gym that isn't active (suspended or deleting) keeps its due jobs pending in every mode; the demo pool's own
+    // rules apply on top.
     eligibleGym: createGymJobPolicy(demo ? { eligibleGym: (gymId, readGym) => demo.pool.jobPolicy(gymId, readGym) } : {}),
     retention: { keep: [sendAlertJob, sendCardSmsJob] } });
   // Expired magic links and staff invitations are swept by one install job an hour, in either tenancy mode.
@@ -309,6 +314,15 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configureBookingRoutes(bookingDelivery);
   configurePortalBookingRoutes(bookingDelivery);
   const accounts = createAccountService(config);
+  // The operator API exists only in a multi-gym install with `OPERATOR_API_TOKEN` set; a token it refuses stops the
+  // start. A gym it creates sends its first owner's sign-in link as `gym-app gyms create` does.
+  const createOwner = createOwnerService({ accounts, clock, async sendMagicLink({ gymId, email, origin }) {
+    if (!await smtpConfigured(gymId)) throw new AppError('unavailable', 'Owner email delivery requires SMTP');
+    await auth.bind({ gymId, origin, clientIp: '127.0.0.1', smtpConfigured: true }).sendLoginLink(email);
+  } });
+  const operatorApi = createOperatorApi({ mode, token: env.OPERATOR_API_TOKEN ?? '', clientIp: proxyTrust, clock,
+    createGym: createGymService({ mode, demo: Boolean(demo), key, clock, provisionOwner: createOwner }),
+    gymDelete: createGymDeleteService({ clock, removeUploads: uploads.removeGym }) });
   configureStaffAuth({ accounts, config, smtpConfigured });
   // A login changes its own sign-in email through a link sent to the new address, in the gym's own mail and origin,
   // and its own password where password sign-in is on.
@@ -571,6 +585,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     rateLimit: { ...proxyTrust, ...(limit ? { limit } : {}) },
     ...(demo ? { restoreGate: demoWebhookMiddleware({ configured: Boolean(env.DEMO_STRIPE_TEST_KEY), inbox, demoGyms: demo.payments.demoGyms,
       ...(gate ? { restoreGate: gate.middleware() } : {}) }) } : gate ? { restoreGate: gate.middleware() } : {}),
+    ...(operatorApi ? { operatorApi: operatorApi.middleware } : {}),
     ...(env.SOURCE_URL ? { sourceUrl: env.SOURCE_URL } : {}),
     ...(env.SETUP_TOKEN ? { setupToken: env.SETUP_TOKEN } : {}), ...(demo ? { skipSetup: demo.skipSetup } : {}),
     ...(bucketImages.length ? { contentSecurity: { imageOrigins: bucketImages } } : {}),
