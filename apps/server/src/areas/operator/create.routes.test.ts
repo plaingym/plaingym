@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { auditEvents, gyms } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { operatorContracts } from '@plaingym/shared/contracts';
+import { isInTransaction } from '@plaingym/shared/transaction';
+import { createGymService, createGymsCommand } from '../../cli/gyms.js';
+import { TestClock } from '../../core/clock.js';
+import { parseEncryptionKey } from '../../core/secrets.js';
+import { createAccountService } from '../../infra/auth/accounts.js';
+import { authConfig } from '../../infra/auth/config.js';
+import { createAuthService } from '../../infra/auth/service.js';
+import { createOwnerService } from '../staff/auth.owner.js';
+import { createTwoGyms, gymRows, operatorTestApi, type TestGym } from './fixture.test-helper.js';
+
+const database = useTestDatabase(), clock = new TestClock('2026-12-01T12:00:00Z'), key = parseEncryptionKey('ab'.repeat(32));
+const config = authConfig({ AUTH_SECRET: 'operator-create-test-secret-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'off' }, false);
+/** Every login link the owner service sent, as the email carries it. */
+const links: { email: string; url: string }[] = [];
+const auth = createAuthService({ config, database: () => database.system.db, sendMagicLink: async ({ email, url }) => {
+  expect(isInTransaction()).toBe(false);
+  links.push({ email, url });
+} });
+const provisionOwner = createOwnerService({ accounts: createAccountService(config, () => database.system.db), clock,
+  sendMagicLink: async (input) => { await auth.bind({ gymId: input.gymId, origin: input.origin, clientIp: '127.0.0.1' }).sendLoginLink(input.email); } });
+const createGym = createGymService({ mode: 'multi', demo: false, system: database.forSystem, clock, key, provisionOwner });
+
+let a: TestGym, b: TestGym;
+beforeAll(async () => { ({ a, b } = await createTwoGyms(database)); });
+
+const path = operatorContracts.createGym.path;
+const post = (body: unknown, overrides: Parameters<typeof operatorTestApi>[1] = {}) =>
+  operatorTestApi(database, { createGym, clock, ...overrides })
+    .request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const details = (label: string) => ({ slug: `created-${label}`, hostname: `Created-${label}.Example.test`, ownerEmail: `Owner-${label}@Example.test`,
+  name: `Created ${label}`, timezone: 'America/Vancouver', currency: 'CAD' });
+const gymsWithSlug = (slug: string) => database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, slug)));
+const createdAudits = (gymId: string) => database.forGym(gymId, (tx) =>
+  tx.select().from(auditEvents).where(eq(auditEvents.action, 'gym.created')));
+
+describe('POST /api/operator/gyms', () => {
+  it('creates the gym, sends its first owner a login link at its hostname and audits it as the operator', async () => {
+    const response = await post(details('one'));
+    expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { data } = operatorContracts.createGym.response.parse(await response.json());
+    expect(data.delivery).toBe('email');
+    expect(await gymsWithSlug('created-one')).toEqual([{ id: data.gymId }]);
+    expect((await gymRows(database, data.gymId)).hostnames).toMatchObject([{ hostname: 'created-one.example.test', kind: 'default' }]);
+
+    const sent = links.filter((link) => link.email === 'owner-one@example.test');
+    expect(sent).toHaveLength(1);
+    expect(new URL(sent[0]!.url).origin).toBe('https://created-one.example.test');
+    // The link signs the owner in to this gym at its hostname.
+    const bound = auth.bind({ gymId: data.gymId, origin: 'https://created-one.example.test', clientIp: '127.0.0.1' });
+    const verified = await bound.handler(new Request(sent[0]!.url));
+    expect(verified.status).toBe(302);
+    const cookie = verified.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+    expect(await bound.getSession(new Request('https://created-one.example.test/api/auth/get-session', { headers: { cookie } })))
+      .toEqual({ userId: data.userId });
+
+    expect(await createdAudits(data.gymId)).toMatchObject([{ actorKind: 'operator', actorUserId: null, actorDeviceId: null, targetId: data.gymId }]);
+  });
+
+  it('answers an identical retry with the same gym, and creates nothing new', async () => {
+    const first = operatorContracts.createGym.response.parse(await (await post(details('retry'))).json()).data;
+    const retry = await post(details('retry'));
+    expect(retry.status).toBe(201);
+    expect(operatorContracts.createGym.response.parse(await retry.json()).data).toEqual(first);
+    expect(await gymsWithSlug('created-retry')).toHaveLength(1);
+    expect(await createdAudits(first.gymId)).toHaveLength(1);
+  });
+
+  it('answers 409 for a hostname gym B holds, creates no gym and leaves B as it was', async () => {
+    const before = await gymRows(database, b.id), sentBefore = links.length;
+    const response = await post({ ...details('clash'), hostname: b.hostname.toUpperCase() });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'conflict' } });
+    expect(await gymsWithSlug('created-clash')).toEqual([]);
+    expect(await gymRows(database, b.id)).toEqual(before);
+    expect(links).toHaveLength(sentBefore);
+    // The slug is still free once the operator picks a free hostname.
+    expect((await post(details('clash'))).status).toBe(201);
+  });
+
+  it('answers 409 for another gym\'s slug with other details, leaving that gym as it was', async () => {
+    const before = await gymRows(database, a.id);
+    const response = await post({ ...details('slug'), slug: a.slug });
+    expect(response.status).toBe(409);
+    expect(await gymRows(database, a.id)).toEqual(before);
+  });
+
+  it('refuses in a demo install and creates nothing', async () => {
+    const demo = createGymService({ mode: 'multi', demo: true, system: database.forSystem, clock, key, provisionOwner });
+    const response = await post(details('demo'), { createGym: demo });
+    expect(response.status).toBe(403);
+    expect(await gymsWithSlug('created-demo')).toEqual([]);
+  });
+
+  it('answers 400 for details the command would refuse, before reserving anything', async () => {
+    for (const body of [{ ...details('bad'), slug: 'Bad Slug' }, { ...details('bad'), timezone: 'PST' }, { ...details('bad'), currency: 'cad' },
+      { ...details('bad'), ownerEmail: 'not-an-email' }, { ...details('bad'), hostname: 'bad/path' }, { ...details('bad'), extra: true }]) {
+      const response = await post(body);
+      expect(response.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await gymsWithSlug('created-bad')).toEqual([]);
+  });
+
+  it('gives the same result as gyms create, which also audits the operator', async () => {
+    const stdout: string[] = [], stderr: string[] = [];
+    const command = createGymsCommand(createGym);
+    const input = details('cli');
+    const args = ['create', input.slug, input.hostname, input.ownerEmail, input.name, input.timezone, input.currency];
+    expect(await command.run(args, { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(0);
+    const printed = JSON.parse(stdout[0]!) as { gymId: string; userId: string; delivery: string };
+    const response = await post(input);
+    expect(response.status).toBe(201);
+    expect(operatorContracts.createGym.response.parse(await response.json()).data).toEqual(printed);
+    expect(await createdAudits(printed.gymId)).toMatchObject([{ actorKind: 'operator' }]);
+    expect(await command.run(['create', 'created-cli-clash', b.hostname, ...args.slice(3)],
+      { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(1);
+    expect(await gymsWithSlug('created-cli-clash')).toEqual([]);
+    expect(stderr).toEqual(['Another gym already uses this hostname']);
+  });
+});

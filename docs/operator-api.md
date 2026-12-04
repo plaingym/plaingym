@@ -63,7 +63,52 @@ it names no user and no device.
 
 ## Create a gym
 
-This version doesn't serve this action yet: `gym-app gyms create` creates a gym.
+`POST /api/operator/gyms` creates a gym and sends its first owner a sign-in link. It
+takes what `gym-app gyms create` takes, as JSON, and runs the same steps, so the two
+give the same result:
+
+```json
+{
+  "slug": "north-gym",
+  "hostname": "north.example.com",
+  "ownerEmail": "owner@example.com",
+  "name": "North Gym",
+  "timezone": "America/Vancouver",
+  "currency": "CAD"
+}
+```
+
+* `slug`: lower-case letters and digits, words joined by single hyphens; it names
+  the gym for a retry (below).
+* `hostname`: the gym's first hostname, served at `https://<hostname>`. It is stored
+  in lower case without a port, as the app reads a request's `Host`.
+* `ownerEmail`: the first owner, who gets an emailed sign-in link to
+  `https://<hostname>` through the install's SMTP.
+* `timezone`: `UTC` or a region such as `America/Vancouver`; `currency`: a
+  three-letter code such as `CAD`.
+
+It answers 201 with `{ "data": { "gymId", "userId", "delivery": "email" } }`: the new
+gym's ID, the owner's user ID and how the owner got their sign-in. The gym is
+`active` and its audit log has one `gym.created` row with the `operator` actor;
+`gyms create` writes the same.
+
+* **A retry is safe.** The gym is saved before the owner's email is sent. If the
+  email fails (the answer is an error), send the identical request again: it finds
+  the gym by its slug, answers the same `gymId`, and sends the link again. An
+  identical request for a gym that exists answers 201 with its ID while the gym
+  still has the details it was created with.
+* A hostname another gym holds answers 409 `conflict` and creates nothing.
+* A slug that exists with any other detail than its gym has now (name, hostname,
+  owner, timezone, currency) answers 409 `conflict`, and so does one whose gym
+  isn't `active`. So once a gym is renamed, moves to another timezone or currency,
+  or loses its first hostname, its original request answers 409.
+* Details the command would refuse answer 400 `invalid_request`.
+* A demo install (`DEMO_MODE=true`) refuses with 403 `forbidden`, as `gyms create`
+  does: demo gyms come from the sandbox entry page.
+
+The command line equivalent is
+`gym-app gyms create <slug> <hostname> <owner-email> <name> <timezone> <currency>`,
+which prints the same `gymId`, `userId` and `delivery` as JSON.
 
 ## Hostnames
 

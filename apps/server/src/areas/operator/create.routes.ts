@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { OperatorRoute, OperatorServices } from './operator.js';
+import { operatorContracts } from '@plaingym/shared/contracts';
+import { operatorRoute, type OperatorRoute, type OperatorServices } from './operator.js';
 
-/** Creating a gym with its first owner's login link. */
-export function createOperatorCreateRoutes(_services: OperatorServices): readonly OperatorRoute[] {
-  return [];
+const contract = operatorContracts.createGym;
+
+/**
+ * Creating a gym with its first owner's login link: `gym-app gyms create`'s service (`services.createGym`), so the two
+ * give the same result. A hostname another gym holds answers 409 and leaves no gym; an identical retry answers the
+ * same gym ID.
+ */
+export function createOperatorCreateRoutes(services: OperatorServices): readonly OperatorRoute[] {
+  return [
+    operatorRoute({ ...contract,
+      request: { body: { required: true, content: { 'application/json': { schema: contract.body } } } },
+      responses: { 201: { description: 'The gym and how its first owner got their sign-in',
+        content: { 'application/json': { schema: contract.response } } } } }, async (context) => {
+      const { gymId, userId, delivery } = await services.createGym(context.req.valid('json'));
+      return context.json(contract.response.parse({ data: { gymId, userId, delivery } }), 201);
+    }),
+  ];
 }

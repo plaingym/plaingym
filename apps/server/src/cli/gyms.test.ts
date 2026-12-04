@@ -24,8 +24,30 @@ it('commits one audited gym and domain before owner provisioning, including conc
   const domains = await database.forGym(result.gymId, (tx) => tx.select().from(gymDomains));
   expect(domains).toMatchObject([{ hostname: 'test.example.test', kind: 'default' }]);
   const audits = await database.forGym(result.gymId, (tx) => tx.select().from(auditEvents));
-  expect(audits.filter((event) => event.action === 'gym.created')).toHaveLength(1);
+  // Creating a gym is an operator action, whether from the command or the operator API.
+  expect(audits.filter((event) => event.action === 'gym.created')).toMatchObject([{ actorKind: 'operator', actorUserId: null }]);
   expect(result).not.toHaveProperty('qrKey');
+});
+it('refuses a hostname another gym holds as a conflict, leaving no gym row and the other gym as it was', async () => {
+  const provisionOwner = vi.fn(async () => ({ userId: 'owner', delivery: 'email' as const }));
+  const create = createGymService({ mode: 'multi', system: database.forSystem, key, clock, provisionOwner });
+  const held = await create({ ...input, slug: 'holder', hostname: 'held.example.test' });
+  const holderRows = () => database.forGym(held.gymId, async (tx) => ({ gym: await tx.select().from(gyms), domains: await tx.select().from(gymDomains),
+    audits: await tx.select().from(auditEvents) }));
+  const before = await holderRows();
+  provisionOwner.mockClear();
+  await expect(create({ ...input, slug: 'clash', hostname: 'HELD.example.test' }))
+    .rejects.toMatchObject({ code: 'conflict', message: 'Another gym already uses this hostname' });
+  expect(provisionOwner).not.toHaveBeenCalled();
+  expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, 'clash')))).toHaveLength(0);
+  expect(await holderRows()).toEqual(before);
+});
+it('refuses in a demo install before reserving anything', async () => {
+  const provisionOwner = vi.fn();
+  const create = createGymService({ mode: 'multi', demo: true, system: database.forSystem, key, clock, provisionOwner });
+  await expect(create({ ...input, slug: 'demo-gym', hostname: 'demo-gym.example.test' })).rejects.toMatchObject({ code: 'forbidden' });
+  expect(provisionOwner).not.toHaveBeenCalled();
+  expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, 'demo-gym')))).toHaveLength(0);
 });
 it.each(['CET', 'PST', 'Mars/Olympus', 'Etc/GMT+5'])('refuses the timezone %s before reserving anything', async (timezone) => {
   const provisionOwner = vi.fn();

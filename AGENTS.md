@@ -8,7 +8,7 @@ Welcome! You are an AI agent or contributor developing the open-source gym manag
 
 This project is a 100% open-source (AGPL-3.0-only), vendor-neutral, all-in-one gym management app. One install runs an entire gym: staff admin, member management, class scheduling, booking and attendance, ranks and promotions, a member portal, a check-in kiosk, billing, waivers, and an optional public website.
 
-* **Tenant-Aware, One Gym per Install by Default:** The app runs in two tenancy modes with identical code and schema. `TENANCY=single` (default) serves exactly one gym; `TENANCY=multi` serves several gyms from one install, each resolved by its hostname and created with the CLI. Every gym-owned table carries `gym_id`, and gyms are strictly isolated (see "Tenant Isolation & Authorization" below).
+* **Tenant-Aware, One Gym per Install by Default:** The app runs in two tenancy modes with identical code and schema. `TENANCY=single` (default) serves exactly one gym; `TENANCY=multi` serves several gyms from one install, each resolved by its hostname and created with the CLI or the operator API. Every gym-owned table carries `gym_id`, and gyms are strictly isolated (see "Tenant Isolation & Authorization" below).
 * **Per-gym features only:** Tenancy means isolation, never cross-gym features. No feature may read or combine data across gyms.
 * **Zero Vendor Lock-in:** The software must run anywhere Docker runs (amd64 and arm64). No proprietary cloud dependencies.
 * **Self-Hosting First:** `docker compose up -d` (Caddy + app + PostgreSQL) launches everything. Owners run the gym from the web admin; the command line is only for install, minor/major updates, and owner lockout. No Redis, no PaaS.

@@ -401,7 +401,7 @@ commit, call out, then record the outcome in a new transaction.
 
 `TENANCY=single` (the default) serves one gym, created by the setup wizard, on
 one hostname. `TENANCY=multi` serves several gyms from one install: each is
-created with `gym-app gyms create` and resolved by its hostname. Multi-gym mode
+created with `gym-app gyms create` or the operator API and resolved by its hostname. Multi-gym mode
 requires S3 uploads and install-wide SMTP, refuses password sign-in, and has no
 in-process backups or restore. The code and schema are the same in both modes,
 and no feature reads across gyms. A gym is `active`, `suspended` or `deleting`, and

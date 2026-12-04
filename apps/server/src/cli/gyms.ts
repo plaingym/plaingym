@@ -13,10 +13,18 @@ import { subcommands as statusSubcommands } from './gyms-status.js';
 import { subcommands as deleteSubcommands } from './gyms-delete.js';
 export interface CreateGymInput { name: string; slug: string; hostname: string; ownerEmail: string; timezone: string; currency: string; }
 export type CreateGymResult = { gymId: string } & OwnerBootstrapResult;
-export function createGymService(options: { mode?: TenancyMode; system?: typeof forSystem; clock?: Clock; key: Buffer; provisionOwner: ProvisionOwner }) {
+const demoRefusal = () => new AppError('forbidden', 'Create demo gyms through the sandbox entry page');
+/**
+ * Creates a gym and its first owner's sign-in, for `gyms create` and the operator API alike: an operator action either
+ * way, so the gym's `gym.created` audit row names the `operator` actor. `demo` defaults to `DEMO_MODE`, which refuses.
+ */
+export function createGymService(options: { mode?: TenancyMode; demo?: boolean; system?: typeof forSystem; clock?: Clock; key: Buffer;
+  provisionOwner: ProvisionOwner }) {
   const mode = options.mode ?? tenancyMode(), system = options.system ?? forSystem, clock = options.clock ?? defaultClock;
+  const demo = options.demo ?? process.env.DEMO_MODE === 'true';
   return async (input: CreateGymInput): Promise<CreateGymResult> => {
     if (mode !== 'multi') throw new AppError('forbidden', 'Gym creation requires TENANCY=multi');
+    if (demo) throw demoRefusal();
     const hostname = normalizeHostname(input.hostname), email = input.ownerEmail.trim().toLowerCase();
     if (!hostname || !input.name.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       throw new AppError('invalid_request', 'Invalid gym details');
@@ -25,7 +33,8 @@ export function createGymService(options: { mode?: TenancyMode; system?: typeof 
     const money = currencySchema.safeParse(input.currency);
     if (!money.success) throw new AppError('invalid_request', 'Use a three-letter currency code such as CAD for the currency');
     const timezone = zone.data, currency = money.data;
-    const gymId = await reserveGym({ ...input, name: input.name.trim(), hostname, ownerEmail: email, timezone, currency }, { system, clock, key: options.key });
+    const gymId = await reserveGym({ ...input, name: input.name.trim(), hostname, ownerEmail: email, timezone, currency },
+      { system, clock, key: options.key, actor: { kind: 'operator' } });
     // The reservation commits before identity/owner creation. Identical retries
     // resume it; account and owner writes share a second transaction.
     const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname });
@@ -47,7 +56,8 @@ function createSubcommand(provision?: (input: CreateGymInput) => Promise<CreateG
   return { name: 'create', usage: [createUsage], async run(args, io) {
     if (args.length !== 6) { io.stderr('Usage: ' + createUsage); return 2; }
     try {
-      if (process.env.DEMO_MODE === 'true') throw new AppError('forbidden', 'Create demo gyms through the sandbox entry page');
+      // Before the default service reads the encryption key; the service refuses on its own too.
+      if (process.env.DEMO_MODE === 'true') throw demoRefusal();
       const create = provision ?? createGymService({ key: parseEncryptionKey(process.env.APP_ENCRYPTION_KEY ?? ''), provisionOwner: createDefaultOwnerService() });
       const result = await create({ slug: args[0]!, hostname: args[1]!, ownerEmail: args[2]!, name: args[3]!, timezone: args[4]!, currency: args[5]! });
       io.stdout(JSON.stringify(result)); return 0;
