@@ -64,8 +64,8 @@ describe('the Race board', () => {
       'Place 2: Cal B., 2 check-ins. By day: Monday: 0 check-ins, Tuesday: 0 check-ins, Wednesday: 2 check-ins',
     ]);
   });
-  it('ends no bar past the longest when a count and its days disagree for a read', () => {
-    // A check-in recorded between the board's two reads is in the days but not yet in the count.
+  it('ends each bar and sets their scale by the days a replay adds up', () => {
+    // The query's counts are the sums of their days. This count is made to differ, to show the bars follow the days.
     const html = page(board([{ ...entry(1, 'Ana', [2, 0, 3]), count: 4 }, entry(2, 'Ben', [1, 1, 0])]));
     expect(values(html, 'data-race-totals')).toEqual(['2,2,5', '1,2,2']);
     expect(values(html, 'data-race-most')).toEqual(['5']);

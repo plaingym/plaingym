@@ -11,8 +11,8 @@ export function runningTotals(days: readonly number[], today: number): number[] 
 }
 
 /**
- * Where a member's bar ends: their check-ins by day, added up. The bars and their scale use this rather than the
- * entry's count, which can differ from it for one read, so a replay ends each bar where the page was served.
+ * Where a member's bar ends: their check-ins by day up to today, added up, which is also where a replay ends it. The
+ * bars and their scale use this, so a bar as served and as replayed always match.
  */
 const barEnd = (days: readonly number[], today: number) => runningTotals(days, today).at(-1) ?? 0;
 
