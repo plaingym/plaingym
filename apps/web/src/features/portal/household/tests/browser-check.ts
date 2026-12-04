@@ -143,7 +143,6 @@ try {
     missing = false; release = undefined;
     const save = page.getByRole('button', { name: 'Save', exact: true }).last();
     await save.focus();
-    const before = await page.locator('[data-dialog-body]').evaluate((element: HTMLElement) => element.scrollTop);
     // A scrolled page keeps its offset while hidden, so the loading state must follow the viewport.
     const scrolled = await page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return scrollY; });
     expect(scrolled).toBeGreaterThan(0);
@@ -162,8 +161,11 @@ try {
     await page.screenshot({ path: resolve(output, `recovery-loading-${width}.png`), fullPage: true });
     await expect.poll(() => !!release).toBe(true); release!();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(save).toBeFocused();
-    await expect.poll(() => page.locator('[data-dialog-body]').evaluate((element: HTMLElement) => element.scrollTop)).toBe(before);
+    // This save was refused while the dialog was closing, so the reopened dialog reveals its error and gives it the focus.
+    const refused = page.getByRole('dialog').getByRole('alert');
+    await expect(refused).toContainText('We couldn\'t save.');
+    await expect(refused).toBeFocused();
+    await expect(refused).toBeInViewport();
     await expect(page.getByLabel('First name', { exact: true })).toHaveValue('Unsaved draft');
     await page.locator('[data-dialog-body]').evaluate((element: HTMLElement) => { element.scrollTop = 0; });
     await check('recovery-retained-draft');
@@ -179,7 +181,8 @@ try {
     await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(0);
     await expect(page.getByLabel('Choose a photo', { exact: true })).toBeVisible(); await check('household-member');
     await page.goto(origin + '/portal/waivers'); await expect(page.getByRole('button', { name: 'Review and sign' })).toBeVisible(); await check('waivers-member');
-    if (width === 360) { await page.getByRole('button', { name: 'Menu' }).click(); await expect(page.getByRole('link', { name: 'Billing' })).toHaveCount(0); }
+    // An adult member has Billing too, for their own class credits.
+    if (width === 360) { await page.getByRole('button', { name: 'Menu' }).click(); await expect(page.getByRole('link', { name: 'Billing' })).toBeVisible(); await check('menu-member'); }
   }
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('Portal billing, waivers and household browser checks passed; screenshots in ' + output);

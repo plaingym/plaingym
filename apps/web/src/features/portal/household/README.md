@@ -91,7 +91,7 @@ Recovery shares in-flight reads for the request's list version, sampled when the
 a joined read predates the move or does not name the household returned by the
 conflict, recovery reads again. A second mismatch fails rather than looping.
 During a confirmed mismatch, portal pages hide their content without collapsing the page or unmounting forms
-or dialogs. Dialogs close themselves during recovery (including ones mounted while it is running), then reopen with their own focus and scroll restored if recovery fails. Recovery never rewinds window or page scrolling.
+or dialogs. Dialogs close themselves during recovery (including ones mounted while it is running), then reopen with their own focus and scroll restored if recovery fails; a save error that appeared while the dialog was closed is then revealed and takes the focus. Recovery never rewinds window or page scrolling.
 Typed drafts and drawn signatures remain. Every read shows its own failure, except those a page keeps showing from its cache (the context, the act-for members and the household details): when a refetch of one fails, `PortalRecovery` shows a sticky failure inside an open dialog, or inside the page's width when no dialog is open. Its retry reads only those again. After
 a move the shell resets the page and asks the person to review the household and
 any unfinished work. The notice clears on dismissal, navigation, or a deliberate
@@ -112,7 +112,8 @@ node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/hous
 ```
 
 The check serves the built portal with API fixtures in headless Edge and opens
-each page as a payer and as an adult member at 360 px and 1280 px, including the
-signing and edit dialogs and the phone menu. It checks horizontal overflow, 44 px
-touch targets and axe A/AA, and saves screenshots under
-`coverage/portal/household-browser`.
+the billing, waivers and household pages as a payer, and the waivers and
+household pages as an adult member, at 360 px and 1280 px, including the signing
+and edit dialogs, the phone menu and a failed recovery from a refused save. It
+checks horizontal overflow, 44 px touch targets and axe A/AA, and saves
+screenshots under `coverage/portal/household-browser`.
