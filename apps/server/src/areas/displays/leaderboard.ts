@@ -7,7 +7,7 @@ import { assertRevised, attendances, displaySettings, forGym, householdUsers, me
 import type { Clock } from '@plaingym/shared';
 import { defaultLeaderboardStyle, leaderboardStyleSchema, updateLeaderboardSettingsRequestSchema, type LeaderboardSettings }
   from '@plaingym/shared/contracts';
-import { addDays, latestBirthDateForAge, localDate, localMidnight, startOfWeek, zonedInstant } from '@plaingym/shared/time';
+import { addDays, latestBirthDateForAge, localDate, localMidnight, localTime, startOfWeek, zonedInstant } from '@plaingym/shared/time';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { lastInitial } from '../kiosk/checkin.js';
@@ -81,13 +81,10 @@ export const weekDays = (weekStart: string): string[] => Array.from({ length: 7 
 
 /**
  * The instant on `date` at the gym-local wall-clock time `now` shows, so last week's same point stays the same time
- * of day across a daylight-saving change. The time is read with `Intl` as `infra/jobs/cron.ts` reads it; a time the
- * clocks skipped on `date` moves forward by the gap.
+ * of day across a daylight-saving change. A time the clocks skipped on `date` moves forward by the gap.
  */
 export function sameTimeOn(date: string, now: Date, timezone: string): Date {
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-    .format(now);
-  return zonedInstant(date, time, timezone, { gap: 'shift' })!;
+  return zonedInstant(date, localTime(now, timezone).time, timezone, { gap: 'shift' })!;
 }
 
 /** The latest birth date of an adult on `today` (a gym-local calendar date), by the same rule as waiver guardians. */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { addDays, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, monthStart, nextMonth, sqlInstant, startOfWeek,
-  timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
+import { addDays, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, sqlInstant,
+  startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
 
 describe('shared time conversions', () => {
   it.each([
@@ -40,6 +40,34 @@ describe('shared time conversions', () => {
   it('reads the gym-local calendar date of an instant', () => {
     expect(localDate(new Date('2026-10-23T03:30:00Z'), 'America/Toronto')).toBe('2026-10-22');
     expect(localDate(new Date('2026-10-23T03:30:00Z'), 'Asia/Tokyo')).toBe('2026-10-23');
+  });
+  it.each([
+    // Toronto's clocks jump from 02:00 to 03:00 on 8 March 2026: no instant reads between them.
+    ['across a spring-forward gap', 'America/Toronto', '2026-03-08T06:59:59Z', '2026-03-08', '01:59:59'],
+    ['across a spring-forward gap', 'America/Toronto', '2026-03-08T07:00:00Z', '2026-03-08', '03:00:00'],
+    // Toronto reads 01:30 twice on 1 November 2026, an hour apart.
+    ['in a fall-back repeat', 'America/Toronto', '2026-11-01T05:30:00Z', '2026-11-01', '01:30:00'],
+    ['in a fall-back repeat', 'America/Toronto', '2026-11-01T06:30:00Z', '2026-11-01', '01:30:00'],
+    ['in a half-hour offset zone', 'Asia/Kolkata', '2026-12-04T20:45:07Z', '2026-12-05', '02:15:07'],
+    // Lord Howe Island moves its clocks by half an hour, from UTC+10:30 to UTC+11.
+    ['in a half-hour offset zone', 'Australia/Lord_Howe', '2026-10-03T15:29:59Z', '2026-10-04', '01:59:59'],
+    ['in a half-hour offset zone', 'Australia/Lord_Howe', '2026-10-03T15:30:00Z', '2026-10-04', '02:30:00'],
+    ['at midnight', 'UTC', '2027-01-01T00:00:00Z', '2027-01-01', '00:00:00'],
+    ['at midnight', 'America/Toronto', '2026-07-15T04:00:00Z', '2026-07-15', '00:00:00'],
+    ['just before midnight, dropping the fraction', 'America/Toronto', '2026-07-15T03:59:59.999Z', '2026-07-14', '23:59:59'],
+  ])('reads the gym-local date and time %s in %s at %s', (_, timezone, instant, date, time) => {
+    expect(localTime(new Date(instant), timezone)).toEqual({ date, time });
+  });
+  it('reads the local time in a three-letter zone a stored gym may carry, and refuses an unknown one', () => {
+    expect(localTime(new Date('2026-12-04T12:00:00Z'), 'IST')).toEqual({ date: '2026-12-04', time: '17:30:00' });
+    expect(() => localTime(new Date('2026-12-04T12:00:00Z'), 'Mars/Olympus')).toThrow(RangeError);
+  });
+  it('agrees with the local calendar date', () => {
+    for (const timezone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Asia/Kathmandu'])
+      for (let hour = 0; hour < 48; hour++) {
+        const instant = new Date(Date.parse('2026-12-31T00:15:00Z') + hour * 3_600_000);
+        expect(localTime(instant, timezone).date).toBe(localDate(instant, timezone));
+      }
   });
   it('converts wall times, taking the earlier instant when clocks go back', () => {
     expect(zonedInstant('2026-07-14', '18:00', 'America/Toronto', { gap: 'skip' })?.toISOString()).toBe('2026-07-14T22:00:00.000Z');

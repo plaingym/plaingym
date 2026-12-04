@@ -27,6 +27,25 @@ export function timeZoneId(timezone: string): string {
 export function localDate(instant: Date, timezone: string): string {
   return Temporal.Instant.fromEpochMilliseconds(instant.getTime()).toZonedDateTimeISO(timezone).toPlainDate().toString();
 }
+/** One formatter per zone name, since building one costs far more than reading with it. */
+const wallClocks = new Map<string, Intl.DateTimeFormat>();
+function wallClock(timezone: string): Intl.DateTimeFormat {
+  let format = wallClocks.get(timezone);
+  if (!format) wallClocks.set(timezone, format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  return format;
+}
+/**
+ * What the calendar and the clock in `timezone` show at `instant`: the date as `YYYY-MM-DD` and the time as `HH:MM:SS`,
+ * with any fraction of a second dropped. Midnight is `00:00:00`, and a time repeated when clocks go back reads the same
+ * both times. Read with `Intl`, so it answers for every zone name a stored gym may carry, including the few three-letter
+ * ones (such as `IST`) that Temporal refuses. Throws for a zone `Intl` doesn't know.
+ */
+export function localTime(instant: Date, timezone: string): { date: string; time: string } {
+  const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
+  for (const { type, value } of wallClock(timezone).formatToParts(instant)) parts[type] = value;
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
+}
 export function addDays(date: string, days: number): string {
   return Temporal.PlainDate.from(date, { overflow: 'reject' }).add({ days }).toString();
 }
