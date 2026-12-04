@@ -42,6 +42,16 @@ export interface AppOptions {
    * the restore gate and before static assets, the flood limit, gym resolution and sessions.
    */
   readonly operatorApi?: MiddlewareHandler<RequestEnvironment>;
+  /**
+   * In a multi-gym install: serves a hostname's check token (`areas/operator`, `createHostnameCheck`), where
+   * `operatorApi` mounts, so before gym resolution: the hostname it answers for doesn't resolve yet.
+   */
+  readonly hostnameCheck?: MiddlewareHandler<RequestEnvironment>;
+  /**
+   * In a multi-gym install: a suspended gym's notice for page navigations (`areas/operator`, `createSuspendedNotice`),
+   * after the restore gate and before static assets, which would otherwise answer the admin and portal pages.
+   */
+  readonly suspendedNotice?: MiddlewareHandler<RequestEnvironment>;
   /** First-boot requests have no resolved gym from which to derive an origin. */
   readonly installOrigin?: string;
   readonly setupToken?: string;
@@ -151,6 +161,8 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   }
   if (options.restoreGate) app.use('*', options.restoreGate);
   if (options.operatorApi) app.use('*', options.operatorApi);
+  if (options.hostnameCheck) app.use('*', options.hostnameCheck);
+  if (options.suspendedNotice) app.use('*', options.suspendedNotice);
   const demoInstallIds = new Set([demoContracts.create, demoContracts.progress, demoContracts.entry].map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
   const demoInstallRoutes = (contributions.routes ?? []).filter((entry) => demoInstallIds.has(entry.id));
   // Demo creation checks its own configured entry/showcase origin; the install origin alone is too narrow.

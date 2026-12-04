@@ -9,12 +9,15 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { operatorApiPrefix, operatorContracts, operatorDocumentContract } from '@plaingym/shared/contracts';
 import { jsonInit } from '../../test/request.js';
+import { hostnameCheckPath } from '../areas/operator/hostname-check.js';
 import { SmtpEmail } from '../infra/email/index.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
+import { S3BackupObjectStore } from '../infra/storage/index.js';
 import { startRuntime, type Runtime } from './runtime.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
 const install = 'https://install.operator.example.test', existing = 'gym.operator.example.test';
+const pending = 'pending.operator.example.test', pendingCheck = 'pending-hostname-check';
 const token = 'operator-runtime-token-with-32-characters';
 const send = vi.spyOn(SmtpEmail.prototype, 'sendEmail').mockResolvedValue({ status: 'sent', messageId: 'operator' });
 let runtime: Runtime | undefined, directory: string;
@@ -23,7 +26,8 @@ beforeAll(async () => {
   vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
   directory = await mkdtemp(join(tmpdir(), 'runtime-operator-'));
   const gymId = uuidv7();
-  await factory('gyms', gymId); await factory('gymDomains', gymId, { hostname: existing });
+  await factory('gyms', gymId); await factory('gymDomains', gymId, { hostname: existing, verifiedAt: new Date() });
+  await factory('gymDomains', gymId, { hostname: pending, kind: 'custom', verificationToken: pendingCheck });
 });
 afterAll(async () => {
   await runtime?.stop();
@@ -51,6 +55,72 @@ it('has no operator path in a single-gym install, or without a token', async () 
     for (const origin of [install, `https://${existing}`])
       expect((await request(origin, operatorDocumentContract.path, { headers: bearer })).status).toBe(404);
   }
+});
+
+it("serves a pending hostname's check token in a multi-gym install, with or without a token, and never in a single-gym one", async () => {
+  await restart({ TENANCY: 'single', UPLOADS_DIR: join(directory, 'uploads') });
+  expect((await request(`https://${pending}`, hostnameCheckPath)).status).toBe(404);
+  await restart({});
+  const served = await request(`https://${pending}`, hostnameCheckPath);
+  expect(served.status).toBe(200);
+  expect(await served.text()).toBe(pendingCheck);
+  for (const origin of [`https://${existing}`, 'https://unknown.operator.example.test'])
+    expect((await request(origin, hostnameCheckPath)).status).toBe(404);
+});
+
+it("verifies an added hostname through its own check path, shows a suspended gym's notice, and deletes the gym with its uploads", async () => {
+  // The verification request reaches this server, as one through the added hostname's DNS and proxy would.
+  const reach = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input));
+    return request(url.origin, url.pathname);
+  });
+  await restart({ OPERATOR_API_TOKEN: token });
+  const gymId = uuidv7(), slug = 'leaving-gym', name = 'Leaving Gym';
+  const first = 'leaving.operator.example.test', added = 'added.operator.example.test';
+  await factory('gyms', gymId, { name, slug });
+  await factory('gymDomains', gymId, { hostname: first, kind: 'default', verifiedAt: new Date() });
+  const operator = (method: string, path: string, body?: unknown) => {
+    const init = body === undefined ? { headers: {} } : jsonInit(body);
+    return request(install, path.replace('{gymId}', gymId).replace('{hostname}', added),
+      { ...init, method, headers: { ...init.headers, ...bearer } });
+  };
+  const status = async (hostname: string) => (await request(`https://${hostname}`, '/api/openapi.json')).status;
+  const page = (path: string) => request(`https://${added}`, path, { headers: { accept: 'text/html' } });
+
+  expect((await operator('POST', operatorContracts.addHostname.path, { hostname: added })).status).toBe(200);
+  expect(await status(added)).toBe(404);
+  const verified = await operator('POST', operatorContracts.verifyHostname.path);
+  expect(verified.status, await verified.clone().text()).toBe(200);
+  expect(reach).toHaveBeenCalledOnce();
+  reach.mockRestore();
+  expect(await status(added)).toBe(200);
+
+  expect((await operator('POST', operatorContracts.suspendGym.path)).status).toBe(200);
+  for (const path of ['/', '/admin']) {
+    const notice = await page(path);
+    expect(notice.status).toBe(503);
+    expect(await notice.text()).toContain(name);
+    expect(notice.headers.get('cache-control')).toBe('no-store');
+    expect(notice.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(notice.headers.get('x-request-id')).toBeTruthy();
+  }
+  // The notice's own source link works there: it mounts ahead of the notice.
+  expect((await page('/source')).status).toBe(302);
+  expect(await status(added)).toBe(404);
+  expect(await status(existing)).toBe(200);
+  expect((await operator('POST', operatorContracts.resumeGym.path)).status).toBe(200);
+  expect(await status(added)).toBe(200);
+
+  const upload = `${gymId}/photo.png`;
+  const listed = vi.spyOn(S3BackupObjectStore.prototype, 'listObjects')
+    .mockResolvedValue([{ key: upload, size: 3, contentType: 'image/png', etag: 'photo', createdAt: new Date() }]);
+  const removed = vi.spyOn(S3BackupObjectStore.prototype, 'deleteObject').mockResolvedValue(undefined);
+  const deleted = await operator('DELETE', operatorContracts.deleteGym.path, { slug });
+  expect(deleted.status, await deleted.clone().text()).toBe(200);
+  expect(listed).toHaveBeenCalledExactlyOnceWith(`${gymId}/`);
+  expect(removed).toHaveBeenCalledExactlyOnceWith(upload);
+  expect(await status(first)).toBe(404);
+  expect(await status(existing)).toBe(200);
 });
 
 it('serves the operator API in a multi-gym install with a token, and creates a gym whose owner can sign in', async () => {

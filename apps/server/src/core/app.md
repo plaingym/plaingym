@@ -34,6 +34,14 @@ assets, the flood limit, tenancy, sessions and CSRF: it answers every path under
 `/api/operator/` itself, with its own token check, and passes every other
 request on.
 
+A multi-gym install, with the operator API or without it, also passes two of
+that area's middlewares, which mount in the same place. `hostnameCheck`
+(`createHostnameCheck`) answers `/.well-known/plaingym-hostname` with the check
+token of a hostname being verified. `suspendedNotice` (`createSuspendedNotice`)
+answers a page navigation at a suspended gym's hostname with its notice; every
+other request passes on to tenancy, which refuses it. The source link mounts
+earlier, so the notice's own link still works.
+
 ## Transport security
 
 With `strictTransportSecurity` set (production only), responses for the

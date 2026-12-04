@@ -17,6 +17,7 @@ in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api
 | `hostname-check.ts` | `createHostnameCheck`: the gym app's middleware serving a hostname's check token at `/.well-known/plaingym-hostname`. |
 | `status.ts` | `createGymStatusService`: suspend and resume, shared by the routes and `gyms suspend` and `gyms resume`. |
 | `suspended-notice.ts` | `createSuspendedNotice`, the gym app's middleware that shows a suspended gym's notice to page navigations at its hostnames. |
+| `delete.ts` | `createOperatorGymDelete`: checks the confirming slug, then runs `areas/settings/gym-delete.ts`'s service with the operator actor and its retry of a `deleting` gym; the delete route and `gyms delete` both call it. |
 | `routes.ts`, `jobs.ts` | The area's barrels: `routes.ts` lists every route file for the operator app (never `core/registry-areas.ts`); the area has no jobs. |
 | `fixture.test-helper.ts` | The two-gym test fixture and the operator test app. |
 

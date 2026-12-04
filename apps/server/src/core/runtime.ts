@@ -163,6 +163,8 @@ import { createEmailChangeService } from '../infra/auth/email-change.js';
 import type { JobRecovery, Jobs } from '../infra/jobs/index.js';
 import { createGymJobPolicy } from './tenancy-jobs.js';
 import { createOperatorApi } from '../areas/operator/operator.js';
+import { createHostnameCheck } from '../areas/operator/hostname-check.js';
+import { createSuspendedNotice } from '../areas/operator/suspended-notice.js';
 import { createGymDeleteService } from '../areas/settings/gym-delete.js';
 import { createOwnerService } from '../areas/staff/auth.owner.js';
 import { createGymService } from '../cli/gyms.js';
@@ -586,6 +588,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     ...(demo ? { restoreGate: demoWebhookMiddleware({ configured: Boolean(env.DEMO_STRIPE_TEST_KEY), inbox, demoGyms: demo.payments.demoGyms,
       ...(gate ? { restoreGate: gate.middleware() } : {}) }) } : gate ? { restoreGate: gate.middleware() } : {}),
     ...(operatorApi ? { operatorApi: operatorApi.middleware } : {}),
+    // With or without the operator API: `gym-app gyms hostnames verify` and `gyms suspend` need no token.
+    ...(mode === 'multi' ? { hostnameCheck: createHostnameCheck(), suspendedNotice: createSuspendedNotice({ mode }) } : {}),
     ...(env.SOURCE_URL ? { sourceUrl: env.SOURCE_URL } : {}),
     ...(env.SETUP_TOKEN ? { setupToken: env.SETUP_TOKEN } : {}), ...(demo ? { skipSetup: demo.skipSetup } : {}),
     ...(bucketImages.length ? { contentSecurity: { imageOrigins: bucketImages } } : {}),
