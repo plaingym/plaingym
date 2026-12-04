@@ -6,7 +6,11 @@ import { accessibleLayout } from '../responsive.js';
 const entryOrigin = 'https://demo.localhost';
 const showcase = 'https://showcase.demo.localhost';
 const showcaseNote = 'The showcase is shared and read-only: this timer runs on this screen only. Make your own copy to control it from your phone.';
-const screens = [['Gym display', 'display'], ['Weekly leaderboard', 'leaderboard'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+/** The gym screens card's links beside the leaderboard's own card. */
+const screens = [['Gym display', 'display'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+/** Every board style the switcher offers, by its button's name. */
+const styles = [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']] as const;
+const student = 'Alex S.';
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
@@ -19,6 +23,11 @@ async function visit(page: Page, width: number) {
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width, height: 900 });
 }
+/** The student's place on the board, with its avatar. */
+const studentAvatar = (page: Page) => page.locator('[data-board] li[data-place]').filter({ hasText: student }).locator('[data-avatar]');
+/** Avatars on the podium's steps whose photos have loaded. */
+const podiumPhotos = (page: Page) => page.locator('[data-board="podium"] [data-step] [data-avatar] img').evaluateAll((images) =>
+  (images as HTMLImageElement[]).filter((image) => image.complete && image.naturalWidth > 0).length);
 const timerPanel = async (page: Page, origin: string) => {
   await page.goto(origin + '/admin/settings#settingsSections.timers.settings');
   const panel = page.getByRole('region', { name: 'BJJ rounds', exact: true });
@@ -47,13 +56,33 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await expect(start.getByText(/the owner can start the timer from a phone/)).toHaveCount(gym === 'showcase' ? 0 : 1);
     await accessibleLayout(page, info, `gym-screens-${width}`);
 
+    // The leaderboard's own card, above the other screens: its podium picture, link, code and a link to each style.
+    const featured = page.locator('[data-demo-leaderboard]'), board = origin + await leadsTo('leaderboard');
+    await expect(featured.getByRole('heading', { level: 2, name: 'Weekly leaderboard', exact: true })).toBeVisible();
+    await featured.scrollIntoViewIfNeeded();
+    await expect.poll(() => featured.locator('img[src^="/api/demo/leaderboard-picture/"]').evaluateAll((images) => (images as HTMLImageElement[])
+      .filter((image) => image.checkVisibility() && image.complete && image.naturalWidth > 0).length)).toBe(1);
+    await expect(featured.getByRole('img', { name: 'QR code for Weekly leaderboard', exact: true })).toBeVisible();
+    const styleLinks = featured.getByRole('navigation', { name: 'Try each style', exact: true }).getByRole('link');
+    expect(await styleLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))))
+      .toEqual(styles.map(([, style]) => `/api/demo/screens/leaderboard?style=${style}`));
+    const openBoard = featured.getByRole('link', { name: 'Open the leaderboard', exact: true });
+    expect((await openBoard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await accessibleLayout(page, info, `leaderboard-card-${width}`);
+    await openBoard.click();
+    await expect(page).toHaveURL(board);
+    // The podium shows the seeded avatars; the showcase's student is among them.
+    await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
+    if (gym === 'showcase') await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+    await page.goto(origin + '/demo');
+
     const hub = origin + await leadsTo('display'), timer = origin + await leadsTo('timer');
     await start.getByRole('link', { name: 'Gym display', exact: true }).click();
     await expect(page).toHaveURL(hub);
     const tiles = page.getByRole('navigation', { name: 'Pages on this display', exact: true });
     for (const [kind, count] of [['leaderboard', 1], ['document', 3], ['timer', 2]] as const)
       await expect(tiles.locator(`a[data-kind="${kind}"]`)).toHaveCount(count);
-    for (const [name, screen] of screens.slice(1))
+    for (const [name, screen] of [['Weekly leaderboard', 'leaderboard'], ...screens.slice(1)] as const)
       await expect(tiles.getByRole('link', { name: new RegExp('^' + name) })).toHaveAttribute('href', await leadsTo(screen));
     await tiles.locator('a[data-kind="leaderboard"]').click();
     await expect(page.locator('li[data-place]')).toHaveCount(10);
@@ -67,7 +96,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await updates.click();
     await expect(page.getByRole('button', { name: 'Resume updates', exact: true })).toBeVisible();
 
-    for (const [name, url] of [['Gym display', hub], ['Round timer', timer]] as const) {
+    for (const [name, url] of [['Leaderboard', board], ['Gym display', hub], ['Round timer', timer]] as const) {
       await page.goto(origin + '/demo');
       await page.getByRole('button', { name: 'Demo menu', exact: true }).click();
       await page.getByRole('dialog', { name: 'Demo menu', exact: true }).getByRole('navigation', { name: 'Go to', exact: true })
@@ -126,6 +155,62 @@ test('in a private copy, Start in Settings starts the public timer page in anoth
     await panel.getByRole('button', { name: 'Reset', exact: true }).click();
     await expect(screen).toHaveAttribute('data-phase', 'idle');
   } finally { await wall.close(); }
+});
+
+test('the showcase leaderboard shows every style through its switcher for this screen only, saving nothing', async ({ page }, info) => {
+  await visit(page, 1280);
+  const writes: string[] = [];
+  page.on('request', (request) => { if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(`${request.method()} ${request.url()}`); });
+  await page.clock.install();
+  await page.goto(showcase + '/api/demo/screens/leaderboard');
+  const board = page.url(), path = new URL(board).pathname, shown = page.locator('[data-board]');
+  const switcher = page.getByRole('navigation', { name: 'Board styles', exact: true });
+  await expect(shown).toHaveAttribute('data-board', 'podium');
+  await expect(switcher.getByRole('link', { name: 'Podium', exact: true })).toHaveAttribute('aria-current', 'page');
+  for (const [name, style] of styles) {
+    const link = switcher.getByRole('link', { name, exact: true });
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await link.click();
+    await expect(page).toHaveURL(`${board}?style=${style}`);
+    await expect(shown).toHaveAttribute('data-board', style);
+    await expect(switcher.locator('[aria-current="page"]')).toHaveText(name);
+    // The page's own read every minute asks for the same style.
+    await expect(page.locator('[data-refresh-url]')).toHaveAttribute('data-refresh-url', `${path}?style=${style}`);
+  }
+  // A minute on, the page reads its board again in the chosen style.
+  const refreshed = page.waitForResponse((response) => response.url().endsWith(`${path}?style=pulse`) && response.request().resourceType() === 'fetch');
+  await page.clock.runFor(61_000);
+  expect((await refreshed).status()).toBe(200);
+  await expect(shown).toHaveAttribute('data-board', 'pulse');
+  await page.reload();
+  await expect(shown).toHaveAttribute('data-board', 'pulse');
+  await accessibleLayout(page, info, 'leaderboard-switcher-1280');
+  // Nothing was saved: without a style the board is still the gym's own Podium.
+  await page.goto(board);
+  await expect(shown).toHaveAttribute('data-board', 'podium');
+  expect(writes).toEqual([]);
+});
+
+test('in a private copy at 360px, the student turns their photo off and the board shows their initials', async ({ page, sandboxes }, info) => {
+  const sandbox = sandboxes[0]!, board = sandbox.origin + (await new Client(sandbox.origin).request('/api/demo/screens/leaderboard')).location!;
+  await visit(page, 360);
+  await page.goto(board);
+  await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+  // The switcher's buttons wrap on a phone.
+  await expect(page.getByRole('navigation', { name: 'Board styles', exact: true })).toBeVisible();
+  await accessibleLayout(page, info, 'leaderboard-copy-360');
+  await (await demoClient(sandbox, 'student')).browser(page.context());
+  const photo = async (from: string, to: string) => {
+    await page.goto(sandbox.origin + '/portal/household');
+    await page.getByRole('button', { name: from, exact: true }).click();
+    await expect(page.getByRole('button', { name: to, exact: true })).toBeVisible();
+  };
+  await photo('Stop showing my photo', 'Show my photo on the leaderboard');
+  try {
+    await page.goto(board);
+    await expect(studentAvatar(page).locator('img')).toHaveCount(0);
+    await expect(studentAvatar(page)).toHaveText('AS');
+  } finally { await photo('Show my photo on the leaderboard', 'Stop showing my photo'); }
 });
 
 for (const width of [360, 1280]) for (const colorScheme of ['light', 'dark'] as const) {

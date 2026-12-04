@@ -9344,6 +9344,216 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
+Fictional demo member avatar (Aisha)
+File: apps/server/src/assets/demo/avatars/aisha.webp
+SHA-256: cd0bc1954080f93cfde8e92394d168205904d7a7e5820fd56a52f9dd2af3ada7
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Alex)
+File: apps/server/src/assets/demo/avatars/alex.webp
+SHA-256: 59434ccd962062a963988efb0abd1f74dd8b19901ac3a77a1072933d559521b0
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Bruno)
+File: apps/server/src/assets/demo/avatars/bruno.webp
+SHA-256: f8fb5f4bc13e4da0d189a75c73706f77bd2c5e828d5688272cdcd00a94f19278
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Daniel)
+File: apps/server/src/assets/demo/avatars/daniel.webp
+SHA-256: 662d72f935488d1d2ffa958463c89865f638ffcb8ce137763877acff5c7741bc
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Elena)
+File: apps/server/src/assets/demo/avatars/elena.webp
+SHA-256: 154458cd57578ddd081e380632a758434158e271ac45ed0e042c086b0d62b404
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Jonas)
+File: apps/server/src/assets/demo/avatars/jonas.webp
+SHA-256: 48b0b9df979ddee9fc7e57be76b36328f2aeb013ca5a8042f7dd66878104762a
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Maya)
+File: apps/server/src/assets/demo/avatars/maya.webp
+SHA-256: b921ecf05443e319b27102f5b478e6054821f838da2987fd9ae55c0c102aee83
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Rosa)
+File: apps/server/src/assets/demo/avatars/rosa.webp
+SHA-256: c814c6b46d558252106c479e4a30a1171fc7ed4a672376f4e698a026d39e6ec6
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Tobi)
+File: apps/server/src/assets/demo/avatars/tobi.webp
+SHA-256: ddd5b2015fc1f9f93ce6b64e9583ba16d11200fb15c906c03304e7848b382394
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
+Fictional demo member avatar (Tom)
+File: apps/server/src/assets/demo/avatars/tom.webp
+SHA-256: fb8cf525d556d76cacd7b88a9fc6277097f91ab773684e3f70411ca66a38cfdf
+License: CC0-1.0
+Upstream: Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice
+Notice: apps/server/src/assets/demo/avatars/README.md
+
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+# Demo member avatars
+
+These fictional sample avatars are dedicated to the public domain under CC0-1.0.
+They are flat illustrations of no real person, made for the demo gym's sample
+members: `e2e/ux-pass/avatars.mjs` draws each one as an SVG from a few shapes and
+colours and renders it with Chromium as a 192 × 192 WebP
+(`node e2e/ux-pass/avatars.mjs` from the repository root writes them again).
+
+The trusted displays seed uploads them as member photos, through the same checks
+as a staff upload, and opts most of those members in to showing their photo on
+the leaderboard. General visitor uploads stay disabled in demo mode.
+
+==============================================================================
 Fictional demo academy poster
 File: apps/server/src/assets/demo/display-poster.png
 SHA-256: 0d388c136b9efa6c1263197ba1112c0c139f6bc5bd99c434e2aa752b4958c56f

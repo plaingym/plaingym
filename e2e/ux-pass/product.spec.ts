@@ -52,8 +52,8 @@ test('capture eleven seeded product screens in both themes and densities', async
           else if (key === 'waivers') { await page.goto(sandbox.origin + '/l/' + link.token); await expect(page.locator('canvas').first()).toBeVisible(); }
           else if (key === 'join') await page.goto(sandbox.origin + '/join');
           else if (key === 'kiosk') await kiosk(page, sandbox.origin, sandbox.kioskToken);
-          // The display's first page: its tiles carry no address or code, so no token is pictured.
-          else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/display');
+          // The leaderboard on its podium, with the seeded avatars: no address or code is pictured.
+          else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/leaderboard?style=podium');
           else {
             await owner.browser(context);
             // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
@@ -64,6 +64,11 @@ test('capture eleven seeded product screens in both themes and densities', async
           await page.waitForLoadState('networkidle');
           await settle(page);
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'light dark');
+          if (key === 'displays') {
+            // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
+            await expect(page.locator('[data-board="podium"] [data-avatar] img').first()).toBeVisible();
+            await page.locator('[data-style-switcher]').evaluate(element => element.remove());
+          }
           if (key === 'ranks') {
             await page.getByLabel('Show ready members only', { exact: true }).uncheck();
             await settle(page);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
-import type { LeaderboardStyle } from '@plaingym/shared/contracts';
+import { leaderboardStyles, type LeaderboardStyle } from '@plaingym/shared/contracts';
 import { displayLayout } from './hub.page.js';
 import type { Leaderboard, LeaderboardEntry } from './leaderboard.js';
 import { displayRefreshScriptPath } from './refresh.browser.js';
@@ -97,13 +97,31 @@ export const listBoard: BoardRenderer = ({ board, t }) => board.entries.length =
       h('span', { class: 'min-w-0 break-words text-2xl font-semibold sm:flex-1 sm:text-5xl' }, entryName(t, entry)),
       h('span', { class: 'shrink-0 text-lg tabular-nums sm:text-right sm:text-3xl' }, checkinsText(t, entry.count))))));
 
+/** The page's address showing `style` for this visitor only: the demo's style switcher. */
+export const styledPath = (path: string, style: LeaderboardStyle) => `${path}?style=${style}`;
+
 /**
- * The weekly leaderboard under the display link: the week's dates, then the board in the gym's style (`draw`), each
- * style's own drawing of the same week. Its script reads the page at `path` again every minute and swaps in the
- * dates and board (`data-refresh-region`), with a Pause updates / Resume updates button; there is no timed reload.
+ * The demo's style switcher: a link per board style to the same page in that style, the one shown marked. Each is at
+ * least 44 px tall and the row wraps on a phone. Nothing is saved: the style rides on the page's own address.
+ */
+function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): Node {
+  return h('nav', { class: 'space-y-2', 'aria-label': boardText(t, 'switcher'), 'data-style-switcher': '' },
+    h('p', { class: 'text-base text-muted-foreground sm:text-xl' }, boardText(t, 'switcherHelp')),
+    h('ul', { class: 'm-0 flex list-none flex-wrap gap-2 p-0 sm:gap-3' }, ...leaderboardStyles.map((style) => h('li', { key: style },
+      h('a', { href: styledPath(path, style), 'data-style': style, ...(style === current ? { 'aria-current': 'page' } : {}),
+        class: tool + (style === current ? ' border-primary bg-primary text-primary-foreground hover:bg-primary' : '') },
+      boardText(t, 'style.' + style))))));
+}
+
+/**
+ * The weekly leaderboard under the display link: the week's dates, then the board in `style` (`draw`), each style's
+ * own drawing of the same week. Its script reads the page at `path` again every minute and swaps in the dates and
+ * board (`data-refresh-region`), with a Pause updates / Resume updates button; there is no timed reload. With
+ * `switcher` (demo mode only), a row of links above the board shows the page in each style; a style chosen there
+ * is in `path`, so the refresh keeps it.
  */
 export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string;
-  style: LeaderboardStyle; draw: BoardRenderer }) {
+  style: LeaderboardStyle; draw: BoardRenderer; switcher?: { path: string } }) {
   const { t, board } = input, locale = input.locale ?? 'en';
   const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
     boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
@@ -113,6 +131,7 @@ export function leaderboardPage(input: { gymName: string; board: Leaderboard; pa
       'data-refresh-seconds': String(leaderboardRefreshSeconds) },
     h('p', { 'data-refresh-note': '', role: 'status', hidden: true,
       class: 'rounded-xl border border-border bg-card px-4 py-3 text-lg text-card-foreground sm:text-2xl' }),
+    input.switcher ? styleSwitcher(t, input.switcher.path, input.style) : null,
     h('div', { class: 'space-y-6', 'data-refresh-region': '' }, week,
       h('div', { class: 'min-w-0', 'data-board': input.style }, input.draw({ board, t, locale }))),
     h('div', { class: 'flex flex-wrap gap-3' },

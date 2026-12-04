@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gte, isNull } from 'drizzle-orm';
 import { attendances, auditEvents, emailOutbox, households, invoices, members, plans, uuidv7, waiverTemplates } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
+import { localDate, localMidnight } from '@plaingym/shared/time';
+import { clock } from '../../core/clock.js';
 import { cookiesOf, install, useSandboxRuntime } from './portal.runtime.fixture.test-helper.js';
 import { demoSignatureReservation } from '../waiver-signatures.js';
 import { demoPlans } from './billing.js';
@@ -45,9 +47,12 @@ it('opens a fresh sandbox student portal with bookings, a waitlist place, progre
   expect([401, 403, 404]).toContain(foreign.status);
   expect(await foreign.text()).not.toContain(student!.id);
   expect(await checkIn(other, code)).toEqual({ status: 'see_front_desk' });
-  const before = await db.forGym(sandbox.gymId, tx => tx.select().from(attendances).where(eq(attendances.memberId, student!.id)));
+  const openMat = () => db.forGym(sandbox.gymId, tx => tx.select().from(attendances).where(and(eq(attendances.memberId, student!.id),
+    isNull(attendances.sessionId), gte(attendances.occurredAt, localMidnight(localDate(clock.now(), 'UTC'), 'UTC')))));
+  const before = await openMat();
   expect(await checkIn(sandbox, code)).toMatchObject({ status: 'checked_in', member: { id: student!.id } });
-  expect(await db.forGym(sandbox.gymId, tx => tx.select().from(attendances).where(eq(attendances.memberId, student!.id)))).toHaveLength(before.length + 1);
+  // One open-mat visit a day: this Monday's is the one the leaderboard's sample week gave the student, other days a new one.
+  expect(await openMat()).toHaveLength(Math.max(before.length, 1));
 }, 60_000);
 
 it('lets a visitor join with the test card, activates only from the shared webhook, signs in from the outbox and checks in with a new QR code', async () => {

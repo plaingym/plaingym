@@ -3,15 +3,17 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { forGym } from '@plaingym/db';
 import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
-import { displayContracts, displayPagePath, displayPagePaths, type LeaderboardStyle } from '@plaingym/shared/contracts';
+import { displayContracts, displayPagePath, displayPagePaths, leaderboardStyleSchema, type LeaderboardStyle } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { sandboxSettings } from '../../demo/config.js';
+import { currentDemoGym } from '../../demo/request.js';
 import { createSettingsService } from '../settings/settings.js';
 import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { createLeaderboardQuery, createLeaderboardSettingsService, type LeaderboardSettingsService } from './leaderboard.js';
-import { leaderboardPage, listBoard, type BoardRenderer } from './leaderboard.page.js';
+import { leaderboardPage, listBoard, styledPath, type BoardRenderer } from './leaderboard.page.js';
 import { configuredLeaderboardPhotos, leaderboardPhotoPaths, readLeaderboardPhoto, type LeaderboardPhotoUploads } from './leaderboard.photos.js';
 import { pipsBoard } from './leaderboard.pips.js';
 import { podiumBoard } from './leaderboard.podium.js';
@@ -57,7 +59,15 @@ export interface LeaderboardRouteOptions {
   readonly t?: Translator;
   /** The gym's uploads the photos are read from; the runtime's (`configureLeaderboardPhotos`) by default. Without any, no photo shows. */
   readonly uploadsFor?: LeaderboardPhotoUploads;
+  /** Whether the request's gym is a demo gym, whose page offers the style switcher; by default `isDemoGym`. */
+  readonly demoGym?: (gymId: string) => boolean;
 }
+
+/**
+ * A demo sandbox (the showcase or a private copy) in demo mode: the demo request guard, mounted only in demo mode,
+ * holds the request's gym, and only a sandbox's settings carry its demo state.
+ */
+export const isDemoGym = (gymId: string) => sandboxSettings(currentDemoGym(gymId)?.settings) !== null;
 
 /** The leaderboard's hub tile: shown only while the leaderboard is on. */
 export function createLeaderboardTiles(options: Pick<LeaderboardRouteOptions, 'scope' | 'settings' | 't'> = {}): DisplayTileProvider {
@@ -75,7 +85,7 @@ export function createLeaderboardTiles(options: Pick<LeaderboardRouteOptions, 's
 
 /**
  * The weekly check-in leaderboard: its page under the display link in the gym's board style (not found while the
- * leaderboard is off), each shown member photo under the same link (not found while the leaderboard or its photos are
+ * leaderboard is off; in a demo gym, with a style switcher and the style `?style=` names), each shown member photo under the same link (not found while the leaderboard or its photos are
  * off), the page's refresh script, and its settings in Settings → Gym displays under `displays.manage`.
  */
 export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): readonly RouteRegistration[] {
@@ -85,6 +95,7 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
   const gymSettings = createSettingsService(scoped);
   const t = options.t ?? defaultTranslator;
   const uploads = () => options.uploadsFor ?? configuredLeaderboardPhotos();
+  const demo = options.demoGym ?? isDemoGym;
   const { leaderboardSettings, updateLeaderboardSettings } = displayContracts;
   return [
     route({ method: 'get', path: displayPagePaths.leaderboard, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
@@ -96,8 +107,11 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       const [board, gym] = await Promise.all([
         query(gymId, context.gym.timezone, { includeMinors: current.includeMinors, now, ...photo }), gymSettings.get(gymId)]);
       setPolicy(c, displayPageDirectives);
-      return c.html(leaderboardPage({ gymName: gym.name, board, path: displayPagePath(token, 'leaderboard'), t,
-        style: current.style, draw: leaderboardBoards[current.style] }), 200);
+      const path = displayPagePath(token, 'leaderboard'), switcher = demo(gymId);
+      // Only in a demo gym does the address choose a style, for this visitor alone; elsewhere the gym's setting decides.
+      const chosen = switcher ? leaderboardStyleSchema.safeParse(c.req.query('style')).data : undefined, style = chosen ?? current.style;
+      return c.html(leaderboardPage({ gymName: gym.name, board, path: chosen ? styledPath(path, chosen) : path, t,
+        style, draw: leaderboardBoards[style], ...(switcher ? { switcher: { path } } : {}) }), 200);
     }),
     route({ method: 'get', path: displayPagePaths.leaderboardPhoto, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
       request: { params: photoParams }, responses: { ...displayPageResponses, 200: { description: 'A member\'s photo on the leaderboard',

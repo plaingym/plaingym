@@ -14,8 +14,10 @@ import { parseEncryptionKey } from '../../core/secrets.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { createDemoPool } from '../pool.js';
 import { demoUploads } from '../uploads.js';
-import { checkInTimes, demoBoardCounts, demoCreed, demoHiddenMember, demoKioskMembers, demoPoster, demoRules, demoTimers, displaysSeed,
-  displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
+import { createMembersService } from '../../areas/members/members.js';
+import { demoStudent } from '../identities.js';
+import { checkInTimes, demoAvatars, demoBoardCounts, demoCreed, demoHiddenMember, demoKioskMembers, demoPoster, demoRules, demoTimers,
+  demoStudentName, displaysSeed, displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
 import { demoPin, memberKey } from './members.js';
 import { matHarness } from './mat.fixture.test-helper.js';
 import { baseEnv, pinKey, portalFixture } from './portal.fixture.test-helper.js';
@@ -26,6 +28,9 @@ const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: ne
 const places = [1, 2, 3, 4, 5, 6, 7, 8, 8, 10];
 
 const board = (gymId: string, now: Date) => createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC', { includeMinors: false, now });
+/** The board's entries with the member ID as the photo of each one whose photo shows. */
+const photoBoard = async (gymId: string, now: Date) => (await createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC',
+  { includeMinors: false, now, photo: (source) => source.memberId })).entries;
 /** Every check-in recorded at the gym since the week of `now` began, with the member it belongs to. */
 async function weekCheckIns(gymId: string, now: Date) {
   const from = localMidnight(startOfWeek(localDate(now, 'UTC')), 'UTC');
@@ -47,6 +52,9 @@ async function expectFullBoard(gymId: string, now: Date) {
   // A visitor's kiosk check-in of these adults still counts today: the seed writes no open-mat visit of theirs today.
   expect(week.filter((row) => demoKioskMembers.includes(memberKey(row.member)) && row.visit.sessionId === null
     && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
+  // So does the student's QR code, except on a Monday, when the student's visits are today's.
+  if (today !== startOfWeek(today)) expect(week.filter((row) => memberKey(row.member) === demoStudentName && row.visit.sessionId === null
+    && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
   // The hidden adult checks in as often as the best of the board and is still left off it.
   const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
   expect(hidden[0]!.member.leaderboardHidden).toBe(true);
@@ -63,7 +71,26 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
     const week = await expectFullBoard(gymId, now);
     expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC'))).size).toBeGreaterThanOrEqual(5);
     expect((await createDisplayLinkService({ scope: db.forGym }).read(gymId)).link).not.toBeNull();
-    expect(await createLeaderboardSettingsService({ scope: db.forGym }).read(gymId)).toMatchObject({ enabled: true, includeMinors: false });
+    expect(await createLeaderboardSettingsService({ scope: db.forGym }).read(gymId))
+      .toMatchObject({ enabled: true, includeMinors: false, style: 'podium', showPhotos: true });
+
+    // Most of the board shows an avatar, a few show initials, and the student is on the podium with theirs.
+    const entries = await photoBoard(gymId, now), people = createMembersService({ scope: db.forGym, clock });
+    expect(entries.filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(7);
+    expect(entries.filter((entry) => !entry.photo).length).toBeGreaterThanOrEqual(1);
+    expect(entries[2]).toMatchObject({ place: 3, firstName: demoStudent.firstName });
+    expect(entries.find((entry) => entry.firstName === 'Rosa')?.photo ?? null).toBeNull();
+    const student = entries[2]!.photo!, photographed = await db.forGym(gymId, (tx) => tx.select().from(members));
+    for (const [name, avatar] of demoAvatars) {
+      const row = photographed.find((member) => memberKey(member) === name)!;
+      expect(row.photoKey, name).toMatch(new RegExp(`^${gymId}/members/${row.id}/`));
+      expect(row.leaderboardPhoto, name).toBe(avatar.onBoard);
+      expect((await uploads.get(gymId)!.head(row.photoKey!))?.contentType, name).toBe('image/webp');
+    }
+    // The student turns the photo off in the portal: the board shows their initials at the next read.
+    const studentMember = await people.getMember(gymId, student);
+    await people.changeMemberLeaderboardPhoto({ gymId, actor: { kind: 'system' } }, student, { showPhoto: false, revision: studentMember.revision }, 'portal');
+    expect((await photoBoard(gymId, now))[2]).toMatchObject({ firstName: demoStudent.firstName, initials: 'AS', photo: null });
     const timers = await createTimerService({ scope: db.forGym }).list(gymId);
     expect(timers.map(({ name, rounds, roundSeconds, restSeconds, prepSeconds, warningSeconds }) =>
       ({ name, rounds, roundSeconds, restSeconds, prepSeconds, warningSeconds }))).toEqual(demoTimers);
@@ -98,6 +125,21 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
     expect((await board(gymId, now)).entries[0]!.count).toBe(demoBoardCounts[0]);
   });
 
+  it.each(['2026-11-30T12:00:00Z', '2026-12-02T14:00:00Z', '2026-12-04T09:00:00Z', '2026-12-06T20:00:00Z'])(
+    'fills every board style on any weekday, here %s', async (at) => {
+      const clock = new TestClock(at);
+      const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
+      await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files }).run(context(gymId));
+      const full = await board(gymId, now), today = full.days.indexOf(full.today);
+      // List, Podium, Pips, Week grid and Race: ten places, three on the podium with their avatars.
+      expect(full.entries.map((entry) => entry.place)).toEqual(places);
+      expect((await photoBoard(gymId, now)).slice(0, 3).filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
+      // Gym pulse: check-ins on every day so far, and last week's to compare with.
+      expect(full.totals.thisWeek.slice(0, today + 1).every((count) => count > 0), full.totals.thisWeek.join()).toBe(true);
+      expect(full.totals.lastWeek.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(0);
+      expect(full.totals.lastWeekToDate).toBeGreaterThan(0);
+    });
+
   it('resumes an interrupted run without repeating anything, then keeps the owner\'s later changes', async () => {
     const clock = new TestClock('2026-12-02T14:00:00Z');
     const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
@@ -127,7 +169,8 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
     expect(await link.read(gymId)).toEqual(first);
     expect(await timers.list(gymId)).toHaveLength(2);
     expect(await createDisplayDocumentService({ scope: db.forGym }).list(gymId)).toHaveLength(3);
-    expect(await files.list()).toHaveLength(2);
+    // The two document files and an avatar for each member who has one, uploaded once.
+    expect(await files.list()).toHaveLength(2 + demoAvatars.size);
 
     const actor = { gymId, actor: { kind: 'system' as const } };
     await link.remove(actor, { revision: first.revision });

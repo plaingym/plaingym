@@ -5,17 +5,20 @@ import { attendances, auditEvents, forGym, gyms, members, uuidv7, writeAudit, ty
 import type { Clock } from '@plaingym/shared';
 import type { CreateRoundTimerRequest } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight, startOfWeek, zonedInstant } from '@plaingym/shared/time';
-import { demoDisplayPosterUrl } from '../../assets.js';
+import { demoAvatarsUrl, demoDisplayPosterUrl } from '../../assets.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createDisplayDocumentService, type DisplayDocumentUploads } from '../../areas/displays/documents.js';
 import { adultBornOnOrBefore, createLeaderboardSettingsService, leaderboardSources, leaderboardStatuses } from '../../areas/displays/leaderboard.js';
 import { createDisplayLinkService } from '../../areas/displays/link.js';
-import { createMembersService } from '../../areas/members/members.js';
+import { createMembersService, type MembersService } from '../../areas/members/members.js';
+import { createMemberPhotoService, type MemberUploads } from '../../areas/members/photos.js';
 import { createTimerService } from '../../areas/timers/service.js';
 import { renderPdf } from '../../infra/pdf/index.js';
 import { sandboxSettings } from '../config.js';
+import { demoStudent } from '../identities.js';
 import { findDemoMembers, memberKey, settableClock } from './members.js';
+import { findStudent } from './portal.js';
 import type { SeedStep } from './index.js';
 
 export const displaysSeeded = 'demo.displays_seeded';
@@ -28,13 +31,25 @@ export const demoHiddenMember = 'Kenji Watanabe';
  * as a gym counts one open-mat visit per member a day. On a Monday they therefore get none.
  */
 export const demoKioskMembers: readonly string[] = ['Marcus Rivera', 'Elena Petrova'];
+/** The one-click student, whose portal shows their own leaderboard photo switch. */
+export const demoStudentName = `${demoStudent.firstName} ${demoStudent.lastName}`;
 /** The adults this step checks in this week, in the order they are preferred when their earlier visits are equal. */
 export const demoBoardRoster = [
-  'Marcus Rivera', 'Tobi Adeyemi', 'Sofia Rivera', 'Tom Becker', 'Rosa Delgado', 'Aisha Khan', 'Daniel Chen', 'Jonas Weber',
-  'Bruno Silva', 'Maya Lindqvist', 'Elena Petrova', 'Hannah Schmidt',
+  'Marcus Rivera', 'Tobi Adeyemi', demoStudentName, 'Sofia Rivera', 'Tom Becker', 'Rosa Delgado', 'Aisha Khan', 'Daniel Chen',
+  'Jonas Weber', 'Bruno Silva', 'Maya Lindqvist', 'Elena Petrova', 'Hannah Schmidt',
 ] as const;
-/** The roster's check-ins this week, most first: ten distinct places with one tie, then two people below the board. */
-export const demoBoardCounts = [11, 10, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1] as const;
+/** The roster's check-ins this week, most first: ten distinct places with one tie, then three people below the board. */
+export const demoBoardCounts = [11, 10, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 1] as const;
+/**
+ * The members given an avatar, an illustration file in `assets/demo/avatars/`, and whether they show it on the
+ * leaderboard. Most adults on the board do, the student among them; Rosa keeps hers off it, and Hannah and the Rivera
+ * household, the family the kiosk examples look up, have none, so the board shows a few initials too.
+ */
+export const demoAvatars: ReadonlyMap<string, { readonly file: string; readonly onBoard: boolean }> = new Map([
+  ['Tobi Adeyemi', 'tobi.webp'], [demoStudentName, 'alex.webp'],
+  ['Tom Becker', 'tom.webp'], ['Rosa Delgado', 'rosa.webp'], ['Aisha Khan', 'aisha.webp'], ['Daniel Chen', 'daniel.webp'],
+  ['Jonas Weber', 'jonas.webp'], ['Bruno Silva', 'bruno.webp'], ['Maya Lindqvist', 'maya.webp'], ['Elena Petrova', 'elena.webp'],
+].map(([name, file]) => [name!, { file: file!, onBoard: name !== 'Rosa Delgado' }]));
 
 export const demoTimers: readonly CreateRoundTimerRequest[] = [
   { name: 'BJJ rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 },
@@ -95,10 +110,11 @@ export interface DisplaysSeedOptions {
 }
 
 /**
- * Shows off the gym's displays: the display link, the leaderboard (on, without members under 18), two round timers,
- * three documents, one adult who hides from the leaderboard, and this week's check-ins of the sample members up to the
- * time of the seed. It runs once; a retry after an interruption adds only what is missing, and an owner's later changes
- * are kept. Documents go through the same checks as a manager's upload, with the seed's own upload resolver.
+ * Shows off the gym's displays: the display link, the leaderboard (on, Podium, with photos, without members under
+ * 18), two round timers, three documents, one adult who hides from the leaderboard, the sample members' avatars
+ * (`demoAvatars`), and this week's check-ins of the sample members up to the time of the seed. It runs once; a retry
+ * after an interruption adds only what is missing, and an owner's later changes are kept. Documents and avatars go
+ * through the same checks as a manager's upload, with the seed's own upload resolver.
  */
 export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
   const scope = options.scope ?? forGym;
@@ -111,20 +127,25 @@ export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
     const links = createDisplayLinkService({ scope, clock }), link = await links.read(gymId);
     if (!link.link) await links.create(actor, { revision: link.revision });
     const leaderboard = createLeaderboardSettingsService({ scope, clock }), settings = await leaderboard.read(gymId);
-    if (!settings.enabled) await leaderboard.update(actor, { enabled: true, includeMinors: false, revision: settings.revision });
+    if (!settings.enabled)
+      await leaderboard.update(actor, { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: settings.revision });
     await seedTimers(scope, now, actor);
     await seedDocuments({ ...options, scope }, now, actor);
 
     const people = createMembersService({ scope, clock }), found = await findDemoMembers(people, gymId);
+    const ids = new Map([...found].map(([name, member]) => [name, member.id]));
+    const student = await findStudent(scope, people, gymId);
+    if (student) ids.set(demoStudentName, student.member.id);
     const hidden = found.get(demoHiddenMember);
     if (hidden && !hidden.leaderboardHidden)
       await people.changeMemberLeaderboardHidden(actor, hidden.id, { hidden: true, revision: hidden.revision });
+    if (options.uploadsFor) await seedAvatars(people, options.uploadsFor, actor, ids);
 
     await scope(gymId, async (tx) => {
       // The gym row is locked so two runs of this step can't both add the week's check-ins.
       await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('update');
       if (await seeded(tx)) return;
-      const checkIns = await addWeekCheckIns(tx, { gymId, timezone, now }, new Map([...found].map(([name, member]) => [name, member.id])));
+      const checkIns = await addWeekCheckIns(tx, { gymId, timezone, now }, ids);
       await writeAudit(tx, { gymId, actorKind: 'system', action: displaysSeeded, targetType: 'gym', targetId: gymId,
         after: { checkIns }, occurredAt: now });
     });
@@ -181,13 +202,19 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
   const attending = (name: string) => {
     const row = rows.get(ids.get(name) ?? '');
     if (!row) return undefined;
-    const from = row.createdAt > weekStart && row.createdAt <= now ? row.createdAt : weekStart;
-    const until = demoKioskMembers.includes(name) ? yesterdayEnd : now;
+    // The student's member is made with the sandbox, yet the portal seed has them training for weeks before it.
+    const from = name !== demoStudentName && row.createdAt > weekStart && row.createdAt <= now ? row.createdAt : weekStart;
+    // The student's own QR code checks in at the kiosk too, so their visits keep off today as well, but on a Monday,
+    // when today is all the week has, they take today's and stay on the podium.
+    const until = demoKioskMembers.includes(name) || (name === demoStudentName && today !== startOfWeek(today)) ? yesterdayEnd : now;
     return from <= until ? { row, from, until, earlier: earlier.get(row.id) ?? 0 } : undefined;
   };
   // Those already seen most this week take the higher places; the sort keeps the roster's order between equals. A
-  // kiosk member with no day to fill (on a Monday) is left out, and stays below the board like any other member.
-  const roster = demoBoardRoster.flatMap((name) => attending(name) ?? []).sort((a, b) => b.earlier - a.earlier);
+  // kiosk member with no day to fill (on a Monday) is left out, and stays below the board like any other member. The
+  // student keeps their place on the podium whatever their earlier visits.
+  const student = attending(demoStudentName);
+  const roster = demoBoardRoster.flatMap((name) => name === demoStudentName ? [] : attending(name) ?? []).sort((a, b) => b.earlier - a.earlier);
+  if (student) roster.splice(Math.min(demoBoardRoster.indexOf(demoStudentName), roster.length), 0, student);
   const listed = new Set([...roster.map(({ row }) => row.id), ids.get(demoHiddenMember)]);
   // Every target is raised by the same amount until nobody's earlier visits break the order, on the roster or off it.
   const tenth = demoBoardCounts[9];
@@ -207,6 +234,24 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
     })));
   if (added.length) await tx.insert(attendances).values(added);
   return added.length;
+}
+
+/**
+ * Gives each of `demoAvatars` found in `ids` their avatar as a member photo, through the photo service's checks, and
+ * turns on showing it on the leaderboard where they chose to. A member who already has a photo keeps it.
+ */
+async function seedAvatars(people: MembersService, uploadsFor: MemberUploads, actor: MutationContext, ids: ReadonlyMap<string, string>) {
+  const photos = createMemberPhotoService(people, uploadsFor);
+  for (const [name, avatar] of demoAvatars) {
+    const id = ids.get(name);
+    if (!id) continue;
+    const member = await people.getMember(actor.gymId, id);
+    const revision = member.photoKey ? member.revision : (await photos.upload(actor, id, member.revision,
+      new Uint8Array(await readFile(new URL(avatar.file, demoAvatarsUrl))), 'image/webp')).revision;
+    if (avatar.onBoard && !(await people.leaderboardPhotoChoices(actor.gymId, [id])).get(id))
+      // The member's own choice, as their portal would make it: staff can't turn it on.
+      await people.changeMemberLeaderboardPhoto(actor, id, { showPhoto: true, revision }, 'portal');
+  }
 }
 
 async function seedTimers(scope: typeof forGym, now: Date, actor: MutationContext) {

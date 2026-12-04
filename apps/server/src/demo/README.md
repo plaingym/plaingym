@@ -264,7 +264,7 @@ sidebar moves down for them; the root layout leaves room below the page so they 
 cover its end. A sign-in error with no page card to show it appears above the button.
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
-**Go to** (start page, the website when it's on, admin, member portal, kiosk, **Gym
+**Go to** (start page, the website when it's on, admin, member portal, kiosk, **Leaderboard**, **Gym
 display**, **Round timer**, the join page when the sandbox takes joins, the private lesson booking page `/privates` while
 private lessons are on, outbox) and **About this demo**. From
 **Go to**, **Gym admin** and **Demo outbox** sign a signed-out visitor in as the
@@ -281,14 +281,27 @@ page offers the seeded roles. No command line setup is needed in a sandbox.
 ### Gym screens
 
 Every demo gym has its [gym displays](../../../../docs/gym-displays.md) set up by the
-displays seed (below). The start page's **Gym screens** step offers the display's first
-page, the weekly leaderboard, the student creed and **BJJ rounds**, each as a link and a
-QR code of the same address, and on a private copy says that the owner can start the
-timer from a phone. The menu's **Gym display** and **Round timer** are the first and last
-of these.
+displays seed (below). The leaderboard has its own card on the start page, above the
+others: a picture of its podium with the sample members' avatars, its link and QR code,
+a line on member photos and the board styles, a link to the board in each style, and
+where the student turns their photo on the board off (**Household**, **Stop showing my
+photo**; on the showcase, in their own copy). The picture is the product page's gym displays screenshot, served
+on the sandbox's own host by `GET /api/demo/leaderboard-picture/{variant}` (`light-1x`,
+`light-2x`, `dark-1x`, `dark-2x`; 404 outside demo mode and outside an active demo gym).
+The **Gym screens** step then offers the display's first page, the student creed and
+**BJJ rounds**, each as a link and a QR code of the same address, and on a private copy
+says that the owner can start the timer from a phone. The menu's **Leaderboard**, **Gym
+display** and **Round timer** lead to the leaderboard and the first and last of these.
 
 All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,
-`timer`), which redirects to that page under the gym's own display link as it is now
+`timer`), which redirects to that page under the gym's own display link as it is now. The
+leaderboard's link may add `?style=` with a board style (`list`, `podium`, `pips`,
+`week_grid`, `race`, `pulse`), which the redirect keeps: in a demo gym the leaderboard
+page then shows that style for that visitor only. That page also has a row of buttons,
+one per style, that does the same: nothing is saved, so it works on the read-only
+showcase, the page's refresh keeps the style, and the gym's own setting decides again
+without it. Outside a demo gym the page has no buttons and ignores `?style=`
+([gym displays](../../../../docs/gym-displays.md))
 (`screens.ts`), so no page of the app holds the token and a code scanned on a tablet
 lands on the gym that showed it. The timer is the display link's timer page, which has
 the run controls. On a private copy whose owner has changed the displays, a missing
@@ -412,13 +425,20 @@ Runtime and shared composition use these exports:
   It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
   are the only ones a sandbox without the shared test account has.
   The displays seed (`seed/displays.ts`) runs last and once (`demo.displays_seeded`), so an owner's later changes are
-  kept. It creates the display link, turns the leaderboard on without members under 18, adds the **BJJ rounds**
+  kept. It creates the display link, turns the leaderboard on in the Podium style with member photos and without
+  members under 18, adds the **BJJ rounds**
   (5 × 5:00, 1:00 rest, 10 s get-ready, 30 s warning) and **Tabata** (8 × 0:20, 0:10 rest) timers and three documents:
   a text student creed, a gym rules PDF rendered at seed time and a poster image
   (`assets/demo/display-poster.png`), both stored through the trusted seed upload resolver and checked like a
   manager's upload. It hides one seeded adult (Kenji Watanabe) from the
-  leaderboard, and records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
-  earlier that day, so ten adults fill the board with one tie, whatever the day. Two of the adults, **Marcus Rivera**
+  leaderboard. It gives ten adults, the student among them, an illustrated avatar as their member photo
+  (`assets/demo/avatars/`, generated illustrations of no real person, uploaded through the photo service's checks)
+  and turns on showing it on the leaderboard for all of them but Rosa Delgado; the Rivera household, the family the
+  kiosk examples look up, has none, so a few places show initials. It
+  records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
+  earlier that day, so ten adults fill the board with one tie and every day so far has check-ins, whatever the day;
+  the student always holds third place. The student's QR code checks in at the kiosk too, so their visits are
+  dated before today, except on a Monday, when today is all the week has. Two of the adults, **Marcus Rivera**
   and **Elena Petrova**, are free to check in at the kiosk: none of these open-mat check-ins of theirs is dated today
   (on a Monday they get none, and stay below the ten places). A gym counts one open-mat visit per member a day, so a
   visitor's open-mat check-in of either adds a visit to their count for the week. The check-ins are written directly,

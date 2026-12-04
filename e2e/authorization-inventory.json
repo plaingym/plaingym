@@ -1270,6 +1270,7 @@
   {"method": "GET", "path": "/api/billing/tax-rates/{taxRateId}/usage", "permission": {"kind": "staff", "capability": "billing.read"}},
   {"method": "GET", "path": "/api/dashboard/billing", "permission": {"kind": "staff", "capability": "billing.read"}},
   {"method": "GET", "path": "/api/demo", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/api/demo/leaderboard-picture/{variant}", "permission": {"kind": "public"}},
   {"method": "POST", "path": "/api/demo/login", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/api/demo/menu", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/api/demo/outbox", "permission": {"kind": "staff", "capability": "settings.manage"}},

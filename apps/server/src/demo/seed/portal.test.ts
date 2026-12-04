@@ -45,9 +45,12 @@ it('gives the sandbox student bookings, a waitlist place, rank progress, paid in
 
   // Rank progress: every visit counts toward the next stripe (the portal's criteria are checked through the runtime).
   expect(rows.promotions).toHaveLength(studentPromotions.length);
-  expect(rows.visits).toHaveLength(4 * studentClassesPerWeek);
+  // The displays seed adds the student's open-mat visits of this week's leaderboard, which aren't classes.
+  const classes = rows.visits.filter(row => row.sessionId !== null);
+  expect(classes).toHaveLength(4 * studentClassesPerWeek);
+  expect(rows.visits.filter(row => row.sessionId === null).every(row => row.kind === 'open_mat')).toBe(true);
   const latest = Math.max(...rows.promotions.map(row => row.promotedAt.getTime()));
-  expect(rows.visits.every(row => row.occurredAt.getTime() > latest && row.source === 'kiosk')).toBe(true);
+  expect(classes.every(row => row.occurredAt.getTime() > latest && row.source === 'kiosk')).toBe(true);
 
   // Three monthly periods, all paid; billing stays on so the public join page is open.
   expect(rows.invoices.map(row => row.status)).toEqual(['paid', 'paid', 'paid']);

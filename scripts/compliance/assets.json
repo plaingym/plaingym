@@ -27,6 +27,96 @@
     "upstream": "Original geometric demo artwork; provenance in the notice"
   },
   {
+    "path": "apps/server/src/assets/demo/avatars/jonas.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Jonas)",
+    "license": "CC0-1.0",
+    "sha256": "48b0b9df979ddee9fc7e57be76b36328f2aeb013ca5a8042f7dd66878104762a",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/tobi.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Tobi)",
+    "license": "CC0-1.0",
+    "sha256": "ddd5b2015fc1f9f93ce6b64e9583ba16d11200fb15c906c03304e7848b382394",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/tom.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Tom)",
+    "license": "CC0-1.0",
+    "sha256": "fb8cf525d556d76cacd7b88a9fc6277097f91ab773684e3f70411ca66a38cfdf",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/rosa.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Rosa)",
+    "license": "CC0-1.0",
+    "sha256": "c814c6b46d558252106c479e4a30a1171fc7ed4a672376f4e698a026d39e6ec6",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/aisha.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Aisha)",
+    "license": "CC0-1.0",
+    "sha256": "cd0bc1954080f93cfde8e92394d168205904d7a7e5820fd56a52f9dd2af3ada7",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/daniel.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Daniel)",
+    "license": "CC0-1.0",
+    "sha256": "662d72f935488d1d2ffa958463c89865f638ffcb8ce137763877acff5c7741bc",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/bruno.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Bruno)",
+    "license": "CC0-1.0",
+    "sha256": "f8fb5f4bc13e4da0d189a75c73706f77bd2c5e828d5688272cdcd00a94f19278",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/maya.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Maya)",
+    "license": "CC0-1.0",
+    "sha256": "b921ecf05443e319b27102f5b478e6054821f838da2987fd9ae55c0c102aee83",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/elena.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Elena)",
+    "license": "CC0-1.0",
+    "sha256": "154458cd57578ddd081e380632a758434158e271ac45ed0e042c086b0d62b404",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
+    "path": "apps/server/src/assets/demo/avatars/alex.webp",
+    "kind": "image",
+    "name": "Fictional demo member avatar (Alex)",
+    "license": "CC0-1.0",
+    "sha256": "59434ccd962062a963988efb0abd1f74dd8b19901ac3a77a1072933d559521b0",
+    "notice": "apps/server/src/assets/demo/avatars/README.md",
+    "upstream": "Original illustration drawn by e2e/ux-pass/avatars.mjs; provenance in the notice"
+  },
+  {
     "path": "apps/server/src/assets/fonts/NotoSans-Regular.ttf",
     "kind": "font",
     "name": "Noto Sans Regular",

@@ -8,7 +8,8 @@ import { clientIp, rateLimit, type ClientIpOptions } from '../core/rate-limit.js
 import { csrf } from '../core/csrf.js';
 import { setPolicy } from '../core/csp.js';
 import { createTenantResolver, type TenancyMode } from '../core/tenancy.js';
-import { demoContracts, demoTestCard } from '@plaingym/shared/contracts';
+import { demoContracts, demoTestCard, leaderboardStyleSchema } from '@plaingym/shared/contracts';
+import { styledPath } from '../areas/displays/leaderboard.page.js';
 import { createOutboxQuery } from './outbox.js';
 import { demoScreenPath, demoScreens } from './screens.js';
 import type { DemoService } from './service.js';
@@ -24,6 +25,8 @@ import screenshots from './screenshots.json' with { type: 'json' };
 
 const screenshotFiles = new Set(Object.values(screenshots).flatMap(shot => [...shot.light, ...shot.dark]));
 const landingAssets = createLandingAssets();
+/** The start page's leaderboard picture in each theme and pixel density. */
+export const leaderboardPictureVariants = ['light-1x', 'light-2x', 'dark-1x', 'dark-2x'] as const;
 
 /** A captured email's own policy: inline styles and data: images only, no script (sandbox), framed only by the app. */
 export const outboxPreviewDirectives = ["default-src 'none'", "style-src 'unsafe-inline'", 'img-src data:', "base-uri 'none'",
@@ -118,12 +121,27 @@ export function createDemoRoutes(service: DemoService, options: {
     }),
     // The start page's and the demo menu's links to the gym's displays. The display link opens these pages for anyone who
     // holds it, and anyone in a sandbox may sign in as its owner and read it, so leading there hides nothing.
+    // The leaderboard's link may name a board style: the page then shows it for that visitor, saving nothing.
     route({ method: 'get', path: '/api/demo/screens/{screen}', permission: { kind: 'public' }, middleware: [modeGuard],
-      request: { params: z.object({ screen: z.enum(demoScreens) }) }, responses: { 302: { description: 'The display page' } },
+      request: { params: z.object({ screen: z.enum(demoScreens) }), query: z.object({ style: leaderboardStyleSchema.optional() }) },
+      responses: { 302: { description: 'The display page' } },
     }, async (c) => {
       const gymId = c.get('context').gym.gymId; await service.live(gymId);
       c.header('cache-control', 'no-store'); c.header('referrer-policy', 'no-referrer');
-      return c.redirect(await demoScreenPath(gymId, c.req.valid('param').screen, options.scope), 302);
+      const { screen } = c.req.valid('param'), { style } = c.req.valid('query'), path = await demoScreenPath(gymId, screen, options.scope);
+      return c.redirect(screen === 'leaderboard' && style && path.endsWith('/leaderboard') ? styledPath(path, style) : path, 302);
+    }),
+    // The start page's picture of the leaderboard: the product page's podium screenshot, served on the gym's own host.
+    route({ method: 'get', path: '/api/demo/leaderboard-picture/{variant}', permission: { kind: 'public' }, middleware: [modeGuard],
+      request: { params: z.object({ variant: z.enum(leaderboardPictureVariants) }) },
+      responses: { 200: { description: 'A picture of the leaderboard podium', content: { 'image/webp': { schema: z.string().meta({ format: 'binary' }) } } } },
+    }, async (c) => {
+      const gymId = c.get('context').gym.gymId; await service.live(gymId);
+      const [theme, density] = c.req.valid('param').variant.split('-') as ['light' | 'dark', '1x' | '2x'];
+      const body = await assets.asset(screenshots.displays[theme][density === '1x' ? 0 : 1]!);
+      if (!body) throw new AppError('not_found', 'Not found');
+      // The address stays the same when a release brings a new picture, so it is kept for an hour only.
+      return c.body(body, 200, { 'content-type': 'image/webp', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=3600' });
     }),
     route({ ...list, request: { query: list.query },
       responses: { 200: { description: 'Outbox', content: { 'application/json': { schema: list.response } } } },

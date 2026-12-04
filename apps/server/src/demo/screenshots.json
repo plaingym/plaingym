@@ -51,12 +51,12 @@
     "width": 1280,
     "height": 720,
     "light": [
-      "displays-light-1x-89ba0d9c621c9291.webp",
-      "displays-light-2x-5b33a01f7ae427aa.webp"
+      "displays-light-1x-38a6097a1f13cbab.webp",
+      "displays-light-2x-43657cdf712e4fc7.webp"
     ],
     "dark": [
-      "displays-dark-1x-305c61e9e943611b.webp",
-      "displays-dark-2x-b7153f05de881eea.webp"
+      "displays-dark-1x-d45ddbebe485af7a.webp",
+      "displays-dark-2x-2b56908358b395eb.webp"
     ]
   },
   "portal": {

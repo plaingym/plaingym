@@ -30,9 +30,12 @@ the overlay's check without Docker; Repo compliance runs it on every push.
 
 The eleven screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
 in light and dark. Portal and waiver screens are 390×844, kiosk 768×900, the gym
-display's first page 1280×720, and admin/public join screens 1280×900. The Health
+displays' weekly leaderboard 1280×720, and admin/public join screens 1280×900. The Health
 overview is 1280×490, excluding variable disk and version details below the first
-row. The admin, portal, kiosk, gym display, public join page and signed waiver form
+row. The gym displays screen is the leaderboard in the Podium style with the seeded
+avatars: the capture waits for them and leaves out the demo's style switcher, so it shows
+the board as a gym's screen does. The start page shows the same images as its
+leaderboard picture. The admin, portal, kiosk, gym display, public join page and signed waiver form
 follow the device theme in a fresh browser context. The capture checks the applied color scheme before taking each screenshot.
 `apps/server/src/demo/screenshots.json` records dimensions and content-hashed names.
 If a dark WebP matches the light WebP byte for byte at the same density, both entries

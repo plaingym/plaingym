@@ -92,13 +92,36 @@ it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link and 
   render(<DemoPage />);
   const section = within(screen.getByRole('heading', { level: 2, name: 'Gym screens' }).closest('section')!);
   expect(section.getByText('Scan a code with a tablet, or open its link on a TV.')).toBeDefined();
-  const screens = [['Gym display', 'display'], ['Weekly leaderboard', 'leaderboard'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+  const screens = [['Gym display', 'display'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
   expect(section.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')]))
     .toEqual(screens.map(([name, path]) => [name, `/api/demo/screens/${path}`]));
   for (const [name, path] of screens)
     expect(section.getByRole('img', { name: `QR code for ${name}` }).getAttribute('src')).toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/${path}`));
   // Only a private copy's timer can be started from a phone; the shared demo is read-only.
   expect(section.queryByText(/the owner can start the timer from a phone/) !== null).toBe(mode === 'sandbox');
+});
+it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the other gym screens, with its podium, link, code and styles (%s)', (mode) => {
+  context.mode = mode;
+  render(<DemoPage />);
+  const heading = screen.getByRole('heading', { level: 2, name: 'Weekly leaderboard' }), card = heading.closest('[data-demo-leaderboard]')!;
+  const section = within(card as HTMLElement);
+  // Before the other screens' card.
+  const others = screen.getByRole('heading', { level: 2, name: 'Gym screens' });
+  expect(heading.compareDocumentPosition(others) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const pictures = section.getAllByRole('img', { name: "The leaderboard's podium, with sample members' avatars" });
+  expect(pictures.map((image) => [image.getAttribute('src'), image.getAttribute('srcset'), image.className.includes('dark:hidden')])).toEqual([
+    ['/api/demo/leaderboard-picture/light-1x', '/api/demo/leaderboard-picture/light-1x 1x, /api/demo/leaderboard-picture/light-2x 2x', true],
+    ['/api/demo/leaderboard-picture/dark-1x', '/api/demo/leaderboard-picture/dark-1x 1x, /api/demo/leaderboard-picture/dark-2x 2x', false]]);
+  expect(section.getByText(/Members who opt in show their own photo/)).toBeDefined();
+  expect(section.getByRole('link', { name: 'Open the leaderboard' }).getAttribute('href')).toBe('/api/demo/screens/leaderboard');
+  expect(section.getByRole('img', { name: 'QR code for Weekly leaderboard' }).getAttribute('src'))
+    .toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/leaderboard`));
+  const styles = within(section.getByRole('navigation', { name: 'Try each style' }));
+  expect(styles.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')])).toEqual(
+    [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']]
+      .map(([name, style]) => [name, `/api/demo/screens/leaderboard?style=${style}`]));
+  // The student's photo switch; the shared demo can't change it.
+  expect(section.getByText(/open Household and choose Stop showing my photo/).textContent?.startsWith('In your own copy')).toBe(mode === 'showcase');
 });
 it('uses one control style: navigation is a full-width menu link, signing in is a button', () => {
   context.mode = 'sandbox';

@@ -33,7 +33,8 @@ Each display page has its own route file, which exports its `routes` and a hub t
 `leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`.
 
 `leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
-leaderboard is off), each shown member photo, `GET /display/{token}/leaderboard/photos/{photo}` (not found while
+leaderboard is off; in a demo sandbox, `isDemoGym` from the demo request guard's snapshot of the request's gym, it adds
+the style switcher and draws the style `?style=` names, saving nothing), each shown member photo, `GET /display/{token}/leaderboard/photos/{photo}` (not found while
 the leaderboard or its photos are off), its hub tile (only while on), and its settings, `GET` and
 `PUT /api/displays/leaderboard` under `displays.manage`. `leaderboard.ts` holds the settings service (the switches,
 the board `style`, one of `leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`) and the

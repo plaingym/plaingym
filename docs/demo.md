@@ -54,9 +54,15 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   minute's rest; **Tabata**: eight of 20 seconds with 10 seconds' rest) and the weekly leaderboard,
   filled with this week's check-ins up to the time you get the copy or the gym becomes the showcase. A
   copy still in use when a new week starts shows only the new week's check-ins, like any gym. One sample
-  adult is hidden from the leaderboard, and members under 18 are left out. The start page's **Gym
-  screens** step links the display's first page, the leaderboard, the creed and **BJJ rounds**, each
-  with a QR code to scan from a tablet. Every private copy has a display link of its own.
+  adult is hidden from the leaderboard, and members under 18 are left out. The board starts in the
+  Podium style, and most adults on it show an illustrated sample avatar they opted in to showing; a few
+  show initials. The student login is on the podium with theirs, and in a private copy turning it off
+  under **Household** shows their initials at the board's next update. In the demo, the leaderboard page
+  has a button for each board style that changes the board on your screen only and saves nothing. The
+  start page gives the leaderboard its own card, with a picture of the podium, its link and QR code and
+  a link to each style; its **Gym screens** step links the display's first page, the creed and **BJJ
+  rounds**, each with a QR code to scan from a tablet, and the Demo menu has **Leaderboard**. Every
+  private copy has a display link of its own.
 * **One-click logins** as owner, coach and student, and as the latest members who
   joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
   button in the bottom corner of every page opens the menu (on wider screens it
@@ -152,7 +158,8 @@ billing, and updating a demo are in [`deploy/demo/README.md`](../deploy/demo/REA
 4. Open **Gym website** from the **Demo menu** to see the public site, and **Book a private
    lesson** to book as a visitor.
 5. Open the kiosk and check in a sample member by name and PIN `2468`.
-6. From the start page's **Gym screens**, open the [gym displays](gym-displays.md) on a tablet or TV. In
+6. From the start page's leaderboard card and **Gym screens**, open the [gym displays](gym-displays.md) on a
+   tablet or TV, and try each board style with the leaderboard's buttons. In
    a private copy, sign in as **Owner** on your phone and press **Start** under **Settings → Timers**:
    the **BJJ rounds** screen follows. On the showcase the timer runs only on the screen you start it on.
 7. If test billing is configured, follow the start page's join steps: join through

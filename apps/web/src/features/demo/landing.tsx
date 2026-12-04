@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { demoTestCard } from '@plaingym/shared/contracts';
+import { demoTestCard, leaderboardStyles } from '@plaingym/shared/contracts';
 import { useMemo, useState } from 'react';
 import { DemoIcon } from '../../components/demo-icon.js';
 import { t } from '../../lib/i18n.js';
@@ -12,8 +12,9 @@ import { CreateCopyButton } from './copy.js';
 import { qrDataUrl } from '../../lib/qr.js';
 
 const roles = ['owner', 'coach', 'student'] as const;
-/** Each gym screen the start page offers, with its label's key. */
-const gymScreens = [['display', 'screenDisplay'], ['leaderboard', 'screenLeaderboard'], ['creed', 'screenCreed'], ['timer', 'screenTimer']] as const;
+/** Each gym screen the start page offers beside the leaderboard's own card, with its label's key. */
+const gymScreens = [['display', 'screenDisplay'], ['creed', 'screenCreed'], ['timer', 'screenTimer']] as const;
+const leaderboardPath = '/api/demo/screens/leaderboard';
 
 function TestCard() {
   const [status, setStatus] = useState<'copyCard' | 'copied' | 'copyFailed'>('copyCard');
@@ -82,10 +83,50 @@ function SandboxLanding() {
           <p>{t('demo/landing:kioskHelp')}</p><DemoMenuLink href="/kiosk">{t('demo/landing:kioskOpen')}</DemoMenuLink>
         </PageSection>
       </Card>
+      <LeaderboardCard showcase={showcase} />
       <GymScreens showcase={showcase} />
       {expires && <p className="text-sm text-muted-foreground" data-demo-deletion>{t('demo/demo:banner', { time: instantLabel(expires) })}</p>}
     </Page>
   </main>;
+}
+
+/** A QR code of this host's `path`; empty when the address is too long for a code, which leaves its link. */
+function codeOf(path: string) {
+  try { return qrDataUrl(window.location.origin + path); } catch { return ''; }
+}
+
+/** The leaderboard's own card: a picture of its podium, its link and QR code, a link to it in each board style (for
+ * that visitor only, nothing saved), and where the student turns their photo on the board off. */
+function LeaderboardCard({ showcase }: { showcase: boolean }) {
+  const code = useMemo(() => codeOf(leaderboardPath), []), name = t('demo/landing:leaderboardTitle');
+  const picture = (theme: 'light' | 'dark', className: string) => <img className={'h-auto w-full rounded-md border border-border ' + className}
+    width={1280} height={720} loading="lazy" alt={t('demo/landing:leaderboardPicture')} src={`/api/demo/leaderboard-picture/${theme}-1x`}
+    srcSet={`/api/demo/leaderboard-picture/${theme}-1x 1x, /api/demo/leaderboard-picture/${theme}-2x 2x`} />;
+  return <Card className="border-t-4 border-t-primary p-4 sm:p-6" data-demo-leaderboard>
+    <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="leaderboard" /></span>
+    <PageSection title={name}>
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Only the picture of the current theme is shown, and so loaded. */}
+        <div className="min-w-0">{picture('light', 'dark:hidden')}{picture('dark', 'hidden dark:block')}</div>
+        <div className="min-w-0 space-y-4">
+          <p>{t('demo/landing:leaderboardHelp')}</p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            {code && <img className="aspect-square w-full max-w-36 rounded-md border border-border" width={144} height={144}
+              src={code} alt={t('demo/landing:screenCode', { name })} />}
+            <div className="min-w-0 flex-1"><DemoMenuLink href={leaderboardPath}>{t('demo/landing:leaderboardOpen')}</DemoMenuLink></div>
+          </div>
+        </div>
+      </div>
+      <nav className="space-y-2" aria-label={t('demo/landing:leaderboardStyles')}>
+        <h3 className="text-lg font-semibold">{t('demo/landing:leaderboardStyles')}</h3>
+        <p>{t('demo/landing:leaderboardStylesHelp')}</p>
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">{leaderboardStyles.map((style) => <li key={style} className="min-w-0">
+          <DemoMenuLink href={`${leaderboardPath}?style=${style}`}>{t(`displays/leaderboard:style.${style}`)}</DemoMenuLink>
+        </li>)}</ul>
+      </nav>
+      <p>{t(showcase ? 'demo/landing:leaderboardStudentShowcase' : 'demo/landing:leaderboardStudent')}</p>
+    </PageSection>
+  </Card>;
 }
 
 /** The gym's display pages, to put on a tablet or TV: each as a link and a QR code of the same address, which the
@@ -93,16 +134,13 @@ function SandboxLanding() {
 function GymScreens({ showcase }: { showcase: boolean }) {
   const screens = useMemo(() => gymScreens.map(([screen, key]) => {
     const path = `/api/demo/screens/${screen}`;
-    let code = '';
-    // An address too long for a code leaves its link.
-    try { code = qrDataUrl(window.location.origin + path); } catch { /* Shown without a code. */ }
-    return { screen, key, path, code };
+    return { screen, key, path, code: codeOf(path) };
   }), []);
   return <Card className="p-4 sm:p-6">
     <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="displays" /></span>
     <PageSection title={t('demo/landing:screensTitle')}>
       <p>{t('demo/landing:screensHelp')}</p>
-      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-4">{screens.map(({ screen, key, path, code }) => {
+      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-3">{screens.map(({ screen, key, path, code }) => {
         const name = t(`demo/landing:${key}`);
         return <li key={screen} className="flex min-w-0 flex-col justify-between gap-2">
           {/* The code draws its own white ground, so it scans in the dark theme too. */}

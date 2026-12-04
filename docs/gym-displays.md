@@ -139,6 +139,13 @@ scrolling sideways.
 Where a board is drawn as a chart (Week grid's cells, Race's bars, Gym pulse's columns), screen readers get its
 numbers day by day as text instead.
 
+Only in the [demo](demo.md), the leaderboard page has a row of buttons above the board, one per style (List, Podium,
+Pips, Week grid, Race, Gym pulse), with the one shown marked. A button shows the board in its style on that screen
+only: the style rides on the page's address (`?style=race`), the page's minute-by-minute read keeps it, and nothing
+is saved, so it works on the read-only showcase too. Each button is at least 44 px tall and the row wraps on a
+phone. Everywhere else the page has no buttons and a `style` in its address changes nothing: only the gym's setting
+decides.
+
 ## Hiding a member from the leaderboard
 
 Every member has a hidden-from-the-leaderboard flag, off for everyone. A hidden member is left off the leaderboard

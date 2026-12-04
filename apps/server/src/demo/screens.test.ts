@@ -19,7 +19,9 @@ import { authConfig } from '../infra/auth/config.js';
 import { createAuthService } from '../infra/auth/service.js';
 import { FakeUploads } from '../infra/storage/index.js';
 import type { DemoConfig } from './config.js';
-import { createDemoRoutes, routes as disabledRoutes } from './demo.routes.js';
+import { createDemoRoutes, leaderboardPictureVariants, routes as disabledRoutes } from './demo.routes.js';
+import { createLandingAssets } from './landing.assets.js';
+import screenshots from './screenshots.json' with { type: 'json' };
 import { createDemoIdentities } from './identities.js';
 import { demoScreens } from './screens.js';
 import { displaysSeed } from './seed/displays.js';
@@ -91,6 +93,29 @@ describe('the links to a demo gym’s displays', () => {
     await expectPages(copy, pages[0]!);
     await expectPages(other, pages[1]!);
     await expectPages(showcase, pages[2]!);
+  });
+  it('leads the leaderboard\'s link with a board style to the page in that style, and every other link without one', async () => {
+    const pages = await pagesOf(showcase);
+    for (const style of ['race', 'week_grid'] as const)
+      expect((await open(showcase, `leaderboard?style=${style}`)).headers.get('location')).toBe(`${pages.leaderboard}?style=${style}`);
+    expect((await open(showcase, 'display?style=race')).headers.get('location')).toBe(pages.display);
+    expect((await open(showcase, 'leaderboard?style=unknown')).status).toBe(400);
+  });
+  it('serves the start page\'s podium picture in each theme and density on a live demo gym\'s own host', async () => {
+    const pictures = Object.fromEntries(leaderboardPictureVariants.map((variant) => {
+      const [theme, density] = variant.split('-') as ['light' | 'dark', string];
+      return [variant, screenshots.displays[theme][density === '1x' ? 0 : 1]];
+    }));
+    for (const variant of leaderboardPictureVariants) {
+      const response = await appFor(copy).request(`/api/demo/leaderboard-picture/${variant}`);
+      expect([variant, response.status, response.headers.get('content-type')]).toEqual([variant, 200, 'image/webp']);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      expect(new TextDecoder().decode(bytes.subarray(8, 12))).toBe('WEBP');
+      expect(bytes).toEqual(new Uint8Array((await createLandingAssets().asset(pictures[variant]!))!));
+    }
+    expect((await appFor(pooled).request('/api/demo/leaderboard-picture/light-1x')).status).toBe(404);
+    expect((await appFor(copy).request('/api/demo/leaderboard-picture/sepia-1x')).status).toBe(400);
+    expect((await appFor(copy, disabledRoutes).request('/api/demo/leaderboard-picture/light-1x')).status).toBe(404);
   });
   it('answers 404 outside a live demo gym and outside demo mode', async () => {
     for (const gymId of [pooled, uuidv7()]) {

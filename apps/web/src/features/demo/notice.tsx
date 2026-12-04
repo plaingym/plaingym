@@ -264,7 +264,8 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
     ['/portal', 'portal', within('/portal'), 'student'],
     ['/kiosk', 'kiosk', within('/kiosk')],
     // Full page loads: the server answers each with the page under this gym's own display link.
-    ['/api/demo/screens/display', 'display', false], ['/api/demo/screens/timer', 'timer', false],
+    ['/api/demo/screens/leaderboard', 'leaderboard', false], ['/api/demo/screens/display', 'display', false],
+    ['/api/demo/screens/timer', 'timer', false],
     ...join ? [['/join', 'join', false] as [string, string, boolean]] : [],
     ...menu.data?.privates ? [['/privates', 'privates', false] as [string, string, boolean]] : [],
     ['/admin/outbox', 'outbox', within('/admin/outbox'), 'owner'],
