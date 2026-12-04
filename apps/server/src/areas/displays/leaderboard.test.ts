@@ -295,7 +295,11 @@ describe('the gym\'s totals', () => {
     const result = await query(g.gymId, timezone, { includeMinors: false, now: new Date('2026-11-02T06:00:00Z') });
     expect(result.totals).toEqual({ thisWeek: [0, 0, 0, 0, 0, 0, 0], lastWeek: [0, 0, 0, 0, 0, 0, 2], lastWeekToDate: 1 });
   });
-  it('come with the whole board in under 50 ms at 1,000 members with 5,000 check-ins in the week', async () => {
+  // CI holds the query to 50 ms. On a shared development machine other work alone can push every read past that, so
+  // without `CI` the test takes more reads, to find a quiet one, under a limit that still fails a query several times
+  // slower than it should be.
+  const { limit, reads } = process.env.CI ? { limit: 50, reads: 7 } : { limit: 150, reads: 31 };
+  it(`come with the whole board in under ${limit} ms at 1,000 members with 5,000 check-ins in the week`, async () => {
     const g = await gym();
     const householdRows = Array.from({ length: 100 }, () => ({ id: uuidv7(), gymId: g.gymId, name: 'Household' }));
     const memberRows = Array.from({ length: 1000 }, (_, index) => ({ id: uuidv7(), gymId: g.gymId, householdId: householdRows[index % 100]!.id,
@@ -312,15 +316,16 @@ describe('the gym\'s totals', () => {
     const admin = openConnection(databaseUrl(inject('testDatabase').adminUrl, db.name), 1);
     try { await admin.sql`analyze households, members, household_users, attendances`; } finally { await admin.close(); }
     const timings: number[] = [];
-    for (let run = 0; run < 7; run++) {
+    for (let run = 0; run < reads; run++) {
       const started = performance.now();
       const result = await query(g.gymId, timezone, { includeMinors: false });
       timings.push(performance.now() - started);
       expect(result.entries).toHaveLength(10);
       expect(result.totals.thisWeek.reduce((sum, value) => sum + value, 0)).toBe(5000);
     }
-    expect(Math.min(...timings.slice(1)), timings.join(', ')).toBeLessThan(50);
-  });
+    // The first read warms the connection and the cache, so it doesn't count.
+    expect(Math.min(...timings.slice(1)), timings.join(', ')).toBeLessThan(limit);
+  }, 90_000);
 });
 
 describe('the leaderboard settings', () => {
