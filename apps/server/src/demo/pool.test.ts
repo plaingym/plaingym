@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
-import { gyms, gymDomains, kioskDevices } from '@plaingym/db';
+import { gyms, gymDomains, kioskDevices, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- verify the composed demo policy preserves queued rows and attempt counts
 import { jobs } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -148,6 +149,17 @@ it('keeps refilling past an expired allocation claim whose cleanup fails', async
   expect(sandboxSettings((await rows()).find(row => row.id === ready.gymId)?.settings)).toMatchObject({ allocationPending: true });
   // The stuck claim is skipped, so the rest of the refill still seeds and promotes a showcase.
   expect(await f.pool.showcase()).toContain('https://showcase.');
+});
+
+it('surfaces a replacement hostname another gym holds as that conflict, not as full capacity', async () => {
+  const f = fixture(), held = await f.service.reserve('pool');
+  const original = { gymId: uuidv7(), demo: sandboxSettings((await rows()).find(row => row.id === held.gymId)!.settings)! };
+  // The replacement's hostname is fixed by its original's ID; here another gym holds it.
+  const hostname = `${createHmac('sha256', Buffer.alloc(32, 17)).update('demo-replacement:' + original.gymId).digest('hex').slice(0, 32)}.${f.config.domain}`;
+  await db.forSystem(tx => tx.update(gymDomains).set({ hostname }).where(eq(gymDomains.gymId, held.gymId)));
+  const before = await rows();
+  await expect(f.service.reserve('pool', original)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['hostname_taken'] } });
+  expect(await rows()).toEqual(before);
 });
 
 it('reserves a pool seed replacement when its recovery is retried after cleanup failed', async () => {

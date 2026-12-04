@@ -89,19 +89,29 @@ give the same result:
 
 It answers 201 with `{ "data": { "gymId", "userId", "delivery": "email" } }`: the new
 gym's ID, the owner's user ID and how the owner got their sign-in. The gym is
-`active` and its audit log has one `gym.created` row with the `operator` actor;
-`gyms create` writes the same.
+`active` and its audit log names the `operator` actor on each row the create
+writes: `gym.created`, and `auth.user_created` (when the owner had no login yet)
+and `auth.owner_provisioned` for its first owner. `gyms create` writes the same.
 
-* **A retry is safe.** The gym is saved before the owner's email is sent. If the
-  email fails (the answer is an error), send the identical request again: it finds
-  the gym by its slug, answers the same `gymId`, and sends the link again. An
-  identical request for a gym that exists answers 201 with its ID while the gym
-  still has the details it was created with.
-* A hostname another gym holds answers 409 `conflict` and creates nothing.
+* **A retry is safe.** The gym is saved before the owner is set up and emailed. If
+  that fails (the answer is an error), send the identical request again: it finds
+  the gym by its slug, answers 201 with the same `gymId`, and sends the link,
+  without making a second login or owner.
+* Once a create has finished (the owner was set up and the link sent), the
+  identical request answers 409 `conflict` with `details.reason` `already_created`
+  and the gym's ID in `details.gymId` (for a caller whose 201 answer was lost).
+  It makes nobody an owner and sends nothing, so a delayed or repeated request
+  can't hand the gym back to an owner its staff removed. `gyms create` prints that
+  the gym was already created and exits 1. A gym created by an earlier version has
+  no record of its finished create: its first identical request resumes as above,
+  once, and the ones after it answer 409.
+* A hostname another gym holds answers 409 `conflict` with `details.reason`
+  `hostname_taken` and creates nothing.
 * A slug that exists with any other detail than its gym has now (name, hostname,
-  owner, timezone, currency) answers 409 `conflict`, and so does one whose gym
-  isn't `active`. So once a gym is renamed, moves to another timezone or currency,
-  or loses its first hostname, its original request answers 409.
+  owner, timezone, currency) answers 409 `conflict` with `details.reason`
+  `details_mismatch`, and so does one whose gym isn't `active`. So once a gym is
+  renamed, moves to another timezone or currency, or loses its first hostname, its
+  original request answers 409.
 * Details the command would refuse answer 400 `invalid_request`.
 * A demo install (`DEMO_MODE=true`) refuses with 403 `forbidden`, as `gyms create`
   does: demo gyms come from the sandbox entry page.

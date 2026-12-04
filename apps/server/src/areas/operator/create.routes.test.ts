@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, gyms } from '@plaingym/db';
+import { auditEvents, gyms, staffRoles } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
+import { AppError } from '@plaingym/shared';
 import { operatorContracts } from '@plaingym/shared/contracts';
 import { isInTransaction } from '@plaingym/shared/transaction';
 import { createGymService, createGymsCommand } from '../../cli/gyms.js';
@@ -61,15 +62,47 @@ describe('POST /api/operator/gyms', () => {
       .toEqual({ userId: data.userId });
 
     expect(await createdAudits(data.gymId)).toMatchObject([{ actorKind: 'operator', actorUserId: null, actorDeviceId: null, targetId: data.gymId }]);
+    // The login and the owner role the same create made name the operator too.
+    const audits = await database.forGym(data.gymId, (tx) => tx.select().from(auditEvents));
+    for (const action of ['auth.user_created', 'auth.owner_provisioned'])
+      expect(audits.filter((event) => event.action === action), action)
+        .toMatchObject([{ actorKind: 'operator', actorUserId: null, actorDeviceId: null, targetId: data.userId }]);
   });
 
-  it('answers an identical retry with the same gym, and creates nothing new', async () => {
-    const first = operatorContracts.createGym.response.parse(await (await post(details('retry'))).json()).data;
-    const retry = await post(details('retry'));
-    expect(retry.status).toBe(201);
-    expect(operatorContracts.createGym.response.parse(await retry.json()).data).toEqual(first);
-    expect(await gymsWithSlug('created-retry')).toHaveLength(1);
+  it('answers a repeat of a finished create with 409, granting and sending nothing, even after staff removed the owner', async () => {
+    const first = operatorContracts.createGym.response.parse(await (await post(details('replay'))).json()).data;
+    await database.forGym(first.gymId, (tx) => tx.delete(staffRoles).where(eq(staffRoles.userId, first.userId)));
+    const sentBefore = links.length;
+    const replay = await post(details('replay'));
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['already_created'], gymId: [first.gymId] } } });
+    expect(await database.forGym(first.gymId, (tx) => tx.select().from(staffRoles))).toEqual([]);
+    expect(links).toHaveLength(sentBefore);
+    expect(await gymsWithSlug('created-replay')).toHaveLength(1);
     expect(await createdAudits(first.gymId)).toHaveLength(1);
+  });
+
+  it('finishes a create whose sign-in link failed when the identical request is sent again: one grant, one link', async () => {
+    let fail = true;
+    const flaky = createOwnerService({ accounts: createAccountService(config, () => database.system.db), clock, sendMagicLink: async (input) => {
+      if (fail) throw new AppError('unavailable', 'Owner email delivery requires SMTP');
+      await auth.bind({ gymId: input.gymId, origin: input.origin, clientIp: '127.0.0.1' }).sendLoginLink(input.email);
+    } });
+    const createFlaky = createGymService({ mode: 'multi', demo: false, system: database.forSystem, clock, key, provisionOwner: flaky });
+    const failed = await post(details('resend'), { createGym: createFlaky });
+    expect(failed.status).toBe(503);
+    expect(links.filter((link) => link.email === 'owner-resend@example.test')).toEqual([]);
+    fail = false;
+    const retry = await post(details('resend'), { createGym: createFlaky });
+    expect(retry.status).toBe(201);
+    const { data } = operatorContracts.createGym.response.parse(await retry.json());
+    expect(await gymsWithSlug('created-resend')).toEqual([{ id: data.gymId }]);
+    expect(links.filter((link) => link.email === 'owner-resend@example.test')).toHaveLength(1);
+    expect(await database.forGym(data.gymId, (tx) => tx.select({ userId: staffRoles.userId, role: staffRoles.role }).from(staffRoles)))
+      .toEqual([{ userId: data.userId, role: 'owner' }]);
+    const audits = await database.forGym(data.gymId, (tx) => tx.select().from(auditEvents));
+    expect(audits.filter((event) => event.action === 'auth.owner_provisioned')).toHaveLength(1);
+    expect((await post(details('resend'), { createGym: createFlaky })).status).toBe(409);
   });
 
   it('answers 409 for a hostname gym B holds, creates no gym and leaves B as it was', async () => {
@@ -109,18 +142,23 @@ describe('POST /api/operator/gyms', () => {
 
   it('gives the same result as gyms create, which also audits the operator', async () => {
     const stdout: string[] = [], stderr: string[] = [];
+    const io = { stdout: (line: string) => stdout.push(line), stderr: (line: string) => stderr.push(line) };
     const command = createGymsCommand(createGym);
     const input = details('cli');
     const args = ['create', input.slug, input.hostname, input.ownerEmail, input.name, input.timezone, input.currency];
-    expect(await command.run(args, { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(0);
+    expect(await command.run(args, io)).toBe(0);
     const printed = JSON.parse(stdout[0]!) as { gymId: string; userId: string; delivery: string };
-    const response = await post(input);
-    expect(response.status).toBe(201);
-    expect(operatorContracts.createGym.response.parse(await response.json()).data).toEqual(printed);
+    expect(await gymsWithSlug(input.slug)).toEqual([{ id: printed.gymId }]);
+    expect(printed.delivery).toBe('email');
     expect(await createdAudits(printed.gymId)).toMatchObject([{ actorKind: 'operator' }]);
-    expect(await command.run(['create', 'created-cli-clash', b.hostname, ...args.slice(3)],
-      { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(1);
+    // The same gym through the API is the finished create; the command says so in plain words.
+    const response = await post(input);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['already_created'] } } });
+    expect(await command.run(args, io)).toBe(1);
+    expect(await command.run(['create', 'created-cli-clash', b.hostname, ...args.slice(3)], io)).toBe(1);
     expect(await gymsWithSlug('created-cli-clash')).toEqual([]);
-    expect(stderr).toEqual(['Another gym already uses this hostname']);
+    expect(stderr).toEqual(['This gym was already created and its first owner set up; nothing was granted or sent',
+      'Another gym already uses this hostname']);
   });
 });

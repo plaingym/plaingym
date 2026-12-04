@@ -39,14 +39,17 @@ it('resumes gym creation after failed delivery, reuses one identity and owner, a
   await expect(create(input)).rejects.toThrow();
   failDelivery = false;
   const result = await create(input);
-  expect(await create(input)).toEqual(result);
+  // Once the owner was set up and emailed, an identical repeat grants and sends nothing.
+  await expect(create(input)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
   expect(result.delivery).toBe('email');
   const users = await database.system.db.select().from(authUser).where(eq(authUser.email, 'owner@example.test'));
   expect(users).toHaveLength(1);
   expect(await database.forGym(result.gymId, (tx) => tx.select().from(staffRoles))).toHaveLength(1);
   const audits = await database.forGym(result.gymId, (tx) => tx.select().from(auditEvents));
-  for (const action of ['gym.created', 'auth.user_created', 'auth.owner_provisioned']) expect(audits.filter((event) => event.action === action)).toHaveLength(1);
-  expect(links).toHaveLength(2); // Retries may resend; credentials and grants are never duplicated.
+  // One create is one operator action: every row it writes names the operator.
+  for (const action of ['gym.created', 'auth.user_created', 'auth.owner_provisioned'])
+    expect(audits.filter((event) => event.action === action)).toMatchObject([{ actorKind: 'operator', actorUserId: null }]);
+  expect(links).toHaveLength(1); // The failed send's retry sends once; credentials and grants are never duplicated.
   const bound = auth.bind({ gymId: result.gymId, origin: 'https://retry.example.test', clientIp: '127.0.0.1' });
   const verified = await bound.handler(new Request(links[0]!));
   expect(verified.status).toBe(302);
@@ -108,8 +111,10 @@ it('runs the default gyms-create command through account provisioning and SMTP w
     expect(smtp.messages).toHaveLength(1);
     expect(smtp.messages[0]).toContain('https://default.example.test/api/auth/magic-link/verify');
     expect(String(stdout.mock.calls[0]![0])).not.toContain('token');
-    expect(await command.run(args, { stdout, stderr })).toBe(0);
-    expect(stdout.mock.calls[1]![0]).toBe(stdout.mock.calls[0]![0]);
-    expect(smtp.messages).toHaveLength(2);
+    // The same command again says in plain words that the gym exists, and sends nothing.
+    expect(await command.run(args, { stdout, stderr })).toBe(1);
+    expect(stdout).toHaveBeenCalledTimes(1);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith('This gym was already created and its first owner set up; nothing was granted or sent');
+    expect(smtp.messages).toHaveLength(1);
   } finally { vi.unstubAllEnvs(); await closeDatabase(); await smtp.close(); }
 });

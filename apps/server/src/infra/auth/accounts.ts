@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
-import { authUser, authSession, authAccount, staffRoles, writeAudit, uuidv7, type Transaction } from '@plaingym/db';
+import { auditActor, authUser, authSession, authAccount, staffRoles, writeAudit, uuidv7, type Transaction } from '@plaingym/db';
 import { systemDatabase, scopedDatabase } from '@plaingym/db/client';
 import { AppError, type Clock, type StaffRole } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -51,6 +51,8 @@ export async function removeUnprovenPassword(tx: Transaction, input: { gymId: st
 }
 /** Runs with the identity write in its gym-scoped transaction. No delivery here. */
 export type ProvisionAccount = (tx: Transaction, userId: string) => Promise<void>;
+/** Who provisions a login without a signed-in user: the system, or the install's operator (creating a gym). */
+export type ProvisionActor = { kind: 'system' } | { kind: 'operator' };
 export function createAccountService(config: AuthConfig, database = systemDatabase) {
   const forGym = <T>(gymId: string, fn: (tx: Transaction) => Promise<T>) => scopedDatabase(database()).forGym(gymId, fn);
   return {
@@ -61,13 +63,14 @@ export function createAccountService(config: AuthConfig, database = systemDataba
       const [user] = await database().select({ id: authUser.id }).from(authUser).where(eq(authUser.email, email.trim().toLowerCase()));
       return user ?? null;
     },
-    async provisionUser(gymId: string, email: string, name: string, clock: Clock, provision?: ProvisionAccount) {
+    /** `actor` names who created a new login in its `auth.user_created` audit row: the system unless an operator did. */
+    async provisionUser(gymId: string, email: string, name: string, clock: Clock, provision?: ProvisionAccount, actor: ProvisionActor = { kind: 'system' }) {
       return forGym(gymId, async (tx) => {
         const normalized = email.trim().toLowerCase();
         const [created] = await tx.insert(authUser).values({ email: normalized, name, createdAt: clock.now(), updatedAt: clock.now() }).onConflictDoNothing({ target: authUser.email }).returning({ id: authUser.id });
         const user = created ?? (await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, normalized)))[0];
         if (!user) throw new AppError('unavailable', 'Account provisioning failed');
-        if (created) await writeAudit(tx, { gymId, actorKind: 'system', action: 'auth.user_created', targetType: 'user', targetId: user.id, occurredAt: clock.now() });
+        if (created) await writeAudit(tx, { gymId, ...auditActor(actor), action: 'auth.user_created', targetType: 'user', targetId: user.id, occurredAt: clock.now() });
         await provision?.(tx, user.id);
         return user;
       });

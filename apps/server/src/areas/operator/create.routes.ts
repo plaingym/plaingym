@@ -6,8 +6,9 @@ const contract = operatorContracts.createGym;
 
 /**
  * Creating a gym with its first owner's login link: `gym-app gyms create`'s service (`services.createGym`), so the two
- * give the same result. A hostname another gym holds answers 409 and leaves no gym; an identical retry answers the
- * same gym ID.
+ * give the same result. A hostname another gym holds answers 409 and leaves no gym; an identical retry of a create whose
+ * owner step or email failed answers the same gym ID, and one of a finished create answers 409 with the `details.reason`
+ * `already_created`, granting and sending nothing.
  */
 export function createOperatorCreateRoutes(services: OperatorServices): readonly OperatorRoute[] {
   return [

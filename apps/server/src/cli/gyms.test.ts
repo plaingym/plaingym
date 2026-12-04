@@ -15,9 +15,17 @@ it('commits one audited gym and domain before owner provisioning, including conc
     return { userId: 'owner', delivery: 'email' as const };
   });
   const create = createGymService({ mode: 'multi', system: database.forSystem, key, clock, provisionOwner });
-  const [result, retry] = await Promise.all([create(input), create(input)]);
-  expect(retry).toEqual(result);
-  expect(provisionOwner).toHaveBeenCalledWith({ gymId: result.gymId, email: 'owner@example.test', name: 'Test Gym', origin: 'https://test.example.test' });
+  const settled = await Promise.allSettled([create(input), create(input)]);
+  const created = settled.flatMap((outcome) => outcome.status === 'fulfilled' ? [outcome.value] : []);
+  const result = created[0]!;
+  // The second resumes the reservation, or, when the first already finished, answers that the gym was created.
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') expect(outcome.value).toEqual(result);
+    else expect(outcome.reason).toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
+  }
+  expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, input.slug)))).toEqual([{ id: result.gymId }]);
+  expect(provisionOwner).toHaveBeenCalledWith({ gymId: result.gymId, email: 'owner@example.test', name: 'Test Gym', origin: 'https://test.example.test',
+    actor: { kind: 'operator' } });
   const [gym] = await database.forGym(result.gymId, (tx) => tx.select().from(gyms));
   expect(gym).toMatchObject({ currency: 'CAD', timezone: 'America/Vancouver', billingEnabled: false, memberEmailsEnabled: false });
   expect(decryptSecret(key, { secretClass: 'qr_key', owner: result.gymId }, gym!.qrKey!)).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -67,14 +75,15 @@ it.each(['cad', 'CA', 'CAD1', ''])('refuses the currency "%s" with its own messa
   expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, 'bad-currency')))).toHaveLength(0);
 });
 it('stores a timezone under its canonical name, so a retry with another spelling is the same gym', async () => {
-  const provisionOwner = vi.fn(async () => ({ userId: 'owner', delivery: 'email' as const }));
+  const provisionOwner = vi.fn().mockRejectedValueOnce(new Error('failure')).mockResolvedValue({ userId: 'owner', delivery: 'email' });
   const create = createGymService({ mode: 'multi', system: database.forSystem, key, clock, provisionOwner });
   const first = { ...input, slug: 'canonical-zone', hostname: 'canonical-zone.example.test', timezone: 'america/vancouver' };
-  const created = await create(first);
-  expect((await database.forGym(created.gymId, (tx) => tx.select({ timezone: gyms.timezone }).from(gyms)))[0]!.timezone).toBe('America/Vancouver');
-  expect(await create({ ...first, timezone: 'America/Vancouver' })).toEqual(created);
+  await expect(create(first)).rejects.toThrow('failure');
   // A quoted argument with a space around it is the same zone, as in the settings form.
-  expect(await create({ ...first, timezone: ' America/Vancouver ' })).toEqual(created);
+  const created = await create({ ...first, timezone: ' America/Vancouver ' });
+  expect((await database.forGym(created.gymId, (tx) => tx.select({ timezone: gyms.timezone }).from(gyms)))[0]!.timezone).toBe('America/Vancouver');
+  // The finished gym, not a details mismatch.
+  await expect(create({ ...first, timezone: 'America/Vancouver' })).rejects.toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
 });
 it('prints the timezone and currency messages and exits 1', async () => {
   const stdout = vi.fn(), stderr = vi.fn();
@@ -94,8 +103,25 @@ it('resumes a committed reservation after owner failure and rejects changed owne
   const [reserved] = await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, 'failed')));
   expect(reserved).toBeDefined();
   expect(await create(failed)).toMatchObject({ gymId: reserved!.id });
-  await expect(create({ ...failed, ownerEmail: 'other@example.test' })).rejects.toMatchObject({ code: 'conflict' });
-  await expect(create({ ...failed, hostname: 'other.example.test' })).rejects.toMatchObject({ code: 'conflict' });
+  await expect(create({ ...failed, ownerEmail: 'other@example.test' })).rejects.toMatchObject({ code: 'conflict', details: { reason: ['details_mismatch'] } });
+  await expect(create({ ...failed, hostname: 'other.example.test' })).rejects.toMatchObject({ code: 'conflict', details: { reason: ['details_mismatch'] } });
+  await expect(create(failed)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
+  expect(provisionOwner).toHaveBeenCalledTimes(2);
+});
+it('resumes once a gym reserved before the finished mark existed, which writes the mark', async () => {
+  const provisionOwner = vi.fn(async () => ({ userId: 'owner', delivery: 'email' as const }));
+  const create = createGymService({ mode: 'multi', system: database.forSystem, key, clock, provisionOwner });
+  const older = { ...input, slug: 'older', hostname: 'older.example.test' };
+  const { gymId } = await create(older);
+  // A gym an earlier release created has its bootstrap details but no finished mark.
+  await database.forSystem(async (tx) => {
+    const [gym] = await tx.select({ settings: gyms.settings }).from(gyms).where(eq(gyms.id, gymId));
+    const { bootstrapFinishedAt, ...settings } = gym!.settings as { bootstrapFinishedAt?: string };
+    expect(bootstrapFinishedAt).toBe(clock.now().toISOString());
+    await tx.update(gyms).set({ settings }).where(eq(gyms.id, gymId));
+  });
+  expect(await create(older)).toMatchObject({ gymId });
+  await expect(create(older)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
   expect(provisionOwner).toHaveBeenCalledTimes(2);
 });
 it('rejects single mode and invalid details before provisioning', async () => {

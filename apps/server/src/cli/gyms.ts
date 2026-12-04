@@ -4,7 +4,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { gymTimezoneSchema, currencySchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../core/clock.js';
 import { normalizeHostname, tenancyMode, type TenancyMode } from '../core/tenancy.js';
-import { reserveGym } from '../core/tenancy-bootstrap.js';
+import { finishGymBootstrap, reserveGym } from '../core/tenancy-bootstrap.js';
 import { parseEncryptionKey } from '../core/secrets.js';
 import { createDefaultOwnerService, type ProvisionOwner, type OwnerBootstrapResult } from '../areas/staff/auth.owner.js';
 import type { Command, CommandIO } from './index.js';
@@ -16,7 +16,9 @@ export type CreateGymResult = { gymId: string } & OwnerBootstrapResult;
 const demoRefusal = () => new AppError('forbidden', 'Create demo gyms through the sandbox entry page');
 /**
  * Creates a gym and its first owner's sign-in, for `gyms create` and the operator API alike: an operator action either
- * way, so the gym's `gym.created` audit row names the `operator` actor. `demo` defaults to `DEMO_MODE`, which refuses.
+ * way, so its `gym.created`, `auth.user_created` and `auth.owner_provisioned` audit rows name the `operator` actor. An
+ * identical repeat resumes a create whose owner step or email failed; once both succeeded, it answers a conflict and
+ * grants and sends nothing. `demo` defaults to `DEMO_MODE`, which refuses.
  */
 export function createGymService(options: { mode?: TenancyMode; demo?: boolean; system?: typeof forSystem; clock?: Clock; key: Buffer;
   provisionOwner: ProvisionOwner }) {
@@ -35,9 +37,10 @@ export function createGymService(options: { mode?: TenancyMode; demo?: boolean; 
     const timezone = zone.data, currency = money.data;
     const gymId = await reserveGym({ ...input, name: input.name.trim(), hostname, ownerEmail: email, timezone, currency },
       { system, clock, key: options.key, actor: { kind: 'operator' } });
-    // The reservation commits before identity/owner creation. Identical retries
-    // resume it; account and owner writes share a second transaction.
-    const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname });
+    // The reservation commits before identity/owner creation. Identical retries resume it until the owner step and its
+    // email succeed; account and owner writes share a second transaction, and the finished mark a third.
+    const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname, actor: { kind: 'operator' } });
+    await finishGymBootstrap(gymId, { system, clock });
     return { gymId, ...owner };
   };
 }

@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { forGym, forSystem, gyms, gymDomains, kioskDevices, uuidv7, writeAudit, RevisionConflictError } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
-import { reserveGym } from '../core/tenancy-bootstrap.js';
+import { isReserveGymConflict, reserveGym, reserveGymConflict } from '../core/tenancy-bootstrap.js';
 import type { GymContext } from '../core/context.js';
 import { logError } from '../core/log.js';
 import type { GymDeleteService } from '../areas/settings/gym-delete.js';
@@ -67,7 +67,8 @@ export function createDemoService(options: {
           }, { system, clock: options.clock, key: options.key });
           break;
         } catch (error) {
-          if (!(error instanceof AppError) || error.code !== 'conflict') throw error;
+          // A taken slot is a conflict; a taken hostname (a replacement's fixed one) is an error no other slot fixes.
+          if (!(error instanceof AppError) || error.code !== 'conflict' || isReserveGymConflict(error, reserveGymConflict.hostnameTaken)) throw error;
         }
       }
       if (!id) throw new AppError('rate_limited', 'Demo capacity reached');
