@@ -143,6 +143,28 @@ it('keeps every bounded read inside the grant, whatever IDs the caller names', a
     await expect(queries.invoicePage({}, page)).rejects.toMatchObject({ code: 'payer_access_required' });
   });
 });
+it('reports each leaderboard photo opt-in, on and off, only for the members of the grant', async () => {
+  const first = await factory('households', gym), second = await factory('households', gym);
+  const payer = await factory('authUser', gym), adult = await factory('authUser', gym);
+  const grown = await factory('members', gym, { householdId: first.id, leaderboardPhoto: true });
+  const child = await factory('members', gym, { householdId: first.id });
+  const outsider = await factory('members', gym, { householdId: second.id, leaderboardPhoto: true });
+  await factory('householdUsers', gym, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', gym, { householdId: first.id, userId: adult.id, scope: 'member', memberId: grown.id });
+  await database.forHousehold({ kind: 'user', gymId: gym, householdId: first.id, userId: payer.id }, async (queries) => {
+    expect(new Map((await queries.members()).map((row) => [row.id, row.leaderboardPhoto])))
+      .toEqual(new Map([[grown.id, true], [child.id, false]]));
+    expect((await queries.member(grown.id)).map((row) => row.leaderboardPhoto)).toEqual([true]);
+    expect((await queries.member(child.id)).map((row) => row.leaderboardPhoto)).toEqual([false]);
+    expect(await queries.member(outsider.id)).toEqual([]);
+  });
+  // An adult's own login reads its own choice and nobody else's, in the household or outside it.
+  await database.forHousehold({ kind: 'user', gymId: gym, householdId: first.id, userId: adult.id }, async (queries) => {
+    expect((await queries.members()).map((row) => [row.id, row.leaderboardPhoto])).toEqual([[grown.id, true]]);
+    expect((await queries.member(grown.id)).map((row) => row.leaderboardPhoto)).toEqual([true]);
+    for (const person of [child, outsider]) expect(await queries.member(person.id)).toEqual([]);
+  });
+});
 it('refuses with a typed code at the grant and at each query', async () => {
   const home = await factory('households', gym), payer = await factory('authUser', gym), member = await factory('members', gym, { householdId: home.id });
   const denied = database.forHousehold({ kind: 'user', gymId: gym, householdId: home.id, userId: payer.id }, async () => undefined);

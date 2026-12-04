@@ -241,13 +241,6 @@ export function createMembersService(options: MembersOptions = {}) {
         return member(row, country);
       });
     },
-    /** Each listed member's leaderboard photo choice, for the portal's household reads; IDs of other gyms are left out. */
-    async leaderboardPhotoChoices(gymId: string, ids: readonly string[]): Promise<ReadonlyMap<string, boolean>> {
-      if (!ids.length) return new Map();
-      const rows = await scope(gymId, tx => tx.select({ id: members.id, leaderboardPhoto: members.leaderboardPhoto }).from(members)
-        .where(inArray(members.id, [...ids])));
-      return new Map(rows.map(row => [row.id, row.leaderboardPhoto]));
-    },
     async changeHouseholdSmsConsent(context: MutationContext, id: string, input: c.ChangeHouseholdSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {
       const { consent, revision } = c.changeHouseholdSmsConsentRequestSchema.parse(input);
       return scope(context.gymId, async tx => {

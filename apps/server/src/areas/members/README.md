@@ -58,10 +58,9 @@ off for everyone. Staff member reads report it. Staff with `members.manage` can 
 off through the member update (`leaderboardPhoto: false`); an update with `true` is
 refused (403), since only the member, or the payer for a child, opts in. The portal
 changes it both ways through `changeMemberLeaderboardPhoto` after its manage check
-(`areas/portal/household.md`), which refuses `showPhoto: true` from staff too, and
-reads it for its household members through `leaderboardPhotoChoices`. A change writes
-`member.leaderboard_photo_changed` with the old and new value and `changeSource`; an
-unchanged value writes no such audit.
+(`areas/portal/household.md`), which refuses `showPhoto: true` from staff too. A change
+writes `member.leaderboard_photo_changed` with the old and new value and `changeSource`;
+an unchanged value writes no such audit.
 
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;

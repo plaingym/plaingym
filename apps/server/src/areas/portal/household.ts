@@ -38,13 +38,12 @@ const optedOutFor = (queries: HouseholdQueries, type: 'member' | 'household', ro
 function sms<T extends { phoneE164: string | null }>(state: T, id: string, optedOut: OptedOut) {
   return { ...state, optedOutAt: state.phoneE164 ? optedOut.get(id) ?? null : null };
 }
-type PhotoChoices = ReadonlyMap<string, boolean>;
 function project(row: Awaited<ReturnType<HouseholdQueries['members']>>[number], country: string | null | undefined, optedOut: OptedOut,
-  photoChoices: PhotoChoices, manageable?: boolean) {
+  manageable?: boolean) {
   return portalMemberSchema.parse({ id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone,
     sms: sms(smsState(row, row.phone, country), row.id, optedOut),
     dateOfBirth: row.dateOfBirth, photoKey: row.photoKey, status: row.status, leaderboardHidden: row.leaderboardHidden,
-    leaderboardPhoto: photoChoices.get(row.id) ?? false, revision: row.revision,
+    leaderboardPhoto: row.leaderboardPhoto, revision: row.revision,
     emergencyContacts: ('emergencyContacts' in row ? row.emergencyContacts as StoredContact[] | null : null)?.map(contact) ?? [],
     ...(manageable === undefined ? {} : { manageable }) });
 }
@@ -111,17 +110,13 @@ export function createPortalHouseholdService(options: {
   const read = householdReader(scope);
   const phoneCountry = (gymId: string, phones: readonly (string | null)[]) =>
     readPhoneCountry(phones, async () => (await settings.get(gymId)).country);
-  // TODO(CCR): the household member read doesn't select the photo opt-in yet, so it is read for members the household
-  // boundary already returned.
-  const photoChoices = (identity: PortalIdentity, rows: readonly { id: string }[]) =>
-    members.leaderboardPhotoChoices(identity.gymId, rows.map(row => row.id));
   async function member(identity: PortalIdentity, id: string, manageable?: (row: { id: string; dateOfBirth: string | null }) => boolean) {
     const { row, optedOut } = await read(identity, async queries => {
       const rows = await queries.member(id);
       return { row: rows[0], optedOut: await optedOutFor(queries, 'member', rows) };
     });
     if (!row) notFound();
-    return project(row, await phoneCountry(identity.gymId, [row.phone]), optedOut, await photoChoices(identity, [row]), manageable?.(row));
+    return project(row, await phoneCountry(identity.gymId, [row.phone]), optedOut, manageable?.(row));
   }
   /** The manage rule for one login, with the household's facts read once after the household check. */
   async function manager(identity: PortalIdentity, context: { readonly role: 'payer' | 'member'; readonly memberId?: string | undefined }, timezone: string) {
@@ -165,8 +160,8 @@ export function createPortalHouseholdService(options: {
         const page = rows.slice(query.offset, query.offset + query.limit);
         return { rows, page, optedOut: await optedOutFor(queries, 'member', page) };
       });
-      const country = await phoneCountry(identity.gymId, page.map(row => row.phone)), choices = await photoChoices(identity, page);
-      return { data: page.map(row => project(row, country, optedOut, choices, manageable(row))), pagination: { limit: query.limit, offset: query.offset, total: rows.length } };
+      const country = await phoneCountry(identity.gymId, page.map(row => row.phone));
+      return { data: page.map(row => project(row, country, optedOut, manageable(row))), pagination: { limit: query.limit, offset: query.offset, total: rows.length } };
     },
     /** Payers edit their own profile and children's profiles; status, memberships and check-in credentials are not fields here. */
     async updateMember(identity: PortalIdentity, memberId: string, input: PortalMemberUpdateRequest, timezone: string) {

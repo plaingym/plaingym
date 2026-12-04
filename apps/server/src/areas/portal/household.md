@@ -25,11 +25,10 @@ sticks; a member outside the login's scope is 404. After the check the members
 service writes the flag with the revision check and a
 `member.leaderboard_hidden_changed` or `member.leaderboard_photo_changed` audit
 (`changeSource: 'portal'`); the same choice again writes nothing. Member reads
-report `leaderboardHidden` from the household query and `leaderboardPhoto` from the
-members service's `leaderboardPhotoChoices`, for the members the household query
-returned. The household page shows both switches only while the gym's leaderboard
-is on, and a member this login doesn't decide for (`manageable: false`) with their
-choices but no switches.
+report `leaderboardHidden` and `leaderboardPhoto` from the household query. The
+household page shows both switches only while the gym's leaderboard is on, and a
+member this login doesn't decide for (`manageable: false`) with their choices but
+no switches.
 
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route

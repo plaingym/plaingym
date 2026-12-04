@@ -248,7 +248,7 @@ async function seedAvatars(people: MembersService, uploadsFor: MemberUploads, ac
     const member = await people.getMember(actor.gymId, id);
     const revision = member.photoKey ? member.revision : (await photos.upload(actor, id, member.revision,
       new Uint8Array(await readFile(new URL(avatar.file, demoAvatarsUrl))), 'image/webp')).revision;
-    if (avatar.onBoard && !(await people.leaderboardPhotoChoices(actor.gymId, [id])).get(id))
+    if (avatar.onBoard && !member.leaderboardPhoto)
       // The member's own choice, as their portal would make it: staff can't turn it on.
       await people.changeMemberLeaderboardPhoto(actor, id, { showPhoto: true, revision }, 'portal');
   }
