@@ -175,6 +175,41 @@ describe('the display refresh script on the leaderboard', () => {
   });
 });
 
+/** A board whose members all have a photo. */
+const pictured = (...names: string[]): Leaderboard => {
+  const value = board(...names);
+  return { ...value, entries: value.entries.map((entry) => ({ ...entry, photo: `/display/old-token/leaderboard/photos/${entry.firstName}` })) };
+};
+const photos = () => [...document.querySelectorAll<HTMLImageElement>('img[data-avatar-photo]')];
+const hiddenPhotos = () => photos().map((photo) => photo.hidden);
+
+describe('a leaderboard photo that cannot be read', () => {
+  it('is hidden when it fails to load, over the initials drawn under it, and the others stay', () => {
+    load(pictured('Rosa', 'Ty'), () => ({ status: 200, html: page(pictured('Rosa', 'Ty')) }));
+    expect(hiddenPhotos()).toEqual([false, false]);
+    expect(photos().map((photo) => photo.parentElement!.textContent)).toEqual(['RB', 'TB']);
+    photos()[1]!.dispatchEvent(new Event('error'));
+    expect(hiddenPhotos()).toEqual([false, true]);
+  });
+  it('is hidden in a board a read swapped in too', async () => {
+    load(board('Rosa'), () => ({ status: 200, html: page(pictured('Ty')) }));
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(hiddenPhotos()).toEqual([false]);
+    photos()[0]!.dispatchEvent(new Event('error'));
+    expect(hiddenPhotos()).toEqual([true]);
+  });
+  it('is hidden when it had failed before the script ran, and a loaded or loading one stays', () => {
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockImplementation(function (this: HTMLImageElement) {
+      return !this.src.endsWith('/Cal');
+    });
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockImplementation(function (this: HTMLImageElement) {
+      return this.src.endsWith('/Ty') ? 200 : 0;
+    });
+    load(pictured('Rosa', 'Ty', 'Cal'), () => 'offline');
+    expect(hiddenPhotos()).toEqual([true, false, false]);
+  });
+});
+
 /** A Race board on Wednesday: each row's name and its check-ins from Monday. */
 const racing = (...rows: [string, number[]][]): Leaderboard => ({ ...board(), entries: rows.map(([firstName, week], index) => ({
   place: index + 1, firstName, lastInitial: 'B', initials: firstName[0] + 'B', count: week.reduce((sum, count) => sum + count, 0),

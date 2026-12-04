@@ -50,18 +50,22 @@ export const todayIndex = (board: Pick<Leaderboard, 'days' | 'today'>) => board.
  */
 export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foreground', text: 'text-primary', border: 'border-primary' } as const;
 
+// A row's avatar is a little smaller from `lg`, so ten rows fit a TV.
 const avatarSizes = {
-  small: 'size-10 text-base sm:size-16 sm:text-2xl',
+  small: 'size-10 text-base sm:size-16 sm:text-2xl lg:size-14 lg:text-xl',
   large: 'size-20 text-3xl sm:size-36 sm:text-6xl',
 } as const;
 /**
- * A member's avatar: their photo when the board has one for them, their initials otherwise. Screen readers skip it,
- * since the name beside it says who it is.
+ * A member's avatar: their initials, with their photo over them when the board has one for them. A photo that can't be
+ * read is hidden by the page's script (`refresh.browser.ts`, by `data-avatar-photo`), which shows the initials.
+ * Screen readers skip it, since the name beside it says who it is.
  */
 export function avatar(entry: Pick<LeaderboardEntry, 'initials' | 'photo'>, size: keyof typeof avatarSizes = 'small'): Node {
   return h('span', { 'aria-hidden': 'true', 'data-avatar': '',
-    class: 'inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full border-2 border-border bg-secondary font-bold leading-none text-secondary-foreground ' + avatarSizes[size] },
-  entry.photo ? h('img', { src: entry.photo, alt: '', class: 'size-full object-cover' }) : entry.initials);
+    class: 'relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full border-2 border-border bg-secondary font-bold leading-none text-secondary-foreground ' + avatarSizes[size] },
+  entry.initials,
+  // The photo's own background keeps the initials from showing through a transparent one.
+  entry.photo ? h('img', { src: entry.photo, alt: '', class: 'absolute inset-0 size-full bg-secondary object-cover', 'data-avatar-photo': '' }) : null);
 }
 
 /**
@@ -86,15 +90,15 @@ export function emptyBoard(t: Translator): Node {
 
 /** The List board: each place with the member's avatar, first name, last initial and check-ins. */
 export const listBoard: BoardRenderer = ({ board, t }) => board.entries.length === 0 ? emptyBoard(t)
-  : h('ol', { class: 'm-0 list-none space-y-3 p-0', 'aria-label': boardText(t, 'entries') },
+  : h('ol', { class: 'm-0 list-none space-y-3 p-0 lg:space-y-1.5', 'aria-label': boardText(t, 'entries') },
     ...board.entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-      class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5' },
-    h('span', { class: 'w-10 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl', 'aria-label': boardText(t, 'placeLabel', { place: entry.place }) },
+      class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5 lg:py-1.5' },
+    h('span', { class: 'w-10 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl lg:text-4xl', 'aria-label': boardText(t, 'placeLabel', { place: entry.place }) },
       boardText(t, 'place', { place: entry.place })),
     avatar(entry),
     // On a phone the count goes under the name, so a long name keeps its width.
     h('span', { class: 'flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-8' },
-      h('span', { class: 'min-w-0 break-words text-2xl font-semibold sm:flex-1 sm:text-5xl' }, entryName(t, entry)),
+      h('span', { class: 'min-w-0 break-words text-2xl font-semibold sm:flex-1 sm:text-5xl lg:text-4xl' }, entryName(t, entry)),
       h('span', { class: 'shrink-0 text-lg tabular-nums sm:text-right sm:text-3xl' }, checkinsText(t, entry.count))))));
 
 /** The page's address showing `style` for this visitor only: the demo's style switcher. */
@@ -123,16 +127,16 @@ function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): 
 export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string;
   style: LeaderboardStyle; draw: BoardRenderer; switcher?: { path: string } }) {
   const { t, board } = input, locale = input.locale ?? 'en';
-  const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
+  const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl lg:text-xl', 'data-week': board.weekStart },
     boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
   const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
   return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t, locale,
-    content: h('div', { class: 'space-y-6', 'data-display-refresh': '', 'data-refresh-url': input.path,
+    content: h('div', { class: 'space-y-6 lg:space-y-3', 'data-display-refresh': '', 'data-refresh-url': input.path,
       'data-refresh-seconds': String(leaderboardRefreshSeconds) },
     h('p', { 'data-refresh-note': '', role: 'status', hidden: true,
       class: 'rounded-xl border border-border bg-card px-4 py-3 text-lg text-card-foreground sm:text-2xl' }),
     input.switcher ? styleSwitcher(t, input.switcher.path, input.style) : null,
-    h('div', { class: 'space-y-6', 'data-refresh-region': '' }, week,
+    h('div', { class: 'space-y-6 lg:space-y-3', 'data-refresh-region': '' }, week,
       h('div', { class: 'min-w-0', 'data-board': input.style }, input.draw({ board, t, locale }))),
     h('div', { class: 'flex flex-wrap gap-3' },
       h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: tool }, t('displays/link:pauseUpdates'))),

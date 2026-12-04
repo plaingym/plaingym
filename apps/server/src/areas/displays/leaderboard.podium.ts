@@ -44,7 +44,7 @@ function podium(t: Translator, entries: readonly LeaderboardEntry[]) {
 
 /** A bar as long as `count` is against the leader's: an SVG width, since the page's policy allows no inline style. */
 const bar = (count: number, leader: number) =>
-  h('svg', { class: 'block h-3 w-full overflow-hidden rounded-full bg-muted sm:h-5 ' + checkinColour.text, focusable: 'false' },
+  h('svg', { class: 'block h-3 w-full overflow-hidden rounded-full bg-muted sm:h-5 lg:h-4 ' + checkinColour.text, focusable: 'false' },
     h('rect', { width: `${Math.round(count / leader * 1000) / 10}%`, height: '100%', fill: 'currentColor', 'data-bar': '' }));
 
 /**
@@ -52,16 +52,16 @@ const bar = (count: number, leader: number) =>
  * wide screen sets them in two columns, so a TV shows all ten places.
  */
 function bars(t: Translator, entries: readonly LeaderboardEntry[], leader: number) {
-  return h('ol', { class: 'm-0 grid list-none grid-cols-1 gap-2 p-0 sm:gap-3 lg:grid-flow-col lg:grid-cols-2 '
+  return h('ol', { class: 'm-0 grid list-none grid-cols-1 gap-2 p-0 sm:gap-3 lg:grid-flow-col lg:grid-cols-2 lg:gap-2 '
     + barRows[Math.ceil(entries.length / 2) - 1], 'data-bars': '' },
   ...entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3' },
+    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3 lg:py-1.5' },
   h('span', { class: 'w-9 shrink-0 text-xl font-bold tabular-nums sm:w-12 sm:text-3xl' }, boardText(t, 'place', { place: entry.place })),
   avatar(entry),
   h('span', { class: 'flex min-w-0 flex-1 flex-col gap-1' },
     h('span', { class: 'flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-4' },
-      h('span', { class: 'min-w-0 break-words text-xl font-semibold sm:text-3xl' }, entryName(t, entry)),
-      h('span', { class: 'shrink-0 text-base tabular-nums sm:text-2xl' }, checkinsText(t, entry.count))),
+      h('span', { class: 'min-w-0 break-words text-xl font-semibold sm:text-3xl lg:text-2xl' }, entryName(t, entry)),
+      h('span', { class: 'shrink-0 text-base tabular-nums sm:text-2xl lg:text-xl' }, checkinsText(t, entry.count))),
     bar(entry.count, leader)))));
 }
 
@@ -74,7 +74,7 @@ export const podiumBoard: BoardRenderer = ({ board, t }) => {
   if (!leader) return emptyBoard(t);
   const below = board.entries.filter((entry) => entry.place > steps.length);
   return h('div', null,
-    h('div', { class: 'space-y-4 sm:space-y-6', 'aria-hidden': 'true', 'data-chart': '' },
+    h('div', { class: 'space-y-4 sm:space-y-6 lg:space-y-3', 'aria-hidden': 'true', 'data-chart': '' },
       podium(t, board.entries), below.length === 0 ? null : bars(t, below, leader.count)),
     placesText(t, board));
 };

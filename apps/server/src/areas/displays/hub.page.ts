@@ -9,7 +9,9 @@ export const displayPageDirectives = ["default-src 'none'", "script-src 'self'",
 
 /**
  * The shared shell of the display link's pages, sized for a tablet or TV across the room and still usable on a phone.
- * It carries `noindex` and `no-referrer` beside the response headers, and the source code link every public page shows.
+ * A wide screen sets the gym's name and the page's title on one line, with less space around the content, so a board
+ * has more of a TV's height. It carries `noindex` and `no-referrer` beside the response headers, and the source code
+ * link every public page shows.
  */
 export function displayLayout(input: { gymName: string; title: string; t: Translator; content: ReturnType<typeof h>; locale?: string; head?: ReturnType<typeof h>[] }) {
   return '<!doctype html>' + h('html', { lang: input.locale ?? 'en', class: 'theme-system' },
@@ -19,11 +21,12 @@ export function displayLayout(input: { gymName: string; title: string; t: Transl
       h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }), h('link', { rel: 'stylesheet', href: '/public/pages/theme.css' }),
       ...(input.head ?? [])),
     h('body', { class: 'm-0 min-h-screen bg-background text-foreground' },
-      h('main', { class: 'mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-8 sm:py-10' },
-        h('header', { class: 'space-y-1' }, h('p', { class: 'break-words text-lg font-semibold sm:text-2xl' }, input.gymName),
-          h('h1', { class: 'break-words text-3xl font-bold sm:text-5xl' }, input.title)),
+      h('main', { class: 'mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-8 sm:py-10 lg:space-y-3 lg:py-4' },
+        h('header', { class: 'space-y-1 lg:flex lg:flex-wrap lg:items-baseline lg:justify-between lg:gap-x-8 lg:space-y-0' },
+          h('p', { class: 'min-w-0 break-words text-lg font-semibold sm:text-2xl' }, input.gymName),
+          h('h1', { class: 'min-w-0 break-words text-3xl font-bold sm:text-5xl lg:text-4xl' }, input.title)),
         input.content,
-        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-sm' },
+        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-sm lg:pt-0' },
           h('a', { href: '/source', class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, input.t('displays/link:source')))))).toString();
 }
 

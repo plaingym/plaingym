@@ -50,14 +50,17 @@ gym, naming no one. The query makes a `photo` path only through its `photo` opti
 HMAC-SHA256 keyed by the display link token over the gym, member, photo key and hour
 (`leaderboardPhotoWindowMs`), so it names none of them. `readLeaderboardPhoto` reads the board's entries again with
 the page's rules and accepts the reference only when it is an entry's photo for this hour or the last, then reads
-the object from the gym's uploads: under the member's own photo prefix (`<gymId>/members/<memberId>/`), not deleted, and stored as JPEG, PNG or WebP. The route
+the object from the gym's uploads: under the member's own photo prefix (`<gymId>/members/<memberId>/`), not deleted, and stored as JPEG, PNG or WebP. A
+storage error is answered as not found too, with one `displays.leaderboard.photo_unreadable` log line (the gym and
+the error; never the link or the key). The route
 serves it with its stored type, `nosniff` and a sandboxed policy, under the display middleware's headers. The
 runtime passes the gym's uploads with `configureLeaderboardPhotos({ uploadsFor })`; until then (and in tests that
 pass no `uploadsFor`) the board shows initials only.
 
 `leaderboard.page.ts` renders the page frame and draws the board through the gym's style's renderer
 (`BoardRenderer`; `leaderboardBoards` in `leaderboard.routes.ts` maps each style to one). It also holds what every
-style draws with: `listBoard` (the List board), `avatar` (photo or initials, hidden from screen readers),
+style draws with: `listBoard` (the List board), `avatar` (the initials, with the photo over them, marked
+`data-avatar-photo`; hidden from screen readers),
 `checkinColour` (the one theme colour for check-ins), `chartText` and `placesText` (a chart's numbers as text for
 screen readers), `emptyBoard`, `dayLabel`, `weekdayName` and `todayIndex`. Each other style has its own file,
 `leaderboard.podium.ts` (the top three on gold, silver and bronze steps, places below as SVG bars against the
@@ -71,9 +74,14 @@ files too (`public/links/styles.build.mjs`). The page has no timed reload: its b
 60 seconds while visible and not paused, and swaps in the new board without reloading the document. It offers
 **Pause updates** / **Resume updates** (Resume reads at once); on a 404 it removes the board, says the page is no
 longer available and reads no more, so a screen on an old link sends at most one more wrong token; on a 429 it
-waits for `Retry-After`; a failed read keeps the board until the next interval. The same script moves the Race
+waits for `Retry-After`; a failed read keeps the board until the next interval. It hides a photo that fails to
+load, so the initials under it show (the policy allows no inline handlers). The same script moves the Race
 board: it replays the week on load and every 5 minutes (not while paused or hidden), slides rows that change
 places after a read, and moves nothing under `prefers-reduced-motion`.
+
+From `lg` the display pages' header is one line (`displayLayout`) and each board's rows are tighter, with Pips in
+two columns, so ten places fit a 1920 × 1080 screen with ordinary names and up to 20 check-ins a member;
+`e2e/specs/display-leaderboard.spec.ts` draws every style at that size and at 360 px.
 
 The display link's timer page reads the timer's public state, which `displayAccess()` doesn't gate, so its script
 (`areas/timers/screen.browser.ts`) also reads its own page once a minute while visible and stops the same way on a

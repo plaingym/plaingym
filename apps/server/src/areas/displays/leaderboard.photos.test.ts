@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { members, uuidv7 } from '@plaingym/db';
@@ -9,11 +9,12 @@ import { displayPagePath, leaderboardStyles } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry } from '../../core/registry.js';
 import { errorHandler } from '../../core/errors.js';
+import { setLogSink } from '../../core/log.js';
 import { TestClock } from '../../core/clock.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createLeaderboardSettingsService } from './leaderboard.js';
-import { leaderboardPhotoWindowMs } from './leaderboard.photos.js';
+import { leaderboardPhotoWindowMs, type LeaderboardPhotoUploads } from './leaderboard.photos.js';
 import { createLeaderboardRoutes } from './leaderboard.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware } from './link.js';
 
@@ -59,7 +60,7 @@ async function board(g: Gym, options: { includeMinors?: boolean; showPhotos?: bo
 async function linkOf(g: Gym) {
   return (await links.create(context(g), { revision: (await links.read(g.gymId)).revision })).link!.token;
 }
-function server(g: Gym, options: { uploads?: boolean; at?: TestClock } = {}) {
+function server(g: Gym, options: { uploads?: boolean; at?: TestClock; uploadsFor?: LeaderboardPhotoUploads } = {}) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
     ctx.set('context', { gym: { gymId: g.gymId, timezone, enabledModules: new Set() }, principal: { kind: 'anonymous' }, clock: options.at ?? clock,
@@ -68,7 +69,8 @@ function server(g: Gym, options: { uploads?: boolean; at?: TestClock } = {}) {
   });
   app.onError(errorHandler);
   const access = createDisplayMiddleware({ links, store: () => undefined, limit: 1000 });
-  const routes = createLeaderboardRoutes({ access, scope: db.forGym, clock, settings, ...(options.uploads === false ? {} : { uploadsFor }) });
+  const routes = createLeaderboardRoutes({ access, scope: db.forGym, clock, settings,
+    ...(options.uploads === false ? {} : { uploadsFor: options.uploadsFor ?? uploadsFor }) });
   createServerRegistry({ routes }).mount(app, authorize, () => new Set());
   return app;
 }
@@ -242,6 +244,48 @@ describe('photos on the leaderboard', () => {
     await set(b, away.id, { photoKey: (await store(a.gymId).list(a.gymId + '/members/'))[0]!.key });
     const crossed = avatars(await page(server(b), tokenB))['Away A.']!;
     expect((await server(b).request(crossed)).status).toBe(404);
+  });
+
+  it('draws the initials under each photo, and answers not found for a photo whose stored object is missing', async () => {
+    const g = await gym(), token = await linkOf(g), app = server(g);
+    await board(g);
+    const ana = await member(g, { firstName: 'Ana', lastName: 'Silva', checkins: 2 });
+    // The member record names a photo the gym's uploads no longer hold.
+    await set(g, ana.id, { photoKey: `${g.gymId}/members/${ana.id}/${uuidv7()}`, leaderboardPhoto: true });
+    const html = await page(app, token);
+    expect(html).toMatch(/data-avatar=""[^>]*>AS<img src="[^"]+" alt=""[^>]*data-avatar-photo=""/);
+    expect((await app.request(avatars(html)['Ana S.']!)).status).toBe(404);
+  });
+
+  it('answers not found when storage fails, with one log line that carries neither the link nor the stored key', async () => {
+    const g = await gym(), token = await linkOf(g), app = server(g);
+    await board(g);
+    const ana = await member(g, { firstName: 'Ana', lastName: 'Silva', checkins: 2 });
+    const key = await photo(g, ana.id);
+    const src = avatars(await page(app, token))['Ana S.']!;
+    const outage = () => Promise.reject(new Error(`storage unreachable while reading ${key} for ${src}`));
+    const lines: string[] = [], previous = setLogSink((line) => { lines.push(line); });
+    try {
+      for (const [failing, request] of [
+        ['uploads', () => server(g, { uploadsFor: outage }).request(src)],
+        ['head', () => { vi.spyOn(store(g.gymId), 'head').mockImplementationOnce(outage); return app.request(src); }],
+        ['get', () => { vi.spyOn(store(g.gymId), 'get').mockImplementationOnce(outage); return app.request(src); }],
+      ] as const) {
+        lines.length = 0;
+        const response = await request();
+        expect(response.status, failing).toBe(404);
+        expect(await response.json(), failing).toMatchObject({ error: { code: 'not_found' } });
+        expect(lines, failing).toHaveLength(1);
+        expect(JSON.parse(lines[0]!), failing).toMatchObject({ level: 'warn', event: 'displays.leaderboard.photo_unreadable', gymId: g.gymId });
+        for (const secret of [token, key, ana.id, src.split('/').pop()!, '/display/', '/members/'])
+          expect(lines[0], failing + ': ' + secret).not.toContain(secret);
+      }
+    } finally {
+      setLogSink(previous);
+      vi.restoreAllMocks();
+    }
+    // Storage back: the same reference answers again.
+    expect((await app.request(src)).status).toBe(200);
   });
 
   it('stops answering every reference once the display link is replaced', async () => {

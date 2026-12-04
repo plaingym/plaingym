@@ -98,7 +98,12 @@ storage key, and is made afresh for every hour. The app answers a reference from
 it is the photo of a member on the board right now, by the board's own rules, and only for the hour it was made in
 and the next one. Once the member turns their photo off, is hidden from the leaderboard, removes or replaces their
 photo or drops off the board, or once the photo switch is turned off, the page shows initials at its next read
-and the old reference is not found. Once the leaderboard is turned off or the display link is regenerated or
+and the old reference is not found.
+
+A photo that can't be shown leaves the member's initials in its place: one whose stored file is gone, or that the
+app can't read because the file storage can't be reached, is answered as not found (a storage failure is logged
+without the link or the file's key), and the page's script hides the image that didn't load. The next read of the
+board asks again. Once the leaderboard is turned off or the display link is regenerated or
 removed, the page itself is no longer available (above) and every old reference is not found too. Another gym's
 references are never found under this gym's link.
 
@@ -109,6 +114,11 @@ style counts the same check-ins (above). Gyms start on **Podium**, existing ones
 picked, **List** among them. Every style is readable across a room on a TV and fits a 360 px phone without
 scrolling sideways.
 
+Nobody can scroll a TV, so on a wide screen the gym's name and the page's title share a line and the rows are set
+close: at 1920 × 1080 every style shows ten places without scrolling, with ordinary names and up to 20 check-ins a
+member. Very long names, long ties and heavier weeks may run past the bottom of the screen, as may a demo gym's
+page, whose style buttons take some of that height.
+
 * **List**: a row for each place, with the place, an avatar showing the member's photo or initials, the first name and
   last initial, and the week's check-ins (under the name on a phone).
 * **Podium**: the top three places on gold, silver and bronze steps with large avatars, and places 4 to 10 below as
@@ -116,8 +126,9 @@ scrolling sideways.
   (second after a tie for first) has no step. A phone or an upright tablet stacks the steps, first place on top; a
   wide screen sets second, first and third side by side, with the bars below in two columns. Screen readers get each place, name and
   check-ins as text.
-* **Pips**: a row for each place with a dot for every check-in this week, Monday's first, today's ringed. Screen
-  readers get each place, name and check-ins as text, with how many of them are today's.
+* **Pips**: a row for each place with a dot for every check-in this week, Monday's first, today's ringed. A wide
+  screen sets the rows in two columns, filled down the first. Screen readers get each place, name and check-ins as
+  text, with how many of them are today's.
 * **Week grid**: a row for each place, with the place, avatar, first name, last initial and the week's check-ins,
   and a cell for each day from Monday to Sunday, shaded by that day's check-ins (none, one, two, three or more;
   a legend shows the shades). Days still to come are outlined and today's weekday is marked. The cells go under

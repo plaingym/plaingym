@@ -2,6 +2,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AppError } from '@plaingym/shared';
 import { displayPagePath, leaderboardPhotoReferenceSchema } from '@plaingym/shared/contracts';
+import { logWarn } from '../../core/log.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import type { LeaderboardPhotoSource, WeeklyLeaderboard } from './leaderboard.js';
 
@@ -43,7 +44,8 @@ export function leaderboardPhotoPaths(token: string, gymId: string, now: Date): 
  * rules, and the reference must be the photo of one of them, made this hour or the last under this display link:
  * once the member opts out, is hidden or erased, removes or replaces their photo or leaves the board, or the link is
  * replaced, it is not found. The stored object must still be there, under the member's own photo prefix in the gym's
- * uploads, and be an image.
+ * uploads, and be an image. Storage that can't be reached or read answers not found too, with one log line naming the
+ * gym and the error, never the link or the stored key.
  */
 export async function readLeaderboardPhoto(input: { query: WeeklyLeaderboard; uploadsFor: LeaderboardPhotoUploads; gymId: string;
   timezone: string; token: string; reference: string; includeMinors: boolean; now: Date }) {
@@ -57,11 +59,22 @@ export async function readLeaderboardPhoto(input: { query: WeeklyLeaderboard; up
   const source = found[0];
   // Only the member's own photos, as the member photo upload stores them, are ever read.
   if (!source || !source.photoKey.startsWith(`${gymId}/members/${source.memberId}/`)) return notFound();
-  const uploads = await input.uploadsFor(gymId), info = await uploads.head(source.photoKey);
-  if (!info || info.deletedAt || !photoTypes.has(info.contentType)) return notFound();
-  const body = await uploads.get(source.photoKey);
-  if (!body) return notFound();
-  return { body, contentType: info.contentType, bytes: info.size };
+  const stored = await readStored(input.uploadsFor, gymId, source.photoKey);
+  return stored ?? notFound();
+}
+
+/** The stored image at `key` in the gym's uploads, or null when it is gone, isn't an image or can't be read. */
+async function readStored(uploadsFor: LeaderboardPhotoUploads, gymId: string, key: string) {
+  try {
+    const uploads = await uploadsFor(gymId), info = await uploads.head(key);
+    if (!info || info.deletedAt || !photoTypes.has(info.contentType)) return null;
+    const body = await uploads.get(key);
+    return body ? { body, contentType: info.contentType, bytes: info.size } : null;
+  } catch (error) {
+    // The page then shows the member's initials, as it does for a photo that is gone.
+    logWarn('displays.leaderboard.photo_unreadable', { gymId }, error);
+    return null;
+  }
 }
 
 let configured: LeaderboardPhotoUploads | undefined;

@@ -57,6 +57,14 @@ describe('the Pips board', () => {
     expect(rows(draw(week([0, 0, 2], [2, 0, 0], [1, 1, 0], [0, 1, 0]))).map((row) => [row[0], row[1]]))
       .toEqual([['1', 'TT'], ['1', '..'], ['1', '..'], ['4', '.']]);
   });
+  it('sets the places in two columns on a wide screen, filled down the first', () => {
+    for (const [places, rowCount] of [[1, 1], [2, 1], [3, 2], [5, 3]] as const) {
+      const list = draw(week(...Array.from({ length: places }, () => [1, 0, 0] as const))).querySelector('ol')!;
+      expect(list.classList, String(places)).toContain('lg:grid-flow-col');
+      expect(list.classList, String(places)).toContain('lg:grid-cols-2');
+      expect([...list.classList].filter((name) => name.startsWith('lg:grid-rows-')), String(places)).toEqual([`lg:grid-rows-${rowCount}`]);
+    }
+  });
   it('wraps a long week of dots onto more lines', () => {
     const body = draw(week([12, 11, 10]));
     expect(body.querySelectorAll('li [data-pip]')).toHaveLength(33);

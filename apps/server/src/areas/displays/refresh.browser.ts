@@ -18,6 +18,10 @@ export const displayRefreshScriptPath = '/public/displays/refresh.js';
  * * on a 429 waits as long as `Retry-After` says before the next read;
  * * on a network error or any other failed answer keeps what it shows and tries again at the next interval.
  *
+ * It hides a member photo that fails to load (`img[data-avatar-photo]`, drawn over the member's initials by
+ * `leaderboard.page.ts`), one that failed before the script ran included, so the initials show. The page's policy
+ * allows no inline handlers.
+ *
  * It also moves the Race board, where the region holds one (`[data-race]`, drawn by `leaderboard.race.ts`):
  *
  * * on load and every 5 minutes while the page is visible and not paused, replays the week: each bar grows day by day
@@ -31,6 +35,11 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
 (() => {
   const root = document.querySelector('[data-display-refresh]');
   if (!root) return;
+  // A photo that can't be read leaves the initials drawn under it. A load error doesn't bubble, so it is caught on the
+  // way down; a photo may also have failed before this script ran.
+  const photos = 'img[data-avatar-photo]';
+  root.addEventListener('error', event => { if (event.target.matches?.(photos)) event.target.hidden = true; }, true);
+  for (const photo of root.querySelectorAll(photos)) if (photo.complete && !photo.naturalWidth) photo.hidden = true;
   const toggle = root.querySelector('[data-refresh-toggle]'), note = root.querySelector('[data-refresh-note]');
   const region = () => root.querySelector('[data-refresh-region]');
   const message = key => root.querySelector('[data-message="' + key + '"]')?.textContent || '';
