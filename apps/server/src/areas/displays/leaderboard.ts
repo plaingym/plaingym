@@ -106,9 +106,9 @@ export function placesOf(counts: readonly number[]): number[] {
  * their status is active, trial or frozen, they aren't erased or hidden, and, unless the gym includes members under
  * 18, they are an adult on the gym's local date: a birth date decides when set; without one, a member is an adult
  * only when a payer login of their household is linked to them, or they are their household's only member. Each
- * entry also gets its check-ins per gym-local day; the gym's totals count every check-in, naming no one. Only the
- * first name, initials, counts and, for a member with a photo who opted in, the path `input.photo` makes leave this
- * function.
+ * entry also gets its check-ins per gym-local day, and its count is their sum (with `entriesOnly`, the count the
+ * members were chosen by); the gym's totals count every check-in, naming no one. Only the first name, initials,
+ * counts and, for a member with a photo who opted in, the path `input.photo` makes leave this function.
  */
 export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?: Clock } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -144,9 +144,11 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
         and(counted, gte(attendances.occurredAt, start), through ? lte(attendances.occurredAt, end) : lt(attendances.occurredAt, end)));
       const day = (date: string) => between(localMidnight(date, timezone), localMidnight(addDays(date, 1), timezone));
       const [checkins, thisWeek, lastWeekDays, lastWeekToDate] = await Promise.all([
-        // The entries' own check-ins, at most the top ten's week, to split by gym-local day.
+        // The entries' own check-ins, at most the top ten's week, to split by gym-local day, listed by their member's name.
         rows.length === 0 ? [] : tx.select({ memberId: attendances.memberId, occurredAt: attendances.occurredAt }).from(attendances)
-          .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now), inArray(attendances.memberId, rows.map((row) => row.id)))),
+          .innerJoin(members, and(eq(members.gymId, gymId), eq(members.id, attendances.memberId)))
+          .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now), inArray(attendances.memberId, rows.map((row) => row.id))))
+          .orderBy(asc(members.firstName), asc(members.lastName), asc(members.id)),
         Promise.all(days.map((date, index) => index < todayIndex ? day(date)
           : index === todayIndex ? between(localMidnight(date, timezone), now, true) : 0)),
         Promise.all(lastWeek.map(day)),
@@ -159,12 +161,19 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
       const counts = perDay.get(checkin.memberId), index = days.indexOf(localDate(checkin.occurredAt, timezone));
       if (counts && index >= 0) counts[index]! += 1;
     }
-    const places = placesOf(rows.map((row) => row.count));
+    // A check-in can be recorded or undone between the two reads, so each count is the sum of the days from the second
+    // one, and the order and places follow it. The check-ins come listed by name and the sort is stable, so equal
+    // counts stay by name. A member with no check-in left drops off.
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const ranked = input.entriesOnly ? rows : [...new Set(checkins.map((checkin) => checkin.memberId))]
+      .map((id) => ({ ...byId.get(id)!, count: perDay.get(id)!.reduce((sum, value) => sum + value, 0) }))
+      .sort((a, b) => b.count - a.count);
+    const places = placesOf(ranked.map((row) => row.count));
     const photo = (row: typeof rows[number]) =>
       input.photo && row.showPhoto && row.photoKey ? input.photo({ memberId: row.id, photoKey: row.photoKey }) : null;
     return {
       weekStart, weekEnd: days[6]!, days, today, totals,
-      entries: rows.map((row, index) => ({ place: places[index]!, firstName: row.firstName, lastInitial: lastInitial(row.lastName),
+      entries: ranked.map((row, index) => ({ place: places[index]!, firstName: row.firstName, lastInitial: lastInitial(row.lastName),
         initials: initial(row.firstName) + initial(row.lastName), count: row.count, days: perDay.get(row.id)!, photo: photo(row) })),
     };
   };

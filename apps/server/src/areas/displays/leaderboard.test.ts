@@ -56,6 +56,35 @@ async function style(g: Gym, value: LeaderboardStyle) {
 const names = async (g: Gym, includeMinors: boolean) =>
   (await query(g.gymId, timezone, { includeMinors })).entries.map((entry) => entry.firstName);
 
+/**
+ * A scope for the leaderboard query that runs `mutation`, committed on a connection of its own, after the members are
+ * counted and before the read of their check-ins (the one select of `occurredAt`).
+ */
+function betweenReads(mutation: () => Promise<unknown>) {
+  let go!: () => void, ran = false;
+  // Chained here, outside the query's scope, so the mutation opens a transaction of its own.
+  const done = new Promise<void>((resolve) => { go = resolve; }).then(mutation).then(() => { ran = true; });
+  type Query = PromiseLike<unknown>;
+  type Select = (fields: object) => { from: (table: unknown) => Query };
+  const held = (select: Select): Select => (fields) => {
+    const builder = select(fields);
+    if (!('occurredAt' in fields)) return builder;
+    const from = builder.from.bind(builder);
+    builder.from = (table) => {
+      const query = from(table), then = query.then.bind(query);
+      query.then = ((ok, fail) => { go(); return done.then(() => then((result) => result)).then(ok, fail); }) as Query['then'];
+      return query;
+    };
+    return builder;
+  };
+  const scope: typeof db.forGym = (gymId, fn) => db.forGym(gymId, (tx) => fn(new Proxy(tx, { get(target, key) {
+    const value = Reflect.get(target, key) as unknown;
+    if (typeof value !== 'function') return value;
+    return key === 'select' ? held(value.bind(target) as Select) : value.bind(target) as unknown;
+  } })));
+  return { scope, ran: () => ran };
+}
+
 function server(g: Gym, principal: Principal = { kind: 'anonymous' }) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
@@ -168,6 +197,35 @@ describe('the weekly leaderboard query', () => {
     await checkins(b, (await member(b, { firstName: 'Away' })).id, 9);
     expect(await names(a, true)).toEqual(['Home']);
     expect(await names(b, true)).toEqual(['Away']);
+  });
+  it('counts, orders and places each entry by the check-ins it splits by day when more are recorded during the read', async () => {
+    const g = await gym(), ids = new Map<string, string>();
+    for (const [firstName, count] of [['Zoe', 3], ['Ben', 2], ['Ana', 2], ['Cal', 1]] as const) {
+      ids.set(firstName, (await member(g, { firstName })).id);
+      await checkins(g, ids.get(firstName)!, count);
+    }
+    // Ben draws level with Zoe and Cal passes them both.
+    const during = betweenReads(async () => {
+      await checkins(g, ids.get('Ben')!, ['2026-12-01T17:00:00Z']);
+      await checkins(g, ids.get('Cal')!, ['2026-11-30T17:00:00Z', '2026-11-30T18:00:00Z', '2026-12-01T18:00:00Z']);
+    });
+    const result = await createLeaderboardQuery({ scope: during.scope, clock })(g.gymId, timezone, { includeMinors: false });
+    expect(during.ran()).toBe(true);
+    expect(result.entries.map(({ place, firstName, count, days }) => ({ place, firstName, count, days }))).toEqual([
+      { place: 1, firstName: 'Cal', count: 4, days: [2, 1, 1, 0, 0, 0, 0] },
+      { place: 2, firstName: 'Ben', count: 3, days: [0, 1, 2, 0, 0, 0, 0] },
+      { place: 2, firstName: 'Zoe', count: 3, days: [0, 0, 3, 0, 0, 0, 0] },
+      { place: 4, firstName: 'Ana', count: 2, days: [0, 0, 2, 0, 0, 0, 0] },
+    ]);
+  });
+  it('drops an entry whose check-ins are all undone during the read', async () => {
+    const g = await gym(), stays = await member(g, { firstName: 'Stays' }), undone = await member(g, { firstName: 'Undone' });
+    await checkins(g, stays.id, 1);
+    await checkins(g, undone.id, 2);
+    const during = betweenReads(() => db.forGym(g.gymId, (tx) => tx.delete(attendances).where(eq(attendances.memberId, undone.id))));
+    const result = await createLeaderboardQuery({ scope: during.scope, clock })(g.gymId, timezone, { includeMinors: false });
+    expect(during.ran()).toBe(true);
+    expect(result.entries.map(({ place, firstName, count }) => ({ place, firstName, count }))).toEqual([{ place: 1, firstName: 'Stays', count: 1 }]);
   });
   it('splits each entry\'s check-ins by the gym\'s local days across a daylight-saving change', async () => {
     // Los Angeles leaves daylight saving at 02:00 on Sunday 1 November 2026; now is that Sunday at 22:00 (PST).
