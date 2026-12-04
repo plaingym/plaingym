@@ -407,7 +407,9 @@ created with `gym-app gyms create` or the operator API and resolved by its hostn
 requires S3 uploads and install-wide SMTP, refuses password sign-in, and has no
 in-process backups or restore. The code and schema are the same in both modes,
 and no feature reads across gyms. A gym is `active`, `suspended` or `deleting`, and
-only an `active` one is served or runs jobs. With `OPERATOR_API_TOKEN` set, a
+only an `active` one is served or runs jobs; a browser opening a page at a
+`suspended` gym's hostname gets a notice naming the gym instead
+([operator-api.md](operator-api.md#suspend-and-resume)). With `OPERATOR_API_TOKEN` set, a
 multi-gym install also serves the operator API under `/api/operator/`
 ([operator-api.md](operator-api.md)), its own app with its own OpenAPI document,
 which names its gym in the path instead of resolving one by hostname.

@@ -98,7 +98,9 @@ tokens and OAuth state record the gym that issued them and are refused on any
 other gym. Uploads are stored under a per-gym key prefix. Only an `active` gym is
 served: a `suspended` gym, or one being deleted (`deleting`, from the moment its
 deletion starts until its rows are gone), answers 404 at every hostname and its
-queued jobs wait without running. The [operator API](#operator-api) never resolves
+queued jobs wait without running. The one exception is a browser opening a page at
+a `suspended` gym's hostname, which gets a static notice naming the gym (503) and
+reads nothing else of it; sign-in, the API and the Stripe webhook still answer 404. The [operator API](#operator-api) never resolves
 a gym from the hostname at all.
 
 Details: `packages/db/README.md` ("Startup and security", "Scoped access").

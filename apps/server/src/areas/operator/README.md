@@ -15,6 +15,8 @@ in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api
 | `create.routes.ts`, `hostnames.routes.ts`, `status.routes.ts`, `delete.routes.ts` | Each action's routes, one file per action group. |
 | `hostnames.ts` | `createOperatorHostnameService`: add, verify and remove a gym's hostnames, for the routes and `gyms hostnames`. |
 | `hostname-check.ts` | `createHostnameCheck`: the gym app's middleware serving a hostname's check token at `/.well-known/plaingym-hostname`. |
+| `status.ts` | `createGymStatusService`: suspend and resume, shared by the routes and `gyms suspend` and `gyms resume`. |
+| `suspended-notice.ts` | `createSuspendedNotice`, the gym app's middleware that shows a suspended gym's notice to page navigations at its hostnames. |
 | `routes.ts`, `jobs.ts` | The area's barrels: `routes.ts` lists every route file for the operator app (never `core/registry-areas.ts`); the area has no jobs. |
 | `fixture.test-helper.ts` | The two-gym test fixture and the operator test app. |
 
@@ -98,3 +100,21 @@ hostname (`core/tenancy.ts`) or runs jobs (`core/tenancy-jobs.ts`). `deleting` i
 partway leaves it for a retry. `suspended` is a gym paused with its data kept.
 `gymForHostname` (`core/tenancy.ts`) finds the gym a hostname names whatever its
 status, for code that answers a gym that isn't active differently.
+
+## Suspend and resume
+
+`createGymStatusService` locks the gym row in the gym's own context and moves
+`active` to `suspended` (suspend) or back (resume), bumping the revision and
+`updated_at` and writing `gym.suspended` or `gym.resumed` by the `operator` actor in
+the same transaction. The status the gym already has is a no-op; a `deleting` gym is
+a 409 conflict. Nothing else changes: sessions and links are kept, and tenant
+resolution and the job policy already refuse a gym that isn't `active`.
+
+`createSuspendedNotice` is middleware for the gym app of a multi-gym install,
+mounted before static assets so it also covers the admin and portal pages. A page
+navigation (a `GET` or `HEAD` accepting `text/html`, outside `/api` and `/webhooks`,
+with no file extension; `isPageNavigation`) at a `suspended` gym's hostname gets
+`suspendedNoticePage`: the gym's name and the text of
+`locales/en/public/suspended.json`, with no assets of its own, its one style allowed
+by hash, 503 and `no-store`. Every other request is passed on, so tenant resolution
+answers it 404. A single-gym install passes every request on.

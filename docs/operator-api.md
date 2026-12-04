@@ -54,7 +54,7 @@ naming the `operatorToken` bearer security scheme, and the gym API's
 
 A gym is `active`, `suspended` or `deleting`. Only an `active` gym is served at its
 hostnames and runs its jobs. A `suspended` gym keeps its data and its queued jobs,
-which wait. A `deleting` gym is one whose deletion has started: it is unreachable,
+which wait ([Suspend and resume](#suspend-and-resume)). A `deleting` gym is one whose deletion has started: it is unreachable,
 its jobs wait, and a deletion that fails partway leaves it `deleting` until it is
 retried.
 
@@ -155,7 +155,33 @@ unverify it. Remove a hostname the gym no longer uses.
 
 ## Suspend and resume
 
-This version doesn't serve these actions yet.
+```
+POST /api/operator/gyms/{gymId}/suspend
+POST /api/operator/gyms/{gymId}/resume
+gym-app gyms suspend <gym-id>
+gym-app gyms resume <gym-id>
+```
+
+Suspend pauses an `active` gym without deleting anything; resume makes a
+`suspended` gym `active` again. Each answers `{ "data": { "gymId", "status" } }`
+(the command prints the same object). Each change bumps the gym's revision and
+writes an audit row (`gym.suspended` or `gym.resumed`, by the `operator` actor);
+nothing else about the gym changes. Asking for the status the gym already has
+changes nothing and answers the same. A `deleting` gym answers 409, an unknown
+gym ID 404. The command refuses a single-gym install.
+
+While a gym is suspended:
+
+* A browser opening a page at one of its hostnames (a `GET` or `HEAD` that
+  accepts `text/html`, outside `/api` and `/webhooks`, with no file extension) gets
+  a notice naming the gym, with status 503 and `Cache-Control: no-store`.
+* Every other request there answers 404, as for an unknown hostname: sign-in,
+  the API, files, and the Stripe webhook. Stripe retries a webhook it couldn't
+  deliver, and the gym's billing reconciles Stripe's changes after it resumes.
+* Its queued and scheduled jobs wait. After resume they run as after any pause:
+  a job that was put off runs within the hour.
+* Its sessions, sign-in links and signed links are kept, not revoked, and work
+  again after resume while they are still valid.
 
 ## Delete a gym
 
