@@ -106,12 +106,13 @@ export const styledPath = (path: string, style: LeaderboardStyle) => `${path}?st
 
 /**
  * The demo's style switcher: a link per board style to the same page in that style, the one shown marked. Each is at
- * least 44 px tall and the row wraps on a phone. Nothing is saved: the style rides on the page's own address.
+ * least 44 px tall and the row wraps on a phone; from `lg` the help text sits beside the buttons, which leaves the
+ * board more of a TV's height. Nothing is saved: the style rides on the page's own address.
  */
 function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): Node {
-  return h('nav', { class: 'space-y-2', 'aria-label': boardText(t, 'switcher'), 'data-style-switcher': '' },
-    h('p', { class: 'text-base text-muted-foreground sm:text-xl' }, boardText(t, 'switcherHelp')),
-    h('ul', { class: 'm-0 flex list-none flex-wrap gap-2 p-0 sm:gap-3' }, ...leaderboardStyles.map((style) => h('li', { key: style },
+  return h('nav', { class: 'space-y-2 lg:flex lg:items-center lg:gap-4 lg:space-y-0', 'aria-label': boardText(t, 'switcher'), 'data-style-switcher': '' },
+    h('p', { class: 'text-base text-muted-foreground sm:text-xl lg:min-w-0 lg:flex-1 lg:text-sm lg:leading-snug' }, boardText(t, 'switcherHelp')),
+    h('ul', { class: 'm-0 flex list-none flex-wrap gap-2 p-0 sm:gap-3 lg:shrink-0 lg:gap-2' }, ...leaderboardStyles.map((style) => h('li', { key: style },
       h('a', { href: styledPath(path, style), 'data-style': style, ...(style === current ? { 'aria-current': 'page' } : {}),
         class: tool + (style === current ? ' border-primary bg-primary text-primary-foreground hover:bg-primary' : '') },
       boardText(t, 'style.' + style))))));

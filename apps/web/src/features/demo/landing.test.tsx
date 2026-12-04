@@ -87,20 +87,22 @@ it('offers the members who joined by name, as sign-in buttons', () => {
   expect(context.login).toHaveBeenLastCalledWith({ member: '019a0000-0000-7000-8000-0000000000ab' });
   expect(screen.getByRole('button', { name: 'Sign in as Riley Visitor' })).toBeDefined();
 });
-it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link and a QR code of the same address (%s)', (mode) => {
+it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link, with a QR code of the same address in a private copy only (%s)', (mode) => {
   context.mode = mode;
   render(<DemoPage />);
   const section = within(screen.getByRole('heading', { level: 2, name: 'Gym screens' }).closest('section')!);
-  expect(section.getByText('Scan a code with a tablet, or open its link on a TV.')).toBeDefined();
+  expect(section.getByText(mode === 'sandbox' ? 'Scan a code with a tablet, or open its link on a TV.'
+    : 'Open a link to see a screen. In your own copy, each screen also has a QR code to scan with a tablet.')).toBeDefined();
   const screens = [['Gym display', 'display'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
   expect(section.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')]))
     .toEqual(screens.map(([name, path]) => [name, `/api/demo/screens/${path}`]));
-  for (const [name, path] of screens)
+  expect(section.queryAllByRole('img')).toHaveLength(mode === 'sandbox' ? screens.length : 0);
+  if (mode === 'sandbox') for (const [name, path] of screens)
     expect(section.getByRole('img', { name: `QR code for ${name}` }).getAttribute('src')).toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/${path}`));
   // Only a private copy's timer can be started from a phone; the shared demo is read-only.
   expect(section.queryByText(/the owner can start the timer from a phone/) !== null).toBe(mode === 'sandbox');
 });
-it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the other gym screens, with its podium, link, code and styles (%s)', (mode) => {
+it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the other gym screens, with its podium, link, styles and, in a private copy, code (%s)', (mode) => {
   context.mode = mode;
   render(<DemoPage />);
   const heading = screen.getByRole('heading', { level: 2, name: 'Weekly leaderboard' }), card = heading.closest('[data-demo-leaderboard]')!;
@@ -114,8 +116,8 @@ it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the ot
     ['/api/demo/leaderboard-picture/dark-1x', '/api/demo/leaderboard-picture/dark-1x 1x, /api/demo/leaderboard-picture/dark-2x 2x', false]]);
   expect(section.getByText(/Members who opt in show their own photo/)).toBeDefined();
   expect(section.getByRole('link', { name: 'Open the leaderboard' }).getAttribute('href')).toBe('/api/demo/screens/leaderboard');
-  expect(section.getByRole('img', { name: 'QR code for Weekly leaderboard' }).getAttribute('src'))
-    .toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/leaderboard`));
+  expect(section.queryByRole('img', { name: 'QR code for Weekly leaderboard' })?.getAttribute('src'))
+    .toBe(mode === 'sandbox' ? qrDataUrl(`${window.location.origin}/api/demo/screens/leaderboard`) : undefined);
   const styles = within(section.getByRole('navigation', { name: 'Try each style' }));
   expect(styles.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')])).toEqual(
     [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']]

@@ -95,10 +95,11 @@ function codeOf(path: string) {
   try { return qrDataUrl(window.location.origin + path); } catch { return ''; }
 }
 
-/** The leaderboard's own card: a picture of its podium, its link and QR code, a link to it in each board style (for
- * that visitor only, nothing saved), and where the student turns their photo on the board off. */
+/** The leaderboard's own card: a picture of its podium, its link (and, in a private copy, a QR code of it), a link to
+ * it in each board style (for that visitor only, nothing saved), and where the student turns their photo on the board
+ * off. */
 function LeaderboardCard({ showcase }: { showcase: boolean }) {
-  const code = useMemo(() => codeOf(leaderboardPath), []), name = t('demo/landing:leaderboardTitle');
+  const code = useMemo(() => showcase ? '' : codeOf(leaderboardPath), [showcase]), name = t('demo/landing:leaderboardTitle');
   const picture = (theme: 'light' | 'dark', className: string) => <img className={'h-auto w-full rounded-md border border-border ' + className}
     width={1280} height={720} loading="lazy" alt={t('demo/landing:leaderboardPicture')} src={`/api/demo/leaderboard-picture/${theme}-1x`}
     srcSet={`/api/demo/leaderboard-picture/${theme}-1x 1x, /api/demo/leaderboard-picture/${theme}-2x 2x`} />;
@@ -129,17 +130,18 @@ function LeaderboardCard({ showcase }: { showcase: boolean }) {
   </Card>;
 }
 
-/** The gym's display pages, to put on a tablet or TV: each as a link and a QR code of the same address, which the
- * server answers with the page under this gym's own display link. */
+/** The gym's display pages, to put on a tablet or TV: each as a link, which the server answers with the page under
+ * this gym's own display link, and in a private copy also as a QR code of the same address. The showcase offers no
+ * codes: it is replaced by another gym from time to time, and a tablet left on the old gym's page would find it gone. */
 function GymScreens({ showcase }: { showcase: boolean }) {
   const screens = useMemo(() => gymScreens.map(([screen, key]) => {
     const path = `/api/demo/screens/${screen}`;
-    return { screen, key, path, code: codeOf(path) };
-  }), []);
+    return { screen, key, path, code: showcase ? '' : codeOf(path) };
+  }), [showcase]);
   return <Card className="p-4 sm:p-6">
     <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="displays" /></span>
     <PageSection title={t('demo/landing:screensTitle')}>
-      <p>{t('demo/landing:screensHelp')}</p>
+      <p>{t(showcase ? 'demo/landing:screensHelpShowcase' : 'demo/landing:screensHelp')}</p>
       <ul className="grid grid-cols-2 gap-4 lg:grid-cols-3">{screens.map(({ screen, key, path, code }) => {
         const name = t(`demo/landing:${key}`);
         return <li key={screen} className="flex min-w-0 flex-col justify-between gap-2">

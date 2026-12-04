@@ -116,8 +116,8 @@ scrolling sideways.
 
 Nobody can scroll a TV, so on a wide screen the gym's name and the page's title share a line and the rows are set
 close: at 1920 × 1080 every style shows ten places without scrolling, with ordinary names and up to 20 check-ins a
-member. Very long names, long ties and heavier weeks may run past the bottom of the screen, as may a demo gym's
-page, whose style buttons take some of that height.
+member, in a demo gym too, whose page also has style buttons (below). Very long names, long ties and heavier weeks
+may run past the bottom of the screen.
 
 * **List**: a row for each place, with the place, an avatar showing the member's photo or initials, the first name and
   last initial, and the week's check-ins (under the name on a phone).
@@ -154,7 +154,7 @@ Only in the [demo](demo.md), the leaderboard page has a row of buttons above the
 Pips, Week grid, Race, Gym pulse), with the one shown marked. A button shows the board in its style on that screen
 only: the style rides on the page's address (`?style=race`), the page's minute-by-minute read keeps it, and nothing
 is saved, so it works on the read-only showcase too. Each button is at least 44 px tall and the row wraps on a
-phone. Everywhere else the page has no buttons and a `style` in its address changes nothing: only the gym's setting
+phone; on a wide screen the buttons sit beside their line of help. Everywhere else the page has no buttons and a `style` in its address changes nothing: only the gym's setting
 decides.
 
 ## Hiding a member from the leaderboard

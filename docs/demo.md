@@ -59,10 +59,12 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   show initials. The student login is on the podium with theirs, and in a private copy turning it off
   under **Household** shows their initials at the board's next update. In the demo, the leaderboard page
   has a button for each board style that changes the board on your screen only and saves nothing. The
-  start page gives the leaderboard its own card, with a picture of the podium, its link and QR code and
-  a link to each style; its **Gym screens** step links the display's first page, the creed and **BJJ
-  rounds**, each with a QR code to scan from a tablet, and the Demo menu has **Leaderboard**. Every
-  private copy has a display link of its own.
+  start page gives the leaderboard its own card, with a picture of the podium, its link and a link to
+  each style; its **Gym screens** step links the display's first page, the creed and **BJJ rounds**,
+  and the Demo menu has **Leaderboard**. In a private copy the leaderboard and each of those screens
+  also have a QR code to scan from a tablet. The showcase has none, since it is replaced by another gym
+  from time to time and a screen left on the old one's page stops working. Every private copy has a
+  display link of its own.
 * **One-click logins** as owner, coach and student, and as the latest members who
   joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
   button in the bottom corner of every page opens the menu (on wider screens it

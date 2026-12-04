@@ -282,28 +282,31 @@ page offers the seeded roles. No command line setup is needed in a sandbox.
 
 Every demo gym has its [gym displays](../../../../docs/gym-displays.md) set up by the
 displays seed (below). The leaderboard has its own card on the start page, above the
-others: a picture of its podium with the sample members' avatars, its link and QR code,
-a line on member photos and the board styles, a link to the board in each style, and
+others: a picture of its podium with the sample members' avatars, its link (and, on a
+private copy, a QR code of it), a line on member photos and the board styles, a link to
+the board in each style, and
 where the student turns their photo on the board off (**Household**, **Stop showing my
 photo**; on the showcase, in their own copy). The picture is the product page's gym displays screenshot, served
 on the sandbox's own host by `GET /api/demo/leaderboard-picture/{variant}` (`light-1x`,
 `light-2x`, `dark-1x`, `dark-2x`; 404 outside demo mode and outside an active demo gym).
 The **Gym screens** step then offers the display's first page, the student creed and
-**BJJ rounds**, each as a link and a QR code of the same address, and on a private copy
-says that the owner can start the timer from a phone. The menu's **Leaderboard**, **Gym
-display** and **Round timer** lead to the leaderboard and the first and last of these.
+**BJJ rounds**, each as a link. A private copy adds a QR code of the same address to each
+and says that the owner can start the timer from a phone. The showcase offers no codes,
+on either card: the daily and new-week swaps move its hostname to another gym with
+another display link, so a tablet left on the old gym's page would find it gone at its
+next read. The menu's **Leaderboard**, **Gym display** and **Round timer** lead to the
+leaderboard, the first page and **BJJ rounds**.
 
 All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,
-`timer`), which redirects to that page under the gym's own display link as it is now. The
+`timer`; `screens.ts`), which redirects to that page under the gym's own display link as
+it is now, so no page of the app holds the token. The
 leaderboard's link may add `?style=` with a board style (`list`, `podium`, `pips`,
 `week_grid`, `race`, `pulse`), which the redirect keeps (any other value is left out): in
 a demo gym the leaderboard page then shows that style for that visitor only. That page also has a row of buttons,
 one per style, that does the same: nothing is saved, so it works on the read-only
 showcase, the page's refresh keeps the style, and the gym's own setting decides again
 without it. Outside a demo gym the page has no buttons and ignores `?style=`
-([gym displays](../../../../docs/gym-displays.md))
-(`screens.ts`), so no page of the app holds the token and a code scanned on a tablet
-lands on the gym that showed it. The timer is the display link's timer page, which has
+([gym displays](../../../../docs/gym-displays.md)). The timer is the display link's timer page, which has
 the run controls. On a private copy whose owner has changed the displays, a missing
 timer or creed gives way to another one or to the display's first page, a leaderboard
 that is off to the first page, and with the link off all four lead to the start page.

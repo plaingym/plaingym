@@ -41,7 +41,7 @@ const timerPanel = async (page: Page, origin: string) => {
 for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private copy', width: 360 }] as const) {
   test(`a ${gym} opens its gym displays from the start page and the Demo menu at ${width}px`, async ({ page, sandboxes }, info) => {
     const origin = gym === 'showcase' ? showcase : sandboxes[0]!.origin, anyone = new Client(origin);
-    /** Where a start page link, and the code beside it, lead: asked for as a tablet that scanned the code would. */
+    /** Where a start page link, and a private copy's code beside it, lead: asked for as a tablet that scanned it would. */
     const leadsTo = async (screen: string) => {
       const response = await anyone.request('/api/demo/screens/' + screen);
       expect(response.status, response.text).toBe(302);
@@ -54,7 +54,8 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
       const link = start.getByRole('link', { name, exact: true });
       await expect(link).toHaveAttribute('href', '/api/demo/screens/' + screen);
       expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await expect(start.getByRole('img', { name: 'QR code for ' + name, exact: true })).toBeVisible();
+      // Only a private copy offers codes: the showcase's display link changes when the showcase is replaced.
+      await expect(start.getByRole('img', { name: 'QR code for ' + name, exact: true })).toHaveCount(gym === 'showcase' ? 0 : 1);
     }
     await expect(start.getByText(/the owner can start the timer from a phone/)).toHaveCount(gym === 'showcase' ? 0 : 1);
     await accessibleLayout(page, info, `gym-screens-${width}`);
@@ -65,7 +66,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await featured.scrollIntoViewIfNeeded();
     await expect.poll(() => featured.locator('img[src^="/api/demo/leaderboard-picture/"]').evaluateAll((images) => (images as HTMLImageElement[])
       .filter((image) => image.checkVisibility() && image.complete && image.naturalWidth > 0).length)).toBe(1);
-    await expect(featured.getByRole('img', { name: 'QR code for Weekly leaderboard', exact: true })).toBeVisible();
+    await expect(featured.getByRole('img', { name: 'QR code for Weekly leaderboard', exact: true })).toHaveCount(gym === 'showcase' ? 0 : 1);
     const styleLinks = featured.getByRole('navigation', { name: 'Try each style', exact: true }).getByRole('link');
     expect(await styleLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))))
       .toEqual(styles.map(([, style]) => `/api/demo/screens/leaderboard?style=${style}`));
@@ -192,6 +193,26 @@ test('the showcase leaderboard shows every style through its switcher for this s
   await page.goto(board);
   await expect(shown).toHaveAttribute('data-board', 'podium');
   expect(writes).toEqual([]);
+});
+
+test('on a 1080p screen the showcase leaderboard fits under the switcher in every style', async ({ page }, info) => {
+  await visit(page, 1920);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(showcase + '/api/demo/screens/leaderboard');
+  const board = page.url();
+  for (const [, style] of styles) {
+    await page.goto(`${board}?style=${style}`);
+    const shown = page.locator(`[data-board="${style}"]`);
+    // Gym pulse draws the week's days; every other style ten places.
+    if (style === 'pulse') await expect(shown.locator('[data-day]')).toHaveCount(7);
+    else await expect(shown.locator('li[data-place]')).toHaveCount(10);
+    // The pause button is shown by the page's script, so the height is the whole page's.
+    await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await info.attach(`leaderboard-${style}-1920`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    expect(height, style).toBeLessThanOrEqual(1080);
+  }
 });
 
 test('in a private copy at 360px, the student turns their photo off and the board shows their initials', async ({ page, sandboxes }, info) => {
