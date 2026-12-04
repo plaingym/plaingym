@@ -72,10 +72,10 @@ export function createLinkPageService(options: LinkPageOptions) {
       if (p.link.purpose !== 'unsubscribe') throw new AppError('not_found', 'Link not found');
       return { purpose: 'unsubscribe' as const, ...await announcements.set(p.gymId, p.linkId, optedOut, context.clock) };
     },
-    async document(context: RequestContext, templateId: string) {
+    async document(context: RequestContext, templateId: string, pageOrigin?: string) {
       const data = await load(context, false), p = linkPrincipal(context);
       if (!('templates' in data) || !data.templates.some(template => template.id === templateId)) throw new AppError('not_found', 'Document not found');
-      return options.waivers.document(p.gymId, templateId, true);
+      return options.waivers.document(p.gymId, templateId, true, pageOrigin);
     },
     async completeWaiverOnOpen(context: RequestContext) {
       const data = await load(context, false), p = linkPrincipal(context);

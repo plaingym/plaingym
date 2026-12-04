@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { Context } from 'hono';
 import { z } from 'zod';
 import { AppError, type Clock } from '@plaingym/shared';
 import { waiverDocumentSchema, type WaiverDocument } from '@plaingym/shared/contracts';
 import type { Uploads } from '../../infra/storage/index.js';
 import { route } from '../../core/registry.js';
 import { setPolicy } from '../../core/csp.js';
+import type { RequestEnvironment } from '../../core/context.js';
+import { normalizeHostname } from '../../core/tenancy.js';
 import { documentReadLimit } from './document-read.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
@@ -76,6 +79,19 @@ export async function readWaiverDocument(uploads: Uploads, gymId: string, docume
   return bytes;
 }
 
+/**
+ * The origin of the page asking for its own waiver preview. The page and the document it frames must share one origin,
+ * so on a multi-gym install the URL goes on the hostname the request came to: the tenant resolver chose the gym by it,
+ * as one of that gym's own hostnames. Only the multi-gym resolver records the gym's default hostname. A single-gym
+ * install answers any Host header, so nothing is taken from the request there. Links read away from the page (email,
+ * text) pass no origin and stay on the gym's own.
+ */
+export function previewOrigin(ctx: Context<RequestEnvironment>): string | undefined {
+  if (ctx.get('context').gym.defaultHostname === undefined) return undefined;
+  const hostname = normalizeHostname(ctx.req.header('host') ?? new URL(ctx.req.url).host);
+  return hostname ? `https://${hostname}` : undefined;
+}
+
 /** The runtime supplies a stable, purpose-derived key and the gym's canonical origin. */
 export function createWaiverDocumentDelivery(options: {
   key: Uint8Array;
@@ -98,11 +114,12 @@ export function createWaiverDocumentDelivery(options: {
     return { body, bytes: document.bytes };
   }
   const service = {
-    async issue(gymId: string, document: WaiverDocument) {
+    /** `pageOrigin` comes only from `previewOrigin`; without it the URL is on the gym's own origin. */
+    async issue(gymId: string, document: WaiverDocument, pageOrigin?: string) {
       const expires = clock.now().getTime() + lifetimeMs;
       const claim = claimSchema.parse({ gymId, document, expires });
       const payload = Buffer.from(JSON.stringify(claim)).toString('base64url');
-      const origin = new URL(await options.originFor(gymId));
+      const origin = new URL(pageOrigin ?? await options.originFor(gymId));
       if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password || origin.href !== origin.origin + '/')
         throw new Error('Invalid waiver document origin');
       const url = new URL(documentDownloadPath, origin);

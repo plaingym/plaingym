@@ -64,10 +64,10 @@ export function createPortalWaiverService(options: {
       const data: WaiverSignature[] = rows.map(row => ({ ...row, signedAt: row.signedAt.toISOString() }));
       return { data, pagination: { limit: query.limit, offset: query.offset, total } };
     },
-    async document(identity: PortalIdentity, kind: PortalWaiverScope, templateId: string) {
+    async document(identity: PortalIdentity, kind: PortalWaiverScope, templateId: string, pageOrigin?: string) {
       await targets(identity, kind);
       if (!(await read(identity, queries => queries.waiverTemplates())).some(row => row.id === templateId)) notFound();
-      return options.waivers().document(identity.gymId, templateId, true);
+      return options.waivers().document(identity.gymId, templateId, true, pageOrigin);
     },
     /** Signature images are checked against the grant first; the waiver service stores them under the member. */
     async upload(identity: PortalIdentity, kind: PortalWaiverScope, memberId: string, bytes: Uint8Array, timezone: string) {

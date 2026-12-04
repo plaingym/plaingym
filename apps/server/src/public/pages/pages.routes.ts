@@ -9,6 +9,7 @@ import { joinPhone } from '@plaingym/shared/phone-countries';
 import { rateLimit } from '../../core/rate-limit.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
+import { previewOrigin } from '../../areas/waivers/document-delivery.js';
 import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { readSharedStylesheet } from '../links/assets.js';
@@ -60,7 +61,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     route({ ...waiverDocumentReadContracts.public, middleware: documentReadLimit(ctx => ctx.req.query('view') === '1'),
       request: { params: waiverDocumentReadContracts.public.params, query: waiverDocumentReadContracts.public.query },
       responses: { ...json(waiverDocumentReadContracts.public.response), 302: { description: 'Open the waiver document' } } }, async ctx => {
-      const result = await options().service.document(ctx.get('context').gym.gymId, ctx.req.valid('param').templateId);
+      const result = await options().service.document(ctx.get('context').gym.gymId, ctx.req.valid('param').templateId, previewOrigin(ctx));
       return ctx.req.valid('query').view === '1' ? ctx.redirect(result.data.url, 302) : ctx.json(result, 200);
     }),
     route({ ...contracts.config, responses: json(contracts.config.response) }, async ctx => ctx.json(await options().service.config(ctx.get('context').gym.gymId), 200)),

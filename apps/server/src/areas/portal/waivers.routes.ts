@@ -2,6 +2,7 @@
 import { bodyLimit } from 'hono/body-limit';
 import { AppError } from '@plaingym/shared';
 import { portalContracts as contracts, waiverDocumentReadContracts } from '@plaingym/shared/contracts';
+import { previewOrigin } from '../waivers/document-delivery.js';
 import { documentReadLimit } from '../waivers/document-read.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { portalRoute as route, portalIdentity } from './auth.permissions.js';
@@ -50,7 +51,7 @@ export function createPortalWaiverRoutes(service: PortalWaiverService = createPo
       const contract = waiverDocumentReadContracts[name];
       return route({ ...contract, middleware: documentReadLimit(), request: { params: contract.params }, responses: ok('Waiver document link', contract.response) }, async c => {
         c.header('Cache-Control', 'no-store');
-        return c.json(await service.document(portalIdentity(c.get('context')), name === 'portal' ? 'self' : 'household', c.req.valid('param').templateId), 200);
+        return c.json(await service.document(portalIdentity(c.get('context')), name === 'portal' ? 'self' : 'household', c.req.valid('param').templateId, previewOrigin(c)), 200);
       });
     }),
     ...scoped('self', { pending: 'pendingWaivers', signed: 'signedWaivers', sign: 'signWaiver', pdf: 'waiverPdf', upload: 'uploadSignature' }),

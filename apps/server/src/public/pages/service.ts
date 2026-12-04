@@ -256,7 +256,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     /** The applicant bounds every public intake applies (dates, lengths, no line breaks), before anything is read. */
     checkApplicant: applicant,
     cleanup: options.uploadsFor ? createDropInCleanup({ scope, clock, uploadsFor: options.uploadsFor }) : undefined,
-    document: (gymId: string, templateId: string) => options.waivers.document(gymId, templateId, true),
+    document: (gymId: string, templateId: string, pageOrigin?: string) => options.waivers.document(gymId, templateId, true, pageOrigin),
     async config(gymId: string) {
       // One short transaction on one connection; a missing gym fails on the settings read before the fee is read.
       const { gym, dropInFee } = await scope(gymId, async tx => {

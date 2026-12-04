@@ -184,7 +184,7 @@ export function createWaiversService(options: WaiverOptions) {
       catch (error) { await uploads.markDeleted(key); throw error; }
       return { key, hash: digest(bytes), ...validated };
     },
-    async document(gymId: string, id: string, currentOnly = false) {
+    async document(gymId: string, id: string, currentOnly = false, pageOrigin?: string) {
       const row = await scope(gymId, async tx => {
         const [selected] = await tx.select().from(waiverTemplates).where(eq(waiverTemplates.id, id));
         if (!selected) notFound();
@@ -196,7 +196,7 @@ export function createWaiversService(options: WaiverOptions) {
       });
       const document = templateDocument(row).document; if (!document) notFound();
       await headWaiverDocument(await options.uploadsFor(gymId), gymId, document);
-      return service.documentDelivery().issue(gymId, document);
+      return service.documentDelivery().issue(gymId, document, pageOrigin);
     },
     documentDelivery(): WaiverDocumentDelivery {
       if (!options.documentDelivery) throw new AppError('unavailable', 'Waiver document delivery is not configured');

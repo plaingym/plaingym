@@ -104,8 +104,8 @@ limit to retain the same total budget.
 `document-delivery.ts` exports `createWaiverDocumentDelivery({ key, originFor,
 uploadsFor, clock? })`. Pass that service as `documentDelivery` when composing
 waivers. The key must be stable across processes and restarts and derived for this
-purpose; origins must be the gym's canonical HTTP(S) origin. The area registrations
-mount its download route. Without this option, document uploads and publication
+purpose; `originFor` must give the gym's canonical HTTP(S) origin. The area
+registrations mount its download route. Without this option, document uploads and publication
 are unavailable; text templates continue to work.
 
 The app composition must also pass `bodyLimits` with `defaultBodyLimits` and its
@@ -168,7 +168,14 @@ gym-bound capability URL. Both disk and S3 documents are read through `Uploads`
 and served by the app with `application/pdf`, `nosniff`, no caching, and a sandboxed
 CSP permitting same-origin framing. Every signing surface offers a native inline
 frame and an always-visible **Open the document** link before consent. Family forms
-preview each template once, keeping separate consent for each member. Readers must
+preview each template once, keeping separate consent for each member.
+A frame and its document must share one origin (`frame-src 'self'`,
+`frame-ancestors 'self'`). On a multi-gym install every document read above issues
+the URL on the hostname the request came to, which the tenant resolver has matched
+to the gym (`previewOrigin` in `document-delivery.ts`), so the preview shows on any
+hostname the gym is served at. A single-gym install answers any Host header, so its
+URLs are always on the configured origin, as is any URL issued without a page's
+request. Readers must
 open and read the document before confirming; an unavailable preview is not consent.
 React previews retain their initial URL while the separate link refreshes, so a
 refresh or a failed background request does not reset the reader's page.

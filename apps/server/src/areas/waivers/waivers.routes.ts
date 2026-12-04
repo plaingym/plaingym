@@ -12,7 +12,7 @@ import { rateLimit } from '../../core/rate-limit.js';
 import type { RequestContext, RequestEnvironment } from '../../core/context.js';
 import { createWaiversService, type WaiversService, type WaiverOptions } from './waivers.js';
 import { documentByteLimit } from '../../infra/pdf/document.js';
-import { createWaiverDocumentDownloadRoute } from './document-delivery.js';
+import { createWaiverDocumentDownloadRoute, previewOrigin } from './document-delivery.js';
 import { documentReadLimit } from './document-read.js';
 import { configureWaiverImageSweep } from './waivers.jobs.js';
 
@@ -33,9 +33,9 @@ export function createWaiverRoutes(service?: WaiversService) {
     if (await get().isDemo(ctx.get('context').gym.gymId)) return pdfLimit(ctx, next);
     await next();
   };
-  const handlers: Record<keyof typeof c.waiverContracts, (ctx: RequestContext, p: Record<string, string>, q: unknown, b: unknown) => Promise<unknown>> = {
+  const handlers: Record<keyof typeof c.waiverContracts, (ctx: RequestContext, p: Record<string, string>, q: unknown, b: unknown, pageOrigin: string | undefined) => Promise<unknown>> = {
     uploadDocument: async (ctx, _p, _q, b) => ({ data: await get().uploadDocument(mutation(ctx), b as Uint8Array) }),
-    document: (ctx, p) => get().document(ctx.gym.gymId, p.templateId!),
+    document: (ctx, p, _q, _b, pageOrigin) => get().document(ctx.gym.gymId, p.templateId!, false, pageOrigin),
     listTemplates: (ctx, _p, q) => get().listTemplates(ctx.gym.gymId, q),
     createTemplate: async (ctx, _p, _q, b) => ({ data: await get().createTemplate(mutation(ctx), c.waiverCreateTemplateRequestSchema.parse(b)) }),
     publishTemplate: async (ctx, p, _q, b) => ({ data: await get().publishTemplate(mutation(ctx), p.templateId!, c.waiverPublishTemplateRequestSchema.parse(b)) }),
@@ -63,7 +63,7 @@ export function createWaiverRoutes(service?: WaiversService) {
         throw new AppError('invalid_request', waiverValidation('pdfType'));
       const result = await handlers[key as keyof typeof handlers](context, ctx.req.param(), ctx.req.query(),
         key === 'uploadDocument' ? new Uint8Array(await ctx.req.arrayBuffer()) : contract.body
-          ? await readJsonBody(ctx.req) : undefined);
+          ? await readJsonBody(ctx.req) : undefined, previewOrigin(ctx));
       ctx.header('Cache-Control', 'no-store'); return ctx.json(contract.response.parse(result) as { data: unknown }, 200);
     });
   })];

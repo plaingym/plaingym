@@ -5,6 +5,7 @@ import { AppError, createTranslator, type Translator } from '@plaingym/shared';
 import { portalSignedLinkContracts as contracts, signedLinkActionContracts as actions, signedLinkCardUnavailableSchema, portalAccessContracts, waiverDocumentReadContracts } from '@plaingym/shared/contracts';
 import type { PortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { failureBudget, rateLimit } from '../../core/rate-limit.js';
+import { previewOrigin } from '../../areas/waivers/document-delivery.js';
 import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { deleteAppCookie, readAppCookie, setAppCookie } from '../../core/cookies.js';
@@ -95,13 +96,13 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
   const result: RouteRegistration[] = [
     protect(route({ ...waiverDocumentReadContracts.link, middleware: documentReadLimit(),
       request: { params: waiverDocumentReadContracts.link.params }, responses: json(waiverDocumentReadContracts.link.response) }, async c =>
-      c.json(await options().service.document(c.get('context'), c.req.valid('param').templateId), 200))),
+      c.json(await options().service.document(c.get('context'), c.req.valid('param').templateId, previewOrigin(c)), 200))),
     publicRoute(route({ method: 'get', path: '/l/{token}/documents/{templateId}', permission: { kind: 'public' }, middleware: documentReadLimit(true),
       request: { params: z.strictObject({ token: z.string().max(128), templateId: z.uuid() }) }, responses: { 302: { description: 'Open the waiver document' } } }, async c => {
       const context = c.get('context'), params = c.req.valid('param');
       const resolved = await options().links.resolve(context.gym.gymId, params.token);
       if (resolved.status !== 'active') throw new AppError('not_found', 'Document not found');
-      const result = await options().service.document({ ...context, principal: resolved.principal }, params.templateId);
+      const result = await options().service.document({ ...context, principal: resolved.principal }, params.templateId, previewOrigin(c));
       return c.redirect(result.data.url, 302);
     })),
     publicRoute(route({ method: 'get', path: '/l/client.js', permission: { kind: 'public' }, responses: { 200: { description: 'Signed-link progressive enhancement' } } }, async c => {

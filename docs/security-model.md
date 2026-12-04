@@ -863,6 +863,10 @@ text are not logged. Documents use immutable gym-prefixed keys, and signing and
 downloads verify their bytes against the snapshot's SHA-256. App-served five-minute
 capability URLs bind each read to its gym and document; both local and S3 responses
 use `application/pdf`, `nosniff`, sandboxed CSP and `Cache-Control: private, no-store`.
+Only the same origin may frame them, so a multi-gym install issues a page's
+document URL on the hostname the request came to, which the tenant resolver has
+matched to the gym. A single-gym install answers any Host header and always issues
+it on the configured origin.
 Link issuance reads metadata only; the download checks the complete content hash.
 Document reads and capability downloads are rate-limited per client within each
 gym, separately from uploads. Bad tokens cannot consume a gym-wide download budget.
