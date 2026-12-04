@@ -25,7 +25,8 @@ export const systemTables = [
       "demo/.*",
       "areas/setup/.*",
       "areas/health/restore[^/]*",
-      "cli/restore[^/]*"
+      "cli/restore[^/]*",
+      "areas/operator/.*"
     ]
   },
   {
@@ -38,7 +39,8 @@ export const systemTables = [
       "areas/settings/.*",
       "cli/gyms[^/]*",
       "demo/.*",
-      "areas/setup/.*"
+      "areas/setup/.*",
+      "areas/operator/.*"
     ]
   },
   {

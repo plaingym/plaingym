@@ -5,7 +5,8 @@ import { eq } from 'drizzle-orm';
 import { gyms, gymDomains, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { createTenantResolver, defaultHostname, listGyms, normalizeHostname, reportHostnameSnapshot, singleGymId, tenancyMode } from './tenancy.js';
+import { createTenantResolver, defaultHostname, gymForHostname, listGyms, normalizeHostname, reportHostnameSnapshot, singleGymId,
+  tenancyMode } from './tenancy.js';
 import type { RequestEnvironment } from './context.js';
 const database = useTestDatabase(), factory = createFactories(database);
 const gymA = uuidv7(), gymB = uuidv7();
@@ -83,5 +84,21 @@ describe('runtime tenancy helpers', () => {
     expect(await defaultHostname(gymC, database.forSystem)).toBe('c.example.test');
     expect(await defaultHostname(uuidv7(), database.forSystem)).toBeNull();
     await expect(singleGymId(database.forSystem)).rejects.toThrow('exactly one gym');
+  });
+  it('finds the gym a hostname names whatever its status, while tenant resolution serves only an active one', async () => {
+    const gymD = uuidv7();
+    await factory('gyms', gymD, { name: 'Gym D', timezone: 'Europe/Oslo' });
+    await factory('gymDomains', gymD, { hostname: 'd.example.test', kind: 'default' });
+    await factory('gymDomains', gymD, { hostname: 'alias-d.example.test', kind: 'custom' });
+    const found = { id: gymD, name: 'Gym D', status: 'active', timezone: 'Europe/Oslo', websiteEnabled: false, privateLessonsEnabled: false,
+      defaultHostname: 'd.example.test' };
+    expect(await gymForHostname('alias-d.example.test', { mode: 'multi', system: database.forSystem })).toEqual(found);
+    expect(await gymForHostname('d.example.test', { mode: 'multi', system: database.forSystem })).toEqual(found);
+    expect(await gymForHostname('nobody.example.test', { mode: 'multi', system: database.forSystem })).toBeUndefined();
+    for (const status of ['suspended', 'deleting', 'active']) {
+      await database.forSystem((tx) => tx.update(gyms).set({ status }).where(eq(gyms.id, gymD)));
+      expect(await gymForHostname('alias-d.example.test', { mode: 'multi', system: database.forSystem })).toEqual({ ...found, status });
+      expect((await app('multi').request('https://alias-d.example.test/')).status).toBe(status === 'active' ? 200 : 404);
+    }
   });
 });

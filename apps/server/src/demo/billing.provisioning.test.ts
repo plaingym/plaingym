@@ -49,7 +49,7 @@ it.each([false, true])('preserves a billing seed failure after switch revisions 
       roles: await tx.select().from(staffRoles), devices: await tx.select().from(kioskDevices),
     }));
     if (cleanupFails) {
-      expect(rows.gyms).toMatchObject([{ status: 'suspended', revision: 4, billingEnabled: false, settings: { demo: { ready: false } } }]);
+      expect(rows.gyms).toMatchObject([{ status: 'deleting', revision: 4, billingEnabled: false, settings: { demo: { ready: false } } }]);
       await expect(f.service.status(failedGymId)).rejects.toMatchObject({ code: 'not_found' });
       expect(entries.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({
         event: 'demo.cleanup_failed', gymId: failedGymId, error: expect.objectContaining({ code: 'AccessDenied' }),

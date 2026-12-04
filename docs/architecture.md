@@ -76,6 +76,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `/kiosk` | Check-in kiosk, authenticated by a device token. |
 | `/setup` | First-boot setup wizard (single-gym mode). |
 | `/api` | JSON API. `/api/openapi.json` is the generated OpenAPI document. |
+| `/api/operator` | The operator API of a multi-gym install with `OPERATOR_API_TOKEN` set, with its own document at `/api/operator/openapi.json`; 404 otherwise ([operator-api.md](operator-api.md)). |
 | `/healthz`, `/api/source`, `/source` | Liveness and the running release's source link. |
 
 The join, trial, drop-in, signed-link, staff invitation and sign-in email
@@ -403,7 +404,11 @@ one hostname. `TENANCY=multi` serves several gyms from one install: each is
 created with `gym-app gyms create` and resolved by its hostname. Multi-gym mode
 requires S3 uploads and install-wide SMTP, refuses password sign-in, and has no
 in-process backups or restore. The code and schema are the same in both modes,
-and no feature reads across gyms.
+and no feature reads across gyms. A gym is `active`, `suspended` or `deleting`, and
+only an `active` one is served or runs jobs. With `OPERATOR_API_TOKEN` set, a
+multi-gym install also serves the operator API under `/api/operator/`
+([operator-api.md](operator-api.md)), its own app with its own OpenAPI document,
+which names its gym in the path instead of resolving one by hostname.
 
 ## Demo mode
 

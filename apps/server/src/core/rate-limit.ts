@@ -281,6 +281,12 @@ export interface SharedRateLimitStore {
   reserve(input: { gymId: string; now: number; buckets: readonly IntakeReservationBucket[] }): Promise<IntakeReservationResult>;
   /** Gives back what an allowed reservation counted, in the same windows, never below zero. */
   release?(input: { gymId: string; buckets: readonly Pick<IntakeReservationBucket, 'routeKey' | 'amount' | 'start'>[] }): Promise<void>;
+  /**
+   * What `consume` has counted for a budget in the window holding `now`, without counting this call: for a budget
+   * charged only for failures, which refuses every request once its failures reach the limit. A counter that can't be
+   * read answers `Infinity`, so such a budget refuses (fails closed).
+   */
+  count?(input: { gymId: string | null; routeKey: string; clientKey: string; now: number; windowMs: number }): Promise<number>;
 }
 
 /**
@@ -295,6 +301,7 @@ export function cacheRefusals(store: SharedRateLimitStore, maxEntries = 10_000, 
     // Weighted refusals cannot be cached: a smaller reservation may still fit.
     reserve: store.reserve.bind(store),
     ...(store.release ? { release: store.release.bind(store) } : {}),
+    ...(store.count ? { count: store.count.bind(store) } : {}),
     async consume(input) {
       const key = `${input.gymId ?? ''}\u0000${input.routeKey}\u0000${input.clientKey}\u0000${input.windowMs}\u0000${input.limit}`;
       const known = refused.get(key);

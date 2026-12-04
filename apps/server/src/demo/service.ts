@@ -137,7 +137,7 @@ export function createDemoService(options: {
           const [gym] = await scope(gymId, tx => tx.select({ revision: gyms.revision }).from(gyms).where(eq(gyms.id, gymId)));
           if (gym) await options.deletion.remove(gymId, gym.revision);
         } catch (cleanupError) {
-          // Keep the original failure; suspended/unfinished sandboxes remain eligible for expiry cleanup.
+          // Keep the original failure; `deleting` and unfinished sandboxes remain eligible for expiry cleanup.
           logError('demo.cleanup_failed', { gymId }, cleanupError);
         }
         throw error;

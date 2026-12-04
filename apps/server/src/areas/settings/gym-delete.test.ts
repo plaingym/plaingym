@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { gyms, uuidv7 } from '@plaingym/db';
+import { Hono } from 'hono';
+import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, errorResponse } from '@plaingym/shared';
@@ -11,6 +12,7 @@ import { TestClock } from '../../core/clock.js';
 import { routes } from './gym-delete.routes.js';
 import { createGymDeleteService } from './gym-delete.js';
 import { createGymJobPolicy } from '../../core/tenancy-jobs.js';
+import { createTenantResolver } from '../../core/tenancy.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 
@@ -65,9 +67,38 @@ it('waits for a running gym job to store its upload before removing the prefix a
   try {
     await draining.promise;
     expect(removeUploads).not.toHaveBeenCalled();
-    expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]!.status).toBe('suspended');
+    expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]!.status).toBe('deleting');
   } finally { store.resolve(); await running; await deleting; }
   expect(removeUploads).toHaveBeenCalledOnce();
   expect(await uploads.list()).toEqual([]);
   expect(await database.forGym(gym.id, tx => tx.select().from(gyms))).toEqual([]);
+});
+
+it('marks a gym deleting before its uploads go: unreachable at its hostname and claiming no job; a failure leaves it deleting', async () => {
+  const gym = await factory('gyms', uuidv7()), other = await factory('gyms', uuidv7());
+  for (const [id, hostname] of [[gym.id, 'deleting.example.test'], [other.id, 'staying.example.test']] as const)
+    await factory('gymDomains', id, { hostname, kind: 'default' });
+  const clock = new TestClock('2026-01-01T00:00:00Z'), handler = vi.fn(async () => {});
+  const queue = new PostgresJobs({ database, clock, eligibleGym: createGymJobPolicy({ system: database.forSystem }) });
+  queue.handle('deletion.waiting', handler);
+  await queue.enqueue('deletion.waiting', {}, { gymId: gym.id, timezone: 'UTC', maxAttempts: 1, idempotencyKey: 'waiting' });
+  const resolver = new Hono<RequestEnvironment>();
+  resolver.use('*', createTenantResolver({ mode: 'multi', system: database.forSystem }));
+  resolver.get('/', (c) => c.text(c.get('context').gym.gymId));
+  const removeUploads = vi.fn(async () => {
+    expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]).toMatchObject({ status: 'deleting', revision: gym.revision + 1 });
+    expect((await resolver.request('https://deleting.example.test/')).status).toBe(404);
+    expect(await (await resolver.request('https://staying.example.test/')).text()).toBe(other.id);
+    await queue.runNext();
+    expect(handler).not.toHaveBeenCalled();
+    expect(await queue.unfinishedJobs('deletion.waiting', ['waiting'], { gymId: gym.id })).toEqual(['waiting']);
+    throw new Error('storage down');
+  });
+  const deletion = createGymDeleteService({ clock, scope: database.forGym, system: database.forSystem, removeUploads });
+  await expect(deletion.remove(gym.id, gym.revision)).rejects.toThrow('storage down');
+  expect(removeUploads).toHaveBeenCalledOnce();
+  expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]).toMatchObject({ status: 'deleting' });
+  expect((await database.forGym(gym.id, tx => tx.select({ action: auditEvents.action, actorKind: auditEvents.actorKind }).from(auditEvents))))
+    .toEqual([{ action: 'gym.deletion_started', actorKind: 'system' }]);
+  expect((await database.forGym(other.id, tx => tx.select().from(gyms)))[0]).toMatchObject({ status: 'active', revision: other.revision });
 });

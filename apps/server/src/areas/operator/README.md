@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Operator area
+
+The operator API of a multi-gym install: the actions whoever runs the install takes on
+its gyms, under `/api/operator/`, apart from every gym's own API. The operator's guide
+is [`docs/operator-api.md`](../../../../../docs/operator-api.md); the security rules are
+in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api).
+
+## Files
+
+| File | What it holds |
+| :--- | :--- |
+| `operator.ts` | `createOperatorApi` (the app, its route list and the gym app's middleware), `operatorRoute`, `OperatorServices`. |
+| `token.ts` | The token check and its failed-attempt limit; `assertOperatorToken`. |
+| `create.routes.ts`, `hostnames.routes.ts`, `status.routes.ts`, `delete.routes.ts` | Each action's routes, one file per action group. |
+| `routes.ts`, `jobs.ts` | The area's barrels: `routes.ts` lists every route file for the operator app (never `core/registry-areas.ts`); the area has no jobs. |
+| `fixture.test-helper.ts` | The two-gym test fixture and the operator test app. |
+
+The matching `gym-app gyms` commands are in `cli/gyms.ts` (the `gyms` dispatcher and
+`gyms create`), `cli/gyms-hostnames.ts`, `cli/gyms-status.ts` and `cli/gyms-delete.ts`.
+
+## The app
+
+`createOperatorApi(options)` returns nothing unless the install is multi-gym
+(`TENANCY=multi`, or `options.mode`) and `OPERATOR_API_TOKEN` (or `options.token`) is set,
+so no operator path exists and each answers 404. A token shorter than 32 characters,
+or with anything but visible ASCII without spaces, throws, so the install doesn't start.
+
+Otherwise it returns `{ app, routes, middleware }`:
+
+* `app` is its own `OpenAPIHono`, with its own registry: `/api/openapi.json` lists none
+  of its routes, and its document is `GET /api/operator/openapi.json`. Its routes are
+  not in `core/registry-areas.ts`.
+* `routes` is every mounted route, the document included; the document lists exactly
+  these (`operator.test.ts`).
+* `middleware` is for the gym app: it answers every request under `/api/operator/`
+  from `app`, keeping the gym app's request ID and client address, and passes every
+  other request on. The gym app mounts it after the restore gate and before static
+  assets and tenant resolution, so an operator request resolves no gym from its
+  hostname and the gym app's flood limit doesn't count it.
+
+Every request first passes `createOperatorTokenCheck` (`token.ts`): a bearer token whose
+SHA-256 digest equals the configured one's (`timingSafeEqual`). A missing or wrong token
+answers 401 with `WWW-Authenticate: Bearer` and counts one failure for the client address
+(`clientIp`) in a fixed one-minute window. Once an address has 10 failures in the window,
+every request from it answers 429 until the window ends, a correct token included. The
+count is kept in the shared rate-limit store (`SharedRateLimitStore.count` and `consume`,
+budget `operator.token_failures`, no gym) when the runtime installed one, else in the
+process. The token never reaches a log, an error, an audit row or the counters.
+
+## Adding an action
+
+An action fills its own route file and `cli/gyms-*.ts` list; no action changes
+`createOperatorApi`'s options:
+
+* Declare each route with `operatorRoute(definition, handler)`, spreading its contract
+  from `operatorContracts` (`packages/shared/src/contracts/operator.ts`). Operator
+  contracts declare no gym permission, so `route()` refuses them and they can't be
+  mounted on the gym API; `operatorRoute` refuses a path outside `/api/operator/` and
+  names the `operatorToken` security scheme on every route.
+* Take what the action needs from `OperatorServices`: `system` for the `gyms` and
+  `gym_domains` rows (the system-table lint allows `areas/operator/`), `scope` for the
+  gym's own rows and its audit row (`auditActor({ kind: 'operator' })`), `clock`,
+  `createGym` (`gym-app gyms create`'s service), `gymDelete` (the staff Settings
+  delete's service) and `fetch` (never inside a transaction).
+* The route reads its gym from its path, never from `context.get('context').gym`,
+  which the operator app leaves unset.
+* Add the matching `gyms` subcommand to its `cli/gyms-*.ts` list (`GymsSubcommand`), and
+  test both against the two-gym fixture: the action changes gym A and leaves gym B's
+  `gymRows` exactly as they were.
+* Write the action's section in `docs/operator-api.md`.
+
+## Gym statuses
+
+`gyms.status` is `active`, `suspended` or `deleting`. Only an `active` gym resolves a
+hostname (`core/tenancy.ts`) or runs jobs (`core/tenancy-jobs.ts`). `deleting` is what
+`areas/settings/gym-delete.ts` sets when a deletion starts; a deletion that fails
+partway leaves it for a retry. `suspended` is a gym paused with its data kept.
+`gymForHostname` (`core/tenancy.ts`) finds the gym a hostname names whatever its
+status, for code that answers a gym that isn't active differently.

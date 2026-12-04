@@ -273,6 +273,15 @@ default `podium`, checked by `display_settings_leaderboard_style_check` as `list
 default true) whether member photos show on it. Existing gyms' settings read `podium` with photos on, and every
 existing member's opt-in is off; nothing else changes. All three are included in gym exports.
 
+Migration `0054_operator_api.sql` widens `gyms_status_check` to `active`, `suspended` or `deleting`. Only an `active`
+gym resolves a hostname or runs jobs. `deleting` marks a gym whose deletion is under way or failed partway and is
+retried; `suspended` is a gym paused with its data kept. Before `0054` only a deletion wrote `suspended`, so the
+migration moves every `suspended` gym to `deleting`. `audit_events_actor_check` and
+`audit_events_actor_reference_check` allow the `operator` actor (the install's operator API and its `gym-app`
+commands), which, like `system`, sets no user and no device. `gym_domains.verification_token` (nullable text) holds
+a hostname check's one-time token while the check is pending. Every `gym_domains` row without a `verified_at` gets the
+migration's time, so each hostname stored before `0054` counts as verified.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -412,7 +421,7 @@ infrastructure modules the inventory lists (`systemDatabase` to `infra/auth`).
 Tests in `system-access.test.ts` issue the forbidden queries directly to prove it.
 
 Direct access is limited to the code that writes those rows: tenancy, settings,
-setup, the gym CLI and demo for `gyms`; restore for re-encrypting `gyms` and
+setup, the gym CLI, the operator API and demo for `gyms` and `gym_domains`; restore for re-encrypting `gyms` and
 `auth_account` secrets; the webhook inbox and replay CLI for `stripe_events`.
 Everyone else gets explicit fields or aggregates from a service (gym settings from
 tenancy context or the settings service, job counts from `infra/jobs`, webhook

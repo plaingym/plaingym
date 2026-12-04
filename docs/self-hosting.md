@@ -491,7 +491,9 @@ in **Settings → Integrations → SMS**, even if member texts are off.
 It requires an S3 bucket for uploads and install-wide SMTP, uses emailed sign-in
 links only, has no in-process backups, and creates each gym with
 `gym-app gyms create`. The installer sets up single-gym installs only; the demo
-deployment (`deploy/demo/README.md`) is an example of a multi-gym install.
+deployment (`deploy/demo/README.md`) is an example of a multi-gym install. With
+`OPERATOR_API_TOKEN` set, the install also serves the [operator API](operator-api.md)
+for running its gyms.
 
 By default gym owners can't change email, SMS or payments on a multi-gym install:
 gyms send through the install's SMTP, and there is no install-wide Stripe key, so

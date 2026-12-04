@@ -37,7 +37,7 @@ custom-format dump below 3 MiB; no binary dump or credentials are committed or k
 in artifacts. Every gate's source Postgres and volume are removed before restoring
 into a fresh cluster. Current production migrations, catalog checks and RLS setup
 run twice. Original columns and row counts must survive unchanged (except explicitly
-reviewed contract removals described below), including
+reviewed contract removals and backfills described below), including
 members, households, invoices, payments, signatures and audit events. The migration
 command also intentionally rewrites `v1` secrets to `v2`: the QR,
 SMTP and Stripe configurations' ciphertext is excluded from row checksums, and the production secret reader
@@ -79,6 +79,15 @@ entry can't silently hide a retained column. The report keeps the full `fingerpr
 `upgradeFingerprints`, and `contractExclusions` with each migration tag and review
 reason. A removed column not named here still fails the upgrade check; other
 contract changes (such as dropping a table) need a separate fixture/check review.
+A backfill that rewrites historical values is listed by exact migration tag in
+`backfillExceptions`, with the SQL file's SHA-256, a review reason, and
+`rewrittenColumns: [{ table, column, check }]`, where `check` is one SQL query
+returning a boolean. It still passes the expand check. For gates before it, only
+those table/column pairs are left out of the upgrade and second-migration
+checksums (every row count stays checked), and each `check` must return true after
+both migrations. `0054_operator_api` is listed: it sets `gym_domains.verified_at`
+on every hostname without one. The report lists each as `backfillExclusions`. A
+backfill not listed here fails the upgrade check when it changes a fixture row.
 The runner appends a column-dropping migration to a temporary copy and proves the
 same check rejects it. A disposable reviewed exception also exercises the real
 fingerprint SQL against a temporary table at each gate: the named column is

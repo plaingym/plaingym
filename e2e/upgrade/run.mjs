@@ -6,7 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gates, history, currentJournal, checkChain, contractExceptions, contractRemovals, fingerprintSql, remainingColumnsSql, digest, ident, quote, root, migrationPath } from './history.mjs';
+import { gates, history, currentJournal, checkChain, contractExceptions, contractRemovals, backfillRewrites, fingerprintSql, remainingColumnsSql, digest, ident, quote, root, migrationPath } from './history.mjs';
 import { fixture } from './fixture.mjs';
 import { readPages } from './browser.mjs';
 
@@ -112,13 +112,21 @@ try {
       sql(seed.sql);
       const catalog = JSON.parse(sql("SELECT json_agg(tablename ORDER BY tablename) FROM pg_tables WHERE schemaname='public';"));
       assert.deepEqual(catalog, tables.map(table => table.name).sort(), `${gate.gate}: every historical table is inventoried`);
-      // Secret plaintext/version are checked separately; contract exclusions apply only to
+      // Secret plaintext/version are checked separately; contract and backfill exclusions apply only to
       // migrations after this gate. Dump/restore still checks every original column.
       const removals = contractRemovals(currentJournal().entries.slice(gate.count));
-      const fingerprint = (excluded = []) => Object.fromEntries(sql(fingerprintSql(tables, rewrittenColumns, excluded))
+      const backfills = backfillRewrites(currentJournal().entries.slice(gate.count));
+      const excluded = [...removals, ...backfills];
+      const fingerprint = (columns = []) => Object.fromEntries(sql(fingerprintSql(tables, rewrittenColumns, columns))
         .trim().split('\n').map(line => JSON.parse(line)));
+      // Each rewritten column's own check must hold once the backfill has run.
+      const checkBackfills = stage => {
+        for (const backfill of backfills) {
+          assert.equal(sql(backfill.check).trim(), 't', `${gate.gate}: ${backfill.migration} backfilled ${backfill.table}.${backfill.column} (${stage})`);
+        }
+      };
       const before = fingerprint();
-      const upgradeBefore = removals.length ? fingerprint(removals) : before;
+      const upgradeBefore = excluded.length ? fingerprint(excluded) : before;
       for (const [table, value] of Object.entries(before)) assert.ok(value.rows > 0, `${table} must not be empty`);
       const dump = compose(['exec', '-T', 'postgres', 'pg_dump', '-U', 'postgres', '-d', 'plaingym', '-Fc', '--no-owner'], { encoding: 'buffer' });
       assert.ok(dump.length < 3 * 1024 * 1024, 'gate dump must stay below 3 MiB');
@@ -132,14 +140,16 @@ try {
       verifySecrets(false);
       compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', '/app/deploy/database.sh', 'app', 'migrate']);
       assert.deepEqual(JSON.parse(sql(remainingColumnsSql(removals))), [], `${gate.gate}: every listed contract removal dropped its column`);
-      assert.deepEqual(fingerprint(removals), upgradeBefore, `${gate.gate}: all retained historical columns and counts survive the upgrade`);
+      assert.deepEqual(fingerprint(excluded), upgradeBefore, `${gate.gate}: all retained historical columns and counts survive the upgrade`);
+      checkBackfills('upgrade');
       const upgradedGym = verifySecrets(true);
       const applied = JSON.parse(sql('SELECT json_agg(json_build_object(\'hash\',hash,\'when\',created_at) ORDER BY id) FROM drizzle.__drizzle_migrations;'));
       const expected = currentJournal().entries.map(entry => ({ hash: digest(readFileSync(join(root, migrationPath, entry.tag + '.sql'))), when: entry.when }));
       assert.deepEqual(applied, expected, `${gate.gate}: complete ordered migration journal`);
       // A second migration must be a no-op, including historical data.
       compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', '/app/deploy/database.sh', 'app', 'migrate']);
-      assert.deepEqual(fingerprint(removals), upgradeBefore, `${gate.gate}: migrate is idempotent`);
+      assert.deepEqual(fingerprint(excluded), upgradeBefore, `${gate.gate}: migrate is idempotent`);
+      checkBackfills('second migration');
       const repeatedGym = verifySecrets(true);
       for (const secret of seed.secrets) {
         assert.equal(repeatedGym[secret.column], upgradedGym[secret.column], `second migration does not rewrite ${secret.column}`);
@@ -149,6 +159,7 @@ try {
       const browser = await readPages({ loopback, port, ids: seed.ids, password: seed.password, signatureHash: seed.signatureHash, output, gate: gate.gate });
       const result = { ...gate, project, tables: tables.length, dumpBytes: dump.length, dumpSha256: digest(dump), fingerprints: before,
         upgradeFingerprints: upgradeBefore, contractExclusions: removals,
+        backfillExclusions: backfills.map(({ table, column, migration, reason }) => ({ table, column, migration, reason })),
         contractProbe: 'reviewed column drop accepted; retained-column mutation and row removal detected',
         secrets: seed.secrets.map(({ column, version }) => ({ column, before: version, after: 'v2', plaintextPreserved: true, secondMigrationUnchanged: true })),
         checksumExclusions: [...rewrittenColumns].map(column => `gyms.${column}: separately verified plaintext and envelope upgrade`),

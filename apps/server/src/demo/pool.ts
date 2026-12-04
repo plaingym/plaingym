@@ -249,7 +249,7 @@ export function createDemoPool(options: {
             await update(stale.id, demo => Date.parse(demo.expiresAt) <= now.getTime()
               || (demo.kind === 'queued' && Date.parse(demo.ticketExpiresAt ?? demo.expiresAt) <= now.getTime())
               ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
-            // A lease that starts after the snapshot defers deletion after suspension; leave it for the next run.
+            // A lease that starts after the snapshot defers deletion after the `deleting` mark; leave it for the next run.
             if (await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
           }
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from '@hono/zod-openapi';
 import * as exports from '@plaingym/shared/contracts';
 import { isRoutePermission } from '@plaingym/shared';
-import type { EndpointContract, RawEndpointContract } from '@plaingym/shared/contracts';
+import { operatorApiPrefix, type EndpointContract, type RawEndpointContract } from '@plaingym/shared/contracts';
 
 const directory = fileURLToPath(new URL('../../../packages/shared/src/contracts/', import.meta.url));
 const modules = (await readdir(directory, { recursive: true }))
@@ -29,10 +29,17 @@ describe('combined contract inventory', () => {
     }
   });
   it('uses one flat input layout and valid permission and response declarations', () => {
+    expect(collections.map(([area]) => area)).toContain('operatorContracts');
     for (const [area, endpoints] of collections) {
+      // The operator API's contracts, alone under its prefix, declare no gym permission: the operator token authorizes them.
+      const operator = area === 'operatorContracts';
       for (const endpoint of Object.values(endpoints as Record<string, EndpointContract | RawEndpointContract>)) {
         expect(endpoint).not.toHaveProperty('request');
-        expect(isRoutePermission(endpoint.permission)).toBe(true);
+        expect(endpoint.path.startsWith(operatorApiPrefix + '/'), area + ' ' + endpoint.path).toBe(operator);
+        if (operator) {
+          expect(endpoint, area).not.toHaveProperty('permission');
+          expect(endpoint, area).not.toHaveProperty('additionalPermissions');
+        } else expect(isRoutePermission(endpoint.permission)).toBe(true);
         for (const permission of endpoint.additionalPermissions ?? []) expect(isRoutePermission(permission)).toBe(true);
         for (const schema of [endpoint.params, endpoint.query, endpoint.body]) {
           if (schema !== undefined) expect(schema).toBeInstanceOf(z.ZodType);

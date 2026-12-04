@@ -34,26 +34,47 @@ export function normalizeHostname(authority: string): string | null {
     !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
   return hostname;
 }
+/** The gym a hostname names, whatever its status; `defaultHostname` only in multi mode. */
+export interface HostnameGym {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+  readonly timezone: string;
+  readonly websiteEnabled: boolean;
+  readonly privateLessonsEnabled: boolean;
+  /** The gym's `default` hostname, never the request's alias; null when the gym has none. */
+  readonly defaultHostname?: string | null;
+}
+/**
+ * The gym a normalized hostname names: in single mode the install's one gym whatever the hostname (none when there
+ * isn't exactly one), in multi mode the gym holding the hostname in `gym_domains`. Callers decide what a gym that
+ * isn't `active` gets; tenant resolution serves only an active one.
+ */
+export async function gymForHostname(hostname: string, options: { mode: TenancyMode; system?: typeof forSystem }): Promise<HostnameGym | undefined> {
+  const system = options.system ?? forSystem;
+  const fields = { id: gyms.id, name: gyms.name, status: gyms.status, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
+    privateLessonsEnabled: gyms.privateLessonsEnabled };
+  return system(async (tx) => {
+    if (options.mode === 'single') {
+      const rows = await tx.select(fields).from(gyms).limit(2);
+      return rows.length === 1 ? rows[0] : undefined;
+    }
+    const [row] = await tx.select({ ...fields, kind: gymDomains.kind })
+      .from(gymDomains).innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(eq(gymDomains.hostname, hostname)).limit(1);
+    if (!row) return undefined;
+    const { kind, ...gym } = row;
+    if (kind === 'default') return { ...gym, defaultHostname: hostname };
+    const [domain] = await tx.select({ hostname: gymDomains.hostname }).from(gymDomains)
+      .where(and(eq(gymDomains.gymId, gym.id), eq(gymDomains.kind, 'default'))).limit(1);
+    return { ...gym, defaultHostname: domain?.hostname ?? null };
+  });
+}
 export function createTenantResolver(options: { mode?: TenancyMode; system?: typeof forSystem } = {}): MiddlewareHandler<RequestEnvironment> {
   const mode = options.mode ?? tenancyMode(), system = options.system ?? forSystem;
   return async (context, next) => {
     const hostname = normalizeHostname(context.req.header('host') ?? new URL(context.req.url).host);
     if (!hostname) return context.notFound();
-    const gym = await system(async (tx) => {
-      if (mode === 'single') {
-        const rows = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
-          privateLessonsEnabled: gyms.privateLessonsEnabled, status: gyms.status }).from(gyms).limit(2);
-        return rows.length === 1 ? rows[0] : undefined;
-      }
-      const [row] = await tx.select({ id: gyms.id, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
-        privateLessonsEnabled: gyms.privateLessonsEnabled, status: gyms.status, kind: gymDomains.kind })
-        .from(gymDomains).innerJoin(gyms, eq(gymDomains.gymId, gyms.id)).where(eq(gymDomains.hostname, hostname)).limit(1);
-      if (!row) return undefined;
-      if (row.kind === 'default') return { ...row, defaultHostname: hostname };
-      const [domain] = await tx.select({ hostname: gymDomains.hostname }).from(gymDomains)
-        .where(and(eq(gymDomains.gymId, row.id), eq(gymDomains.kind, 'default'))).limit(1);
-      return { ...row, defaultHostname: domain?.hostname ?? null };
-    });
+    const gym = await gymForHostname(hostname, { mode, system });
     if (!gym || gym.status !== 'active') return context.notFound();
     const resolved: GymContext = { gymId: gym.id, timezone: gym.timezone, enabledModules: enabledModules(gym),
       ...('defaultHostname' in gym ? { defaultHostname: gym.defaultHostname } : {}) };

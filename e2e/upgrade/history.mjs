@@ -25,6 +25,38 @@ export const currentJournal = () => JSON.parse(readFileSync(new URL('../../' + m
 // Keep empty until a named contract step has been reviewed; changed SQL must be reviewed again.
 export const contractExceptions = Object.freeze({});
 
+// Reviewed backfills: exact journal tag -> { sha256, reason, rewrittenColumns: [{ table, column, check }] }. The
+// migration still passes the expand check; it may rewrite only the listed columns of historical rows, and each
+// column's `check` is SQL returning one boolean that must be true after the upgrade. Changed SQL must be reviewed again.
+export const backfillExceptions = Object.freeze({
+  '0054_operator_api': Object.freeze({
+    sha256: '7a23dccd50beed1a7df17057a777c60fdb3690dd648412ad396efdf1b73d6afd',
+    reason: 'Sets verified_at to the migration time on every hostname without one, so each hostname that resolves before the upgrade still does after it. Its other update moves suspended gyms to deleting; the fixture gym is active, so that one rewrites no fixture row.',
+    rewrittenColumns: Object.freeze([Object.freeze({ table: 'gym_domains', column: 'verified_at',
+      check: 'SELECT NOT EXISTS (SELECT 1 FROM "gym_domains" WHERE "verified_at" IS NULL);' })]),
+  }),
+});
+
+/** A listed backfill must match its reviewed SQL exactly and name each column it rewrites with a check. */
+export function assertBackfill(sql, label, exceptions = backfillExceptions) {
+  if (!Object.hasOwn(exceptions, label)) return;
+  const exception = exceptions[label];
+  assert.ok(exception.reason?.trim(), `${label}: backfill exception needs a review reason`);
+  assert.equal(exception.sha256, digest(sql), `${label}: reviewed backfill SQL changed`);
+  assert.ok(Array.isArray(exception.rewrittenColumns) && exception.rewrittenColumns.length, `${label}: rewrittenColumns must be a non-empty array`);
+  for (const rewritten of exception.rewrittenColumns) {
+    assert.ok(typeof rewritten?.table === 'string' && rewritten.table.trim() && typeof rewritten.column === 'string' && rewritten.column.trim(),
+      `${label}: rewrittenColumns needs table and column names`);
+    assert.ok(typeof rewritten.check === 'string' && rewritten.check.trim(), `${label}: ${rewritten.table}.${rewritten.column} needs a check`);
+  }
+}
+
+// Only backfills applied after this gate can exclude columns from its upgrade comparison.
+export function backfillRewrites(entries, exceptions = backfillExceptions) {
+  return entries.flatMap(({ tag }) => Object.hasOwn(exceptions, tag)
+    ? exceptions[tag].rewrittenColumns.map(column => ({ ...column, migration: tag, reason: exceptions[tag].reason })) : []);
+}
+
 export function history(gate) {
   const journal = JSON.parse(historical(gate.commit, `${migrationPath}/meta/_journal.json`));
   assert.equal(journal.entries.length, gate.count, `${gate.gate}: migration count`);
@@ -161,14 +193,18 @@ export function fingerprintSql(tables, rewrittenColumns = new Set(), removedColu
   }).join('\n');
 }
 
-export function checkChain(directory = new URL('../../' + migrationPath + '/', import.meta.url), exceptions = contractExceptions) {
+export function checkChain(directory = new URL('../../' + migrationPath + '/', import.meta.url), exceptions = contractExceptions,
+  backfills = backfillExceptions) {
   const journal = JSON.parse(readFileSync(new URL('meta/_journal.json', directory), 'utf8'));
   let timestamp = 0;
   for (const [index, entry] of journal.entries.entries()) {
     assert.equal(entry.idx, index + 1, 'migration order');
     assert.ok(entry.when > timestamp, 'migration timestamps must increase');
     timestamp = entry.when;
-    if (index >= gates[0].count) assertExpandOnly(readFileSync(new URL(entry.tag + '.sql', directory), 'utf8'), entry.tag, exceptions);
+    if (index < gates[0].count) continue;
+    const sql = readFileSync(new URL(entry.tag + '.sql', directory), 'utf8');
+    assertExpandOnly(sql, entry.tag, exceptions);
+    assertBackfill(sql, entry.tag, backfills);
   }
   return journal.entries.length - gates[0].count;
 }

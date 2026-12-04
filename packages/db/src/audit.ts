@@ -3,7 +3,8 @@ import type { Transaction } from './client.js';
 import { auditEvents } from './schema/activity.js';
 
 /** Actor identities are structural so database helpers need no dependency on server interfaces. */
-export function auditActor(actor: { kind: 'user'; userId: string } | { kind: 'device'; deviceId: string } | { kind: 'system' }) {
+export function auditActor(actor: { kind: 'user'; userId: string } | { kind: 'device'; deviceId: string } | { kind: 'system' }
+  | { kind: 'operator' }) {
   return { actorKind: actor.kind,
     ...(actor.kind === 'user' ? { actorUserId: actor.userId } : {}),
     ...(actor.kind === 'device' ? { actorDeviceId: actor.deviceId } : {}) };

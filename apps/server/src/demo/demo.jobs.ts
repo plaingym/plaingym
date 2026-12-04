@@ -8,7 +8,7 @@ import type { DemoService } from './service.js';
 import type { DemoPool } from './pool.js';
 import { sandboxSettings, type DemoConfig, type SeedRecovery } from './config.js';
 
-/** Explicit install job also retries suspended gyms whose upload cleanup failed. */
+/** Explicit install job also retries `deleting` gyms whose upload cleanup failed. */
 export function registerDemoCleanup(queue: Pick<PostgresJobs, 'handleSystem' | 'enqueueSystem' | 'pendingSystemPayloads'>, options: {
   config: DemoConfig; service: DemoService; pool?: DemoPool; clock: Clock; system?: typeof forSystem;
 }) {

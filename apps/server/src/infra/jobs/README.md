@@ -190,20 +190,20 @@ gyms and skip shared or retired ones. `createGymJobPolicy` in
 `core/tenancy-jobs.ts` wraps this hook with a fresh gym-status lookup: inactive
 or missing gyms return `defer`, overriding any install-specific policy, and active
 gyms run by default. The runtime passes this policy to its worker queue in every
-mode, wrapping `pool.jobPolicy` in demo mode. Suspended gyms keep their
+mode, wrapping `pool.jobPolicy` in demo mode. A `suspended` gym and one being deleted (`deleting`) keep their
 queued work without spending attempts until their deletion cascades the rows;
 reactivation lets the work run on its next due attempt. Install jobs bypass gym
 eligibility. Its optional install policy receives a lazy `readGym()` callback;
 forward it to `pool.jobPolicy(gymId, readGym)` to share one gym snapshot per job.
-A job whose handler already started before suspension can finish. After
-suspension, `waitForGymJobs` waits for the gym's running jobs to finish or their
+A job whose handler already started before deletion marked the gym `deleting` can finish. After
+that mark, `waitForGymJobs` waits for the gym's running jobs to finish or their
 leases to expire before deletion removes uploads. It reads the earliest live
 lease and sleeps until it, checking at least once a second, instead of polling
 every 100 ms. Each check uses a separate, short gym scope; other gyms and pending
-jobs do not delay it. The wait times out after one minute, leaving the suspended
+jobs do not delay it. The wait times out after one minute, leaving the `deleting`
 gym and its uploads available for retry. Demo expiry skips a gym with a live job
 lease at the start and retries it on the next run; if a lease starts during
-cleanup, the demo service suspends the gym and defers deletion instead of waiting
+cleanup, the demo service marks the gym `deleting` and defers deletion instead of waiting
 in the install lane. Demo refill likewise keeps busy gyms out of allocation while
 still counting them in its showcase and pool inventory, so it neither swaps a
 busy showcase's hostname nor seeds an extra copy.

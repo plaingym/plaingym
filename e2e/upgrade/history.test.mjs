@@ -5,7 +5,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertExpandOnly, contractExceptions, contractRemovals, fingerprintSql, remainingColumnsSql, digest, gates, history, checkChain } from './history.mjs';
+import { assertBackfill, assertExpandOnly, backfillExceptions, backfillRewrites, contractExceptions, contractRemovals, currentJournal, fingerprintSql,
+  remainingColumnsSql, digest, gates, history, checkChain } from './history.mjs';
 
 test('all gate migrations are unchanged prefixes of the current journal', () => {
   for (const gate of gates) assert.equal(history(gate).migrations.length, gate.count);
@@ -120,4 +121,47 @@ test('only an exact, named, reviewed contract migration is exempted by the chain
   assert.equal((comparable.match(/'rows', count\(\*\)/g) ?? []).length, tables.length, 'every table retains its row count check');
   assert.match(fingerprintSql([{ name: 'legacy', columns: { id: {} } }], new Set(), [{ table: 'legacy', column: 'id' }]),
     /FROM \(SELECT 1 AS "__upgrade_row" FROM "legacy"\)/, 'count and checksum remain valid with no surviving columns');
+});
+
+test('every reviewed backfill names a migration in the published chain and checks each column it rewrites', () => {
+  const tags = currentJournal().entries.map(entry => entry.tag);
+  for (const [tag, exception] of Object.entries(backfillExceptions)) {
+    assert.ok(tags.indexOf(tag) >= gates[0].count, `${tag} is a migration after the first gate`);
+    assert.ok(!Object.hasOwn(contractExceptions, tag), `${tag} is not also a contract step`);
+    for (const rewritten of exception.rewrittenColumns) assert.match(rewritten.check, /^SELECT\b[\s\S]*;$/, `${tag}: one SELECT per check`);
+  }
+  // checkChain (the first test) has already matched each listed backfill to its file's SHA-256.
+});
+test('only an exact, named, reviewed backfill excludes its columns from the upgrade comparison', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'upgrade-backfill-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, 'meta'));
+  const tag = '9999_reviewed_backfill', sql = 'ALTER TABLE members ADD COLUMN label text;\nUPDATE members SET seen_at = now() WHERE seen_at IS NULL;';
+  const entries = Array.from({ length: 3 }, (_, index) => ({ idx: index + 1, when: index + 1, tag: index === 2 ? tag : `base_${index}` }));
+  writeFileSync(join(directory, 'meta/_journal.json'), JSON.stringify({ entries }));
+  writeFileSync(join(directory, tag + '.sql'), sql);
+  const url = pathToFileURL(directory + '/');
+  const check = 'SELECT NOT EXISTS (SELECT 1 FROM members WHERE seen_at IS NULL);';
+  const reviewed = { [tag]: { sha256: digest(sql), reason: 'Fills seen_at once; reviewed backfill.',
+    rewrittenColumns: [{ table: 'members', column: 'seen_at', check }] } };
+  assert.equal(checkChain(url, {}, reviewed), 1);
+  assert.throws(() => checkChain(url, {}, { [tag]: { ...reviewed[tag], sha256: digest(sql + '\n') } }), /reviewed backfill SQL changed/);
+  assert.throws(() => assertBackfill(sql, tag, { [tag]: { ...reviewed[tag], reason: ' ' } }), /review reason/);
+  assert.throws(() => assertBackfill(sql, tag, { [tag]: { ...reviewed[tag], rewrittenColumns: [] } }), /non-empty array/);
+  assert.throws(() => assertBackfill(sql, tag, { [tag]: { ...reviewed[tag], rewrittenColumns: [null] } }), /table and column names/);
+  assert.throws(() => assertBackfill(sql, tag, { [tag]: { ...reviewed[tag], rewrittenColumns: [{ table: 'members', column: 'seen_at' }] } }), /needs a check/);
+  // A backfill is still an expand step: a reviewed one never authorizes a destructive statement.
+  const destructive = sql + '\nALTER TABLE members DROP COLUMN first_name;';
+  writeFileSync(join(directory, tag + '.sql'), destructive);
+  assert.throws(() => checkChain(url, {}, { [tag]: { ...reviewed[tag], sha256: digest(destructive) } }), /non-expand migration/);
+
+  const rewrites = backfillRewrites(entries.slice(gates[0].count), reviewed);
+  assert.deepEqual(rewrites, [{ table: 'members', column: 'seen_at', check, migration: tag, reason: reviewed[tag].reason }]);
+  assert.deepEqual(backfillRewrites(entries.slice(3), reviewed), [], 'an already applied backfill excludes nothing');
+  assert.deepEqual(backfillRewrites(entries, {}), [], 'unlisted migrations exclude nothing');
+  const tables = [{ name: 'members', columns: { id: {}, seen_at: {}, name: {} } }, { name: 'others', columns: { id: {}, seen_at: {} } }];
+  const comparable = fingerprintSql(tables, new Set(), rewrites);
+  assert.ok(comparable.includes('FROM (SELECT "id","name" FROM "members")'), 'the rewritten column is left out after the gate');
+  assert.ok(comparable.includes('FROM (SELECT "id","seen_at" FROM "others")'), 'the same column in another table stays checked');
+  assert.equal((comparable.match(/'rows', count\(\*\)/g) ?? []).length, tables.length, 'every table keeps its row count check');
 });

@@ -436,7 +436,7 @@ it('retries seed recovery before moving a ticket whose original gym still holds 
   const release = await holdGymJob(f, original!.id);
   try {
     expect(await queue.runNext()).toBe(true);
-    expect(await ticketOwners()).toMatchObject([{ id: original!.id, status: 'suspended' }]);
+    expect(await ticketOwners()).toMatchObject([{ id: original!.id, status: 'deleting' }]);
     const [job] = await db.forSystem(tx => tx.select().from(jobs).where(eq(jobs.id, recovery.jobId)));
     expect(job).toMatchObject({ status: 'pending' });
   } finally { await release(); }
@@ -576,7 +576,7 @@ it('defers a gym whose lease starts during cleanup and deletes it on the next re
   try {
     await f.pool.refill();
     expect((await rows()).some(gym => gym.id === first.gymId)).toBe(false);
-    expect((await rows()).find(gym => gym.id === second.gymId)).toMatchObject({ status: 'suspended' });
+    expect((await rows()).find(gym => gym.id === second.gymId)).toMatchObject({ status: 'deleting' });
     expect((await rows()).some(gym => gym.id === third.gymId)).toBe(false);
   } finally { if (finish) await finish(); }
   await f.pool.refill();
@@ -589,7 +589,7 @@ it('continues refill and expiry cleanup past an undeletable stale gym', async ()
   f.removeUploads.mockImplementation(async gymId => { if (gymId === stale.gymId) throw new Error('Storage unavailable'); });
   f.clock.advance(86_400_000);
   await f.pool.refill();
-  expect((await rows()).find(gym => gym.id === stale.gymId)?.status).toBe('suspended');
+  expect((await rows()).find(gym => gym.id === stale.gymId)?.status).toBe('deleting');
   const copy = await create(f);
   f.clock.advance(7_200_000);
   const queue = new PostgresJobs({ database: { forGym: db.forGym, forSystem: db.forSystem }, clock: f.clock });

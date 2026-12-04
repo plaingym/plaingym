@@ -7,7 +7,10 @@ import { normalizeHostname, tenancyMode, type TenancyMode } from '../core/tenanc
 import { reserveGym } from '../core/tenancy-bootstrap.js';
 import { parseEncryptionKey } from '../core/secrets.js';
 import { createDefaultOwnerService, type ProvisionOwner, type OwnerBootstrapResult } from '../areas/staff/auth.owner.js';
-import type { Command } from './index.js';
+import type { Command, CommandIO } from './index.js';
+import { subcommands as hostnameSubcommands } from './gyms-hostnames.js';
+import { subcommands as statusSubcommands } from './gyms-status.js';
+import { subcommands as deleteSubcommands } from './gyms-delete.js';
 export interface CreateGymInput { name: string; slug: string; hostname: string; ownerEmail: string; timezone: string; currency: string; }
 export type CreateGymResult = { gymId: string } & OwnerBootstrapResult;
 export function createGymService(options: { mode?: TenancyMode; system?: typeof forSystem; clock?: Clock; key: Buffer; provisionOwner: ProvisionOwner }) {
@@ -29,15 +32,37 @@ export function createGymService(options: { mode?: TenancyMode; system?: typeof 
     return { gymId, ...owner };
   };
 }
-export function createGymsCommand(provision?: (input: CreateGymInput) => Promise<CreateGymResult>): Command {
-  return { id: 'gyms', description: 'Create a gym and email its owner a login link', async run(args, io) {
-    if (args[0] !== 'create' || args.length !== 7) { io.stderr('Usage: gyms create <slug> <hostname> <owner-email> <name> <timezone> <currency>'); return 2; }
+/**
+ * One `gyms` subcommand, named by the argument after `gyms`; `run` gets the arguments after its name. Each answers with
+ * the operator API action it matches, so an install can be run without the API.
+ */
+export interface GymsSubcommand {
+  readonly name: string;
+  /** One or more usage lines, each starting with `gyms <name>`. */
+  readonly usage: readonly string[];
+  run(args: readonly string[], io: CommandIO): Promise<number>;
+}
+const createUsage = 'gyms create <slug> <hostname> <owner-email> <name> <timezone> <currency>';
+function createSubcommand(provision?: (input: CreateGymInput) => Promise<CreateGymResult>): GymsSubcommand {
+  return { name: 'create', usage: [createUsage], async run(args, io) {
+    if (args.length !== 6) { io.stderr('Usage: ' + createUsage); return 2; }
     try {
       if (process.env.DEMO_MODE === 'true') throw new AppError('forbidden', 'Create demo gyms through the sandbox entry page');
       const create = provision ?? createGymService({ key: parseEncryptionKey(process.env.APP_ENCRYPTION_KEY ?? ''), provisionOwner: createDefaultOwnerService() });
-      const result = await create({ slug: args[1]!, hostname: args[2]!, ownerEmail: args[3]!, name: args[4]!, timezone: args[5]!, currency: args[6]! });
+      const result = await create({ slug: args[0]!, hostname: args[1]!, ownerEmail: args[2]!, name: args[3]!, timezone: args[4]!, currency: args[5]! });
       io.stdout(JSON.stringify(result)); return 0;
     } catch (error) { io.stderr(error instanceof AppError ? error.message : 'Unable to create gym'); return 1; }
+  } };
+}
+/** `gyms create` and every other `gyms` subcommand; an unknown or missing one prints every usage line. */
+export function createGymsCommand(provision?: (input: CreateGymInput) => Promise<CreateGymResult>,
+  others: readonly GymsSubcommand[] = [...hostnameSubcommands, ...statusSubcommands, ...deleteSubcommands]): Command {
+  const subcommands = [createSubcommand(provision), ...others];
+  if (new Set(subcommands.map((entry) => entry.name)).size !== subcommands.length) throw new Error('Duplicate gyms subcommand');
+  return { id: 'gyms', description: 'Create and run the gyms of a multi-gym install', async run(args, io) {
+    const subcommand = subcommands.find((entry) => entry.name === args[0]);
+    if (!subcommand) { io.stderr('Usage: ' + subcommands.flatMap((entry) => entry.usage).join('\n       ')); return 2; }
+    return subcommand.run(args.slice(1), io);
   } };
 }
 export const commands: readonly Command[] = [createGymsCommand()];

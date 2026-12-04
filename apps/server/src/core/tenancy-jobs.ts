@@ -6,7 +6,7 @@ import type { PostgresJobsOptions } from '../infra/jobs/postgres.js';
 type GymJobState = Pick<typeof gyms.$inferSelect, 'status' | 'settings'>;
 type ReadGymJobState = () => Promise<GymJobState | undefined>;
 
-/** Suspension overrides an install's more specific job policy without dropping queued work. */
+/** A gym that isn't active (`suspended` or `deleting`) overrides an install's more specific job policy without dropping queued work. */
 export function createGymJobPolicy(options: {
   system?: typeof forSystem;
   eligibleGym?: (gymId: string, readGym: ReadGymJobState) => ReturnType<NonNullable<PostgresJobsOptions['eligibleGym']>>;
@@ -19,7 +19,7 @@ export function createGymJobPolicy(options: {
       (await tx.select({ status: gyms.status, settings: gyms.settings }).from(gyms).where(eq(gyms.id, gymId)))[0]);
     const policy = options.eligibleGym ? await options.eligibleGym(gymId, readGym) : true;
     const gym = await readGym();
-    // Suspension preserves queued work until deletion cascades it or the gym becomes active again.
+    // A suspended or deleting gym keeps its queued work until deletion cascades it or the gym becomes active again.
     if (!gym || gym.status !== 'active') return 'defer';
     return policy;
   };

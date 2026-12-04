@@ -144,6 +144,25 @@ it('shares install-level buckets when no gym exists', async () => {
   expect((await createIntakeRateLimitStore(db.forSystem).consume(input)).allowed).toBe(false);
 });
 
+it('counts what consume counted in the current window without counting, and fails closed when the counter cannot be read', async () => {
+  const store = cacheRefusals(createIntakeRateLimitStore(db.forSystem)), gymId = (await factory('gyms', uuidv7())).id;
+  for (const scope of [null, gymId]) {
+    const input = { gymId: scope, routeKey: uuidv7(), clientKey: '192.0.2.1', now: 1500, windowMs: 1000 };
+    expect(await store.count!(input)).toBe(0);
+    for (let index = 0; index < 3; index++) await store.consume({ ...input, limit: 2 });
+    // Reading never counts; the count stops one past the limit, as consume keeps it.
+    expect(await store.count!(input)).toBe(3); expect(await store.count!(input)).toBe(3);
+    expect(await store.count!({ ...input, clientKey: '192.0.2.2' })).toBe(0);
+    expect(await store.count!({ ...input, now: 2000 })).toBe(0);
+  }
+  // The counter read fails while the connectivity probe after it still answers.
+  let calls = 0;
+  const report = vi.fn(), failing = ((fn) => ++calls === 1 ? Promise.reject(new Error('counter table broken')) : db.forSystem(fn)) as typeof db.forSystem;
+  expect(await createIntakeRateLimitStore(failing, report).count!({ gymId: null, routeKey: 'test', clientKey: 'x', now: 0, windowMs: 1000 }))
+    .toBe(Infinity);
+  expect(calls).toBe(2); expect(report).toHaveBeenCalledOnce();
+});
+
 it('fails closed on a rejected upsert and reports it, but propagates a database outage', async () => {
   // Nonexistent FK makes the upsert fail while the connectivity probe succeeds on real PostgreSQL.
   const input = { gymId: uuidv7(), routeKey: 'test', clientKey: 'unknown', now: 0, windowMs: 1000, limit: 1 };

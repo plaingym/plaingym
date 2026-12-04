@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forSystem, intakeRateLimits } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Reviewed atomic counter expression; no dynamic table names or raw handles.
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { PostgresJobs } from '../infra/jobs/postgres.js';
 import type { Clock } from './clock.js';
 import { logError } from './log.js';
@@ -85,6 +85,18 @@ export function createIntakeRateLimitStore(scope: typeof forSystem = forSystem, 
       } catch (error) {
         await failed(error, now);
         return { allowed: false, resetAt, failed: true };
+      }
+    },
+    async count({ gymId, routeKey, clientKey, now, windowMs }) {
+      const start = Math.floor(now / windowMs) * windowMs;
+      try {
+        const [row] = await scope(tx => tx.select({ count: intakeRateLimits.count }).from(intakeRateLimits).where(and(
+          gymId === null ? isNull(intakeRateLimits.gymId) : eq(intakeRateLimits.gymId, gymId), eq(intakeRateLimits.routeKey, routeKey),
+          eq(intakeRateLimits.clientKey, clientKey), eq(intakeRateLimits.windowStart, new Date(start)))));
+        return row?.count ?? 0;
+      } catch (error) {
+        await failed(error, now);
+        return Infinity;
       }
     },
   };

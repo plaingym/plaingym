@@ -51,6 +51,7 @@ The full picture is in [`docs/architecture.md`](docs/architecture.md) and [`docs
 | `/admin` | Staff admin (SPA) |
 | `/kiosk` | Check-in kiosk (SPA, device token) |
 | `/api` | JSON API |
+| `/api/operator` | Operator API of a multi-gym install with `OPERATOR_API_TOKEN` set: bearer token, its own OpenAPI document, the gym named in the path |
 
 ### Deployment Shape
 * One app process (API + public site + SPA + job worker) plus PostgreSQL and an uploads directory. Keep the app stateless: several identical processes must be able to share one database, with job workers coordinating through the `jobs` table.

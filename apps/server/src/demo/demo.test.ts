@@ -182,9 +182,9 @@ describe('demo boundaries and sandbox lifecycle', () => {
     expect(await f.service.status(b.gymId)).toHaveProperty('expiresAt');
     expect(await db.forSystem((tx) => tx.select().from(gymDomains).where(eq(gymDomains.gymId, a.gymId)))).toHaveLength(0);
   });
-  it('suspends before storage deletion and permits retry after a storage failure', async () => {
+  it('marks the gym deleting before storage deletion and permits retry after a storage failure', async () => {
     const f = fixture(), a = await f.service.create();
-    const removeUploads = vi.fn(async () => { expect((await db.forGym(a.gymId, (tx) => tx.select().from(gyms)))[0]!.status).toBe('suspended'); throw new Error('storage down'); });
+    const removeUploads = vi.fn(async () => { expect((await db.forGym(a.gymId, (tx) => tx.select().from(gyms)))[0]!.status).toBe('deleting'); throw new Error('storage down'); });
     const deletion = createGymDeleteService({ scope: db.forGym, system: db.forSystem, clock: f.time, removeUploads });
     await expect(deletion.remove(a.gymId, 1)).rejects.toThrow('storage down');
     await expect(f.service.status(a.gymId)).rejects.toMatchObject({ code: 'not_found' });
@@ -283,9 +283,9 @@ it('exposes an idempotent seed command and rejects missing gym IDs', async () =>
   expect(await command.run([], io)).toBe(2); expect(await command.run([a.gymId], io)).toBe(0); expect(await command.run([a.gymId], io)).toBe(0);
 });
 
-it('runs cleanup as a deduplicated install job, including suspended and unfinished reservations', async () => {
+it('runs cleanup as a deduplicated install job, including deleting and unfinished reservations', async () => {
   const f = fixture(), sandbox = await f.service.create();
-  await db.forGym(sandbox.gymId, (tx) => tx.update(gyms).set({ status: 'suspended' }).where(eq(gyms.id, sandbox.gymId)));
+  await db.forGym(sandbox.gymId, (tx) => tx.update(gyms).set({ status: 'deleting' }).where(eq(gyms.id, sandbox.gymId)));
   const expire = vi.spyOn(f.service, 'expire').mockResolvedValue('skipped');
   const queue = new PostgresJobs({ database: db, clock: f.time });
   const cleanup = registerDemoCleanup(queue, { config, service: f.service, clock: f.time, system: db.forSystem });

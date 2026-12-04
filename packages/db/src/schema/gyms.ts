@@ -60,7 +60,9 @@ export const gyms = pgTable('gyms', {
     and (cardinality(${t.retryDays}) < 2 or ${t.retryDays}[1] < ${t.retryDays}[2])
     and (cardinality(${t.retryDays}) < 3 or ${t.retryDays}[2] < ${t.retryDays}[3])
     and (cardinality(${t.retryDays}) < 4 or ${t.retryDays}[3] < ${t.retryDays}[4]))`),
-  check('gyms_status_check', sql`${t.status} in ('active', 'suspended')`),
+  // `suspended`: the operator paused the gym (its data is kept); `deleting`: a deletion is under way or failed partway and
+  // is retried. Only an `active` gym resolves or runs jobs.
+  check('gyms_status_check', sql`${t.status} in ('active', 'suspended', 'deleting')`),
   ...systemAccess('gyms', 'gym-config', t.id),
   check('gyms_limits_check', sql`${t.bookingWindowDays} >= 0 and ${t.cancellationCutoffMinutes} >= 0 and (${t.backupRetentionBytes} is null or ${t.backupRetentionBytes} >= 0)`),
   check('gyms_private_lessons_check', sql`${t.privateBookingAudience} in ('anyone', 'members')
@@ -73,6 +75,8 @@ export const gymDomains = pgTable('gym_domains', {
   gymId: uuid('gym_id').notNull().references(() => gyms.id, { onDelete: 'cascade' }),
   hostname: text('hostname').notNull(), kind: text('kind').notNull().default('custom'),
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  /** The one-time token a hostname check serves through the hostname and reads back; null when no check is pending. */
+  verificationToken: text('verification_token'),
 }, (t) => [
   unique('gym_domains_hostname_key').on(t.hostname),
   unique('gym_domains_gym_id_id_key').on(t.gymId, t.id),

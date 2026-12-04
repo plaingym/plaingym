@@ -211,7 +211,7 @@ when Caddy is the sole peer. Configure the same cap on every app process.
 Direct service provisioning failures roll back using the gym's current revision,
 since seed steps can change it. The pool discards failed or interrupted seeds
 before preparing fresh reservations. If upload deletion fails, the gym stays
-suspended for expiry to retry; each cleanup failure is logged independently so
+`deleting` for expiry to retry; each cleanup failure is logged independently so
 other expired gyms and pool work can continue.
 The original provisioning error is preserved even if rollback also fails. Structured
 `demo.seed_failed` logs identify the gym and seed step; `demo.provisioning_failed`
@@ -237,11 +237,11 @@ normal signed, secure, host-only auth cookie. It never implements another sessio
 format. Student data is linked to a household; staff roles stay in `staff_roles`.
 
 Only demo mode configures gym deletion; on every other install `DELETE /api/settings/gym`
-returns 404. The delete route checks revision, suspends the gym, and waits for its
+returns 404. The delete route checks revision, marks the gym `deleting` (no longer reachable, its jobs held), and waits for its
 running jobs to finish or their leases to expire before cleaning uploads outside a
-transaction. A one-minute job-drain timeout or a storage error leaves a suspended gym that an install cleanup job can
+transaction. A one-minute job-drain timeout or a storage error leaves a `deleting` gym that an install cleanup job can
 retry. Scheduled expiry skips gyms with live leases. If a lease starts during a
-sweep, cleanup checks again after suspension and leaves the gym and uploads for
+sweep, cleanup checks again after that mark and leaves the gym and uploads for
 the next run. A single gym deletion cascades all rows carrying its `gym_id`, including jobs,
 sessions and audits. Deleting a sandbox also removes its three deterministic
 `owner/coach/student.<gym-id>@example.invalid` identities in the same transaction.
@@ -389,7 +389,7 @@ Runtime and shared composition use these exports:
   the install route out of the tenant routes when composing the app.
 - `runtime.registerCleanup(queue)` returns `scheduleDue()`. Call it on startup and
   once per minute behind the restore gate. It queues one deduplicated install job
-  per five-minute window and scans active, suspended and unfinished sandboxes.
+  per five-minute window and scans active, `deleting` and unfinished sandboxes.
   Normal installs register no demo cron jobs.
 - `createUploadPrefixCleaner(store)` accepts an uploads object store; it refuses
   foreign prefixes. Supply the deletion callback appropriate to the install's

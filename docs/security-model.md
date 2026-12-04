@@ -92,7 +92,11 @@ Isolation is enforced in the database, not only in application code.
 In multi-gym mode the gym comes from the request's `Host` header, matched against
 `gym_domains`; forwarded host headers are never trusted. Sessions, magic-link
 tokens and OAuth state record the gym that issued them and are refused on any
-other gym. Uploads are stored under a per-gym key prefix.
+other gym. Uploads are stored under a per-gym key prefix. Only an `active` gym is
+served: a `suspended` gym, or one being deleted (`deleting`, from the moment its
+deletion starts until its rows are gone), answers 404 at every hostname and its
+queued jobs wait without running. The [operator API](#operator-api) never resolves
+a gym from the hostname at all.
 
 Details: `packages/db/README.md` ("Startup and security", "Scoped access").
 
@@ -1200,6 +1204,36 @@ the rollback floor it signs come from the build, which runs that commit's code;
 `publish.sh` accepts as the floor only a version no later than the nightly's. An install that trusts
 `release-signing.pem` refuses them, and the manifest check accepts a nightly
 version only with the signed `channel=prerelease` (`deploy/README.md`, "Prereleases").
+
+## Operator API
+
+A multi-gym install's operator runs its gyms through the operator API under
+`/api/operator/` ([operator-api.md](operator-api.md)), apart from every gym's own API:
+
+* **Off unless configured.** It exists only with `TENANCY=multi` and
+  `OPERATOR_API_TOKEN` set. Otherwise no operator path exists: each answers 404, as
+  an unknown path. A configured token shorter than 32 characters, or with spaces or
+  characters outside visible ASCII, stops the app at start.
+* **One install secret.** Every operator request, its OpenAPI document included,
+  sends the token as `Authorization: Bearer <token>`. The server compares SHA-256
+  digests of the sent and configured tokens in constant time (`timingSafeEqual`).
+  A missing or wrong token answers 401 before any route runs, so it changes nothing.
+  The token never reaches a log line, an audit row, an error or the rate-limit
+  counters, and operator responses are `Cache-Control: no-store`.
+* **Failed attempts are limited per client address** (the same proxy-aware address
+  as every other limit, [Requests](#requests)): 10 failures in a fixed one-minute
+  window, after which every request from that address answers 429 until the window
+  ends, a correct token included. The failures are counted in the database's shared
+  rate-limit counters, so every app process sharing the database sees the same count.
+  The operator API sits outside the install's flood limit, which runs per gym.
+* **No gym from the hostname.** The operator API answers at any hostname the install
+  serves, before tenant resolution, and names its gym in the path. Restrict where it
+  is reachable at the proxy if only some networks should reach it.
+* **Its own document.** `/api/operator/openapi.json` lists only operator routes, and
+  the gym API's `/api/openapi.json` lists none of them. Operator contracts declare no
+  gym permission, so they can't be mounted as gym routes.
+* **Audited as the operator.** An operator action writes its gym's audit row with the
+  `operator` actor, which names no user and no device.
 
 ## Demo mode
 
