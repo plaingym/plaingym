@@ -46,6 +46,11 @@ export function createDemoPool(options: {
   let checkpoint: (recovery: SeedRecovery) => Promise<void> = async () => {};
   let recoveryFor: (ticketHash: string) => Promise<SeedRecovery | undefined> = async () => undefined;
   const all = () => system(tx => tx.select().from(gyms).orderBy(asc(gyms.createdAt), asc(gyms.id)));
+  /** The address each of these gyms is on. */
+  const hostnamesOf = async (gymIds: string[]): Promise<ReadonlyMap<string, string>> => new Map(gymIds.length
+    ? (await system(tx => tx.select({ gymId: gymDomains.gymId, hostname: gymDomains.hostname }).from(gymDomains)
+      .where(and(inArray(gymDomains.gymId, gymIds), eq(gymDomains.kind, 'default'))))).map(row => [row.gymId, row.hostname])
+    : []);
   const copyToken = (ticket: string) => createHmac('sha256', options.key).update('demo-copy-v1:' + ticket).digest('base64url');
   const idleExpiry = (now: Date) => new Date(now.getTime() + (options.config.idleHours ?? 2) * 3_600_000).toISOString();
   /** A ready gym another release seeded (or one from before gyms recorded it): it lacks what this release's seed adds. */
@@ -88,7 +93,7 @@ export function createDemoPool(options: {
   }
   /**
    * Makes a ready pool gym its flavour's showcase on the flavour's host, retiring the showcase it replaces in the same
-   * transaction, so the host always names one gym of that flavour. A showcase of another flavour still on the host (the
+   * transaction, so the host is never left without a showcase. A showcase of another flavour still on the host (the
    * install's default flavour changed) is retired in that step too.
    */
   async function promote(next: Gym, showcase: Gym | undefined, hostname: string, now: Date): Promise<boolean> {
@@ -343,12 +348,16 @@ export function createDemoPool(options: {
         }
         // A gym of a flavour the install no longer runs, or that no code knows, is retired: a pool gym or showcase
         // the install doesn't want, or a visitor's copy that can't be seeded. A queued copy of a known flavour still seeds.
+        // Such a showcase on a running flavour's host (the install's default flavour changed) keeps serving there until
+        // that flavour has a gym for the host: `promote` retires it as the host's holder in the same step.
+        const leftoverHosts = await hostnamesOf(rows.filter(gym => sandboxSettings(gym.settings)?.kind === 'showcase'
+          && !flavours.includes(flavourOf(gym))).map(gym => gym.id));
         const unwanted = rows.find(gym => {
           const demo = sandboxSettings(gym.settings);
           if (!demo || cleanupFailed.has(gym.id) || demo.allocationPending) return false;
           const flavour = sandboxFlavourId(demo);
-          return (demo.kind === 'pool' || demo.kind === 'showcase') ? !flavours.includes(flavour)
-            : demo.kind === 'queued' && !demo.ready && !demoFlavours.has(flavour);
+          if (demo.kind === 'showcase') return !flavours.includes(flavour) && !showcaseHostnames.has(leftoverHosts.get(gym.id) ?? '');
+          return demo.kind === 'pool' ? !flavours.includes(flavour) : demo.kind === 'queued' && !demo.ready && !demoFlavours.has(flavour);
         });
         if (unwanted) {
           try {
@@ -371,14 +380,21 @@ export function createDemoPool(options: {
           && rows.some(row => sandboxSettings(row.settings)?.ready && ['pool', 'queued'].includes(sandboxSettings(row.settings)?.kind ?? ''))) {
           if ((await allocateReady(undefined, busy)).count) continue;
         }
-        const waiting = [...rows].sort((a, b) => queueOrder(a).localeCompare(queueOrder(b)))
-          .find(gym => { const demo = sandboxSettings(gym.settings); return gym.status === 'active' && demo && ((demo.kind === 'queued' && demo.ticketHash && demo.copy) || (!demo.ready && demo.kind === 'pool')); });
+        // A ticket that is already prepared and still here waits behind an older ticket of its flavour that is busy or
+        // failed. Allocation can't advance that line during this refill, so the flavour's newer tickets, pool and
+        // showcase are left for the next one; the other flavours carry on.
+        const held = new Set<string>();
+        const waiting = [...rows].sort((a, b) => queueOrder(a).localeCompare(queueOrder(b))).find(gym => {
+          const demo = sandboxSettings(gym.settings), flavour = flavourOf(gym);
+          if (gym.status !== 'active' || !demo || cleanupFailed.has(gym.id) || !demoFlavours.has(flavour) || held.has(flavour)) return false;
+          if (demo.kind === 'queued' && demo.ticketHash && demo.copy) {
+            if (demo.ready) held.add(flavour);
+            return !demo.ready;
+          }
+          return demo.kind === 'pool' && !demo.ready;
+        });
         if (waiting) {
           const previous = sandboxSettings(waiting.settings)!;
-          // An already-prepared ticket can still be waiting behind a busy older ticket.
-          // The busy set lasts for this refill, so another allocation attempt cannot advance it.
-          // Every flavour's pool and showcase work waits for the next refill too.
-          if (previous.ready) return;
           if (previous.seedStartedAt) {
             // A previous lease ended mid-seed. Seed steps aren't repeatable: discard the partial gym.
             const recovery = { gymId: waiting.id, demo: previous };
@@ -392,10 +408,8 @@ export function createDemoPool(options: {
         }
         // Each flavour's showcase and pool, the default first. A flavour that has neither a showcase nor a gym on the way
         // gets one before any pool fills, so every flavour's showcase starts within the first few seeds.
-        const showcaseIds = inventory.filter(gym => sandboxSettings(gym.settings)?.kind === 'showcase').map(gym => gym.id);
-        const hosts = new Map(showcaseIds.length ? (await system(tx => tx.select({ gymId: gymDomains.gymId, hostname: gymDomains.hostname }).from(gymDomains)
-          .where(and(inArray(gymDomains.gymId, showcaseIds), eq(gymDomains.kind, 'default'))))).map(row => [row.gymId, row.hostname]) : []);
-        const plans = flavours.map(flavour => {
+        const hosts = await hostnamesOf(inventory.filter(gym => sandboxSettings(gym.settings)?.kind === 'showcase').map(gym => gym.id));
+        const plans = flavours.filter(flavour => !held.has(flavour)).map(flavour => {
           const hostname = showcaseHostnameOf(options.config, flavour);
           const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase' && flavourOf(gym) === flavour);
           const shownSince = showcase && new Date(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt);
@@ -409,9 +423,11 @@ export function createDemoPool(options: {
           const current = pool.filter(gym => !outdated(gym));
           const next = current.find(gym => !busy.has(gym.id) && !passedOver.has(gym.id) && sandboxSettings(gym.settings)?.ready);
           const old = pool.find(gym => outdated(gym) && !busy.has(gym.id) && !cleanupFailed.has(gym.id));
-          return { flavour, hostname, showcase, replace, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
+          // The showcase now on the flavour's host: its own, or one left there by a change of the install's default.
+          const holder = [...hosts].find(([, host]) => host === hostname)?.[0];
+          return { flavour, hostname, holder, showcase, replace, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
         });
-        const swap = plans.find(plan => plan.replace && plan.next && (!plan.showcase || !busy.has(plan.showcase.id)));
+        const swap = plans.find(plan => plan.replace && plan.next && ![plan.showcase?.id, plan.holder].some(id => id && busy.has(id)));
         // A gym the swap passed over (claimed meanwhile, or its host held by a gym that isn't a showcase) isn't tried again this run.
         if (swap) { if (!await promote(swap.next!, swap.showcase, swap.hostname, now)) passedOver.add(swap.next!.id); continue; }
         // Retire an outdated pool gym once current ones fill the pool, or when the cap leaves no room for a current one.

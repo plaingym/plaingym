@@ -34,15 +34,38 @@ describe('pnpm seed --flavour', () => {
     }
   });
 
+  const sandbox = { sandbox: true, expiresAt: '2026-12-06T00:00:00.000Z', ready: true };
+
+  it.each([
+    ['one that stores a flavour', { ...sandbox, flavour: 'judo' }, 'bjj', 'judo'],
+    ['one that stores none, so the default', sandbox, 'judo', 'bjj'],
+    ['one whose flavour no code knows', { ...sandbox, flavour: 'retired-flavour' }, 'bjj', 'retired-flavour'],
+  ])('refuses another flavour on a sandbox (%s), naming both and writing nothing', async (_name, demo, named, stored) => {
+    const seed = vi.fn(), out = io();
+    expect(await createSeedCommand(lookup({ demo }), seed).run([gymId, '--flavour', named], out)).toBe(2);
+    expect(out.stderr).toHaveBeenCalledWith(`Unable to seed gym: this demo sandbox's flavour is "${stored}", so --flavour "${named}" is refused`);
+    expect(out.stdout).not.toHaveBeenCalled(); expect(seed).not.toHaveBeenCalled();
+  });
+
+  it('seeds a sandbox named its own flavour, and any other gym the flavour named', async () => {
+    for (const [settings, named] of [[{ demo: sandbox }, 'bjj'], [{ demo: { ...sandbox, flavour: 'judo' } }, 'judo'], [{}, 'judo']] as const) {
+      const seed = vi.fn(async () => {});
+      expect(await createSeedCommand(lookup(settings), seed).run([gymId, '--flavour', named], io())).toBe(0);
+      expect(seed).toHaveBeenCalledWith(expect.objectContaining({ flavour: expect.objectContaining({ id: named }) }));
+    }
+  });
+
   it('seeds a gym that names no flavour as the default, and a sandbox as its own', async () => {
-    const demo = { sandbox: true, expiresAt: '2026-12-06T00:00:00.000Z', ready: true };
-    for (const settings of [{}, { demo }, { demo: { ...demo, flavour: 'bjj' } }]) {
+    for (const settings of [{}, { demo: sandbox }, { demo: { ...sandbox, flavour: 'bjj' } }]) {
       const seed = vi.fn(async () => {});
       expect(await createSeedCommand(lookup(settings), seed).run([gymId], io())).toBe(0);
       expect(seed).toHaveBeenCalledWith(expect.objectContaining({ flavour: bjj }));
     }
+    const own = vi.fn(async () => {});
+    expect(await createSeedCommand(lookup({ demo: { ...sandbox, flavour: 'judo' } }), own).run([gymId], io())).toBe(0);
+    expect(own).toHaveBeenCalledWith(expect.objectContaining({ flavour: expect.objectContaining({ id: 'judo' }) }));
     const seed = vi.fn(async () => {}), out = io();
-    expect(await createSeedCommand(lookup({ demo: { ...demo, flavour: 'retired-flavour' } }), seed).run([gymId], out)).toBe(1);
+    expect(await createSeedCommand(lookup({ demo: { ...sandbox, flavour: 'retired-flavour' } }), seed).run([gymId], out)).toBe(1);
     expect(out.stderr).toHaveBeenCalledWith(expect.stringMatching(/^Unable to seed gym: Unknown demo flavour "retired-flavour"\. Known flavours: (?:[a-z-]+, )*bjj(?:, [a-z-]+)*$/));
     expect(seed).not.toHaveBeenCalled();
   });

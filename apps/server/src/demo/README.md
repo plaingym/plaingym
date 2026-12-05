@@ -386,6 +386,8 @@ accepts no visitor files.
 `gym-app seed <gym-uuid>` and `pnpm seed <gym-uuid>` run the registered seed steps.
 `--flavour <id>` picks the kind of gym the sample content shows (below); without it, a demo sandbox gets
 its own flavour again and any other gym the default, `bjj`. An unknown id is refused with the list of flavours.
+A demo sandbox takes only its own flavour (`bjj` when its settings name none): any other is refused, naming
+both, and nothing is written, since the sandbox's replacement and screen links follow the flavour it stores.
 Demo and gym-deletion HTTP contracts live in `@plaingym/shared/contracts`.
 
 ## Flavours
@@ -428,9 +430,10 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
 
 - **Showcases.** Each flavour's showcase is on its own host (`showcaseHostnameOf`): `showcase.<DEMO_DOMAIN>` for the
   default, `showcase-<id>.<DEMO_DOMAIN>` for each other. `promote` makes a ready pool gym of that flavour the showcase
-  and moves the host to it in one transaction with the old showcase's retirement, so the host never names a gym of
-  another flavour or none; when the install's default changes, a showcase on the other flavour's host is retired in
-  the same step. `showcases()` offers only a ready showcase of the flavour on that flavour's own host. Each is replaced
+  and moves the host to it in one transaction with the old showcase's retirement, so a swap never leaves the host
+  without a showcase. When the install's default changes, the showcase on the new default's host (of the old default,
+  even one the install no longer runs) keeps serving there until that step retires it; a swap waits while a job holds
+  either. `showcases()` offers only a ready showcase of the flavour on that flavour's own host. Each is replaced
   daily, weekly and after an update, as before.
 - **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else the showcase host's,
   else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
@@ -439,8 +442,11 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
 - **Refill.** A flavour without a showcase or a gym on the way gets one before any pool fills, then each pool fills
   to its size, the default first; one install job still seeds one gym at a time. A pool gym or showcase of a flavour
   the install no longer runs, and an unseeded ticket of a flavour no code knows, are retired (`demo.flavour_retired`)
-  and removed by the expiry pass. A gym orphaned between its reservation and its settings is recovered as the flavour
-  its name gives (`gymName`).
+  and removed by the expiry pass; a showcase still on a running flavour's showcase host is retired only by the swap
+  that gives that host its next showcase. A gym orphaned between its reservation and its settings is recovered as the
+  flavour its name gives (`gymName`). A gym whose cleanup, retirement or recovery failed, or whose flavour no code
+  knows, isn't seeded in that run. A prepared ticket still waiting behind a busy or failed older ticket of its flavour
+  leaves that flavour's newer tickets, pool and showcase for the next refill; the other flavours carry on.
 
 Discovery (`GET /api/demo`) names the gym's flavour on a showcase or copy, and on the entry host the flavour
 `?flavour=` names (the default for one the install doesn't run) with that flavour's showcase. The product page takes
