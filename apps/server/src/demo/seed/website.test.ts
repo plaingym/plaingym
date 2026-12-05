@@ -10,6 +10,7 @@ import { FakeUploads } from '../../infra/storage/index.js';
 import { demoUploads } from '../uploads.js';
 import { websiteSeed } from './website.js';
 import { demoWebsite } from './flavours/bjj.js';
+import { demoFlavours } from './flavours/index.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-11-16T12:00:00Z');
 const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });
@@ -46,6 +47,39 @@ it('seeds bounded, gym-owned images and sample text once, publishes the site, an
   expect((await createSettingsService(options).get(other)).websiteEnabled).toBe(false);
   await expect(demoUploads(uploads).put(`${gymId}/website/logo/visitor.png`, new Uint8Array([1]), 'image/png'))
     .rejects.toMatchObject({ code: 'forbidden' });
+});
+
+it.each([...demoFlavours.values()])('gives a $id gym the country of its sample address, keeping its language and currency', async (flavour) => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const uploads = new FakeUploads(gymId, clock), options = { scope: db.forGym, clock, uploadsFor: async () => uploads };
+  const settings = createSettingsService(options), before = await settings.get(gymId);
+  expect(before.region).toBeNull();
+  await websiteSeed(options).run({ ...context(gymId), flavour });
+  expect(await settings.get(gymId)).toMatchObject({ region: flavour.website.address.country, address: flavour.website.address,
+    language: before.language, currency: before.currency, languageSwitcher: before.languageSwitcher });
+});
+
+it('leaves the country unset for a gym with its own address, and keeps a country already chosen', async () => {
+  const addressed = uuidv7(), chosen = uuidv7();
+  await factory('gyms', addressed); await factory('gyms', chosen);
+  const uploadsFor = async (gymId: string) => new FakeUploads(gymId, clock), options = { scope: db.forGym, clock, uploadsFor };
+  const settings = createSettingsService(options), step = websiteSeed(options);
+  await settings.update({ gymId: addressed, actor: { kind: 'system' } }, 'general',
+    { revision: (await settings.get(addressed)).revision, address: { city: 'Lisbon', country: 'PT' } });
+  const blank = await settings.get(chosen);
+  await settings.update({ gymId: chosen, actor: { kind: 'system' } }, 'language',
+    { revision: blank.revision, language: 'en', region: 'CA', currency: blank.currency, languageSwitcher: true });
+  await step.run(context(addressed)); await step.run(context(chosen));
+  expect((await settings.get(addressed)).region).toBeNull();
+  expect((await settings.get(chosen)).region).toBe('CA');
+});
+
+it('publishes the site of a gym whose stored language no pack lists, leaving its language and country', async () => {
+  const gymId = uuidv7(); await factory('gyms', gymId, { language: 'xx-YY' });
+  const uploads = new FakeUploads(gymId, clock), options = { scope: db.forGym, clock, uploadsFor: async () => uploads };
+  await websiteSeed(options).run(context(gymId));
+  expect(await createSettingsService(options).get(gymId))
+    .toMatchObject({ language: 'xx-YY', region: null, address: demoWebsite.address, websiteEnabled: true });
 });
 
 it('resumes after a failed logo upload without duplicating the completed photo or replacing edited content', async () => {

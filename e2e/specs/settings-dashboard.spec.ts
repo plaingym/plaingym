@@ -97,7 +97,9 @@ for (const width of [360, 1280]) test(`language and region with no country and a
   let stored = { ...settings, language: 'xx-YY', region: null as string | null };
   const saves: unknown[] = [];
   const others: Record<string, unknown> = { '/api/settings/integrations': integrations, '/api/website': publicSite, '/api/settings/integrations/google': google,
-    '/api/settings/go-live': { revision: 3, billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, items: [] } };
+    '/api/settings/go-live': { revision: 3, billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, items: [] },
+    '/api/dashboard': { generatedAt: '2026-11-01T12:00:00Z', hasRankedPrograms: false,
+      widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 12 }] } };
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
@@ -129,6 +131,19 @@ for (const width of [360, 1280]) test(`language and region with no country and a
   await expect.poll(() => saves).toEqual([{ revision: 3, language: 'en', region: null, currency: 'CAD', languageSwitcher: true }]);
   await expect(language).toHaveValue('en');
   await expect(form.getByLabel('Billing currency')).toHaveValue('CAD');
+  // With the country the only thing left, the dashboard says so and its link lands on this panel, below the settings above it.
+  await page.goto(gymOrigin + '/admin');
+  await expect(page.getByRole('heading', { name: 'Add your gym\'s country' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Get your gym ready' })).toHaveCount(0);
+  await accessibleThemes(page, info, 'dashboard-country-only-' + width);
+  await page.getByRole('link', { name: 'Choose your country', exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/settings#language-and-region$/);
+  await expect(form).toBeFocused();
+  const headerBottom = await page.locator('header').first().evaluate(header => header.getBoundingClientRect().bottom);
+  const title = form.getByRole('heading', { name: 'Language and region' });
+  await expect(title).toBeInViewport();
+  await expect.poll(async () => (await title.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(headerBottom);
+  await accessibleThemes(page, info, 'settings-language-region-from-dashboard-' + width);
 });
 
 test('settings and an empty dashboard in Brazilian Portuguese at 360px in both themes', async ({ page }, info) => {

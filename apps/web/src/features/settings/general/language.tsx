@@ -18,7 +18,10 @@ import { t } from '../../../lib/i18n.js';
 import { reloadPage } from '../../../lib/reload.js';
 import { LanguageOptions } from '../../account/language.js';
 import { SaveTimeoutError, useGymSettings } from '../gym-settings.js';
+import { useSectionHash } from '../section-hash.js';
 
+/** The panel's own link target, inside the general settings section: `/admin/settings#` and this. */
+const anchor = 'language-and-region';
 const say = (key: string, values?: Record<string, string>) => t('settings/language:' + key, values);
 const common = (key: string) => t('settings/settings:' + key);
 /** The repository's guide to fixing and adding translations. */
@@ -39,6 +42,8 @@ export function LanguageRegionForm() {
   // The fields start over after their own save or a reload; the message outlives them.
   const [saves, setSaves] = useState(0), [message, setMessage] = useState('');
   const shown = useMemo(() => message ? { kind: message === common('saved') ? 'status' as const : 'alert' as const, text: message } : null, [message]);
+  // The panel appears only once the settings are read, so a link to it is followed then.
+  useSectionHash(anchor, !!gym.settings);
   if (!gym.settings) return null;
   return <LanguageRegionFields key={gym.epoch + '-' + saves} settings={gym.settings} message={<FormMessage message={shown} />} setMessage={setMessage}
     onSaved={() => setSaves((count) => count + 1)} />;
@@ -80,7 +85,8 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
     } catch (error) { setMessage(common(error instanceof SaveTimeoutError ? 'timeout' : 'error')); }
     finally { setBusy(false); }
   }
-  return <form onSubmit={(event) => void save(event)} className="space-y-4 border-t border-border pt-6" aria-labelledby={id + '-title'}>
+  return <form id={anchor} tabIndex={-1} onSubmit={(event) => void save(event)} aria-labelledby={id + '-title'}
+    className="scroll-mt-2 space-y-4 border-t border-border pt-6 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
     <h3 id={id + '-title'} className="text-base font-semibold">{say('title')}</h3>
     <p className="text-sm text-muted-foreground">{say('help')}</p>
     {message}

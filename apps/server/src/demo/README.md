@@ -564,8 +564,9 @@ Runtime and shared composition use these exports:
   The website seed uploads a fictional academy photo (with the flavour's alt text) and logo through the trusted
   seed upload resolver, keeping existing images on retries. Once (`demo.website_published`) it
   fills in the flavour's tagline, about text, phone and email when the site's text is empty and the
-  flavour's address when the gym has none, and turns the public website on, so an owner who turns
-  it off later keeps it off. Visitor uploads remain disabled. `demoRequestGuard` sends
+  flavour's address when the gym has none (with that address's country, which sets the gym's
+  formats, when it has no country either; its language and currency stay), and turns the public
+  website on, so an owner who turns it off later keeps it off. Visitor uploads remain disabled. `demoRequestGuard` sends
   `X-Robots-Tag: noindex, nofollow` on every demo gym response, so search engines leave the
   fictional sites out even though their `robots.txt` allows crawling.
   Both sandbox creation and the seed CLI use this composition. Billing receives

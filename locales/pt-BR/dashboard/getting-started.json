@@ -2,6 +2,8 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Prepare sua academia",
   "help": "Comece por estes passos para receber seus primeiros alunos.",
+  "countryTitle": "Adicione o país da academia",
+  "countryOnlyHelp": "Sua academia ainda não tem um país. Escolha em Idioma e região, nos Dados da academia.",
   "country": "Escolha seu país",
   "countryHelp": "Defina o país da academia para o idioma, a moeda e o formato das datas.",
   "classes": "Adicionar aulas",

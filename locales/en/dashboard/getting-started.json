@@ -2,6 +2,8 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Get your gym ready",
   "help": "Start with these steps to welcome your first members.",
+  "countryTitle": "Add your gym's country",
+  "countryOnlyHelp": "Your gym has no country yet. Choose it under Language and region in Gym details.",
   "country": "Choose your country",
   "countryHelp": "Set your gym's country for its language, currency and date formats.",
   "classes": "Add classes",

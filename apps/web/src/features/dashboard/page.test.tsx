@@ -61,6 +61,18 @@ describe('dashboard page', () => {
     await waitFor(() => expect(api.GET).toHaveBeenCalledTimes(2));
     expect(registration.adminNav?.[0]?.enabled).toBe(true);
   });
+  it('titles the country item for an established gym only once the dashboard is read', async () => {
+    let answer!: (value: Awaited<ReturnType<typeof api.GET>>) => void;
+    vi.mocked(api.GET).mockReturnValue(new Promise(resolve => { answer = resolve; }) as ReturnType<typeof api.GET>);
+    start();
+    const link = () => screen.getByRole('link', { name: 'Choose your country' }).getAttribute('href');
+    // A new gym's first steps may still follow.
+    expect(screen.getByRole('heading', { name: 'Get your gym ready' })).toBeDefined();
+    expect(link()).toBe('/admin/settings#settingsSections.settings.general');
+    answer({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
+    expect(await screen.findByRole('heading', { name: 'Add your gym\'s country' })).toBeDefined();
+    expect(link()).toBe('/admin/settings#language-and-region');
+  });
   it('leaves the promotion widget out in a gym without a ranked program', async () => {
     vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: false, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
     start();

@@ -31,7 +31,7 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
     <PageHeader title={label('title')} description={query.data && <>{label('updated')}: <time dateTime={query.data.generatedAt}>{instantLabel(query.data.generatedAt, timezone)}</time></>}
       actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{label('refresh')}</Button>}/>
     {bootstrap && <GettingStarted gymId={gymId} roles={roles} region={bootstrap.gym.region}
-      newGym={!!query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0))}/>}
+      newGym={query.isPending ? undefined : !!query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0))}/>}
     {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : widgets.length === 0 ? <EmptyState title={label('empty')} description={label('emptyHelp')}/>
       : <DashboardWidgets timezone={timezone} widgets={widgets} roles={roles} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews]}/>}

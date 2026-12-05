@@ -62,7 +62,10 @@ describe('choosing the country on the dashboard', () => {
   const country = () => screen.queryByRole('link', { name: 'Choose your country' });
   it('offers it to a gym without a country, even once it has members, and links to the general settings', async () => {
     const view = start(['owner'], 'gym-a', { region: null, newGym: false });
-    expect(country()!.getAttribute('href')).toBe('/admin/settings#settingsSections.settings.general');
+    expect(screen.getByRole('heading', { name: 'Add your gym\'s country' })).toBeDefined();
+    expect(screen.getByText('Your gym has no country yet. Choose it under Language and region in Gym details.')).toBeDefined();
+    expect(screen.queryByText(/first members/)).toBeNull();
+    expect(country()!.getAttribute('href')).toBe('/admin/settings#language-and-region');
     expect(screen.queryByRole('link', { name: 'Add classes' })).toBeNull();
     // An upgraded gym's readiness isn't read just for the country.
     expect(api.GET).not.toHaveBeenCalled();
@@ -72,8 +75,18 @@ describe('choosing the country on the dashboard', () => {
   });
   it('shows beside the first steps of a new gym', async () => {
     start(['admin'], 'gym-a', { region: null });
+    // The title holds while the first steps are still being read.
+    expect(screen.getByRole('heading', { name: 'Get your gym ready' })).toBeDefined();
     expect(await screen.findByRole('link', { name: 'Add classes' })).toBeDefined();
-    expect(country()).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Get your gym ready' })).toBeDefined();
+    expect(screen.getByText('Start with these steps to welcome your first members.')).toBeDefined();
+    expect(country()!.getAttribute('href')).toBe('/admin/settings#settingsSections.settings.general');
+  });
+  it('is the only item for a gym with no active members whose roster is already filled', async () => {
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: checklist('ready') } as Awaited<ReturnType<typeof api.GET>>);
+    start(['owner'], 'gym-a', { region: null });
+    expect(await screen.findByRole('heading', { name: 'Add your gym\'s country' })).toBeDefined();
+    expect(country()!.getAttribute('href')).toBe('/admin/settings#language-and-region');
   });
   it.each<StaffRole[]>([['coach'], ['front_desk']])('is not offered to %s, who can\'t change it', (role) => {
     start([role], 'gym-a', { region: null, newGym: false });

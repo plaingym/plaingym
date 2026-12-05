@@ -12,11 +12,13 @@ const needsMembers = (checklist: { items: { id: string; status: string }[] } | u
 /**
  * The first steps for a gym: its country while it has none (an upgraded gym, or one created without the wizard), for
  * those who can change it; and, while the gym has no active members (`newGym`), adding classes, plans and members. The
- * existing readiness read includes all members, including inactive members absent from the active count.
+ * existing readiness read includes all members, including inactive members absent from the active count. With the
+ * country as the only item, the panel is titled for it and links to the settings' language and region panel.
+ * `newGym` is undefined while the dashboard is still being read.
  */
-export function GettingStarted({ gymId, roles, region, newGym }: { gymId: string; roles: readonly StaffRole[]; region: string | undefined; newGym: boolean }) {
+export function GettingStarted({ gymId, roles, region, newGym }: { gymId: string; roles: readonly StaffRole[]; region: string | undefined; newGym: boolean | undefined }) {
   const chooseCountry = !region && canStaff(roles, 'settings.manage');
-  const allowed = newGym && canStaff(roles, 'go_live.manage');
+  const allowed = !!newGym && canStaff(roles, 'go_live.manage');
   const query = useQuery({ queryKey: ['dashboard-getting-started', gymId, [...roles].sort()], enabled: allowed,
     queryFn: async ({ signal }) => {
       const result = await api.GET('/api/settings/go-live', { signal, cache: 'no-store' });
@@ -26,12 +28,14 @@ export function GettingStarted({ gymId, roles, region, newGym }: { gymId: string
     }, refetchInterval: (current) => needsMembers(current.state.data) ? 60_000 : false });
   const steps = allowed && !query.isError && needsMembers(query.data);
   if (!chooseCountry && !steps) return null;
+  // While the dashboard or the readiness read is still out, the first steps may follow: the panel doesn't change its title twice.
+  const countryOnly = !steps && newGym !== undefined && !(allowed && query.isPending);
   const link = (href: string, key: string) => <a href={href} className="inline-flex min-h-11 items-center rounded-md font-medium underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{text(key)}</a>;
   return <section aria-labelledby="getting-started-title" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 sm:p-6">
-    <h2 id="getting-started-title" className="text-lg font-semibold">{text('title')}</h2>
-    <p className="text-sm text-muted-foreground">{text('help')}</p>
+    <h2 id="getting-started-title" className="text-lg font-semibold">{text(countryOnly ? 'countryTitle' : 'title')}</h2>
+    <p className="text-sm text-muted-foreground">{text(countryOnly ? 'countryOnlyHelp' : 'help')}</p>
     <ul className="grid min-w-0 gap-3 sm:grid-cols-2">
-      {chooseCountry && <li>{link('/admin/settings#settingsSections.settings.general', 'country')}<p className="text-sm text-muted-foreground">{text('countryHelp')}</p></li>}
+      {chooseCountry && <li>{link('/admin/settings#' + (countryOnly ? 'language-and-region' : 'settingsSections.settings.general'), 'country')}<p className="text-sm text-muted-foreground">{text('countryHelp')}</p></li>}
       {steps && <>
         {canStaff(roles, 'schedule.manage') && <li>{link('/admin/schedule', 'classes')}<p className="text-sm text-muted-foreground">{text('classesHelp')}</p></li>}
         {canStaff(roles, 'plans.manage') && <li>{link('/admin/billing/plans', 'plans')}<p className="text-sm text-muted-foreground">{text('plansHelp')}</p></li>}

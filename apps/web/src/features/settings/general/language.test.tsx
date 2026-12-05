@@ -59,6 +59,15 @@ describe('Settings → General → Language and region', () => {
     expect(form.getByText(/machine translated/)).toBeDefined();
     expect(form.getByRole('link', { name: 'read the translation guide' }).getAttribute('href')).toBe(translationGuideUrl);
   });
+  it('is a link target of its own, brought into view and focused once the settings are read', async () => {
+    window.history.replaceState(null, '', '/admin/settings#language-and-region');
+    try {
+      await panel(upgraded);
+      const target = screen.getByRole('form', { name: 'Language and region' });
+      expect(target.id).toBe('language-and-region');
+      await vi.waitFor(() => expect(document.activeElement).toBe(target));
+    } finally { window.history.replaceState(null, '', '/'); }
+  });
   it('fills Brazil\'s language and currency, saves them with the gym revision and starts the page again in Portuguese', async () => {
     const form = await panel(upgraded);
     await pick(form, 'brazil', 'Brazil (Brasil)');

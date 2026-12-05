@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 import { auditEvents, forGym, writeAudit } from '@plaingym/db';
+import { updateLanguageSettingsRequestSchema } from '@plaingym/shared/contracts';
 import { demoWebsiteLogoUrl, demoWebsitePhotoUrl } from '../../assets.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { createSettingsService } from '../../areas/settings/settings.js';
@@ -13,8 +14,8 @@ export const websitePublished = 'demo.website_published';
 
 /**
  * The flavour's website text and contact details. Uses only the trusted seed upload resolver, never the visitor upload allowance. Once, it also fills in the site's empty
- * text and the gym's empty address and turns the website on, so the demo shows the public site; an owner's later
- * changes, including turning it off, are kept on a retry.
+ * text and the gym's empty address (with that address's country, for a gym that has none) and turns the website on,
+ * so the demo shows the public site; an owner's later changes, including turning it off, are kept on a retry.
  */
 export function websiteSeed(options: WebsiteOptions): SeedStep {
   return { id: 'website', kind: 'flavour', async run(context) {
@@ -40,8 +41,16 @@ export function websiteSeed(options: WebsiteOptions): SeedStep {
         phone: current.phone ?? demoWebsite.phone, email: current.email ?? demoWebsite.email, primaryColor: current.primaryColor, photos: current.photos });
     const settings = createSettingsService({ scope, clock }), gym = await settings.get(context.gymId);
     const noAddress = !Object.values(gym.address).some(Boolean);
+    let { revision } = gym;
+    // The sample address brings its country. It is saved first, so a retry between the two saves still finds the address
+    // empty. A gym with its own address or country keeps what it has, and so does one whose stored language no shipped
+    // pack lists: the save takes only a listed one, and the language isn't the seed's to change.
+    const language = updateLanguageSettingsRequestSchema.shape.language.safeParse(gym.language);
+    if (noAddress && !gym.region && language.success)
+      ({ revision } = await settings.update(actor, 'language', { revision, region: demoWebsite.address.country,
+        language: language.data, currency: gym.currency, languageSwitcher: gym.languageSwitcher! }));
     if (!gym.websiteEnabled || noAddress)
-      await settings.update(actor, 'general', { revision: gym.revision, websiteEnabled: true, ...(noAddress ? { address: demoWebsite.address } : {}) });
+      await settings.update(actor, 'general', { revision, websiteEnabled: true, ...(noAddress ? { address: demoWebsite.address } : {}) });
     await scope(context.gymId, tx => writeAudit(tx, { gymId: context.gymId, actorKind: 'system', action: websitePublished,
       targetType: 'gym', targetId: context.gymId, after: { websiteEnabled: true }, occurredAt: clock.now() }));
   } };
