@@ -10,11 +10,14 @@ import { createAttendanceQueries } from '../../../areas/attendance/attendance.js
 import { createPromotionCriteria } from '../../../areas/ranks/criteria.js';
 import { loadContentPacks } from '../../../areas/ranks/packs.loader.js';
 import { createRanksService } from '../../../areas/ranks/ranks.service.js';
+import { TestClock } from '../../../core/clock.js';
 import { day, matHarness, widget } from '../mat.fixture.test-helper.js';
 import { memberKey } from '../members.js';
 import { portalFixture, studentRows } from '../portal.fixture.test-helper.js';
 import { demoStudent, studentClassesPerWeek, waitlistFillers } from '../portal.js';
 import { expectValidFlavour } from './flavour.test-helper.js';
+import { classPrograms } from './index.js';
+import { type BeginnersClass, expectBeginnersAttendance } from './rankless-seed.test-helper.js';
 import type { DemoFlavour, DemoPromotion } from './types.js';
 
 /** The sample members the readiness screen shows, in every flavour with ranks. */
@@ -27,12 +30,19 @@ const sorted = (values: readonly string[]) => [...values].sort();
 
 /**
  * The tests of a flavour with ranks, named by its file: it resolves against its content pack, and a sandbox of it,
- * seeded the way the demo seeds one, holds its classes, ranks and timers and lines up with the default academy.
+ * seeded the way the demo seeds one, holds its classes, ranks and timers and lines up with the default academy. Its
+ * beginners' class is in the pack's fundamentals program and in the adult program. `crowded` is a seeding time at which
+ * the pick of visits, taken as it falls, gives an adult enough beginners' classes for a first grade.
  */
-export function rankFlavourTests(flavour: DemoFlavour, file: string) {
+export function rankFlavourTests(flavour: DemoFlavour, file: string, beginners: BeginnersClass, crowded: string) {
   const db = useTestDatabase();
   const { dashboard } = matHarness(db);
   const pack = async () => (await loadContentPacks()).find((item) => item.id === flavour.pack)!;
+  /** The names on the readiness screen. */
+  const ready = async (gymId: string, clock: TestClock) => {
+    const view = await dashboard(clock).get({ gymId, roles: ['owner'], clock });
+    return sorted(widget(view.data.widgets, 'promotion_ready').members.map(memberKey));
+  };
 
   /** Every row a gym owns, and the gym's own, as text without the random columns. */
   async function gymText(gymId: string) {
@@ -83,12 +93,16 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string) {
     expect(rows.gym.name).toBe(flavour.gymName);
 
     const named = <Row extends { id: string }>(list: readonly Row[], id: string | null) => list.find((row) => row.id === id)!;
-    const schedule = rows.templates.map((row) => [row.name, row.weekday, row.localStartTime.slice(0, 5),
-      named(rows.programs, rows.templatePrograms.find((item) => item.templateId === row.id)!.programId).name,
+    const programsOf = (templateId: string) => sorted(rows.templatePrograms.filter((item) => item.templateId === templateId)
+      .map((item) => named(rows.programs, item.programId).name));
+    const schedule = rows.templates.map((row) => [row.name, row.weekday, row.localStartTime.slice(0, 5), programsOf(row.id).join(', '),
       sorted(rows.templateTags.filter((item) => item.templateId === row.id).map((item) => named(rows.tags, item.tagId).name)).join(', '),
       row.coachId ? named(rows.profiles, row.coachId).displayName : null].join('|'));
     expect(sorted(schedule)).toEqual(sorted(flavour.templates.flatMap((item) => item.weekdays.map((weekday) =>
-      [item.name, weekday, item.time, flavour.programs[item.track], sorted(item.tags).join(', '), item.coach].join('|')))));
+      [item.name, weekday, item.time, sorted(classPrograms(flavour, item)).join(', '), sorted(item.tags).join(', '), item.coach].join('|')))));
+    const beginnersRows = rows.templates.filter((row) => row.name === beginners.name);
+    expect(beginnersRows).toHaveLength(3);
+    for (const row of beginnersRows) expect(programsOf(row.id)).toEqual(sorted([beginners.program, flavour.programs.adult]));
     expect(rows.cancelled.map((row) => row.name)).toEqual([flavour.cancelledClass]);
     expect(rows.covers).toHaveLength(flavour.covers.length);
 
@@ -100,12 +114,8 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string) {
     for (const [name, promotions] of Object.entries(history)) expect(held.get(name), name).toEqual(promotions);
     expect(rows.promotions).toHaveLength(Object.values(history).flat().length);
 
-    const ready = async (id: string) => {
-      const view = await dashboard(f.clock).get({ gymId: id, roles: ['owner'], clock: f.clock });
-      return sorted(widget(view.data.widgets, 'promotion_ready').members.map(memberKey));
-    };
-    expect(await ready(academy)).toEqual(readyMembers);
-    expect(await ready(gymId)).toEqual(readyMembers);
+    expect(await ready(academy, f.clock)).toEqual(readyMembers);
+    expect(await ready(gymId, f.clock)).toEqual(readyMembers);
 
     // The student is part of the way to the next grade.
     const own = await studentRows(db, gymId), adult = rows.programs.find((row) => row.name === flavour.programs.adult)!;
@@ -114,9 +124,11 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string) {
       .memberProgress(gymId, { memberId: own.member.id, dateOfBirth: own.member.dateOfBirth, createdAt: own.member.createdAt,
         history: own.promotions, attendedProgramIds: [adult.id], attendanceScope: { kind: 'gym', gymId } });
     expect(progress.programs.map((row) => row.id)).toEqual([adult.id]);
+    if (!flavour.ranks) throw new Error(`${file} has no ranks`);
     expect(progress.criteria).toContainEqual(expect.objectContaining({ criterionId: 'classes-since-promotion',
       current: 4 * studentClassesPerWeek, required: flavour.criteria.adult.classes, eligible: false }));
     expect(4 * studentClassesPerWeek).toBeLessThan(flavour.criteria.adult.classes);
+    await expectBeginnersAttendance(db, gymId, beginners.name);
     const [waiting] = own.bookings.filter((row) => row.booking.status === 'waitlisted');
     expect(waiting).toMatchObject({ booking: { waitlistPosition: 1 }, session: { name: flavour.student.waitlistClass, capacity: waitlistFillers.length } });
 
@@ -128,4 +140,11 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string) {
     expect((await gymText(academy)).some((row) => defaultWords.test(row))).toBe(true);
     expect((await gymText(gymId)).filter((row) => defaultWords.test(row))).toEqual([]);
   }, 180_000);
+
+  it('keeps the same members ready on a date whose pick favours the beginners\' class', async () => {
+    const f = portalFixture(db, true, new TestClock(crowded));
+    const { gymId } = await f.service.reserve(undefined, undefined, file);
+    await f.service.prepare(gymId);
+    expect(await ready(gymId, f.clock)).toEqual(readyMembers);
+  }, 120_000);
 }

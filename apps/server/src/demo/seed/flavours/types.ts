@@ -2,7 +2,7 @@
 import type { ClassKind, CreateRoundTimerRequest } from '@plaingym/shared/contracts';
 import type { DemoCoach } from '../members.js';
 
-/** The adult program and the kids (or teen) program; every sample member trains in one of them. */
+/** The adult classes and the kids (or teen) classes; every sample member trains in one of the two. */
 export type DemoTrack = 'adult' | 'kids';
 /** Rank name, sub-rank, and days ago. */
 export type DemoPromotion = readonly [rank: string, subRank: number, daysAgo: number];
@@ -15,6 +15,11 @@ export interface DemoClassTemplate {
   /** Class tags of the flavour's content pack. */
   readonly tags: readonly string[];
   readonly coach: DemoCoach | null; readonly capacity: number | null; readonly kind: ClassKind;
+  /**
+   * The pack programs the class belongs to, where its track's program alone doesn't fit: a beginners' class in the
+   * pack's fundamentals program (and, with ranks, in the adult program too, so its visits count toward those grades).
+   */
+  readonly programs?: readonly string[];
 }
 /**
  * Who asks, who takes the class and how, for one class of the schedule. `asks` is the login that asks: the class's own
@@ -32,21 +37,28 @@ export interface DemoCover {
  * A flavour is one file in this folder that exports it as `flavour`, with `id` equal to the file name; the folder's
  * generated list (`flavours.gen.ts`, written by `pnpm generate`) picks it up.
  */
-export interface DemoFlavour {
+export type DemoFlavour = DemoFlavourContent & (
+  | {
+    /** Whether the pack has ranks. Without them the seed sets no promotion criteria and records no promotions. */
+    readonly ranks: true;
+    /**
+     * Promotion criteria set on each rank that has none: classes since the last promotion and days at the rank. With
+     * `perRank`, both grow with the rank's place in its system (the first rank once, the second twice, and so on).
+     */
+    readonly criteria: Readonly<Record<DemoTrack, { readonly classes: number; readonly days: number; readonly perRank: boolean }>>;
+  }
+  | { readonly ranks: false; readonly criteria?: never }
+);
+
+/** What every flavour holds, with ranks or without. */
+interface DemoFlavourContent {
   readonly id: string;
   /** The content pack the foundation step applies (`packs/<pack>`). */
   readonly pack: string;
   /** The name a sandbox of this flavour gets. */
   readonly gymName: string;
-  /** Whether the pack has ranks. Without them the seed sets no promotion criteria and records no promotions. */
-  readonly ranks: boolean;
-  /** Program names, from the pack. */
+  /** Each track's program, by its name in the pack. */
   readonly programs: Readonly<Record<DemoTrack, string>>;
-  /**
-   * Promotion criteria set on each rank that has none: classes since the last promotion and days at the rank. With
-   * `perRank`, both grow with the rank's place in its system (the first rank once, the second twice, and so on).
-   */
-  readonly criteria: Readonly<Record<DemoTrack, { readonly classes: number; readonly days: number; readonly perRank: boolean }>>;
   /** The weekly schedule, about fifteen classes and an open session. */
   readonly templates: readonly DemoClassTemplate[];
   /** A class whose next upcoming session the seed cancels. */

@@ -9,7 +9,8 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Kihon'], 'Jordan Lee', { capacity: 24 }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Kihon'], 'Jordan Lee',
+    { capacity: 24, programs: ['Karate Fundamentals', 'Karate All Levels'] }),
   template('Kata All Levels', [1, 3], '12:00', 60, 'adult', ['Kata'], 'Sam Okafor'),
   template('Karate All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Kihon', 'Kata'], 'Ana Ribeiro', { capacity: 30 }),
   template('Competition Kumite', [2, 4], '19:30', 60, 'adult', ['Kumite'], 'Sam Okafor'),
@@ -69,15 +70,16 @@ export const flavour: DemoFlavour = {
     { name: 'Fundamentals', coach: 'Jordan Lee', past: true, asks: 'coach', note: 'Family wedding out of town.', taken: 'Ana Ribeiro' },
     { name: 'Kids Karate', coach: 'Priya Nair', past: true, asks: 'owner', note: 'Priya is at a coaching seminar.', taken: 'Jordan Lee' },
     { name: 'Kata All Levels', coach: 'Sam Okafor', past: true, asks: 'owner', note: 'Sam is off sick.', swapped: 'Priya Nair' },
-    { name: 'Kata All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is competing this weekend. Can someone take Kata?' },
+    { name: 'Kata All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is away at a competition. Can someone take Kata?' },
     { name: 'Fundamentals', coach: 'Jordan Lee', past: false, asks: 'coach', note: 'Dentist appointment that morning.' },
     { name: 'Karate All Levels', coach: 'Ana Ribeiro', past: false, asks: 'owner', note: 'Travelling to a referee course.', taken: 'Jordan Lee' },
   ],
   // Fictional text and contact details; the address and phone are sample values, the email uses the reserved `.invalid` domain.
   website: {
     tagline: 'Friendly karate for adults and kids, beginners always welcome.',
-    about: 'This is a sample gym for trying PlainGym. Classes run every weekday morning, lunchtime and evening, '
-      + 'with kids classes after school and on Saturday mornings. Your first class is free: book a trial and borrow a uniform.',
+    about: 'This is a sample gym for trying PlainGym. Classes run Monday, Wednesday and Friday mornings, Monday and '
+      + 'Wednesday lunchtimes and Monday to Thursday evenings, with kids classes after school and on Saturday mornings. '
+      + 'Your first class is free: book a trial and borrow a uniform.',
     photoAlt: 'Sunlit training mats in a sample karate dojo',
     phone: '555-0100', email: 'hello@example.invalid',
     address: { line1: '120 Sample Street', city: 'Riverside', region: 'CA', postalCode: '90000', country: 'US' },

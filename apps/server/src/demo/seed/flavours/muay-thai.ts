@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import pack from '../../../../../../packs/muay-thai.json' with { type: 'json' };
+import { presetTimers } from '../pack-timers.js';
 import type { DemoClassTemplate, DemoFlavour } from './types.js';
 
 /** A Muay Thai gym. Its content pack has no rank system, so it has no promotion criteria and no promotions. */
@@ -7,7 +9,8 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open gym each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Pad Work'], 'Jordan Lee', { capacity: 24 }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Pad Work'], 'Jordan Lee',
+    { capacity: 24, programs: ['Muay Thai Fundamentals'] }),
   template('Lunchtime Pads and Bags', [1, 3], '12:00', 60, 'adult', ['Pad Work', 'Bag Work'], 'Sam Okafor'),
   template('Muay Thai All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Pad Work', 'Clinch'], 'Ana Ribeiro', { capacity: 30 }),
   template('Technical Sparring', [2, 4], '19:30', 60, 'adult', ['Sparring'], 'Sam Okafor'),
@@ -23,8 +26,6 @@ export const flavour: DemoFlavour = {
   ranks: false,
   // The pack has no program for children: the kids classes belong to its fundamentals program.
   programs: { adult: 'Muay Thai All Levels', kids: 'Muay Thai Fundamentals' },
-  // Without ranks there is nothing to set criteria on; the seed reads none of these.
-  criteria: { adult: { classes: 0, days: 0, perRank: false }, kids: { classes: 0, days: 0, perRank: false } },
   templates,
   cancelledClass: 'Technical Sparring',
   promotions: {},
@@ -40,14 +41,15 @@ export const flavour: DemoFlavour = {
     { name: 'Kids Muay Thai', coach: 'Priya Nair', past: true, asks: 'owner', note: 'Priya is at a coaching seminar.', taken: 'Jordan Lee' },
     { name: 'Lunchtime Pads and Bags', coach: 'Sam Okafor', past: true, asks: 'owner', note: 'Sam is off sick.', swapped: 'Priya Nair' },
     { name: 'Lunchtime Pads and Bags', coach: 'Sam Okafor', past: false, asks: 'owner',
-      note: 'Sam is cornering a fighter this weekend. Can someone take lunchtime pads?' },
+      note: 'Sam is away at a competition. Can someone take lunchtime pads?' },
     { name: 'Fundamentals', coach: 'Jordan Lee', past: false, asks: 'coach', note: 'Dentist appointment that morning.' },
     { name: 'Muay Thai All Levels', coach: 'Ana Ribeiro', past: false, asks: 'owner', note: 'Travelling to a coaching course.', taken: 'Jordan Lee' },
   ],
   website: {
     tagline: 'Friendly Muay Thai for adults and kids, beginners always welcome.',
-    about: 'This is a sample gym for trying PlainGym. Classes run every weekday morning, lunchtime and evening, '
-      + 'with kids classes after school and on Saturday mornings. Your first class is free: book a trial and borrow a pair of gloves.',
+    about: 'This is a sample gym for trying PlainGym. Classes run Monday, Wednesday and Friday mornings, Monday and '
+      + 'Wednesday lunchtimes and Monday to Thursday evenings, with kids classes after school and on Saturday mornings. '
+      + 'Your first class is free: book a trial and borrow a pair of gloves.',
     photoAlt: 'Sunlit training mats in a sample martial arts academy',
     phone: '555-0100', email: 'hello@example.invalid',
     address: { line1: '120 Sample Street', city: 'Riverside', region: 'CA', postalCode: '90000', country: 'US' },
@@ -55,7 +57,7 @@ export const flavour: DemoFlavour = {
   privateLessons: ['A short one-to-one session on pads for one combination or question.', 'A full hour one-to-one with a coach, at your pace.'],
   // The pack's round preset, and intervals for conditioning.
   timers: [
-    { name: 'Muay Thai rounds', rounds: 5, roundSeconds: 180, restSeconds: 120, prepSeconds: 10, warningSeconds: 10 },
+    ...presetTimers(pack, [{ preset: 'Rounds', name: 'Muay Thai rounds' }]),
     { name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 10, warningSeconds: 0 },
   ],
   creed: {

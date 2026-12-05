@@ -10,7 +10,7 @@ import { createPromotionCriteria } from '../../areas/ranks/criteria.js';
 import { createRanksService } from '../../areas/ranks/ranks.service.js';
 import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { createStaffProfileService } from '../../areas/staff/profiles.js';
-import { flavourOf } from './flavours/index.js';
+import { classPrograms, flavourOf } from './flavours/index.js';
 import type { DemoTrack } from './flavours/types.js';
 import { day, findDemoMembers, inBatches, settableClock } from './members.js';
 import type { SeedStep } from './index.js';
@@ -65,11 +65,12 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     const schedule = createScheduleService({ scope, clock: fixed });
     const programs = (await ranks.listPrograms(gymId, page)).data;
     // Programs and class tags come from the flavour's content pack, applied by the foundation step.
-    const program = (track: DemoTrack): Program => {
-      const found = programs.find((row) => row.name === flavour.programs[track]);
-      if (!found || (flavour.ranks && !found.rankSystemId)) throw new Error(`Demo seed requires the "${flavour.programs[track]}" program`);
+    const programNamed = (name: string): Program => {
+      const found = programs.find((row) => row.name === name);
+      if (!found || (flavour.ranks && !found.rankSystemId)) throw new Error(`Demo seed requires the "${name}" program`);
       return found;
     };
+    const program = (track: DemoTrack) => programNamed(flavour.programs[track]);
     const rankLists = new Map<string, Awaited<ReturnType<typeof ranks.listRanks>>['data']>();
     if (flavour.ranks) for (const track of ['adult', 'kids'] as const) {
       const system = program(track).rankSystemId!;
@@ -93,7 +94,7 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
       if (existing.some((row) => row.name === item.name && row.weekday === weekday && row.localStartTime === item.time)) continue;
       await schedule.createTemplate(actor, { name: item.name, weekday, localStartTime: item.time, durationMinutes: item.minutes,
         coachId: (item.coach && coaches.get(item.coach)) || null, capacity: item.capacity, notes: null, kind: item.kind,
-        programIds: [program(item.track).id], tagIds: item.tags.flatMap((name) => tags.get(name) ?? []) });
+        programIds: classPrograms(flavour, item).map((name) => programNamed(name).id), tagIds: item.tags.flatMap((name) => tags.get(name) ?? []) });
     }
     // Materializing from a past clock generates the history through the same job code as future sessions.
     const start = now.getTime() - historyWeeks * week;
@@ -120,21 +121,35 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
       }
     });
 
-    const names = new Set(flavour.templates.map((item) => item.name));
-    const past = sessions.filter((row) => names.has(row.name) && row.status === 'scheduled' && Date.parse(row.startsAt) < now.getTime());
-    await inBatches(roster, async ({ name, profile, member, track }) => {
+    // Members train by their class's track, not its programs, so they attend the same classes in every flavour.
+    const trackOf = new Map(flavour.templates.map((item) => [item.name, item.track]));
+    const past = sessions.filter((row) => trackOf.has(row.name) && row.status === 'scheduled' && Date.parse(row.startsAt) < now.getTime());
+    // A class in two programs counts toward the grades of both.
+    const twoPrograms = new Set(flavour.templates.filter((item) => (item.programs?.length ?? 0) > 1).map((item) => item.name));
+    await inBatches(roster, async ({ name, profile, member }) => {
       // Each visit is recorded at its check-in time, so attendance rows and audits carry history dates.
       const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at });
       // Weeks shift with the clock, so a rerun leaves members who already have history alone.
       if ((await attendance.list(gymId, { memberId: member.id, limit: 1, offset: 0 })).pagination.total) return;
       const from = Date.parse(member.createdAt), until = now.getTime() - (profile.lastSeenDaysAgo ?? 0) * day;
-      const open = (row: ClassSession) => Date.parse(row.startsAt) >= from && Date.parse(row.startsAt) <= until && row.programIds.includes(track.id);
+      const open = (row: ClassSession) => Date.parse(row.startsAt) >= from && Date.parse(row.startsAt) <= until && trackOf.get(row.name) === profile.track;
       const weeks = new Map<number, ClassSession[]>();
       for (const row of past.filter((item) => open(item) && item.kind === 'class')) {
         const index = Math.floor((now.getTime() - Date.parse(row.startsAt)) / week);
         weeks.set(index, [...weeks.get(index) ?? [], row]);
       }
-      const visits = [...weeks.values()].flatMap((rows) => rows.sort((a, b) => hash(name + a.startsAt + a.name) - hash(name + b.startsAt + b.name)).slice(0, profile.perWeek));
+      // A member visits a class in two programs fewer times than a first grade asks for, another class taking its place,
+      // so the same members are ready for promotion on whatever date the gym is seeded.
+      let spare = (flavour.criteria?.[profile.track].classes ?? 0) - 1;
+      const visits = [...weeks.values()].flatMap((rows) => {
+        const picked: ClassSession[] = [];
+        for (const row of rows.sort((a, b) => hash(name + a.startsAt + a.name) - hash(name + b.startsAt + b.name))) {
+          if (picked.length === profile.perWeek) break;
+          if (twoPrograms.has(row.name) && spare-- <= 0) continue;
+          picked.push(row);
+        }
+        return picked;
+      });
       if (profile.openMat) visits.push(...past.filter((item) => open(item) && item.kind === 'open_mat'));
       for (const session of visits) {
         const seed = hash(name + session.startsAt + session.name);

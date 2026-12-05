@@ -26,5 +26,5 @@ it('has a teen class in place of kids classes, and gym rules as its text documen
 it("seeds a sandbox with no rank rows, the households' children members of the teen class", { timeout: 120_000 }, async () => {
   // Every child of the sample households attends Teen Strength and no other class (checked by the helper).
   expect(demoChildren.length).toBeGreaterThan(0);
-  await expectRanklessSandbox(db, flavour);
+  await expectRanklessSandbox(db, flavour, { name: 'Foundations', program: 'Fitness Foundations' });
 });
