@@ -24,10 +24,9 @@ import { clock as defaultClock, type Clock } from '../core/clock.js';
 import { defaultSourceUrl } from '../core/source-link.js';
 import { readPublicStylesheet } from '../public/pages/pages.routes.js';
 import { createLandingAssets, type readLandingAsset } from './landing.assets.js';
-import { demoLandingDirectives, demoLandingPage, menuScriptSource } from './landing.page.js';
+import { demoLandingDirectives, demoLandingPage, menuScriptSource, productScreenFiles } from './landing.page.js';
 import screenshots from './screenshots.json' with { type: 'json' };
 
-const screenshotFiles = new Set(Object.values(screenshots).flatMap(shot => [...shot.light, ...shot.dark]));
 const landingAssets = createLandingAssets();
 /** The start page's leaderboard picture in each theme and pixel density. */
 export const leaderboardPictureVariants = ['light-1x', 'light-2x', 'dark-1x', 'dark-2x'] as const;
@@ -213,7 +212,7 @@ export function createDemoRoutes(service: DemoService, options: {
           const file = c.req.param('file');
           const css = /^landing-[a-f0-9]{16}\.css$/.test(file);
           const script = /^landing-menu-[a-f0-9]{16}\.js$/.test(file);
-          if (!css && !script && !screenshotFiles.has(file)) return c.notFound();
+          if (!css && !script && !productScreenFiles.has(file)) return c.notFound();
           const loadHashed = css ? assets.stylesheet : script ? assets.menuScript : undefined;
           await authorize({ kind: 'public' })(c, async () => {
             const hashed = await loadHashed?.();

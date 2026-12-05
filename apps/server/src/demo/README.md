@@ -53,7 +53,10 @@ Refresh images with the manual command in
 The entry host has no gym or account, so the product page reads in a listed language
 named in `?lang=` (kept in the `lang` cookie), else the cookie's, else English; footer
 links switch between the languages, and **Try the demo** carries the choice to the
-showcase in `?lang=`, as the demo's copy controls do to a new copy. The demo's seeded
+showcase in `?lang=`, as the demo's copy controls do to a new copy.
+Its screenshots are in the page's language too: `screenshots.json` lists the English set,
+`screenshots.localized.json` each other maintained language's own set of the same screens,
+and a language with no set shows the English ones. The demo's seeded
 gym stays English; its screens, refusals and messages to visitors follow their
 language, and the demo menu offers the choice.
 An old entry-host `/demo` link redirects to `/`. Gym hosts keep their own roots
@@ -295,7 +298,7 @@ others: a picture of its podium with the sample members' avatars, its link (and,
 private copy, a QR code of it), a line on member photos and the board styles, a link to
 the board in each style, and
 where the student turns their photo on the board off (**Household**, **Stop showing my
-photo**; on the showcase, in their own copy). The picture is the product page's gym displays screenshot, served
+photo**; on the showcase, in their own copy). The picture is the product page's English gym displays screenshot, served
 on the sandbox's own host by `GET /api/demo/leaderboard-picture/{variant}` (`light-1x`,
 `light-2x`, `dark-1x`, `dark-2x`; 404 outside demo mode and outside an active demo gym).
 The **Gym screens** step then offers the display's first page, **Creed or rules** (the

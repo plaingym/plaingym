@@ -17,7 +17,8 @@ after it was created. The read-only showcase has no deletion notice. The product
 page explains the private copy's lifetime without showing a specific deletion time.
 Its eleven feature sections, [gym displays](gym-displays.md) among them, include
 seeded screenshots in both color schemes and densities, with native popovers and
-full-size links. After them, the page shows
+full-size links. The screenshots are in the page's language, or in English in a
+language that has no set of its own. After them, the page shows
 what a gym pays (Stripe's card fees and Twilio's text prices, paid to them directly)
 and a summary of how PlainGym protects members' data. All assets come from the entry
 host. A small script closes the phone menu after a visitor follows one of its links.

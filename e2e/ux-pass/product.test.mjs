@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { productOverlay } from './product-stack.mjs';
-import { captureClockInstant, captureFlavour, flavourIds } from './product.mjs';
+import { captureClockInstant, captureOptions, flavourIds, maintainedLanguages } from './product.mjs';
 
 test('the flavours are the seed folder\'s flavour files', () => {
   const ids = flavourIds();
@@ -20,31 +20,59 @@ test('the flavours are the seed folder\'s flavour files', () => {
   for (const id of ids) assert.match(readFileSync(new URL(`${id}.ts`, folder), 'utf8'), /^export const flavour\b/m, id);
 });
 
-test('the capture takes no argument or one known flavour', () => {
-  assert.equal(captureFlavour([]), undefined);
-  assert.equal(captureFlavour(['--flavour', 'judo']), 'judo');
+test('the maintained languages are the packs the list marks, English first', () => {
+  const { languages } = JSON.parse(readFileSync(new URL('../../locales/languages.json', import.meta.url), 'utf8'));
+  const maintained = maintainedLanguages();
+  assert.deepEqual(maintained, languages.filter(language => language.maintained).map(language => language.tag));
+  assert.equal(maintained[0], 'en');
+  assert.ok(maintained.includes('pt-BR'));
+});
+
+test('without an argument the capture pictures every maintained language, with no flavour', () => {
+  assert.deepEqual(captureOptions([]), { flavour: undefined, languages: maintainedLanguages() });
+});
+
+test('the capture takes one known flavour and one maintained language, in either order', () => {
+  assert.deepEqual(captureOptions(['--flavour', 'judo']), { flavour: 'judo', languages: maintainedLanguages() });
+  assert.deepEqual(captureOptions(['--language', 'pt-BR']), { flavour: undefined, languages: ['pt-BR'] });
+  assert.deepEqual(captureOptions(['--language', 'en']), { flavour: undefined, languages: ['en'] });
+  for (const args of [['--flavour', 'judo', '--language', 'pt-BR'], ['--language', 'pt-BR', '--flavour', 'judo']]) {
+    assert.deepEqual(captureOptions(args), { flavour: 'judo', languages: ['pt-BR'] }, args.join(' '));
+  }
 });
 
 test('an unknown or missing flavour is refused with the list', () => {
   const list = `Known flavours: ${flavourIds().join(', ')}`;
   for (const args of [['--flavour', 'nope'], ['--flavour', '../judo'], ['--flavour']]) {
-    assert.throws(() => captureFlavour(args), error => error.message.includes(list), args.join(' '));
+    assert.throws(() => captureOptions(args), error => error.message.includes(list), args.join(' '));
+  }
+});
+
+test('an unknown or missing language is refused with the list', () => {
+  const list = `Known languages: ${maintainedLanguages().join(', ')}`;
+  for (const args of [['--language', 'fr'], ['--language', 'pt-br'], ['--language', '../en'], ['--language'], ['--flavour', 'judo', '--language', 'xx']]) {
+    assert.throws(() => captureOptions(args), error => error.message.includes(list), args.join(' '));
   }
 });
 
 test('any other argument is refused', () => {
-  for (const args of [['--flavor', 'judo'], ['judo'], ['--flavour', 'judo', 'karate']]) {
-    assert.throws(() => captureFlavour(args), /Usage:/, args.join(' '));
+  for (const args of [['--flavor', 'judo'], ['judo'], ['--flavour', 'judo', 'karate'], ['--lang', 'pt-BR'],
+    ['--language', 'en', '--language', 'pt-BR'], ['--flavour', 'judo', '--flavour', 'judo']]) {
+    assert.throws(() => captureOptions(args), /Usage:/, args.join(' '));
   }
 });
 
-test('the command exits with the list for an unknown flavour', () => {
-  // CI stays set, so a flavour wrongly accepted here is refused as a CI capture and never starts a build.
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./product.mjs', import.meta.url)), '--flavour', 'nope'],
-    { env: { ...process.env, CI: 'true' }, encoding: 'utf8', timeout: 30_000 });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Unknown demo flavour "nope"\. Known flavours: bjj, /);
-});
+for (const [option, refusal] of [['--flavour', /Unknown demo flavour "nope"\. Known flavours: bjj, /], ['--language', /Unknown language "nope"\. Known languages: en, /]]) {
+  test(`the command exits with the list for an unknown ${option.slice(2)}`, () => {
+    // CI stays set, so a value wrongly accepted here is refused as a CI capture and never starts a build.
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./product.mjs', import.meta.url)), option, 'nope'],
+      { env: { ...process.env, CI: 'true' }, encoding: 'utf8', timeout: 30_000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, refusal);
+    // Refused for the value itself: the check comes before anything, the CI refusal included.
+    assert.doesNotMatch(result.stderr, /never in CI/);
+  });
+}
 
 for (const [now, instant] of [
   ['2026-11-25T08:00:00Z', '2026-11-23T12:00:00.000Z'], // Wednesday

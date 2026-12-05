@@ -16,10 +16,10 @@ Run your gym on your terms, with your data on your own server.</p>
 </div>
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-d81329f1c5765008.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-6a8c89ab32be6ea3.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-d81329f1c5765008.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-ac8044c009b0a7c9.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
 </picture>
 </a>
 </p>
@@ -49,10 +49,10 @@ Families, contact details and member records in one place. One payer per househo
 statuses, tags, photos, emergency contacts and staff-only medical notes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-d81329f1c5765008.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-6a8c89ab32be6ea3.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-d81329f1c5765008.webp" alt="A member profile with household details" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-ac8044c009b0a7c9.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp" alt="A member profile with household details" width="100%">
 </picture>
 </a>
 </p>
@@ -63,10 +63,10 @@ Belts and stripes, or kyu and dan. Set criteria for classes, time at rank and ag
 see who is ready, and promote several members together.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/ranks-light-2x-e1f625a0fce0c1ce.webp">
+<a href="apps/server/src/demo/screenshots/ranks-light-2x-60c6ff5e460ab38c.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-d7a8132e9b438666.webp">
-  <img src="apps/server/src/demo/screenshots/ranks-light-2x-e1f625a0fce0c1ce.webp" alt="Rank settings and promotion readiness" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-9359acea18ff9ca4.webp">
+  <img src="apps/server/src/demo/screenshots/ranks-light-2x-60c6ff5e460ab38c.webp" alt="Rank settings and promotion readiness" width="100%">
 </picture>
 </a>
 </p>
@@ -78,10 +78,10 @@ own, a cancellation cutoff, and attendance taken by coaches. Coaches can ask for
 and take each other's classes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/schedule-light-2x-3f9ebcebff1964b7.webp">
+<a href="apps/server/src/demo/screenshots/schedule-light-2x-5ea8645d677f2dab.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-548c01b76a2a4acf.webp">
-  <img src="apps/server/src/demo/screenshots/schedule-light-2x-3f9ebcebff1964b7.webp" alt="A weekly class schedule" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-46e6753515bb09ff.webp">
+  <img src="apps/server/src/demo/screenshots/schedule-light-2x-5ea8645d677f2dab.webp" alt="A weekly class schedule" width="100%">
 </picture>
 </a>
 </p>
@@ -93,10 +93,10 @@ collects card details and, when enabled, US or Canadian bank account details
 through Checkout. Failed payments can be retried through a payment link.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/billing-light-2x-df8e853ff278efa0.webp">
+<a href="apps/server/src/demo/screenshots/billing-light-2x-49c1924d1896e325.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/billing-dark-2x-a692d03d36f9cb26.webp">
-  <img src="apps/server/src/demo/screenshots/billing-light-2x-df8e853ff278efa0.webp" alt="Membership plans with prices and billing periods" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/billing-dark-2x-ed29b8af1a6af240.webp">
+  <img src="apps/server/src/demo/screenshots/billing-light-2x-49c1924d1896e325.webp" alt="Membership plans with prices and billing periods" width="100%">
 </picture>
 </a>
 </p>
@@ -107,10 +107,10 @@ A leads board with sources and conversion, member activity, revenue by plan,
 attendance by program, classes taught by each coach, and member emails.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/reports-light-2x-0dad518960293c14.webp">
+<a href="apps/server/src/demo/screenshots/reports-light-2x-c78b02567c6f6e87.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-7b6d26f634e2a005.webp">
-  <img src="apps/server/src/demo/screenshots/reports-light-2x-0dad518960293c14.webp" alt="Membership and attendance reports" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-7e907a3c1207c301.webp">
+  <img src="apps/server/src/demo/screenshots/reports-light-2x-c78b02567c6f6e87.webp" alt="Membership and attendance reports" width="100%">
 </picture>
 </a>
 </p>
@@ -135,10 +135,10 @@ An installable app for members: book classes, show a check-in QR code, follow ra
 progress, pay invoices and manage the household.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/portal-light-2x-ee2a2837ee22e90c.webp">
+<a href="apps/server/src/demo/screenshots/portal-light-2x-bc5f2d80ec2f9223.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-741f06a53f423d71.webp">
-  <img src="apps/server/src/demo/screenshots/portal-light-2x-ee2a2837ee22e90c.webp" alt="Rank progress in the phone-sized member portal" width="55%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-8c01fe44265c09de.webp">
+  <img src="apps/server/src/demo/screenshots/portal-light-2x-bc5f2d80ec2f9223.webp" alt="Rank progress in the phone-sized member portal" width="55%">
 </picture>
 </a>
 </p>
@@ -163,10 +163,10 @@ A tablet at the front desk. Members check in with a name and PIN or a QR code,
 families together. Payment issues stay off the shared screen.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/kiosk-light-2x-bdb9bde38b3cf80b.webp">
+<a href="apps/server/src/demo/screenshots/kiosk-light-2x-8b70121b3f6612ab.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-7ad578613eb20f9e.webp">
-  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-bdb9bde38b3cf80b.webp" alt="The tablet check-in screen" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-2947100ad80491b8.webp">
+  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-8b70121b3f6612ab.webp" alt="The tablet check-in screen" width="100%">
 </picture>
 </a>
 </p>
@@ -177,10 +177,10 @@ A one-command install and setup wizard, encrypted backups with restore, nightly 
 updates with rollback, health checks, CSV import and export, and an optional gym website.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/server-light-2x-921b000aba48d1f8.webp">
+<a href="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/server-dark-2x-1d029451d2b68e57.webp">
-  <img src="apps/server/src/demo/screenshots/server-light-2x-921b000aba48d1f8.webp" alt="The Health page with service checks" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/server-dark-2x-b2d9fab46a3c23fb.webp">
+  <img src="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp" alt="The Health page with service checks" width="100%">
 </picture>
 </a>
 </p>

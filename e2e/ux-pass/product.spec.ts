@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { test, expect, demoClient, type Person, type Program, type Rank, type RecordId } from '../support.js';
 import { openContext, settle, themes } from './capture.js';
 import { adminScreens } from './screens.js';
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 
 test.skip(process.env.DEMO_CAPTURE !== '1' || !!process.env.CI, 'Manual product screenshot capture only');
 // Set by product.mjs: the demo flavour `--flavour` names, else empty.
 const flavour = process.env.CAPTURE_FLAVOUR || undefined;
-// The product page's set is committed; a named flavour's set stays in the git-ignored coverage folder.
+// Set by product.mjs: the languages to picture, every maintained pack or the one `--language` names.
+const languages = (process.env.CAPTURE_LANGUAGES ?? '').split(',').filter(Boolean);
+// The product page's sets are committed; a named flavour's sets stay in the git-ignored coverage folder.
 const root = new URL(flavour ? `../coverage/product/${flavour}/` : '../../apps/server/src/demo/', import.meta.url);
 const destination = flavour ? root : new URL('screenshots/', root);
+// English is the page's own manifest; every other language's set is listed in the second one, by its tag.
+const englishManifest = new URL('screenshots.json', root), localizedManifest = new URL('screenshots.localized.json', root);
 const evidenceFile = flavour ? new URL('product-capture.json', root) : new URL('../coverage/product-capture.json', import.meta.url);
 // Set by product.mjs, which also freezes the demo container's clock at it.
 const fixedTime = new Date(process.env.CAPTURE_CLOCK_INSTANT ?? '');
 
-test('capture the seeded product screens in both themes and densities', async ({ browser, sandboxes }) => {
+type Manifest = Record<string, { width: number; height: number; light: string[]; dark: string[] }>;
+type Owner = Awaited<ReturnType<typeof demoClient>>;
+
+test('capture the seeded product screens in both themes and densities, in each language', async ({ browser, playwright, launchOptions, channel, headless, cspGuard, sandboxes }) => {
+  expect(languages, 'the languages to picture').not.toHaveLength(0);
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
   let keys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'];
@@ -39,7 +48,7 @@ test('capture the seeded product screens in both themes and densities', async ({
     { purpose: 'sign_waiver', householdId: household.id, memberId: signer.id,
       expiresAt: new Date(fixedTime.getTime() + 86_400_000).toISOString() })).data;
   const screens = adminScreens({ populated: true, owner });
-  const manifest: Record<string, { width: number; height: number; light: string[]; dark: string[] }> = {};
+  const sets = new Map<string, Manifest>();
   const evidence: { file: string; bytes: number }[] = [];
   // Convert Playwright's PNG bytes in a blank browser page; no image library, host font or external service.
   const encoderContext = await browser.newContext(), encoder = await encoderContext.newPage();
@@ -51,78 +60,137 @@ test('capture the seeded product screens in both themes and densities', async ({
     const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 });
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
   }, png.toString('base64')));
+  const started: Browser[] = [];
   try {
-    for (const key of keys) {
-      // The Health overview excludes variable host disk/version details below its first row.
-      const viewport = ['portal', 'waivers'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
-        : { width: 1280, height: key === 'server' ? 490 : key === 'displays' ? 720 : 900 };
-      const shot = manifest[key] = { ...viewport, light: [] as string[], dark: [] as string[] };
-      const lightCaptures = new Map<number, { file: string; bytes: Buffer }>();
-      for (const theme of themes) for (const density of [1, 2]) {
-        const [context, page] = await openContext(browser, { viewport, deviceScaleFactor: density, colorScheme: theme, timezoneId: 'UTC', locale: 'en-US', reducedMotion: 'reduce' });
-        try {
-          await page.clock.setFixedTime(fixedTime);
-          if (key === 'portal') { await student.browser(context); await page.goto(sandbox.origin + '/portal/progress'); }
-          else if (key === 'waivers') { await page.goto(sandbox.origin + '/l/' + link.token); await expect(page.locator('canvas').first()).toBeVisible(); }
-          else if (key === 'join') await page.goto(sandbox.origin + '/join');
-          else if (key === 'kiosk') await kiosk(page, sandbox.origin, sandbox.kioskToken);
-          // The leaderboard on its podium, with the seeded avatars: no address or code is pictured.
-          else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/leaderboard?style=podium');
-          else {
-            await owner.browser(context);
-            // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
-            const name = key === 'billing' ? 'plans' : key === 'server' ? 'health' : key;
-            await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id : screens.find(screen => screen.name === name)!.path));
-          }
-          await expect(page.locator('main h1, #main-content h1').first()).toBeVisible();
-          await page.waitForLoadState('networkidle');
-          await settle(page);
-          await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'light dark');
-          if (key === 'displays') {
-            // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
-            await expect(page.locator('[data-board="podium"] [data-avatar] img').first()).toBeVisible();
-            await page.locator('[data-style-switcher]').evaluate(element => element.remove());
-          }
-          if (key === 'ranks') {
-            await page.getByLabel('Show ready members only', { exact: true }).uncheck();
-            const ready = page.getByRole('checkbox', { name: / — Ready / }).first();
-            if (promotion) {
-              // By role: each label wraps its list, so the label's text holds the options too.
-              await page.getByRole('combobox', { name: 'Program', exact: true }).selectOption(promotion.programId);
-              await page.getByRole('combobox', { name: 'Target rank', exact: true }).selectOption(promotion.rankId);
-              await expect(ready).toBeEnabled();
-              await page.waitForLoadState('networkidle');
+    for (const language of languages) {
+      await useLanguage(owner, language);
+      // A browser words its own month and date fields in the language it was started in, which a page's locale doesn't
+      // change, so every language but English gets a browser of its own.
+      let speaker = browser;
+      if (language !== 'en') started.push(speaker = await playwright.chromium.launch(
+        { ...launchOptions, channel, headless, args: [...launchOptions.args ?? [], '--lang=' + language] }));
+      const manifest: Manifest = {};
+      sets.set(language, manifest);
+      // English file names carry no tag; another language's name it after the screen.
+      const tag = language === 'en' ? '' : '-' + language.toLowerCase();
+      for (const key of keys) {
+        // The Health overview excludes variable host disk/version details below its first row.
+        const viewport = ['portal', 'waivers'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
+          : { width: 1280, height: key === 'server' ? 490 : key === 'displays' ? 720 : 900 };
+        const shot = manifest[key] = { ...viewport, light: [] as string[], dark: [] as string[] };
+        const lightCaptures = new Map<number, { file: string; bytes: Buffer }>();
+        for (const theme of themes) for (const density of [1, 2]) {
+          const [context, page] = await openContext(speaker, { viewport, deviceScaleFactor: density, colorScheme: theme, timezoneId: 'UTC',
+            locale: language === 'en' ? 'en-US' : language, reducedMotion: 'reduce' });
+          cspGuard.watch(context);
+          try {
+            await page.clock.setFixedTime(fixedTime);
+            if (key === 'portal') { await student.browser(context); await page.goto(sandbox.origin + '/portal/progress'); }
+            else if (key === 'waivers') { await page.goto(sandbox.origin + '/l/' + link.token); await expect(page.locator('canvas').first()).toBeVisible(); }
+            else if (key === 'join') await page.goto(sandbox.origin + '/join');
+            else if (key === 'kiosk') await kiosk(page, sandbox.origin, sandbox.kioskToken, language);
+            // The leaderboard on its podium, with the seeded avatars: no address or code is pictured.
+            else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/leaderboard?style=podium');
+            else {
+              await owner.browser(context);
+              // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
+              const name = key === 'billing' ? 'plans' : key === 'server' ? 'health' : key;
+              await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id : screens.find(screen => screen.name === name)!.path));
             }
+            await expect(page.locator('main h1, #main-content h1').first()).toBeVisible();
+            await page.waitForLoadState('networkidle');
             await settle(page);
-            await page.getByRole('heading', { name: 'Ready for promotion', exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
-            await page.evaluate(() => scrollBy(0, -120));
-            if (promotion) await expect(ready).toBeInViewport();
-          }
-          // Freeze client time before navigation; the container clock fixes the seed and server labels too.
-          const bytes = await webp(await page.screenshot({ animations: 'disabled', caret: 'hide' }));
-          expect(bytes.length, key + ' WebP budget').toBeLessThan(200_000);
-          const light = lightCaptures.get(density);
-          if (theme === 'dark' && light?.bytes.equals(bytes)) {
-            shot.dark.push(light.file);
-            continue;
-          }
-          const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-          const file = `${key}-${theme}-${density}x-${hash}.webp`;
-          await writeFile(new URL(file, destination), bytes);
-          shot[theme].push(file);
-          evidence.push({ file, bytes: bytes.length });
-          if (theme === 'light') lightCaptures.set(density, { file, bytes });
-        } finally { await context.close(); }
+            await expect(page.locator('html')).toHaveAttribute('lang', language);
+            await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'light dark');
+            if (key === 'displays') {
+              // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
+              await expect(page.locator('[data-board="podium"] [data-avatar] img').first()).toBeVisible();
+              await page.locator('[data-style-switcher]').evaluate(element => element.remove());
+            }
+            if (key === 'ranks') {
+              const text = (name: string) => message(language, 'ranks/ranks', name);
+              await page.getByLabel(text('readyOnly'), { exact: true }).uncheck();
+              const ready = page.getByRole('checkbox', { name: new RegExp(` — ${literal(text('eligible'))} `) }).first();
+              if (promotion) {
+                // By role: each label wraps its list, so the label's text holds the options too.
+                await page.getByRole('combobox', { name: text('program'), exact: true }).selectOption(promotion.programId);
+                await page.getByRole('combobox', { name: text('targetRank'), exact: true }).selectOption(promotion.rankId);
+                await expect(ready).toBeEnabled();
+                await page.waitForLoadState('networkidle');
+              }
+              await settle(page);
+              await page.getByRole('heading', { name: text('ready'), exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
+              await page.evaluate(() => scrollBy(0, -120));
+              if (promotion) await expect(ready).toBeInViewport();
+            }
+            // Freeze client time before navigation; the container clock fixes the seed and server labels too.
+            const bytes = await webp(await page.screenshot({ animations: 'disabled', caret: 'hide' }));
+            expect(bytes.length, `${language} ${key} WebP budget`).toBeLessThan(200_000);
+            const light = lightCaptures.get(density);
+            if (theme === 'dark' && light?.bytes.equals(bytes)) {
+              shot.dark.push(light.file);
+              continue;
+            }
+            const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+            const file = `${key}${tag}-${theme}-${density}x-${hash}.webp`;
+            await writeFile(new URL(file, destination), bytes);
+            shot[theme].push(file);
+            evidence.push({ file, bytes: bytes.length });
+            if (theme === 'light') lightCaptures.set(density, { file, bytes });
+          } finally { await context.close(); }
+        }
       }
     }
-    await writeFile(new URL('screenshots.json', root), JSON.stringify(manifest, null, 2) + '\n');
-    // Remove only obsolete product captures, after the complete manifest has been written successfully.
-    const keep = new Set(evidence.map(row => row.file));
-    for (const file of await readdir(destination)) if (/^[a-z]+-(light|dark)-[12]x-[a-f0-9]{16}\.webp$/.test(file) && !keep.has(file)) await unlink(new URL(file, destination));
+    await writeManifests(sets);
     await writeFile(evidenceFile, JSON.stringify({ fixedTime, shots: evidence }, null, 2) + '\n');
-    console.log(`Captured ${evidence.length} images; largest ${Math.max(...evidence.map(row => row.bytes))} bytes`);
-  } finally { await encoderContext.close(); }
+    console.log(`Captured ${evidence.length} images (${languages.join(', ')}); ${evidence.reduce((sum, row) => sum + row.bytes, 0)} bytes, largest ${Math.max(...evidence.map(row => row.bytes))}`);
+  } finally {
+    for (const speaker of started) await speaker.close();
+    await encoderContext.close();
+  }
 });
+
+/** Sets the capture gym's own language, which every screen follows, the kiosk and the gym's displays included. */
+async function useLanguage(owner: Owner, language: string) {
+  const settings = (await owner.json<{ data: { revision: number; language: string; region: string | null; currency: string; languageSwitcher: boolean } }>('/api/settings')).data;
+  if (settings.language === language) return;
+  const { revision, region, currency, languageSwitcher } = settings;
+  await owner.json('/api/settings/language', 'PATCH', { revision, language, region, currency, languageSwitcher });
+}
+
+/** A message of a language's catalog: the capture's own steps find controls by name in the language being pictured. */
+function message(language: string, namespace: string, key: string): string {
+  const catalog = JSON.parse(readFileSync(new URL(`../../locales/${language}/${namespace}.json`, import.meta.url), 'utf8')) as Record<string, string>;
+  expect(catalog[key], `${language} ${namespace}:${key}`).toBeDefined();
+  return catalog[key]!;
+}
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+async function readManifest<T>(file: URL): Promise<T | undefined> {
+  try { return JSON.parse(await readFile(file, 'utf8')) as T; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
+}
+
+/**
+ * Lists the captured sets, once every picture of the run is written, and removes only the product captures neither
+ * manifest names any more. A run of one language keeps the other languages' sets, apart from those of packs that
+ * aren't maintained now.
+ */
+async function writeManifests(captured: ReadonlyMap<string, Manifest>) {
+  const english = captured.get('en') ?? await readManifest<Manifest>(englishManifest);
+  const before = await readManifest<Record<string, Manifest>>(localizedManifest) ?? {};
+  const packs = (JSON.parse(readFileSync(new URL('../../locales/languages.json', import.meta.url), 'utf8')) as
+    { languages: { tag: string; maintained: boolean }[] }).languages;
+  const localized: Record<string, Manifest> = Object.fromEntries(packs.flatMap(({ tag, maintained }) => {
+    const set = captured.get(tag) ?? before[tag];
+    return tag !== 'en' && maintained && set ? [[tag, set] as const] : [];
+  }));
+  if (captured.has('en')) await writeFile(englishManifest, JSON.stringify(english, null, 2) + '\n');
+  await writeFile(localizedManifest, JSON.stringify(localized, null, 2) + '\n');
+  const keep = new Set([english ?? {}, ...Object.values(localized)]
+    .flatMap(set => Object.values(set).flatMap(shot => [...shot.light, ...shot.dark])));
+  for (const file of await readdir(destination)) if (/^[a-z0-9-]+-(light|dark)-[12]x-[a-f0-9]{16}\.webp$/.test(file) && !keep.has(file)) await unlink(new URL(file, destination));
+}
 
 interface PromotionChoice { programId: string; rankId: string }
 
@@ -130,7 +198,7 @@ interface PromotionChoice { programId: string; rankId: string }
  * The program and target rank whose list of all members shows a ready one soonest, then has the most of them: the
  * lowest target rank, which the page opens on, may have nobody ready. Only the rank system the page opens on is looked at.
  */
-async function readyPromotion(owner: Awaited<ReturnType<typeof demoClient>>): Promise<PromotionChoice> {
+async function readyPromotion(owner: Owner): Promise<PromotionChoice> {
   const list = async <T>(path: string) => (await owner.json<{ data: T[] }>(path)).data;
   const [system] = await list<RecordId>('/api/rank-systems?limit=100');
   expect(system).toBeDefined();
@@ -149,9 +217,10 @@ async function readyPromotion(owner: Awaited<ReturnType<typeof demoClient>>): Pr
   return best!;
 }
 
-async function kiosk(page: Page, origin: string, token: string) {
+async function kiosk(page: Page, origin: string, token: string, language: string) {
+  const text = (name: string) => message(language, 'kiosk/kiosk', name);
   await page.goto(origin + '/kiosk');
-  await page.getByLabel('Device token', { exact: true }).fill(token);
-  await page.getByRole('button', { name: 'Save and start check-in', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Name and PIN', exact: true })).toBeVisible();
+  await page.getByLabel(text('token'), { exact: true }).fill(token);
+  await page.getByRole('button', { name: text('saveToken'), exact: true }).click();
+  await expect(page.getByRole('button', { name: text('namePin'), exact: true })).toBeVisible();
 }

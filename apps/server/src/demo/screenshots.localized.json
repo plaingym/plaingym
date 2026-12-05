@@ -1,0 +1,136 @@
+{
+  "pt-BR": {
+    "members": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "members-pt-br-light-1x-bf1a5a2467792e18.webp",
+        "members-pt-br-light-2x-c4d86ebf5298dc3e.webp"
+      ],
+      "dark": [
+        "members-pt-br-dark-1x-136ffa680cbf41ac.webp",
+        "members-pt-br-dark-2x-4b2551152ecc5f78.webp"
+      ]
+    },
+    "ranks": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "ranks-pt-br-light-1x-0a4531f3a0935f36.webp",
+        "ranks-pt-br-light-2x-687b1f3c920c92d4.webp"
+      ],
+      "dark": [
+        "ranks-pt-br-dark-1x-da9a0000c32b899b.webp",
+        "ranks-pt-br-dark-2x-13ce4121dae4a4a6.webp"
+      ]
+    },
+    "schedule": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "schedule-pt-br-light-1x-d12c9aa387ac270b.webp",
+        "schedule-pt-br-light-2x-71179bfa77b7af0e.webp"
+      ],
+      "dark": [
+        "schedule-pt-br-dark-1x-1e37543313403eaf.webp",
+        "schedule-pt-br-dark-2x-f543f5c842efe122.webp"
+      ]
+    },
+    "kiosk": {
+      "width": 768,
+      "height": 900,
+      "light": [
+        "kiosk-pt-br-light-1x-389a1c4da7a71060.webp",
+        "kiosk-pt-br-light-2x-d2feaf5c5fd8abc2.webp"
+      ],
+      "dark": [
+        "kiosk-pt-br-dark-1x-f3c96fc56cbe7483.webp",
+        "kiosk-pt-br-dark-2x-81b528dcea1962a8.webp"
+      ]
+    },
+    "displays": {
+      "width": 1280,
+      "height": 720,
+      "light": [
+        "displays-pt-br-light-1x-479d2dea703294ef.webp",
+        "displays-pt-br-light-2x-55c5fe23cda88776.webp"
+      ],
+      "dark": [
+        "displays-pt-br-dark-1x-083e18577a49d783.webp",
+        "displays-pt-br-dark-2x-1acc1458f6b06752.webp"
+      ]
+    },
+    "portal": {
+      "width": 390,
+      "height": 844,
+      "light": [
+        "portal-pt-br-light-1x-679d48020ac7b634.webp",
+        "portal-pt-br-light-2x-9eb4e0a2d54c3cdb.webp"
+      ],
+      "dark": [
+        "portal-pt-br-dark-1x-e9b68ba7332b0007.webp",
+        "portal-pt-br-dark-2x-5f46475928070801.webp"
+      ]
+    },
+    "billing": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "billing-pt-br-light-1x-74bb9efa15fe4e7f.webp",
+        "billing-pt-br-light-2x-6cdb7d0d1f980c35.webp"
+      ],
+      "dark": [
+        "billing-pt-br-dark-1x-301dee938cded332.webp",
+        "billing-pt-br-dark-2x-a102f114c5543fcd.webp"
+      ]
+    },
+    "waivers": {
+      "width": 390,
+      "height": 844,
+      "light": [
+        "waivers-pt-br-light-1x-7811de9413033179.webp",
+        "waivers-pt-br-light-2x-dc12c0ae4b3ece43.webp"
+      ],
+      "dark": [
+        "waivers-pt-br-dark-1x-f771380d4aa75336.webp",
+        "waivers-pt-br-dark-2x-6f7e1368ba4387d3.webp"
+      ]
+    },
+    "join": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "join-pt-br-light-1x-cc70dde153818cb0.webp",
+        "join-pt-br-light-2x-e4beedec2e6a09f6.webp"
+      ],
+      "dark": [
+        "join-pt-br-dark-1x-3fa3a0fae4df418d.webp",
+        "join-pt-br-dark-2x-665579ce098682bb.webp"
+      ]
+    },
+    "reports": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "reports-pt-br-light-1x-823bd6e0fce77f50.webp",
+        "reports-pt-br-light-2x-6a3b426ddfd250bd.webp"
+      ],
+      "dark": [
+        "reports-pt-br-dark-1x-41452965d12f867e.webp",
+        "reports-pt-br-dark-2x-8bb39c7b419ae14f.webp"
+      ]
+    },
+    "server": {
+      "width": 1280,
+      "height": 490,
+      "light": [
+        "server-pt-br-light-1x-86e5e85f92eaf3ad.webp",
+        "server-pt-br-light-2x-2c2d23fcc5d23817.webp"
+      ],
+      "dark": [
+        "server-pt-br-dark-1x-559f2c8b8366679f.webp",
+        "server-pt-br-dark-2x-0a9c7f10540f69fa.webp"
+      ]
+    }
+  }
+}

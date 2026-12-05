@@ -72,7 +72,8 @@ plural form the language uses), with the same placeholders (a plural form may le
 does), and no file exists without an English one. A new pack starts unmaintained and may lag. The maintainers mark
 it maintained (`"maintained": true` in `languages.json`) once it is complete; from then on it must have every English
 file and every message in it, so every change to an English message, and every new English file, changes the pack in
-the same pull request.
+the same pull request. The demo's product page also needs a maintained pack's own screenshots, captured by hand with
+Docker ([`e2e/ux-pass/PRODUCT.md`](../e2e/ux-pass/PRODUCT.md)).
 
 ## Country data
 

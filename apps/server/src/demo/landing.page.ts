@@ -11,8 +11,19 @@ import { repositoryRoot } from '../core/source-repository.js';
 import { button, buttonControl, secondaryButton } from '../public/pages/page.js';
 import messages from '../../../../locales/en/demo/product.json' with { type: 'json' };
 import screenshots from './screenshots.json' with { type: 'json' };
+import localizedScreenshots from './screenshots.localized.json' with { type: 'json' };
 import { demoFlavours } from './seed/flavours/index.js';
 
+type ProductScreens = typeof screenshots;
+// The other languages' sets of the same screens, by tag, as the capture lists them.
+const localized: Readonly<Record<string, Partial<ProductScreens>>> = localizedScreenshots;
+/** The product page's screenshots in `language`: that language's committed set, else the English ones. */
+export function productScreens(language: string): ProductScreens {
+  return Object.hasOwn(localized, language) ? { ...screenshots, ...localized[language] } : screenshots;
+}
+/** Every committed product screenshot, in any language: the images the entry host serves. */
+export const productScreenFiles: ReadonlySet<string> = new Set([screenshots, ...Object.values(localized)]
+  .flatMap(set => Object.values(set).flatMap(shot => [...shot.light, ...shot.dark])));
 const english = { 'demo/product': messages };
 const tEnglish = createTranslator(english);
 const tCurrent = createContextTranslator(english);
@@ -140,8 +151,9 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
       h('details', { class: 'demo-menu-fallback' },
         h('summary', { class: secondary + ' px-0! py-0! cursor-pointer', 'aria-label': text('menu') }, icon('menu')),
         h('ul', { class: panel + ' demo-menu-fallback-panel absolute top-full right-4 z-50 mt-1' }, ...menuItems()))));
+  const screens = productScreens(language);
   const picture = (key: FeatureKey, mode: 'inline' | 'hero' | 'expanded') => {
-    const shot = screenshots[key], href = (file: string) => '/demo-assets/' + file;
+    const shot = screens[key], href = (file: string) => '/demo-assets/' + file;
     // Expanded on a phone held upright, a screenshot keeps its own width and scrolls inside the lightbox (landing.css).
     const sizes = mode === 'expanded' ? `(max-width: 767px) and (orientation: portrait) ${shot.width}px, 90vw`
       : mode === 'hero' ? '(min-width: 1152px) 640px, (min-width: 1024px) 55vw, 92vw'
@@ -156,7 +168,7 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
   };
   const frame = 'rounded-xl border border-border bg-white p-1.5 shadow-xl shadow-gray-900/10 dark:bg-card dark:shadow-black/40';
   const feature = (key: FeatureKey, index: number) => {
-    const narrow = screenshots[key].width < 500;
+    const narrow = screens[key].width < 500;
     return h('section', { id: 'feature-' + key, class: 'grid items-center gap-8 py-12 sm:py-16 md:grid-cols-2 lg:gap-16', 'aria-labelledby': key + '-heading' },
       // Screenshots alternate sides from md up; the text stays first in the source for reading order.
       h('div', { class: 'min-w-0 space-y-4' + (index % 2 === 0 ? ' md:order-last' : '') },
@@ -168,7 +180,7 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
           h('p', { class: 'rounded-lg border-l-4 border-primary bg-muted p-4 text-foreground dark:border-teal-400 dark:bg-gray-900 dark:text-gray-100' }, text('billingTest'))) : null),
       h('figure', { class: narrow ? 'mx-auto w-full max-w-sm' : 'min-w-0' },
         h('button', { type: 'button', tabindex: 0, popovertarget: 'shot-' + key, class: `demo-zoom block w-full cursor-zoom-in ${frame} ${ring} transition-shadow hover:shadow-2xl motion-reduce:transition-none`, 'aria-label': text('enlarge') + ': ' + text(key + 'Title') }, picture(key, 'inline')),
-        h('a', { class: 'demo-original mt-2 inline-flex min-h-11 min-w-11 items-center rounded-sm text-sm underline underline-offset-4 ' + ring + ' ' + muted + ' hover:text-foreground dark:hover:text-white', href: '/demo-assets/' + screenshots[key].light[1] },
+        h('a', { class: 'demo-original mt-2 inline-flex min-h-11 min-w-11 items-center rounded-sm text-sm underline underline-offset-4 ' + ring + ' ' + muted + ' hover:text-foreground dark:hover:text-white', href: '/demo-assets/' + screens[key].light[1] },
           h('span', { class: 'demo-fallback-image' }, picture(key, 'inline')), text('original'))),
       h('div', { id: 'shot-' + key, popover: 'auto', class: 'demo-lightbox', role: 'dialog', 'aria-label': text(key + 'Title') },
         h('button', { type: 'button', tabindex: 0, popovertarget: 'shot-' + key, popovertargetaction: 'hide', class: 'demo-close', autofocus: true }, text('close')),

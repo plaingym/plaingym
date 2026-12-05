@@ -14,8 +14,20 @@ Keep `E2E_LOOPBACK` when running beside other stacks. The command reuses the UX
 pass's Compose install, sandbox fixture, seed, sign-ins, screen inventory and
 settling helper. It runs only the product project and refuses CI execution.
 `E2E_IMAGE` can reuse an image built from the source being captured.
-`--flavour <id>` captures another demo flavour's screens (**Another flavour's
-screenshots**, below). Without it, the run refreshes the product page's committed set.
+
+One run pictures every screen once for each language pack `locales/languages.json` marks
+`maintained`: English, then each other one. `--language <tag>` pictures one of those
+alone (`node e2e/ux-pass/product.mjs --language pt-BR`). `--flavour <id>` captures another
+demo flavour's screens (**Another flavour's screenshots**, below). Without it, the run
+refreshes the product page's committed sets.
+
+Before each language's pictures, the capture saves it as the capture gym's own language
+(**Settings → Gym details**, language and region; the gym's country and currency stay), so
+every screen reads in it, the kiosk and the gym displays included, which ignore a
+visitor's choice. The seeded data stays as it is. Each language but English is pictured in
+a Chromium started in it (`--lang`), so the browser's own month and date fields read in it
+too. The capture checks each page's `lang` and finds controls by that language's messages.
+An unmaintained or unknown tag is refused with the list, before anything is built.
 
 `product.mjs` sets `CAPTURE_CLOCK_INSTANT` to the most recent Monday 12:00 UTC
 at or before the run starts, so the sample week looks the same on every refresh.
@@ -28,7 +40,8 @@ changes. The capture overlay refuses a missing or unparsable `CAPTURE_CLOCK_INST
 before any image build.
 
 `node --test e2e/ux-pass/product.test.mjs` checks the instant, the clock shim, the
-`--flavour` option and the overlay without Docker; Repo compliance runs it on every push.
+`--flavour` and `--language` options and the overlay without Docker; Repo compliance runs
+it on every push.
 
 The eleven screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
 in light and dark. Portal and waiver screens are 390×844, kiosk 768×900, the gym
@@ -39,11 +52,17 @@ avatars: the capture waits for them and leaves out the demo's style switcher, so
 the board as a gym's screen does. The start page shows the same images as its
 leaderboard picture. The admin, portal, kiosk, gym display, public join page and signed waiver form
 follow the device theme in a fresh browser context. The capture checks the applied color scheme before taking each screenshot.
-`apps/server/src/demo/screenshots.json` records dimensions and content-hashed names.
-If a dark WebP matches the light WebP byte for byte at the same density, both entries
-point to the light file. The product page uses one source set when both densities
-are shared. A complete run removes obsolete captures.
-The root `README.md` uses the 2x images. Update its file names after a refresh and
+`apps/server/src/demo/screenshots.json` records the English set's dimensions and
+content-hashed names. `screenshots.localized.json` beside it records the other sets, by
+language tag; their file names carry the tag after the screen's name
+(`members-pt-br-light-1x-<hash>.webp`). The product page shows its own language's set,
+and the English one in a language that has none; `landing.test.ts` requires a set of the
+same screens for every maintained pack, so marking a pack maintained needs a capture. The
+start page's leaderboard picture is the English one. If a dark WebP matches the light WebP
+byte for byte at the same density, both entries point to the light file. The product page
+uses one source set when both densities are shared. A complete run removes obsolete
+captures; a run of one language keeps the other maintained sets.
+The root `README.md` uses the English 2x images. Update its file names after a refresh and
 include a dark source only where the 2x variants differ. `readme.docs.test.ts` checks
 those references against the manifest. Review the images before committing:
 only seeded people and data belong here, never tokens, QR credentials or device
@@ -72,12 +91,12 @@ show a member ready for promotion soonest (the product page's own set keeps the 
 first ones); the run fails if no ready member is in the picture.
 
 Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,
-`screenshots.json` and `product-capture.json` (sizes). The committed
-`apps/server/src/demo/screenshots/`, `screenshots.json` and the root `README.md` stay as
-they are. A complete run removes that folder's obsolete captures. The clock, the checks
-on each picture, the size limit and the cleanup above are the same. An unknown or missing
-id is refused with the list of flavours, and any other argument with the usage line,
-before anything is built.
+`screenshots.json`, `screenshots.localized.json` and `product-capture.json` (sizes). The
+committed `apps/server/src/demo/screenshots/`, both manifests and the root `README.md`
+stay as they are. A complete run removes that folder's obsolete captures. The languages
+(`--language` works here too), the clock, the checks on each picture, the size limit and
+the cleanup above are the same. An unknown or missing id is refused with the list of
+flavours, and any other argument with the usage line, before anything is built.
 
 ## Manual page review without Docker
 

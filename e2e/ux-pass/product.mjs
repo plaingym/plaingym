@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -24,28 +24,50 @@ export function flavourIds() {
 }
 
 /**
- * The flavour the command line asks for, or none for the product page's own set. Anything else is refused, so a mistyped
- * option never replaces the committed screenshots.
- * @param {string[]} args
- * @returns {string | undefined}
+ * The language packs `locales/languages.json` marks maintained, in its order (English first): the languages a capture
+ * pictures.
+ * @returns {string[]}
  */
-export function captureFlavour(args) {
-  if (args.length === 0) return undefined;
-  const [option, id, ...rest] = args;
-  if (option !== '--flavour' || rest.length > 0) throw new Error('Usage: node e2e/ux-pass/product.mjs [--flavour <id>]');
-  const known = flavourIds();
-  if (id === undefined || !known.includes(id)) throw new Error(`Unknown demo flavour "${id ?? ''}". Known flavours: ${known.join(', ')}`);
-  return id;
+export function maintainedLanguages() {
+  const { languages } = JSON.parse(readFileSync(new URL('../../locales/languages.json', import.meta.url), 'utf8'));
+  return languages.filter(language => language.maintained).map(language => language.tag);
+}
+
+/**
+ * What the command line asks for: a demo flavour (none for the product page's own sets) and the languages to picture,
+ * which are every maintained pack unless `--language` names one. Anything else is refused, so a mistyped option never
+ * replaces the committed screenshots.
+ * @param {string[]} args
+ * @returns {{ flavour: string | undefined, languages: string[] }}
+ */
+export function captureOptions(args) {
+  const given = new Map();
+  for (let index = 0; index < args.length; index += 2) {
+    const option = args[index];
+    if ((option !== '--flavour' && option !== '--language') || given.has(option))
+      throw new Error('Usage: node e2e/ux-pass/product.mjs [--flavour <id>] [--language <tag>]');
+    given.set(option, args[index + 1] ?? '');
+  }
+  const named = (option, what, plural, known) => {
+    const value = given.get(option);
+    if (value !== undefined && !known.includes(value)) throw new Error(`Unknown ${what} "${value}". Known ${plural}: ${known.join(', ')}`);
+    return value;
+  };
+  const flavour = named('--flavour', 'demo flavour', 'flavours', flavourIds());
+  const maintained = maintainedLanguages();
+  const language = named('--language', 'language', 'languages', maintained);
+  return { flavour, languages: language === undefined ? maintained : [language] };
 }
 
 if (import.meta.main) {
   try {
-    // Empty without `--flavour`, so a value left in the shell never redirects a capture.
-    const flavour = captureFlavour(process.argv.slice(2)) ?? '';
+    const { flavour, languages } = captureOptions(process.argv.slice(2));
     if (process.env.CI) throw new Error('Product screenshots are captured by hand, never in CI');
     const child = spawn(process.execPath, ['e2e/run.mjs', '--config=ux-pass/product.config.ts'], {
       cwd: fileURLToPath(new URL('../../', import.meta.url)),
-      env: { ...process.env, DEMO_CAPTURE: '1', CAPTURE_CLOCK_INSTANT: captureClockInstant(new Date()), CAPTURE_FLAVOUR: flavour },
+      // The flavour is set even when empty, so a value left in the shell never redirects a capture.
+      env: { ...process.env, DEMO_CAPTURE: '1', CAPTURE_CLOCK_INSTANT: captureClockInstant(new Date()),
+        CAPTURE_FLAVOUR: flavour ?? '', CAPTURE_LANGUAGES: languages.join(',') },
       stdio: 'inherit', windowsHide: true,
     });
     child.on('error', error => { console.error(error); process.exitCode = 1; });

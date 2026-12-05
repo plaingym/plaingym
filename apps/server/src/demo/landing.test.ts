@@ -13,8 +13,11 @@ import { createLandingAssets, readLandingAsset } from './landing.assets.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import screenshots from './screenshots.json' with { type: 'json' };
+import localizedScreenshots from './screenshots.localized.json' with { type: 'json' };
 import messages from '../../../../locales/en/demo/product.json' with { type: 'json' };
+import { languagePacks } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
+import { withLocale } from '../core/language.js';
 
 const origin = 'https://demo.example.test';
 const source = 'https://github.com/plaingym/plaingym/tree/v1.2.3';
@@ -214,22 +217,56 @@ it('reads in the language the visitor chose, keeps the choice and carries it to 
     expect(html).toContain(`href="${showcase}"`);
   }
 });
+/** The committed screenshot sets by language: English, then each other language's own. */
+const screenshotSets: [string, typeof screenshots][] = [['en', screenshots],
+  ...Object.entries(localizedScreenshots as Readonly<Record<string, typeof screenshots>>)];
+const filesOf = (set: typeof screenshots) => [...new Set(Object.values(set).flatMap(shot => [...shot.light, ...shot.dark]))];
+/** Every product screenshot a page's images, sources and full-size links name. */
+const picturedBy = (html: string) => [...new Set([...html.matchAll(/\/demo-assets\/([^\s"]+\.webp)/g)].map(match => match[1]!))].sort();
+
+it('commits a set of the same screens for each maintained language beside English', () => {
+  expect(screenshotSets.map(([language]) => language)).toEqual(languagePacks.filter(pack => pack.maintained).map(pack => pack.tag));
+  const shapes = (set: typeof screenshots) => Object.entries(set).map(([key, { width, height }]) => [key, width, height]);
+  for (const [, set] of screenshotSets) expect(shapes(set)).toEqual(shapes(screenshots));
+  const files = screenshotSets.flatMap(([, set]) => filesOf(set));
+  expect(new Set(files).size).toBe(files.length);
+});
+it('pictures only the page\'s own language: Portuguese screens in pt-BR, English ones in English', async () => {
+  const app = appFor(true);
+  expect(screenshotSets.map(([language]) => language)).toContain('pt-BR');
+  for (const [language, set] of screenshotSets) {
+    const response = await app.request(origin + '/?lang=' + language);
+    const html = await response.text();
+    expect(html).toContain(`<html lang="${language}"`);
+    expect(picturedBy(html)).toEqual(filesOf(set).sort());
+  }
+  expect(picturedBy(await (await app.request(origin + '/')).text())).toEqual(filesOf(screenshots).sort());
+});
+it('pictures the English screens in a language that has no set of its own', () => {
+  const html = withLocale({ language: 'xx-YY', formattingLocale: 'xx-YY' }, () => demoLandingPage('/demo', source));
+  expect(html).toContain('<html lang="xx-YY"');
+  expect(picturedBy(html)).toEqual(filesOf(screenshots).sort());
+});
 it('serves only the manifest assets on the entry host with immutable image caching', async () => {
   const app = appFor(true);
   const directory = new URL('./screenshots/', import.meta.url);
-  const files = [...new Set(Object.values(screenshots).flatMap(shot => [...shot.light, ...shot.dark]))];
+  const files = screenshotSets.flatMap(([, set]) => filesOf(set));
   expect((await readdir(directory)).filter(file => file.endsWith('.webp')).sort()).toEqual([...files].sort());
-  for (const key of featureKeys) {
-    const { light, dark } = screenshots[key];
-    expect(light).toHaveLength(2);
-    expect(dark).toHaveLength(2);
-    for (const density of [1, 2]) {
-      const fallback = light[density - 1]!;
-      const variant = dark[density - 1]!;
-      expect(fallback).toMatch(new RegExp(`^${key}-light-${density}x-[a-f0-9]{16}\\.webp$`));
-      if (variant !== fallback) {
-        expect(variant).toMatch(new RegExp(`^${key}-dark-${density}x-[a-f0-9]{16}\\.webp$`));
-        expect(await readFile(new URL(variant, directory))).not.toEqual(await readFile(new URL(fallback, directory)));
+  for (const [language, set] of screenshotSets) {
+    // Another language's file names carry its tag after the screen's name.
+    const tag = language === 'en' ? '' : '-' + language.toLowerCase();
+    for (const key of featureKeys) {
+      const { light, dark } = set[key];
+      expect(light).toHaveLength(2);
+      expect(dark).toHaveLength(2);
+      for (const density of [1, 2]) {
+        const fallback = light[density - 1]!;
+        const variant = dark[density - 1]!;
+        expect(fallback).toMatch(new RegExp(`^${key}${tag}-light-${density}x-[a-f0-9]{16}\\.webp$`));
+        if (variant !== fallback) {
+          expect(variant).toMatch(new RegExp(`^${key}${tag}-dark-${density}x-[a-f0-9]{16}\\.webp$`));
+          expect(await readFile(new URL(variant, directory))).not.toEqual(await readFile(new URL(fallback, directory)));
+        }
       }
     }
   }
