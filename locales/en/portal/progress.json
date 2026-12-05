@@ -25,5 +25,6 @@
   "noAttendanceHelpVisits": "Visits show here after a check-in.",
   "class": "Class",
   "openMat": "Open training",
+  "importedVisit": "Imported visit",
   "more": "Show more"
 }

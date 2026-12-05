@@ -71,8 +71,9 @@ a ranked program, and in a gym without one nothing mentions ranks.
 `GET /api/portal/members/{memberId}/attendance` pages the member's visits,
 newest first, through the shared attendance queries in household scope.
 Each visit includes the session's `sessionName` when there is one, or null for
-visits without a session. The portal shows that name, falling back to
-**Open training** for a visit without a session.
+visits without a session. The portal shows that name. A visit without a session
+reads **Imported visit** when it was imported and **Open training** otherwise,
+followed by its program's name when the progress answer lists that program.
 
 ## Composition
 

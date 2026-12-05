@@ -72,9 +72,10 @@ stages. A prospect or trial member without a lead gains a null-source lead.
 A visit has no type of its own. A kiosk, QR or coach visit without a class is
 **Open training**: it has no session, and deduplicates within the gym-local day
 as described above. Imported visits can be retried safely using a source key; an
-imported open-mat row is stored without a program. The totals are `total` (every
-visit), `openMat` (visits without a session), and the per-program and per-tag
-counts.
+imported open-mat row is stored without a program. The portal's progress list
+names an imported visit without a session **Imported visit**, not **Open
+training**. The totals are `total` (every visit), `openMat` (visits without a
+session, imports included), and the per-program and per-tag counts.
 
 A visit is attributed to a program through its own program or its session's
 program links, and counts toward that program's promotion criteria

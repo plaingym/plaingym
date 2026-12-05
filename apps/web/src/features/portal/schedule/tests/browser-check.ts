@@ -63,7 +63,7 @@ const server = createServer(async (req, res) => {
     }
     if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true } });
     if (path.endsWith('/attendance')) {
-      const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: n % 4 ? id(200 + n) : null, programId: n % 3 ? program : null, occurredAt: at(-(n + 1) * day), source: 'kiosk' }));
+      const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: n % 4 ? id(200 + n) : null, programId: n % 3 ? program : null, occurredAt: at(-(n + 1) * day), source: n % 8 === 4 ? 'import' : 'kiosk' }));
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 20);
       return send({ data: visits.slice(offset, offset + limit), pagination: { limit, offset, total: visits.length } });
     }
@@ -168,6 +168,8 @@ try {
     await page.getByRole('button', { name: 'Show more' }).focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Show more' })).toBeHidden();
+    await expect(page.getByText('Imported visit · Fundamentals program', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('Imported visit', { exact: true })).toHaveCount(1);
     await check('progress');
     role = 'member';
     await page.goto(origin + '/portal/schedule');

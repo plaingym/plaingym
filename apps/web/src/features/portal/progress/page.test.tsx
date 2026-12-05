@@ -63,6 +63,24 @@ describe('portal progress', () => {
     expect(client.attendance).toHaveBeenLastCalledWith(child, 1, 'household');
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   });
+  it('names a visit without a class by where it came from', async () => {
+    const rows = [
+      { ...visit(1), id: 'imported-program', source: 'import' },
+      { ...visit(1), id: 'imported', source: 'import', programId: null },
+      { ...visit(1), id: 'kiosk', programId: null },
+      { ...visit(1), id: 'coach', source: 'coach' },
+      { ...visit(2), id: 'class' },
+      { ...visit(3), id: 'imported-class', source: 'import', sessionName: 'Evening fundamentals' },
+    ];
+    client.attendance.mockResolvedValue({ data: rows, pagination: { limit: 20, offset: 0, total: rows.length }, householdId: 'household' });
+    const user = userEvent.setup(); page();
+    await user.selectOptions(await screen.findByLabelText('Progress for'), child);
+    await screen.findByText('Current: First, One stripe');
+    const list = (await screen.findByText('Visits: 6')).nextElementSibling!;
+    expect([...list.querySelectorAll('li > span:first-child')].map(item => item.textContent)).toEqual([
+      'Imported visit · Grappling', 'Imported visit', 'Open training', 'Open training · Grappling', 'Class · Grappling', 'Evening fundamentals · Grappling',
+    ]);
+  });
   const oneVisit = () => client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null }],
     pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
   it('shows a member of a gym without ranks their attendance alone, with no word of ranks', async () => {

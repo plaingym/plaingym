@@ -82,7 +82,7 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
           : !visits.length ? <EmptyState title={text('noAttendance')} description={text(gymHasRanks && !unranked ? 'noAttendanceHelp' : 'noAttendanceHelpVisits')} />
             : <><p className="text-sm text-muted-foreground">{text('attendanceTotal', { count: formatCount(attendance.data.pages[0]!.pagination.total) })}</p>
               <ul className="divide-y divide-border rounded-xl border border-border">{visits.map(visit => <li key={visit.id} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:justify-between">
-                <span>{visit.sessionName ?? text(visit.sessionId === null ? 'openMat' : 'class')}{programName(visit.programId) ? ' · ' + programName(visit.programId) : ''}</span>
+                <span>{visit.sessionName ?? text(visit.sessionId !== null ? 'class' : visit.source === 'import' ? 'importedVisit' : 'openMat')}{programName(visit.programId) ? ' · ' + programName(visit.programId) : ''}</span>
                 <span className="text-muted-foreground">{dateTime(visit.occurredAt)}</span></li>)}</ul>
               {/* A page of visits the person asked for that couldn't be read is told under the ones already shown. */}
               {attendance.isFetchNextPageError ? <ErrorState message={text('error')} retryDisabled={attendance.isFetchingNextPage} onRetry={() => void attendance.fetchNextPage()} />
