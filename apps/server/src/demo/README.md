@@ -431,9 +431,11 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
 - **Showcases.** Each flavour's showcase is on its own host (`showcaseHostnameOf`): `showcase.<DEMO_DOMAIN>` for the
   default, `showcase-<id>.<DEMO_DOMAIN>` for each other. `promote` makes a ready pool gym of that flavour the showcase
   and moves the host to it in one transaction with the old showcase's retirement, so a swap never leaves the host
-  without a showcase. When the install's default changes, the showcase on the new default's host (of the old default,
-  even one the install no longer runs) keeps serving there until that step retires it; a swap waits while a job holds
-  either. `showcases()` offers only a ready showcase of the flavour on that flavour's own host. Each is replaced
+  without a showcase. When the install's default changes, the old default's showcase stays on the new default's host
+  until a swap retires it. If the install no longer runs the old default, it keeps serving there until the new
+  default's showcase takes the host. If it still runs, its own flavour's swap can retire it first, which leaves the
+  new default's host without a gym until that flavour has a ready one. A swap waits while a job holds either
+  showcase. `showcases()` offers only a ready showcase of the flavour on that flavour's own host. Each is replaced
   daily, weekly and after an update, as before.
 - **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else the showcase host's,
   else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
