@@ -28,5 +28,8 @@
   "stripeModeLocked_test": "Stripe customers and payments exist in test mode",
   "stripeModeLocked_live": "Stripe customers and payments exist in live mode",
   "stripeAccountLocked": "The key belongs to another Stripe account",
-  "stripeCustomersRecorded": "Stripe customers were recorded while the key was checked; try again"
+  "stripeCustomersRecorded": "Stripe customers were recorded while the key was checked; try again",
+  "originNotAllowed": "The request origin is not allowed.",
+  "tooManyRequests": "Too many requests.",
+  "invalidRequest": "The request is invalid."
 }

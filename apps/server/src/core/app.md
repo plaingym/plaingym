@@ -15,6 +15,9 @@ handlers must enforce their install-local first-boot guard and become unavailabl
 after initialization; setup-owner routes still require tenancy and a session.
 The install requires `X-Setup-Token` on public setup actions and restore polling;
 `GET /api/setup` remains open. The token comes from the installer's private link.
+On those first-boot setup routes a listed language in `X-Setup-Language` also
+applies to core's own refusals ahead of the handler (origin check, install rate
+limit, body validation, restore gate); elsewhere the header changes nothing.
 Assets and the SPA load before tenancy so an empty install can open `/setup`.
 OpenAPI (`/api/openapi.json`) runs after tenancy and session loading.
 Browser navigation to `/admin`, `/portal`, `/kiosk`, `/login`, `/setup`, and `/demo`

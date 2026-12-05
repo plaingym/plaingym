@@ -154,6 +154,8 @@ context carries the result (`language`, `formattingLocale`), and `currentLanguag
 (`core/context-locale.ts`) read it anywhere in the request through `AsyncLocalStorage`, so one request's language
 never reaches another's. The setup wizard runs before the gym holds its language, so it sends the one it shows with
 each setup request and the setup routes answer in it ([`areas/setup`](../apps/server/src/areas/setup/README.md)).
+Before an owner exists, the refusals core raises ahead of those routes' handlers (origin check, rate limit, body
+validation, restore hold) read in it too; off those routes the header changes nothing.
 
 **Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
 it. Whatever is addressed to a person (an email, a text, a document) renders inside

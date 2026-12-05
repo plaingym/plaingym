@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { AppError } from '@plaingym/shared';
 import { demoContracts, portalSignedLinkContracts, ranksContracts, setupContracts, timerContracts, timerScreenContracts } from '@plaingym/shared/contracts';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { clock as systemClock, type Clock } from './clock.js';
 import type { GymContext, RequestContext, RequestEnvironment } from './context.js';
 import { withPrincipalLanguage } from './language.js';
 import { isAuthPath } from '../infra/auth/middleware.js';
 import { createServerRegistry, type PermissionMiddleware, type ServerContributions } from './registry.js';
-import { errorHandler, respondError } from './errors.js';
+import { errorHandler, normalizeError, respondError } from './errors.js';
 import { csrf, type CanonicalOrigin } from './csrf.js';
 import { clientIp, contractRequest, rateLimit, type RateLimitOptions } from './rate-limit.js';
 import { requestBodyLimit, type BodyLimits } from './body-limit.js';
@@ -21,6 +21,7 @@ import { contentSecurityPolicy, imageOrigins, issuedNonce, reportingEndpoints, t
 import { mountCspReports } from './csp-report.js';
 import { normalizeHostname, tenancyMode, type TenancyMode } from './tenancy.js';
 import { requireSetupToken } from '../areas/setup/setup.token.js';
+import { inWizardLanguage, inWizardRefusal, wizardLanguageHeader, type WizardRefusal } from '../areas/setup/setup.language.js';
 import { timerListLimit } from '../areas/timers/routes.js';
 import { timerScreenHeaders, timerStateLimit } from '../areas/timers/screen.routes.js';
 
@@ -80,9 +81,18 @@ export interface AppOptions {
 const strictTransportSecurity = 'max-age=31536000';
 
 export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> {
+  const firstBootContracts = Object.values(setupContracts).filter((contract) => contract.gate === 'uninitialized_install');
+  const firstBootRequest = firstBootContracts.map(contractRequest);
+  // Before an owner exists, core's refusal of an invalid setup body reads in the wizard's language (`X-Setup-Language`);
+  // which requests are refused, and how, stays the same.
+  const invalidRequest = <E>(context: Context<RequestEnvironment>, error: E): E | AppError => {
+    const refusal = normalizeError(error);
+    return refusal.code === 'invalid_request' && !(error instanceof AppError) && firstBootRequest.some((matches) => matches(context))
+      ? inWizardRefusal(context.req.header(wizardLanguageHeader), refusal, 'invalidRequest') : error;
+  };
   const app = new OpenAPIHono<RequestEnvironment>({
     defaultHook: (result, context) => {
-      if (!result.success) return respondError(context, result.error);
+      if (!result.success) return respondError(context, invalidRequest(context, result.error));
     },
   });
   const images = imageOrigins(options.contentSecurity?.imageOrigins);
@@ -122,7 +132,8 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
     }
   });
   app.use('*', requestBodyLimit(options.bodyLimits));
-  app.onError(errorHandler);
+  // A body that isn't JSON is refused by the validator's own error, which reaches the error handler.
+  app.onError((error, context) => errorHandler(invalidRequest(context, error), context));
   app.notFound((context) => respondError(context, new AppError('not_found', 'Not found.')));
   // These explicitly public install endpoints do not have a gym principal yet.
   const installAuthorize: PermissionMiddleware = (permission) => async (_context, next) => {
@@ -134,9 +145,7 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   mountCspReports(app, installAuthorize, { limits: options.rateLimit, tenancy: mode, hostnames: options.cspReportHostnames });
   const contributions = { ...options.contributions, routes: (options.contributions?.routes ?? []).filter((entry) =>
     !options.skipSetup || !Object.values(setupContracts).some((contract) => entry.id === `${contract.method.toUpperCase()} ${contract.path}`)) };
-  const firstBootIds = new Set(Object.values(setupContracts)
-    .filter((contract) => contract.gate === 'uninitialized_install')
-    .map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
+  const firstBootIds = new Set(firstBootContracts.map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
   const catalogId = `${ranksContracts.catalog.method.toUpperCase()} ${ranksContracts.catalog.path}`;
   const installRoutes = (contributions.routes ?? []).filter((entry) => firstBootIds.has(entry.id) || entry.id === catalogId);
   const installCsrf = csrf(options.installOrigin ?? (typeof options.origin === 'string' ? options.origin : undefined));
@@ -151,20 +160,36 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   // and its status reader run outside the activity lease that restore must drain.
   const restoreIds = new Set([setupContracts.restore, setupContracts.restoreStatus]
     .map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
+  // Before an owner exists, the refusals core raises ahead of setup's handler read in the language the wizard sends
+  // (`X-Setup-Language`), as the handler's own do: a refusal `check` raises itself, before passing the request on, is
+  // translated; which requests are refused, with what status, code, details and headers, stays the same.
+  const inWizardRefusals = (check: MiddlewareHandler<RequestEnvironment>, message: WizardRefusal): MiddlewareHandler<RequestEnvironment> =>
+    async (context, next) => {
+      let passed = false;
+      try { await check(context, async () => { passed = true; await next(); }); }
+      catch (error) {
+        if (passed || !(error instanceof AppError)) throw error;
+        throw inWizardRefusal(context.req.header(wizardLanguageHeader), error, message);
+      }
+    };
+  const wizardCsrf = inWizardRefusals(installCsrf, 'originNotAllowed');
+  const wizardLimiter = inWizardRefusals(installLimiter, 'tooManyRequests');
   // The install limiter runs outside the setup-token check, so a request with a wrong token counts toward the budget.
   for (const entry of installRoutes.filter((entry) => firstBootIds.has(entry.id))) {
     entry.mount(app, (permission) => async (context, next) => {
-      const guarded = () => entry.id === 'GET /api/setup'
-        ? authorizeInstall(permission)(context, next)
-        : installCsrf(context, async () => {
-          await installLimiter(context, async () => {
-            await setupToken(context, async () => { await installAuthorize(permission)(context, next); });
-          });
+      const guarded = () => wizardCsrf(context, async () => {
+        await wizardLimiter(context, async () => {
+          if (entry.id === 'GET /api/setup') await installAuthorize(permission)(context, next);
+          else await setupToken(context, async () => { await installAuthorize(permission)(context, next); });
         });
-      if (options.restoreGate && !restoreIds.has(entry.id)) {
-        return options.restoreGate(context, async () => { await guarded(); });
-      }
-      return guarded();
+      });
+      // The restore hold's refusal reads the current language, so it runs in the wizard's too.
+      return inWizardLanguage(context.req.header(wizardLanguageHeader), async () => {
+        if (options.restoreGate && !restoreIds.has(entry.id)) {
+          return options.restoreGate(context, async () => { await guarded(); });
+        }
+        return guarded();
+      });
     });
   }
   if (options.restoreGate) app.use('*', options.restoreGate);

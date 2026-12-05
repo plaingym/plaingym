@@ -9,8 +9,12 @@ lives in `gyms.settings.setup` and uses the gym revision. Completed setup is clo
 The wizard shows the language its first screen chose before the gym holds it, so it
 sends that language in `X-Setup-Language` with every setup request, and the setup
 routes, the installer token's refusal included, answer in it (`setup.language.ts`).
+On the routes before an owner exists, so do the refusals core raises ahead of the
+handler: another origin, the install rate limit, an invalid or non-JSON body, and a
+restore holding the install (`core/app.ts`). Only their message changes; which
+requests are refused, and with what status, code and headers, stays the same.
 Without a listed language there, a request keeps its own: English before an owner
-exists.
+exists. On the owner's steps, core's refusals keep the request's own language.
 
 Owner creation reuses `reserveGym` and `createOwnerService`. Owner creation and
 restore reserve the same unique slug, preventing concurrent bootstrap operations
