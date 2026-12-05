@@ -2,6 +2,7 @@
 import { parseResponse } from '../lib/response.js';
 import { shellContracts, shellBootstrapResponseSchema, type ShellBootstrap, type ShellSession } from '@plaingym/shared/contracts';
 import { createJsonTransport } from '../lib/api.js';
+import { takePrefetchedBootstrap } from '../lib/page-language.js';
 export type { ShellBootstrap, ShellSession };
 export interface ShellServices {
   loadBootstrap(signal?: AbortSignal): Promise<ShellBootstrap>;
@@ -42,6 +43,8 @@ export function createShellServices(
 }
 export function createBootstrapLoader(fetcher: typeof fetch = fetch): ShellServices['loadBootstrap'] {
   const request = createJsonTransport(fetcher);
-  return async (signal) => parseResponse(shellBootstrapResponseSchema, await request(shellContracts.bootstrap.path, undefined, signal)).data;
+  // The first load takes the answer the entry point read to choose the page's language.
+  return async (signal) => takePrefetchedBootstrap()
+    ?? parseResponse(shellBootstrapResponseSchema, await request(shellContracts.bootstrap.path, undefined, signal)).data;
 }
 export const defaultShellServices = createShellServices(createBootstrapLoader());

@@ -14,7 +14,7 @@ const gymA = uuidv7(), gymB = uuidv7();
 const verifiedAt = new Date('2026-12-01T12:00:00Z');
 beforeAll(async () => {
   await factory('gyms', gymA, { timezone: 'America/Vancouver', websiteEnabled: true });
-  await factory('gyms', gymB, { timezone: 'Asia/Tokyo' });
+  await factory('gyms', gymB, { timezone: 'Asia/Tokyo', language: 'pt-BR', region: 'BR', languageSwitcher: false });
   await factory('gymDomains', gymA, { hostname: 'a.example.test', kind: 'default', verifiedAt });
   await factory('gymDomains', gymB, { hostname: 'b.example.test', kind: 'default', verifiedAt });
 });
@@ -49,8 +49,10 @@ describe('tenant resolution', () => {
       server.request('https://unused/', { headers: { host: 'A.Example.Test.:443', 'x-forwarded-host': 'b.example.test' } }),
       server.request('https://b.example.test/'),
     ]);
-    expect(await a.json()).toEqual({ gymId: gymA, timezone: 'America/Vancouver', enabledModules: ['website'], defaultHostname: 'a.example.test' });
-    expect(await b.json()).toEqual({ gymId: gymB, timezone: 'Asia/Tokyo', enabledModules: [], defaultHostname: 'b.example.test' });
+    expect(await a.json()).toEqual({ gymId: gymA, timezone: 'America/Vancouver', enabledModules: ['website'], defaultHostname: 'a.example.test',
+      language: 'en', region: null, languageSwitcher: true });
+    expect(await b.json()).toEqual({ gymId: gymB, timezone: 'Asia/Tokyo', enabledModules: [], defaultHostname: 'b.example.test',
+      language: 'pt-BR', region: 'BR', languageSwitcher: false });
     expect((await server.request('https://unknown.example.test/')).status).toBe(404);
     expect((await server.request('https://a.example.test/', { headers: { host: 'a.example.test@b.example.test' } })).status).toBe(404);
   });
@@ -102,7 +104,7 @@ describe('runtime tenancy helpers', () => {
     await factory('gymDomains', gymD, { hostname: 'd.example.test', kind: 'default', verifiedAt });
     await factory('gymDomains', gymD, { hostname: 'alias-d.example.test', kind: 'custom', verifiedAt });
     const found = { id: gymD, name: 'Gym D', status: 'active', timezone: 'Europe/Oslo', websiteEnabled: false, privateLessonsEnabled: false,
-      defaultHostname: 'd.example.test' };
+      language: 'en', region: null, languageSwitcher: true, defaultHostname: 'd.example.test' };
     expect(await gymForHostname('alias-d.example.test', { mode: 'multi', system: database.forSystem })).toEqual(found);
     expect(await gymForHostname('d.example.test', { mode: 'multi', system: database.forSystem })).toEqual(found);
     expect(await gymForHostname('nobody.example.test', { mode: 'multi', system: database.forSystem })).toBeUndefined();

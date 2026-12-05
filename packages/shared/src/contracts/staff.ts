@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { staffRoles } from '../permissions.js';
+import { storedLanguageSchema } from './language.js';
 import {
   idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
 } from './common.js';
@@ -46,6 +47,8 @@ export const staffProfileSchema = z.strictObject({
   photoKey: z.string().nullable(),
   rank: z.string().nullable(),
   isPublic: z.boolean(),
+  /** The staff user's own language for the admin; null follows the gym's. Reads that don't select it leave it out. */
+  language: storedLanguageSchema.nullable().optional(),
   revision: revisionSchema,
   createdAt: instantSchema,
 });

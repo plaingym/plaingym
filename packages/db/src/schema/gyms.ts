@@ -44,6 +44,15 @@ export const gyms = pgTable('gyms', {
   privateMinNoticeHours: integer('private_min_notice_hours').notNull().default(12),
   privateCancelCutoffHours: integer('private_cancel_cutoff_hours').notNull().default(24),
   privateStartStepMinutes: integer('private_start_step_minutes').notNull().default(30),
+  /**
+   * The gym's language: a listed language pack's tag. The app checks it against `locales/languages.json`, not a database
+   * constraint, so a new pack needs no migration.
+   */
+  language: text('language').notNull().default('en'),
+  /** The gym's country (ISO 3166 alpha-2) for date, number and money formats; null keeps the English formats. */
+  region: text('region'),
+  /** Whether visitors and members may choose another language than the gym's. */
+  languageSwitcher: boolean('language_switcher').notNull().default(true),
   settings: jsonb('settings').notNull().default({}), revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -51,6 +60,7 @@ export const gyms = pgTable('gyms', {
   unique('gyms_slug_key').on(t.slug),
   unique('gyms_id_currency_key').on(t.id, t.currency),
   check('gyms_currency_check', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check('gyms_region_check', sql`${t.region} ~ '^[A-Z]{2}$'`),
   check('gyms_revision_check', sql`${t.revision} > 0`),
   check('gyms_sms_daily_cap_check', sql`${t.smsDailyCap} > 0`),
   check('gyms_retry_days_check', sql`cardinality(${t.retryDays}) = 0 or (

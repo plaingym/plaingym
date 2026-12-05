@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useBootstrap } from '../app/context.js';
+import { displayLocale } from './i18n.js';
 
 type Style = 'instant' | 'date' | 'time' | 'month' | 'fullDate' | 'day' | 'dayShort';
 const options: Record<Style, Intl.DateTimeFormatOptions> = {
@@ -9,8 +10,11 @@ const options: Record<Style, Intl.DateTimeFormatOptions> = {
   time: { hour: 'numeric', minute: '2-digit' }, month: { month: 'long', year: 'numeric' },
 };
 const cache = new Map<string, Intl.DateTimeFormat>();
-/** Reuse formatters across renders, with a bounded cache for locale and gym changes. */
-export function dateFormatter(style: Style, timezone?: string, locale = 'en') {
+/**
+ * Reuse formatters across renders, with a bounded cache for locale and gym changes. The locale defaults to the page's
+ * display locale (`en` for an English gym with no country).
+ */
+export function dateFormatter(style: Style, timezone?: string, locale = displayLocale()) {
   const key = JSON.stringify([style, timezone, locale]);
   let formatter = cache.get(key);
   if (!formatter) {

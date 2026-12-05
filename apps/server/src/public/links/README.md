@@ -261,9 +261,8 @@ The public-area barrel includes these routes. The runtime calls
   announcements; by default the existing gym settings service reads both once.
   Branding, password requirements and locale reads run concurrently;
 - the default translator and asset readers. An optional `localeFor(gymId)` resolver
-  is supported. The context
-  and settings currently have no display-locale field; the resolver defaults to
-  `en`. It controls the HTML language, date and money formatting on every page,
+  is supported. These pages don't read the request context's language; the
+  resolver defaults to `en`. It controls the HTML language, date and money formatting on every page,
   including return and cleared pages, which also use the configured translator.
   Production defaults read `./public/links.css` and `./public/links.js` from the
   server working directory once per process. Missing files log once and return

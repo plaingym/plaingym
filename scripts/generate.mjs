@@ -3,7 +3,8 @@ import { createRequire } from 'node:module';
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, dirname } from 'node:path';
-import { loadLocale } from '../locales/loader.ts';
+import { checkLanguageFolders, loadLocale } from '../locales/loader.ts';
+import { languagePacks } from '../packages/shared/src/languages.ts';
 import { generateApiSource } from './generate-api.mjs';
 import { buildInfo } from './release/version.mjs';
 
@@ -50,18 +51,38 @@ await new Generator({
   ),
 }).run();
 
+// One catalog per language that locales/languages.json lists, from its folder: a folder the list doesn't name, or a
+// listed language with no folder, fails here. Each language is its own module, so the web app bundles English and loads
+// the one other language it shows as its own chunk (locale-chunks.gen.ts); the server takes them all (locales.gen.ts).
+const localeRoot = join(root, 'locales');
+checkLanguageFolders(languagePacks, (await readdir(localeRoot, { withFileTypes: true }))
+  .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort());
 /** @type {Record<string, unknown>} */
 const localeFiles = {};
-const localeRoot = join(root, 'locales');
-for (const path of (await readdir(localeRoot, { recursive: true })).sort()) {
-  if (!path.endsWith('.json')) continue;
-  localeFiles[path.replaceAll('\\', '/')] = JSON.parse(await readFile(join(localeRoot, path), 'utf8'));
+for (const { tag } of languagePacks) {
+  for (const path of (await readdir(join(localeRoot, tag), { recursive: true })).sort()) {
+    if (!path.endsWith('.json')) continue;
+    localeFiles[`${tag}/${path.replaceAll('\\', '/')}`] = JSON.parse(await readFile(join(localeRoot, tag, path), 'utf8'));
+  }
 }
-const languages = [...new Set(Object.keys(localeFiles).map((path) => path.split('/')[0]))];
-const catalogs = Object.fromEntries(languages.map((language) => [language, loadLocale(localeFiles, language)]));
+const catalogType = "import type { LocaleCatalog } from '../../src/i18n.js';\n";
+/** @param {string} tag */
+const moduleName = (tag) => 'catalog_' + tag.replaceAll('-', '_');
+for (const { tag } of languagePacks) {
+  await writeChanged(join(root, `packages/shared/dist/locales/${tag}.gen.ts`), header + '\n' + catalogType +
+    '\nexport const catalog: LocaleCatalog = ' + JSON.stringify(loadLocale(localeFiles, tag), null, 2) + ';\n');
+}
 await writeChanged(join(root, 'packages/shared/dist/locales.gen.ts'), header +
-  "\nimport type { LocaleCatalog } from '../src/i18n.js';\n\nexport const locales: Readonly<Record<string, LocaleCatalog>> = " +
-  JSON.stringify(catalogs, null, 2) + ';\n');
+  "\nimport type { LocaleCatalog } from '../src/i18n.js';\n" +
+  languagePacks.map(({ tag }) => `import { catalog as ${moduleName(tag)} } from './locales/${tag}.gen.js';\n`).join('') +
+  '\n/** Every listed language\'s catalog, by tag. */\nexport const locales: Readonly<Record<string, LocaleCatalog>> = {\n' +
+  languagePacks.map(({ tag }) => `  ${JSON.stringify(tag)}: ${moduleName(tag)},\n`).join('') + '};\n');
+await writeChanged(join(root, 'packages/shared/dist/locale-chunks.gen.ts'), header +
+  "\nimport type { LocaleCatalog } from '../src/i18n.js';\n" +
+  '\n/** Loads each listed language other than English, as its own chunk in the web bundle. */\n' +
+  'export const catalogLoaders: Readonly<Record<string, () => Promise<LocaleCatalog>>> = {\n' +
+  languagePacks.filter(({ tag }) => tag !== 'en').map(({ tag }) =>
+    `  ${JSON.stringify(tag)}: () => import('./locales/${tag}.gen.js').then((module) => module.catalog),\n`).join('') + '};\n');
 // Routes import email templates, which need the generated locales even on a clean checkout.
 const { areaContributions } = await import('../apps/server/src/core/registry-areas.ts');
 const { createServerRegistry } = await import('../apps/server/src/core/registry.ts');

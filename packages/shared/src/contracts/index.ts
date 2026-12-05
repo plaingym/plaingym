@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export * from './common.js';
+export * from './language.js';
 // Import contracts from '@plaingym/shared/contracts'.
 
 // Area exports: replace only the line for your area when its contracts exist.

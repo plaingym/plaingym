@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { idSchema, currencySchema, instantSchema, revisionSchema } from './common.js';
+import { storedLanguageSchema, storedRegionSchema } from './language.js';
 import type { RoutePermission } from '../permissions.js';
 import { phoneCountries } from '../phone-countries.js';
 import { timeZoneId } from '../time.js';
@@ -75,6 +76,12 @@ export const gymSettingsSchema = z.strictObject({
   websiteEnabled: z.boolean(), existingSiteUrl: z.url({ protocol: /^https?$/ }).nullable(),
   currency: currencySchema, ...bookingRulesSchema.shape, ...billingRulesSchema.shape, ...dropInSettingsSchema.shape,
   ...goLiveSwitchesSchema.shape, bankDebitsEnabled: z.boolean(), smsDailyCap: smsDailyCapSchema,
+  /** The gym's language; reads that don't select it leave it out. */
+  language: storedLanguageSchema.optional(),
+  /** The gym's country for date, number and money formats; null keeps the English formats. Left out by reads that don't select it. */
+  region: storedRegionSchema.nullable().optional(),
+  /** Whether visitors and members may choose another language; reads that don't select it leave it out. */
+  languageSwitcher: z.boolean().optional(),
   revision: revisionSchema, createdAt: instantSchema, updatedAt: instantSchema,
 });
 /** A change names the new timezone under the shared rule; leave `timezone` out to keep a stored zone as it is. */

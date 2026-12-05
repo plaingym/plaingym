@@ -104,11 +104,21 @@ removed only by an explicit sweep under the caller's backup lock.
 ## Generation and translations
 
 Run `pnpm generate` to produce the TanStack route tree, typed OpenAPI fetch client,
-and locale catalog. Generated output stays in ignored locations. Generation
+and locale catalogs. Generated output stays in ignored locations. Generation
 runs automatically before type checking, development, builds, and tests.
 
-The generated client is available at `@plaingym/shared/api`, and catalogs at
-`@plaingym/shared/locales`. Translation keys have the form
-`area/part:message`. `createTranslator` substitutes named `{values}` and returns
-the key when a translation is missing. Locale JSON files use `$comment` for their
-license notice; it is excluded from messages.
+The generated client is available at `@plaingym/shared/api`. Catalogs are generated for each language
+`locales/languages.json` lists (a language folder the list doesn't name, or a listed language with no folder, fails
+generation): every language at `@plaingym/shared/locales` (the server's), English alone at
+`@plaingym/shared/locales/en`, and a loader per other language at `@plaingym/shared/locale-chunks`, which the web app
+imports so each language is its own chunk. Translation keys have the form `area/part:message`. `createTranslator`
+substitutes named `{values}`, takes a `fallback` catalog (English) for messages the language lacks, and returns the key
+only when both lack it; with a numeric `count` it picks the message's plural form (`<message>_one`,
+`<message>_other`, ...) for the `language` option's plural rules. Locale JSON files use `$comment` for their license
+notice; it is excluded from messages.
+
+`languages.ts` reads the list (`languagePacks`), resolves a choice of languages to a listed one (`resolveLanguage`),
+picks a country's default (`languageForCountry`, from the CLDR country table in `countries.ts`) and gives the
+formatting locale (`formattingLocale(language, region)`). The contracts' `languageSchema` accepts a listed tag,
+`regionSchema` a country in the table. `formatCount(value, locale)` and `formatMinorUnits(amount, currency, locale)`
+format in a locale, `en` by default. See `locales/README.md`.

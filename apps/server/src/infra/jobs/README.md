@@ -4,6 +4,10 @@
 `PostgresJobs` implements `Jobs`; `PostgresJobStatsQuery` implements the health
 query. The frozen interfaces and in-memory fake remain exported from `index.ts`.
 
+Both run each handler in English (`withDefaultLocale`, `core/context-locale.ts`), never in the language of the
+request that queued the job or woke the worker; a handler renders anything addressed to a person inside
+`withLocale(personLocale(...))` (`core/language.ts`).
+
 Gym-scoped `enqueue(name, payload, options, transaction?)` can insert on the
 caller's transaction. Use `withJobTransaction(forGym, gymId, async transaction =>
 { ... })`, access application rows through `transaction.tx`, and pass that same

@@ -1,0 +1,7 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only. Every shipped language pack, English first; see locales/README.md.",
+  "languages": [
+    { "tag": "en", "name": "English", "maintained": true },
+    { "tag": "pt-BR", "name": "Português (Brasil)", "maintained": true }
+  ]
+}

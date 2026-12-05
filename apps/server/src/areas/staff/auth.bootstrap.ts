@@ -29,7 +29,7 @@ export function createAuthBootstrapRoutes(options: {
     method: contract.method, path: contract.path, permission: contract.permission,
     responses: { 200: { description: 'Current gym and login', content: { 'application/json': { schema: contract.response } } } },
   }, async (context) => {
-    const { gym, principal } = context.get('context');
+    const { gym, principal, language } = context.get('context');
     const details = await settings.get(gym.gymId);
     let session: ShellBootstrap['session'] = null, leaderboardEnabled: boolean | undefined;
     if (principal.kind === 'staff' || principal.kind === 'member') {
@@ -61,6 +61,9 @@ export function createAuthBootstrapRoutes(options: {
     context.header('Cache-Control', 'no-store');
     context.header('Vary', 'Cookie');
     return context.json({ data: { gym: { id: gym.gymId, name: details.name, timezone: gym.timezone, currency: details.currency, enabledModules: [...gym.enabledModules].sort(),
-      ...(details.address.country ? { country: details.address.country } : {}), ...(leaderboardEnabled === undefined ? {} : { leaderboardEnabled }) }, session, login } }, 200);
+      ...(details.address.country ? { country: details.address.country } : {}), ...(leaderboardEnabled === undefined ? {} : { leaderboardEnabled }),
+      // The language middleware's answer for this request, and the gym's own language (the kiosk's) and country.
+      ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}) },
+      ...(language ? { language } : {}), session, login } }, 200);
   })];
 }

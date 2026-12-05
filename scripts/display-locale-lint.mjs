@@ -122,7 +122,7 @@ export const displayLocaleRule = {
     type: 'problem',
     schema: [],
     messages: {
-      locale: "Display formatting uses the fixed en locale: formatCount (lib/count.ts), lib/instant.ts, or an explicit 'en'.",
+      locale: "Display formatting names its locale: the page's displayLocale() (lib/i18n.ts), formatCount (lib/count.ts), lib/instant.ts, or 'en' where it stays English.",
     },
   },
   create(context) {

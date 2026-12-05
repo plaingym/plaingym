@@ -1,0 +1,44 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Brazilian Portuguese glossary
+
+The words every `pt-BR` file uses for the app's terms, so the same thing has one name everywhere. The Portuguese is
+machine translated and unreviewed; a fix to a word here, or to a message, is a pull request (`locales/README.md`).
+
+**Tone:** Brazilian Portuguese, informal *você*, short imperative buttons (**Salvar**, **Cancelar**), sentence case.
+Keep `{placeholders}`, markup, the product name and the SMS opt-out keyword STOP as they are. Dates, numbers and money
+come from the formatters, never written into a message.
+
+| English | pt-BR |
+| :--- | :--- |
+| gym | academia |
+| member | aluno |
+| household | família |
+| payer | responsável financeiro (short: responsável) |
+| staff | equipe |
+| owner / admin / coach | proprietário / administrador / professor |
+| class (a scheduled class) | aula |
+| open mat | treino livre |
+| check-in / check in | check-in / fazer check-in |
+| kiosk | totem de check-in (short: totem) |
+| plan | plano |
+| membership | matrícula |
+| freeze (a membership) | trancar (trancamento) |
+| trial | experimental (aula experimental) |
+| class pack | pacote de aulas |
+| drop-in | aula avulsa |
+| private lesson | aula particular |
+| waiver | termo de responsabilidade |
+| invoice / charge / payment / refund | fatura / cobrança / pagamento / reembolso |
+| discount / join code | desconto / código de matrícula |
+| card / bank debit | cartão / débito bancário |
+| lead / prospect / visitor | lead / interessado / visitante |
+| announcement | comunicado |
+| rank / belt / promotion | graduação / faixa / promoção de graduação |
+| leaderboard | ranking |
+| gym displays / round timer | telas da academia / cronômetro de rounds |
+| member portal | portal do aluno |
+| sign in / sign out | entrar / sair |
+| settings / dashboard / reports | configurações / painel / relatórios |
+| backup / restore | backup / restaurar |
+| email / text (SMS) | e-mail / SMS |
+| go live | entrar no ar |

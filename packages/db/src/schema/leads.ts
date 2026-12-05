@@ -16,6 +16,8 @@ export const leads = pgTable('leads', {
   trialAttendedAt: instant('trial_attended_at'),
   wonAt: instant('won_at'),
   lostAt: instant('lost_at'),
+  /** The language the lead chose on the form (a listed language pack's tag, checked by the app); null follows the gym's. */
+  language: text('language'),
   ...revision(),
 }, (t) => [
   ...scoped('leads', t),

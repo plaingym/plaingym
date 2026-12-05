@@ -34,11 +34,16 @@ exports no `Route`, so a component exported again or a helper file put there (a
 
 ## UI conventions
 
+**Language and display locale.** `src/main.tsx` loads the page's language (`src/lib/page-language.ts`, from the
+shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then shows that language with English for
+anything its catalog lacks; a language change reloads the page. `displayLocale()` is the page's formatting locale:
+`en` for an English gym with no country, as before.
+
 **Display counts.** Format numeric counts with `src/lib/count.ts` before passing
-them to `t()` or rendering them. It uses the fixed `en` locale, like money and dates. Keep form
+them to `t()` or rendering them. It uses the page's display locale, like dates (`src/lib/instant.ts`). Keep form
 values, keypad digits, identifiers (including invoice numbers and card digits),
 and legal-record timestamps unchanged. Choose singular/plural messages using
-the numeric value before formatting.
+the numeric value before formatting, or pass the number as `count` to a message with plural forms.
 
 Vitest pins the default number and date locale to `en` in `test/locale.ts`, so tests can't
 see a locale-less call. In `apps/web/src` (test files aside), `locale/display-locale`

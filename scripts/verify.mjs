@@ -36,6 +36,7 @@ const sourceScanningTests = [
   'apps/web/src/app/styles.test.ts',
   'apps/web/src/components/ui/no-break-words.test.ts',
   'apps/web/src/lib/api.sources.test.ts',
+  'apps/web/src/lib/i18n.test.ts',
   'apps/web/src/lib/response.test.ts',
   'apps/web/src/lib/theme.test.ts',
   'apps/web/src/routes/route-files.test.ts',
@@ -50,6 +51,7 @@ const sourceScanningTests = [
   'packages/db/src/budget.test.ts',
   'packages/db/src/catalog.test.ts',
   'packages/shared/src/contracts/imports.test.ts',
+  'packages/shared/src/locale-parity.test.ts',
   'packages/shared/src/money.sweep.test.ts',
 ];
 const full = process.argv.includes('--full'), listOnly = process.argv.includes('--list');

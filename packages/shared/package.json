@@ -19,7 +19,9 @@
       "types": "./dist/api-client.gen.ts",
       "default": "./dist/api-client.gen.ts"
     },
-    "./locales": "./dist/locales.gen.ts"
+    "./locales": "./dist/locales.gen.ts",
+    "./locales/en": "./dist/locales/en.gen.ts",
+    "./locale-chunks": "./dist/locale-chunks.gen.ts"
   },
   "dependencies": {
     "libphonenumber-js": "1.13.16",

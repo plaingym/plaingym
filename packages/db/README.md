@@ -282,6 +282,13 @@ commands), which, like `system`, sets no user and no device. `gym_domains.verifi
 a hostname check's one-time token while the check is pending. Every `gym_domains` row without a `verified_at` gets the
 migration's time, so each hostname stored before `0054` counts as verified.
 
+Migration `0055_languages.sql` adds a gym's language and country: `gyms.language` (not null, default `en`),
+`gyms.region` (nullable, two capital letters by `gyms_region_check`: an ISO 3166 alpha-2 country for date, number and
+money formats) and `gyms.language_switcher` (not null, default true), and a language of their own (nullable text,
+null follows the gym's) for `members`, `staff_profiles` and `leads`. A language is a listed pack's tag, checked by the
+app against `locales/languages.json`, not by the database, so a new pack needs no migration. Existing gyms read English
+with no country, and nothing else changes. The person columns are included in gym exports.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

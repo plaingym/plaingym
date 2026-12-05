@@ -55,7 +55,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `packages/db/` | Drizzle schema, generated migrations, the security SQL, and the only code that opens database connections (`packages/db/README.md`). |
 | `packages/shared/` | Zod contracts shared by server and web, the permission maps, time helpers and the registry types (`packages/shared/README.md`). |
 | `packs/` | Content packs: rank systems, suggested programs, class tags and round timer presets, as versioned JSON (`packs/README.md`). |
-| `locales/` | Translation catalogs, validated by `pnpm generate`. |
+| `locales/` | Translation catalogs, one folder per language listed in `languages.json`, validated by `pnpm generate` ([`locales/README.md`](../locales/README.md)). |
 | `deploy/` | Dockerfile, Compose file, Caddyfile, installer and updater (`deploy/README.md`). |
 | `e2e/` | Browser tests against the production image, and the VM test fixture (`e2e/README.md`). |
 
@@ -106,13 +106,50 @@ use a light palette.
    per gym and client address.
 7. **Session loading.** A staff or member session from Better Auth, a kiosk device
    token, or a signed-link token, each bound to the resolved gym.
-8. **CSRF.** Cookie-authenticated writes need a matching `Origin`.
-9. **The route.** Every route is registered through `route()` in
+8. **Language** (`core/language.ts`, see [Languages](#languages)). The request's
+   language and formatting locale.
+9. **CSRF.** Cookie-authenticated writes need a matching `Origin`.
+10. **The route.** Every route is registered through `route()` in
    `core/registry.ts`, which requires a declared permission (see
    [security-model.md](security-model.md)). The handler validates its input with
    the shared Zod contract and reads data through `forGym` or `forHousehold`.
 
 Responses use `{ data }`; errors use `{ error: { code, message }, requestId }`.
+
+## Languages
+
+Text goes through `t()` with catalogs in `locales/<language>/` ([`locales/README.md`](../locales/README.md)), and
+`locales/languages.json` lists the shipped language packs (English and Brazilian Portuguese). A gym has a language
+(`gyms.language`, default `en`), a country for formats (`gyms.region`, ISO 3166 alpha-2, none by default) and a
+switch for letting visitors and members choose another language (`gyms.language_switcher`, on by default). Members,
+staff profiles and leads have a language of their own (`language`, null to follow the gym's). A language is checked
+against the list in the app, not by the database, so a new pack needs no migration.
+
+**A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
+sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else
+the signed-in staff user's or member's own language, else the gym's. An unknown or unshipped tag is ignored; while the
+gym has the switcher off, and on the kiosk, `?lang=` and the cookie are ignored. The request context carries the
+result (`language`, `formattingLocale`), and `currentLanguage()` and `currentFormattingLocale()`
+(`core/context-locale.ts`) read it anywhere in the request through `AsyncLocalStorage`, so one request's language
+never reaches another's.
+
+**Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
+it. Whatever is addressed to a person (an email, a text, a document) renders inside
+`withLocale(personLocale(theirLanguage, gym), ...)`: their own language, else the gym's, else English.
+
+**Translators.** `createTranslator` (`@plaingym/shared`) shows a message the language lacks in English (never the
+raw key) and picks plural forms (`<message>_one`, `<message>_other`, ...) with `Intl.PluralRules` from a numeric
+`count`. On the server, `createContextTranslator(english)` builds a translator at module scope that reads the current
+language on each call. The web app has one translator, `t` (`apps/web/src/lib/i18n.ts`): the entry point reads the
+page's language with the shell bootstrap (`/api/auth/bootstrap` answers the request's `language`), loads that
+language's catalog and only then imports the app, so translations read at module scope see it; a language change
+reloads the page. The web bundle holds English; each other language is its own chunk, loaded only on a page that
+shows it.
+
+**Formats.** Dates, numbers and money are formatted in `formattingLocale(language, region)`: the language with the
+gym's country (`pt-BR`, `pt-PT`, `en-CA`), or the language's own tag without a country, so an English gym with no
+country formats exactly as `en` did. The shared formatters (`formatMinorUnits`, `formatCount`) take the locale; in the
+web app `formatCount` and `lib/instant.ts` default to the page's `displayLocale()`.
 
 ## Areas, contracts and registries
 

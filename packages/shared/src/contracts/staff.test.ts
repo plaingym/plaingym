@@ -96,7 +96,9 @@ describe('staff profiles and roles', () => {
     expect(acceptStaffInvitationRequestSchema.safeParse({ token, name: 'Alex', password: 'short' }).success).toBe(false);
   });
   it('matches the locked schema without requiring profiles to have a login', () => {
-    expectTypeOf<StaffProfile>().toExtend<Wire<Pick<typeof staffProfiles.$inferSelect, keyof StaffProfile>>>();
+    // The language is optional in a response; when present, its type matches the column.
+    expectTypeOf<Omit<StaffProfile, 'language'>>().toExtend<Wire<Pick<typeof staffProfiles.$inferSelect, Exclude<keyof StaffProfile, 'language'>>>>();
+    expectTypeOf<Exclude<StaffProfile['language'], undefined>>().toEqualTypeOf<(typeof staffProfiles.$inferSelect)['language']>();
     expectTypeOf<PublicStaffProfile>().toExtend<Pick<typeof staffProfiles.$inferSelect, keyof PublicStaffProfile>>();
     expectTypeOf<Omit<StaffRoleRecord, 'displayName'>>().toExtend<Wire<Pick<typeof staffRoleTable.$inferSelect, Exclude<keyof StaffRoleRecord, 'displayName'>>>>();
     expectTypeOf<StaffRoleRecord['displayName']>().toEqualTypeOf<string | undefined>();

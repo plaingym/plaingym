@@ -49,6 +49,8 @@ export const members = pgTable('members', {
   checkinCodeHash: text('checkin_code_hash'), anonymizedAt: instant('anonymized_at'),
   leaderboardHidden: boolean('leaderboard_hidden').notNull().default(false),
   leaderboardPhoto: boolean('leaderboard_photo').notNull().default(false),
+  /** The member's own language (a listed language pack's tag, checked by the app); null follows the gym's. */
+  language: text('language'),
   ...revision(),
 }, (t) => [
   ...scoped('members', t), ref('members_household_fk', t.gymId, t.householdId, households),

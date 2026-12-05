@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import { currencySchema, idSchema } from './common.js';
+import { storedLanguageSchema, storedRegionSchema } from './language.js';
 import { storedTimezoneSchema } from './settings.js';
 import { staffRoleNameSchema } from './staff.js';
 import type { EndpointContract } from './definition.js';
@@ -23,7 +24,16 @@ export const shellBootstrapSchema = z.strictObject({
     /** The gym's two-letter country code, when set: phone fields preselect its calling code. */
     country: z.string().regex(/^[A-Z]{2}$/).optional(),
     /** Whether the gym's check-in leaderboard is on, so the portal offers members its hide switch. Absent reads as off. */
-    leaderboardEnabled: z.boolean().optional() }),
+    leaderboardEnabled: z.boolean().optional(),
+    /** The gym's language, which the kiosk shows. Absent reads as English. */
+    language: storedLanguageSchema.optional(),
+    /** The gym's country for date, number and money formats. Absent keeps the English formats. */
+    region: storedRegionSchema.optional() }),
+  /**
+   * The language this request resolved: the switcher's choice (`?lang=` on this request, else the `lang` cookie) while
+   * the gym allows it, else the signed-in person's own, else the gym's. Absent reads as English.
+   */
+  language: storedLanguageSchema.optional(),
   session: shellSessionSchema.nullable(),
   // `google` is present when Google sign-in is available on this install; absent means it isn't.
   login: z.strictObject({ password: z.boolean(), magicLink: z.boolean(), google: z.boolean().optional() }),

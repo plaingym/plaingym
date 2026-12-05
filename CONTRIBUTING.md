@@ -53,6 +53,18 @@ for how these commits determine release versions and upgrade notes.
 * Update the documentation your change affects in the same pull request: the pages in [`docs/`](docs/README.md), the root `README.md`, `deploy/README.md`, and the README next to the code you changed.
 * **Never report security issues in public issues or pull requests.** See [`SECURITY.md`](SECURITY.md).
 
+## Translations
+
+The app's text lives in `locales/<language>/`, with English as the source. The Brazilian Portuguese was machine
+translated and hasn't been reviewed: a better word or message is welcome as a pull request, under the CLA like any
+other change. A new language is a folder, a glossary and one line in `locales/languages.json`, with no code changes.
+[`locales/README.md`](locales/README.md) explains fixing a translation, adding a language and the checks they pass.
+
+When you add or change an English message, add or change the same key in every language marked `maintained` in
+`locales/languages.json` that has that file, following its `GLOSSARY.md`; the parity test fails otherwise. A language
+that isn't maintained may lag: leave new keys out (they show in English), and change or remove only a key whose
+English meaning you changed.
+
 ## Using AI Tools
 
 AI-assisted contributions are welcome. You are responsible for what you submit, and the CLA applies exactly as it does to code you typed yourself: only submit changes you understand and have the right to contribute. Don't submit code copied from proprietary sources.

@@ -12,7 +12,9 @@ export const staffRoles = pgTable('staff_roles', {
 export const staffProfiles = pgTable('staff_profiles', {
   ...base(), userId: uuid('user_id').references(() => authUser.id), memberId: uuid('member_id'),
   displayName: text('display_name').notNull(), bio: text('bio'), photoKey: text('photo_key'), rank: text('rank'),
-  isPublic: boolean('is_public').notNull().default(false), ...revision(),
+  isPublic: boolean('is_public').notNull().default(false),
+  /** The staff user's own language for the admin (a listed language pack's tag, checked by the app); null follows the gym's. */
+  language: text('language'), ...revision(),
 }, (t) => [...scoped('staff_profiles', t), unique('staff_profiles_gym_user_key').on(t.gymId, t.userId),
   ref('staff_profiles_member_fk', t.gymId, t.memberId, members),
   revisionCheck('staff_profiles_revision_check', t.revision)]).enableRLS();

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { memberStatusSchema } from './states.js';
+import { storedLanguageSchema } from './language.js';
 import {
   dateSchema, idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
 } from './common.js';
@@ -68,6 +69,8 @@ export const householdMemberSchema = z.strictObject({
    * only turn it off. Reads that don't select it leave it out.
    */
   leaderboardPhoto: z.boolean().optional(),
+  /** The member's own language; null follows the gym's. Reads that don't select it leave it out. */
+  language: storedLanguageSchema.nullable().optional(),
   anonymizedAt: instantSchema.nullable(),
   revision: revisionSchema,
   createdAt: instantSchema,

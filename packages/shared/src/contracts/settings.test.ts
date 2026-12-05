@@ -48,8 +48,11 @@ describe('gym settings contracts', () => {
     expect(gymSettingsSchema.parse(settings)).toEqual(settings);
     expect(settingsContracts.get.response.parse({ data: settings }).data.bankDebitsEnabled).toBe(false);
     type Row = typeof gyms.$inferSelect;
-    expectTypeOf<Omit<GymSettings, 'createdAt' | 'updatedAt'>>().toExtend<
-      Pick<Row, Exclude<keyof GymSettings, 'createdAt' | 'updatedAt'>>>();
+    // The language fields are optional in a response; when present, their types match the columns.
+    type Language = 'language' | 'region' | 'languageSwitcher';
+    expectTypeOf<Omit<GymSettings, 'createdAt' | 'updatedAt' | Language>>().toExtend<
+      Pick<Row, Exclude<keyof GymSettings, 'createdAt' | 'updatedAt' | Language>>>();
+    expectTypeOf<{ [Key in Language]-?: Exclude<GymSettings[Key], undefined> }>().toEqualTypeOf<Pick<Row, Language>>();
     expectTypeOf<BookingRules>().toEqualTypeOf<Pick<Row, 'bookingWindowDays' | 'cancellationCutoffMinutes' | 'openMatCountsAsClass'>>();
     expectTypeOf<GoLiveSwitches>().toEqualTypeOf<Pick<Row, 'billingEnabled' | 'memberEmailsEnabled' | 'memberSmsEnabled'>>();
   });

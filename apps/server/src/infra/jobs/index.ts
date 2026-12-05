@@ -2,6 +2,7 @@
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { clock as systemClock } from '../../core/clock.js';
+import { withDefaultLocale } from '../../core/context-locale.js';
 import { assertJobTransaction, jobTransactionStates, type JobTransaction } from './transaction.js';
 import { assertStoredTimezone } from './timezone.js';
 
@@ -244,13 +245,14 @@ export class FakeJobs implements Jobs, JobRecovery {
     job.status = 'running';
     job.attempt++;
     try {
-      await handler(structuredClone(job.payload), {
+      // As in the real queue, each job starts in English, never in the language of the request that ran the queue.
+      await withDefaultLocale(() => handler(structuredClone(job.payload), {
         jobId: job.id,
         gymId: job.options.gymId,
         timezone: job.options.timezone,
         attempt: job.attempt,
         clock: this.clock,
-      });
+      }));
       job.status = 'completed';
     } catch {
       // As in the real queue, a failed job's run time records when it failed.

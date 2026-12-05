@@ -1,0 +1,66 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Translations
+
+Every piece of text the app shows is a message in a catalog here, in
+`locales/<language>/<area>/<part>.json`, read through `t('<area>/<part>:<message>')`. English (`en`) is the source
+every other language translates. `{name}` in a message is a placeholder the code fills in; dates, numbers and money
+arrive already formatted.
+
+## The language list
+
+[`languages.json`](languages.json) lists every shipped language pack: its BCP 47 tag (also its folder name), its name
+in its own language, and whether it is `maintained`. The list, not the folders, decides what ships: the language
+choices, the request's language, a country's default language, the generator and the tests all read it. `pnpm generate`
+fails when a folder here isn't listed, or a listed language has no folder.
+
+| Tag | Language | Maintained | Translation |
+| :--- | :--- | :--- | :--- |
+| `en` | English | yes | the source |
+| `pt-BR` | Português (Brasil) | yes | machine translated, unreviewed ([glossary](pt-BR/GLOSSARY.md)) |
+
+**Machine translation.** The Brazilian Portuguese was machine translated and hasn't been reviewed by a person. A
+better word or a whole message is welcome as a pull request (below).
+
+## How a message is chosen
+
+* A person's language: theirs if they set one, else the gym's, else English. On a page, a language chosen with the
+  switcher (`?lang=<tag>`, kept in the `lang` cookie) comes first while the gym allows it; the kiosk shows the gym's.
+* A message the language's file doesn't have shows its English text, never the raw key. No language falls back to
+  another: Portugal, Angola and Mozambique read `pt-BR` until a `pt-PT` pack exists, and the gym's country sets their
+  date, number and money formats.
+* A message with a count has a form per plural category: `items_one`, `items_other`, and any other category the
+  language uses (`Intl.PluralRules`). The code passes `count` as a number; Portuguese picks `_one` for 0 and 1. A
+  form the language uses but the file leaves out (Portuguese `many`, for a million) shows its `_other` form.
+
+## Fixing a translation
+
+1. Find the message in `locales/<language>/<area>/<part>.json` (search for the text you see, or for the key in the
+   English file next to it).
+2. Change the text, keeping every `{placeholder}` exactly as the English has it, and the words in the language's
+   `GLOSSARY.md`.
+3. Open a pull request against `next` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)); the CLA applies as for code.
+
+`pnpm test packages/shared/src/locale-parity.test.ts` checks every listed language against English.
+
+## Adding a language
+
+1. Create `locales/<tag>/` (a BCP 47 tag such as `es-MX` or `fr`) with a `GLOSSARY.md` of the app's terms in that
+   language (start from [`pt-BR/GLOSSARY.md`](pt-BR/GLOSSARY.md)).
+2. Add `{ "tag": "<tag>", "name": "<its own name>", "maintained": false }` to `languages.json`. No code changes: the
+   language choices and the country defaults pick it up.
+3. Translate any files you like, at the same paths as their English ones; each file starts with
+   `"$comment": "SPDX-License-Identifier: AGPL-3.0-only"`. A message you leave out shows in English.
+
+The parity test holds each language to its English files: every key in a translated file exists in English (or is a
+plural form the language uses), with the same placeholders (a plural form may leave the count out, as "Um aluno"
+does), and no file exists without an English one. A **maintained** pack must also have every key of each English
+file it translates, so every change to an English message changes it there in the same pull request. A new pack starts
+unmaintained and may lag; the maintainers mark one maintained once it is complete.
+
+## Country data
+
+`packages/shared/src/countries.ts` holds each country's currency and official languages, generated from Unicode CLDR's
+supplemental data by `node scripts/generate-countries.mjs` (the release and its file hashes are pinned in
+`scripts/countries.mjs`); country names come from `Intl.DisplayNames` in the reader's language. A country's default
+language is its first official language with a pack: that language in that country (`pt-BR` for Brazil), the bare
+language, or a pack of the same base language; English otherwise.

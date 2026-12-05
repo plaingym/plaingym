@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Display counts use the same fixed English locale as money and dates. */
-const counts = new Intl.NumberFormat('en');
-export function formatCount(value: number): string {
-  return counts.format(value);
+import { formatCount as formatCountIn } from '@plaingym/shared';
+import { displayLocale } from './i18n.js';
+/** A count in the page's display locale (`en` for an English gym with no country), like money and dates. */
+export function formatCount(value: number, locale = displayLocale()): string {
+  return formatCountIn(value, locale);
 }

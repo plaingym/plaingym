@@ -36,7 +36,7 @@ describe('export schema coverage and secret exclusions', () => {
     expect(await exportCatalog.leads.page(database.forGym, gymA, cutoff)).toEqual([{
       id: lead.id, gym_id: gymA, created_at: lead.createdAt, member_id: lead.memberId, source: 'phone', stage: 'lost',
       lost_reason: 'No time', next_follow_up_on: '2026-11-15', last_contacted_at: now, trial_attended_at: now,
-      won_at: now, lost_at: now, revision: 1,
+      won_at: now, lost_at: now, revision: 1, language: null,
     }]);
     expect(await exportCatalog.lead_contacts.page(database.forGym, gymA, cutoff)).toEqual([{
       id: contact.id, gym_id: gymA, created_at: contact.createdAt, lead_id: lead.id, occurred_at: now,

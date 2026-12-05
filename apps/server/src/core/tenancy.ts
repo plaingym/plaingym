@@ -42,6 +42,9 @@ export interface HostnameGym {
   readonly timezone: string;
   readonly websiteEnabled: boolean;
   readonly privateLessonsEnabled: boolean;
+  readonly language: string;
+  readonly region: string | null;
+  readonly languageSwitcher: boolean;
   /** The gym's `default` hostname, never the request's alias; null when the gym has none. */
   readonly defaultHostname?: string | null;
 }
@@ -54,7 +57,7 @@ export interface HostnameGym {
 export async function gymForHostname(hostname: string, options: { mode: TenancyMode; system?: typeof forSystem }): Promise<HostnameGym | undefined> {
   const system = options.system ?? forSystem;
   const fields = { id: gyms.id, name: gyms.name, status: gyms.status, timezone: gyms.timezone, websiteEnabled: gyms.websiteEnabled,
-    privateLessonsEnabled: gyms.privateLessonsEnabled };
+    privateLessonsEnabled: gyms.privateLessonsEnabled, language: gyms.language, region: gyms.region, languageSwitcher: gyms.languageSwitcher };
   return system(async (tx) => {
     if (options.mode === 'single') {
       const rows = await tx.select(fields).from(gyms).limit(2);
@@ -79,6 +82,7 @@ export function createTenantResolver(options: { mode?: TenancyMode; system?: typ
     const gym = await gymForHostname(hostname, { mode, system });
     if (!gym || gym.status !== 'active') return context.notFound();
     const resolved: GymContext = { gymId: gym.id, timezone: gym.timezone, enabledModules: enabledModules(gym),
+      language: gym.language, region: gym.region, languageSwitcher: gym.languageSwitcher,
       ...('defaultHostname' in gym ? { defaultHostname: gym.defaultHostname } : {}) };
     context.set('context', { ...context.get('context'), gym: resolved });
     await next();

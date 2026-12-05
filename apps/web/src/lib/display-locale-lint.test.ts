@@ -86,6 +86,9 @@ describe('display locale lint rule', () => {
     "new Intl.Collator('en').compare('a', 'b');",
     "new Intl.Segmenter('en', { granularity: 'word' });",
     "new Intl.NumberFormat('en' as const);",
+    // The page's display locale (lib/i18n.ts) is a locale too.
+    'new Intl.NumberFormat(displayLocale());',
+    "new Date().toLocaleDateString(displayLocale(), { month: 'long' });",
     'new Intl.DateTimeFormat(...args);',
     "new Intl.NumberFormat(...['en', { style: 'percent' }]);",
     "new Intl.NumberFormat('en' satisfies string);",
@@ -122,6 +125,11 @@ describe('display locale lint rule', () => {
   it('leaves .test.mjs files alone', async () => {
     const ignored = resolve(root, 'apps/web/src/features/probe/probe.test.mjs');
     expect(await restricted('new Intl.NumberFormat();', ignored)).toHaveLength(0);
+  });
+
+  it('points at the page\'s display locale', async () => {
+    const [found] = await restricted('new Intl.NumberFormat();');
+    expect(found?.message).toContain('displayLocale()');
   });
 
   it('leaves test files alone', async () => {

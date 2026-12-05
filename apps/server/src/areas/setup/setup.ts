@@ -188,7 +188,9 @@ export function createSetupService(options: {
       return { userId: result.userId };
     },
     async gym(context: MutationContext, input: SetupGymDetails) {
-      const { revision, ...changes } = input;
+      const { revision, language, region, ...details } = input;
+      // The language and country change only when given.
+      const changes = { ...details, ...(language === undefined ? {} : { language }), ...(region === undefined ? {} : { region }) };
       const gym = await save(context, revision, 2, changes);
       return { ...changes, revision: gym.revision };
     },
