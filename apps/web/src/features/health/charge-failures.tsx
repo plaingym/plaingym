@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { chargeFailuresResponseSchema, dismissChargeFailuresResponseSchema, healthContracts, maxDismissedChargeRuns } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
+import { calendarDateLabel } from '../../lib/instant.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
@@ -62,8 +63,8 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
     {dismiss.isError && !confirming && <Alert variant="error" focusOnReveal>{label('dismissFailed')}</Alert>}
     <ul className="space-y-3">{reports.map((report) => <li key={report.runId} className="space-y-2 rounded-md border border-border p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm font-medium">{label('run', { day: report.day })}</p>
-        <Button variant="outline" size="sm" className="w-full sm:w-auto" aria-label={label('dismissReport', { day: report.day })}
+        <p className="text-sm font-medium">{label('run', { day: calendarDateLabel(report.day) })}</p>
+        <Button variant="outline" size="sm" className="w-full sm:w-auto" aria-label={label('dismissReport', { day: calendarDateLabel(report.day) })}
           disabled={dismiss.isPending} onClick={() => dismiss.mutate(report.runId)}>{label('dismiss')}</Button>
       </div>
       <ul className="space-y-1 text-sm">{report.failures.map((failure) => <li key={failure.invoiceId} className="flex flex-wrap justify-between gap-x-3 gap-y-1">

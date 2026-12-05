@@ -2,7 +2,10 @@
 import { AppError } from '@plaingym/shared';
 import { healthContracts } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { createContextTranslator } from '../../core/language.js';
 import type { TransitionEffects } from '../billing/transitions/effects.js';
+
+const t = createContextTranslator();
 
 type EffectFailures = Pick<TransitionEffects, 'exhaustedEffects' | 'retryEffect' | 'dismissEffect'>;
 let configured: EffectFailures | undefined;
@@ -10,7 +13,7 @@ export function configureEffectFailures(effects: EffectFailures) { configured = 
 export function createEffectFailureRoutes(effects?: EffectFailures): readonly RouteRegistration[] {
   const read = () => {
     const found = effects ?? configured;
-    if (!found) throw new AppError('unavailable', 'Invoice effect recovery is not available');
+    if (!found) throw new AppError('unavailable', t('health/effect-failures:serverUnavailable'));
     return found;
   };
   const list = healthContracts.listEffectFailures;

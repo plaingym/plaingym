@@ -7,7 +7,8 @@ including providers that are not configured. Each provider uses the frozen
 tile without exposing exception messages. Each tile has 5 seconds to answer; after that
 it reads "Still checking" and the other tiles render (the slow check keeps running and
 its late result is discarded; a refresh while it runs waits on that same check, one per
-gym and tile, instead of starting another until the running read is 30 seconds old, when
+gym and tile (and per reader's language and formats, since a tile's message is written
+for its reader; each limit below counts those apart), instead of starting another until the running read is 30 seconds old, when
 a new one replaces it, keeping at most one replaced read tracked per gym and tile and
 waiting for the newest read while it does; once the newest read is two minutes old, a
 refresh starts another even while the replaced one is pending (the older read keeps

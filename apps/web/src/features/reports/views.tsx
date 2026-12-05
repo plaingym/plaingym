@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { minorUnitsToInput } from '@plaingym/shared/money';
+import { formatMinorUnits } from '@plaingym/shared/money';
+import { displayLocale } from '../../lib/i18n.js';
 import type { AttendanceReportQuery, ReportRangeQuery } from '@plaingym/shared/contracts';
 import { LoadingState, EmptyState, ErrorState } from '../../components/ui/states.js';
 import { Label } from '../../components/ui/label.js';
@@ -103,7 +104,7 @@ export function RevenueReport({ gymId, userId, range, client }: ReportViewProps)
     {data.currencies.length === 0 && empty()}
     {currencies!.map(currency => <PageSection key={currency.currency} title={text('revenueCurrency', { currency: currency.currency })}>
       <ReportChart title={text('revenueChart', { currency: currency.currency })} monthly periods={currency.periods}
-        series={currency.series} format={value => minorUnitsToInput(value, currency.currency)} />
+        series={currency.series} format={value => formatMinorUnits(value, currency.currency, displayLocale())} />
       <DataTable title={text('revenueTable', { currency: currency.currency })} table={currency.table} filename={filename('revenue', range, '-' + currency.currency)} />
     </PageSection>)}
   </div>}</Result>;

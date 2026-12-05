@@ -2,10 +2,10 @@
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as delay } from 'node:timers/promises';
 import { auditEvents, forGym, gyms, writeAudit } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import { backupFailureCauseSchema, manualBackupSchema, type BackupControl, type BackupFailureCause, type ManualBackup } from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
 import { tenancyMode } from '../../core/tenancy.js';
 import { withJobTransaction, type Jobs, type JobRecovery } from '../../infra/jobs/index.js';
@@ -16,7 +16,7 @@ import { isBackupsUnconfigured, loadBackupConfig } from './restore.config.js';
 import { backupFailureCause } from './backups.failure.js';
 
 export const manualBackupJob = 'health.backup.manual';
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 type Actor = { gymId: string; userId: string };
 type Row = typeof gyms.$inferSelect;
 const settingsOf = (row: Row) => row.settings as Record<string, unknown>;

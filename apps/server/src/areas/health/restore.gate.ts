@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
-import { AppError, createTranslator, errorResponse } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, errorResponse } from '@plaingym/shared';
 import type { RequestEnvironment } from '../../core/context.js';
+import { createContextTranslator } from '../../core/language.js';
 import { logError, logInfo } from '../../core/log.js';
 import { atomicJson, exists, malformedJson, missing, readJson } from './backups.files.js';
 import { RestoreFailure, safeName } from './restore.failure.js';
@@ -15,7 +15,7 @@ import { RestoreFailure, safeName } from './restore.failure.js';
 /** Every journal phase before `complete`: a restore is staged and `resume` can finish it. */
 export const unfinishedRestorePhases = ['verified', 'database_restored', 'migrated', 'rekeyed', 'moving_old', 'moving_new', 'uploads_switched'] as const;
 const leaseSchema = z.strictObject({ pid: z.number().int().positive(), started: z.string().nullable() });
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 /**
  * A lease marks a running process, so once every process on the data volume has stopped,
  * no lease is live and the folder can go; the next start's `resume` then drains nothing and carries on.

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx } from 'hono/jsx';
-import { createTranslator, type Translator } from '@plaingym/shared';
+import type { Translator } from '@plaingym/shared';
 import { sourceUrl } from '../../core/source-link.js';
 import { isTagged, releaseRepository } from '../../core/source-repository.js';
+import { createContextTranslator } from '../../core/language.js';
 import shell from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
 import { runningVersion } from './version.js';
 
-const english = createTranslator({ 'shell/shell': shell });
+const contextual = createContextTranslator({ 'shell/shell': shell });
 
 /**
  * The label beside a "Source code" link: what runs here, and for a plain release or a nightly, its tag's page on the source
@@ -14,7 +15,7 @@ const english = createTranslator({ 'shell/shell': shell });
  */
 export type BuildLabel = { text: string; label: string; prefix: string; href?: string };
 
-export function buildLabel(version = runningVersion().version, source?: string, translate: Translator = english): BuildLabel {
+export function buildLabel(version = runningVersion().version, source?: string, translate: Translator = contextual): BuildLabel {
   const tagged = isTagged(version);
   const text = tagged ? 'v' + version : version;
   const label = { text, label: translate('shell/shell:version', { version: text }), prefix: translate('shell/shell:versionPrefix') };

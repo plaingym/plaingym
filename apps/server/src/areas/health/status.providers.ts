@@ -3,8 +3,10 @@ import { stat, statfs } from 'node:fs/promises';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { runningVersion } from './version.js';
 import { auditEvents, forGym, smsDailyUsage } from '@plaingym/db';
+import { formatCount } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
 import { sharedDiskVolume } from '@plaingym/shared/contracts';
+import { currentFormattingLocale } from '../../core/language.js';
 import { PostgresJobStatsQuery } from '../../infra/jobs/postgres.js';
 import type { JobStatsQuery } from '../../core/interfaces/job-stats.js';
 import { sourceUrl } from '../../core/source-link.js';
@@ -32,7 +34,10 @@ export interface StatusOptions {
 /** Audit rows for submitted SMTP tests, plus legacy saves and removal. */
 /** Decimal GB to two places, with more digits below 0.01 GB so a nearly full disk never reads "0 GB". */
 const gigabytes = (bytes: number) => (bytes / 1_000_000_000)
-  .toLocaleString('en', { maximumFractionDigits: 2, maximumSignificantDigits: 2, roundingPriority: 'morePrecision' });
+  .toLocaleString(currentFormattingLocale(), { maximumFractionDigits: 2, maximumSignificantDigits: 2, roundingPriority: 'morePrecision' });
+/** A count in a message with plural forms: `count` picks the form, the formatted number is what it shows. */
+const counted = <Name extends string>(name: Name, value: number) =>
+  ({ count: value, [name]: formatCount(value, currentFormattingLocale()) });
 const emailTestActions = ['integrations.email_saved', 'integrations.email_removed', 'setup.step_completed', 'integrations.email_tested', 'setup.email_tested'];
 /**
  * The latest submitted SMTP test and its outcome, while the gym's own settings are in use (legacy saves too);
@@ -62,12 +67,12 @@ export function createStatusProviders(options: StatusOptions = {}) {
     healthProvider('invoice_effects', async context => {
       const exhausted = await countExhaustedEffects(context.gymId, scope);
       return { id: 'invoice_effects', status: exhausted ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
-        message: statusMessage(exhausted ? 'effectsExhausted' : 'effectsHealthy', { exhausted }), details: { exhausted } };
+        message: statusMessage(exhausted ? 'effectsExhausted' : 'effectsHealthy', counted('exhausted', exhausted)), details: { exhausted } };
     }),
     healthProvider('failed_jobs', async (context) => {
       const stats = await jobs.get(context.gymId);
       return { id: 'failed_jobs', status: stats.failed ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
-        message: statusMessage(stats.failed ? 'jobsFailed' : 'jobsHealthy', { failed: stats.failed }),
+        message: statusMessage(stats.failed ? 'jobsFailed' : 'jobsHealthy', counted('failed', stats.failed)),
         details: { failed: stats.failed, pending: stats.pending, running: stats.running, oldestFailureAt: stats.oldestFailureAt,
           failedVersion: stats.failedVersion } };
     }),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { auditEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, staffRoles, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- The interleaving test's backend-pid and lock-wait probes only.
 import { eq, sql } from 'drizzle-orm';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -19,7 +19,7 @@ const clock = new TestClock('2026-11-03T16:30:00Z');
 const key = Buffer.alloc(32, 7), env = { APP_ENCRYPTION_KEY: key.toString('hex'), AUTH_SECRET: 'auto-update-test-secret-at-least-32-characters' };
 const accounts = createAccountService(authConfig(env), () => db.system.db);
 const attempt: AutoUpdateAttempt = { attemptedAt: clock.now().toISOString(), result: 'rolled_back', reason: 'health_check_failed', fromVersion: 'v1.2.3', toVersion: 'v1.2.4' };
-async function fixture(smtp = true, overrides: { timezone?: string; branding?: unknown; smtpConfig?: string } = {}) {
+async function fixture(smtp = true, overrides: { timezone?: string; branding?: unknown; smtpConfig?: string; language?: string; region?: string } = {}) {
   const gymId = uuidv7();
   await factory('gyms', gymId, { name: 'Update gym', timezone: 'Australia/Sydney', memberEmailsEnabled: false,
     ...(smtp ? { smtpConfig: encryptSmtpConfig(key, gymId, { host: 'smtp.example.test', port: 587, security: 'starttls', from: 'gym@example.test', username: 'gym', password: 'private' }) } : {}), ...overrides });
@@ -28,7 +28,8 @@ async function fixture(smtp = true, overrides: { timezone?: string; branding?: u
   await factory('staffRoles', gymId, { role: 'admin' });
   const email = new FakeEmail(), configs: string[] = [];
   const build = () => createAutoUpdateNotices({ env, scope: db.forGym, clock,
-    owners: id => accounts.staffEmails(id, ['owner']), transport: config => { configs.push(config.host); return email; } });
+    owners: id => accounts.staffEmails(id, ['owner']), userEmail: (id, userId) => accounts.userEmail(id, userId),
+    transport: config => { configs.push(config.host); return email; } });
   return { gymId, email, configs, build };
 }
 it('emails each owner once per attempt through the gym SMTP, including after a new sender is created', async () => {
@@ -49,6 +50,21 @@ it('emails each owner once per attempt through the gym SMTP, including after a n
   await f.build()(f.gymId, { ...attempt, attemptedAt: '2026-11-04T16:30:00Z', result: 'failed', reason: 'rollback_failed' });
   expect(f.email.messages).toHaveLength(4);
   expect(f.email.messages[2]!.text).toContain('docker compose ps');
+});
+it('writes each owner\'s copy in their own language, else the gym\'s', async () => {
+  const f = await fixture(true, { language: 'pt-BR', region: 'BR' });
+  const [english] = await db.forGym(f.gymId, tx => tx.select({ userId: staffRoles.userId }).from(staffRoles).where(eq(staffRoles.role, 'owner')));
+  await factory('staffProfiles', f.gymId, { userId: english!.userId, language: 'en' });
+  await f.build()(f.gymId, attempt);
+  const address = await accounts.userEmail(f.gymId, english!.userId);
+  const own = f.email.messages.find(message => message.to === address)!, gyms = f.email.messages.find(message => message.to !== address)!;
+  expect(own.subject).toContain('Automatic update needs attention');
+  expect(own.text).toContain('v1.2.4 was rolled back');
+  expect(gyms.subject).toContain('A atualização automática precisa de atenção');
+  expect(gyms.text).toContain('A versão v1.2.4 foi revertida');
+  expect(gyms.text).toContain('4 de nov. de 2026');
+  expect(gyms.text).toContain('proprietário de Update gym');
+  expect(gyms.html).toContain('lang="pt-BR"');
 });
 it('tells owners how long the site was down after a failed rollback, and when a release stops being retried', async () => {
   const f = await fixture(), send = f.build();

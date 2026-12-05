@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "missing": "O Stripe não está configurado.",
+  "failed_one": "{total} evento de webhook do Stripe não foi processado nos últimos 7 dias. Coloque-o na fila de novo com o comando de reprocessamento depois de corrigir a causa.",
+  "failed_other": "{total} eventos de webhook do Stripe não foram processados nos últimos 7 dias. Coloque cada um na fila de novo com o comando de reprocessamento depois de corrigir a causa.",
+  "failedOlder_one": "{total} evento de webhook do Stripe falhou pela última vez há mais de 7 dias. Coloque-o na fila de novo com o comando de reprocessamento (gym-app replay --gym <gym-id> <event-id>).",
+  "failedOlder_other": "{total} eventos de webhook do Stripe falharam pela última vez há mais de 7 dias. Coloque cada um na fila de novo com o comando de reprocessamento (gym-app replay --gym <gym-id> <event-id>).",
+  "pending": "Há webhooks do Stripe aguardando processamento.",
+  "healthy": "Os webhooks do Stripe estão sendo processados normalmente.",
+  "waiting": "O Stripe está conectado e o endpoint de webhook está registrado. Nenhum webhook chegou ainda; o Stripe envia um com o primeiro evento de pagamento.",
+  "neverArrived": "Há tentativas de cobrança no Stripe há mais de um dia, mas nenhum webhook do Stripe chegou. Confira no Stripe se o endpoint de webhook desta instalação (/webhooks/stripe) está ativado e aponta para cá."
+}

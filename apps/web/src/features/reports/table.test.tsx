@@ -3,9 +3,10 @@
 import { afterEach, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { DataTable } from './table.js';
-import { attendanceTable, countColumns, membersTable } from './data.js';
-import { attendanceFixture, membersFixture } from './fixtures.js';
+import { attendanceTable, countColumns, membersTable, revenueTable } from './data.js';
+import { attendanceFixture, membersFixture, revenueFixture } from './fixtures.js';
 import { reportCsv } from './csv.js';
+import { loadLanguage } from '../../lib/i18n.js';
 
 afterEach(cleanup);
 it('formats period dates in the table while keeping ISO boundaries for export', () => {
@@ -39,6 +40,23 @@ it.each(['attendance', 'members'])('groups %s counts for display and preserves p
   const csv = reportCsv(table);
   expect(csv).toContain('"1200"');
   expect(csv).not.toContain('"1,200"');
+});
+
+it('shows report figures in a Brazilian gym\'s formats, keeping money plain in the file', async () => {
+  await loadLanguage('pt-BR', 'BR');
+  try {
+    const revenue = revenueTable(revenueFixture.currencies[0]!);
+    render(<DataTable title="Receita" filename="revenue.csv" table={revenue}/>);
+    expect(screen.getAllByText((_, node) => node?.textContent?.replace(/\s/g, ' ') === 'US$ 50,00').length).toBeGreaterThan(0);
+    expect(reportCsv(revenue)).toContain('"50.00"');
+    expect(reportCsv(revenue)).toContain('"Data inicial"');
+    cleanup();
+    const members = membersTable(membersFixture);
+    render(<DataTable title="Alunos" filename="members.csv" table={members}/>);
+    expect(screen.getAllByText('30,00%').length).toBeGreaterThan(0);
+    expect(screen.getByText('1 de out. de 2026')).toBeDefined();
+    expect(reportCsv(members)).toContain('"30,00%"');
+  } finally { await loadLanguage('en'); }
 });
 
 it('keeps numeric text and money cells unchanged', () => {

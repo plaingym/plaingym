@@ -2,6 +2,9 @@
 import { AppError, type Clock, type StaffRole } from '@plaingym/shared';
 import { reportRangeQuerySchema, type ReportBucket, type ReportRangeQuery } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight, nextMonth, startOfWeek } from '@plaingym/shared/time';
+import { createContextTranslator } from '../../core/language.js';
+
+const t = createContextTranslator();
 
 export interface ReportContext {
   readonly gymId: string; readonly timezone: string; readonly clock: Clock;
@@ -13,10 +16,10 @@ const midnight = (date: string, timezone: string) => localMidnight(date, timezon
 /** Local calendar buckets converted to instants once; SQL compares instants only. */
 export function reportBuckets(input: ReportRangeQuery, context: ReportContext, granularity: 'week' | 'month' = 'month'): ReportBucket[] {
   const query = reportRangeQuerySchema.safeParse(input);
-  if (!query.success) throw new AppError('invalid_request', 'Invalid report month range');
+  if (!query.success) throw new AppError('invalid_request', t('reports/errors:range'));
   const now = context.clock.now();
   if (query.data.to > localDate(now, context.timezone).slice(0, 7))
-    throw new AppError('invalid_request', 'Report range ends after the current local month');
+    throw new AppError('invalid_request', t('reports/errors:future'));
   const from = query.data.from + '-01', end = nextMonth(query.data.to + '-01');
   const buckets: ReportBucket[] = [];
   let cursor = from;

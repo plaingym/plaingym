@@ -21,10 +21,16 @@ No source bytes or preview values are stored in PostgreSQL. Preview only reads
 domain data; dry runs write operational progress and safe issues to the run
 tables, without changing domain data or writing import audits.
 
+A run writes its rows' problems, and the name it gives a household whose file has
+none, in the language of the staff member who started it (their own, else the
+gym's); runs saved by an earlier release write them in English. The column names
+and values a file may use are the same in every language.
+
 A preview is stored once per upload, plan (mapper, columns, duplicate policy),
 timezone, import revision and a digest of the settings previews depend on
 (currency, address country, bank debits, whether Stripe settings are stored, and
-the Stripe switch snapshot, not `gyms.revision`), under the upload's own prefix
+the Stripe switch snapshot, not `gyms.revision`), and per language when the
+request's isn't English, under the upload's own prefix
 (`<gym>/imports/uploads/<id>/preview/<key>/`, the key a hash of all of them).
 Connecting or removing Stripe, switching Stripe mode, or changing currency,
 address country or bank debits invalidates stored previews, while unrelated

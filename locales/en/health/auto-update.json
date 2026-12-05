@@ -2,6 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Updates",
   "tile.multi": "Automatic updates don't run on an install that serves several gyms.",
+  "error.multi": "Automatic updates do not run on an install that serves several gyms",
   "tile.off": "Automatic patch updates are off. Turn them on in Settings → Updates.",
   "tile.neverRun": "No nightly update check has run yet. Installs set up with the installer check for patch releases each night.",
   "tile.neverRunStale": "No nightly update check has run since this install was first seen more than two days ago. On the server, check the timer with: systemctl status plaingym-update.timer",

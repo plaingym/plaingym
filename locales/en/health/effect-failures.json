@@ -1,5 +1,6 @@
 {
   "title": "Effects needing attention",
+  "serverUnavailable": "Invoice effect recovery is not available",
   "loading": "Loading invoice effects…",
   "loadFailed": "Invoice effects could not be loaded. Refresh to try again.",
   "invoice": "Invoice #{number}",

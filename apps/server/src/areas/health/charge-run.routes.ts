@@ -2,7 +2,10 @@
 import { AppError } from '@plaingym/shared';
 import { healthContracts } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { createContextTranslator } from '../../core/language.js';
 import type { ChargeRunner } from '../billing/runner/index.js';
+
+const t = createContextTranslator();
 
 type FailureRunner = Pick<ChargeRunner, 'chargeFailures' | 'dismissChargeFailures'>;
 let configured: FailureRunner | undefined;
@@ -11,7 +14,7 @@ export function configureChargeFailures(runner: FailureRunner) { configured = ru
 export function createChargeFailureRoutes(runner?: FailureRunner): readonly RouteRegistration[] {
   const read = () => {
     const found = runner ?? configured;
-    if (!found) throw new AppError('unavailable', 'Charge failure reports are not available');
+    if (!found) throw new AppError('unavailable', t('health/charge-run:reportsUnavailable'));
     return found;
   };
   const list = healthContracts.listChargeFailures, dismiss = healthContracts.dismissChargeFailures;

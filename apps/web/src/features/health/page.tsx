@@ -5,7 +5,7 @@ import { canStaff } from '@plaingym/shared';
 import { healthContracts, healthTileIds, sharedDiskVolume, type HealthTile } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { api } from '../../lib/api.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { formatCount } from '../../lib/count.js';
 import { instantLabel } from '../../lib/instant.js';
 import { Alert } from '../../components/ui/alert.js';
@@ -25,20 +25,19 @@ export function bytesLabel(bytes: number) {
   let value = bytes, unit = 0;
   // 999.5 and up would round to "1,000" in this unit, so it moves to the next one.
   while (value >= 999.5 && unit < units.length - 1) { value /= 1000; unit++; }
-  return value.toLocaleString('en', { maximumFractionDigits: unit && value < 100 ? 1 : 0 }) + ' ' + units[unit];
+  return value.toLocaleString(displayLocale(), { maximumFractionDigits: unit && value < 100 ? 1 : 0 }) + ' ' + units[unit];
 }
 /** A duration in its largest whole units, rounded down: "48 minutes", "3 hours 5 minutes", "2 days". */
 export function durationLabel(seconds: number) {
-  const unit = (count: number, singular: string, plural: string) => count === 1 ? label('duration.' + singular)
-    : t('health/status:duration.' + plural, { count: formatCount(count) });
+  const unit = (count: number, name: 'minutes' | 'hours' | 'days') => t('health/status:duration.' + name, { count, total: formatCount(count) });
   if (seconds < 60) return label('duration.lessThanMinute');
   const minutes = Math.floor(seconds / 60);
-  if (seconds < 3600) return unit(minutes, 'minute', 'minutes');
+  if (seconds < 3600) return unit(minutes, 'minutes');
   if (seconds < 86_400) {
-    const hours = unit(Math.floor(seconds / 3600), 'hour', 'hours'), rest = minutes % 60;
-    return rest ? hours + ' ' + unit(rest, 'minute', 'minutes') : hours;
+    const hours = unit(Math.floor(seconds / 3600), 'hours'), rest = minutes % 60;
+    return rest ? hours + ' ' + unit(rest, 'minutes') : hours;
   }
-  return unit(Math.floor(seconds / 86_400), 'day', 'days');
+  return unit(Math.floor(seconds / 86_400), 'days');
 }
 function detailValue(key: string, value: unknown, timezone?: string) {
   if (value === null) return label('unknown');

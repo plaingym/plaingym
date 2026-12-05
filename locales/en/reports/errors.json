@@ -1,0 +1,7 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "range": "Invalid report month range",
+  "future": "Report range ends after the current local month",
+  "attendance": "Invalid attendance report query",
+  "coaching": "Invalid coaching report query"
+}

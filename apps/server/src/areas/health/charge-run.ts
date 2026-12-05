@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { auditEvents, forGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
+import { formatCount, type Clock } from '@plaingym/shared';
 import { chargeRunHealthDetailsSchema } from '@plaingym/shared/contracts';
 import type { ChargeRunHealthDetails } from '@plaingym/shared/contracts';
 import type { ChargeRunner } from '../billing/runner/index.js';
@@ -11,8 +11,9 @@ import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js'
 import messages from '../../../../../locales/en/health/charge-run.json' with { type: 'json' };
 import { healthProvider } from './status.js';
 import { logError } from '../../core/log.js';
+import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 
-const t = createTranslator({ 'health/charge-run': messages });
+const t = createContextTranslator({ 'health/charge-run': messages });
 const started = 'billing.runner.run.started', completed = 'billing.runner.run.completed';
 export interface ChargeRunOptions { scope?: typeof forGym; clock: Clock; settings: GymSettingsAccessor; }
 /** Wrap the runner before composing its jobs. No payment calls occur inside the audit transactions. */
@@ -77,9 +78,10 @@ export function createChargeRunHealthProvider(options: Pick<ChargeRunOptions, 's
     // A stopped run's failures stay until each invoice is collected or staff dismiss them, whatever later runs did.
     const failures = new Map(reports.flatMap(report => report.failures.map(failure => [failure.invoiceId, failure.number])));
     const numbers = [...failures.values()].flatMap(number => number === null ? [] : ['#' + number]);
+    const count = formatCount(failures.size, currentFormattingLocale());
     if (state !== 'disabled' && failures.size) return { id: 'last_charge_run', checkedAt, details, status: 'error',
-      message: numbers.length ? t('health/charge-run:chargeFailures', { count: failures.size, invoices: numbers.slice(0, 5).join(', ') })
-        : t('health/charge-run:chargeFailuresUnnumbered', { count: failures.size }) };
+      message: numbers.length ? t('health/charge-run:chargeFailures', { count, invoices: numbers.slice(0, 5).join(', ') })
+        : t('health/charge-run:chargeFailuresUnnumbered', { count }) };
     return { id: 'last_charge_run', checkedAt, details,
       status: state === 'disabled' ? 'not_configured' : state === 'failed' ? 'error'
         : state === 'succeeded' || state === 'first_run_pending' ? 'healthy' : 'warning',

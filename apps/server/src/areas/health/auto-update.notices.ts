@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { databaseCode, forGym, isConnectionError } from '@plaingym/db';
+import { and, eq, isNotNull } from 'drizzle-orm';
+import { databaseCode, forGym, isConnectionError, staffProfiles, staffRoles } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
+import { personLocale, withLocale, type Locale } from '../../core/language.js';
+import type { RenderedEmail } from '../../core/registry.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import { createAccountService } from '../../infra/auth/accounts.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { createEmailDeliveries, DeliveryError, recipientDigest, SmtpEmail, type Email, type SmtpConfig } from '../../infra/email/index.js';
@@ -16,6 +20,8 @@ export interface AutoUpdateNoticeOptions {
   scope?: typeof forGym;
   clock?: Clock;
   owners?: (gymId: string) => Promise<string[]>;
+  /** An owner's login address, which matches their own language to their copy of the notice. */
+  userEmail?: (gymId: string, userId: string) => Promise<string | null | undefined>;
   transport?: (config: SmtpConfig) => Email & { close?: () => void };
 }
 /** Retrying unchanged local settings or rendering cannot make this notice sendable. */
@@ -47,6 +53,24 @@ const refusal = (attempt: AutoUpdateAttempt) => attempt.result === 'skipped' && 
  */
 export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
   const env = options.env ?? process.env, scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  /** The gym's locale, and by login address the locale of each owner who chose a language of their own. */
+  async function ownerLocales(gymId: string, withOwners: boolean): Promise<{ gym: Locale; own: ReadonlyMap<string, Locale> }> {
+    const { gym, chosen } = await scope(gymId, async tx => ({
+      gym: await readGymLocale(tx, gymId),
+      chosen: withOwners ? await tx.select({ userId: staffRoles.userId, language: staffProfiles.language }).from(staffRoles)
+        .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, staffRoles.gymId), eq(staffProfiles.userId, staffRoles.userId)))
+        .where(and(eq(staffRoles.role, 'owner'), isNotNull(staffProfiles.language))) : [],
+    }));
+    const own = new Map<string, Locale>();
+    if (chosen.length) {
+      const userEmail = options.userEmail ?? ((id: string, userId: string) => createAccountService(authConfig(env)).userEmail(id, userId));
+      for (const owner of chosen) {
+        const address = await userEmail(gymId, owner.userId);
+        if (address) own.set(address.trim().toLowerCase(), personLocale(owner.language, gym));
+      }
+    }
+    return { gym: personLocale(null, gym), own };
+  }
   return async (gymId: string, attempt: AutoUpdateAttempt): Promise<void> => {
     if (env.TENANCY === 'multi' || (!['rolled_back', 'failed'].includes(attempt.result) && !refusal(attempt))) return;
     let smtp;
@@ -56,21 +80,32 @@ export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
     if (!config) return;
     const owners = options.owners ?? ((id: string) => createAccountService(authConfig(env)).staffEmails(id, ['owner']));
     const [recipients, gym] = await Promise.all([lookup(() => owners(gymId)), lookup(() => createSettingsService({ scope, clock }).get(gymId))]);
-    let rendered;
+    // Owners get separate messages, each in their own language, else the gym's.
+    const addresses = [...new Set(recipients.map(address => address.trim().toLowerCase()))];
+    const locales = await lookup(() => ownerLocales(gymId, addresses.length > 0));
+    const render = (locale: Locale) => withLocale(locale, () => renderAutoUpdateNotice({ gymName: gym.name, timezone: gym.timezone,
+      time: formatAutoUpdateTime(attempt.attemptedAt, gym.timezone),
+      message: describeAttempt(true, attempt, new Date(attempt.attemptedAt), { timezone: gym.timezone }).message }));
+    const rendered = new Map<string, RenderedEmail>();
+    const messages: { to: string; mail: RenderedEmail }[] = [];
     try {
-      rendered = await renderAutoUpdateNotice({ gymName: gym.name, timezone: gym.timezone,
-        time: formatAutoUpdateTime(attempt.attemptedAt, gym.timezone),
-        message: describeAttempt(true, attempt, new Date(attempt.attemptedAt), { timezone: gym.timezone }).message });
+      // The gym's own version is rendered even with nobody to send it to, so a notice that can't be rendered says so.
+      for (const to of addresses.length ? addresses : [null]) {
+        const locale = (to === null ? undefined : locales.own.get(to)) ?? locales.gym;
+        const mail = rendered.get(locale.language) ?? await render(locale);
+        rendered.set(locale.language, mail);
+        if (to !== null) messages.push({ to, mail });
+      }
     } catch (error) { throw new PermanentAutoUpdateNoticeError('Automatic update notice could not be rendered', { cause: error }); }
     const deliveries = createEmailDeliveries({ scope, clock }), email = options.transport?.(config) ?? new SmtpEmail(config);
     const errors: unknown[] = [];
     try {
-      // Owners get separate messages; neither their addresses nor SMTP credentials reach an audit row.
-      for (const to of new Set(recipients.map(address => address.trim().toLowerCase()))) {
+      // Neither the owners' addresses nor SMTP credentials reach an audit row.
+      for (const { to, mail } of messages) {
         const key = refusal(attempt) && attempt.toVersion ? `auto-update:refused:${attempt.toVersion}:${attempt.reason}:${recipientDigest(to)}`
           : `auto-update:${new Date(attempt.attemptedAt).toISOString()}:${attempt.toVersion}:${recipientDigest(to)}`;
         // One owner's failed send must not keep the notice from the others.
-        try { await deliveries.send(gymId, key, email, { ...rendered, to }); } catch (error) { errors.push(error); }
+        try { await deliveries.send(gymId, key, email, { ...mail, to }); } catch (error) { errors.push(error); }
       }
     } finally { email.close?.(); }
     // A definite non-send wins, so the host retries it; the delivery keys skip owners already sent to.

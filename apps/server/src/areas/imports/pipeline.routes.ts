@@ -17,7 +17,7 @@ export function createPipelineRoutes(service: ImportPipeline): RouteRegistration
   return [
     route({ ...upload, middleware: [async (c, next) => {
       if (c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data')
-        throw new AppError('invalid_request', 'The request must contain a multipart file upload.');
+        throw new AppError('invalid_request', t('imports/pipeline:multipartRequired'));
       await next();
     }], request: { body: { required: true, content: { 'multipart/form-data': { schema: upload.body } } } },
       responses: { 200: { description: 'CSV upload', content: { 'application/json': { schema: upload.response } } } } },

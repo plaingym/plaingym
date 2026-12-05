@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { effectActionResponseSchema, exhaustedEffectsResponseSchema, healthContracts, type ExhaustedEffect } from '@plaingym/shared/contracts';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { api } from '../../lib/api.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { instantLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
 import { Alert } from '../../components/ui/alert.js';
@@ -17,7 +17,7 @@ function elapsed(at: string) {
   if (!minutes) return label('justNow');
   const [value, unit] = minutes >= 1440 ? [Math.floor(minutes / 1440), 'day'] as const
     : minutes >= 60 ? [Math.floor(minutes / 60), 'hour'] as const : [minutes, 'minute'] as const;
-  return new Intl.RelativeTimeFormat('en', { numeric: 'always' }).format(-value, unit);
+  return new Intl.RelativeTimeFormat(displayLocale(), { numeric: 'always' }).format(-value, unit);
 }
 export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; reporting: boolean; timezone: string }) {
   const cache = useQueryClient();
@@ -49,7 +49,7 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
       <a className="inline-flex min-h-11 items-center break-all underline" href={'/admin/billing/invoices/' + effect.invoiceId}>
         {effect.number === null ? label('invoiceUnnumbered') : label('invoice', { number: effect.number })}</a>
       <p className="text-sm font-medium">{label('kind.' + effect.kind)}</p>
-      {effect.refund && <p className="text-sm">{label('amount', { amount: formatMinorUnits(effect.refund.amountCents, effect.refund.currency) })}</p>}
+      {effect.refund && <p className="text-sm">{label('amount', { amount: formatMinorUnits(effect.refund.amountCents, effect.refund.currency, displayLocale()) })}</p>}
       <p className="text-sm text-muted-foreground"><time dateTime={effect.exhaustedAt}>{time(effect)}</time></p>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Button variant="outline" disabled={mutation.isPending} onClick={() => { reset(); setConfirming({ action: 'retry', effect }); }}>{label('retry')}</Button>
@@ -61,7 +61,7 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
         <p className="font-medium">{label('kind.' + confirming.effect.kind)}</p>
         <p>{time(confirming.effect)}</p>
         <p>{confirming.action === 'dismiss' ? label('dismissHelp') : label('consequence.' + confirming.effect.kind,
-          { amount: confirming.effect.refund ? formatMinorUnits(confirming.effect.refund.amountCents, confirming.effect.refund.currency) : '' })}</p>
+          { amount: confirming.effect.refund ? formatMinorUnits(confirming.effect.refund.amountCents, confirming.effect.refund.currency, displayLocale()) : '' })}</p>
         {confirming.action === 'retry' && <p>{label('recoveryBudget')}</p>}
         {mutation.isError && <Alert variant="error" focusOnReveal>{label('actionFailed')}</Alert>}
         <div className="flex flex-col gap-3 sm:flex-row">

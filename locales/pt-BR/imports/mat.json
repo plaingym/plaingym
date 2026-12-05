@@ -1,0 +1,22 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "missingMember": "Informe um e-mail, ou nome e sobrenome, para encontrar o aluno.",
+  "invalidBirthDate": "Use uma data de nascimento como 2010-05-31.",
+  "recordKind": "Informe uma graduação com a data da promoção, ou uma data de presença.",
+  "bothKinds": "Uma linha tem uma promoção ou uma presença, não as duas.",
+  "missingDate": "Informe a data.",
+  "invalidDate": "Use uma data como 2024-03-01, ou data e hora como 2024-03-01T18:30, com deslocamento UTC opcional.",
+  "futureDate": "Esta data está no futuro.",
+  "missingRank": "Informe a graduação.",
+  "missingProgram": "Promoções precisam de um programa.",
+  "duplicateRow": "Igual à linha {row} deste arquivo.",
+  "unknownMember": "Nenhum aluno corresponde a esta linha.",
+  "ambiguousMember": "Vários alunos correspondem a esta linha. Informe um e-mail, nome e sobrenome ou data de nascimento para diferenciá-los.",
+  "unknownProgram": "Nenhum programa tem este nome.",
+  "ambiguousProgram": "Vários programas correspondem a este nome.",
+  "noRankSystem": "Este programa não tem sistema de graduação.",
+  "unknownRank": "Não há graduação com este nome no sistema de graduação do programa.",
+  "ambiguousRank": "Várias graduações do sistema do programa têm este nome.",
+  "invalidSubRank": "Use um número de subgraduação de 0 a {max}, ou o nome de uma das subgraduações desta graduação.",
+  "historyConflict": "Esta promoção conflita com o histórico de promoções do aluno neste programa."
+}

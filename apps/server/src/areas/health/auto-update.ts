@@ -2,15 +2,17 @@
 import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, forGym, lockGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
+import { formatCount, type Clock } from '@plaingym/shared';
 import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type HealthTile } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
+import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
 import { createAutoUpdateSettings, type AutoUpdateSettings } from '../settings/auto-update.js';
 import { healthProvider } from './status.js';
 import type { StaffProviderContext } from '../../core/interfaces/extensions.js';
 
-const t = createTranslator({ 'health/auto-update': messages });
+const t = createContextTranslator({ 'health/auto-update': messages });
+const count = (value: number) => formatCount(value, currentFormattingLocale());
 export const autoUpdateMessage = (key: string, values?: Record<string, string>) => t('health/auto-update:' + key, values);
 const message = autoUpdateMessage;
 /** Each attempt the host's nightly updater reports is one audit row of the gym, newest last. */
@@ -153,14 +155,14 @@ export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt 
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
-  return new Intl.DateTimeFormat('en', { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
+  return new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
 }
 function staleMessage(state: AutoUpdateState) {
   return state.attempt ? message('tile.stale', { time: formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) }) : message('tile.neverRunStale');
 }
 /** The attempt's reason as a sentence; a release held after repeated failures says how many. */
 function reasonText(attempt: AutoUpdateAttempt) {
-  return attempt.reason ? message('reason.' + attempt.reason, { count: String(attempt.failures ?? 2) }) : '';
+  return attempt.reason ? message('reason.' + attempt.reason, { count: count(attempt.failures ?? 2) }) : '';
 }
 /** Two messages as one; the first may end in a command rather than a full stop. */
 const join = (first: string, second: string) => !second ? first : first + (first.endsWith('.') ? ' ' : '. ') + second;
@@ -168,7 +170,7 @@ const join = (first: string, second: string) => !second ? first : first + (first
 function failureNote(attempt: AutoUpdateAttempt) {
   if (!attempt.failures || !attempt.toVersion || attempt.result === 'skipped') return '';
   if (attempt.failures === 1) return message('retry.once');
-  return message(attempt.failures === 2 ? 'held.twice' : 'held.times', { to: attempt.toVersion, count: String(attempt.failures) });
+  return message(attempt.failures === 2 ? 'held.twice' : 'held.times', { to: attempt.toVersion, count: count(attempt.failures) });
 }
 /** What a nightly run reports after its own result: the newer versions it refused or held back that night. */
 const followingReasons: readonly string[] = [...refusedReasons, 'migrations_changed'];

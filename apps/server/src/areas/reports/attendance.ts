@@ -4,12 +4,15 @@ import { AppError } from '@plaingym/shared';
 import { attendanceReportQuerySchema, type AttendanceReportQuery, type AttendanceReportResponse } from '@plaingym/shared/contracts';
 import { attendanceAggregate } from './attendance.query.js';
 import { reportBuckets, type ReportContext } from './range.js';
+import { createContextTranslator } from '../../core/language.js';
+
+const t = createContextTranslator();
 
 export function createAttendanceReportService(scope: typeof forGym = forGym) {
   return {
     async get(context: ReportContext, input: AttendanceReportQuery): Promise<AttendanceReportResponse> {
       const parsed = attendanceReportQuerySchema.safeParse(input);
-      if (!parsed.success) throw new AppError('invalid_request', 'Invalid attendance report query');
+      if (!parsed.success) throw new AppError('invalid_request', t('reports/errors:attendance'));
       const query = parsed.data;
       const boundaries = reportBuckets({ from: query.from, to: query.to }, context, query.granularity);
       const buckets: AttendanceReportResponse['data']['buckets'] = boundaries.map(bucket => ({ ...bucket,

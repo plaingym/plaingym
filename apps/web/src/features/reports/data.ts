@@ -2,18 +2,26 @@
 import { minorUnitsToInput } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('reports/screens:' + key, values);
-/** Date and month cells keep ISO text (`YYYY-MM-DD`, `YYYY-MM`) for CSV; the table shows readable labels. */
-export interface ReportTable { columns: string[]; rows: string[][]; textColumns?: number[]; countColumns?: number[]; dateColumns?: number[]; monthColumns?: number[] }
+/**
+ * Date and month cells keep ISO text (`YYYY-MM-DD`, `YYYY-MM`) for CSV; the table shows readable labels. Money cells keep
+ * plain decimal text for CSV; the table shows them as amounts, from `money.values` (minor units, by row, in the order of
+ * `money.columns`).
+ */
+export interface ReportTable {
+  columns: string[]; rows: string[][]; textColumns?: number[]; countColumns?: number[]; dateColumns?: number[]; monthColumns?: number[];
+  money?: { currency: string; columns: number[]; values: number[][] };
+}
 export function defaultRange(timezone: string, now = new Date()): ReportRangeQuery {
   const to = localDate(now, timezone).slice(0, 7);
   const month = Number(to.slice(0, 4)) * 12 + Number(to.slice(5)) - 1 - 11;
   return { from: `${Math.floor(month / 12).toString().padStart(4, '0')}-${(month % 12 + 1).toString().padStart(2, '0')}`, to };
 }
-/** A churn ratio as a percentage with two decimals; the same text on screen and in the CSV file. */
-const churnPercent = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** A churn ratio as a percentage with two decimals, in the page's display locale; the same text on screen and in the CSV file. */
+const churnPercent = (ratio: number) =>
+  new Intl.NumberFormat(displayLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(ratio);
 const periodColumns = () => [text('start'), text('end'), text('periodStatus')];
 /** Find count cells by stable column keys, independent of column order or labels. */
 export const countColumns = (columns: readonly string[], counts: readonly string[]) =>
@@ -30,7 +38,7 @@ export function membersTable(data: MembersReportResponse['data']): ReportTable {
   const keys = ['start', 'end', 'periodStatus', ...memberCounts, 'churn'];
   return { dateColumns: [0, 1], columns: keys.map(key => text(key)), countColumns: countColumns(keys, memberCounts),
     rows: data.buckets.map(bucket => [...period(bucket, current), ...memberCounts.map(key => String(bucket[key])), bucket.churn
-      ? churnPercent.format(bucket.churn.numerator / bucket.churn.denominator) : text('notAvailable')]) };
+      ? churnPercent(bucket.churn.numerator / bucket.churn.denominator) : text('notAvailable')]) };
 }
 export const allPrograms = 'all';
 export const unassignedProgram = 'unassigned';
@@ -64,11 +72,13 @@ export function coachingTable(data: CoachingReportResponse['data']): ReportTable
 }
 export function revenueTable(data: RevenueReportResponse['data']['currencies'][number]): ReportTable {
   const current = currentPeriod(data.buckets);
-  const amount = (value: number) => minorUnitsToInput(value, data.currency);
-  return { dateColumns: [0, 1], columns: [...periodColumns(), text('currency'), text('groupType'), text('group'), text('payments'), text('refunds'), text('net')], textColumns: [5],
-    rows: data.buckets.flatMap(bucket => [
-      ...bucket.groups.map(group => [...period(bucket, current), data.currency, text(group.kind), group.name ?? text(group.kind),
-        amount(group.payments), amount(group.refunds), amount(group.net)]),
-      [...period(bucket, current), data.currency, text('total'), text('total'), amount(bucket.totals.payments), amount(bucket.totals.refunds), amount(bucket.totals.net)],
-    ]) };
+  const lines = data.buckets.flatMap(bucket => [
+    ...bucket.groups.map(group => ({ cells: [...period(bucket, current), data.currency, text(group.kind), group.name ?? text(group.kind)],
+      amounts: [group.payments, group.refunds, group.net] })),
+    { cells: [...period(bucket, current), data.currency, text('total'), text('total')],
+      amounts: [bucket.totals.payments, bucket.totals.refunds, bucket.totals.net] },
+  ]);
+  const columns = [...periodColumns(), text('currency'), text('groupType'), text('group'), text('payments'), text('refunds'), text('net')];
+  return { dateColumns: [0, 1], columns, textColumns: [5], money: { currency: data.currency, columns: [6, 7, 8], values: lines.map(line => line.amounts) },
+    rows: lines.map(line => [...line.cells, ...line.amounts.map(value => minorUnitsToInput(value, data.currency))]) };
 }

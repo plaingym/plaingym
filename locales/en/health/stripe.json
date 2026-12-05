@@ -1,8 +1,10 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "missing": "Stripe is not configured.",
-  "failed": "{count} Stripe webhook events failed to process in the last 7 days. Queue each again with the replay command once the cause is fixed.",
-  "failedOlder": "{count} Stripe webhook events last failed to process more than 7 days ago. Queue each again with the replay command (gym-app replay --gym <gym-id> <event-id>).",
+  "failed_one": "{total} Stripe webhook event failed to process in the last 7 days. Queue it again with the replay command once the cause is fixed.",
+  "failed_other": "{total} Stripe webhook events failed to process in the last 7 days. Queue each again with the replay command once the cause is fixed.",
+  "failedOlder_one": "{total} Stripe webhook event last failed to process more than 7 days ago. Queue it again with the replay command (gym-app replay --gym <gym-id> <event-id>).",
+  "failedOlder_other": "{total} Stripe webhook events last failed to process more than 7 days ago. Queue each again with the replay command (gym-app replay --gym <gym-id> <event-id>).",
   "pending": "Stripe webhooks are waiting to be processed.",
   "healthy": "Stripe webhooks are processing normally.",
   "waiting": "Stripe is connected and its webhook endpoint is registered. No webhook has arrived yet; Stripe sends one with the first payment event.",

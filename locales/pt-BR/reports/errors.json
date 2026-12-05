@@ -1,0 +1,7 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "range": "Intervalo de meses do relatório inválido",
+  "future": "O intervalo do relatório termina depois do mês local atual",
+  "attendance": "Consulta de relatório de presenças inválida",
+  "coaching": "Consulta de relatório de aulas ministradas inválida"
+}

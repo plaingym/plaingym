@@ -15,7 +15,7 @@ export const EXPORT_JOB = 'imports.export';
 export const EXPORT_EXPIRY_JOB = 'imports.export.expire';
 const DOWNLOAD_LIFETIME = 60 * 60;
 /** A failed export has no dataset list a client can act on, so it is reported as a failed request instead. */
-export const EMPTY_EXPORT_MESSAGE = t('imports/export:empty');
+export const emptyExportMessage = () => t('imports/export:empty');
 /** A saved manifest can come from a release with a larger catalog. Keep its supported subset in manifest order. */
 function supportedJob(job: ExportJob): ExportJob {
   return { ...job, datasets: job.datasets.filter(name => Object.hasOwn(exportCatalog, name)) };
@@ -25,7 +25,7 @@ function exportJob(row: typeof exportRuns.$inferSelect): ExportJob {
     completedAt: row.completedAt?.toISOString() ?? null, downloadUrl: row.downloadUrl, expiresAt: row.expiresAt?.toISOString() ?? null });
 }
 function exportable(job: ExportJob): ExportJob {
-  if (!job.datasets.length) throw new AppError('conflict', EMPTY_EXPORT_MESSAGE);
+  if (!job.datasets.length) throw new AppError('conflict', emptyExportMessage());
   return job;
 }
 export function createExportService(options: { uploadsFor: UploadsFor; jobs: Jobs; scope?: typeof forGym; clock?: Clock }) {
@@ -38,7 +38,7 @@ export function createExportService(options: { uploadsFor: UploadsFor; jobs: Job
     const filtered = supportedJob(job);
     if (!stored) {
       await store.put(gymId, key(gymId, job.id, 'finished.json'),
-        filtered.datasets.length ? filtered : { ...filtered, message: EMPTY_EXPORT_MESSAGE });
+        filtered.datasets.length ? filtered : { ...filtered, message: emptyExportMessage() });
       return true;
     }
     const changed = await scope(gymId, (tx) => tx.update(exportRuns).set({ status: filtered.status, datasets: filtered.datasets,

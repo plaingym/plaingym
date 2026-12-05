@@ -71,6 +71,17 @@ function server(role: StaffRole, gymId = gymA, principalGym = gymId) {
 }
 const post = (app: ReturnType<typeof server>, path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 describe('import pipeline using Postgres and immutable uploads', () => {
+  it('writes a run\'s row problems in the language of the staff member who started it', async () => {
+    const staff = (await factory('authUser', gymB)).id;
+    await factory('staffProfiles', gymB, { userId: staff, language: 'pt-BR' });
+    const { pipeline, jobs } = services(fixtureMapper({ async commit() { throw new Error('Refused'); } }));
+    const context = { gymId: gymB, actor: { kind: 'user', userId: staff } } as const;
+    const data = await upload(pipeline, 1, gymB);
+    const job = await pipeline.start(context, { ...plan(data.id), dryRun: false }, 'UTC');
+    await jobs.runNext();
+    expect((await pipeline.errors(gymB, job.id, { limit: 10, offset: 0 })).data.map((issue) => issue.message))
+      .toEqual(['Não foi possível salvar este lote. Nenhuma linha do lote foi gravada.']);
+  });
   it('commits 5,000 rows in 100-row transactions, allowing a check-in between chunks', async () => {
     const member = await factory('members', gymA);
     let maxChunk = 0, checkinAt = 0;

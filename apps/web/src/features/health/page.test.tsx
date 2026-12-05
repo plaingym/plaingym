@@ -9,6 +9,7 @@ import { healthTileIds, healthTileSchema, maxDismissedChargeRuns, type HealthTil
 import { HealthPage, HealthTiles, bytesLabel, durationLabel } from './page.js';
 import { useBootstrap } from '../../app/context.js';
 import { api } from '../../lib/api.js';
+import { loadLanguage } from '../../lib/i18n.js';
 vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
 vi.mock('../../lib/api.js', () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 const checkedAt = '2026-10-22T12:00:00Z';
@@ -218,6 +219,15 @@ describe('durations', () => {
     for (const [seconds, text] of [[2926, '48 minutes'], [30, 'less than a minute'], [60, '1 minute'], [3600, '1 hour'],
       [11_100, '3 hours 5 minutes'], [86_400, '1 day'], [190_000, '2 days'], [1234 * 86_400, '1,234 days']] as const) expect(durationLabel(seconds)).toBe(text);
   });
+  it('reads in Portuguese with the gym\'s number format', async () => {
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      expect(durationLabel(11_100)).toBe('3 horas 5 minutos');
+      expect(durationLabel(86_400)).toBe('1 dia');
+      expect(durationLabel(1234 * 86_400)).toBe('1.234 dias');
+      expect(bytesLabel(12_345_678_901)).toBe('12,3 GB');
+    } finally { await loadLanguage('en'); }
+  });
 });
 it('formats numeric detail values in English grouping', () => {
   render(<HealthTiles tiles={[{ id: 'invoice_effects', status: 'error', checkedAt,
@@ -251,8 +261,8 @@ describe('charge failure reports on the charge-run tile', () => {
   it('lists each report with its invoices and causes under the tile, and nothing without reports', async () => {
     serve(reports); start();
     const region = within(await failuresRegion());
-    expect(region.getByText('Charge run of 2026-10-24')).toBeDefined();
-    expect(region.getByText('Charge run of 2026-10-26')).toBeDefined();
+    expect(region.getByText('Charge run of Oct 24, 2026')).toBeDefined();
+    expect(region.getByText('Charge run of Oct 26, 2026')).toBeDefined();
     expect(region.getByText('Invoice #41')).toBeDefined();
     expect(region.getByText('Invoice #52')).toBeDefined();
     expect(region.getByText('Invoice not numbered yet')).toBeDefined();
@@ -289,12 +299,12 @@ describe('charge failure reports on the charge-run tile', () => {
     let open = reports(); serve(() => open);
     POST.mockImplementation(async () => { open = open.slice(1); return dismissed(uuid(10), uuid(11)); });
     start();
-    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss the failed charges of the run of 2026-10-24' }));
-    await waitFor(() => expect(screen.queryByText('Charge run of 2026-10-24')).toBeNull());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss the failed charges of the run of Oct 24, 2026' }));
+    await waitFor(() => expect(screen.queryByText('Charge run of Oct 24, 2026')).toBeNull());
     expect(POST).toHaveBeenCalledOnce();
     expect(POST).toHaveBeenCalledWith('/api/health/charge-failures/dismiss', { body: { runId: uuid(1) } });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByText('Charge run of 2026-10-26')).toBeDefined();
+    expect(screen.getByText('Charge run of Oct 26, 2026')).toBeDefined();
     expect(healthCalls()).toBe(2);
   });
   it('dismisses every report only after a confirmation, and cancel dismisses nothing', async () => {
@@ -359,23 +369,23 @@ describe('charge failure reports on the charge-run tile', () => {
       expect((await within(await screen.findByRole('dialog')).findByRole('alert')).textContent).toContain('Unable to dismiss');
       expect(POST).toHaveBeenCalledTimes(2);
       // The list is read again, so the reports the first batch dismissed are gone from it.
-      await waitFor(() => expect(screen.getAllByText('Charge run of 2026-10-24')).toHaveLength(maxDismissedChargeRuns + 1));
+      await waitFor(() => expect(screen.getAllByText('Charge run of Oct 24, 2026')).toHaveLength(maxDismissedChargeRuns + 1));
     });
   });
   it('keeps the reports and says so when a dismissal fails, in the dialog and beside a single report', async () => {
     serve(reports);
     POST.mockResolvedValue({ response: new Response(null, { status: 500 }), data: undefined } as never);
     start();
-    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss the failed charges of the run of 2026-10-26' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss the failed charges of the run of Oct 26, 2026' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Unable to dismiss');
-    expect(screen.getByText('Charge run of 2026-10-26')).toBeDefined();
+    expect(screen.getByText('Charge run of Oct 26, 2026')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss all' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('alert')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss all' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Unable to dismiss');
     expect(screen.getByRole('dialog')).toBe(dialog);
-    expect(screen.getByText('Charge run of 2026-10-24')).toBeDefined();
+    expect(screen.getByText('Charge run of Oct 24, 2026')).toBeDefined();
   });
   it.each(['Cancel', 'Close'])('clears a failed Dismiss all when the dialog is closed with %s', async (closer) => {
     serve(reports);
@@ -403,7 +413,7 @@ describe('charge failure reports on the charge-run tile', () => {
     // A later report brings the list back without the old confirmation and its run IDs.
     open = [reports()[1]!];
     await view.client.invalidateQueries({ queryKey: ['health', 'gym-a'] });
-    await screen.findByText('Charge run of 2026-10-26');
+    await screen.findByText('Charge run of Oct 26, 2026');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(POST).not.toHaveBeenCalled();
   });
@@ -415,18 +425,18 @@ describe('charge failure reports on the charge-run tile', () => {
     const dialog = await screen.findByRole('dialog');
     open = reports();
     await view.client.invalidateQueries({ queryKey: ['health', 'gym-a', 'charge-failures'] });
-    await screen.findByText('Charge run of 2026-10-26');
+    await screen.findByText('Charge run of Oct 26, 2026');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss all' }));
     await waitFor(() => expect(POST).toHaveBeenCalledOnce());
     expect(POST).toHaveBeenCalledWith('/api/health/charge-failures/dismiss', { body: { runIds: [uuid(1)] } });
   });
   it('reads the list again when the page is refreshed', async () => {
     let open = [reports()[0]!]; serve(() => open); start();
-    await screen.findByText('Charge run of 2026-10-24');
+    await screen.findByText('Charge run of Oct 24, 2026');
     open = [reports()[1]!];
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    await screen.findByText('Charge run of 2026-10-26');
-    expect(screen.queryByText('Charge run of 2026-10-24')).toBeNull();
+    await screen.findByText('Charge run of Oct 26, 2026');
+    expect(screen.queryByText('Charge run of Oct 24, 2026')).toBeNull();
   });
   it('says when the reports cannot be loaded and still shows every tile', async () => {
     GET.mockImplementation(async (path: string) => {

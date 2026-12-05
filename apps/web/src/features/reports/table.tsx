@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { calendarDateLabel, monthLabel } from '../../lib/instant.js';
 import { formatCount } from '../../lib/count.js';
+import { displayLocale } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
 import { TableContainer } from '../../components/ui/table.js';
 import { downloadCsv } from './csv.js';
@@ -12,6 +14,11 @@ function countCell(cell: string): string {
 }
 function headerCell(table: ReportTable, cell: string): string {
   return table.dateColumns?.includes(0) ? calendarDateLabel(cell) : table.monthColumns?.includes(0) ? monthLabel(cell) : cell;
+}
+function dataCell(table: ReportTable, cell: string, row: number, column: number): string {
+  const amount = table.money ? table.money.values[row]?.[table.money.columns.indexOf(column)] : undefined;
+  if (amount !== undefined) return formatMinorUnits(amount, table.money!.currency, displayLocale());
+  return table.countColumns?.includes(column) ? countCell(cell) : table.dateColumns?.includes(column) ? calendarDateLabel(cell) : cell;
 }
 
 export function DataTable({ table, title, filename }: { table: ReportTable; title: string; filename: string }) {
@@ -25,7 +32,7 @@ export function DataTable({ table, title, filename }: { table: ReportTable; titl
           {row.map((cell, column) => column === 0
             ? <th key={column} scope="row" className="whitespace-nowrap px-4 py-3 font-normal">{headerCell(table, cell)}</th>
             : <td key={column} className={'px-4 py-3 ' + (table.textColumns?.includes(column)
-              ? 'min-w-48 max-w-64 whitespace-pre-wrap wrap-anywhere' : 'whitespace-nowrap')}>{table.countColumns?.includes(column) ? countCell(cell) : table.dateColumns?.includes(column) ? calendarDateLabel(cell) : cell}</td>)}
+              ? 'min-w-48 max-w-64 whitespace-pre-wrap wrap-anywhere' : 'whitespace-nowrap')}>{dataCell(table, cell, index, column)}</td>)}
         </tr>)}</tbody>
       </table>
     </TableContainer>

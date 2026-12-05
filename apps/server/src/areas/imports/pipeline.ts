@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto';
 import { t } from './pipeline.messages.js';
 import { and, asc, count, eq, max } from 'drizzle-orm';
 import { forGym, auditEvents, importRuns, importChunks, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, type Clock } from '@plaingym/shared';
+import { AppError, englishLanguage, type Clock } from '@plaingym/shared';
 import { importPlanRequestSchema, startImportRequestSchema, type ImportUpload, type ImportJob, type ImportIssue,
   type ImportPlanRequest, type ImportPreviewRow, type ImportPreviewState, type Pagination, type StartImportRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { currentLanguage, withLocale } from '../../core/language.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { Jobs } from '../../infra/jobs/index.js';
 import type { Payments } from '../../infra/payments/index.js';
@@ -126,14 +128,17 @@ export function createImportPipeline(options: PipelineOptions) {
     }
   }
   // A preview is stored per upload, plan, timezone and import revision under the upload's own prefix, so retention removes it
-  // with the upload. Every computation writes its rows to a new `pages/<generation>/` (keys are immutable), then a summary last
+  // with the upload, and per language when it isn't English, since a row may carry a name the app wrote for it. Every computation writes its rows to a new `pages/<generation>/` (keys are immutable), then a summary last
   // at `<bucket>/summary.json`, where the bucket is the finish time divided by `PREVIEW_LIFETIME`. A reader computes that key for
   // the current and the previous bucket and never lists storage: a page costs at most two summary reads (none once this process
   // remembers the summary) and the one or two row files it spans. A crashed or failed computation leaves only row files under its
   // own generation, so it never blocks one after it.
   const bucketOf = (time: Date) => Math.floor(time.getTime() / PREVIEW_LIFETIME);
-  const planPrefix = (gymId: string, plan: ImportPlanRequest, timezone: string, revision: string) => store.key(gymId, 'uploads', plan.uploadId,
-    `preview/${createHash('sha256').update(JSON.stringify([plan, timezone, revision])).digest('hex').slice(0, 32)}`);
+  const planPrefix = (gymId: string, plan: ImportPlanRequest, timezone: string, revision: string) => {
+    const language = currentLanguage();
+    const identity = JSON.stringify(language === englishLanguage ? [plan, timezone, revision] : [plan, timezone, revision, language]);
+    return store.key(gymId, 'uploads', plan.uploadId, `preview/${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`);
+  };
   const summaryKey = (prefix: string, bucket: number) => `${prefix}/${bucket}/summary.json`;
   const fileKey = (prefix: string, generation: string, index: number) => `${prefix}/pages/${generation}/rows-${String(index).padStart(4, '0')}.json`;
   /**
@@ -453,11 +458,19 @@ export function createImportPipeline(options: PipelineOptions) {
     if (!latest) throw new AppError('not_found', t('imports/pipeline:notFound'));
     return store.get<ImportJob>(gymId, latest.key);
   }
+  /** Row problems are stored as written, so a run writes them in the language of the staff member who started it. */
   async function runStored(saved: Run, attempt: number): Promise<void> {
-    const { gymId, id } = saved;
+    const { gymId, id, actor } = saved;
     if (saved.completedAt) return;
-    await scope(gymId, (tx) => tx.update(importRuns).set({ status: 'running', updatedAt: clock.now() })
-      .where(and(runWhere(gymId, id), eq(importRuns.status, 'pending'))));
+    const locale = await scope(gymId, async (tx) => {
+      await tx.update(importRuns).set({ status: 'running', updatedAt: clock.now() })
+        .where(and(runWhere(gymId, id), eq(importRuns.status, 'pending')));
+      return readStaffLocale(tx, gymId, actor.kind === 'user' ? actor.userId : null);
+    });
+    await withLocale(locale, () => commitRun(saved, attempt));
+  }
+  async function commitRun(saved: Run, attempt: number): Promise<void> {
+    const { gymId, id } = saved;
     try {
       const document = await load(gymId, saved.input), mapper = mappers.get(saved.input.mapper);
       // `start` took the row count from the upload's metadata: never run chunks against a file with a different count.

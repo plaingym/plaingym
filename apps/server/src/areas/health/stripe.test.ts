@@ -4,6 +4,7 @@ import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
+import { withLocale } from '../../core/language.js';
 import { FakeWebhookHealthQuery } from '../../core/interfaces/webhook-health.js';
 import { createWebhookHealthQuery } from '../billing/webhooks/inbox.js';
 import { createHealthService } from './status.js';
@@ -37,10 +38,10 @@ describe('Stripe health', () => {
     await factory('stripeEvents', other, { receivedAt: daysAgo(1), error: 'handler_failed' });
     const provider = createStripeHealthProvider({ webhooks: createWebhookHealthQuery(db.forGym, clock), configured: async () => true });
     const read = (gymId: string) => provider.read({ gymId, roles: ['owner'], clock });
-    expect(await read(fresh)).toMatchObject({ status: 'error', details: { failed: 1 }, message: expect.stringContaining('1 Stripe webhook events failed to process in the last 7 days') });
+    expect(await read(fresh)).toMatchObject({ status: 'error', details: { failed: 1 }, message: expect.stringContaining('1 Stripe webhook event failed to process in the last 7 days') });
     const warning = await read(old);
     expect(warning).toMatchObject({ status: 'warning', details: { failed: 1 } });
-    expect(warning.message).toContain('1 Stripe webhook events last failed to process more than 7 days ago');
+    expect(warning.message).toContain('1 Stripe webhook event last failed to process more than 7 days ago');
     expect(warning.message).toContain('replay');
     expect(await read(replayed)).toMatchObject({ status: 'healthy', details: { failed: 0, pending: 0 } });
     // The same failure turns into the older kind once 7 days have passed since it was received.
@@ -56,10 +57,10 @@ describe('Stripe health', () => {
     await factory('stripeEvents', stale, { receivedAt: daysAgo(30), error: 'handler_failed', failedAt: daysAgo(9) });
     const provider = createStripeHealthProvider({ webhooks: createWebhookHealthQuery(db.forGym, clock), configured: async () => true });
     const read = (gymId: string) => provider.read({ gymId, roles: ['owner'], clock });
-    expect(await read(refailed)).toMatchObject({ status: 'error', details: { failed: 1 }, message: expect.stringContaining('1 Stripe webhook events failed to process in the last 7 days') });
+    expect(await read(refailed)).toMatchObject({ status: 'error', details: { failed: 1 }, message: expect.stringContaining('1 Stripe webhook event failed to process in the last 7 days') });
     const warning = await read(stale);
     expect(warning).toMatchObject({ status: 'warning', details: { failed: 1 } });
-    expect(warning.message).toContain('1 Stripe webhook events last failed to process more than 7 days ago');
+    expect(warning.message).toContain('1 Stripe webhook event last failed to process more than 7 days ago');
   });
   it('distinguishes unconfigured Stripe, no traffic, and provider failure', async () => {
     const gymId = uuidv7(); await factory('gyms', gymId);
@@ -132,7 +133,28 @@ describe('Stripe health', () => {
       configured: async () => true, silenceCheck: async () => false,
     }).read({ gymId, roles: ['owner'], clock });
     expect(tile).toMatchObject({ status: 'error', details: { failed: 1 },
-      message: expect.stringContaining('1 Stripe webhook events failed to process') });
+      message: expect.stringContaining('1 Stripe webhook event failed to process') });
+  });
+  it('counts failures in the reader\'s language, with a form for one and for many, and shares no read between languages', async () => {
+    const [one, many] = [uuidv7(), uuidv7()];
+    const failures = (gymId: string, total: number) => Array.from({ length: total },
+      () => ({ gymId, receivedAt: clock.now().toISOString(), processedAt: null, failed: true }));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const provider = createStripeHealthProvider({
+      webhooks: new FakeWebhookHealthQuery([...failures(one, 1), ...failures(many, 1200)], clock),
+      configured: async () => { await held; return true; },
+    });
+    const service = createHealthService([provider]);
+    const read = async (gymId: string, language: string, formattingLocale: string) => withLocale({ language, formattingLocale }, async () =>
+      (await service.get({ gymId, roles: ['owner'], clock })).data.tiles.find((tile) => tile.id === 'stripe_webhooks')!.message);
+    // The two reads of one gym are in flight together.
+    const reads = Promise.all([read(one, 'en', 'en'), read(one, 'pt-BR', 'pt-BR'), read(many, 'pt-BR', 'pt-BR')]);
+    release();
+    const [english, portuguese, grouped] = await reads;
+    expect(english).toContain('1 Stripe webhook event failed to process in the last 7 days');
+    expect(portuguese).toContain('1 evento de webhook do Stripe não foi processado');
+    expect(grouped).toContain('1.200 eventos de webhook do Stripe não foram processados');
   });
   it('does not ask silenceCheck when there is no silence to warn about', async () => {
     const gymId = uuidv7();

@@ -3,8 +3,11 @@ import { AppError } from '@plaingym/shared';
 import { autoUpdateContracts, type AutoUpdateSettings as AutoUpdateSettingsResponse } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
+import { createContextTranslator } from '../../core/language.js';
 import { createAutoUpdateSettings, type AutoUpdateSetting, type AutoUpdateSettings } from '../settings/auto-update.js';
 import { updateChannel } from './updates.js';
+
+const t = createContextTranslator();
 
 /**
  * Settings → Updates: the owner's switch for automatic patch updates and the start hour of its nightly three-hour
@@ -32,7 +35,7 @@ export function createAutoUpdateRoutes(options: { settings?: AutoUpdateSettings;
     }, async (c) => {
       const context = c.get('context');
       if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Gym not found');
-      if (!available()) throw new AppError('conflict', 'Automatic updates do not run on an install that serves several gyms');
+      if (!available()) throw new AppError('conflict', t('health/auto-update:error.multi'));
       const saved = await settings.update({ gymId: context.gym.gymId, actor: { kind: 'user', userId: context.principal.userId } }, c.req.valid('json'));
       c.header('Cache-Control', 'no-store');
       return c.json({ data: present(saved) }, 200);

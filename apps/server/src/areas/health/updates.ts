@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { runningVersion } from './version.js';
-import { createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import type { Clock, Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/updates.json' with { type: 'json' };
 import type { UpdateAvailableHealthDetails, UpdateChannel } from '@plaingym/shared/contracts';
 import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, type AutoUpdateState } from './auto-update.js';
 import { healthProvider } from './status.js';
 import { logInfo, logWarn } from '../../core/log.js';
+import { createContextTranslator } from '../../core/language.js';
 import type { StaffProviderContext } from '../../core/interfaces/extensions.js';
 
-const translate = createTranslator({ 'health/updates': messages });
+const translate = createContextTranslator({ 'health/updates': messages });
 const message = (key: string, values?: Parameters<Translator>[1]) => translate('health/updates:' + key, values);
 
 /** The repository whose releases are read unless `RELEASE_REPOSITORY`, the one the updater follows, names another. */

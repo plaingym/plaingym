@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "reportsUnavailable": "Os relatórios de falhas de cobrança não estão disponíveis",
+  "disabled": "A cobrança automática está pausada.",
+  "never_run": "Nenhuma rodada de cobrança foi registrada.",
+  "running": "A rodada diária de cobrança está em andamento.",
+  "succeeded": "A última rodada diária de cobrança foi concluída.",
+  "failed": "A rodada diária de cobrança precisa de atenção.",
+  "stale": "A rodada diária de cobrança está atrasada ou parou de informar.",
+  "chargeFailures": "Faturas com cobranças que falharam em uma rodada interrompida: {count} ({invoices}). Elas ficam listadas até cada fatura ser paga ou fechada, ou a equipe dispensá-las.",
+  "chargeFailuresUnnumbered": "Faturas com cobranças que falharam em uma rodada interrompida: {count}. Elas ficam listadas até cada fatura ser paga ou fechada, ou a equipe dispensá-las."
+}

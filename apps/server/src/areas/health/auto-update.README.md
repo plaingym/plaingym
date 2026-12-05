@@ -40,7 +40,8 @@ The app never holds the Docker socket. This area reports update status and sends
   Single-gym installs only. It is registered in `cli/index.ts`.
 * **Owner notices.** After recording a rolled-back or failed attempt, or a release skipped as `signature_invalid` or
   `manifest_invalid` (not `rollback_floor_above` or `release_key_copy_failed`), the command resolves the gym's SMTP
-  configuration through `createSmtpResolver` and sends each owner a separate notice outside transactions.
+  configuration through `createSmtpResolver` and sends each owner a separate notice outside transactions,
+  written in that owner's own language, else the gym's, with the gym country's formats.
   Durable per-attempt, per-recipient delivery keys prevent accepted or uncertain sends from repeating (a refusal's
   key names the refused version and reason instead of the attempt, so the host's nightly report of it emails once,
   and a later different refusal of that version emails again), and one

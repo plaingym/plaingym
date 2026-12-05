@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createTranslator } from '@plaingym/shared';
+import { formatCount } from '@plaingym/shared';
 import type { WebhookHealthQuery } from '../../core/interfaces/webhook-health.js';
 import messages from '../../../../../locales/en/health/stripe.json' with { type: 'json' };
+import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { healthProvider } from './status.js';
 
-const t = createTranslator({ 'health/stripe': messages });
+const t = createContextTranslator({ 'health/stripe': messages });
 const silenceWarningMs = 24 * 60 * 60 * 1000;
 export function createStripeHealthProvider(options: {
   webhooks: WebhookHealthQuery;
@@ -24,8 +25,9 @@ export function createStripeHealthProvider(options: {
     const message = health.recentFailedCount ? 'failed' : health.failedCount ? 'failedOlder'
       : health.pendingCount ? 'pending' : silent ? 'neverArrived' : health.lastReceivedAt ? 'healthy' : 'waiting';
     const status = health.recentFailedCount ? 'error' : health.failedCount || health.pendingCount || silent ? 'warning' : 'healthy';
+    const failed = health.recentFailedCount || health.failedCount;
     return { id: 'stripe_webhooks', status, checkedAt, message: t('health/stripe:' + message,
-      { count: health.recentFailedCount || health.failedCount }),
+      { count: failed, total: formatCount(failed, currentFormattingLocale()) }),
       details: { lastReceivedAt: health.lastReceivedAt, lastProcessedAt: health.lastProcessedAt,
         pending: health.pendingCount, failed: health.failedCount } };
   });

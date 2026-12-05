@@ -4,6 +4,9 @@ import { AppError } from '@plaingym/shared';
 import { coachingReportQuerySchema, type CoachingReportQuery, type CoachingReportResponse } from '@plaingym/shared/contracts';
 import { coachingAggregate, type CoachingViewer } from './coaching.query.js';
 import { reportBuckets, type ReportContext } from './range.js';
+import { createContextTranslator } from '../../core/language.js';
+
+const t = createContextTranslator();
 
 type Data = CoachingReportResponse['data'];
 
@@ -22,7 +25,7 @@ export function createCoachingReportService({ scope = forGym }: { scope?: typeof
   return {
     async get(context: ReportContext, input: CoachingReportQuery): Promise<CoachingReportResponse> {
       const parsed = coachingReportQuerySchema.safeParse(input);
-      if (!parsed.success) throw new AppError('invalid_request', 'Invalid coaching report query');
+      if (!parsed.success) throw new AppError('invalid_request', t('reports/errors:coaching'));
       const query = parsed.data, boundaries = reportBuckets(query, context), viewer = viewerOf(context);
       const rows = await scope(context.gymId, tx => coachingAggregate(tx, context.gymId, boundaries, context.clock.now(), viewer));
       const coaches: Data['coaches'] = [], counts = new Map<string, Map<number, { taught: number; covered: number }>>();

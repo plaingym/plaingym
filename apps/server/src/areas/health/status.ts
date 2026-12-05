@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { withStatementTimeout } from '@plaingym/db';
-import { AppError, canStaff, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, canStaff, type Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/status.json' with { type: 'json' };
 import { healthResponseSchema, healthTileIds, healthTileSchema, type HealthTile } from '@plaingym/shared/contracts';
 import type { HealthTileProvider, StaffProviderContext } from '../../core/interfaces/extensions.js';
 import { logWarn } from '../../core/log.js';
+import { createContextTranslator, currentLocale } from '../../core/language.js';
 
-export const statusTranslator = createTranslator({ 'health/status': messages });
+export const statusTranslator = createContextTranslator({ 'health/status': messages });
 export const statusMessage = (key: string, values?: Parameters<Translator>[1]) => statusTranslator('health/status:' + key, values);
 export function healthProvider(id: HealthTile['id'], read: (context: StaffProviderContext) => Promise<HealthTile>): HealthTileProvider<HealthTile> {
   return { id, permission: 'settings.manage', schema: healthTileSchema, async read(context) {
@@ -47,7 +48,8 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
       if (!provider) return { id, status: 'not_configured', checkedAt: null, details: null, message: statusMessage('notSetUp') };
       const failed = (): HealthTile => ({ id, status: 'unavailable', checkedAt: context.clock.now().toISOString(), details: null, message: statusMessage('checkFailed') });
       // Never rejects: every error becomes the failed-check tile. A request that finds a read in flight for the
-      // same gym and tile waits for it instead of starting another unless it is older than maxReadAgeMs, either
+      // same gym, tile and locale (a tile's message is written in its reader's language) waits for it instead of
+      // starting another unless it is older than maxReadAgeMs, either
       // no replaced read is still pending or the running read has reached maxReplacedAgeMs (replacing the tracked
       // replaced read with the running one), fewer than maxUnsettledReads reads younger than maxUnsettledAgeMs are still unsettled for it,
       // and fewer than maxHungReads reads of any age are; the permission is still checked per request.
@@ -55,7 +57,8 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
       if (!canStaff(context.roles, provider.permission)) {
         entry = { read: Promise.resolve(failed()), startedAt: now(), loggedSlow: false };
       } else {
-        const key = context.gymId + ':' + id;
+        const { language, formattingLocale } = currentLocale();
+        const key = [context.gymId, id, language, formattingLocale].join(':');
         const running = inFlight.get(key);
         const age = running ? now() - running.startedAt : 0;
         const shared = age <= maxReadAgeMs || (replaced.has(key) && age < maxReplacedAgeMs);

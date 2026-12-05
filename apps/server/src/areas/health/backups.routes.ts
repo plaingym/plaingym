@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
 import { backupControlContracts } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { createContextTranslator } from '../../core/language.js';
 import { createBackupControl } from './restore.backup-control.js';
 import type { RequestContext } from '../../core/context.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 
 export function createBackupControlRoutes(control = createBackupControl()): readonly RouteRegistration[] {
   const { get, now, confirm } = backupControlContracts;

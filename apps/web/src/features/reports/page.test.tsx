@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { StaffRole } from '@plaingym/shared';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { ShellServicesContext } from '../../app/context.js';
 import { createShellServices } from '../../app/services.js';
 import { visibleAdminNavigation } from '../../app/admin-shell.js';
@@ -65,9 +66,13 @@ describe('report tables and CSV downloads', () => {
       const rendered = renderedCells(table);
       const exported = csvCells(download.value, rendered[0]!.length);
       for (const row of exported.slice(1)) expect(row.slice(0, 2).every(cell => /^\d{4}-\d{2}-\d{2}$/.test(cell))).toBe(true);
+      // Revenue's last three columns are amounts: plain decimals in the file, money in the table.
+      const amount = (column: number) => name === 'revenue' && column >= 6;
       expect(exported.map((row, index) => index === 0 ? row : row.map((cell, column) => column < 2
-        ? new Intl.DateTimeFormat('en', { timeZone: 'UTC', dateStyle: 'medium' }).format(new Date(cell + 'T00:00:00Z')) : cell)))
-        .toEqual(rendered.map(row => row.map(cell => /^[=+\-@\t\r]/.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? "'" + cell : cell)));
+        ? new Intl.DateTimeFormat('en', { timeZone: 'UTC', dateStyle: 'medium' }).format(new Date(cell + 'T00:00:00Z'))
+        : amount(column) ? new Intl.NumberFormat('en', { style: 'currency', currency: row[3]! }).format(Number(cell)) : cell)))
+        .toEqual(rendered.map((row, index) => row.map((cell, column) => !(index > 0 && amount(column))
+          && /^[=+\-@\t\r]/.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? "'" + cell : cell)));
       expect(download.filename).toMatch(new RegExp('^' + name + '-\\d{4}-\\d{2}-\\d{4}-\\d{2}.*\\.csv$'));
     }
     if (name === 'attendance') {
@@ -82,11 +87,11 @@ describe('report tables and CSV downloads', () => {
     } else {
       expect(tables).toHaveLength(3);
       const usd = renderedCells(tables[0]!);
-      expect(usd[1]!.slice(-6)).toEqual(['USD', 'Plan', '@Plan, "adults"\nMonthly', '50.00', '0.00', '50.00']);
-      expect(usd[2]!.slice(-5)).toEqual(['Tax', 'Local tax', '5.00', '0.00', '5.00']);
-      expect(usd[5]!.at(-1)).toBe('-10.00');
-      expect(renderedCells(tables[1]!)[1]!.at(-1)).toBe('5000');
-      expect(renderedCells(tables[2]!)[1]!.at(-1)).toBe('5.00');
+      expect(usd[1]!.slice(-6)).toEqual(['USD', 'Plan', '@Plan, "adults"\nMonthly', '$50.00', '$0.00', '$50.00']);
+      expect(usd[2]!.slice(-5)).toEqual(['Tax', 'Local tax', '$5.00', '$0.00', '$5.00']);
+      expect(usd[5]!.at(-1)).toBe('-$10.00');
+      expect(renderedCells(tables[1]!)[1]!.at(-1)).toBe('¥5,000');
+      expect(renderedCells(tables[2]!)[1]!.at(-1)).toBe(formatMinorUnits(5000, 'KWD'));
     }
   });
 
