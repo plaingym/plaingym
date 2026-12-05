@@ -5,9 +5,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { gyms as gymsTable, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { demoEntryResponse } from '@plaingym/shared/contracts';
+import { demoEntryResponse, demoFlavoursResponse } from '@plaingym/shared/contracts';
 import { startRuntime, type Runtime } from '../core/runtime.js';
-import { demoFlavoursResponse } from './demo.routes.js';
 
 vi.mock('./seed/flavours/flavours.gen.js', async original => (await import('./flavours.test-helper.js')).withFixtureFlavours(original));
 const database = useTestDatabase(), factory = createFactories(database);

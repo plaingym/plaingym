@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
+import { demoContracts, demoFlavoursResponse } from '@plaingym/shared/contracts';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createDisplayDocumentService } from '../areas/displays/documents.js';
 import { createLeaderboardSettingsService } from '../areas/displays/leaderboard.js';
@@ -28,6 +29,15 @@ import { displaysSeed } from './seed/displays.js';
 import { foundationSeed } from './seed/foundation.js';
 import { runSeeds } from './seed/index.js';
 import { createDemoService } from './service.js';
+
+// Beside the real flavours, one whose creed and first timer have other names than the default's.
+vi.mock('./seed/flavours/flavours.gen.js', async (original) => {
+  const { flavourFiles } = await original<typeof import('./seed/flavours/flavours.gen.js')>();
+  const bjj = flavourFiles.find(([id]) => id === 'bjj')![1];
+  const other = { ...bjj, id: 'fixture-other', gymName: 'Riverside Dojo', creed: { ...bjj.creed, title: 'Dojo creed' },
+    timers: [{ ...bjj.timers[0]!, name: 'Sparring rounds' }, ...bjj.timers.slice(1)] };
+  return { flavourFiles: [...flavourFiles, ['fixture-other', other] as const] };
+});
 
 const db = useTestDatabase();
 const clock = new TestClock('2026-12-02T12:00:00Z');
@@ -59,15 +69,28 @@ function appFor(gymId: string, registrations: readonly RouteRegistration[] = rou
 }
 const open = (gymId: string, screen: string, registrations?: readonly RouteRegistration[]) =>
   appFor(gymId, registrations).request(`/api/demo/screens/${screen}`);
-/** The display pages as the gym's own services name them now. */
-async function pagesOf(gymId: string) {
+/** The display pages as the gym's own services name them now, with its creed and first timer by their seeded names. */
+async function pagesOf(gymId: string, names = { creed: 'Student creed', timer: 'BJJ rounds' }) {
   const { link } = await createDisplayLinkService({ scope: db.forGym }).read(gymId);
   const documents = await createDisplayDocumentService({ scope: db.forGym }).list(gymId);
   const timers = await createTimerService({ scope: db.forGym }).list(gymId);
   const hub = `/display/${link!.token}`;
   return { display: hub, leaderboard: `${hub}/leaderboard`,
-    creed: `${hub}/documents/${documents.find((document) => document.title === 'Student creed')!.id}`,
-    timer: `${hub}/timers/${timers.find((timer) => timer.name === 'BJJ rounds')!.publicKey}` };
+    creed: `${hub}/documents/${documents.find((document) => document.title === names.creed)!.id}`,
+    timer: `${hub}/timers/${timers.find((timer) => timer.name === names.timer)!.publicKey}` };
+}
+/** The owner adds a text document of this title above the others, and a timer of this name listed before the seeded ones. */
+async function addFirst(gymId: string, names: { creed: string; timer: string }) {
+  const actor = { gymId, actor: { kind: 'system' as const } };
+  const documents = createDisplayDocumentService({ scope: db.forGym, clock, uploadsFor });
+  const added = await documents.create(actor, { kind: 'text', title: names.creed, body: 'Added by the owner.' });
+  const ids = (await documents.list(gymId)).map((document) => document.id).filter((id) => id !== added.id);
+  await documents.reorder(actor, { ids: [added.id, ...ids] });
+  // Timers are listed oldest first.
+  const timers = createTimerService({ scope: db.forGym, clock: new TestClock('2026-12-01T12:00:00Z') });
+  await timers.create(actor, { name: names.timer, rounds: 3, roundSeconds: 120, restSeconds: 30, prepSeconds: 0, warningSeconds: 0 });
+  expect((await documents.list(gymId))[0]!.title).toBe(names.creed);
+  expect((await createTimerService({ scope: db.forGym }).list(gymId))[0]!.name).toBe(names.timer);
 }
 async function expectPages(gymId: string, pages: Record<string, string>) {
   for (const screen of demoScreens) {
@@ -88,7 +111,7 @@ beforeAll(async () => {
 
 describe('the links to a demo gym’s displays', () => {
   it('leads each private copy and the showcase to pages under its own display link', async () => {
-    const pages = await Promise.all([copy, other, showcase].map(pagesOf));
+    const pages = await Promise.all([copy, other, showcase].map((gymId) => pagesOf(gymId)));
     expect(new Set(pages.map((page) => page.display)).size).toBe(3);
     await expectPages(copy, pages[0]!);
     await expectPages(other, pages[1]!);
@@ -124,6 +147,12 @@ describe('the links to a demo gym’s displays', () => {
     expect((await appFor(copy).request('/api/demo/leaderboard-picture/sepia-1x')).status).toBe(400);
     expect((await appFor(copy, disabledRoutes).request('/api/demo/leaderboard-picture/light-1x')).status).toBe(404);
   });
+  it('describes the gym types answer in the API document with the shared contract', () => {
+    const document = appFor(copy).getOpenAPIDocument({ openapi: '3.0.3', info: { title: 'test', version: '1' } });
+    expect(demoContracts.flavours.response).toBe(demoFlavoursResponse);
+    expect(document.paths['/api/demo/flavours']!.get!.responses['200']).toMatchObject({ content: { 'application/json': {
+      schema: { type: 'object', properties: { data: { properties: { flavour: { type: 'string' }, ranks: { type: 'boolean' }, flavours: { type: 'array' } } } } } } } });
+  });
   it('answers 404 outside a live demo gym and outside demo mode', async () => {
     for (const gymId of [pooled, uuidv7()]) {
       const response = await open(gymId, 'display');
@@ -135,6 +164,16 @@ describe('the links to a demo gym’s displays', () => {
     expect((await open(copy, uuidv7(), disabledRoutes)).status).toBe(404);
     expect((await open(copy, 'settings')).status).toBe(400);
   });
+  it.each([
+    { flavour: undefined, own: { creed: 'Student creed', timer: 'BJJ rounds' }, added: { creed: 'Dojo creed', timer: 'Sparring rounds' } },
+    { flavour: 'fixture-other', own: { creed: 'Dojo creed', timer: 'Sparring rounds' }, added: { creed: 'Student creed', timer: 'BJJ rounds' } },
+  ])('keeps leading to the gym\'s own flavour\'s creed and timer beside ones named as another\'s ($own.creed)', async ({ flavour, own, added }) => {
+    const gymId = (await service.create(flavour)).gymId;
+    const before = await pagesOf(gymId, own);
+    await expectPages(gymId, before);
+    await addFirst(gymId, added);
+    await expectPages(gymId, before);
+  }, 90_000);
   it('falls back when the owner of a copy has changed its displays', async () => {
     const before = await pagesOf(other), actor = { gymId: other, actor: { kind: 'system' as const } };
     const timers = createTimerService({ scope: db.forGym, clock });

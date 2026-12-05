@@ -298,13 +298,15 @@ where the student turns their photo on the board off (**Household**, **Stop show
 photo**; on the showcase, in their own copy). The picture is the product page's gym displays screenshot, served
 on the sandbox's own host by `GET /api/demo/leaderboard-picture/{variant}` (`light-1x`,
 `light-2x`, `dark-1x`, `dark-2x`; 404 outside demo mode and outside an active demo gym).
-The **Gym screens** step then offers the display's first page, the student creed and
-**BJJ rounds**, each as a link. A private copy adds a QR code of the same address to each
+The **Gym screens** step then offers the display's first page, **Creed or rules** (the
+flavour's text creed; `bjj`: the student creed) and **Round timer** (its first timer;
+`bjj`: **BJJ rounds**), each as a link under a label that names no discipline. A private
+copy adds a QR code of the same address to each
 and says that the owner can start the timer from a phone. The showcase offers no codes,
 on either card: the daily and new-week swaps move its hostname to another gym with
 another display link, so a tablet left on the old gym's page would find it gone at its
 next read. The menu's **Leaderboard**, **Gym display** and **Round timer** lead to the
-leaderboard, the first page and **BJJ rounds**.
+leaderboard, the first page and that first timer.
 
 All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,
 `timer`; `screens.ts`), which redirects to that page under the gym's own display link as
@@ -316,8 +318,11 @@ one per style, that does the same: nothing is saved, so it works on the read-onl
 showcase, the page's refresh keeps the style, and the gym's own setting decides again
 without it. Outside a demo gym the page has no buttons and ignores `?style=`
 ([gym displays](../../../../docs/gym-displays.md)). The timer is the display link's timer page, which has
-the run controls. On a private copy whose owner has changed the displays, a missing
-timer or creed gives way to another one or to the display's first page, a leaderboard
+the run controls. The creed and timer links look for the creed title and first timer
+name of the sandbox's own flavour (its settings' `flavour`; absent, the default), so a
+document or timer named as another flavour's doesn't take them. On a private copy whose
+owner has changed the displays, a missing timer or creed gives way to the first text
+document or timer, or without one to the display's first page, a leaderboard
 that is off to the first page, and with the link off all four lead to the start page.
 The route answers 404 outside demo mode and outside an active demo gym. The display
 link already opens these pages for anyone who has it, and anyone in a sandbox can sign
@@ -448,6 +453,7 @@ the same `?flavour=` for **Try the demo** and lists the other flavours' showcase
 `demo/product`, else the flavour's gym name). `GET /api/demo/flavours` on a showcase or copy gives the start page and
 Demo menu their **Switch gym type** links and whether the gym has ranks: without them the start page's
 **Ranks and promotions** step becomes **Class packs and attendance** (`features/demo/flavours.tsx`, `landing.tsx`).
+Its response is `demoFlavoursResponse` in `@plaingym/shared/contracts`, which the web reads it with.
 
 Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never read the flavour, and every one of them
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later

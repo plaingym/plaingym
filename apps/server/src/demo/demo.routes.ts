@@ -10,7 +10,7 @@ import { clientIp, rateLimit, type ClientIpOptions } from '../core/rate-limit.js
 import { csrf } from '../core/csrf.js';
 import { setPolicy } from '../core/csp.js';
 import { createTenantResolver, type TenancyMode } from '../core/tenancy.js';
-import { demoContracts, demoFlavourId, demoTestCard, leaderboardStyleSchema } from '@plaingym/shared/contracts';
+import { demoContracts, demoTestCard, leaderboardStyleSchema } from '@plaingym/shared/contracts';
 import { demoFlavours } from './seed/flavours/index.js';
 import { storedFlavour } from './config.js';
 import { styledPath } from '../areas/displays/leaderboard.page.js';
@@ -27,11 +27,6 @@ import { createLandingAssets, type readLandingAsset } from './landing.assets.js'
 import { demoLandingDirectives, demoLandingPage, menuScriptSource } from './landing.page.js';
 import screenshots from './screenshots.json' with { type: 'json' };
 
-// TODO(CCR): move to `@plaingym/shared/contracts` (demo) beside `demoEntryResponse`, shared with `features/demo/flavours.tsx`.
-export const demoFlavoursResponse = z.strictObject({ data: z.strictObject({
-  flavour: demoFlavourId, ranks: z.boolean(),
-  flavours: z.array(z.strictObject({ id: demoFlavourId, showcase: z.url().nullable() })),
-}) });
 const screenshotFiles = new Set(Object.values(screenshots).flatMap(shot => [...shot.light, ...shot.dark]));
 const landingAssets = createLandingAssets();
 /** The start page's leaderboard picture in each theme and pixel density. */
@@ -69,7 +64,7 @@ export function createDemoRoutes(service: DemoService, options: {
   const chosen = (id: string | undefined) => options.pool ? (id && options.pool.flavours.includes(id) ? id : options.pool.defaultFlavour) : undefined;
   const guard = csrf(c => showcaseFlavour(c) ? `https://${hostOf(c)}` : options.installOrigin), outbox = options.outbox ?? createOutboxQuery();
   const modeGuard: MiddlewareHandler<RequestEnvironment> = async (_c, next) => { if (options.enabled === false) throw new AppError('not_found', 'Not found'); await next(); };
-  const { create, progress, handoff, status, login, menu, signInLink, outbox: list, message, preview, entry } = demoContracts;
+  const { create, progress, handoff, status, login, menu, signInLink, outbox: list, message, preview, entry, flavours: gymTypes } = demoContracts;
   // The configured install host is known before setup creates a gym and after a
   // restore changes its hostname. Multi-tenant gym hosts still require resolution.
   const mode = options.tenancy ?? (options.enabled === false ? 'single' : 'multi');
@@ -171,8 +166,8 @@ export function createDemoRoutes(service: DemoService, options: {
     }),
     // The start page's and the Demo menu's Switch gym type: the gym's own flavour, whether it has ranks, and each flavour the
     // install runs with its showcase's address (none while that showcase is starting). The product page names them all too.
-    route({ method: 'get', path: '/api/demo/flavours', permission: { kind: 'public' }, middleware: [modeGuard],
-      responses: { 200: { description: 'The demo gym types', content: { 'application/json': { schema: demoFlavoursResponse } } } },
+    route({ ...gymTypes, middleware: [modeGuard],
+      responses: { 200: { description: 'The demo gym types', content: { 'application/json': { schema: gymTypes.response } } } },
     }, async (c) => {
       const { flavour } = await service.live(c.get('context').gym.gymId);
       c.header('cache-control', 'no-store');

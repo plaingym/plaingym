@@ -4,8 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { flavourLabel, parseDemoFlavours, SwitchGymType, useDemoRanks, useFlavourLink, type DemoFlavours } from './flavours.js';
+import { demoFlavoursResponse } from '@plaingym/shared/contracts';
+import { flavourLabel, SwitchGymType, useDemoRanks, useFlavourLink } from './flavours.js';
 
+type DemoFlavours = ReturnType<typeof demoFlavoursResponse.parse>['data'];
 const context = vi.hoisted(() => ({ sandbox: true }));
 vi.mock('./notice.js', async (original) => ({ ...await original<typeof import('./notice.js')>(), useDemoSandbox: () => context.sandbox }));
 
@@ -73,11 +75,19 @@ it('asks nothing without ?flavour= or in a private copy', async () => {
   expect(fetch).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
 });
-it('names a flavour no message names by its id, and refuses a malformed answer', () => {
+it('names a flavour no message names by its id', () => {
   expect(flavourLabel('judo')).toBe('Judo club');
   expect(flavourLabel('fixture')).toBe('fixture');
+});
+it('takes no malformed flavours answer, an address that is not https among them', async () => {
   for (const data of [null, { flavour: 'Judo', ranks: true, flavours: [] }, { flavour: 'bjj', ranks: 'yes', flavours: [] },
     { flavour: 'bjj', ranks: true, flavours: [{ id: 'judo', showcase: 'javascript:alert(1)' }] }, { flavour: 'bjj', ranks: true, flavours: [null] }])
-    expect(() => parseDemoFlavours({ data })).toThrow(/Invalid/);
-  expect(parseDemoFlavours({ data: { flavour: 'bjj', ranks: true, flavours: [{ id: 'judo', showcase: judo }] } }).flavours).toEqual([{ id: 'judo', showcase: judo }]);
+    expect(demoFlavoursResponse.safeParse({ data }).success, JSON.stringify(data)).toBe(false);
+  // The component reads its answer through the same contract: a refused one offers nothing.
+  const fetch = answer({ flavour: 'bjj', ranks: true, flavours: [{ id: 'bjj', showcase: null }, { id: 'judo', showcase: 'http://showcase-judo.demo.example.test/demo' }] });
+  vi.stubGlobal('fetch', fetch);
+  const { container } = render(withClient(<SwitchGymType headingId="switch" headingClassName="font-semibold" />));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(container.textContent).toBe('');
 });

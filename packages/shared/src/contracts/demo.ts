@@ -52,8 +52,14 @@ export const demoEntryResponse = z.strictObject({ data: z.discriminatedUnion('mo
   z.strictObject({ mode: z.literal('showcase'), expiresAt: z.iso.datetime(), join: z.boolean(), flavour: demoFlavourId.optional() }),
   z.strictObject({ mode: z.literal('sandbox'), expiresAt: z.iso.datetime(), join: z.boolean(), flavour: demoFlavourId.optional() }),
 ]) });
+/** A sandbox's or showcase's own flavour, whether it has ranks, and each flavour the install runs with its showcase's address (none while starting). */
+export const demoFlavoursResponse = z.strictObject({ data: z.strictObject({
+  flavour: demoFlavourId, ranks: z.boolean(),
+  flavours: z.array(z.strictObject({ id: demoFlavourId, showcase: z.url({ protocol: /^https$/ }).nullable() })),
+}) });
 export const demoContracts = {
   entry: { method: 'get', path: '/api/demo', permission: { kind: 'public' }, response: demoEntryResponse },
+  flavours: { method: 'get', path: '/api/demo/flavours', permission: { kind: 'public' }, response: demoFlavoursResponse },
   create: { method: 'post', path: '/api/demo/sandboxes', permission: { kind: 'public' }, body: demoCopyRequest, successStatus: 201, response: demoCreationResponse },
   progress: { method: 'get', path: '/api/demo/creations/{ticket}', permission: { kind: 'public' }, params: demoCreationParams, response: demoCreationResponse },
   handoff: { method: 'post', path: '/api/demo/handoff', permission: { kind: 'public' }, body: demoHandoffRequest, response: demoHandoffResponse },

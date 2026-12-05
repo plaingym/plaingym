@@ -7,7 +7,9 @@ const entryOrigin = 'https://demo.localhost';
 const showcase = 'https://showcase.demo.localhost';
 const showcaseNote = 'The showcase is shared and read-only: this timer runs on this screen only. Make your own copy to control it from your phone.';
 /** The gym screens card's links beside the leaderboard's own card. */
-const screens = [['Gym display', 'display'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+const screens = [['Gym display', 'display'], ['Creed or rules', 'creed'], ['Round timer', 'timer']] as const;
+/** The display's own tiles for the same pages, which carry the seeded names. */
+const seededTiles = [['Weekly leaderboard', 'leaderboard'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
 /** Every board style the switcher offers, by its button's name. */
 const styles = [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']] as const;
 const student = 'Alex S.';
@@ -86,7 +88,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     const tiles = page.getByRole('navigation', { name: 'Pages on this display', exact: true });
     for (const [kind, count] of [['leaderboard', 1], ['document', 3], ['timer', 2]] as const)
       await expect(tiles.locator(`a[data-kind="${kind}"]`)).toHaveCount(count);
-    for (const [name, screen] of [['Weekly leaderboard', 'leaderboard'], ...screens.slice(1)] as const)
+    for (const [name, screen] of seededTiles)
       await expect(tiles.getByRole('link', { name: new RegExp('^' + name) })).toHaveAttribute('href', await leadsTo(screen));
     await tiles.locator('a[data-kind="leaderboard"]').click();
     await expect(page.locator('li[data-place]')).toHaveCount(10);

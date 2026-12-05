@@ -3,6 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DemoPage } from './landing.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import { instantLabel } from '../../lib/instant.js';
 import { qrDataUrl } from '../../lib/qr.js';
 
@@ -96,7 +97,7 @@ it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link, wit
   const section = within(screen.getByRole('heading', { level: 2, name: 'Gym screens' }).closest('section')!);
   expect(section.getByText(mode === 'sandbox' ? 'Scan a code with a tablet, or open its link on a TV.'
     : 'Open a link to see a screen. In your own copy, each screen also has a QR code to scan with a tablet.')).toBeDefined();
-  const screens = [['Gym display', 'display'], ['Student creed', 'creed'], ['BJJ rounds', 'timer']] as const;
+  const screens = [['Gym display', 'display'], ['Creed or rules', 'creed'], ['Round timer', 'timer']] as const;
   expect(section.getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')]))
     .toEqual(screens.map(([name, path]) => [name, `/api/demo/screens/${path}`]));
   expect(section.queryAllByRole('img')).toHaveLength(mode === 'sandbox' ? screens.length : 0);
@@ -104,6 +105,21 @@ it.each(['sandbox', 'showcase'] as const)('offers each gym screen as a link, wit
     expect(section.getByRole('img', { name: `QR code for ${name}` }).getAttribute('src')).toBe(qrDataUrl(`${window.location.origin}/api/demo/screens/${path}`));
   // Only a private copy's timer can be started from a phone; the shared demo is read-only.
   expect(section.queryByText(/the owner can start the timer from a phone/) !== null).toBe(mode === 'sandbox');
+});
+it.each([
+  ['en', 'Gym screens', ['Gym display', 'Creed or rules', 'Round timer']],
+  ['pt-BR', 'Telas da academia', ['Tela da academia', 'Lema ou regras', 'Cronômetro de rounds']],
+] as const)('names no discipline on the screen links of a gym of another flavour (%s)', async (language, heading, names) => {
+  // A fixture flavour without ranks: not the default.
+  context.mode = 'sandbox'; context.ranks = false;
+  await loadLanguage(language);
+  try {
+    render(<DemoPage />);
+    const section = within(screen.getByRole('heading', { level: 2, name: heading }).closest('section')!);
+    expect(section.getAllByRole('link').map((link) => link.textContent?.replace('→', ''))).toEqual(names);
+    expect(section.getByRole('link', { name: new RegExp(names[1]) }).getAttribute('href')).toBe('/api/demo/screens/creed');
+    expect(document.body.textContent).not.toMatch(/BJJ|jiu|student creed|lema dos alunos/i);
+  } finally { await loadLanguage('en'); }
 });
 it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the other gym screens, with its podium, link, styles and, in a private copy, code (%s)', (mode) => {
   context.mode = mode;

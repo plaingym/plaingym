@@ -60,7 +60,8 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   under **Household** shows their initials at the board's next update. In the demo, the leaderboard page
   has a button for each board style that changes the board on your screen only and saves nothing. The
   start page gives the leaderboard its own card, with a picture of the podium, its link and a link to
-  each style; its **Gym screens** step links the display's first page, the creed and **BJJ rounds**,
+  each style; its **Gym screens** step links the display's first page, **Creed or rules** (the creed)
+  and **Round timer** (**BJJ rounds**),
   and the Demo menu has **Leaderboard**. In a private copy the leaderboard and each of those screens
   also have a QR code to scan from a tablet. The showcase has none, since it is replaced by another gym
   from time to time and a screen left on the old one's page stops working. Every private copy has a

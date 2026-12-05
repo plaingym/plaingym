@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { demoFlavoursResponse } from '@plaingym/shared/contracts';
 import { createJsonTransport } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
+import { parseResponse } from '../../lib/response.js';
 import { inPageLanguage } from './copy.js';
 import { DemoMenuLink, useDemoSandbox } from './notice.js';
 
 const request = createJsonTransport();
-/** The gym's own flavour, whether it has ranks, and each flavour the install runs with its showcase's address (none while starting). */
-export interface DemoFlavours {
-  readonly flavour: string; readonly ranks: boolean;
-  readonly flavours: readonly { readonly id: string; readonly showcase: string | null }[];
-}
-const flavourId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const isFlavourId = (value: unknown): value is string => typeof value === 'string' && value.length <= 40 && flavourId.test(value);
-const isAddress = (value: unknown): value is string => {
-  if (typeof value !== 'string') return false;
-  try { return new URL(value).protocol === 'https:'; } catch { return false; }
-};
-// TODO(CCR): parse with the shared contract once `demoFlavoursResponse` moves from `apps/server/src/demo/demo.routes.ts` to `@plaingym/shared/contracts`.
-export function parseDemoFlavours(value: unknown): DemoFlavours {
-  const data = (value as { data?: unknown } | null)?.data as Partial<Record<keyof DemoFlavours, unknown>> | undefined;
-  const flavours = data?.flavours;
-  if (!data || !isFlavourId(data.flavour) || typeof data.ranks !== 'boolean' || !Array.isArray(flavours)
-    || !flavours.every((item: { id?: unknown; showcase?: unknown } | null) => item && isFlavourId(item.id) && (item.showcase === null || isAddress(item.showcase))))
-    throw new Error('Invalid demo flavours response');
-  return { flavour: data.flavour, ranks: data.ranks, flavours: flavours as DemoFlavours['flavours'] };
-}
 /** The sandbox's flavours. Fetched only in a sandbox or showcase, where they are shown. */
 export function useDemoFlavours(enabled = true) {
   const sandbox = useDemoSandbox();
   return useQuery({ queryKey: ['demo', 'flavours'], enabled: sandbox && enabled, retry: false, staleTime: 60_000,
-    queryFn: async ({ signal }) => parseDemoFlavours(await request('/api/demo/flavours', undefined, signal)) });
+    queryFn: async ({ signal }) => parseResponse(demoFlavoursResponse, await request('/api/demo/flavours', undefined, signal)).data });
 }
 /** Whether the sandbox's gym has ranks; a gym whose flavours haven't loaded reads as having them, as every demo gym did before flavours. */
 export function useDemoRanks(): boolean {
