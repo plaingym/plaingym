@@ -28,10 +28,10 @@ const links = createDisplayLinkService({ scope: db.forGym, clock });
 const settings = createLeaderboardSettingsService({ scope: db.forGym, clock });
 const query = createLeaderboardQuery({ scope: db.forGym, clock });
 
-async function gym() {
-  const gymId = uuidv7(); await factory('gyms', gymId, { name: 'Harbour Gym', timezone });
+async function gym(locale: { language?: string; region?: string } = {}) {
+  const gymId = uuidv7(); await factory('gyms', gymId, { name: 'Harbour Gym', timezone, ...locale });
   const user = await factory('authUser', gymId);
-  return { gymId, user };
+  return { gymId, user, locale };
 }
 type Gym = Awaited<ReturnType<typeof gym>>;
 const staff = (g: Gym, role: StaffRole = 'owner'): Principal => ({ kind: 'staff', gymId: g.gymId, userId: g.user.id, roles: [role] });
@@ -88,7 +88,7 @@ function betweenReads(mutation: () => Promise<unknown>) {
 function server(g: Gym, principal: Principal = { kind: 'anonymous' }) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
-    ctx.set('context', { gym: { gymId: g.gymId, timezone, enabledModules: new Set() }, principal, clock, requestId: 'leaderboard-test',
+    ctx.set('context', { gym: { gymId: g.gymId, timezone, enabledModules: new Set(), ...g.locale }, principal, clock, requestId: 'leaderboard-test',
       clientIp: '203.0.113.7' });
     await next();
   });
@@ -464,6 +464,26 @@ describe('the leaderboard page', () => {
       expect(html, value).toContain('data-refresh-region');
       for (const secret of ['Quintana', 'Secretname', 'Brooks', 'Nakamura', 'photo-0193', '/members/', ...people.flatMap((person) => [person.id, person.householdId])])
         expect(html, value + ': ' + secret).not.toContain(secret);
+    }
+  });
+  it('is in Portuguese with Brazilian date formats at a pt-BR gym, its hub and every board style', async () => {
+    const g = await gym({ language: 'pt-BR', region: 'BR' }), token = await linkOf(g), app = server(g);
+    await turnOn(g, true);
+    await checkins(g, (await member(g, { firstName: 'Rosa', lastName: 'Quintana' })).id, 3);
+    await checkins(g, (await member(g, { firstName: 'Ty', lastName: 'Brooks' })).id, 1);
+    const hub = await (await app.request(displayPagePath(token))).text();
+    expect(hub).toContain('<html lang="pt-BR"');
+    expect(hub).toContain('Tela da academia');
+    expect(hub).toContain('Ranking semanal');
+    const board = await (await app.request(displayPagePath(token, 'leaderboard'))).text();
+    expect(board).toContain('<html lang="pt-BR"');
+    expect(board).toContain('Check-ins desta semana');
+    expect(board).toContain('segunda-feira, 30 de novembro a domingo, 6 de dezembro');
+    for (const value of leaderboardStyles) {
+      await style(g, value);
+      const html = await (await app.request(displayPagePath(token, 'leaderboard'))).text();
+      expect(html, value).toContain(`data-board="${value}"`);
+      expect(html, value).not.toMatch(/This week|check-ins? (more|fewer)|still to come|Place \d/);
     }
   });
   it('shows only its own gym\'s board, and another gym\'s token is not found', async () => {

@@ -32,6 +32,9 @@ stylesheet, the source code link).
 Each display page has its own route file, which exports its `routes` and a hub tile provider (`tiles.ts`):
 `leaderboard.routes.ts`, `documents.routes.ts` and `timers.routes.ts`.
 
+A display is a shared screen, so each page's route renders it under `withLocale(personLocale(null, context.gym), ...)`:
+the gym's language and formats, never the browser's or a `?lang=` choice. The hub's tiles are read inside it.
+
 `leaderboard.routes.ts` serves the weekly leaderboard, `GET /display/{token}/leaderboard` (not found while the
 leaderboard is off; in a demo sandbox, `isDemoGym` from the demo request guard's snapshot of the request's gym, it adds
 the style switcher and draws the style `?style=` names, saving nothing), each shown member photo, `GET /display/{token}/leaderboard/photos/{photo}` (not found while

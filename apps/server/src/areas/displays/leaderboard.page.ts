@@ -2,6 +2,7 @@
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import { leaderboardStyles, type LeaderboardStyle } from '@plaingym/shared/contracts';
+import { currentFormattingLocale } from '../../core/context-locale.js';
 import { displayLayout } from './hub.page.js';
 import type { Leaderboard, LeaderboardEntry } from './leaderboard.js';
 import { displayRefreshScriptPath } from './refresh.browser.js';
@@ -30,7 +31,7 @@ export const boardText = (t: Translator, key: string, values?: Record<string, st
 export const entryName = (t: Translator, entry: Pick<LeaderboardEntry, 'firstName' | 'lastInitial'>) =>
   boardText(t, 'name', { firstName: entry.firstName, lastInitial: entry.lastInitial });
 /** "1 check-in", "3 check-ins". */
-export const checkinsText = (t: Translator, count: number) => count === 1 ? boardText(t, 'checkinsOne') : boardText(t, 'checkinsOther', { count });
+export const checkinsText = (t: Translator, count: number) => boardText(t, 'checkins', { count });
 /** A gym-local calendar date as words, such as "Monday, November 30". */
 export function dayLabel(date: string, locale: string) {
   return new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
@@ -125,13 +126,13 @@ function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): 
  * `switcher` (demo mode only), a row of links above the board shows the page in each style; a style chosen there
  * is in `path`, so the refresh keeps it.
  */
-export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator; locale?: string;
+export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator;
   style: LeaderboardStyle; draw: BoardRenderer; switcher?: { path: string } }) {
-  const { t, board } = input, locale = input.locale ?? 'en';
+  const { t, board } = input, locale = currentFormattingLocale();
   const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl lg:text-xl', 'data-week': board.weekStart },
     boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
   const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
-  return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t, locale,
+  return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t,
     content: h('div', { class: 'space-y-6 lg:space-y-3', 'data-display-refresh': '', 'data-refresh-url': input.path,
       'data-refresh-seconds': String(leaderboardRefreshSeconds) },
     h('p', { 'data-refresh-note': '', role: 'status', hidden: true,

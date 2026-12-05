@@ -2,11 +2,12 @@
 import { and, asc, eq, exists, gt, gte, ilike, inArray, isNull, lt, or, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { forGym, classBookings, members, classTags, classTemplates, classTemplatePrograms, classTemplateTags, classSessions, classSessionPrograms, classSessionTags, programs, staffProfiles, staffRoles, revisionGuard, assertRevised, writeAudit, RevisionConflictError, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { classTagSchema, classTemplateSchema, classSessionSchema, createClassTagRequestSchema, updateClassTagRequestSchema, createClassTemplateRequestSchema, updateClassTemplateRequestSchema, createClassSessionRequestSchema, updateClassSessionRequestSchema, classTagListQuerySchema, classTemplateListQuerySchema, classSessionListQuerySchema, scheduleRevisionRequestSchema, swapSessionCoachRequestSchema, updateSessionNotesRequestSchema, updateSessionCapacityRequestSchema,
   type ClassTemplate, type ClassSession, type CreateClassTagRequest, type UpdateClassTagRequest, type CreateClassTemplateRequest, type UpdateClassTemplateRequest, type CreateClassSessionRequest, type UpdateClassSessionRequest, type ClassTagListQuery, type ClassTemplateListQuery, type ClassSessionListQuery, type ScheduleRevisionRequest, type SwapSessionCoachRequest, type UpdateSessionNotesRequest, type UpdateSessionCapacityRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 import { localDate, occurrences } from './schedule.time.js';
 import { createGymSettingsAccessor, readBookingRules } from '../settings/settings.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -21,7 +22,7 @@ import type { CoverNotice } from './cover.notices.js';
 import type { ClassCoverRequest, CoverRequestAction, RequestCoverRequest } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/schedule/schedule.json' with { type: 'json' };
 
-const t = createTranslator({ 'schedule/schedule': messages });
+const t = createContextTranslator({ 'schedule/schedule': messages });
 
 function missing(): never { throw new AppError('not_found', 'Schedule record not found'); }
 const conflict = (): never => { throw new AppError('conflict', 'The schedule record is in use'); };

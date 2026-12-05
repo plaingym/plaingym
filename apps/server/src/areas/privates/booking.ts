@@ -8,7 +8,9 @@ import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
+import { personLocale, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import type { PortalIdentity } from '../../core/interfaces/member-household.js';
@@ -200,8 +202,11 @@ export function createPrivateBookingService(options: PrivateBookingOptions) {
       const [profile] = await tx.select({ displayName: staffProfiles.displayName }).from(staffProfiles).where(eq(staffProfiles.id, instructor.staffProfileId));
       const taxes = async () => (await tx.select({ id: privateLessonTypeTaxRates.taxRateId }).from(privateLessonTypeTaxRates)
         .where(eq(privateLessonTypeTaxRates.lessonTypeId, type.id))).map(row => row.id);
+      // The line is stored: it is written in the student's own language, else the gym's, whoever books.
+      const description = withLocale(personLocale(member.language, await readGymLocale(tx, gymId)),
+        () => privateLessonDescription({ type: type.name, instructor: profile?.displayName ?? '', startsAt, timezone: rules.timezone }));
       invoice = await issueOneOff(tx, context, clock, { householdId: member.householdId, dueOn: localDate(now, rules.timezone),
-        description: privateLessonDescription({ type: type.name, instructor: profile?.displayName ?? '', startsAt, timezone: rules.timezone }),
+        description,
         amountCents: rate.amountCents, currency: c.currencySchema.parse(type.currency) }, await taxes(), taxes);
     }
     const reserved = await reservePrivateTime(tx, { gymId, requestId: request.requestId, instructorId: instructor.id,

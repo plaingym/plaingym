@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { assertRevised, displayDocuments, displaySettings, forGym, RevisionConflictError, revisionGuard, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import {
   createDisplayDocumentRequestSchema, deleteDisplayDocumentRequestSchema, displayDocumentLimit, displayDocumentSchema,
   reorderDisplayDocumentsRequestSchema, updateDisplayDocumentRequestSchema,
@@ -10,12 +10,13 @@ import {
 } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { documentByteLimit, validateDocumentPdf } from '../../infra/pdf/document.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import messages from '../../../../../locales/en/displays/documents.json' with { type: 'json' };
 
-export const documentsText = createTranslator({ 'displays/documents': messages });
+export const documentsText = createContextTranslator({ 'displays/documents': messages });
 const text = (key: string, values?: Record<string, string>) => documentsText('displays/documents:' + key, values);
 const invalid = (key: string, values?: Record<string, string>): never => { throw new AppError('invalid_request', text(key, values), { reason: [key] }); };
 const notFound = (): never => { throw new AppError('not_found', text('notFound')); };

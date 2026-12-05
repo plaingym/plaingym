@@ -6,6 +6,7 @@ import { privateBookingListMaxDays, privateCancelEffect, type PrivateCancelEffec
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
+import { displayLocale } from '../../../lib/i18n.js';
 import { instantLabel, timeLabel } from '../../../lib/instant.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
@@ -61,7 +62,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
   const instructors = useMemo(() => [...new Map([
     ...(instructorList.data ?? []).filter(row => mayCancel || row.staffProfileId === staffProfileId).map(row => [row.id, row.displayName] as const),
     ...(list.data?.rows ?? []).map(row => [row.instructorId, row.instructorDisplayName] as const),
-  ]).entries()].sort((a, b) => a[1].localeCompare(b[1], 'en')), [instructorList.data, list.data, mayCancel, staffProfileId]);
+  ]).entries()].sort((a, b) => a[1].localeCompare(b[1], displayLocale())), [instructorList.data, list.data, mayCancel, staffProfileId]);
   const rows = (list.data?.rows ?? []).filter(row => !instructor || row.instructorId === instructor);
   if (!canStaff(roles, 'privates.teach')) return <Alert variant="error">{text('noAccess')}</Alert>;
 

@@ -17,7 +17,7 @@ import { Select, Textarea } from '../../components/ui/select.js';
 import { prepareImage } from '../website/images.js';
 import type { DisplayPanelProps } from './panel.js';
 
-const text = (key: string, values?: Record<string, string>) => t('displays/documents:' + key, values);
+const text = (key: string, values?: Record<string, string | number>) => t('displays/documents:' + key, values);
 /** The server's limit for one PDF or image. */
 export const documentFileBytes = 10 * 1024 * 1024;
 type Message = { error: boolean; text: string };
@@ -34,7 +34,7 @@ const stale = (status: number) => status === 409 || status === 404;
 
 /** The line under a document's title: its kind, and a PDF's pages. */
 function detail(document: DisplayDocument) {
-  if (document.kind === 'pdf') return document.file?.pages === 1 ? text('detailPdfOne') : text('detailPdf', { pages: String(document.file?.pages ?? 1) });
+  if (document.kind === 'pdf') return text('detailPdf', { count: document.file?.pages ?? 1 });
   return text(document.kind === 'image' ? 'detailImage' : 'detailText');
 }
 /** A PDF opens as its file, so the screen's own viewer shows it; text and images open their page. */

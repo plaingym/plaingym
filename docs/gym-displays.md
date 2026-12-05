@@ -36,6 +36,10 @@ pages ask for nothing else: anyone who has the link can open them, so keep it to
 regenerate it when it has gone further. What protects it is in
 [security-model.md](security-model.md#display-link).
 
+The hub and every page it opens (the leaderboard, documents and timers), and each timer's public screen, show the
+gym's language, with dates and numbers in its formats, whatever language the screen's browser asks for. The gym's
+own text (document titles and text, timer names) shows as it was typed.
+
 ## The leaderboard
 
 The weekly leaderboard shows the members with the most check-ins this week. It is off until an owner or admin

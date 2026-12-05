@@ -237,6 +237,10 @@ lesson. The instructor gets a notice at their login email with only the student'
 time; it is a staff notice, so the member email switch doesn't stop it. An instructor without a login
 gets none.
 
+Each private lesson email, this one and the cancellation and refund emails, is written in its recipient's own language
+(the student's, or the instructor's staff profile's), else the gym's, with dates and times in that language's formats.
+The lesson's invoice line is written once, when the lesson is booked, in the student's language, else the gym's.
+
 ### API
 
 `GET /api/privates/options?memberId=` (the active lesson types with their instructors' prices and the

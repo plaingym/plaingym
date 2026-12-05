@@ -294,6 +294,21 @@ describe('cancelling a private lesson', () => {
 });
 
 describe('cancellation notices', () => {
+  it.each([
+    { gym: {}, own: 'pt-BR', booker: 'Aula particular cancelada: One-to-one', instructor: 'Private lesson cancelled: Robin' },
+    { gym: { language: 'pt-BR', region: 'BR' }, own: 'en', booker: 'Private lesson cancelled: One-to-one', instructor: 'Aula particular cancelada: Robin' },
+  ])('writes each email in its recipient\'s language: a student who chose $own, an instructor who follows the gym', async expected => {
+    const f = await cancelFixture(db, expected.gym), row = await f.creditBooking();
+    await db.forGym(f.gymId, tx => tx.update(members).set({ language: expected.own }).where(eq(members.id, f.member.id)));
+    await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'gym', actor: staff(f) });
+    await f.run(privateCancelNoticeJob);
+    const to = (address: string) => f.email.messages.find(message => message.to === address)!;
+    expect(to('robin@example.invalid').subject).toContain(expected.booker);
+    expect(to('robin@example.invalid').html).toContain(`lang="${expected.own}"`);
+    expect(flat(to('robin@example.invalid').text)).toContain(expected.own === 'pt-BR'
+      ? 'Seu crédito de aula particular foi devolvido.' : 'Your private lesson credit has been returned.');
+    expect(to('ana@example.invalid').subject).toContain(expected.instructor);
+  });
   it('sends one booker email and one instructor notice, also when the job runs twice', async () => {
     const f = await cancelFixture(db), row = await f.creditBooking();
     await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'gym', actor: staff(f) });

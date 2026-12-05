@@ -5,6 +5,7 @@ import type { PrivatePack } from '@plaingym/shared/contracts';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { useBootstrap } from '../../../app/context.js';
 import { formatCount } from '../../../lib/count.js';
+import { displayLocale } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
@@ -38,8 +39,8 @@ export function PrivatePacksSettings({ client = privatePacksClient }: { client?:
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className="min-w-0 space-y-2 rounded-lg border p-4">
         <h3 className="font-semibold wrap-anywhere">{pack.name}</h3>
         <p className="text-sm text-muted-foreground wrap-anywhere">{text(pack.active ? 'active' : 'archived')} · {pack.lessonTypeName}</p>
-        <p>{formatMinorUnits(pack.amountCents, pack.currency)} · {text('lessonCount', { count: formatCount(pack.lessons) })}</p>
-        <p>{pack.expiryDays === null ? text('neverExpires') : text('expiresDays', { days: formatCount(pack.expiryDays) })}</p>
+        <p>{formatMinorUnits(pack.amountCents, pack.currency, displayLocale())} · {text('lessonCount', { count: formatCount(pack.lessons) })}</p>
+        <p>{pack.expiryDays === null ? text('neverExpires') : text('expiresDays', { count: pack.expiryDays, number: formatCount(pack.expiryDays) })}</p>
         <Button wrap variant="outline" className="w-full sm:w-auto" onClick={() => setEditor(pack)}>{text('editNamed', { name: pack.name })}</Button>
       </li>)}</ul>
       {editor && (types.isPending ? <LoadingState/> : <PrivatePackEditor {...(editor === 'new' ? {} : { record: editor })} currency={gym.currency}

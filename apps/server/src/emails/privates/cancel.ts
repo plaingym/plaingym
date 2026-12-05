@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// A cancelled private lesson's two emails, rendered in the current locale: the sender runs each in its recipient's.
 import { createElement } from 'react';
-import { createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
 import type { PrivateCancelEffect, PrivateCancelledByKind } from '@plaingym/shared/contracts';
 import type { EmailTemplate } from '../../core/registry.js';
+import { createContextTranslator, currentFormattingLocale, currentLanguage } from '../../core/language.js';
 import { EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 
 export const templates: readonly EmailTemplate[] = [];
+const t = createContextTranslator();
 
 /**
  * What the cancellation did, as the booker's email says it. Beyond the effect: a credit kept before the cutoff (its pack
@@ -28,17 +29,16 @@ const resultKeys: Record<Exclude<PrivateCancelEmailResult, 'cancelled'>, string>
 };
 const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const when = (startsAt: Date, timezone: string) =>
-  new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'short', timeZone: timezone }).format(startsAt);
+  new Intl.DateTimeFormat(currentFormattingLocale(), { dateStyle: 'full', timeStyle: 'short', timeZone: timezone }).format(startsAt);
 
 /** The booker's email: which lesson is cancelled, who cancelled it, and what happens to the credit or payment. */
 export function renderPrivateCancellation(input: {
   gymName: string; lessonType: string; instructor: string; startsAt: Date; timezone: string;
   by: PrivateCancelledByKind; result: PrivateCancelEmailResult;
 }) {
-  const t = createTranslator(locales.en ?? {});
   const gymName = oneLine(input.gymName) || t('privates/list:emailGym');
   const values = { lessonType: oneLine(input.lessonType), instructor: oneLine(input.instructor), when: when(input.startsAt, input.timezone), gym: gymName };
-  return renderEmail({ gymName, language: 'en', t, subjectKey: 'privates/list:emailSubject', subjectValues: values,
+  return renderEmail({ gymName, language: currentLanguage(), t, subjectKey: 'privates/list:emailSubject', subjectValues: values,
     footerKey: 'privates/list:emailFooter', footerValues: { gym: gymName },
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: 'privates/list:emailSubject', values }),
@@ -49,11 +49,10 @@ export function renderPrivateCancellation(input: {
 
 /** The instructor's staff notice: the student's first name ("a student" for an erased one, `null`) and the time only. */
 export function renderPrivateCancellationStaffNotice(input: { gymName: string; firstName: string | null; startsAt: Date; timezone: string }) {
-  const t = createTranslator(locales.en ?? {});
   const gymName = oneLine(input.gymName) || t('privates/list:emailGym');
   const name = input.firstName === null ? '' : oneLine(input.firstName);
   const values = { name: name || t('privates/list:staffStudentFallback'), when: when(input.startsAt, input.timezone) };
-  return renderEmail({ gymName, language: 'en', t, subjectKey: 'privates/list:staffSubject', subjectValues: values,
+  return renderEmail({ gymName, language: currentLanguage(), t, subjectKey: 'privates/list:staffSubject', subjectValues: values,
     footerKey: 'privates/list:staffFooter',
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: 'privates/list:staffSubject', values }),

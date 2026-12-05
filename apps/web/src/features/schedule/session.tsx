@@ -48,13 +48,10 @@ function countsSummary(counts: SessionCounts, capacity: number | null) {
   const booked = capacity === null ? text('bookedOnly', { booked: formatCount(counts.booked) }) : text('bookedOf', { booked: formatCount(counts.booked), capacity: formatCount(capacity) });
   return [booked, text('waitlistedCount', { count: formatCount(counts.waitlisted) }), text('checkedInCount', { count: formatCount(counts.checkedIn) })].join(' · ');
 }
-const noticeKeys = {
-  email: ['cancelNotifyNone', 'cancelNotifyOne', 'cancelNotify'],
-  sms: ['cancelTextNone', 'cancelTextOne', 'cancelText'],
-} as const;
-/** "Email the 3 booked and waitlisted members", or its one or none variant. */
+const noticeKeys = { email: 'cancelNotify', sms: 'cancelText' } as const;
+/** "Email the 3 booked and waitlisted members", its form for one, or its none variant. */
 function noticeLabel(channel: keyof typeof noticeKeys, count: number) {
-  return t('schedule/schedule:' + noticeKeys[channel][Math.min(count, 2)], { count: formatCount(count) });
+  return t('schedule/schedule:' + noticeKeys[channel] + (count === 0 ? 'None' : ''), { count, number: formatCount(count) });
 }
 export function SessionPanels({ sessionId, roles, enabledModules = [], registries = createRegistries() }:
   { sessionId: string; roles: readonly StaffRole[]; enabledModules?: readonly string[]; registries?: ReturnType<typeof createRegistries> }) {

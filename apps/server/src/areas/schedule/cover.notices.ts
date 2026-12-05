@@ -1,26 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createElement } from 'react';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { auditEvents, classCoverRequests, classSessions, forGym, staffProfiles, writeAudit } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator, currentFormattingLocale, currentLanguage, personLocale, withLocale, type Locale } from '../../core/language.js';
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
-import { createEmailDeliveries, deliveryAcceptance, type Email } from '../../infra/email/index.js';
+import { createEmailDeliveries, deliveryAcceptance, normalizeAddress, type Email } from '../../infra/email/index.js';
 import type { JobContext, JobTransaction, Jobs } from '../../infra/jobs/index.js';
 import { EmailButton, EmailHeading, EmailText, renderEmail } from '../../emails/_shared/index.js';
 import { readGymSettings } from '../settings/settings.js';
 import messages from '../../../../../locales/en/schedule/cover-email.json' with { type: 'json' };
 
-const t = createTranslator({ 'schedule/cover-email': messages });
+const t = createContextTranslator({ 'schedule/cover-email': messages });
 export const coverNoticeJob = 'schedule.cover.notice';
 export const coverNoticeKinds = ['requested', 'covered'] as const;
 export type CoverNoticeKind = typeof coverNoticeKinds[number];
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
-export const coverNoticePayload = z.object({ requestId: idSchema, kind: z.enum(coverNoticeKinds) });
+export const coverNoticePayload = z.object({ requestId: idSchema, kind: z.enum(coverNoticeKinds),
+  // A request email's languages as they were when cover was asked for: the gym's, and each staff user's own. Fixed with
+  // the job, so a retry groups the recipients as the first attempt did. Absent: everyone reads English.
+  languages: z.object({ gym: z.string(), staff: z.record(z.string(), z.string()) }).optional() });
 export type CoverNoticePayload = z.infer<typeof coverNoticePayload>;
 /**
  * The email's delivery key, and the job's idempotency key except for a restore's or a swap back's job (`enqueue`'s
@@ -59,11 +64,20 @@ function trustedOrigin(value: string): URL {
   return origin;
 }
 
+/** The languages a request email goes out in, or nothing when every recipient reads English. */
+async function requestLanguages(tx: JobTransaction['tx'], gymId: string): Promise<CoverNoticePayload['languages']> {
+  const gym = personLocale(null, await readGymLocale(tx, gymId)).language;
+  const rows = await tx.select({ userId: staffProfiles.userId, language: staffProfiles.language }).from(staffProfiles)
+    .where(and(isNotNull(staffProfiles.language), isNotNull(staffProfiles.userId)));
+  const staff = Object.fromEntries(rows.map(row => [row.userId!, row.language!]));
+  return gym === 'en' && rows.every(row => row.language === 'en') ? undefined : { gym, staff };
+}
+
 /**
  * Cover request emails. A new request emails the gym's owners, admins and coaches other than the coach who asked, in one
- * message to them all; a cover emails the coach who asked. Each is sent at most once per request, through the gym's own
- * email settings, after the job rereads the request: one withdrawn or covered before its `requested` email goes sends
- * nothing.
+ * message to all who read the same language; a cover emails the coach who asked. Each recipient reads it in their own
+ * language, else the gym's. Each is sent at most once per request and language, through the gym's own email settings,
+ * after the job rereads the request: one withdrawn or covered before its `requested` email goes sends nothing.
  */
 export function createCoverNotice(options: CoverNoticeOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -76,25 +90,52 @@ export function createCoverNotice(options: CoverNoticeOptions) {
     const [session] = await tx.select().from(classSessions).where(eq(classSessions.id, request.sessionId));
     if (!session) return null;
     const { timezone } = await readGymSettings(tx, gymId);
+    const gym = await readGymLocale(tx, gymId);
     const ids = request.coveredBy ? [request.requestedBy, request.coveredBy] : [request.requestedBy];
-    const profiles = await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName, userId: staffProfiles.userId })
-      .from(staffProfiles).where(inArray(staffProfiles.id, ids));
+    const profiles = await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName, userId: staffProfiles.userId,
+      language: staffProfiles.language }).from(staffProfiles).where(inArray(staffProfiles.id, ids));
     const profile = (id: string | null) => profiles.find(row => row.id === id) ?? null;
-    return { request, session, timezone, requester: profile(request.requestedBy), coverer: profile(request.coveredBy) };
+    return { request, session, timezone, gym, requester: profile(request.requestedBy), coverer: profile(request.coveredBy) };
   });
-  /** The `notice_sent` audit; `repair` writes it only when a crash after the send lost it. The session lock serializes both. */
-  const audit = (gymId: string, sessionId: string, notice: CoverNoticePayload, recipients: number, repair: boolean) => scope(gymId, async tx => {
-    await tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.id, sessionId)).for('update');
-    if (repair) {
-      const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-        eq(auditEvents.gymId, gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, sessionId)));
-      if (rows.some(row => {
-        const after = row.after as { requestId?: unknown; kind?: unknown } | null;
-        return after?.requestId === notice.requestId && after.kind === notice.kind;
-      })) return;
+  type Found = NonNullable<Awaited<ReturnType<typeof read>>>;
+  /**
+   * The addresses grouped by the language each reads: their own staff language, else the gym's. Each group is one message
+   * with a delivery key of its own, English keeping the request's plain key. A cover email has one recipient, who keeps
+   * that key whatever they read.
+   */
+  async function groups(gymId: string, notice: CoverNoticePayload, found: Found, to: readonly string[]) {
+    const own = new Map<string, string>(), languages = notice.kind === 'requested' ? notice.languages : undefined;
+    for (const [userId, language] of Object.entries(languages?.staff ?? {})) {
+      const address = await options.accounts.userEmail(gymId, userId);
+      if (address) own.set(normalizeAddress(address), language);
     }
+    const byLanguage = new Map<string, { locale: Locale; to: string[] }>();
+    for (const address of to) {
+      const locale = personLocale(notice.kind === 'covered' ? found.requester?.language
+        : own.get(normalizeAddress(address)) ?? languages?.gym ?? 'en', found.gym);
+      const group = byLanguage.get(locale.language);
+      if (group) group.to.push(address);
+      else byLanguage.set(locale.language, { locale, to: [address] });
+    }
+    const base = coverNoticeKey(notice.kind, notice.requestId);
+    return [...byLanguage.values()].map(group => ({ ...group,
+      key: notice.kind === 'covered' || group.locale.language === 'en' ? base : `${base}:${group.locale.language}` }));
+  }
+  /**
+   * The `notice_sent` audit of the recipients `reached` so far that no earlier one counts: none for a repeated job, the
+   * lost one after a crash, and the rest once a retry reaches another language's. The session lock serializes them.
+   */
+  const audit = (gymId: string, sessionId: string, notice: CoverNoticePayload, reached: number) => scope(gymId, async tx => {
+    await tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.id, sessionId)).for('update');
+    const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
+      eq(auditEvents.gymId, gymId), eq(auditEvents.action, coverNoticeSentAction), eq(auditEvents.targetId, sessionId)));
+    const counted = rows.reduce((total, row) => {
+      const after = row.after as { requestId?: unknown; kind?: unknown; recipients?: unknown } | null;
+      return after?.requestId === notice.requestId && after.kind === notice.kind ? total + Number(after.recipients) : total;
+    }, 0);
+    if (reached <= counted) return;
     await writeAudit(tx, { gymId, actorKind: 'system', action: coverNoticeSentAction, targetType: 'schedule', targetId: sessionId,
-      after: { requestId: notice.requestId, kind: notice.kind, recipients }, occurredAt: clock.now() });
+      after: { requestId: notice.requestId, kind: notice.kind, recipients: reached - counted }, occurredAt: clock.now() });
   });
 
   async function send(payload: unknown, context: JobContext) {
@@ -113,7 +154,7 @@ export function createCoverNotice(options: CoverNoticeOptions) {
       // An earlier attempt's email was accepted but its audit lost: write it, never send again (a cover email has one recipient).
       const repaired = async () => {
         if (await deliveries.state(gymId, coverNoticeKey('covered', notice.requestId)) !== 'accepted') return false;
-        await audit(gymId, session.id, notice, 1, true);
+        await audit(gymId, session.id, notice, 1);
         return true;
       };
       // A cancellation leaves the covered request as it is, so the class itself must still be on.
@@ -134,28 +175,28 @@ export function createCoverNotice(options: CoverNoticeOptions) {
     const prepared = await options.prepare(gymId);
     if (!prepared) { logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'no_mailer' }); return; }
     const url = new URL(`/admin/schedule?session=${encodeURIComponent(session.id)}`, trustedOrigin(prepared.origin)).href;
-    const message = await renderCoverNotice({ kind: notice.kind, gymName: prepared.gymName ?? '', className: session.name,
-      startsAt: session.startsAt, timezone, requester: requester?.name ?? '', coach: coverer?.name ?? '', note: request.note, url });
-    const key = coverNoticeKey(notice.kind, notice.requestId);
-    let result;
-    try {
-      result = await deliveries.send(gymId, key, prepared.email, { to: to.join(', '), ...message });
-    } catch (error) {
-      // A refusal before acceptance is retried; a send that may have been accepted is never sent again.
-      if (deliveryAcceptance(error) === 'not_accepted') throw error;
-      logInfo('schedule.cover_notice_uncertain', { gymId, requestId: notice.requestId, kind: notice.kind });
-      return;
+    let accepted = 0, failure: unknown;
+    for (const group of await groups(gymId, notice, found, to)) {
+      const message = await withLocale(group.locale, () => renderCoverNotice({ kind: notice.kind, gymName: prepared.gymName ?? '',
+        className: session.name, startsAt: session.startsAt, timezone, requester: requester?.name ?? '', coach: coverer?.name ?? '',
+        note: request.note, url }));
+      let result;
+      try {
+        result = await deliveries.send(gymId, group.key, prepared.email, { to: group.to.join(', '), ...message });
+      } catch (error) {
+        // A refusal before acceptance is retried, after the other languages' messages go; a send that may have been
+        // accepted is never sent again.
+        if (deliveryAcceptance(error) === 'not_accepted') failure ??= error;
+        else logInfo('schedule.cover_notice_uncertain', { gymId, requestId: notice.requestId, kind: notice.kind });
+        continue;
+      }
+      if (result.status === 'suppressed') {
+        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: result.reason });
+      } else if (result.status !== 'skipped' || result.state === 'accepted') accepted += group.to.length;
     }
-    if (result.status === 'skipped') {
-      // An earlier attempt's send: make sure its audit exists, never send again.
-      if (result.state === 'accepted') await audit(gymId, session.id, notice, to.length, true);
-      return;
-    }
-    if (result.status === 'suppressed') {
-      logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: result.reason });
-      return;
-    }
-    await audit(gymId, session.id, notice, to.length, false);
+    // Audited before a refusal is thrown for the retry, which may never succeed or find the request still open.
+    if (accepted) await audit(gymId, session.id, notice, accepted);
+    if (failure !== undefined) throw failure;
   }
 
   return {
@@ -168,7 +209,8 @@ export function createCoverNotice(options: CoverNoticeOptions) {
     async enqueue(transaction: JobTransaction, payload: CoverNoticePayload, { round, swap }: { round?: number; swap?: number } = {}) {
       const notice = coverNoticePayload.parse(payload), key = coverNoticeKey(notice.kind, notice.requestId);
       const { timezone } = await readGymSettings(transaction.tx, transaction.gymId);
-      await options.jobs.enqueue(coverNoticeJob, notice, { gymId: transaction.gymId, timezone,
+      const languages = notice.kind === 'requested' ? await requestLanguages(transaction.tx, transaction.gymId) : undefined;
+      await options.jobs.enqueue(coverNoticeJob, { ...notice, ...(languages ? { languages } : {}) }, { gymId: transaction.gymId, timezone,
         idempotencyKey: round !== undefined ? `${key}:restored:${round}` : swap !== undefined ? `${key}:swapped:${swap}` : key,
         maxAttempts: coverNoticeMaxAttempts }, transaction);
     },
@@ -177,16 +219,19 @@ export function createCoverNotice(options: CoverNoticeOptions) {
 }
 export type CoverNotice = ReturnType<typeof createCoverNotice>;
 
-/** The email: who asked, or who covers, the class with its local date and time, the request's note, and a link to it. */
+/**
+ * The email, in the current locale: who asked, or who covers, the class with its local date and time, the request's note,
+ * and a link to it.
+ */
 export function renderCoverNotice(input: { kind: CoverNoticeKind; gymName: string; className: string; startsAt: Date; timezone: string;
   requester: string; coach: string; note: string | null; url: string }) {
-  const gymName = oneLine(input.gymName) || t('schedule/cover-email:gym');
+  const gymName = oneLine(input.gymName) || t('schedule/cover-email:gym'), locale = currentFormattingLocale();
   const values = { class: oneLine(input.className), requester: oneLine(input.requester), coach: oneLine(input.coach), gym: gymName,
-    date: new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: input.timezone }).format(input.startsAt),
-    time: new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt) };
+    date: new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: input.timezone }).format(input.startsAt),
+    time: new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt) };
   const note = input.kind === 'requested' && input.note?.trim() ? input.note.trim() : null;
   const subjectKey = `schedule/cover-email:${input.kind}Subject`;
-  return renderEmail({ gymName, language: 'en', t, subjectKey, subjectValues: values,
+  return renderEmail({ gymName, language: currentLanguage(), t, subjectKey, subjectValues: values,
     footerKey: 'schedule/cover-email:footer', footerValues: { gym: gymName },
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),

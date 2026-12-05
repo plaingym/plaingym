@@ -16,7 +16,7 @@ import { formatClock, sampleClock, type ClockSample } from './clock.js';
 import { TimerControls } from './controls.js';
 import { TimerForm } from './form.js';
 
-const text = (key: string, values?: Record<string, string>) => t('timers/settings:' + key, values);
+const text = (key: string, values?: Record<string, string | number>) => t('timers/settings:' + key, values);
 /** How often the open screen reads the timers again, so a run action shows on every open admin within about a second. */
 const pollMs = 1000;
 const timerPath = (key: string) => '/timer/' + encodeURIComponent(key);
@@ -201,8 +201,7 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, o
   }
   const rest = timer.restSeconds > 0 ? text('summaryRest', { rest: formatClock(timer.restSeconds) }) : '';
   // One round has no rest between rounds to tell of.
-  const summary = timer.rounds === 1 ? text('summaryOne', { round: formatClock(timer.roundSeconds) })
-    : text('summary', { rounds: String(timer.rounds), round: formatClock(timer.roundSeconds), rest });
+  const summary = text('summary', { count: timer.rounds, round: formatClock(timer.roundSeconds), rest });
   return <section aria-label={timer.name} className="min-w-0 space-y-3 rounded-lg border p-3">
     <div className="space-y-1">
       <h3 className={`font-semibold ${nameWrapClass}`} {...nameWrapMarker}>{timer.name}</h3>

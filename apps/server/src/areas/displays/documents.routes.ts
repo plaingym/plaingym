@@ -3,11 +3,12 @@ import { z } from 'zod';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { forGym } from '@plaingym/db';
-import { AppError, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, type Translator } from '@plaingym/shared';
 import { displayContracts, displayPagePath, displayPagePaths, idSchema } from '@plaingym/shared/contracts';
 import { documentUploadTooLarge } from '../../core/body-limit.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
+import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { createSettingsService } from '../settings/settings.js';
@@ -21,7 +22,7 @@ import type { DisplayTileProvider } from './tiles.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import documentMessages from '../../../../../locales/en/displays/documents.json' with { type: 'json' };
 
-const pageText = createTranslator({ 'displays/link': linkMessages, 'displays/documents': documentMessages });
+const pageText = createContextTranslator({ 'displays/link': linkMessages, 'displays/documents': documentMessages });
 const uploadSchema = z.strictObject({ file: z.file().meta({ type: 'string', format: 'binary' }) });
 const pageParams = tokenParams.extend({ id: z.string().max(64) });
 const notFound = (): never => { throw new AppError('not_found', 'Not found.'); };
@@ -39,7 +40,7 @@ const json = <T extends z.ZodType>(status: 200 | 201, description: string, schem
 const jsonBody = <T extends z.ZodType>(schema: T) => ({ body: { required: true, content: { 'application/json': { schema } } } });
 const multipartOnly: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
   if (c.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data')
-    throw new AppError('invalid_request', 'The request must contain a multipart file upload.');
+    throw new AppError('invalid_request', pageText('displays/documents:multipartOnly'));
   await next();
 };
 
@@ -92,8 +93,9 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
       const document = await service().find(gymId, documentId(id)) ?? notFound();
       const { name } = await settings.get(gymId);
       setPolicy(c, displayPageDirectives);
-      return c.html(documentPage({ gymName: name, document, t, hubHref: displayPagePath(token),
-        fileHref: displayPagePath(token, 'documentFile', document.id) }), 200);
+      // A shared screen shows the gym's language, whoever opened it.
+      return c.html(withLocale(personLocale(null, c.get('context').gym), () => documentPage({ gymName: name, document, t,
+        hubHref: displayPagePath(token), fileHref: displayPagePath(token, 'documentFile', document.id) })), 200);
     }),
     // Each address gets the waiver documents' read budget, so a link holder can't stream the files without end.
     route({ method: 'get', path: displayPagePaths.documentFile, permission: { kind: 'public' }, middleware: [access(), documentReadLimit()],

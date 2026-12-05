@@ -7,6 +7,8 @@ import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { personLocale, withLocale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
 import { createEmailDeliveries, MemberEmail, type Email, type EmailSuppression } from '../../infra/email/index.js';
 import type { JobTransaction, Jobs } from '../../infra/jobs/index.js';
@@ -41,22 +43,24 @@ export interface PrivateBookingNoticesOptions {
  * billing address (a parent booking for a child). The member-email switch and the member's own opt-out apply to both.
  */
 async function bookerRecipient(tx: Transaction, booking: { memberId: string; householdId: string }) {
-  const [student] = await tx.select({ id: members.id, email: members.email }).from(members)
+  const fields = { id: members.id, email: members.email, language: members.language };
+  const [student] = await tx.select(fields).from(members)
     .where(and(eq(members.id, booking.memberId), isNull(members.anonymizedAt)));
   if (!student) return null;
-  if (student.email?.trim()) return { memberId: student.id, address: student.email.trim() };
+  if (student.email?.trim()) return { memberId: student.id, address: student.email.trim(), language: student.language };
   const [home] = await tx.select({ email: households.email }).from(households).where(eq(households.id, booking.householdId));
   const address = home?.email?.trim().toLowerCase();
   if (!address) return null;
-  const family = await tx.select({ id: members.id, email: members.email }).from(members)
+  const family = await tx.select(fields).from(members)
     .where(and(eq(members.householdId, booking.householdId), isNull(members.anonymizedAt))).orderBy(asc(members.id));
   const payer = family.find(person => person.email?.trim().toLowerCase() === address);
-  return payer ? { memberId: payer.id, address: payer.email!.trim() } : null;
+  return payer ? { memberId: payer.id, address: payer.email!.trim(), language: payer.language } : null;
 }
 
 /**
- * A booking's emails, each sent by its own job after the change that causes it commits. Every recipient has its own
- * send state under the job's key, so a retried job resends only to a recipient the message provably didn't reach.
+ * A booking's emails, each sent by its own job after the change that causes it commits, in the recipient's own language,
+ * else the gym's. Every recipient has its own send state under the job's key, so a retried job resends only to a
+ * recipient the message provably didn't reach.
  */
 export function createPrivateBookingNotices(options: PrivateBookingNoticesOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -68,7 +72,7 @@ export function createPrivateBookingNotices(options: PrivateBookingNoticesOption
   async function load(gymId: string, bookingId: string) {
     return scope(gymId, async tx => {
       const [row] = await tx.select({ booking: privateBookings, type: privateLessonTypes.name, instructor: staffProfiles.displayName,
-        instructorUserId: staffProfiles.userId, firstName: members.firstName })
+        instructorUserId: staffProfiles.userId, instructorLanguage: staffProfiles.language, firstName: members.firstName })
         .from(privateBookings).innerJoin(privateLessonTypes, eq(privateLessonTypes.id, privateBookings.lessonTypeId))
         .innerJoin(privateInstructors, eq(privateInstructors.id, privateBookings.instructorId))
         .innerJoin(staffProfiles, eq(staffProfiles.id, privateInstructors.staffProfileId))
@@ -78,7 +82,8 @@ export function createPrivateBookingNotices(options: PrivateBookingNoticesOption
       if (!row) return null;
       const [bill] = row.booking.invoiceId
         ? await tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, row.booking.invoiceId)) : [];
-      return { ...row, invoiceStatus: bill?.status ?? null, recipient: await bookerRecipient(tx, row.booking) };
+      return { ...row, invoiceStatus: bill?.status ?? null, recipient: await bookerRecipient(tx, row.booking),
+        gym: await readGymLocale(tx, gymId) };
     });
   }
   async function toBooker(gymId: string, key: string, email: Email, recipient: { memberId: string; address: string },
@@ -120,15 +125,15 @@ export function createPrivateBookingNotices(options: PrivateBookingNoticesOption
       }
       let failure: unknown;
       if (loaded.recipient) {
-        const message = await renderPrivateBookingConfirmation({ gymName: prepared.gymName, type: loaded.type,
-          instructor: loaded.instructor, startsAt: booking.startsAt, timezone, payment, cancelUrl });
+        const message = await withLocale(personLocale(loaded.recipient.language, loaded.gym), () => renderPrivateBookingConfirmation({
+          gymName: prepared.gymName, type: loaded.type, instructor: loaded.instructor, startsAt: booking.startsAt, timezone, payment, cancelUrl }));
         try { await toBooker(gymId, confirmedKey(booking.id), prepared.email, loaded.recipient, message); }
         catch (error) { failure ??= error; }
       }
       const address = loaded.instructorUserId && options.accounts ? await options.accounts.userEmail(gymId, loaded.instructorUserId) : null;
       if (address) {
-        const notice = await renderPrivateInstructorNotice({ gymName: prepared.gymName, firstName: loaded.firstName,
-          startsAt: booking.startsAt, timezone });
+        const notice = await withLocale(personLocale(loaded.instructorLanguage, loaded.gym), () => renderPrivateInstructorNotice({
+          gymName: prepared.gymName, firstName: loaded.firstName, startsAt: booking.startsAt, timezone }));
         try { await deliveries.send(gymId, confirmedKey(booking.id) + ':instructor', prepared.email, { to: address.trim(), ...notice }); }
         catch (error) { failure ??= error; }
       }
@@ -142,8 +147,8 @@ export function createPrivateBookingNotices(options: PrivateBookingNoticesOption
       const loaded = await load(gymId, bookingId);
       if (!loaded?.recipient || loaded.booking.status !== 'released') return;
       const { timezone } = await settings.get(gymId);
-      const message = await renderPrivateLateRefund({ gymName: prepared.gymName, type: loaded.type, instructor: loaded.instructor,
-        startsAt: loaded.booking.startsAt, timezone });
+      const message = await withLocale(personLocale(loaded.recipient.language, loaded.gym), () => renderPrivateLateRefund({
+        gymName: prepared.gymName, type: loaded.type, instructor: loaded.instructor, startsAt: loaded.booking.startsAt, timezone }));
       await toBooker(gymId, lateRefundKey(bookingId), prepared.email, loaded.recipient, message);
     },
   };

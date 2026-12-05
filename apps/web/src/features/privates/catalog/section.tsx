@@ -5,6 +5,7 @@ import type { PrivateLessonType } from '@plaingym/shared/contracts';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { useBootstrap } from '../../../app/context.js';
 import { formatCount } from '../../../lib/count.js';
+import { displayLocale } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
@@ -47,7 +48,7 @@ export function PrivatesCatalogSettings({ client = privatesCatalogClient }: { cl
           {type.description && <p className="text-sm wrap-anywhere">{type.description}</p>}
           <p className="text-sm">{text('instructorCount', { count: formatCount(type.instructors.length) })}</p>
           {type.instructors.length ? <ul className="space-y-1 text-sm">{type.instructors.map(row => <li key={row.instructorId} className="flex min-w-0 justify-between gap-3">
-            <span className="min-w-0 wrap-anywhere">{row.displayName}</span><span className="shrink-0">{formatMinorUnits(row.amountCents, type.currency)}</span>
+            <span className="min-w-0 wrap-anywhere">{row.displayName}</span><span className="shrink-0">{formatMinorUnits(row.amountCents, type.currency, displayLocale())}</span>
           </li>)}</ul> : <p className="text-sm text-muted-foreground">{text('noInstructorsOnType')}</p>}
           <Button wrap variant="outline" className="w-full sm:w-auto" onClick={() => setEditor(type)}>{text('editNamed', { name: type.name })}</Button>
         </li>)}</ul>

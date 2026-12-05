@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "gym": "Sua academia",
+  "requestedSubject": "Substituto necessário: {class}, {date}, {time}",
+  "requestedBody": "{requester} pediu um substituto para a aula {class}: {date}, {time}.",
+  "requestedNote": "Nota: {note}",
+  "requestedAction": "Abrir a aula",
+  "coveredSubject": "{coach} vai substituir na aula {class}, {date}",
+  "coveredBody": "{coach} vai dar a aula {class} ({date}, {time}), para a qual você pediu substituto.",
+  "coveredAction": "Abrir a aula",
+  "footer": "Você está recebendo isto porque faz parte da equipe de {gym}."
+}

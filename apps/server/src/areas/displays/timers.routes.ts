@@ -5,6 +5,7 @@ import type { Clock, Translator } from '@plaingym/shared';
 import { displayPagePath, displayPagePaths, timerScreenContracts } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
+import { personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createSettingsService } from '../settings/settings.js';
 import { createTimerScreens, type TimerScreens } from '../timers/screen.js';
@@ -43,9 +44,10 @@ export function createDisplayTimerRoutes(options: DisplayTimerRouteOptions = {})
       const [state, gym] = await Promise.all([screens.state(gymId, key), settings.get(gymId)]);
       c.header('X-Content-Type-Options', 'nosniff');
       setPolicy(c, timerScreenDirectives);
-      return c.html(timerScreenPage({ gymName: gym.name, state, statePath: timerStatePath(key), t,
-        runPath: displayRun.path.replace('{token}', encodeURIComponent(token)).replace('{key}', encodeURIComponent(key)),
-        hubPath: displayPagePath(token) }), 200);
+      // A shared screen shows the gym's language, whoever opened it.
+      return c.html(withLocale(personLocale(null, c.get('context').gym), () => timerScreenPage({ gymName: gym.name, state,
+        statePath: timerStatePath(key), t, runPath: displayRun.path.replace('{token}', encodeURIComponent(token)).replace('{key}', encodeURIComponent(key)),
+        hubPath: displayPagePath(token) })), 200);
     }),
     route({ ...displayRun, middleware: access,
       request: { params: displayRun.params, body: { required: true, content: { 'application/json': { schema: displayRun.body } } } },

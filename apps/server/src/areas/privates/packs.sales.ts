@@ -4,10 +4,11 @@ import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { auditEvents, databaseCode, forGym, households, invoices, members, paymentAttempts, privateLessonPackSales, privateLessonPacks,
   privateLessonPackTaxRates, uuidv7, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
@@ -20,7 +21,7 @@ import { memberWriteScope } from '../members/member-write.js';
 import { lockLessonType, packText as t } from './packs.js';
 import portalMessages from '../../../../../locales/en/privates/portal-packs.json' with { type: 'json' };
 
-const portalText = createTranslator({ 'privates/portal-packs': portalMessages });
+const portalText = createContextTranslator({ 'privates/portal-packs': portalMessages });
 /** An invoice in one of these states is still to be paid, so its portal sale is the one a repeated purchase continues. */
 const unpaid = ['open', 'past_due', 'processing'];
 

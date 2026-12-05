@@ -2,10 +2,11 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { forGym } from '@plaingym/db';
-import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import { AppError, type Clock, type Translator } from '@plaingym/shared';
 import { displayContracts, displayPagePath, displayPagePaths, leaderboardStyleSchema, type LeaderboardStyle } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
+import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { sandboxSettings } from '../../demo/config.js';
 import { currentDemoGym } from '../../demo/request.js';
@@ -26,7 +27,7 @@ import type { DisplayTileProvider } from './tiles.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
 
-const defaultTranslator = createTranslator({ 'displays/link': linkMessages, 'displays/leaderboard': messages });
+const defaultTranslator = createContextTranslator({ 'displays/link': linkMessages, 'displays/leaderboard': messages });
 /** Each board style's renderer; the page draws the gym's own. */
 export const leaderboardBoards: Readonly<Record<LeaderboardStyle, BoardRenderer>> = {
   list: listBoard, podium: podiumBoard, pips: pipsBoard, week_grid: weekGridBoard, race: raceBoard, pulse: pulseBoard,
@@ -110,8 +111,10 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       const path = displayPagePath(token, 'leaderboard'), switcher = demo(gymId);
       // Only in a demo gym does the address choose a style, for this visitor alone; elsewhere the gym's setting decides.
       const chosen = switcher ? leaderboardStyleSchema.safeParse(c.req.query('style')).data : undefined, style = chosen ?? current.style;
-      return c.html(leaderboardPage({ gymName: gym.name, board, path: chosen ? styledPath(path, chosen) : path, t,
-        style, draw: leaderboardBoards[style], ...(switcher ? { switcher: { path } } : {}) }), 200);
+      // A shared screen shows the gym's language and formats, whoever opened it.
+      return c.html(withLocale(personLocale(null, context.gym), () => leaderboardPage({ gymName: gym.name, board,
+        path: chosen ? styledPath(path, chosen) : path, t, style, draw: leaderboardBoards[style],
+        ...(switcher ? { switcher: { path } } : {}) })), 200);
     }),
     route({ method: 'get', path: displayPagePaths.leaderboardPhoto, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
       request: { params: photoParams }, responses: { ...displayPageResponses, 200: { description: 'A member\'s photo on the leaderboard',

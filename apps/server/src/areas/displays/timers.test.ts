@@ -20,18 +20,18 @@ import { createDisplayTimerRoutes, createTimerTiles } from './timers.routes.js';
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-02T18:00:00Z');
 const links = createDisplayLinkService({ scope: db.forGym, clock });
 const screens = createTimerScreens({ scope: db.forGym, clock });
-async function gym(name = 'Harbour Gym') {
-  const gymId = uuidv7(); await factory('gyms', gymId, { name });
+async function gym(name = 'Harbour Gym', locale: { language?: string; region?: string } = {}) {
+  const gymId = uuidv7(); await factory('gyms', gymId, { name, ...locale });
   const user = await factory('authUser', gymId);
   const timer = await factory('roundTimers', gymId, { name: 'Intervals', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 0, warningSeconds: 0 });
   const link = await links.create({ gymId, actor: { kind: 'user', userId: user.id as string } }, { revision: 0 });
-  return { gymId, key: timer.publicKey as string, token: link.link!.token };
+  return { gymId, key: timer.publicKey as string, token: link.link!.token, locale };
 }
 type Gym = Awaited<ReturnType<typeof gym>>;
 function server(g: Gym) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
-    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal: { kind: 'anonymous' }, clock,
+    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set(), ...g.locale }, principal: { kind: 'anonymous' }, clock,
       requestId: 'display-timer-test', clientIp: '203.0.113.8' });
     await next();
   });
@@ -61,6 +61,22 @@ describe("the display link's timer page", () => {
     expect(html).toContain(`data-run-url="${runPath(g)}"`);
     expect(html).toContain(`data-state-url="/timer/${g.key}/state"`);
     expect(html).toContain(`href="/display/${g.token}"`);
+  });
+  it('is in Portuguese at a pt-BR gym, as are the display hub and the timer\'s public screen', async () => {
+    const g = await gym('Academia do Porto', { language: 'pt-BR', region: 'BR' }), app = server(g);
+    const page = async (path: string) => (await app.request(path)).text();
+    const hub = await page(`/display/${g.token}`);
+    expect(hub).toContain('<html lang="pt-BR"');
+    expect(hub).toContain('Tela da academia');
+    for (const path of [`/display/${g.token}/timers/${g.key}`, `/timer/${g.key}`]) {
+      const html = await page(path);
+      expect(html, path).toContain('<html lang="pt-BR"');
+      expect(html, path).toContain('data-locale="pt-BR"');
+      expect(html, path).toContain('Pronto');
+      expect(html, path).toContain('descanso');
+      expect(html, path).not.toContain('Tap to enable sound');
+    }
+    expect(await page(`/display/${g.token}/timers/${g.key}`)).toContain('Iniciar');
   });
   it('is not found for a wrong token, or a timer of another gym', async () => {
     const a = await gym(), b = await gym('Other Gym'), app = server(a);

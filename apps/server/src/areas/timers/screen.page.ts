@@ -3,6 +3,7 @@ import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import type { TimerState } from '@plaingym/shared/contracts';
 import { timerPhaseAt, type TimerPhaseAt } from '@plaingym/shared/timer-phase';
+import { currentFormattingLocale, currentLanguage } from '../../core/context-locale.js';
 import { clockText } from './screen.js';
 
 /** The timer screen's script, served from the app so the page runs under the strict policy below. */
@@ -60,7 +61,6 @@ export interface TimerScreenPageInput {
   /** The display hub's path, linked from a screen under the display link. */
   readonly hubPath?: string;
   readonly t: Translator;
-  readonly locale?: string;
 }
 
 /**
@@ -78,7 +78,7 @@ export function timerScreenPage(input: TimerScreenPageInput): string {
       ...timerScreenActions.map((action) => h('button', { type: 'button', 'data-action': action, hidden: true,
         class: action === 'reset' ? secondaryControl : primaryControl }, t(key(action)))))
     : null;
-  return '<!doctype html>' + h('html', { lang: input.locale ?? 'en', class: 'theme-system' },
+  return '<!doctype html>' + h('html', { lang: currentLanguage(), class: 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('meta', { name: 'color-scheme', content: 'light dark' }), h('meta', { name: 'robots', content: 'noindex, nofollow' }),
       h('meta', { name: 'referrer', content: 'no-referrer' }), h('title', null, `${state.name} · ${input.gymName}`),
@@ -86,7 +86,7 @@ export function timerScreenPage(input: TimerScreenPageInput): string {
       h('script', { src: timerScreenScriptPath, defer: true })),
     h('body', { class: 'm-0 min-h-screen bg-background text-foreground' },
       h('main', { 'data-timer-screen': '', 'data-state-url': input.statePath, ...(input.runPath ? { 'data-run-url': input.runPath } : {}),
-        'data-initial': JSON.stringify(state), 'data-locale': input.locale ?? 'en', 'data-phase': phase.phase,
+        'data-initial': JSON.stringify(state), 'data-locale': currentFormattingLocale(), 'data-phase': phase.phase,
         // Present or absent, for the `group-data-*` variants (the stylesheet's class scan takes no `=`).
         ...(phase.phase === 'rest' ? { 'data-rest': '' } : {}), ...(phase.warning ? { 'data-warning': '' } : {}),
         ...(phase.paused ? { 'data-paused': '' } : {}),

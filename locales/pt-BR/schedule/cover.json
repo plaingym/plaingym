@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "requestForbidden": "Só o professor da aula, um administrador ou um proprietário pode pedir substituto.",
+  "withdrawForbidden": "Só o professor que pediu substituto, um administrador ou um proprietário pode retirar o pedido.",
+  "sessionCancelled": "Esta aula está cancelada.",
+  "sessionStarted": "Esta aula já começou.",
+  "noCoach": "Esta aula não tem professor para substituir.",
+  "alreadyRequested": "Já foi pedido substituto para esta aula.",
+  "notOpen": "Este pedido de substituto não está mais aberto.",
+  "noStaffProfile": "Você precisa de um perfil de equipe nesta academia para assumir uma aula.",
+  "ownRequest": "Você pediu substituto para esta aula, então não pode assumi-la."
+}

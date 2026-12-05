@@ -196,7 +196,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
 * `booking.notices.ts`: the jobs `privates.booking.confirmed:<bookingId>` (the booker's confirmation through
   `MemberEmail`, with the cancel link for a visitor, and the instructor's staff notice at their login) and
   `privates.booking.late_refund:<bookingId>`, each with its own send state per recipient. Jobs carry the booking ID
-  only.
+  only. Each email is written in its recipient's own language (the member's, or the instructor's staff profile's),
+  else the gym's. A booking's invoice line is stored in the student's language, else the gym's, whoever books.
 * `booking.routes.ts` and `booking.jobs.ts`: the staff routes (options, open times, booking; `privates.book`, module
   `privates`) and the booking jobs, which run whether or not private lessons are on, so a hold is always released.
 * `cancel.ts`: `cancelPrivateBooking(context, { bookingId, by, actor, revision? })` (the routes and the signed cancel link
@@ -250,7 +251,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   whose address is one of theirs or the billing address are built from the outcome. A payer whose portal login isn't
   linked to their member record, with a member email that is neither their login's nor the billing address, reads the
   neutral result; the portal's invoice shows what happened. And the instructor's
-  staff notice (their login's address; first name, or "a student" once erased, and time only). Each recipient has its own delivery key, so a retry
+  staff notice (their login's address; first name, or "a student" once erased, and time only). Both emails are in
+  their recipient's own language, else the gym's. Each recipient has its own delivery key, so a retry
   sends nobody a second copy. None of these jobs has a `moduleId`: they finish while private lessons are off. Wiring:
   `configurePrivateCancelNotices(createPrivateCancelNotices({ accounts, prepare }))`.
 * `list.ts` and `list.routes.ts`: the staff list (`from`, `to` at most 92 days apart, `instructorId?`, `status?`),

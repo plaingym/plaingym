@@ -31,9 +31,9 @@ function failureText(error: unknown) {
   return text(unavailable(error) ? 'unavailable' : 'failed');
 }
 function packTerms(pack: PortalPrivatePack) {
-  const lessons = text(pack.lessons === 1 ? 'lesson' : 'lessons', { count: formatCount(pack.lessons), type: pack.lessonTypeName });
+  const lessons = text('lessons', { count: pack.lessons, number: formatCount(pack.lessons), type: pack.lessonTypeName });
   const expiry = pack.expiryDays === null ? text('noExpiry')
-    : text(pack.expiryDays === 1 ? 'expiryDay' : 'expiryDays', { count: formatCount(pack.expiryDays) });
+    : text('expiryDays', { count: pack.expiryDays, number: formatCount(pack.expiryDays) });
   return { lessons, expiry };
 }
 
@@ -69,7 +69,7 @@ export function PortalPrivatePacksPage({ client = portalClient, navigate = leave
         {!data.credits.length ? <EmptyState title={text('noCredits')} />
           : <StackedList>{data.credits.map(row => <StackedItem key={row.lessonTypeId} className="gap-1">
             <p className="min-w-0 font-semibold">{row.lessonTypeName}</p>
-            <p>{text(row.balance === 1 ? 'lessonLeft' : 'lessonsLeft', { count: formatCount(row.balance) })}</p>
+            <p>{text('lessonsLeft', { count: row.balance, number: formatCount(row.balance) })}</p>
             {/* A lot is usable until its exact expiry instant, so the last whole day shown is the one before it. */}
             {row.soonestExpiry && <p className="text-sm text-muted-foreground">
               {text('creditsExpiry', { date: dateLabel(new Date(Date.parse(row.soonestExpiry) - 1).toISOString(), timezone) })}</p>}

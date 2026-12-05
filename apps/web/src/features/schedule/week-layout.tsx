@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Fragment, useSyncExternalStore, type Key, type ReactNode } from 'react';
 import { Badge } from '../../components/ui/table.js';
+import { displayLocale } from '../../lib/i18n.js';
 import { cn } from '../../lib/utils.js';
 
 const wideQuery = '(min-width: 1024px)';
@@ -15,7 +16,7 @@ export function useWideScreen() {
 
 export function dayLabel(date: string, style: 'long' | 'short' = 'long') {
   // Calendar dates carry no zone: format them at noon UTC so the label is the same everywhere.
-  return new Intl.DateTimeFormat('en', { timeZone: 'UTC', weekday: style, month: 'short', day: 'numeric' }).format(new Date(date + 'T12:00:00Z'));
+  return new Intl.DateTimeFormat(displayLocale(), { timeZone: 'UTC', weekday: style, month: 'short', day: 'numeric' }).format(new Date(date + 'T12:00:00Z'));
 }
 
 interface WeekLayoutProps<T> {

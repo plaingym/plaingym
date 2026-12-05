@@ -45,7 +45,8 @@ or other gym's key is not found. `screen.routes.ts` serves, with no sign-in and 
 * `GET /public/timers/screen.js`: the page's script (`screen.browser.ts`).
 
 The display link's timer page and its run action live in `areas/displays/timers.routes.ts` and render the same
-page with `runPath`, which adds Start, Pause, Resume and Reset.
+page with `runPath`, which adds Start, Pause, Resume and Reset. Both pages are in the gym's language and formats,
+whatever the screen's browser asks for.
 
 `screen.browser.ts` is the script's source, and takes the phase from the same `timerPhaseAt`. `screen.build.mjs`
 bundles the two, with no other code (the build test fails on any other input, so other imports there must be types),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, classSessions, uuidv7 } from '@plaingym/db';
+import { auditEvents, classSessions, staffProfiles, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { StaffRole } from '@plaingym/shared';
@@ -358,6 +358,70 @@ describe('the cover email', () => {
       expect(await sent(row.id)).toHaveLength(2);
       expect(email.messages).toHaveLength(messages + 2);
     }
+  });
+});
+
+describe('languages', () => {
+  it('writes each staff recipient\'s notice in their own language, else the gym\'s, one message per language', async () => {
+    const brazil = uuidv7();
+    await factory('gyms', brazil, { timezone: 'America/Sao_Paulo', language: 'pt-BR', region: 'BR' });
+    const asking = await person(brazil, 'coach', 'Ana', 'ana@example.test');
+    const covering = await person(brazil, 'coach', 'Bruno', 'bruno@example.test');
+    const owner = await person(brazil, 'owner', 'Olivia', 'olivia@example.test');
+    await database.forGym(brazil, tx => tx.update(staffProfiles).set({ language: 'en' }).where(eq(staffProfiles.id, owner.profileId!)));
+    others.push(asking, covering, owner);
+    const lessons = (await factory('programs', brazil)).id;
+    const row = await factory('classSessions', brazil, { name: 'Evening Fundamentals', startsAt, endsAt, coachId: asking.profileId });
+    await factory('classSessionPrograms', brazil, { sessionId: row.id, programId: lessons });
+    const actor = (who: Person) => ({ gymId: brazil, actor: { kind: 'user' as const, userId: who.userId! } });
+
+    const { coverRequest } = await service.requestCover(actor(asking), row.id, {});
+    await drain();
+    expect(email.messages).toHaveLength(2);
+    const to = (address: string) => email.messages.find(message => message.to === address)!;
+    expect(to('olivia@example.test').subject).toMatch(/^Cover needed: Evening Fundamentals on /u);
+    expect(to('bruno@example.test').subject).toMatch(/^Substituto necessário: Evening Fundamentals, .*mar.*15:00$/u);
+    expect(to('bruno@example.test').html).toContain('lang="pt-BR"');
+    expect(to('bruno@example.test').text).toContain('Abrir a aula');
+
+    await service.coverSession(actor(covering), row.id, { requestId: coverRequest!.id });
+    await drain();
+    expect(email.messages).toHaveLength(3);
+    expect(email.messages[2]).toMatchObject({ to: 'ana@example.test' });
+    expect(email.messages[2]!.subject).toMatch(/^Bruno vai substituir na aula Evening Fundamentals, /u);
+    const audits = await database.forGym(brazil, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, row.id), eq(auditEvents.action, 'schedule.cover.notice_sent')))
+      .orderBy(auditEvents.createdAt, auditEvents.id));
+    expect(audits.map(audit => audit.after)).toEqual([
+      { requestId: coverRequest!.id, kind: 'requested', recipients: 2 }, { requestId: coverRequest!.id, kind: 'covered', recipients: 1 }]);
+  });
+  it('retries only a refused language, grouped as at first though a language changed meanwhile, and audits each send once', async () => {
+    const brazil = uuidv7();
+    await factory('gyms', brazil, { timezone: 'America/Sao_Paulo', language: 'pt-BR', region: 'BR' });
+    const asking = await person(brazil, 'coach', 'Carla', 'carla@example.test');
+    const reading = await person(brazil, 'coach', 'Davi', 'davi@example.test');
+    const owner = await person(brazil, 'owner', 'Oscar', 'oscar@example.test');
+    await database.forGym(brazil, tx => tx.update(staffProfiles).set({ language: 'en' }).where(eq(staffProfiles.id, owner.profileId!)));
+    others.push(asking, reading, owner);
+    const lessons = (await factory('programs', brazil)).id;
+    const row = await factory('classSessions', brazil, { name: 'Evening Fundamentals', startsAt, endsAt, coachId: asking.profileId });
+    await factory('classSessionPrograms', brazil, { sessionId: row.id, programId: lessons });
+    await service.requestCover({ gymId: brazil, actor: { kind: 'user' as const, userId: asking.userId! } }, row.id, {});
+    const audited = async () => (await database.forGym(brazil, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, row.id), eq(auditEvents.action, 'schedule.cover.notice_sent')))
+      .orderBy(auditEvents.createdAt, auditEvents.id))).map(audit => (audit.after as { recipients: number }).recipients);
+
+    // The first message is refused before acceptance; the other language's goes and is audited at once.
+    email.respondNext(new DeliveryError('not_accepted', 'Connection refused'));
+    await drain();
+    expect(email.messages).toHaveLength(1);
+    expect(await audited()).toEqual([1]);
+    await database.forGym(brazil, tx => tx.update(staffProfiles).set({ language: 'pt-BR' }).where(eq(staffProfiles.id, owner.profileId!)));
+    clock.advance(1000);
+    await drain();
+    expect(email.messages.map(message => message.to).sort()).toEqual(['davi@example.test', 'oscar@example.test']);
+    expect(email.messages.find(message => message.to === 'oscar@example.test')!.subject).toMatch(/^Cover needed/u);
+    expect(await audited()).toEqual([1, 1]);
   });
 });
 

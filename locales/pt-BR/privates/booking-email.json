@@ -1,0 +1,20 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "gym": "Sua academia",
+  "invoiceDescription": "{type} com {instructor}, {when}",
+  "confirmedSubject": "Sua aula particular está reservada",
+  "confirmedBody": "{type} com {instructor}: {when}.",
+  "paid": "Pago.",
+  "paidWithCredit": "Pago com um crédito de aula particular.",
+  "payAtGym": "Pague na academia.",
+  "cancelHint": "Se não puder ir, você pode cancelar a aula antes do prazo de cancelamento da academia.",
+  "cancelButton": "Cancelar esta aula",
+  "confirmedFooter": "Você está recebendo isto porque uma aula particular foi reservada com {gym}.",
+  "instructorSubject": "Nova aula particular reservada",
+  "instructorBody": "{name} reservou uma aula particular com você: {when}.",
+  "instructorFooter": "Você está recebendo isto porque dá aulas particulares em {gym}.",
+  "lateRefundSubject": "O pagamento da sua aula particular foi reembolsado",
+  "lateRefundBody": "Seu pagamento chegou depois que o horário foi liberado, por isso foi reembolsado integralmente.",
+  "lateRefundDetail": "A aula era {type} com {instructor}: {when}. Reserve de novo para escolher outro horário.",
+  "lateRefundFooter": "Você está recebendo isto porque pagou uma aula particular com {gym}."
+}

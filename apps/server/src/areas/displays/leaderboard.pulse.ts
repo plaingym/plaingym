@@ -17,8 +17,7 @@ const height = (value: number, tallest: number) => value === 0 ? 0 : Math.max(1.
 /** This week so far against last week up to the same weekday and time, in words. */
 function comparison(t: Translator, difference: number) {
   if (difference === 0) return boardText(t, 'pulse.level');
-  const kind = difference > 0 ? 'more' : 'fewer', count = Math.abs(difference);
-  return boardText(t, 'pulse.' + kind + (count === 1 ? 'One' : 'Other'), { count });
+  return boardText(t, difference > 0 ? 'pulse.more' : 'pulse.fewer', { count: Math.abs(difference) });
 }
 
 /** A headline number under its label. */

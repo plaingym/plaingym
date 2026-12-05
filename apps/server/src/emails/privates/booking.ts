@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// A private lesson's emails and its invoice line, rendered in the current locale: a caller addressing a person runs them
+// with that person's `withLocale(personLocale(...))`.
 import { createElement } from 'react';
-import { createTranslator } from '@plaingym/shared';
 import type { EmailTemplate } from '../../core/registry.js';
+import { createContextTranslator, currentFormattingLocale, currentLanguage } from '../../core/language.js';
 import { EmailButton, EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 import messages from '../../../../../locales/en/privates/booking-email.json' with { type: 'json' };
 
 export const templates: readonly EmailTemplate[] = [];
 
-const t = createTranslator({ 'privates/booking-email': messages });
+const t = createContextTranslator({ 'privates/booking-email': messages });
 const key = (name: string) => 'privates/booking-email:' + name;
 /** One stored value per line, so a name can't add lines to a message or its subject. */
 const line = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 /** The lesson's local date and time, in words, in the gym's timezone. */
 export function privateLessonTime(startsAt: Date, timezone: string) {
-  return new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'short', timeZone: timezone }).format(startsAt);
+  return new Intl.DateTimeFormat(currentFormattingLocale(), { dateStyle: 'full', timeStyle: 'short', timeZone: timezone }).format(startsAt);
 }
 /** The invoice line of a private lesson: "<type> with <instructor>, <local date and time>". */
 export function privateLessonDescription(input: { type: string; instructor: string; startsAt: Date; timezone: string }) {
-  const when = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt);
+  const when = new Intl.DateTimeFormat(currentFormattingLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt);
   return t(key('invoiceDescription'), { type: line(input.type), instructor: line(input.instructor), when });
 }
 const gymName = (name: string) => line(name) || t(key('gym'));
@@ -32,7 +34,7 @@ export function renderPrivateBookingConfirmation(input: {
 }) {
   const gym = gymName(input.gymName);
   const values = { type: line(input.type), instructor: line(input.instructor), when: privateLessonTime(input.startsAt, input.timezone) };
-  return renderEmail({ gymName: gym, language: 'en', t, subjectKey: key('confirmedSubject'),
+  return renderEmail({ gymName: gym, language: currentLanguage(), t, subjectKey: key('confirmedSubject'),
     footerKey: key('confirmedFooter'), footerValues: { gym },
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: key('confirmedSubject') }),
@@ -47,7 +49,7 @@ export function renderPrivateBookingConfirmation(input: {
 export function renderPrivateInstructorNotice(input: { gymName: string; firstName: string; startsAt: Date; timezone: string }) {
   const gym = gymName(input.gymName);
   const values = { name: line(input.firstName), when: privateLessonTime(input.startsAt, input.timezone) };
-  return renderEmail({ gymName: gym, language: 'en', t, subjectKey: key('instructorSubject'),
+  return renderEmail({ gymName: gym, language: currentLanguage(), t, subjectKey: key('instructorSubject'),
     footerKey: key('instructorFooter'), footerValues: { gym },
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: key('instructorSubject') }),
@@ -59,7 +61,7 @@ export function renderPrivateInstructorNotice(input: { gymName: string; firstNam
 export function renderPrivateLateRefund(input: { gymName: string; type: string; instructor: string; startsAt: Date; timezone: string }) {
   const gym = gymName(input.gymName);
   const values = { type: line(input.type), instructor: line(input.instructor), when: privateLessonTime(input.startsAt, input.timezone) };
-  return renderEmail({ gymName: gym, language: 'en', t, subjectKey: key('lateRefundSubject'),
+  return renderEmail({ gymName: gym, language: currentLanguage(), t, subjectKey: key('lateRefundSubject'),
     footerKey: key('lateRefundFooter'), footerValues: { gym },
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
       createElement(EmailHeading, { t, messageKey: key('lateRefundSubject') }),

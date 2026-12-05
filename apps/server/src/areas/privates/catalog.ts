@@ -4,15 +4,16 @@ import {
   forGym, privateInstructorRates, privateInstructors, privateLessonTypes, privateLessonTypeTaxRates, staffProfiles, taxRates,
   revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction,
 } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { minorUnitStep, onMinorUnitStep } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 import { lockGymCurrency } from '../settings/gym-currency.js';
 import messages from '../../../../../locales/en/privates/catalog.json' with { type: 'json' };
 
-export const t = createTranslator({ 'privates/catalog': messages });
+export const t = createContextTranslator({ 'privates/catalog': messages });
 export const lessonTypeCreated = 'privates.lesson_type.created';
 export const lessonTypeUpdated = 'privates.lesson_type.updated';
 

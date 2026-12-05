@@ -179,7 +179,9 @@ audit snapshots never include it. Materialization never creates or copies reques
 request, and each cover (by **Cover this class**, a swap or an update), queues a
 `schedule.cover.notice` job in its own transaction (`cover.notices.ts`, which the runtime
 configures): a request emails the gym's owners, admins and coaches other than the requesting
-coach's login, in one message to them all, with the class, its date and time in the gym's
+coach's login, in one message per language to everyone who reads it (each recipient's own
+language from their staff profile, else the gym's, as they were when cover was asked for: the
+job carries them, so a retry sends each group the same message once), with the class, its date and time in the gym's
 timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
 still open and the class scheduled and not started; a cover emails the requesting coach's login
 naming who covers it, but only while the class is still scheduled and its coach is still the one
@@ -189,9 +191,12 @@ class back to the coach who covered it, which queues it again under the job key
 `schedule.cover.covered:<request ID>:swapped:<session revision>` when it is the newest request that
 coach covered and that change doesn't itself cover an open request; a coach who asked gets no cover
 email for a class that passed on to a third coach before it went, by a swap, an update or the
-covering coach's own request, unless such a change queues it again). Each email goes at most once
-per request (keyed `schedule.cover.<kind>:<request ID>`), through the gym's own email settings, and
-writes `schedule.cover.notice_sent`; a job that finds the class cancelled or given another coach
+covering coach's own request, unless such a change queues it again); the cover email is in the
+requesting coach's language, else the gym's. Each email goes at most once
+per request (keyed `schedule.cover.<kind>:<request ID>`, and a request email in a language other
+than English `schedule.cover.requested:<request ID>:<language>`), through the gym's own email
+settings, and writes `schedule.cover.notice_sent` with how many it reached (written before a
+refused language is retried; a retry that reaches more writes another for those); a job that finds the class cancelled or given another coach
 still writes that audit for an email an earlier attempt sent; a gym with no email settings, or
 nobody to send to, sends nothing, and a withdrawal sends nothing.
 

@@ -8,6 +8,7 @@ import { localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
 import type { ExtensionViewProps } from '../../../lib/registries.js';
 import { formatCount } from '../../../lib/count.js';
+import { displayLocale } from '../../../lib/i18n.js';
 import { instantLabel } from '../../../lib/instant.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
@@ -45,7 +46,7 @@ export function PrivatePackSaleForm({ memberId, packs, today, client, close, sol
       <p>{text('saleHelp')}</p>{error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       {!active.length ? <p>{text('noActivePacks')}</p> : <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="min-w-0"><Label htmlFor={packField}>{text('pack')}</Label><Select id={packField} name="packId" required>{active.map(pack =>
-          <option key={pack.id} value={pack.id}>{text('packOption', { name: pack.name, price: formatMinorUnits(pack.amountCents, pack.currency),
+          <option key={pack.id} value={pack.id}>{text('packOption', { name: pack.name, price: formatMinorUnits(pack.amountCents, pack.currency, displayLocale()),
             count: formatCount(pack.lessons), lessonType: pack.lessonTypeName })}</option>)}</Select></div>
         <Label className="block min-w-0">{text('dueOn')}<Input name="dueOn" type="date" required defaultValue={today}/></Label>
         <Button type="submit" className="w-full sm:w-auto">{text(busy ? 'working' : 'sell')}</Button>

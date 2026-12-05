@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { forGym, forHousehold, privateLessonPacks, privateLessonTypes, taxRates } from '@plaingym/db';
-import { canMember, createTranslator, type Clock, type MemberPermission } from '@plaingym/shared';
+import { canMember, type Clock, type MemberPermission } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -20,7 +21,7 @@ import { createPrivatePackCatalogService, packTaxIds, type PrivatePackCatalogSer
 import { unpaidPortalSales, type PrivatePackSalesService } from './packs.sales.js';
 import messages from '../../../../../locales/en/privates/portal-packs.json' with { type: 'json' };
 
-const t = createTranslator({ 'privates/portal-packs': messages });
+const t = createContextTranslator({ 'privates/portal-packs': messages });
 /**
  * A pack's Checkout: a payment returns through `/l/return` as the billing page's does, and cancelling it comes back to the
  * packs page. The window is the billing page's own.

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, gt, inArray, lte } from 'drizzle-orm';
 import { forGym, auditEvents, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
   type ClassCoverRequest, type ClassSession, type CoverRequestAction, type RequestCoverRequest } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
 import { coverNotice, coverNoticeSentAction, type CoverNotice } from './cover.notices.js';
 import messages from '../../../../../locales/en/schedule/cover.json' with { type: 'json' };
 
-const t = createTranslator({ 'schedule/cover': messages });
+const t = createContextTranslator({ 'schedule/cover': messages });
 type SessionRow = typeof classSessions.$inferSelect;
 type CoverRow = typeof classCoverRequests.$inferSelect;
 /** The schedule's audit helper: `schedule.<action>` on the session. */

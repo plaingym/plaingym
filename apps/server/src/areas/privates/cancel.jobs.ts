@@ -9,8 +9,10 @@ import {
 } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { personLocale, withLocale } from '../../core/language.js';
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
@@ -38,7 +40,7 @@ export interface PrivateCancelNoticesOptions {
  * The two notices of one cancellation: the booker's email (the student's own address, through `MemberEmail`, so the
  * member-email switch and their preferences apply) and the instructor's staff notice (their login's address, outside
  * that switch, with the student's first name, "a student" once they're erased, and the time only; an instructor without
- * a login gets none). An erased student gets no email. Each
+ * a login gets none). An erased student gets no email. Each is in its recipient's own language, else the gym's. Each
  * recipient has its own delivery key, so a retried job never sends one twice.
  */
 export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions) {
@@ -109,19 +111,23 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
   }
   async function send(payload: unknown, context: JobContext) {
     const notice = privateCancelNoticePayload.parse(payload), gymId = context.gymId;
-    const [row] = await scope(gymId, tx => tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
-      erased: members.anonymizedAt, lessonType: privateLessonTypes.name, instructor: staffProfiles.displayName,
-      instructorUserId: staffProfiles.userId, invoiceStatus: invoices.status, studentHouseholdId: members.householdId,
-      studentScope: householdUsers.scope, householdEmail: households.email }).from(privateBookings)
-      .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
-      // The student's own portal login, if any (at most one per member).
-      .leftJoin(householdUsers, and(eq(householdUsers.gymId, privateBookings.gymId), eq(householdUsers.memberId, privateBookings.memberId)))
-      .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
-      .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
-      .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
-      .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
-      .leftJoin(households, and(eq(households.gymId, privateBookings.gymId), eq(households.id, privateBookings.householdId)))
-      .where(and(eq(privateBookings.id, notice.bookingId), eq(privateBookings.status, 'cancelled'))));
+    const row = await scope(gymId, async tx => {
+      const [found] = await tx.select({ booking: privateBookings, firstName: members.firstName, memberEmail: members.email,
+        erased: members.anonymizedAt, lessonType: privateLessonTypes.name, instructor: staffProfiles.displayName,
+        instructorUserId: staffProfiles.userId, invoiceStatus: invoices.status, studentHouseholdId: members.householdId,
+        studentScope: householdUsers.scope, householdEmail: households.email, memberLanguage: members.language,
+        instructorLanguage: staffProfiles.language }).from(privateBookings)
+        .innerJoin(members, and(eq(members.gymId, privateBookings.gymId), eq(members.id, privateBookings.memberId)))
+        // The student's own portal login, if any (at most one per member).
+        .leftJoin(householdUsers, and(eq(householdUsers.gymId, privateBookings.gymId), eq(householdUsers.memberId, privateBookings.memberId)))
+        .innerJoin(privateInstructors, and(eq(privateInstructors.gymId, privateBookings.gymId), eq(privateInstructors.id, privateBookings.instructorId)))
+        .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, privateInstructors.gymId), eq(staffProfiles.id, privateInstructors.staffProfileId)))
+        .innerJoin(privateLessonTypes, and(eq(privateLessonTypes.gymId, privateBookings.gymId), eq(privateLessonTypes.id, privateBookings.lessonTypeId)))
+        .leftJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
+        .leftJoin(households, and(eq(households.gymId, privateBookings.gymId), eq(households.id, privateBookings.householdId)))
+        .where(and(eq(privateBookings.id, notice.bookingId), eq(privateBookings.status, 'cancelled')));
+      return found && { ...found, gym: await readGymLocale(tx, gymId) };
+    });
     if (!row) return;
     const prepared = await options.prepare(gymId);
     if (!prepared) { logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_mailer' }); return; }
@@ -136,16 +142,22 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
     if (notice.memberNotice === false || row.erased) logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'erasure' });
     else if (row.memberEmail) {
       const to = row.memberEmail.trim();
-      await attempt(async () => deliveries.send(gymId, key + ':booker',
-        new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),
-        { to, ...await renderPrivateCancellation({ gymName: prepared.gymName, lessonType: row.lessonType, instructor: row.instructor,
-          startsAt: row.booking.startsAt, timezone, by: row.booking.cancelledByKind as PrivateCancelledByKind,
-          result: await emailResult(gymId, row.booking, outcome, row.invoiceStatus, await neutralResult(gymId, row)) }) }));
+      await attempt(async () => {
+        const result = await emailResult(gymId, row.booking, outcome, row.invoiceStatus, await neutralResult(gymId, row));
+        const message = await withLocale(personLocale(row.memberLanguage, row.gym), () => renderPrivateCancellation({
+          gymName: prepared.gymName, lessonType: row.lessonType, instructor: row.instructor, startsAt: row.booking.startsAt,
+          timezone, by: row.booking.cancelledByKind as PrivateCancelledByKind, result }));
+        await deliveries.send(gymId, key + ':booker',
+          new MemberEmail({ gymId, memberId: row.booking.memberId, email: prepared.email, settings, forGym: scope }),
+          { to, ...message });
+      });
     } else logInfo('privates.cancel_notice_skipped', { gymId, bookingId: notice.bookingId, reason: 'no_member_email' });
     const instructorEmail = row.instructorUserId ? await options.accounts.userEmail(gymId, row.instructorUserId) : null;
-    if (instructorEmail) await attempt(async () => deliveries.send(gymId, key + ':instructor', prepared.email,
-      { to: instructorEmail.trim(), ...await renderPrivateCancellationStaffNotice({ gymName: prepared.gymName,
-        firstName: row.erased ? null : row.firstName, startsAt: row.booking.startsAt, timezone }) }));
+    if (instructorEmail) await attempt(async () => {
+      const message = await withLocale(personLocale(row.instructorLanguage, row.gym), () => renderPrivateCancellationStaffNotice({
+        gymName: prepared.gymName, firstName: row.erased ? null : row.firstName, startsAt: row.booking.startsAt, timezone }));
+      await deliveries.send(gymId, key + ':instructor', prepared.email, { to: instructorEmail.trim(), ...message });
+    });
     if (failure !== undefined) throw failure;
   }
   return { send };

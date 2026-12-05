@@ -126,7 +126,7 @@ function TimeOffDialog({ client, instructorId, timezone, onClose, onDone }: Dial
     setSaving(true); setError('');
     try {
       const { conflicts } = await client.createTimeOff(instructorId, wholeDay ? { date, wholeDay: true } : { date, startTime: start, endTime: end });
-      onDone(conflicts.length ? { message: conflicts.length === 1 ? text('conflictsOne') : text('conflicts', { count: formatCount(conflicts.length) }),
+      onDone(conflicts.length ? { message: text('conflicts', { count: conflicts.length, number: formatCount(conflicts.length) }),
         tone: 'warning', reload: true } : { message: text('saved'), reload: true });
     } catch (failure) {
       const { key, reload } = refusal(failure);

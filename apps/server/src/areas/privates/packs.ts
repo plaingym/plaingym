@@ -2,15 +2,16 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { assertRevised, forGym, privateLessonPacks, privateLessonPackTaxRates, privateLessonTypes, revisionGuard, uuidv7,
   type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 import { lockGymCurrency } from '../settings/gym-currency.js';
 import { catalogAudit, catalogMissing, checkCatalogCurrency, validateTaxes as validateCatalogTaxes, type CatalogOptions } from '../billing/catalog.js';
 import messages from '../../../../../locales/en/privates/packs.json' with { type: 'json' };
 
-const t = createTranslator({ 'privates/packs': messages });
+const t = createContextTranslator({ 'privates/packs': messages });
 type PackRow = typeof privateLessonPacks.$inferSelect;
 
 export const packText = t;

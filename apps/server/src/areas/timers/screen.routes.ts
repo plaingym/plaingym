@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MiddlewareHandler } from 'hono';
 import type { forGym } from '@plaingym/db';
-import { createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import type { Clock, Translator } from '@plaingym/shared';
 import { timerScreenContracts } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
+import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createSettingsService } from '../settings/settings.js';
@@ -17,7 +18,7 @@ import messages from '../../../../../locales/en/timers/screen.json' with { type:
 export const timerScreenScriptFile = './public/timer-screen.js';
 const builtScript = cachedLinkAsset(timerScreenScriptFile);
 
-export const timerScreenTranslator = createTranslator({ 'timers/screen': messages });
+export const timerScreenTranslator = createContextTranslator({ 'timers/screen': messages });
 /** The public timer page's path for a key. */
 export const timerScreenPath = (key: string) => '/timer/' + encodeURIComponent(key);
 /** The state a timer screen reads each second, for a key. */
@@ -72,7 +73,9 @@ export function createTimerScreenRoutes(options: TimerScreenRouteOptions = {}): 
       const gymId = c.get('context').gym.gymId, { key } = c.req.valid('param');
       const [current, gym] = await Promise.all([screens.state(gymId, key), settings.get(gymId)]);
       setPolicy(c, timerScreenDirectives);
-      return c.html(timerScreenPage({ gymName: gym.name, state: current, statePath: timerStatePath(key), t }), 200);
+      // A shared screen shows the gym's language, whoever opened it.
+      return c.html(withLocale(personLocale(null, c.get('context').gym),
+        () => timerScreenPage({ gymName: gym.name, state: current, statePath: timerStatePath(key), t })), 200);
     }),
     route({ ...state, middleware: [timerScreenHeaders, options.stateLimit ?? rateLimit({ limit: timerStateLimit })], request: { params: state.params },
       responses: { 200: { description: "The timer's settings, run and the server's time", content: { 'application/json': { schema: state.response } } },

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { classCreditEntries, invoices, privateBookings, privateInstructorRates } from '@plaingym/db';
+import { classCreditEntries, invoices, members, privateBookings, privateInstructorRates } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
@@ -358,6 +358,33 @@ describe('notices', () => {
     expect(message!.html).toContain('https://gym.example.invalid/privates/cancel/' + f.cancelLinks.sign(f.gymId, booking.id));
     expect(f.cancelLinks.verify(f.gymId, f.cancelLinks.sign(f.gymId, booking.id))).toBe(booking.id);
     expect(f.emailsTo(f.teacher.email)[0]!.text).toContain('Kit booked');
+  });
+});
+
+describe('languages', () => {
+  it('writes the confirmation and the invoice line in a pt-BR student\'s language at an English gym, the instructor\'s notice in English', async () => {
+    const f = await bookingFixture(db);
+    await f.db.forGym(f.gymId, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, f.member.id)));
+    await f.booking().book(f.staffContext, f.request(), staff);
+    await f.drain();
+    expect((await f.read()).lines.find(line => line.kind === 'charge')!.description)
+      .toMatch(/^One-to-one com Ana Coach, 3 de mar\. de 2028,? 10:00$/u);
+    const [message] = f.emailsTo('student@example.invalid');
+    expect(message!.subject).toBe('Sua aula particular está reservada');
+    expect(message!.html).toContain('lang="pt-BR"');
+    expect(message!.text).toContain('Pague na academia.');
+    expect(f.emailsTo(f.teacher.email).map(sent => sent.subject)).toEqual(['New private lesson booked']);
+  });
+
+  it('writes in English to a student who chose it at a pt-BR gym, and in Portuguese to an instructor who follows the gym', async () => {
+    const f = await bookingFixture(db);
+    await f.setRules({ language: 'pt-BR', region: 'BR' });
+    await f.db.forGym(f.gymId, tx => tx.update(members).set({ language: 'en' }).where(eq(members.id, f.member.id)));
+    await f.booking().book(f.staffContext, f.request(), staff);
+    await f.drain();
+    expect((await f.read()).lines.find(line => line.kind === 'charge')!.description).toMatch(/^One-to-one with Ana Coach, /u);
+    expect(f.emailsTo('student@example.invalid').map(sent => sent.subject)).toEqual([confirmedSubject]);
+    expect(f.emailsTo(f.teacher.email).map(sent => sent.subject)).toEqual(['Nova aula particular reservada']);
   });
 });
 
