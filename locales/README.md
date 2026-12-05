@@ -18,6 +18,12 @@ fails when a folder here isn't listed, or a listed language has no folder.
 | `en` | English | yes | the source |
 | `pt-BR` | Português (Brasil) | yes | machine translated, unreviewed ([glossary](pt-BR/GLOSSARY.md)) |
 
+**Coverage.** A maintained pack translates the whole app: every English file, and every message in it. The
+completeness test, [`packages/shared/src/locale-completeness.test.ts`](../packages/shared/src/locale-completeness.test.ts),
+reads `languages.json` and fails when an English file has no complete counterpart in a maintained pack. It names no
+language itself, so marking a pack maintained is what holds it to this. Unmaintained packs are not checked for
+completeness.
+
 **Machine translation.** The Brazilian Portuguese was machine translated and hasn't been reviewed by a person. A
 better word or a whole message is welcome as a pull request (below).
 
@@ -40,7 +46,8 @@ better word or a whole message is welcome as a pull request (below).
    `GLOSSARY.md`.
 3. Open a pull request against `next` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)); the CLA applies as for code.
 
-`pnpm test packages/shared/src/locale-parity.test.ts` checks every listed language against English.
+`pnpm test packages/shared/src/locale-parity.test.ts packages/shared/src/locale-completeness.test.ts` checks every
+listed language against English, and every maintained one for completeness.
 
 ## Adding a language
 
@@ -53,9 +60,10 @@ better word or a whole message is welcome as a pull request (below).
 
 The parity test holds each language to its English files: every key in a translated file exists in English (or is a
 plural form the language uses), with the same placeholders (a plural form may leave the count out, as "Um aluno"
-does), and no file exists without an English one. A **maintained** pack must also have every key of each English
-file it translates, so every change to an English message changes it there in the same pull request. A new pack starts
-unmaintained and may lag; the maintainers mark one maintained once it is complete.
+does), and no file exists without an English one. A new pack starts unmaintained and may lag. The maintainers mark
+it maintained (`"maintained": true` in `languages.json`) once it is complete; from then on it must have every English
+file and every message in it, so every change to an English message, and every new English file, changes the pack in
+the same pull request.
 
 ## Country data
 

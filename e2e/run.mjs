@@ -61,7 +61,7 @@ try {
   // A Subject-bearing leaf works in Firefox too. Generate a new key per run; only this run's API clients trust it.
   await command('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
     '-keyout', join(caDirectory, 'leaf.key'), '-out', join(caDirectory, 'leaf.crt'), '-subj', '/CN=gym.localhost',
-    '-addext', 'subjectAltName=DNS:localhost,DNS:gym.localhost,DNS:demo.localhost,DNS:*.demo.localhost,DNS:alpha.multi.localhost,DNS:beta.multi.localhost,DNS:mail.localhost,DNS:stripe.localhost,DNS:s3.localhost']);
+    '-addext', 'subjectAltName=DNS:localhost,DNS:gym.localhost,DNS:fresh.localhost,DNS:demo.localhost,DNS:*.demo.localhost,DNS:alpha.multi.localhost,DNS:beta.multi.localhost,DNS:mail.localhost,DNS:stripe.localhost,DNS:s3.localhost']);
   if (!process.env.E2E_IMAGE) await build();
   await command('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '180']);
   await command(process.execPath, ['./node_modules/@playwright/test/cli.js', 'test', ...process.argv.slice(2)]);

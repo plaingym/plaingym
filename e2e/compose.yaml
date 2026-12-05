@@ -53,6 +53,28 @@ services:
       MAINTENANCE_PASSWORD: ${E2E_MAINTENANCE_PASSWORD:?required}
       MAINTENANCE_DATABASE_URL: postgres://maintenance:${E2E_MAINTENANCE_PASSWORD}@postgres:5432/plaingym
       BACKUP_STAGING_DIR: /var/lib/plaingym/staging
+  # A second single-gym install, left untouched for the spec that sets it up from the wizard in another language
+  # (specs/portuguese.spec.ts). Its email goes to the mail catcher below through the install's own SMTP settings.
+  fresh-postgres: *postgres
+  fresh:
+    image: ${E2E_IMAGE:?required}
+    depends_on:
+      fresh-postgres: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
+    environment:
+      <<: *app-env
+      PGHOST: fresh-postgres
+      PUBLIC_ORIGIN: https://fresh.localhost
+      TENANCY: single
+      AUTH_PASSWORD_LOGIN: 'on'
+      DATABASE_URL: postgres://app:${E2E_APP_PASSWORD}@fresh-postgres:5432/plaingym
+      MAINTENANCE_PASSWORD: ${E2E_MAINTENANCE_PASSWORD:?required}
+      MAINTENANCE_DATABASE_URL: postgres://maintenance:${E2E_MAINTENANCE_PASSWORD}@fresh-postgres:5432/plaingym
+      BACKUP_STAGING_DIR: /var/lib/plaingym/staging
+      SMTP_HOST: mailpit
+      SMTP_PORT: '1025'
+      SMTP_SECURITY: plain
+      SMTP_FROM: gym@fresh.localhost
   # Multi-gym mode: only this one-shot step holds the maintenance role. It checks the roles and
   # migrates the demo database, then exits before the demo app starts without the role.
   demo-migrate:
@@ -206,6 +228,7 @@ services:
       retries: 30
     depends_on:
       app: {condition: service_healthy}
+      fresh: {condition: service_healthy}
       demo: {condition: service_healthy}
       multi: {condition: service_healthy}
       stripe: {condition: service_healthy}

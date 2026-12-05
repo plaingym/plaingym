@@ -31,7 +31,7 @@
   "with": "{lessonType} com {instructor}",
   "markAttended": "Presente",
   "markNoShow": "Falta",
-  "markAttendedNamed": "Marcar presença de {name}",
+  "markAttendedNamed": "Marcar {name} como presente",
   "markNoShowNamed": "Marcar falta de {name}",
   "marked": "Salvo: {status}.",
   "notStarted": "Esta aula ainda não começou.",

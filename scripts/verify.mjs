@@ -51,6 +51,7 @@ const sourceScanningTests = [
   'packages/db/src/budget.test.ts',
   'packages/db/src/catalog.test.ts',
   'packages/shared/src/contracts/imports.test.ts',
+  'packages/shared/src/locale-completeness.test.ts',
   'packages/shared/src/locale-parity.test.ts',
   'packages/shared/src/money.sweep.test.ts',
 ];

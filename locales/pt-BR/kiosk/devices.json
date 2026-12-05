@@ -24,7 +24,7 @@
   "active": "Ativo",
   "revoked": "Revogado",
   "revoke": "Revogar acesso",
-  "revokeNamed": "Revogar o acesso de {name}",
+  "revokeNamed": "Revogar acesso de {name}",
   "empty": "Nenhum aparelho de totem cadastrado",
   "error": "A solicitação falhou. Atualize a lista e tente de novo.",
   "previous": "Página anterior",

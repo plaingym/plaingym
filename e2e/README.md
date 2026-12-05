@@ -72,10 +72,11 @@ already-built image; make sure it contains the commit being tested. No developer
 `.env`, working-tree files, credentials, dependencies or other worktrees enter
 the build context. The production build and entrypoint are unchanged.
 
-Each run starts its own Compose project: three fresh PostgreSQL databases, a
-single-gym install with local uploads, a demo install and a multi-gym install (each of those two with
-S3-compatible storage (VersityGW) for uploads), a mail catcher (Mailpit) for the multi-gym install, a stand-in for the
-Stripe API, and Caddy with local TLS. As in a deployed multi-gym install, the demo and multi-gym
+Each run starts its own Compose project: four fresh PostgreSQL databases, a
+single-gym install with local uploads, a second one (`fresh.localhost`) that `specs/portuguese.spec.ts` sets up
+from the wizard, a demo install and a multi-gym install (each of those two with
+S3-compatible storage (VersityGW) for uploads), a mail catcher (Mailpit) for the second single-gym and the multi-gym
+installs, a stand-in for the Stripe API, and Caddy with local TLS. As in a deployed multi-gym install, the demo and multi-gym
 apps hold no maintenance credentials: a one-shot `demo-migrate` or `multi-migrate` service migrates
 their database first. Credentials are
 random for each run. Nothing is exposed except port 443 on the loopback address.
@@ -245,6 +246,13 @@ The checks cover:
   portal's invoice and card buttons reach the hosted Checkout page by navigation, and
   that the outbox preview shows a signed-link email with its inline styles under the
   preview's own policy.
+* Brazilian Portuguese at 360 px (`portuguese.spec.ts`), on its own install: the wizard picks Brazil on its first
+  screen and finishes in Portuguese; the owner's admin pages and member tabs show `R$` prices and Brazilian dates; a
+  Portuguese member reads the portal in Portuguese and one set to English in English, and each gets a class
+  cancellation email in their language; the kiosk takes a QR code or a name and PIN. In a demo sandbox, a visitor
+  switches an English gym's website to Portuguese and joins in it. Each Portuguese screen is attached as a screenshot,
+  and fails on English wording or message keys, sideways scrolling, small targets or axe findings (the demo gym's
+  own English text isn't read). The expected wording comes from the catalogs in `locales/`.
 
 The `multi-gym` Playwright project (`multi/`) uses the multi-gym install without demo mode: `gym-app gyms create`
 makes two gyms, `alpha.multi.localhost` and `beta.multi.localhost`, and each owner signs in by the emailed magic

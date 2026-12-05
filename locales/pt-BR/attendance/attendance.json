@@ -17,7 +17,7 @@
   "checkIn": "Fazer check-in",
   "checkInNamed": "Fazer check-in de {name}",
   "checked": "Check-in feito",
-  "checkedNamed": "Check-in de {name} feito",
+  "checkedNamed": "Check-in feito: {name}",
   "undo": "Desfazer",
   "undoNamed": "Desfazer o check-in de {name}",
   "undoTitle": "Desfazer check-in",

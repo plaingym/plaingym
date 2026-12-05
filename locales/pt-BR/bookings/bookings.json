@@ -10,7 +10,7 @@
   "notCheckedIn": "Sem check-in",
   "walkIn": "Sem reserva",
   "cancel": "Cancelar reserva",
-  "cancelNamed": "Cancelar a reserva de {name}",
+  "cancelNamed": "Cancelar reserva de {name}",
   "book": "Reservar vaga",
   "bookingSaved": "Reserva salva.",
   "waitlistSaved": "Entrada na lista de espera na posição {rank}.",

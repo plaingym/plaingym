@@ -19,10 +19,14 @@
 https://gym.localhost {
   import app app:3000
 }
+# The install the specs set up from the wizard in another language.
+https://fresh.localhost {
+  import app fresh:3000
+}
 https://demo.localhost, https://*.demo.localhost {
   import app demo:3000
 }
-# The multi-gym install: one hostname per gym, and its mail catcher's API for the specs.
+# The multi-gym install: one hostname per gym. Then the API of the mail catcher it and `fresh` send to, for the specs.
 https://alpha.multi.localhost, https://beta.multi.localhost {
   import app multi:3000
 }

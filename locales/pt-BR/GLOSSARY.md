@@ -6,7 +6,9 @@ machine translated and unreviewed; a fix to a word here, or to a message, is a p
 
 **Tone:** Brazilian Portuguese, informal *você*, short imperative buttons (**Salvar**, **Cancelar**), sentence case.
 Keep `{placeholders}`, markup, the product name and the SMS opt-out keyword STOP as they are. Dates, numbers and money
-come from the formatters, never written into a message.
+come from the formatters, never written into a message. A button's longer spoken name (such as `cancelNamed`) keeps
+its visible label's words together and in order (a capital may become lower case mid-sentence), so voice control finds
+it: **Cancelar reserva** → "Cancelar reserva de {name}", **Presente** → "Marcar {name} como presente".
 
 | English | pt-BR |
 | :--- | :--- |

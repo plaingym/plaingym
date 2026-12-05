@@ -92,6 +92,8 @@ export const fileDurations = {
   // End-to-end run 44655594877, shard 4: the spec's two tests, one passing first attempt each
   // (32250 + 1505 ms, no retries), with no shared setup inside them to subtract.
   'mobile-admin-phone.spec.ts': 33755,
+  // End-to-end run 47502088725, the changed-specs job: the spec's six tests, one attempt each, its gym's records included.
+  'portuguese.spec.ts': 86874,
   'mobile-public.spec.ts': 15874, 'portal-home.spec.ts': 3172, 'responsive.spec.ts': 1081,
   'settings-dashboard.spec.ts': 16057, 'sign-in-limits.spec.ts': 1037, 'website-branding.spec.ts': 2728,
   '../multi/bank-debit.spec.ts': 20000, '../multi/flows.spec.ts': 27486, '../multi/isolation-beta-alpha-1.spec.ts': 8135,

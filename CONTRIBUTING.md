@@ -60,8 +60,9 @@ translated and hasn't been reviewed: a better word or message is welcome as a pu
 other change. A new language is a folder, a glossary and one line in `locales/languages.json`, with no code changes.
 [`locales/README.md`](locales/README.md) explains fixing a translation, adding a language and the checks they pass.
 
-When you add or change an English message, add or change the same key in every language marked `maintained` in
-`locales/languages.json` that has that file, following its `GLOSSARY.md`; the parity test fails otherwise. A language
+When you add or change an English message, or add an English file, add or change the same key or file in every
+language marked `maintained` in `locales/languages.json`, following its `GLOSSARY.md`; the parity and completeness
+tests fail otherwise. A language
 that isn't maintained may lag: leave new keys out (they show in English), and change or remove only a key whose
 English meaning you changed.
 

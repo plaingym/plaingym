@@ -189,6 +189,20 @@ Nothing in the app assumes one martial art. [Content packs](packs/README.md) bri
 rank systems for BJJ, judo and karate, and suggested programs, class tags and round
 timer presets for those and for Muay Thai and functional fitness.
 
+## Languages
+
+PlainGym is available in **English** and **Português (Brasil)**: the setup wizard, admin,
+member portal, kiosk, public pages, and the emails and texts it sends. The Portuguese was
+machine translated and hasn't been reviewed by a person yet.
+
+- Pick the gym's country and language on the setup wizard's first screen, or later in
+  **Settings → Gym details → Language and region**. Dates, numbers and money follow the country.
+- Members and staff can choose a language of their own, and visitors can switch on the
+  public pages while the gym allows it. The kiosk shows the gym's language.
+- What your gym writes, and the names that come from content packs, stay as written.
+
+Better wording and new languages are welcome: see [translations](locales/README.md).
+
 ## Get started
 
 You need a domain name, a small Ubuntu server (at least 1 GB of RAM) and about 30
