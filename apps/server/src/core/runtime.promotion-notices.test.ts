@@ -9,6 +9,7 @@ import { classBookings, invoices, jobs, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createBookingService, promoteWaitlist } from '../areas/bookings/bookings.js';
+import { noticeJob } from '../areas/bookings/bookings.delivery.js';
 import { createAccountService } from '../infra/auth/accounts.js';
 import { authConfig } from '../infra/auth/config.js';
 import type { JobHandler } from '../infra/jobs/index.js';
@@ -101,8 +102,10 @@ it('queues a waitlist promotion\'s notice at once from each staff action and pai
     return holder;
   }
 
-  const noticeJobs = (bookingId: string) => db.forSystem(tx => tx.select().from(jobs)
-    .where(and(eq(jobs.gymId, gymId), eq(jobs.idempotencyKey, `booking-promotion:${bookingId}`))));
+  // The queue stores a hash of each idempotency key, so a booking's notice jobs are found by their payload.
+  const noticeJobs = async (bookingId: string) => (await db.forSystem(tx => tx.select().from(jobs)
+    .where(and(eq(jobs.gymId, gymId), eq(jobs.name, noticeJob)))))
+    .filter(job => (job.payload as { value: { bookingId: string } }).value.bookingId === bookingId);
   const expectQueuedBy = async (entryId: string, action: () => Promise<unknown>) => {
     expect(await noticeJobs(entryId)).toHaveLength(0);
     await action();

@@ -460,7 +460,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   const billing = composeBillingWebhooks({ inbox, jobs: queue, recovery: queue, settings, paymentsFor, clock, prepare: gymMail, disputeAlerts: alerts,
     // A paid invoice that activates a membership or grants credits queues the notices of the waitlist places it fills.
     promotionNotices: bookingDelivery,
-    sms:createTransitionSmsNotifications({ settings, resolver: smsResolver, prepare: smsPrepare, clock }),
+    sms: createTransitionSmsNotifications({ settings, resolver: smsResolver, prepare: smsPrepare, clock }),
     async afterCheckoutRecorded(gymId, linkId, sessionId) {
       try { await checkout.complete(gymId, linkId, sessionId); }
       // Revoked/expired links refuse completion without retrying an already-recorded card or payment.
