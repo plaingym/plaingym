@@ -183,6 +183,12 @@ export function createAccountService(config: AuthConfig, database = systemDataba
         .innerJoin(authUser, eq(authUser.id, staffRoles.userId)).where(inArray(staffRoles.role, [...roles])).orderBy(asc(authUser.email)));
       return rows.map((row) => row.email);
     },
+    /** As `staffEmails`, with whose each address is, so a caller needn't look the logins up one at a time. */
+    async staffLogins(gymId: string, roles: readonly StaffRole[]) {
+      assertNoTransaction('auth.staffLogins');
+      return forGym(gymId, (tx) => tx.select({ userId: staffRoles.userId, email: authUser.email }).from(staffRoles)
+        .innerJoin(authUser, eq(authUser.id, staffRoles.userId)).where(inArray(staffRoles.role, [...roles])).orderBy(asc(authUser.email)));
+    },
     /** As `staffEmails`, with each one's own language (null follows the gym's), for notices written to each. */
     async staffRecipients(gymId: string, roles: readonly StaffRole[]) {
       assertNoTransaction('auth.staffRecipients');

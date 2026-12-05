@@ -196,7 +196,9 @@ requesting coach's language, else the gym's. Each email goes at most once
 per request (keyed `schedule.cover.<kind>:<request ID>`, and a request email in a language other
 than English `schedule.cover.requested:<request ID>:<language>`), through the gym's own email
 settings, and writes `schedule.cover.notice_sent` with how many it reached (written before a
-refused language is retried; a retry that reaches more writes another for those); a job that finds the class cancelled or given another coach
+refused language is retried; a retry that reaches more writes another for those). Each attempt reads
+the recipients' addresses once, and each message's delivery record keeps how many it was addressed
+to, so the audits count the people emailed even when staff join or leave before a retry; a job that finds the class cancelled or given another coach
 still writes that audit for an email an earlier attempt sent; a gym with no email settings, or
 nobody to send to, sends nothing, and a withdrawal sends nothing.
 

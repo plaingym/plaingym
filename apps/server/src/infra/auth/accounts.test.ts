@@ -175,6 +175,11 @@ it('lists only the requested roles of the requested gym', async () => {
     .map((row) => row.email).sort();
   expect((await accounts.staffEmails(gymA, ['owner', 'admin'])).sort()).toEqual(expected);
   expect(await accounts.staffEmails(gymA, [])).toEqual([]);
+  const logins = await accounts.staffLogins(gymA, ['owner', 'admin']);
+  expect(logins.map((row) => row.email).sort()).toEqual(expected);
+  expect(logins.map((row) => row.userId).sort()).toEqual([owner.userId, admin.userId].sort());
+  for (const row of logins) expect(await accounts.userEmail(gymA, row.userId)).toBe(row.email);
+  expect(await accounts.staffLogins(gymA, [])).toEqual([]);
 });
 
 it("reads one staff user's login email only inside that user's gym", async () => {

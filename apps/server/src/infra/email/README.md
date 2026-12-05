@@ -82,6 +82,8 @@ A send command that issues a credential (a one-off signed link, a staff or porta
 
 Persisted billing notices use `reserve(tx, gymId, key)` without a command digest: an accepted or uncertain notice returns no reservation, an in-flight one conflicts, and a definite non-send can try again. Dunning reserves its key, creates both links and remembers their IDs in one transaction, before rendering or calling SMTP. A failure before that transaction commits rolls back both links and the key. A definite non-send revokes the links; a possibly delivered one retains them and never mints another pair for the same notice. The reservation also covers a crash after commit but before SMTP: that attempt ages into uncertain and a retry conservatively keeps its links, since it cannot prove whether the email was delivered.
 
+Cover request and cover emails (`areas/schedule/cover.notices.ts`) also reserve their key without a command digest, and `remember` stores `{ recipients }`, how many the message is addressed to, in `command_result` in the same transaction. Their `schedule.cover.notice_sent` audits count the people emailed from the accepted rows' stored counts, so a retry after staff join or leave still counts only what was sent.
+
 Outcome writes, including `release`, are retried in separate scoped transactions
 only after a connection error or a serialization or deadlock failure (`40001`,
 `40P01`): up to three attempts, waiting 50 ms and then 200 ms

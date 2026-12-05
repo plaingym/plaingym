@@ -43,20 +43,25 @@ beforeAll(async () => {
 const everyone = () => [...Object.values(people), ...others];
 /** Login emails as the account service reads them, one gym at a time, outside any transaction. */
 const accounts = {
-  async staffEmails(gym: string, roles: readonly StaffRole[]) {
-    assertNoTransaction('test.staffEmails');
+  async staffLogins(gym: string, roles: readonly StaffRole[]) {
+    assertNoTransaction('test.staffLogins');
+    reads.push('staffLogins');
+    const rows = everyone().filter(row => row.gymId === gym && row.email && row.role && roles.includes(row.role))
+      .map(row => ({ userId: row.userId!, email: row.email! }));
     // The admin's address appears twice, the second time in another case and padded, as a second role could list it.
-    const rows = everyone().filter(row => row.gymId === gym && row.email && row.role && roles.includes(row.role)).map(row => row.email!);
-    return gym === gymId ? [...rows, ' Admin@Example.TEST '] : rows;
+    return gym === gymId ? [...rows, { userId: people.admin.userId!, email: ' Admin@Example.TEST ' }] : rows;
   },
   async userEmail(gym: string, userId: string) {
     assertNoTransaction('test.userEmail');
+    reads.push('userEmail');
     return everyone().find(row => row.gymId === gym && row.userId === userId)?.email ?? null;
   },
 };
+/** Every address read, by method. */
+let reads: string[];
 let clock: TestClock, worker: FakeJobs, email: FakeEmail, mailer: boolean, notice: CoverNotice, service: ReturnType<typeof createScheduleService>;
 beforeEach(() => {
-  clock = new TestClock('2026-03-01T00:00:00Z'); worker = new FakeJobs(clock); email = new FakeEmail(); mailer = true;
+  clock = new TestClock('2026-03-01T00:00:00Z'); worker = new FakeJobs(clock); email = new FakeEmail(); mailer = true; reads = [];
   notice = createCoverNotice({ jobs: worker, accounts, scope: database.forGym, clock,
     prepare: async () => mailer ? { email, origin, gymName: 'Harbor Gym' } : null });
   createServerRegistry({ jobs: createCoverNoticeJobs(() => notice) }).registerJobs(worker, new Set());
@@ -422,6 +427,120 @@ describe('languages', () => {
     expect(email.messages.map(message => message.to).sort()).toEqual(['davi@example.test', 'oscar@example.test']);
     expect(email.messages.find(message => message.to === 'oscar@example.test')!.subject).toMatch(/^Cover needed/u);
     expect(await audited()).toEqual([1, 1]);
+  });
+});
+
+describe('reads and counts', () => {
+  /** A Brazilian gym whose owner reads English: the coach who asks, and a coach reading the gym's Portuguese. */
+  async function brazilian() {
+    const brazil = uuidv7();
+    await factory('gyms', brazil, { timezone: 'America/Sao_Paulo', language: 'pt-BR', region: 'BR' });
+    const staff = async (role: StaffRole | null, language: string | null) => {
+      const id = uuidv7(), added = await person(brazil, role, `Person ${id}`, `${id}@example.test`);
+      if (language) await database.forGym(brazil, tx => tx.update(staffProfiles).set({ language }).where(eq(staffProfiles.id, added.profileId!)));
+      others.push(added);
+      return added;
+    };
+    const asking = await staff('coach', null), reading = await staff('coach', null), owner = await staff('owner', 'en');
+    const lessons = (await factory('programs', brazil)).id;
+    const row = await factory('classSessions', brazil, { name: 'Evening Fundamentals', startsAt, endsAt, coachId: asking.profileId });
+    await factory('classSessionPrograms', brazil, { sessionId: row.id, programId: lessons });
+    const ask = () => service.requestCover({ gymId: brazil, actor: { kind: 'user' as const, userId: asking.userId! } }, row.id, {});
+    const audited = async () => (await database.forGym(brazil, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, row.id), eq(auditEvents.action, 'schedule.cover.notice_sent')))
+      .orderBy(auditEvents.createdAt, auditEvents.id))).map(audit => (audit.after as { recipients: number }).recipients);
+    const mailed = () => email.messages.flatMap(message => message.to.split(', ')).sort();
+    return { gym: brazil, staff, asking, reading, owner, ask, audited, mailed };
+  }
+  const addresses = (...staff: Person[]) => staff.map(row => row.email!).sort();
+  /** The mailer accepts the next message and refuses the one after it, before accepting it. */
+  function refuseSecond() {
+    const mailing = email, send = mailing.sendEmail.bind(mailing);
+    mailing.sendEmail = async message => {
+      mailing.sendEmail = send;
+      const result = await send(message);
+      mailing.respondNext(new DeliveryError('not_accepted', 'Connection refused'));
+      return result;
+    };
+  }
+
+  it('keeps only the languages of those who can receive the request in its job', async () => {
+    const f = await brazilian();
+    const admin = await f.staff('admin', 'pt-BR');
+    await f.staff('front_desk', 'en');
+    // A profile whose login no longer holds a role.
+    await f.staff(null, 'en');
+    await f.ask();
+    expect((worker.jobs[0]!.payload as { languages: unknown }).languages)
+      .toEqual({ gym: 'pt-BR', staff: { [f.owner.userId!]: 'en', [admin.userId!]: 'pt-BR' } });
+  });
+  it('reads the addresses once in an attempt, however many staff there are', async () => {
+    const f = await brazilian();
+    for (const language of ['en', 'pt-BR', 'en', 'pt-BR']) await f.staff('coach', language);
+    await f.ask();
+    email.respondNext(new DeliveryError('not_accepted', 'Connection refused'));
+    await drain();
+    expect(reads).toEqual(['staffLogins']);
+    clock.advance(1000);
+    await drain();
+    expect(reads).toEqual(['staffLogins', 'staffLogins']);
+    expect(f.mailed()).toHaveLength(6);
+  });
+  it('audits the people emailed when staff join between a partly refused send and its retry', async () => {
+    const f = await brazilian();
+    await f.ask();
+    // Portuguese goes first and is refused; English is accepted.
+    email.respondNext(new DeliveryError('not_accepted', 'Connection refused'));
+    await drain();
+    expect(f.mailed()).toEqual(addresses(f.owner));
+    // Hired since: their language isn't in the job, so they read the gym's, the refused one.
+    const late = await f.staff('coach', null);
+    clock.advance(1000);
+    await drain();
+    expect(f.mailed()).toEqual(addresses(f.reading, f.owner, late));
+    expect(await f.audited()).toEqual([1, 2]);
+  });
+  it('counts nobody who joins a language whose message already went', async () => {
+    const f = await brazilian();
+    // The gym's Portuguese is accepted; English, the second message, is refused.
+    await f.ask();
+    refuseSecond();
+    await drain();
+    expect(await f.audited()).toEqual([1]);
+    const late = await f.staff('coach', null);
+    clock.advance(1000);
+    await drain();
+    expect(f.mailed()).not.toContain(late.email);
+    expect(await f.audited()).toEqual([1, 1]);
+    expect(f.mailed()).toHaveLength(2);
+  });
+  it.each(['one', 'all'])('audits the people emailed when %s of those emailed leave before the retry of a refused language', async leaving => {
+    const f = await brazilian(), second = await f.staff('coach', null);
+    await f.ask();
+    refuseSecond();
+    await drain();
+    expect(await f.audited()).toEqual([2]);
+    f.reading.role = null;
+    if (leaving === 'all') second.role = null;
+    clock.advance(1000);
+    await drain();
+    expect(await f.audited()).toEqual([2, 1]);
+    expect(f.mailed()).toEqual(addresses(f.reading, second, f.owner));
+  });
+  it('sends a job holding every profile\'s language, past a delivery record without a count, nothing twice', async () => {
+    const f = await brazilian(), desk = await f.staff('front_desk', 'en');
+    const { coverRequest } = await f.ask();
+    // As an earlier release queued it, after its Portuguese message was accepted and before it was audited.
+    const key = coverNoticeKey('requested', coverRequest!.id);
+    const payload = { requestId: coverRequest!.id, kind: 'requested',
+      languages: { gym: 'pt-BR', staff: { [f.owner.userId!]: 'en', [desk.userId!]: 'en', [uuidv7()]: 'pt-BR' } } };
+    await createEmailDeliveries({ scope: database.forGym, clock }).send(f.gym, `${key}:pt-BR`, email,
+      { to: f.reading.email!, subject: 'Earlier attempt', html: '<p>Earlier attempt</p>', text: 'Earlier attempt' });
+    const context = { jobId: 'earlier', gymId: f.gym, timezone: 'America/Sao_Paulo', attempt: 2, clock };
+    await notice.send(payload, context);
+    await notice.send(payload, context);
+    expect(email.messages.map(message => message.to)).toEqual([f.reading.email, f.owner.email]);
+    expect(await f.audited()).toEqual([2]);
   });
 });
 
