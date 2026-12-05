@@ -157,18 +157,74 @@ it.each(['schedule', 'checkin', 'progress'] as const)('shows loading, not a fail
 
 it('shows one failure for a read that has its own failure state', async () => {
   let down = false;
-  const view = mount(<PortalSchedulePage now={() => new Date('2026-10-29T16:00:00Z')} />, path => {
-    if (path === '/api/portal/schedule/members') return { data: [{ id: ids.payer, name: 'Pat' }] };
-    if (path.startsWith('/api/portal/schedule?')) return down ? new Response(null, { status: 503 }) : page([]);
+  const view = mount(<PortalBillingPage />, path => {
+    if (path.startsWith('/api/portal/invoices?')) return down ? new Response(null, { status: 503 }) : page([]);
+    if (path === '/api/portal/payment-methods') return { data: [] };
     return undefined;
   }, { context: payer });
-  await screen.findByRole('heading', { level: 1 });
+  await screen.findByText('No invoices yet');
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   down = true;
-  await act(async () => { await view.cache.invalidateQueries({ queryKey: [...portalHouseholdKey(portalLoginKey(ids.gym, ids.user), ids.household), 'schedule'] }); });
+  await act(async () => { await view.cache.invalidateQueries({ queryKey: [...portalHouseholdKey(portalLoginKey(ids.gym, ids.user), ids.household), 'billing', 'invoices'] }); });
   await screen.findByRole('button', { name: 'Try again' });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+});
+
+it('keeps the household members, their memberships and the typed drafts when their reads fail while held', async () => {
+  let down = false;
+  const membership = { id: id(30), memberId: ids.payer, planId: id(31), status: 'active', interval: 'monthly', startsOn: '2026-01-01',
+    nextDueOn: '2026-11-01', trialEndsOn: null, commitmentEndsOn: null, revision: 1 };
+  const user = userEvent.setup();
+  const view = mount(<PortalHousehold />, path => {
+    if (path === '/api/portal/household') return { data: household };
+    if (path.startsWith('/api/portal/members?')) return down ? new Response(null, { status: 503 }) : page(people);
+    if (path.includes('/memberships')) return down ? new Response(null, { status: 503 }) : page([membership]);
+    return undefined;
+  }, { context: payer });
+  await screen.findByLabelText('Household name');
+  await user.type(screen.getByLabelText('Household name'), ' draft');
+  await screen.findAllByText(/Rivera$/);
+  await user.click(within(memberRow('Pat')).getByRole('button', { name: 'Show memberships' }));
+  await within(memberRow('Pat')).findByText(/Started/);
+  await user.click(within(memberRow('Kim')).getByRole('button', { name: 'Edit details' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByLabelText('Last name'), ' typed');
+  down = true;
+  await act(async () => { await view.cache.invalidateQueries({ queryKey: [...portalHouseholdKey(portalLoginKey(ids.gym, ids.user), ids.household), 'household'] }); });
+  // The lists that were read: the members, and the one member's memberships that were opened.
+  const held = view.cache.getQueryCache().findAll().filter(query => ['members', 'memberships'].includes(String(query.queryKey[6])) && query.state.data !== undefined);
+  expect(held.map(query => query.state.status)).toEqual(['error', 'error']);
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+  expect((dialog.getByLabelText('Last name') as HTMLInputElement).value).toBe('Rivera typed');
+  expect((screen.getByLabelText('Household name') as HTMLInputElement).value).toBe('Rivera household draft');
+  expect(within(memberRow('Pat')).getByText(/Started/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('keeps the pending and signed waivers, and a typed signer, when their reads fail while held', async () => {
+  let down = false;
+  const template = { id: ids.template, name: 'Participation', kind: 'waiver', version: 1, body: 'I agree.', retiredAt: null, createdAt: '2026-01-01T00:00:00.000Z' };
+  const user = userEvent.setup();
+  const view = mount(<PortalWaivers />, path => {
+    if (down) return new Response(null, { status: 503 });
+    if (path.startsWith('/api/portal/members?')) return page(people);
+    if (path.startsWith('/api/portal/household/waivers/pending')) return page([{ memberId: ids.payer, template }]);
+    if (path.startsWith('/api/portal/household/waivers?')) return page([]);
+    return undefined;
+  }, { context: payer });
+  await user.click(await screen.findByRole('button', { name: 'Review and sign' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByLabelText('Your full name'), 'Pat Rivera');
+  down = true;
+  const key = [...portalHouseholdKey(portalLoginKey(ids.gym, ids.user), ids.household), 'waivers'];
+  await act(async () => { await view.cache.invalidateQueries({ queryKey: key }); });
+  const held = view.cache.getQueryCache().findAll({ queryKey: key }).filter(query => query.state.data !== undefined && query.state.status === 'error');
+  expect(held).toHaveLength(3);
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+  expect((dialog.getByLabelText('Your full name') as HTMLInputElement).value).toBe('Pat Rivera');
+  expect(screen.getByRole('button', { name: 'Review and sign', hidden: true })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Try again', hidden: true })).toBeNull();
 });
 
 it.each(['book', 'cancel', 'regenerate'] as const)('keeps the %s action state on failed recovery and replaces it after a move', async action => {

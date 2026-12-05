@@ -76,7 +76,11 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
 
   const [startsAt, instructorId] = choice ? choice.split('|') as [string, string] : ['', ''];
   const slot = times.data?.find(row => row.startsAt === startsAt), instructor = slot?.instructors.find(row => row.instructorId === instructorId);
-  const ready = !!type && !!instructor && !!pay && offered.includes(pay) && !saving && !paying;
+  // A read that failed over what is already held keeps it, and what was chosen, on screen, but nothing is booked or paid
+  // from it until a read works. A failed read of the members is told, with its retry, by `PortalRecovery`.
+  const optionsUnread = !!options.data && options.isError, timesUnread = !!type && !!times.data && times.isError;
+  const stale = optionsUnread || timesUnread || members.isError;
+  const ready = !!type && !!instructor && !!pay && offered.includes(pay) && !saving && !paying && !stale;
 
   async function submit() {
     if (!ready || !type || !instructor || !pay) return;
@@ -155,7 +159,10 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
       </fieldset>}
       {type && instructor && <p className="text-sm font-medium">{text('summary', { type: type.name, instructor: instructor.displayName,
         when: instantLabel(startsAt, timezone) })}</p>}
-      <Button type="submit" className="w-full sm:w-auto" disabled={!ready}>{saving ? text('booking') : text(pay === 'online' ? 'confirmOnline' : 'confirm')}</Button>
+      {(optionsUnread || timesUnread) && <ErrorState title={text('unread')} message={text('unreadHelp')} retryLabel={text('retry')}
+        onRetry={() => { if (optionsUnread) void options.refetch(); if (timesUnread) void times.refetch(); }} />}
+      {/* A booking already being sent keeps its button, so its progress stays on screen. */}
+      {(!stale || saving) && <Button type="submit" className="w-full sm:w-auto" disabled={!ready}>{saving ? text('booking') : text(pay === 'online' ? 'confirmOnline' : 'confirm')}</Button>}
     </form>;
   };
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>

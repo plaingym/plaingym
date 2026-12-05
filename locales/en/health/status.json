@@ -176,6 +176,8 @@
   "failures.close": "Close",
   "failures.working": "Dismissing…",
   "failures.dismissFailed": "Unable to dismiss. Refresh and try again.",
+  "failures.unread": "The failed charges couldn't be loaded again",
+  "failures.unreadHelp": "The list may be out of date, so its dismiss buttons are hidden until it loads.",
   "acknowledge": "Acknowledge failed jobs",
   "acknowledgeTitle": "Acknowledge failed jobs",
   "acknowledgeHelp": "This clears exactly the failed jobs counted here from Background jobs, and changes nothing if that set changed since this page was read. It doesn't run them again or undo anything they did. Jobs that fail later show again.",

@@ -447,6 +447,35 @@ describe('charge failure reports on the charge-run tile', () => {
     expect((await screen.findByText(/Unable to load the failed charges/)).textContent).not.toContain('private SQL');
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(healthTileIds.length);
   });
+  it('keeps the reports when their read fails while held, and dismisses nothing until a read works', async () => {
+    serve(reports); const view = start();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss all' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const answer = GET.getMockImplementation() as (path: string) => Promise<unknown>;
+    GET.mockImplementation(async (path: string) => {
+      if (path === '/api/health/charge-failures') throw new Error('private SQL password');
+      return answer(path);
+    });
+    await act(() => view.client.invalidateQueries({ queryKey: ['health', 'gym-a', 'charge-failures'] }));
+    // With the dialog open, it says so, offers the retry and drops its confirmation.
+    expect(await dialog.findByText("The failed charges couldn't be loaded again")).toBeDefined();
+    expect(dialog.queryByRole('button', { name: 'Dismiss all' })).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Try again' })).toBeDefined();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    const region = within(screen.getByRole('region', { name: 'Failed charges' }));
+    expect(region.getByText('Invoice #41')).toBeDefined();
+    expect(region.getByText('Charge run of Oct 26, 2026')).toBeDefined();
+    expect(region.getByText("The failed charges couldn't be loaded again")).toBeDefined();
+    expect(region.queryByRole('button', { name: /Dismiss/ })).toBeNull();
+    expect(screen.queryByText(/Unable to load the failed charges/)).toBeNull();
+    expect(document.body.textContent).not.toContain('private SQL');
+    GET.mockImplementation(answer);
+    fireEvent.click(region.getByRole('button', { name: 'Try again' }));
+    expect(await region.findByRole('button', { name: 'Dismiss all' })).toBeDefined();
+    expect(region.getAllByRole('button', { name: /Dismiss the failed charges/ })).toHaveLength(2);
+    expect(region.queryByText("The failed charges couldn't be loaded again")).toBeNull();
+    expect(POST).not.toHaveBeenCalled();
+  });
   it('keeps each gym\'s reports under its own query key', async () => {
     serve(reports); const view = start();
     await failuresRegion();

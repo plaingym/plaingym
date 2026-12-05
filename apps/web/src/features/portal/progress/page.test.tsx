@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { answer, portalTestCache, storedFor, stubHouseholdLists } from '../household/test-cache.test-helper.js';
@@ -165,5 +165,40 @@ describe('portal progress', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(0));
     expect(screen.queryByText('Grappling')).toBeNull();
     expect(storedFor(cache, 'gym', 'user', 'household')).toEqual(['act-for', 'context']);
+  });
+  /** The child's page, with its progress and first visit read, and its cache. */
+  const childPage = async () => {
+    const cache = portalTestCache('gym', 'user', 'household', { defaultOptions: { queries: { retry: false } } }), user = userEvent.setup();
+    render(<QueryClientProvider client={cache}><PortalProgressPage client={client as unknown as PortalClient} /></QueryClientProvider>);
+    await user.selectOptions(await screen.findByLabelText('Progress for'), child);
+    await screen.findByText('Current: First, One stripe');
+    await screen.findByText('Open mat · Grappling');
+    return { cache, user };
+  };
+  const loadError = "We couldn't load progress. Please try again.";
+  it('keeps the ranks and visits on screen when their reads fail while held', async () => {
+    const { cache } = await childPage();
+    client.progress.mockRejectedValue(new Error('Offline'));
+    client.attendance.mockRejectedValue(new Error('Offline'));
+    await act(() => cache.invalidateQueries({ predicate: query => ['progress', 'attendance'].includes(String(query.queryKey[5])) }));
+    const failed = cache.getQueryCache().findAll().filter(query => query.state.status === 'error' && query.state.data !== undefined);
+    expect(failed.map(query => query.queryKey[5]).sort()).toEqual(['attendance', 'progress']);
+    // The cache tells the page on a later timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    expect(screen.getByText('Current: First, One stripe')).toBeDefined();
+    expect(screen.getByText('Open mat · Grappling')).toBeDefined();
+    expect(screen.queryByText(loadError)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeDefined();
+  });
+  it('keeps the visits shown when asking for more fails, and says so with a retry', async () => {
+    const { user } = await childPage();
+    client.attendance.mockRejectedValueOnce(new Error('Offline'));
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByText(loadError)).toBeDefined();
+    expect(screen.getByText('Open mat · Grappling')).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Class · Grappling');
+    expect(screen.queryByText(loadError)).toBeNull();
+    expect(client.attendance).toHaveBeenLastCalledWith(child, 1, 'household');
   });
 });

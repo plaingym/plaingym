@@ -100,6 +100,24 @@ it('offers a member without any ranked program their progress page, with no word
   expect(screen.queryByText(/rank/i)).toBeNull();
   expect(screen.getByRole('link', { name: 'View progress' }).getAttribute('href')).toBe('/portal/progress');
 });
+it('keeps every summary on screen when the reads fail while they are held', async () => {
+  const f = fixture(); f.view();
+  await screen.findByText('Evening fundamentals');
+  await screen.findByText('Unsigned waivers: 2,400');
+  await screen.findByText('Unpaid invoices: 2,400');
+  await screen.findByText('Current: First');
+  for (const read of [f.client.context, f.client.members, f.client.schedule, f.client.progress]) read.mockRejectedValue(new Error('unavailable'));
+  f.fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+  await act(() => f.cache.invalidateQueries({ queryKey: ['portal'] }));
+  const failed = f.cache.getQueryCache().findAll({ queryKey: ['portal'] }).filter(query => query.state.status === 'error' && query.state.data !== undefined);
+  expect(failed.map(query => query.queryKey.slice(5, 7).join('/')).sort())
+    .toEqual(['act-for', 'context', 'home/invoices', 'home/schedule', 'home/waivers', `progress/${memberId}`]);
+  // The cache tells the page on a later timer.
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+  for (const kept of ['Evening fundamentals', 'Unsigned waivers: 2,400', 'Unpaid invoices: 2,400', 'Current: First']) expect(screen.getByText(kept)).toBeDefined();
+  // The one retry is the page's, for the household reads that no card shows a failure of.
+  expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+});
 it('names no ranks on the progress card when progress cannot be read', async () => {
   const f = fixture(); f.client.progress.mockRejectedValue(new Error('unavailable')); f.view();
   await screen.findByRole('button', { name: 'Try again' });

@@ -147,15 +147,16 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
   const timeRange = (session: PortalScheduleSession) => timeLabel.formatRange(new Date(session.startsAt), new Date(session.endsAt));
   const names = new Map(members.data?.map(row => [row.id, row.name]));
   const days = weekDays(range.start, schedule.data ?? [], timezone);
-  const session = selection?.weekStart === range.start && selection.memberId === memberId && !schedule.isError
+  // A read that fails over a week already held keeps the week, and an open class, on screen.
+  const session = selection?.weekStart === range.start && selection.memberId === memberId
     ? days.flatMap(day => day.items).find(item => item.id === selection.id)
     : undefined;
   if (selection && !session) {
     setSelection(undefined);
-    if (selection.weekStart === range.start && selection.memberId === memberId && schedule.isSuccess) {
+    if (selection.weekStart === range.start && selection.memberId === memberId && schedule.data) {
       setRevealed(undefined);
     } else {
-      restoreFocusTo.current = schedule.isError ? [`${cardPrefix}-error`] : [cardId(selection.id), `${cardPrefix}-week`];
+      restoreFocusTo.current = [cardId(selection.id), `${cardPrefix}-error`, `${cardPrefix}-week`];
     }
   }
   if (!context.data || !members.data) return context.isPending || members.isPending || scope.settling ? <LoadingState />
@@ -187,7 +188,7 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
     </div>
     {!session && result}
     {schedule.isPending || (!schedule.data && scope.settling) ? <LoadingState label={text('loading')} />
-      : schedule.isError ? <div id={`${cardPrefix}-error`}><ErrorState message={text('error')} onRetry={() => void schedule.refetch()} /></div>
+      : !schedule.data ? <div id={`${cardPrefix}-error`}><ErrorState message={text('error')} onRetry={() => void schedule.refetch()} /></div>
         : !days.some(day => day.items.length) ? <EmptyState title={text('empty')} description={text('emptyDescription')} />
           : <WeekLayout days={days} today={today} wide={wide} hideEmptyDays
             agendaLabel={text('title')} todayLabel={t('schedule/schedule:today')} emptyDayLabel={text('noClassesDay')}

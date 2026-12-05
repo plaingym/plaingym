@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { PortalPrivatePacks } from '@plaingym/shared/contracts';
 import { ShellServicesContext } from '../../../../app/context.js';
@@ -41,9 +41,31 @@ function mount({ role = 'payer', read = (memberId: string) => data(memberId), bu
     session: { userId, displayName: 'Pat', roles: [], member: true }, login: { password: true, magicLink: false } }),
     signOut: vi.fn(), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   render(<ShellServicesContext.Provider value={services}><QueryClientProvider client={cache}><PortalPrivatePacksPage navigate={navigate} /></QueryClientProvider></ShellServicesContext.Provider>);
-  return { fetcher, navigate, bodies };
+  return { cache, fetcher, navigate, bodies };
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each([['private-packs', '/api/portal/privates/packs?'], ['context', '/api/portal/context'], ['act-for', '/api/portal/schedule/members']])(
+  'keeps the packs when the %s read fails while held, and offers no purchase until a read works', async (part, path) => {
+    const { cache, fetcher } = mount();
+    const buy = { name: 'Buy Five privates for Pat Rivera' };
+    await screen.findByRole('button', buy);
+    const answer = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => String(input).startsWith(path) ? new Response(null, { status: 503 }) : answer(input, init));
+    const queryKey = ['portal', gymId, userId, 'household', householdId, part];
+    await act(() => cache.invalidateQueries({ queryKey }));
+    expect(cache.getQueryCache().findAll({ queryKey }).filter(query => query.state.data !== undefined).map(query => query.state.status)).toEqual(['error']);
+    // The cache tells the page on a later timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    expect(screen.getByText('Five privates')).toBeTruthy();
+    expect(screen.getByText('$385.00')).toBeTruthy();
+    expect(screen.queryByRole('button', buy)).toBeNull();
+    expect(screen.queryByText("We couldn't load private lesson packs. Please try again.")).toBeNull();
+    fetcher.mockImplementation(answer);
+    // One retry: the page's own for its packs, `PortalRecovery`'s for the household reads.
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', buy)).toBeTruthy();
+  });
 
 it('lists the packs with their terms and the chosen member\'s credits, and reads again for another member', async () => {
   const { fetcher } = mount({ read: memberId => data(memberId, memberId === child

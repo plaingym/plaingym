@@ -60,11 +60,15 @@ export function PortalPrivatePacksPage({ client = portalClient, navigate = leave
   if (!members.data) return members.isPending || scope.settling ? <LoadingState label={text('loading')} />
     : <ErrorState message={text('error')} onRetry={() => void members.refetch()} />;
   const data = packs.data?.memberId === memberId ? packs.data : undefined;
+  // A read that failed over what is already held keeps it on screen, but nothing is bought from it until a read works.
+  // A failed read of the login's role or members is told, with its retry, by `PortalRecovery`.
+  const stale = packs.isError || members.isError || context.isError;
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text('title')} description={text('description')} />
     <MemberPicker label={text('member')} members={members.data} value={memberId} onChange={id => { buy.reset(); choose(id); }} />
     {/* Cancelled members are left out of the list, so a household may have none to show. */}
     {!memberId ? <EmptyState title={text('noMembers')} /> : !data ? (packs.isError ? <ErrorState message={text('error')} onRetry={() => void packs.refetch()} /> : <LoadingState label={text('loading')} />) : <>
+      {packs.isError && <ErrorState title={text('unread')} message={text('unreadHelp')} onRetry={() => void packs.refetch()} />}
       <PageSection title={text('credits')}>
         {!data.credits.length ? <EmptyState title={text('noCredits')} />
           : <StackedList>{data.credits.map(row => <StackedItem key={row.lessonTypeId} className="gap-1">
@@ -90,7 +94,7 @@ export function PortalPrivatePacksPage({ client = portalClient, navigate = leave
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold tabular-nums">{formatMinorUnits(pack.totalCents, pack.currency, displayLocale())}</span>
-                {payer && <Button disabled={buy.isPending} aria-label={text('buyFor', { pack: pack.name, member: member?.name ?? '' })}
+                {payer && !stale && <Button disabled={buy.isPending} aria-label={text('buyFor', { pack: pack.name, member: member?.name ?? '' })}
                   onClick={() => buy.mutate(pack.id)}>{text('buy')}</Button>}
               </div>
             </StackedItem>;

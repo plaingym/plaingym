@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { PortalPrivateBookingOptions, PrivateBooking, PrivateOpenTime } from '@plaingym/shared/contracts';
@@ -150,6 +150,34 @@ describe('portal private lesson booking', () => {
 
   it('is registered only for the private lessons module', () => {
     expect(registration.portalPages).toEqual([expect.objectContaining({ moduleId: 'privates', permission: { kind: 'member', capability: 'bookings.self' } })]);
+  });
+
+  it.each(['options', 'times'] as const)('keeps what was chosen when the %s read fails while held, and books nothing until a read works', async part => {
+    const user = userEvent.setup(), cache = portalTestCache('gym', 'user', 'household', { defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><PortalPrivateBookingPage client={client as unknown as PortalPrivateBookingClient}
+      members={members as unknown as PortalClient} /></QueryClientProvider>);
+    await chooseLesson(user);
+    await user.click(screen.getByLabelText('At the gym'));
+    const read = part === 'options' ? client.options : client.openTimes;
+    read.mockRejectedValueOnce(new ApiError(500, 'request_failed'));
+    await act(() => cache.invalidateQueries({ predicate: query => query.queryKey[7] === part }));
+    const failed = cache.getQueryCache().findAll().filter(query => query.state.status === 'error');
+    expect(failed.map(query => query.queryKey[7])).toEqual([part]);
+    expect(failed[0]!.state.data).toBeDefined();
+    // The cache tells the page on a later timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    expect((screen.getByLabelText('Lesson type') as HTMLSelectElement).value).toBe(typeId);
+    expect((screen.getByLabelText(/with Ana Coach/) as HTMLInputElement).checked).toBe(true);
+    expect(checked('At the gym')).toBe(true);
+    expect(screen.getByText("The lesson times and prices couldn't be loaded again")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Book' })).toBeNull();
+    // Submitting the form some other way books nothing either.
+    fireEvent.submit(screen.getByLabelText('Date').closest('form')!);
+    expect(client.book).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.click(await screen.findByRole('button', { name: 'Book' }));
+    await waitFor(() => expect(client.book).toHaveBeenCalledTimes(1));
+    expect(client.book.mock.calls[0]![1]).toMatchObject({ memberId: child, startsAt, pay: 'gym' });
   });
 });
 

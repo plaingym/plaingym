@@ -83,7 +83,7 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
       timezone={timezone} samePhone={householdSamePhone(household.data, members.data)} saved={saved} setSaved={setSaved} refetch={() => household.refetch({ throwOnError: true })} />
       : household.isPending || scope.settling ? <LoadingState /> : <ErrorState onRetry={() => void household.refetch()} />)}
     <PageSection title={text(payer ? 'members' : 'profile')}>
-      {members.isPending || (!members.data && scope.settling) ? <LoadingState /> : members.isError && <ErrorState onRetry={() => void members.refetch()} />}
+      {members.isPending || (!members.data && scope.settling) ? <LoadingState /> : !members.data && <ErrorState onRetry={() => void members.refetch()} />}
       {members.data?.length === 0 && <EmptyState title={text('noMembers')} />}
       {!!members.data?.length && <StackedList>{members.data.map(member => {
         const pending = pendingMembers.has(member.id);
@@ -186,7 +186,7 @@ function Memberships({ memberId, scope }: { memberId: string; scope: PortalScope
     queryFn: async () => scope.own(await scope.call(contracts.memberships, undefined, { memberId }, { limit: 50, offset: 0 })).data });
   return <div className="space-y-2">
     <Button variant="ghost" className="px-0" aria-expanded={open} onClick={() => setOpen(!open)}>{text(open ? 'hideMemberships' : 'showMemberships')}</Button>
-    {open && (rows.isPending || (!rows.data && scope.settling) ? <LoadingState /> : rows.isError ? <ErrorState onRetry={() => void rows.refetch()} />
+    {open && (rows.isPending || (!rows.data && scope.settling) ? <LoadingState /> : !rows.data ? <ErrorState onRetry={() => void rows.refetch()} />
       : rows.data.length === 0 ? <p className="text-sm text-muted-foreground">{text('noMemberships')}</p>
       : <ul className="space-y-1 text-sm">{rows.data.map(row => <li key={row.id} className="rounded-lg bg-muted/50 p-3">
         <span className="font-medium">{text('interval_' + row.interval)}</span> · {text('membershipStatus_' + row.status)}

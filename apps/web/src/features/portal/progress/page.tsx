@@ -48,7 +48,7 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
     <PageHeader title={text('title')} description={data ? text(description) : undefined} />
     <MemberPicker label={text('member')} members={members.data} value={memberId} onChange={choose} />
     {progress.isPending || (!progress.data && scope.settling) ? <LoadingState label={text('loading')} />
-      : progress.isError || !data ? <ErrorState message={text('error')} onRetry={() => void progress.refetch()} />
+      : !data ? <ErrorState message={text('error')} onRetry={() => void progress.refetch()} />
         : <>
           {data.programs.length > 0 && <PageSection title={text('ranks')}>
             <ul className="space-y-3">{data.programs.map(program => {
@@ -78,13 +78,15 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
         </>}
     <PageSection title={text('attendance')}>
       {attendance.isPending || (!attendance.data && scope.settling) ? <LoadingState label={text('loading')} />
-        : attendance.isError ? <ErrorState message={text('error')} onRetry={() => void attendance.refetch()} />
+        : !attendance.data ? <ErrorState message={text('error')} onRetry={() => void attendance.refetch()} />
           : !visits.length ? <EmptyState title={text('noAttendance')} description={text(gymHasRanks && !unranked ? 'noAttendanceHelp' : 'noAttendanceHelpVisits')} />
             : <><p className="text-sm text-muted-foreground">{text('attendanceTotal', { count: formatCount(attendance.data.pages[0]!.pagination.total) })}</p>
               <ul className="divide-y divide-border rounded-xl border border-border">{visits.map(visit => <li key={visit.id} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:justify-between">
                 <span>{visit.sessionName ?? text(visit.kind === 'open_mat' ? 'openMat' : 'class')}{programName(visit.programId) ? ' · ' + programName(visit.programId) : ''}</span>
                 <span className="text-muted-foreground">{dateTime(visit.occurredAt)}</span></li>)}</ul>
-              {attendance.hasNextPage && <Button variant="outline" disabled={attendance.isFetchingNextPage} onClick={() => void attendance.fetchNextPage()}>{text('more')}</Button>}</>}
+              {/* A page of visits the person asked for that couldn't be read is told under the ones already shown. */}
+              {attendance.isFetchNextPageError ? <ErrorState message={text('error')} retryDisabled={attendance.isFetchingNextPage} onRetry={() => void attendance.fetchNextPage()} />
+                : attendance.hasNextPage && <Button variant="outline" disabled={attendance.isFetchingNextPage} onClick={() => void attendance.fetchNextPage()}>{text('more')}</Button>}</>}
     </PageSection>
   </PortalRecovery></Page>;
 }

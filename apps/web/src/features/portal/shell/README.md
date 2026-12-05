@@ -89,7 +89,8 @@ the total number of open and past-due invoices. Rank progress follows the select
 visible member and includes the current rank, next rank and criterion bars; for a
 member in no program with ranks, as in a gym without ranks, the card only links to
 their progress page.
-Each summary loads independently and offers a retry on failure. Every read uses
+Each summary loads independently and offers a retry when it fails with nothing to
+show; a read that fails later keeps the summary on screen. Every read uses
 the open household's cache key and checks the response's household before display.
 
 The portal-access member tab supports email or printed invitations, revocation,

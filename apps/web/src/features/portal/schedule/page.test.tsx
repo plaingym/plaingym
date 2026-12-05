@@ -326,7 +326,7 @@ describe('portal schedule page', () => {
       expect(scrolled).not.toHaveBeenCalled();
     } finally { Element.prototype.scrollIntoView = original; }
   });
-  it('closes the dialog without refocusing an alert already shown when a schedule refetch fails', async () => {
+  it('keeps the week and an open class when a read fails while they are held', async () => {
     client.schedule.mockResolvedValue(answer([session]));
     client.book.mockRejectedValueOnce(new ApiError(409, 'request_failed'));
     const scrolled = vi.fn();
@@ -343,16 +343,26 @@ describe('portal schedule page', () => {
       scrolled.mockClear();
       client.schedule.mockRejectedValueOnce(new Error('Offline'));
       await act(async () => cache.invalidateQueries({ predicate: query => query.queryKey.includes('schedule') }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      await screen.findByText("We couldn't load the schedule. Please try again.");
-      const refusalAlert = screen.getAllByRole('alert').find(node => /This change isn't available any more/.test(node.textContent ?? ''));
-      expect(refusalAlert).toBeDefined();
-      const retry = screen.getByRole('button', { name: 'Try again' });
-      await waitFor(() => expect(document.activeElement).toBe(retry));
-      expect(document.activeElement).not.toBe(document.body);
-      expect(document.activeElement).not.toBe(refusalAlert);
+      const held = cache.getQueryCache().findAll().find(query => query.queryKey.includes('schedule'))!;
+      expect(held.state).toMatchObject({ status: 'error', data: [session] });
+      // The cache tells the page on a later timer.
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+      expect(screen.getByRole('dialog', { name: 'Fundamentals' })).toBeDefined();
+      expect(dialog.getByRole('button', { name: 'Book Fundamentals for Pat Parent' })).toBeDefined();
+      expect(screen.getByRole('button', { hidden: true, ...cardName('Fundamentals') })).toBeDefined();
+      expect(screen.queryByText("We couldn't load the schedule. Please try again.")).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Close' }));
       expect(scrolled).not.toHaveBeenCalled();
     } finally { Element.prototype.scrollIntoView = original; }
+  });
+  it('shows the load error and its retry when the first read of the week fails', async () => {
+    client.schedule.mockRejectedValueOnce(new Error('Offline'));
+    const user = userEvent.setup();
+    page();
+    await screen.findByText("We couldn't load the schedule. Please try again.");
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', cardName('Fundamentals'));
   });
   it('closes the dialog without refocusing an alert already shown when the week rolls over', async () => {
     vi.useFakeTimers();

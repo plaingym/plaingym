@@ -34,5 +34,7 @@
   "conflict": "Não foi possível reservar esta aula. Escolha outro horário.",
   "error": "Algo deu errado. Tente de novo.",
   "loadError": "Não foi possível carregar as aulas particulares.",
+  "unread": "Não foi possível recarregar os horários e preços das aulas",
+  "unreadHelp": "Eles podem estar desatualizados, então a reserva fica oculta até eles carregarem. O que você escolheu foi mantido.",
   "retry": "Tentar de novo"
 }

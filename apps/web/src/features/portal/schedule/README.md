@@ -30,7 +30,17 @@ The check-in page renders the member's code as a QR image in the browser, shows 
 replacing a code. Codes are never cached between visits.
 
 The progress page shows the current rank and next step per program with the
-shared criterion progress bars, the promotion history and paged attendance.
+shared criterion progress bars, the promotion history and paged attendance. When
+**Show more** fails, the visits already shown stay, with the failure and a retry
+under them.
+
+A read that fails while a page already holds its answer keeps it on screen: the
+week and an open class, the check-in code, and progress and attendance. The load
+error and its retry show only while there is nothing to show. On the check-in
+page a code held over such a failure isn't replaced until the confirmation's
+**Try again** reads it; after a replacement or creation of the member's own fails
+and the code can't be read again, the held code may be out of date, so the load
+error takes its place.
 
 After `pnpm build` and installing the pinned `e2e/`
 dependencies, run from the repository root:

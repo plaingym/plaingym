@@ -50,7 +50,8 @@ function PortalWaiversPage({ context, scope }: { context: PortalContext; scope: 
   if (!gym) return null;
   const name = (memberId: string) => { const person = people.data?.find(row => row.id === memberId); return person ? `${person.firstName} ${person.lastName}` : ''; };
   const date = (value: string) => dateLabel(value, gym.timezone), today = gymToday(gym.timezone);
-  const failed = people.isError || pending.isError || signed.isError;
+  // A read that fails over what is already held keeps it on screen without a load error.
+  const failed = [people, pending, signed].some(query => query.isError && !query.data);
   const settling = scope.settling && (!people.data || !pending.data || !signed.data);
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text('title')} description={text(payer ? 'descriptionPayer' : 'description')} />

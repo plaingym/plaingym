@@ -65,7 +65,7 @@ export function PortalHome({ client = portalClient }: { client?: PortalClient })
     <PageHeader title={text('welcome')} description={text('homeDescription')} />
     <div className="grid gap-4 sm:grid-cols-2">
       <PageSection className={card} title={text('nextClass')}>
-        {waiting(schedule) ? <LoadingState /> : schedule.isError ? <ErrorState onRetry={() => void schedule.refetch()} />
+        {waiting(schedule) ? <LoadingState /> : next === undefined ? <ErrorState onRetry={() => void schedule.refetch()} />
           : next ? <><p className="font-semibold">{next.name}</p><p>{instantLabel(next.startsAt)}</p>
             <ul className="text-sm text-muted-foreground">{next.bookings.filter(booking => booking.status === 'booked').flatMap(booking => {
               const name = members.data?.find(member => member.id === booking.memberId)?.name;
@@ -79,21 +79,22 @@ export function PortalHome({ client = portalClient }: { client?: PortalClient })
         <Button asChild><Link to="/portal/checkin">{text('showCode')}</Link></Button>
       </PageSection>
       <PageSection className={card} title={text('waiting')}>
-        {context.isError && !waiting(context) && <ErrorState onRetry={() => void context.refetch()} />}
+        {!context.data && !waiting(context) && <ErrorState onRetry={() => void context.refetch()} />}
         {(waiting(context) || (!!context.data && waiting(pending))) && <LoadingState />}
-        {pending.isError && !waiting(pending) ? <ErrorState onRetry={() => void pending.refetch()} /> : pending.data !== undefined && <p>{text(pending.data ? 'pendingWaivers' : 'noPendingWaivers', { count: formatCount(pending.data) })}</p>}
+        {pending.data !== undefined ? <p>{text(pending.data ? 'pendingWaivers' : 'noPendingWaivers', { count: formatCount(pending.data) })}</p>
+          : !waiting(pending) && <ErrorState onRetry={() => void pending.refetch()} />}
         <Button asChild variant="outline"><Link to="/portal/waivers">{text('viewWaivers')}</Link></Button>
         {payer && <>
-          {waiting(invoices) ? <LoadingState /> : invoices.isError ? <ErrorState onRetry={() => void invoices.refetch()} />
-            : <p>{text(invoices.data ? 'unpaidInvoices' : 'noUnpaidInvoices', { count: formatCount(invoices.data ?? 0) })}</p>}
+          {waiting(invoices) ? <LoadingState /> : invoices.data === undefined ? <ErrorState onRetry={() => void invoices.refetch()} />
+            : <p>{text(invoices.data ? 'unpaidInvoices' : 'noUnpaidInvoices', { count: formatCount(invoices.data) })}</p>}
           <Button asChild variant="outline"><Link to="/portal/billing">{text('viewInvoices')}</Link></Button>
         </>}
       </PageSection>
       {/* A member with no program that has ranks, as in a gym without ranks, is offered their progress page only. */}
       <PageSection className={card} title={text(progress.data?.programs.length ? 'rankProgress' : 'progress')}>
-        {waiting(members) ? <LoadingState /> : members.isError ? <ErrorState onRetry={() => void members.refetch()} /> : <>
-          <MemberPicker label={text('progressFor')} members={members.data ?? []} value={memberId} onChange={choose} />
-          {memberId && waiting(progress) ? <LoadingState /> : progress.isError ? <ErrorState onRetry={() => void progress.refetch()} />
+        {waiting(members) ? <LoadingState /> : !members.data ? <ErrorState onRetry={() => void members.refetch()} /> : <>
+          <MemberPicker label={text('progressFor')} members={members.data} value={memberId} onChange={choose} />
+          {memberId && waiting(progress) ? <LoadingState /> : progress.isError && !progress.data ? <ErrorState onRetry={() => void progress.refetch()} />
             : !progress.data?.programs.length ? <p>{text('attendanceHint')}</p>
               : <ul className="space-y-4">{progress.data.programs.map(program => <li key={program.id} className="space-y-2">
                 <h3 className="font-semibold">{program.name}</h3>

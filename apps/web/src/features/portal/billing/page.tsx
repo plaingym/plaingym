@@ -52,13 +52,16 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
   const hasCard = methods.data?.some(method => method.type === 'card');
   const bankDefault = !!methods.data?.some(method => method.isDefault && method.type !== 'card') || (!!methods.data?.length && !hasCard);
   const cardAction = bankDefault ? 'useCardInstead' : hasCard ? 'updateCard' : 'addCard';
+  // A read that failed over what is already held keeps it on screen, but nothing is paid or changed from it until a read works.
+  // A failed read of the login's role is told, with its retry, by `PortalRecovery`.
+  const invoicesStale = context.isError || invoices.isError, methodsStale = context.isError || methods.isError;
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text('title')} description={context.data ? text(payer ? 'description' : 'creditsDescription') : undefined} />
     {!context.data && (context.isPending || scope.settling ? <LoadingState /> : <ErrorState onRetry={() => void context.refetch()} />)}
     {context.data && <>
     {/* Payers see the card only when someone holds credits; for adult members it is the whole page. */}
-    {(!payer || credits.isError || !!credits.data?.length) && <PageSection title={text('credits')}>
-      {(credits.isPending || (!credits.data && scope.settling)) ? <LoadingState /> : credits.isError && <ErrorState onRetry={() => void credits.refetch()} />}
+    {(!payer || (!credits.data && credits.isError) || !!credits.data?.length) && <PageSection title={text('credits')}>
+      {(credits.isPending || (!credits.data && scope.settling)) ? <LoadingState /> : !credits.data && <ErrorState onRetry={() => void credits.refetch()} />}
       {credits.data?.length === 0 && <EmptyState title={text('noCredits')} />}
       {!!credits.data?.length && <StackedList>{credits.data.map(row => <StackedItem key={row.memberId} className="gap-1">
         <p className="min-w-0 font-semibold">{row.firstName} {row.lastName}</p>
@@ -71,7 +74,8 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
     {checkout.isPending && <Alert role="status">{text('redirecting')}</Alert>}
     {receipt && <Alert role="status">{text('receiptReady')} <a className="inline-flex min-h-11 items-center font-medium underline" href={receipt} target="_blank" rel="noreferrer">{text('openReceipt')}</a></Alert>}
     <PageSection title={text('invoices')}>
-      {(invoices.isPending || (!invoices.data && scope.settling)) ? <LoadingState /> : invoices.isError && <ErrorState onRetry={() => void invoices.refetch()} />}
+      {(invoices.isPending || (!invoices.data && scope.settling)) ? <LoadingState /> : !invoices.data ? <ErrorState onRetry={() => void invoices.refetch()} />
+        : invoices.isError && <ErrorState title={text('invoicesUnread')} message={text('invoicesUnreadHelp')} onRetry={() => void invoices.refetch()} />}
       {invoices.data?.data.length === 0 && <EmptyState title={text('noInvoices')} />}
       {!!invoices.data?.data.length && <StackedList>{invoices.data.data.map(row => <StackedItem key={row.id} className="gap-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -89,16 +93,17 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
             ? <p className="w-full text-sm" role="status">{text('zeroInvoice')}</p>
             : cardChargeIssue(row.amountCents, row.currency)
             ? <p className="w-full text-sm" role="status">{text('manualPayment')}</p>
-            : <Button disabled={checkout.isPending} onClick={() => checkout.mutate(row.id)}>{text('pay')}</Button>)}
-          {receipted.has(row.status) && row.paidAt && <Button variant="outline" disabled={download.isPending} onClick={() => download.mutate(row.id)}>{text('receipt')}</Button>}
+            : !invoicesStale && <Button disabled={checkout.isPending} onClick={() => checkout.mutate(row.id)}>{text('pay')}</Button>)}
+          {!invoicesStale && receipted.has(row.status) && row.paidAt && <Button variant="outline" disabled={download.isPending} onClick={() => download.mutate(row.id)}>{text('receipt')}</Button>}
         </div>
       </StackedItem>)}</StackedList>}
       {invoices.data && <Pager offset={offset} total={invoices.data.pagination.total} limit={pageSize} onChange={setOffset} previousLabel={text('previous')} nextLabel={text('next')}/>}
     </PageSection>
     <PageSection title={text('methods')} description={text('checkoutNote')}
-      actions={<Button variant="outline" disabled={checkout.isPending || !methods.isSuccess} onClick={() => checkout.mutate(null)}>{text(cardAction)}</Button>}>
-      {bankDefault && <p className="text-sm text-muted-foreground">{text('useCardInsteadNote')}</p>}
-      {(methods.isPending || (!methods.data && scope.settling)) ? <LoadingState /> : methods.isError && <ErrorState onRetry={() => void methods.refetch()} />}
+      actions={!(methods.data && methodsStale) && <Button variant="outline" disabled={checkout.isPending || !methods.isSuccess} onClick={() => checkout.mutate(null)}>{text(cardAction)}</Button>}>
+      {bankDefault && !methodsStale && <p className="text-sm text-muted-foreground">{text('useCardInsteadNote')}</p>}
+      {(methods.isPending || (!methods.data && scope.settling)) ? <LoadingState /> : !methods.data ? <ErrorState onRetry={() => void methods.refetch()} />
+        : methods.isError && <ErrorState title={text('methodsUnread')} message={text('methodsUnreadHelp')} onRetry={() => void methods.refetch()} />}
       {methods.data?.length === 0 && <EmptyState title={text('noMethods')} />}
       {!!methods.data?.length && <StackedList>{methods.data.map(method => <StackedItem key={method.id} className="flex-row flex-wrap items-center justify-between gap-2">
         <span className="min-w-0">{paymentMethodLabel(method, text)}
@@ -116,7 +121,7 @@ function InvoiceLines({ invoiceId, scope }: { invoiceId: string; scope: PortalSc
   const detail = useQuery({ queryKey: [...scope.key, 'billing', 'invoice', invoiceId], retryOnMount: false,
     queryFn: async () => scope.own(await scope.call(contracts.invoice, undefined, { invoiceId })).data });
   if (detail.isPending || (!detail.data && scope.settling)) return <LoadingState />;
-  if (detail.isError) return <ErrorState onRetry={() => void detail.refetch()} />;
+  if (!detail.data) return <ErrorState onRetry={() => void detail.refetch()} />;
   return <dl className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm">
     {detail.data.lines.map(line => <div key={line.id} className="flex flex-wrap justify-between gap-2">
       <dt className="min-w-0">{line.description}{line.quantity > 1 && <span className="text-muted-foreground"> · {text('quantity', { quantity: formatCount(line.quantity) })}</span>}</dt>

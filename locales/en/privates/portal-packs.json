@@ -10,6 +10,8 @@
   "member": "Packs for",
   "loading": "Loading private lesson packs…",
   "error": "We couldn't load private lesson packs. Please try again.",
+  "unread": "Private lesson packs couldn't be loaded again",
+  "unreadHelp": "Prices and credits may be out of date, so buying is hidden until this page loads.",
   "noMembers": "No members to show",
   "credits": "Private lesson credits",
   "noCredits": "No private lesson credits",

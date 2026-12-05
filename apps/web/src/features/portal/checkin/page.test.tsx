@@ -287,11 +287,17 @@ describe('portal check-in code', () => {
     await user.selectOptions(await screen.findByLabelText('Code for'), child);
     await user.click(await screen.findByRole('button', { name: 'Create a code' }));
     client.checkinCode.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const reads = client.checkinCode.mock.calls.length;
     refocus();
-    await screen.findByText("We couldn't load the check-in code. Please try again.");
+    await waitFor(() => expect(client.checkinCode).toHaveBeenCalledTimes(reads + 1));
+    // The cache tells the page on a later timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    expect(screen.getByText(inactive)).toBeDefined();
     let read!: () => void;
     client.checkinCode.mockImplementationOnce((memberId: string) => new Promise(resolve => { read = () => resolve(answer({ memberId, code: null, version: 1, revision: 4 })); }));
     await act(async () => fail(new TypeError('Failed to fetch')));
+    // The failed creation may have made a code, so the failed read now takes the section's place until it is read again.
+    await screen.findByText("We couldn't load the check-in code. Please try again.");
     await act(async () => read());
     await screen.findByText(inactive);
     expect(screen.getByRole('alert').textContent).toBe(createError);
@@ -609,26 +615,32 @@ describe('portal check-in code', () => {
     await screen.findByAltText('QR check-in code for Pat Parent');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Replace this code' }));
   });
-  // The dialog gives the focus back to the button that opened it.
-  const closedOnReplace = async () => {
+  /**
+   * Starts a first code's creation, leaving the focus on its button, and answers how to fail it. The read after it fails
+   * too, so the read's error takes the section's place.
+   */
+  const pendingCreation = async () => {
+    let fail!: (cause: unknown) => void;
+    client.regenerateCheckin.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
     const user = userEvent.setup(); page();
-    const opener = await screen.findByRole('button', { name: 'Replace this code' });
-    await user.click(opener);
-    await user.click(screen.getAllByRole('button', { name: 'Keep the current code' }).at(-1)!);
-    expect(document.activeElement).toBe(opener);
+    await user.selectOptions(await screen.findByLabelText('Code for'), child);
+    const create = await screen.findByRole('button', { name: 'Create a code' });
+    await user.click(create);
+    expect(document.activeElement).toBe(create);
     client.checkinCode.mockRejectedValueOnce(new ApiError(500, 'request_failed'));
+    return () => act(async () => fail(new TypeError('Failed to fetch')));
   };
   it("moves the focus to the page's retry when a failed read removes the focused button", async () => {
-    await closedOnReplace();
-    refocus();
+    const fail = await pendingCreation();
+    await fail();
     const retry = await screen.findByRole('button', { name: 'Try again' });
     await waitFor(() => expect(document.activeElement).toBe(retry));
   });
   it('leaves the focus on the member picker when a failed read replaces the section', async () => {
-    await closedOnReplace();
+    const fail = await pendingCreation();
     const picker = screen.getByLabelText('Code for');
     act(() => picker.focus());
-    refocus();
+    await fail();
     await screen.findByRole('button', { name: 'Try again' });
     expect(document.activeElement).toBe(picker);
   });
@@ -746,15 +758,11 @@ describe('portal check-in code', () => {
     await waitFor(() => expect(document.activeElement).toBe(replaceThis()));
   });
   it('leaves the focus on the body when a read fails after it was last outside the code', async () => {
-    page();
-    const button = await screen.findByRole('button', { name: 'Replace this code' });
-    act(() => button.focus());
-    act(() => button.blur());
+    const fail = await pendingCreation();
     const picker = screen.getByLabelText('Code for');
     act(() => picker.focus());
     act(() => picker.blur());
-    client.checkinCode.mockRejectedValueOnce(new ApiError(500, 'request_failed'));
-    refocus();
+    await fail();
     await screen.findByRole('button', { name: 'Try again' });
     // The view's effects have run once this settles.
     await act(async () => undefined);
@@ -768,11 +776,10 @@ describe('portal check-in code', () => {
   it("puts the focus on the page's retry once a household move that hid the failed read ends", async () => {
     let finish!: () => void;
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = () => resolve(new Response(null, { status: 503 })); })));
-    const user = userEvent.setup(); page();
-    await user.click(await screen.findByRole('button', { name: 'Replace this code' }));
-    await user.click(keep());
-    client.checkinCode.mockImplementationOnce(async (memberId: string) => answer({ memberId, code, version: 1, revision: 4 }, 'other'));
-    refocus();
+    const fail = await pendingCreation();
+    client.checkinCode.mockReset();
+    client.checkinCode.mockImplementationOnce(async (memberId: string) => answer({ memberId, code: null, version: 1, revision: 4 }, 'other'));
+    await fail();
     // The page is hidden and inert while the household moves, and a browser gives nothing inside it the focus.
     // A hidden button has no accessible name, so it is found by its text.
     const retry = (await screen.findByText('Try again')).closest('button')!;
@@ -782,5 +789,60 @@ describe('portal check-in code', () => {
     await act(async () => finish());
     await waitFor(() => expect(retry.closest('[inert]')).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+  });
+});
+
+describe('portal check-in code when a read fails while the code is held', () => {
+  const refocus = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  /** Reads the code again in the background, failing, and waits for the page to be told. */
+  const failRead = async () => {
+    const reads = client.checkinCode.mock.calls.length;
+    client.checkinCode.mockRejectedValueOnce(new ApiError(500, 'request_failed'));
+    refocus();
+    await waitFor(() => expect(client.checkinCode).toHaveBeenCalledTimes(reads + 1));
+    // The cache tells the page on a later timer.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+  };
+  const loadError = "We couldn't load the check-in code. Please try again.";
+  it('keeps the code on screen, and holds a replacement until the dialog\'s retry reads it', async () => {
+    const user = userEvent.setup(); page();
+    await screen.findByAltText('QR check-in code for Pat Parent');
+    await failRead();
+    expect(screen.getByAltText('QR check-in code for Pat Parent')).toBeDefined();
+    expect(screen.queryByText(loadError)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Replace this code' }));
+    expect(replace().disabled).toBe(true);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(waiting)).toBeDefined();
+    await user.click(dialog.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(replace().disabled).toBe(false));
+    expect(client.regenerateCheckin).not.toHaveBeenCalled();
+  });
+  it('lets a first code be asked for, and stops trusting the held answer once that is refused', async () => {
+    client.regenerateCheckin.mockRejectedValueOnce(new ApiError(409, 'request_failed'));
+    const user = userEvent.setup(); page();
+    await user.selectOptions(await screen.findByLabelText('Code for'), child);
+    await screen.findByText(inactive);
+    await failRead();
+    expect(screen.getByText(inactive)).toBeDefined();
+    client.checkinCode.mockRejectedValueOnce(new ApiError(500, 'request_failed'));
+    await user.click(screen.getByRole('button', { name: 'Create a code' }));
+    expect(client.regenerateCheckin).toHaveBeenCalledExactlyOnceWith(child, 4, 'household');
+    await screen.findByText(loadError);
+    expect(screen.queryByText(inactive)).toBeNull();
+  });
+  it('keeps a told refusal and the code read after it', async () => {
+    client.regenerateCheckin.mockRejectedValueOnce(new ApiError(409, 'request_failed'));
+    const user = userEvent.setup(); page();
+    await user.click(await screen.findByRole('button', { name: 'Replace this code' }));
+    await user.click(replace());
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(conflict));
+    await user.click(screen.getAllByRole('button', { name: 'Keep the current code' }).at(-1)!);
+    await waitFor(() => expect(screen.getByAltText('QR check-in code for Pat Parent')).toBeDefined());
+    await failRead();
+    expect(screen.getByAltText('QR check-in code for Pat Parent')).toBeDefined();
+    expect(screen.getByRole('alert').textContent).toBe(conflict);
+    expect(screen.queryByText(loadError)).toBeNull();
   });
 });

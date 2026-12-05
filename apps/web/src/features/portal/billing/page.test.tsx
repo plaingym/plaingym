@@ -170,6 +170,73 @@ it.each(['2026-03-09T07:00:00Z', '2026-11-02T08:00:00Z'])('names the last usable
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'America/Los_Angeles' }).format(new Date(Date.parse(soonestExpiry) - 1));
   expect(await screen.findByText('Next credits expire: use by ' + date)).toBeDefined();
 });
+const open: PortalInvoice = { id: id(20), number: 42, kind: 'one_off', status: 'open', amountCents: 5000, currency: 'USD', dueOn: '2026-11-01', paidAt: null };
+const paid: PortalInvoice = { ...open, id: id(21), number: 41, status: 'paid', paidAt: '2026-10-01T10:00:00Z' };
+const billingKey = ['portal', gymId, userId, 'household', householdId, 'billing'];
+/** Fails every read of one query while it holds its data, and answers how to let the reads work again. */
+async function failRead(f: ReturnType<typeof mount>, queryKey: unknown[], path: string) {
+  const answer = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async input => String(input).startsWith(path) ? new Response(null, { status: 503 }) : answer(input));
+  await act(() => f.cache.invalidateQueries({ queryKey }));
+  expect(f.cache.getQueryCache().findAll({ queryKey })[0]!.state).toMatchObject({ status: 'error' });
+  expect(f.cache.getQueryData(f.cache.getQueryCache().findAll({ queryKey })[0]!.queryKey)).toBeDefined();
+  // The cache tells the page on a later timer.
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+  return () => f.fetcher.mockImplementation(answer);
+}
+const moneyButtons = () => screen.queryAllByRole('button', { name: /^(Pay now|Download receipt|Update card|Add a card|Use a card instead)$/ });
+
+it('keeps the invoices when their read fails while held, and offers no payment or receipt until a read works', async () => {
+  const f = mount({ data: [], invoices: [open, paid], methods: [card] });
+  await screen.findByRole('button', { name: 'Pay now' });
+  await screen.findByRole('button', { name: 'Update card' });
+  const works = await failRead(f, [...billingKey, 'invoices'], '/api/portal/invoices?');
+  expect(screen.getByText('Invoice #42')).toBeDefined();
+  expect(screen.getByText("Your invoices couldn't be loaded again")).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Pay now' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Download receipt' })).toBeNull();
+  // The cards were not read again, so their action stays.
+  expect(screen.getByRole('button', { name: 'Update card' })).toBeDefined();
+  works();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Pay now' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Download receipt' })).toBeDefined();
+  expect(screen.queryByText("Your invoices couldn't be loaded again")).toBeNull();
+});
+
+it('keeps the payment methods when their read fails while held, and offers no card change until a read works', async () => {
+  const f = mount({ data: [], methods: [bank] });
+  await screen.findByRole('button', { name: 'Use a card instead' });
+  const works = await failRead(f, [...billingKey, 'cards'], '/api/portal/payment-methods');
+  expect(screen.getByText('Bank account ending 6789')).toBeDefined();
+  expect(screen.getByText("Your payment methods couldn't be loaded again")).toBeDefined();
+  expect(moneyButtons()).toHaveLength(0);
+  expect(screen.queryByText(bankNote)).toBeNull();
+  works();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Use a card instead' })).toBeDefined();
+});
+
+it('offers no money action while the role could not be read again', async () => {
+  const f = mount({ data: [], invoices: [open], methods: [card] });
+  await screen.findByRole('button', { name: 'Pay now' });
+  await screen.findByRole('button', { name: 'Update card' });
+  const works = await failRead(f, ['portal', gymId, userId, 'household', householdId, 'context'], '/api/portal/context');
+  expect(screen.getByText('Invoice #42')).toBeDefined();
+  expect(moneyButtons()).toHaveLength(0);
+  works();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Pay now' })).toBeDefined();
+});
+
+it('keeps the class credits when their read fails while held', async () => {
+  const f = mount();
+  await screen.findByText('1,200 classes left');
+  await failRead(f, [...billingKey, 'credits'], '/api/portal/credits');
+  expect(screen.getByText('1,200 classes left')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
 it('uses the current context role while the household list still caches a payer role', async () => {
   const f = mount({ role: 'member' });
   f.cache.setQueryData(portalHouseholdsKey(portalLoginKey(gymId, userId)), { current: householdId, households: [{ householdId, name: 'Rivera', role: 'payer' }] });

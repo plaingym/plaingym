@@ -34,5 +34,7 @@
   "conflict": "This lesson couldn't be booked. Pick another time.",
   "error": "Something went wrong. Try again.",
   "loadError": "The private lessons couldn't be loaded.",
+  "unread": "The lesson times and prices couldn't be loaded again",
+  "unreadHelp": "They may be out of date, so booking is hidden until they load. What you chose is kept.",
   "retry": "Try again"
 }

@@ -176,6 +176,8 @@
   "failures.close": "Fechar",
   "failures.working": "Dispensando…",
   "failures.dismissFailed": "Não foi possível dispensar. Atualize e tente de novo.",
+  "failures.unread": "Não foi possível recarregar as cobranças com falha",
+  "failures.unreadHelp": "A lista pode estar desatualizada, então os botões de dispensar ficam ocultos até ela carregar.",
   "acknowledge": "Reconhecer falhas",
   "acknowledgeTitle": "Reconhecer tarefas com falha",
   "acknowledgeHelp": "Isso tira de Tarefas em segundo plano exatamente as falhas contadas aqui, e não muda nada se esse conjunto mudou desde que a página foi lida. Não executa as tarefas de novo nem desfaz nada do que fizeram. Falhas posteriores voltam a aparecer.",

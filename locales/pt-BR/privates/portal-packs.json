@@ -10,6 +10,8 @@
   "member": "Pacotes para",
   "loading": "Carregando pacotes de aulas particulares…",
   "error": "Não foi possível carregar os pacotes de aulas particulares. Tente de novo.",
+  "unread": "Não foi possível recarregar os pacotes de aulas particulares",
+  "unreadHelp": "Os preços e os créditos podem estar desatualizados, então a compra fica oculta até esta página carregar.",
   "noMembers": "Nenhum aluno para mostrar",
   "credits": "Créditos de aula particular",
   "noCredits": "Nenhum crédito de aula particular",

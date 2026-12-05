@@ -28,6 +28,13 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
   // The members whose code is being read again after a replacement or a creation failed.
   const [rereading, setRereading] = useState<ReadonlySet<string>>(() => new Set());
   const waiting = rereading.has(memberId);
+  // The members whose held code may be out of date because their own replacement or creation failed, until a read answers.
+  const [doubted, setDoubted] = useState<ReadonlySet<string>>(() => new Set());
+  const doubt = doubted.has(memberId);
+  if (doubt && !waiting && code.isSuccess) setDoubted(current => { const next = new Set(current); next.delete(memberId); return next; });
+  // The read's error takes the section's place when there is no code to keep, or the one held can't be trusted. A background
+  // read that fails keeps the code on screen.
+  const replaced = code.isError && (!code.data || doubt);
   const locked = useRef(false), selected = useRef(memberId);
   selected.current = memberId;
   // A failure is told only on its own member's page. It is cleared during the render that moves to another one, so that it is
@@ -38,7 +45,7 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
   // re-read has failed too and the read's own error replaces the section, so a later read that answers never brings it back
   // or gives it the focus. It is kept while that re-read is still to answer (the read in error may be one made while the
   // request was being sent), and while the dialog is open, which has its own "Try again".
-  if (error && !waiting && code.isError && confirming !== memberId) setError('');
+  if (error && !waiting && replaced && confirming !== memberId) setError('');
   // The page can move to another member by itself, when a list read drops the chosen one. The confirmation closes then; while
   // a replacement is being sent, it waits for the answer.
   useEffect(() => { if (confirming !== null && confirming !== memberId && !busy) setConfirming(null); }, [confirming, memberId, busy]);
@@ -52,16 +59,16 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
   }, [error, waiting, code.data?.code]);
   const errorState = useRef<HTMLDivElement>(null), dismissed = useRef(false);
   const dismiss = () => { dismissed.current = true; setConfirming(null); };
-  // A read that failed while the dialog was open replaced the section, so the button that opened it is gone. The focus goes
-  // to the page's retry while the read is still in error, and to the section's new button once it has answered.
+  // A read's error that replaced the section while the dialog was open took the button that opened it. The focus goes to
+  // the page's retry while the error is shown, and to the section's new button once the read has answered.
   useEffect(() => {
     if (confirming !== null || !dismissed.current) return;
     dismissed.current = false;
     if (document.activeElement !== document.body) return;
-    if (code.isError) errorState.current?.querySelector('button')?.focus();
+    if (replaced) errorState.current?.querySelector('button')?.focus();
     else action.current?.focus();
   }, [confirming]);
-  const view = code.isPending || (!code.data && scope.settling) ? 'loading' : code.isError ? 'error' : 'section';
+  const view = code.isPending || (!code.data && scope.settling) ? 'loading' : replaced ? 'error' : 'section';
   // Whether the focus was last inside the loading, error or section view. When one view replaces another and takes the
   // focused control with it, the new view's button takes the focus.
   const held = useRef(false);
@@ -97,7 +104,8 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
     if (confirming !== null && code.isError && !code.isFetching && document.activeElement === document.body) retry.current?.focus();
   }, [code.isError, code.isFetching]);
   async function regenerate() {
-    if (!code.data || code.isError || rereading.has(memberId) || locked.current) return;
+    // A code held over a failed read isn't replaced. A first one may be asked for: the server refuses a stale revision.
+    if (!code.data || (code.isError && !!code.data.code) || replaced || rereading.has(memberId) || locked.current) return;
     const id = memberId, creating = !code.data.code;
     locked.current = true; setBusy(true); setError('');
     try {
@@ -127,6 +135,7 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
       // A stale revision must be read again before another attempt for this member. The read waits while offline, so only that
       // attempt waits for it: the dialog can be closed meanwhile. A read that fails leaves the query in error, which also waits.
       setRereading(current => new Set(current).add(id));
+      setDoubted(current => new Set(current).add(id));
       // A read already in flight may have been served before the change, so it isn't joined.
       void cache.cancelQueries({ queryKey: [...scope.key, 'checkin-code', id], exact: true }).then(() => code.refetch())
         .finally(() => setRereading(current => { const next = new Set(current); next.delete(id); return next; }));
@@ -134,9 +143,10 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
   }
   if (!members.data) return members.isPending || scope.settling ? <LoadingState /> : <ErrorState message={text('error')} onRetry={() => void members.refetch()} />;
   const active = code.data?.code;
-  // Until the code has been read again, no message may say the latest one is shown.
+  // A replacement waits while the code is being read again, and while its last read failed.
   const unread = waiting || code.isError;
-  const errorText = error && text(error === 'conflict' && unread ? 'conflictReading' : error);
+  // Until the code has been read again after a refusal, no message may say the latest one is shown.
+  const errorText = error && text(error === 'conflict' && (waiting || replaced) ? 'conflictReading' : error);
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text('title')} description={text('description')} />
     <MemberPicker label={text('member')} members={members.data} value={memberId} onChange={id => { setError(''); setConfirming(null); choose(id); }} />
@@ -157,7 +167,7 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
     {confirming !== null && confirming === memberId && <Dialog title={text('confirmTitle')} closeLabel={text('keep')} onClose={dismiss} dismissible={!busy}>
       <div className="space-y-4"><p>{text('confirmBody')}</p>{error && <Alert variant="error" focusOnReveal role="alert">{errorText}</Alert>}
         {unread && <p className="text-sm text-muted-foreground">{text('waiting')}</p>}
-        {/* The dialog covers the page's own retry. */}
+        {/* The dialog covers the page, and a read that failed over a held code offers no retry there. */}
         {code.isError && <Button ref={retry} variant="outline" className="w-full sm:w-auto" disabled={code.isFetching} onClick={() => void code.refetch()}>{text('retry')}</Button>}
         <div className="flex flex-col gap-3 sm:flex-row"><Button disabled={busy || unread} onClick={() => void regenerate()}>{text(busy ? 'saving' : 'confirm')}</Button>
           <Button ref={keep} variant="outline" disabled={busy} onClick={dismiss}>{text('keep')}</Button></div></div>

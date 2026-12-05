@@ -9,6 +9,7 @@ import { calendarDateLabel } from '../../lib/instant.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { ErrorState } from '../../components/ui/states.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('health/status:failures.' + key, values);
 /**
@@ -52,20 +53,27 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
   const { reset } = dismiss;
   useEffect(() => { if (!reporting) { reset(); setConfirming(null); } }, [reporting, reset]);
   if (!reporting) return null;
-  if (query.isError) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
   if (query.isPending) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
-  if (!reports.length) return null;
+  if (!query.data) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
+  // A read that failed over a list already held keeps the list, but nothing is dismissed from it until a read works.
+  const stale = query.isError;
+  if (!reports.length && !stale) return null;
+  // Stacked at every width: a tile's column is too narrow for the notice and its retry side by side.
+  const unread = stale && <ErrorState title={label('unread')} message={label('unreadHelp')} onRetry={() => void query.refetch()} className="sm:flex-col sm:items-stretch" />;
+  // A dismissal already being sent keeps its button, so its progress stays on screen.
+  const actions = !stale || dismiss.isPending;
   return <section aria-label={label('title')} className="mt-4 space-y-3 border-t border-border pt-4">
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <h3 className="font-medium">{label('title')}</h3>
-      <Button variant="outline" className="w-full sm:w-auto" disabled={dismiss.isPending} onClick={() => { dismiss.reset(); setConfirming(reports.map((report) => report.runId)); }}>{label('dismissAll')}</Button>
+      {actions && <Button variant="outline" className="w-full sm:w-auto" disabled={dismiss.isPending} onClick={() => { dismiss.reset(); setConfirming(reports.map((report) => report.runId)); }}>{label('dismissAll')}</Button>}
     </div>
+    {!confirming && unread}
     {dismiss.isError && !confirming && <Alert variant="error" focusOnReveal>{label('dismissFailed')}</Alert>}
     <ul className="space-y-3">{reports.map((report) => <li key={report.runId} className="space-y-2 rounded-md border border-border p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm font-medium">{label('run', { day: calendarDateLabel(report.day) })}</p>
-        <Button variant="outline" size="sm" className="w-full sm:w-auto" aria-label={label('dismissReport', { day: calendarDateLabel(report.day) })}
-          disabled={dismiss.isPending} onClick={() => dismiss.mutate(report.runId)}>{label('dismiss')}</Button>
+        {actions && <Button variant="outline" size="sm" className="w-full sm:w-auto" aria-label={label('dismissReport', { day: calendarDateLabel(report.day) })}
+          disabled={dismiss.isPending} onClick={() => dismiss.mutate(report.runId)}>{label('dismiss')}</Button>}
       </div>
       <ul className="space-y-1 text-sm">{report.failures.map((failure) => <li key={failure.invoiceId} className="flex flex-wrap justify-between gap-x-3 gap-y-1">
         <span>{failure.number === null ? label('invoiceUnnumbered') : label('invoice', { number: failure.number })}</span>
@@ -75,8 +83,10 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
     {confirming && <Dialog title={label('confirmTitle')} closeLabel={label('close')} onClose={closeConfirm} dismissible={!dismiss.isPending}>
       <div className="space-y-4"><p>{label('confirmHelp')}</p>
         {dismiss.isError && <Alert variant="error" focusOnReveal>{label('dismissFailed')}</Alert>}
+        {/* The dialog covers the list's own retry. */}
+        {unread}
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button disabled={dismiss.isPending} onClick={() => dismiss.mutate(confirming)}>{label(dismiss.isPending ? 'working' : 'confirm')}</Button>
+          {actions && <Button disabled={dismiss.isPending} onClick={() => dismiss.mutate(confirming)}>{label(dismiss.isPending ? 'working' : 'confirm')}</Button>}
           <Button variant="outline" disabled={dismiss.isPending} onClick={closeConfirm}>{label('cancel')}</Button></div></div>
     </Dialog>}
   </section>;

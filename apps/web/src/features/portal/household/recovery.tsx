@@ -8,7 +8,7 @@ import { ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { t } from '../../../lib/i18n.js';
 import { clearPortalRecoveryNotice, usePortalHouseholdKey, usePortalLogin, usePortalRecoveryNotice } from './api.js';
 
-/** A failed refetch of a read pages keep showing from cache and have no failure state for. Every other read shows its own. */
+/** A failed refetch of a read that many pages are built on, told here once. Any other read's page says what it needs to itself. */
 function refetchFailed(query: Query) {
   const [area, part] = query.queryKey.slice(5);
   return (area === 'context' || area === 'act-for' || (area === 'household' && part === 'details'))

@@ -10,6 +10,7 @@ import { parseResponse } from '../../lib/response.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { ErrorState } from '../../components/ui/states.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('health/effect-failures:' + key, values);
 function elapsed(at: string) {
@@ -38,23 +39,30 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
   useEffect(() => { if (!reporting && !mutation.isPending) { reset(); setConfirming(null); } }, [reporting, mutation.isPending, reset]);
   const close = () => { reset(); setConfirming(null); };
   if (!reporting && !mutation.isPending) return null;
-  if (query.isError && !confirming) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
   if (query.isPending) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
+  if (!query.data) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
+  // A read that failed over a list already held keeps the list, but nothing is retried or dismissed from it until a read works.
+  const stale = query.isError;
   // The tile and the list refresh separately: a stale error tile shows nothing rather than an empty heading.
-  if (!query.data?.length && !confirming) return null;
+  if (!query.data.length && !confirming && !stale) return null;
+  // Stacked at every width: a tile's column is too narrow for the notice and its retry side by side.
+  const unread = stale && <ErrorState title={label('unread')} message={label('unreadHelp')} onRetry={() => void query.refetch()} className="sm:flex-col sm:items-stretch" />;
+  // An action already being sent keeps its buttons, so its progress stays on screen.
+  const actions = !stale || mutation.isPending;
   const time = (effect: ExhaustedEffect) => label('exhaustedAgo', { age: elapsed(effect.exhaustedAt), at: instantLabel(effect.exhaustedAt, timezone) });
   return <section aria-label={label('title')} className="mt-4 space-y-3 border-t border-border pt-4">
     <h3 className="font-medium">{label('title')}</h3>
-    <ul className="space-y-3">{(query.data ?? []).map(effect => <li key={effect.effectId} className="min-w-0 space-y-2 rounded-md border border-border p-3">
+    {!confirming && unread}
+    <ul className="space-y-3">{query.data.map(effect => <li key={effect.effectId} className="min-w-0 space-y-2 rounded-md border border-border p-3">
       <a className="inline-flex min-h-11 items-center break-all underline" href={'/admin/billing/invoices/' + effect.invoiceId}>
         {effect.number === null ? label('invoiceUnnumbered') : label('invoice', { number: effect.number })}</a>
       <p className="text-sm font-medium">{label('kind.' + effect.kind)}</p>
       {effect.refund && <p className="text-sm">{label('amount', { amount: formatMinorUnits(effect.refund.amountCents, effect.refund.currency, displayLocale()) })}</p>}
       <p className="text-sm text-muted-foreground"><time dateTime={effect.exhaustedAt}>{time(effect)}</time></p>
-      <div className="flex flex-col gap-2 sm:flex-row">
+      {actions && <div className="flex flex-col gap-2 sm:flex-row">
         <Button variant="outline" disabled={mutation.isPending} onClick={() => { reset(); setConfirming({ action: 'retry', effect }); }}>{label('retry')}</Button>
         <Button variant="outline" disabled={mutation.isPending} onClick={() => { reset(); setConfirming({ action: 'dismiss', effect }); }}>{label('dismiss')}</Button>
-      </div>
+      </div>}
     </li>)}</ul>
     {confirming && <Dialog title={label(confirming.action + 'Title')} closeLabel={label('close')} onClose={close} dismissible={!mutation.isPending}>
       <div className="space-y-4">
@@ -64,8 +72,10 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
           { amount: confirming.effect.refund ? formatMinorUnits(confirming.effect.refund.amountCents, confirming.effect.refund.currency, displayLocale()) : '' })}</p>
         {confirming.action === 'retry' && <p>{label('recoveryBudget')}</p>}
         {mutation.isError && <Alert variant="error" focusOnReveal>{label('actionFailed')}</Alert>}
+        {/* The dialog covers the list's own retry. */}
+        {unread}
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Button disabled={mutation.isPending} onClick={() => mutation.mutate(confirming)}>{label(mutation.isPending ? 'working' : confirming.action)}</Button>
+          {actions && <Button disabled={mutation.isPending} onClick={() => mutation.mutate(confirming)}>{label(mutation.isPending ? 'working' : confirming.action)}</Button>}
           <Button variant="outline" disabled={mutation.isPending} onClick={close}>{label('cancel')}</Button>
         </div>
       </div>
