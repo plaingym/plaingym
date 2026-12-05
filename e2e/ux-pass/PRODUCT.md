@@ -14,6 +14,8 @@ Keep `E2E_LOOPBACK` when running beside other stacks. The command reuses the UX
 pass's Compose install, sandbox fixture, seed, sign-ins, screen inventory and
 settling helper. It runs only the product project and refuses CI execution.
 `E2E_IMAGE` can reuse an image built from the source being captured.
+`--flavour <id>` captures another demo flavour's screens (**Another flavour's
+screenshots**, below). Without it, the run refreshes the product page's committed set.
 
 `product.mjs` sets `CAPTURE_CLOCK_INSTANT` to the most recent Monday 12:00 UTC
 at or before the run starts, so the sample week looks the same on every refresh.
@@ -25,8 +27,8 @@ shim is mounted, never included in the app image. No production clock or setting
 changes. The capture overlay refuses a missing or unparsable `CAPTURE_CLOCK_INSTANT`
 before any image build.
 
-`node --test e2e/ux-pass/product.test.mjs` checks the instant, the clock shim and
-the overlay's check without Docker; Repo compliance runs it on every push.
+`node --test e2e/ux-pass/product.test.mjs` checks the instant, the clock shim, the
+`--flavour` option and the overlay without Docker; Repo compliance runs it on every push.
 
 The eleven screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
 in light and dark. Portal and waiver screens are 390×844, kiosk 768×900, the gym
@@ -55,8 +57,28 @@ unique capture image unless `E2E_IMAGE` supplied it. Cleanup has a two-minute ti
 An interrupted process may need its `plaingym-e2e-<id>` resources removed manually;
 never remove another run's resources.
 
-For manual page review without Docker, install Chromium, Firefox and WebKit under
-`e2e`, then run from the repository root:
+## Another flavour's screenshots
+
+```sh
+node e2e/ux-pass/product.mjs --flavour judo
+```
+
+This captures the same screens from a sample gym of that demo flavour (the flavours are
+described in `apps/server/src/demo/README.md`). The capture's demo runs only that flavour
+(`DEMO_FLAVOURS`), and the pictures come from a private copy of it, seeded as its
+showcase is. A flavour without ranks has no `ranks` screen, so its set has ten.
+
+Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,
+`screenshots.json` and `product-capture.json` (sizes). The committed
+`apps/server/src/demo/screenshots/`, `screenshots.json` and the root `README.md` stay as
+they are. A complete run removes that folder's obsolete captures. The clock, the checks
+on each picture, the size limit and the cleanup above are the same. An unknown or missing
+id is refused with the list of flavours, and any other argument with the usage line,
+before anything is built.
+
+## Manual page review without Docker
+
+Install Chromium, Firefox and WebKit under `e2e`, then run from the repository root:
 
 ```sh
 pnpm --filter @plaingym/server exec tsx ../web/src/features/demo/product.browser-check.mjs

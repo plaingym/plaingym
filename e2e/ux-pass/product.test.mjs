@@ -1,13 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { productOverlay } from './product-stack.mjs';
-import { captureClockInstant } from './product.mjs';
+import { captureClockInstant, captureFlavour, flavourIds } from './product.mjs';
+
+test('the flavours are the seed folder\'s flavour files', () => {
+  const ids = flavourIds();
+  for (const id of ['bjj', 'judo']) assert.ok(ids.includes(id), id);
+  for (const id of ['index', 'types', 'flavours.gen']) assert.ok(!ids.includes(id), id);
+  assert.ok(ids.every(id => !id.includes('.')));
+  // A file that exports no flavour is no flavour: the list would offer an id the demo refuses once the image is built.
+  const folder = new URL('../../apps/server/src/demo/seed/flavours/', import.meta.url);
+  for (const id of ids) assert.match(readFileSync(new URL(`${id}.ts`, folder), 'utf8'), /^export const flavour\b/m, id);
+});
+
+test('the capture takes no argument or one known flavour', () => {
+  assert.equal(captureFlavour([]), undefined);
+  assert.equal(captureFlavour(['--flavour', 'judo']), 'judo');
+});
+
+test('an unknown or missing flavour is refused with the list', () => {
+  const list = `Known flavours: ${flavourIds().join(', ')}`;
+  for (const args of [['--flavour', 'nope'], ['--flavour', '../judo'], ['--flavour']]) {
+    assert.throws(() => captureFlavour(args), error => error.message.includes(list), args.join(' '));
+  }
+});
+
+test('any other argument is refused', () => {
+  for (const args of [['--flavor', 'judo'], ['judo'], ['--flavour', 'judo', 'karate']]) {
+    assert.throws(() => captureFlavour(args), /Usage:/, args.join(' '));
+  }
+});
+
+test('the command exits with the list for an unknown flavour', () => {
+  // CI stays set, so a flavour wrongly accepted here is refused as a CI capture and never starts a build.
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./product.mjs', import.meta.url)), '--flavour', 'nope'],
+    { env: { ...process.env, CI: 'true' }, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unknown demo flavour "nope"\. Known flavours: bjj, /);
+});
 
 for (const [now, instant] of [
   ['2026-11-25T08:00:00Z', '2026-11-23T12:00:00.000Z'], // Wednesday
@@ -41,13 +78,15 @@ test('the clock shim freezes Date at the instant', () => {
  * capture's file is left alone, then restores the environment.
  */
 async function withOverlayEnv(instant, run) {
-  const saved = { CI: process.env.CI, CAPTURE_CLOCK_INSTANT: process.env.CAPTURE_CLOCK_INSTANT };
+  const saved = { CI: process.env.CI, CAPTURE_CLOCK_INSTANT: process.env.CAPTURE_CLOCK_INSTANT,
+    CAPTURE_FLAVOUR: process.env.CAPTURE_FLAVOUR };
   const set = (name, value) => {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   };
   set('CI', undefined);
   set('CAPTURE_CLOCK_INSTANT', instant);
+  set('CAPTURE_FLAVOUR', undefined);
   let dir;
   try {
     dir = await mkdtemp(join(tmpdir(), 'product-overlay-'));
@@ -73,6 +112,17 @@ test('the overlay writes its file for an ISO instant', async () => {
     assert.equal(existsSync(path), true);
   });
 });
+
+for (const flavour of [undefined, '', 'judo']) {
+  test(`the overlay's demo runs ${flavour || 'its own flavours'} for ${JSON.stringify(flavour) ?? 'no flavour'}`, async () => {
+    await withOverlayEnv('2026-11-23T12:00:00.000Z', async path => {
+      if (flavour !== undefined) process.env.CAPTURE_FLAVOUR = flavour;
+      await productOverlay(path);
+      const { environment } = JSON.parse(await readFile(path, 'utf8')).services.demo;
+      assert.equal(environment.DEMO_FLAVOURS, flavour || undefined);
+    });
+  });
+}
 
 for (const instant of [undefined, '', 'next Monday']) {
   test(`the clock shim refuses ${JSON.stringify(instant) ?? 'a missing instant'}`, () => {

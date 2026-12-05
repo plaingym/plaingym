@@ -9,7 +9,9 @@ export async function productOverlay(path = fileURLToPath(new URL('../coverage/p
   await writeFile(path, JSON.stringify({ services: { demo: {
     // Two ready copies satisfy the shared fixture without needing a later scheduler tick under frozen time.
     environment: { NODE_OPTIONS: '--max-old-space-size=256 --import=/capture-clock.mjs', DEMO_POOL_SIZE: '2',
-      CAPTURE_CLOCK_INSTANT: process.env.CAPTURE_CLOCK_INSTANT },
+      CAPTURE_CLOCK_INSTANT: process.env.CAPTURE_CLOCK_INSTANT,
+      // A named flavour is the only one the capture's demo runs, so its showcase and copies are of that flavour.
+      ...(process.env.CAPTURE_FLAVOUR ? { DEMO_FLAVOURS: process.env.CAPTURE_FLAVOUR } : {}) },
     volumes: [{ type: 'bind', source: fileURLToPath(new URL('./product-clock.mjs', import.meta.url)), target: '/capture-clock.mjs', read_only: true }],
   } } }));
   return path;

@@ -7,14 +7,25 @@ import { adminScreens } from './screens.js';
 import type { Page } from '@playwright/test';
 
 test.skip(process.env.DEMO_CAPTURE !== '1' || !!process.env.CI, 'Manual product screenshot capture only');
-const root = new URL('../../apps/server/src/demo/', import.meta.url);
-const destination = new URL('screenshots/', root);
+// Set by product.mjs: the demo flavour `--flavour` names, else empty.
+const flavour = process.env.CAPTURE_FLAVOUR || undefined;
+// The product page's set is committed; a named flavour's set stays in the git-ignored coverage folder.
+const root = new URL(flavour ? `../coverage/product/${flavour}/` : '../../apps/server/src/demo/', import.meta.url);
+const destination = flavour ? root : new URL('screenshots/', root);
+const evidenceFile = flavour ? new URL('product-capture.json', root) : new URL('../coverage/product-capture.json', import.meta.url);
 // Set by product.mjs, which also freezes the demo container's clock at it.
 const fixedTime = new Date(process.env.CAPTURE_CLOCK_INSTANT ?? '');
 
-test('capture eleven seeded product screens in both themes and densities', async ({ browser, sandboxes }) => {
+test('capture the seeded product screens in both themes and densities', async ({ browser, sandboxes }) => {
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
+  let keys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'];
+  if (flavour) {
+    const seeded = (await owner.json<{ data: { flavour: string; ranks: boolean } }>('/api/demo/flavours')).data;
+    expect(seeded.flavour).toBe(flavour);
+    // A gym without ranks has no promotion screen to picture.
+    if (!seeded.ranks) keys = keys.filter(key => key !== 'ranks');
+  }
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
   const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
   expect(member).toBeDefined();
@@ -38,7 +49,7 @@ test('capture eleven seeded product screens in both themes and densities', async
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
   }, png.toString('base64')));
   try {
-    for (const key of ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server']) {
+    for (const key of keys) {
       // The Health overview excludes variable host disk/version details below its first row.
       const viewport = ['portal', 'waivers'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
         : { width: 1280, height: key === 'server' ? 490 : key === 'displays' ? 720 : 900 };
@@ -96,7 +107,7 @@ test('capture eleven seeded product screens in both themes and densities', async
     // Remove only obsolete product captures, after the complete manifest has been written successfully.
     const keep = new Set(evidence.map(row => row.file));
     for (const file of await readdir(destination)) if (/^[a-z]+-(light|dark)-[12]x-[a-f0-9]{16}\.webp$/.test(file) && !keep.has(file)) await unlink(new URL(file, destination));
-    await writeFile(new URL('../coverage/product-capture.json', import.meta.url), JSON.stringify({ fixedTime, shots: evidence }, null, 2) + '\n');
+    await writeFile(evidenceFile, JSON.stringify({ fixedTime, shots: evidence }, null, 2) + '\n');
     console.log(`Captured ${evidence.length} images; largest ${Math.max(...evidence.map(row => row.bytes))} bytes`);
   } finally { await encoderContext.close(); }
 });
