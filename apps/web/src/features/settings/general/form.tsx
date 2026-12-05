@@ -13,6 +13,7 @@ import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../../components/ui/states.js';
+import { LanguageRegionForm } from './language.js';
 const text = (key: string) => t('settings/settings:' + key);
 /** The general form's inputs, by the name the server's `details` end with (`address.country` is `country`). */
 const generalFields = ['name', 'timezone', 'line1', 'line2', 'city', 'region', 'postalCode', 'country', 'primaryColor',
@@ -51,7 +52,7 @@ export function GeneralSettingsForm() {
   const [busy, setBusy] = useState(false), fieldId = useId();
   // Each form starts over when the settings come from the server (epoch) or after its own save, never after another
   // section's save, so unsaved input in one form survives a save in another.
-  const [saves, setSaves] = useState({ general: 0, booking: 0, currency: 0 });
+  const [saves, setSaves] = useState({ general: 0, booking: 0 });
   const generalKey = 'general-' + gym.epoch + '-' + saves.general;
   // Refused fields belong to the general form they were typed in: a reload starts a new form, without them.
   const [refused, setRefused] = useState<{ form: string; fields: Partial<Record<GeneralField, true>> } | null>(null);
@@ -61,7 +62,7 @@ export function GeneralSettingsForm() {
   const invalid = (name: GeneralField, help?: string) => ({ 'aria-invalid': fieldError(name), onChange: () => clearField(name),
     'aria-describedby': [help, fieldError(name) ? fieldId + '-' + name + '-error' : undefined].filter(Boolean).join(' ') || undefined });
   const errorOf = (name: GeneralField) => ({ error: fieldError(name) && text(fieldMessages[name] ?? 'fieldInvalid'), errorId: fieldId + '-' + name + '-error' });
-  async function save(event: FormEvent<HTMLFormElement>, kind: 'general' | 'booking' | 'currency') {
+  async function save(event: FormEvent<HTMLFormElement>, kind: 'general' | 'booking') {
     event.preventDefault();
     if (!settings) return;
     const form = new FormData(event.currentTarget);
@@ -88,10 +89,9 @@ export function GeneralSettingsForm() {
             branding: { primaryColor: value('primaryColor'), logoKey: (cache.getQueryData<{ settings: GymSettings }>(gymSettingsKey)?.settings ?? settings).branding.logoKey ?? null },
             websiteEnabled: form.has('websiteEnabled'), existingSiteUrl: value('existingSiteUrl') || null } });
         }
-        if (kind === 'booking') return api.PATCH('/api/settings/booking', { signal, body: {
+        return api.PATCH('/api/settings/booking', { signal, body: {
           revision, bookingWindowDays: Number(value('bookingWindowDays')), cancellationCutoffMinutes: Number(value('cancellationCutoffMinutes')),
           openMatCountsAsClass: form.has('openMatCountsAsClass') } });
-        return api.PATCH('/api/settings/currency', { signal, body: { revision, currency: value('currency').toUpperCase() } });
       };
       const result = await gym.save(send);
       if (result.status === 400 && kind === 'general') {
@@ -142,12 +142,7 @@ export function GeneralSettingsForm() {
         <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto" disabled={gym.failed}>{text('save')}</Button></div>
       </fieldset>
     </form>
-    <form key={'currency-' + gym.epoch + '-' + saves.currency} onSubmit={(event) => void save(event, 'currency')} className="space-y-4 border-t border-border pt-6" aria-label={text('currency')}>
-      <fieldset disabled={busy} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-        <Field label={text('currency')} className="sm:w-48"><Input name="currency" required pattern="[A-Za-z]{3}" maxLength={3} defaultValue={settings.currency}/></Field>
-        <Button type="submit" disabled={gym.failed}>{text('save')}</Button>
-      </fieldset>
-      <p className="text-sm text-muted-foreground">{text('currencyHelp')}</p>
-    </form>
+    {/* The billing currency saves with the language and country it usually follows. */}
+    <LanguageRegionForm/>
   </div>;
 }

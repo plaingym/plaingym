@@ -108,7 +108,8 @@ below.
 
 ## 5. Open the setup link
 
-Paste the link into a browser. The [setup wizard](self-hosting.md#setup-wizard) takes you
+Paste the link into a browser. The [setup wizard](self-hosting.md#setup-wizard) first asks
+for your gym's country, which sets its language, currency and date formats, then takes you
 through the owner account, the gym's details, email, payments and backups.
 
 **When the wizard shows the backup private key, download it and keep it somewhere off

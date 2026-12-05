@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { databaseCode, forGym, gyms, chargeTypes, revisionGuard, assertRevised, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { billingRulesSchema, gymAddressSchema, gymBrandingSchema, gymSettingsSchema, updateGymSettingsRequestSchema, updateBookingRulesRequestSchema, updateBillingRulesRequestSchema, updateGymCurrencyRequestSchema,
-  updateDropInSettingsRequestSchema, type UpdateGymSettingsRequest, type UpdateBookingRulesRequest, type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest,
-  type UpdateDropInSettingsRequest } from '@plaingym/shared/contracts';
+  updateDropInSettingsRequestSchema, updateLanguageSettingsRequestSchema, type UpdateGymSettingsRequest, type UpdateBookingRulesRequest,
+  type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest, type UpdateDropInSettingsRequest, type UpdateLanguageSettingsRequest } from '@plaingym/shared/contracts';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -19,6 +19,7 @@ const projection = {
   billingEnabled: gyms.billingEnabled, memberEmailsEnabled: gyms.memberEmailsEnabled, memberSmsEnabled: gyms.memberSmsEnabled, smsDailyCap: gyms.smsDailyCap,
   bankDebitsEnabled: gyms.bankDebitsEnabled,
   retryDays: gyms.retryDays, dropInChargeTypeId: gyms.dropInChargeTypeId,
+  language: gyms.language, region: gyms.region, languageSwitcher: gyms.languageSwitcher,
   revision: gyms.revision, createdAt: gyms.createdAt, updatedAt: gyms.updatedAt,
 };
 type Row = { createdAt: Date; updatedAt: Date } & Record<string, unknown>;
@@ -80,7 +81,8 @@ export async function readBookingRules(tx: Transaction, gymId: string) {
 }
 /** Each settings kind saves through its own request schema; the kind also names the audit action. */
 const updateSchemas = { general: updateGymSettingsRequestSchema, booking: updateBookingRulesRequestSchema,
-  billing: updateBillingRulesRequestSchema, currency: updateGymCurrencyRequestSchema, drop_in: updateDropInSettingsRequestSchema } as const;
+  billing: updateBillingRulesRequestSchema, currency: updateGymCurrencyRequestSchema, drop_in: updateDropInSettingsRequestSchema,
+  language: updateLanguageSettingsRequestSchema } as const;
 export function createSettingsService(options: { scope?: typeof forGym; clock?: Clock } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return {
@@ -88,14 +90,16 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
       return scope(gymId, tx => readGymSettings(tx, gymId));
     },
     async update(context: MutationContext, kind: keyof typeof updateSchemas,
-      input: UpdateGymSettingsRequest | UpdateBookingRulesRequest | UpdateBillingRulesRequest | UpdateGymCurrencyRequest | UpdateDropInSettingsRequest) {
+      input: UpdateGymSettingsRequest | UpdateBookingRulesRequest | UpdateBillingRulesRequest | UpdateGymCurrencyRequest | UpdateDropInSettingsRequest
+        | UpdateLanguageSettingsRequest) {
       const { revision, ...changes } = updateSchemas[kind].parse(input);
       try {
         return await scope(context.gymId, async (tx) => {
           const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
           if (!before) throw new AppError('not_found', 'Gym not found');
           assertRevised(before.revision === revision ? [before] : []);
-          if (kind === 'currency' && 'currency' in changes && changes.currency !== before.currency) {
+          // The language and region panel saves the currency too, under the same lock.
+          if ((kind === 'currency' || kind === 'language') && 'currency' in changes && changes.currency !== before.currency) {
             await assertCurrencyChangeable(tx, context.gymId, before.currency);
           }
           if (kind === 'drop_in' && 'dropInChargeTypeId' in changes && changes.dropInChargeTypeId) {

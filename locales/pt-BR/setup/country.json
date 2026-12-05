@@ -1,0 +1,15 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Onde fica sua academia?",
+  "intro": "Escolha o país da sua academia. Ele define o idioma do app, a moeda de cobrança e o formato de datas e números. Você pode mudar cada um agora e depois em Configurações.",
+  "country": "País",
+  "language": "Idioma",
+  "currency": "Moeda de cobrança (três letras)",
+  "currencyHelp": "A moeda pode mudar até existirem registros de cobrança.",
+  "proposedUsd": "O app não consegue cobrar em {currency}, então sugerimos dólares americanos.",
+  "continue": "Continuar",
+  "summary": "{country} · {language} · {currency}",
+  "none": "Nenhum país escolhido ainda.",
+  "change": "Mudar país",
+  "choose": "Escolha seu país"
+}

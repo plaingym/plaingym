@@ -123,7 +123,9 @@ Text goes through `t()` with catalogs in `locales/<language>/` ([`locales/README
 (`gyms.language`, default `en`), a country for formats (`gyms.region`, ISO 3166 alpha-2, none by default) and a
 switch for letting visitors and members choose another language (`gyms.language_switcher`, on by default). Members,
 staff profiles and leads have a language of their own (`language`, null to follow the gym's). A language is checked
-against the list in the app, not by the database, so a new pack needs no migration.
+against the list in the app, not by the database, so a new pack needs no migration. The owner sets the gym's
+language, country and currency on the setup wizard's first screen (saved with the gym details) and later in
+**Settings → Gym details → Language and region** (`PATCH /api/settings/language`).
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else

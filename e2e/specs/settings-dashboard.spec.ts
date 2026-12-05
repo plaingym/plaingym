@@ -2,12 +2,14 @@
 import { test, expect, gymOrigin } from '../support.js';
 import { accessibleThemes } from '../responsive.js';
 
-const gym = { id: '00000000-0000-7000-8000-000000000001', name: 'A gym getting ready for its first members', timezone: 'UTC', currency: 'USD', enabledModules: ['website'] };
+// With a country, so the getting-started panel goes once the roster is ready.
+const gym = { id: '00000000-0000-7000-8000-000000000001', name: 'A gym getting ready for its first members', timezone: 'UTC', currency: 'USD', enabledModules: ['website'],
+  language: 'en', region: 'US' };
 const session = { userId: '00000000-0000-7000-8000-000000000002', displayName: 'Owner', roles: ['owner'], member: false };
 const settings = { id: gym.id, name: gym.name, timezone: 'UTC', currency: 'USD', slug: 'first-gym', address: {}, branding: { primaryColor: '#155e55' },
   websiteEnabled: true, existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false,
   billingEnabled: false, bankDebitsEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, retryDays: [3, 7], dropInChargeTypeId: null, revision: 3,
-  createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z' };
+  language: 'en', region: 'US', languageSwitcher: true, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z' };
 
 // Fixtures exercise the production bundle without adding data to the shared install.
 for (const width of [360, 1280]) test(`settings sections and an empty dashboard at ${width}px in both themes`, async ({ page }, info) => {

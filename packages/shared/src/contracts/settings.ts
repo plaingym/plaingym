@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { idSchema, currencySchema, instantSchema, revisionSchema } from './common.js';
-import { storedLanguageSchema, storedRegionSchema } from './language.js';
+import { languageSchema, regionSchema, storedLanguageSchema, storedRegionSchema } from './language.js';
 import type { RoutePermission } from '../permissions.js';
 import { phoneCountries } from '../phone-countries.js';
 import { timeZoneId } from '../time.js';
@@ -96,6 +96,14 @@ export const updateBillingRulesRequestSchema = billingRulesSchema.extend({ revis
 export const updateDropInSettingsRequestSchema = dropInSettingsSchema.extend({ revision: revisionSchema });
 /** The service returns conflict if any billing record already references the currency. */
 export const updateGymCurrencyRequestSchema = z.strictObject({ revision: revisionSchema, currency: currencySchema });
+/**
+ * The gym's language and region panel, saved together: a listed language, a listed country (null keeps the English
+ * formats), the billing currency (refused as `updateGymCurrencyRequestSchema`'s once billing records exist) and whether
+ * visitors and members may choose another language.
+ */
+export const updateLanguageSettingsRequestSchema = z.strictObject({
+  revision: revisionSchema, language: languageSchema, region: regionSchema.nullable(), currency: currencySchema, languageSwitcher: z.boolean(),
+});
 /** A confirmation binds the reviewed dates to the membership revisions the owner saw. */
 export const goLivePastDueDateSchema = z.strictObject({ id: idSchema, revision: revisionSchema, nextDueOn: z.iso.date() });
 export const updateGoLiveRequestSchema = goLiveSwitchesSchema.partial().extend({
@@ -134,6 +142,8 @@ export const settingsContracts = {
     body: updateBillingRulesRequestSchema, response: gymSettingsResponseSchema },
   updateCurrency: { method: 'patch', path: '/api/settings/currency', permission: manage,
     body: updateGymCurrencyRequestSchema, response: gymSettingsResponseSchema },
+  updateLanguage: { method: 'patch', path: '/api/settings/language', permission: manage,
+    body: updateLanguageSettingsRequestSchema, response: gymSettingsResponseSchema },
   updateDropIn: { method: 'patch', path: '/api/settings/drop-in', permission: manage,
     body: updateDropInSettingsRequestSchema, response: gymSettingsResponseSchema },
   updateGoLive: { method: 'patch', path: '/api/settings/go-live', permission: goLive,
@@ -154,6 +164,7 @@ export type UpdateGymSettingsRequest = z.infer<typeof updateGymSettingsRequestSc
 export type UpdateBookingRulesRequest = z.infer<typeof updateBookingRulesRequestSchema>;
 export type UpdateBillingRulesRequest = z.infer<typeof updateBillingRulesRequestSchema>;
 export type UpdateGymCurrencyRequest = z.infer<typeof updateGymCurrencyRequestSchema>;
+export type UpdateLanguageSettingsRequest = z.infer<typeof updateLanguageSettingsRequestSchema>;
 export type DropInSettings = z.infer<typeof dropInSettingsSchema>;
 export type UpdateDropInSettingsRequest = z.infer<typeof updateDropInSettingsRequestSchema>;
 export type UpdateGoLiveRequest = z.infer<typeof updateGoLiveRequestSchema>;

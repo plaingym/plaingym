@@ -26,6 +26,11 @@ Step saves, Google saves and decisions share the locked owner, preceding-step
 and revision checks; Google saves and decisions do not complete a step.
 The gym details step refuses a currency change with `conflict` on the same records
 Settings does, under the gym row lock (`assertCurrencyChangeable` in `settings/currency-lock.ts`).
+It also saves the gym's `language` (a listed pack) and `region` (a country the shared
+table lists) when given; left out, they stay as they are. The web wizard's first
+screen, before step 0 and before any gym exists, picks them with the currency from
+the gym's country and keeps them in the browser (`lib/setup-choice.ts`) until this
+step sends them; a restore sends none and keeps the backup's own.
 
 The optional Google page after the email step (`PUT /api/setup/google`, contract step 5)
 stores the gym's own OAuth client with `encryptGoogleConfig` (`settings/google-login.ts`)

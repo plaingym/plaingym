@@ -13,6 +13,7 @@ import { GeneralSettingsForm } from './form.js';
 import { gymSettingsKey, useGymSettings } from '../gym-settings.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
 vi.mock('../../../lib/api.js', async (original) => ({ ...await original<typeof import('../../../lib/api.js')>(), api: client, createApiClient: () => client }));
+vi.mock('../../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0');
 const settings: GymSettings = { id: id(1), name: 'Gym', slug: 'gym', timezone: 'America/Vancouver', currency: 'CAD', address: {}, branding: {},
   websiteEnabled: false, existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false,
@@ -252,11 +253,12 @@ describe('general settings timezone', () => {
 
 describe('general settings and the cached shell summary', () => {
   it('shows the new currency in the one-off invoice editor right after saving, within the summary\'s stale time', async () => {
-    let saved = settings;
+    const stored: GymSettings = { ...settings, language: 'en', region: 'CA', languageSwitcher: true };
+    let saved = stored;
     const loadBootstrap = vi.fn(async (): Promise<ShellBootstrap> => ({
       gym: { id: settings.id, name: saved.name, timezone: saved.timezone, currency: saved.currency, enabledModules: [] },
       session: { userId: id(2), displayName: 'Test User', roles: ['owner'], member: false }, login: { password: true, magicLink: false } }));
-    client.GET.mockResolvedValue(reply(200, { data: settings }));
+    client.GET.mockResolvedValue(reply(200, { data: stored }));
     client.PATCH.mockImplementation(async (path: string, { body }: { body: Partial<GymSettings> }) => {
       saved = { ...saved, ...body, revision: saved.revision + 1 };
       return reply(200, { data: saved });
@@ -272,10 +274,11 @@ describe('general settings and the cached shell summary', () => {
     fireEvent.change(await within(editor).findByLabelText('Charge source'), { target: { value: 'custom' } });
     expect(within(editor).getByLabelText('Amount (CAD)')).toBeDefined();
 
-    const currency = await screen.findByRole('form', { name: 'Billing currency' });
+    const currency = await screen.findByRole('form', { name: 'Language and region' });
     fireEvent.change(within(currency).getByLabelText('Billing currency'), { target: { value: 'usd' } });
     fireEvent.click(within(currency).getByRole('button', { name: 'Save changes' }));
-    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalledWith('/api/settings/currency', { signal: expect.any(AbortSignal), body: { revision: 3, currency: 'USD' } }));
+    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalledWith('/api/settings/language', { signal: expect.any(AbortSignal),
+      body: { revision: 3, language: 'en', region: 'CA', currency: 'USD', languageSwitcher: true } }));
     expect(await within(editor).findByLabelText('Amount (USD)')).toBeDefined();
     expect(loadBootstrap).toHaveBeenCalledTimes(2);
 

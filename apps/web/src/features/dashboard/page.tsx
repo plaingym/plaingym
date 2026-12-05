@@ -19,7 +19,7 @@ import { GettingStarted } from './getting-started.js';
 
 const label = (key: string) => t('dashboard/dashboard:' + key);
 function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly StaffRole[] }) {
-  const timezone = useBootstrap().data?.gym.timezone ?? 'UTC';
+  const bootstrap = useBootstrap().data, timezone = bootstrap?.gym.timezone ?? 'UTC';
   const query = useQuery({ queryKey: ['dashboard', gymId, [...roles].sort()], queryFn: async ({ signal }) => {
     const result = await api.GET(dashboardContracts.mat.path, { signal, cache: 'no-store' });
     if (!result.response.ok) throw new Error('Dashboard request failed');
@@ -28,7 +28,8 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
   return <Page>
     <PageHeader title={label('title')} description={query.data && <>{label('updated')}: <time dateTime={query.data.generatedAt}>{instantLabel(query.data.generatedAt, timezone)}</time></>}
       actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{label('refresh')}</Button>}/>
-    {query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0)) && <GettingStarted gymId={gymId} roles={roles}/>}
+    {bootstrap && <GettingStarted gymId={gymId} roles={roles} region={bootstrap.gym.region}
+      newGym={!!query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0))}/>}
     {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : query.data.widgets.length === 0 ? <EmptyState title={label('empty')} description={label('emptyHelp')}/>
       : <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews]}/>}

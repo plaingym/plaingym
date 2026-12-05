@@ -9,8 +9,12 @@ import { CheckboxField, Select } from '../../components/ui/select.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { Card } from '../../components/ui/card.js';
 import { Alert, useRevealed } from '../../components/ui/alert.js';
-import { t } from '../../lib/i18n.js';
+import { formattingLocale } from '@plaingym/shared';
+import { displayLocale, pageLanguage, t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
+import { reloadPage } from '../../lib/reload.js';
+import { clearSetupChoice, readSetupChoice, saveSetupChoice, type SetupChoice } from '../../lib/setup-choice.js';
+import { choiceSummary, CountryStep } from './country-step.js';
 import { useShellServices, bootstrapKey } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
 import { setupClient, type createSetupClient } from './api.js';
@@ -157,6 +161,17 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   const [quietError, setQuietError] = useState(false);
   const errorBox = useRevealed<HTMLDivElement>(quietError ? null : error);
   const [restore, setRestore] = useState(false);
+  // The first screen's country, language and currency, kept in the browser until the gym details save them. The screen
+  // comes before step 0 and opens again from steps 0 to 2 to change the choice.
+  const [choice, setChoice] = useState<SetupChoice | null>(() => readSetupChoice());
+  const [choosing, setChoosing] = useState(false);
+  const countryScreen = !held && (choosing ? step <= 2 : step === 0 && !restore && choice === null);
+  const chooseCountry = (next: SetupChoice) => {
+    const kept = saveSetupChoice(next); setChoice(next); setChoosing(false);
+    // The page loads one language: it starts again in the chosen one, which the page start reads from the kept choice.
+    // A browser that can't keep it would lose it on that reload, so the wizard stays in this page's language instead.
+    if (kept && (next.language !== pageLanguage() || formattingLocale(next.language, next.region) !== displayLocale())) reloadPage();
+  };
   const [restoreState, setRestoreState] = useState<'running' | 'failed' | 'restored' | null>(null);
   const [restoreFailure, setRestoreFailure] = useState<{ reason: SetupRestoreFailureReason; staged: boolean } | null>(null);
   // The last `running` answer's phase; null until one arrives (after a reload, say), so an unreachable server isn't guessed at.
@@ -249,6 +264,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     return () => { alive = false; clearInterval(timer); };
   }, [client, queries, jobId, unreachable, throttled, restoreAnswer]);
   const complete = done || restoreState === 'restored';
+  // A restored gym keeps the backup's own language and country: the first screen's choice served only the wizard.
+  useEffect(() => { if (restoreState === 'restored') clearSetupChoice(); }, [restoreState]);
   const finished = status.error instanceof ApiError && status.error.status === 404;
   // The status read answers 503 while a restore holds the server: the reload alert says so only for the app's own
   // answer (code `unavailable`), since a proxy in front of the install can answer 503 too. After an unanswered restore
@@ -279,7 +296,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // must not take the focus back.
   useEffect(() => {
     if (!reloadBox.current?.contains(document.activeElement) && !errorBox.current?.contains(document.activeElement)) heading.current?.focus();
-  }, [step, restore, googlePage, held, reloadBox, errorBox]);
+  }, [step, restore, googlePage, held, countryScreen, reloadBox, errorBox]);
   // A retry from the first-load error or the unavailable screen swaps that screen out, so focus goes to what replaces it.
   const retried = useRef(false), unavailableBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -364,9 +381,15 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
       : <LoadingState label={t('setup/setup:restoring')} />
     : <>
       {reloadShown && reloadAlert}
-      <p className="text-sm text-muted-foreground">{t('setup/setup:step')} {googlePage ? t('setup/setup:googleStepNumber') : step + 1} / 9</p>
-      <h2 ref={heading} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold focus:outline-none">{googlePage ? t('setup/google-step:title') : t('setup/setup:step' + step)}</h2>
+      {!countryScreen && <p className="text-sm text-muted-foreground">{t('setup/setup:step')} {googlePage ? t('setup/setup:googleStepNumber') : step + 1} / 9</p>}
+      <h2 ref={heading} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold focus:outline-none">{countryScreen ? t('setup/country:title')
+        : googlePage ? t('setup/google-step:title') : t('setup/setup:step' + step)}</h2>
       {error && <Alert ref={errorBox} tabIndex={-1} variant="error">{say(error)}</Alert>}
+      {countryScreen ? <CountryStep initial={choice} onChoose={chooseCountry} /> : <>
+      {/* Until the gym details save it, the first screen's choice can be changed. */}
+      {((step === 0 && !restore) || (step === 2 && !held)) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span>{choice ? choiceSummary(choice) : t('setup/country:none')}</span>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setChoosing(true)}>{t(choice ? 'setup/country:change' : 'setup/country:choose')}</Button></div>}
       {/* A failed restore is step 0's news: once the owner starts fresh, later steps don't repeat it. */}
       {step === 0 && (restoreFailure ? <Alert variant="error"><p>{t('setup/setup:restoreFailure.' + restoreFailure.reason)}</p>
         {restoreFailure.staged && <p>{t('setup/setup:restoreStaged')}</p>}</Alert>
@@ -457,9 +480,15 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
       </> : <>
         {step === 2 && <Form draft={draft} action={async (data) => {
           await client.call('gym', { name: text(data, 'gymName'), timezone: text(data, 'timezone'), currency: text(data, 'currency').toUpperCase(),
-            address: text(data, 'address').trim() ? { line1: text(data, 'address').trim() } : {}, branding: { logoKey: null, primaryColor: text(data, 'primaryColor') || null }, revision }); await refresh();
+            address: text(data, 'address').trim() ? { line1: text(data, 'address').trim() } : {}, branding: { logoKey: null, primaryColor: text(data, 'primaryColor') || null },
+            // The first screen's language and country; without a choice the gym keeps English and no country.
+            ...(choice ? { language: choice.language, region: choice.region } : {}), revision });
+          // The gym holds them now; the page reads its language from the gym from here on.
+          clearSetupChoice(); setChoice(null); await refresh();
         }}><Field name="gymName" /><Field name="timezone" value={hostZone.zone} hint={t('setup/setup:' + (hostZone.fallback && !zoneEdited ? 'timezoneFallback' : 'timezoneHint'))} onEdit={() => setZoneEdited(true)} />
-          <Field name="currency" value="USD" maxLength={3} /><Field name="address" required={false} /><Field name="primaryColor" type="color" value="#155e55" check={null} /></Form>}
+          {/* The kept choice's currency, which its summary above shows, wins over a draft typed before the country changed. */}
+          <DraftContext.Provider value={choice ? { ...draft.values, currency: choice.currency } : draft.values}>
+            <Field name="currency" value={choice?.currency ?? 'USD'} maxLength={3} /></DraftContext.Provider><Field name="address" required={false} /><Field name="primaryColor" type="color" value="#155e55" check={null} /></Form>}
         {step === 3 && <Form action={async (data) => {
           const selected = data.getAll('packs').map(String);
           await client.call('packs', { revision, packs: (catalog.data ?? []).filter((pack) => selected.includes(pack.id)).map((pack) => ({ packId: pack.id, version: pack.version })) }); await refresh();
@@ -534,6 +563,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
             })}>{t('setup/setup:finish')}</Button></SetupActions>}
           </SetupFinishingContext.Provider>
         </SetupSecondaryActions.Provider>}
+      </>}
       </>}
     </>}
   </Card></main></FormContext.Provider>;

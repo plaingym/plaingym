@@ -87,6 +87,17 @@ describe('entry point language', () => {
     await startPageLanguage(fetcher({ data: { language: 'pt-BR' } }), { pathname: '/admin', search: '' });
     expect(pageLanguage()).toBe('en');
   });
+  it('shows the setup wizard in the language its first screen chose, before any gym exists, and nowhere else', async () => {
+    const chosen = () => ({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
+    await startPageLanguage(fetcher({ error: { code: 'not_found' } }, false), { pathname: '/setup', search: '' }, chosen);
+    expect([pageLanguage(), displayLocale(), t('setup/setup:fresh')]).toEqual(['pt-BR', 'pt-BR', 'Começar do zero']);
+    await startPageLanguage(fetcher({ error: { code: 'not_found' } }, false), { pathname: '/admin', search: '' }, chosen);
+    expect(pageLanguage()).toBe('en');
+    // Without a kept choice the wizard follows the gym, as every page does.
+    await startPageLanguage(fetcher(bootstrap({}, { language: 'pt-BR', region: 'BR' })), { pathname: '/setup/', search: '' }, () => null);
+    expect(pageLanguage()).toBe('pt-BR');
+    await loadLanguage('en', null);
+  });
 });
 
 describe('web bundle', () => {

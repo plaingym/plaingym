@@ -62,10 +62,11 @@ describe('settings service and routes', () => {
   it.each(staffRoles)('checks all settings endpoints for %s before validation', async (role) => {
     const app = server(role), allowed = role === 'owner' || role === 'admin';
     expect((await app.request('/api/settings')).status).toBe(allowed ? 200 : 403);
-    for (const path of ['/api/settings', '/api/settings/booking', '/api/settings/billing', '/api/settings/currency', '/api/settings/drop-in']) {
+    for (const path of ['/api/settings', '/api/settings/booking', '/api/settings/billing', '/api/settings/currency', '/api/settings/drop-in', '/api/settings/language']) {
       expect((await patch(app, path, {})).status).toBe(allowed ? 400 : 403);
       const revision = (await service.get(gymA)).revision;
-      const body = path.endsWith('booking') ? { revision, bookingWindowDays: 30 } : path.endsWith('billing') ? { revision, retryDays: [3, 7] } : path.endsWith('currency') ? { revision, currency: 'USD' } : path.endsWith('drop-in') ? { revision, dropInChargeTypeId: null } : { revision, name: 'Gym A' };
+      const body = path.endsWith('booking') ? { revision, bookingWindowDays: 30 } : path.endsWith('billing') ? { revision, retryDays: [3, 7] } : path.endsWith('currency') ? { revision, currency: 'USD' } : path.endsWith('drop-in') ? { revision, dropInChargeTypeId: null }
+        : path.endsWith('language') ? { revision, language: 'en', region: 'US', currency: 'USD', languageSwitcher: true } : { revision, name: 'Gym A' };
       const result = await patch(app, path, body); expect(result.status).toBe(allowed ? 200 : 403);
       if (allowed) expect(gymSettingsResponseSchema.safeParse(await result.json()).success).toBe(true);
     }
@@ -75,7 +76,48 @@ describe('settings service and routes', () => {
     expect((await app.request('/api/settings')).status).toBe(404);
     for (const path of ['/api/settings', '/api/settings/booking', '/api/settings/billing', '/api/settings/currency', '/api/settings/drop-in'])
       expect((await patch(app, path, { revision: before.revision, name: 'Forged' })).status).toBe(404);
+    expect((await patch(app, '/api/settings/language', { revision: before.revision, language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: false })).status).toBe(404);
     expect(await service.get(gymB)).toEqual(before);
+  });
+  it('reads an upgraded gym as English with no country and the switcher on', async () => {
+    const gymId = uuidv7(); await factory('gyms', gymId);
+    expect(await service.get(gymId)).toMatchObject({ language: 'en', region: null, languageSwitcher: true });
+  });
+  it('saves the language, country, currency and switcher together, audited, and never touches another gym', async () => {
+    const gymId = uuidv7(), otherId = uuidv7(); await factory('gyms', gymId); await factory('gyms', otherId);
+    const other = await service.get(otherId), app = server('owner', gymId);
+    const response = await patch(app, '/api/settings/language', { revision: 1, language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: false });
+    expect(response.status).toBe(200);
+    expect(gymSettingsResponseSchema.parse(await response.json()).data).toMatchObject({ language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: false, revision: 2 });
+    const [audit] = await database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'settings.language.updated')));
+    expect(audit!.before).toMatchObject({ language: 'en', region: null, currency: 'USD', languageSwitcher: true });
+    expect(audit!.after).toMatchObject({ language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: false, revision: 2 });
+    expect(await service.get(otherId)).toEqual(other);
+    // Canada with US dollars saves as chosen.
+    expect((await patch(app, '/api/settings/language', { revision: 2, language: 'en', region: 'CA', currency: 'USD', languageSwitcher: true })).status).toBe(200);
+    expect(await service.get(gymId)).toMatchObject({ language: 'en', region: 'CA', currency: 'USD', languageSwitcher: true, revision: 3 });
+    // A stale revision is a conflict and saves nothing.
+    expect((await patch(app, '/api/settings/language', { revision: 2, language: 'pt-BR', region: 'BR', currency: 'USD', languageSwitcher: true })).status).toBe(409);
+    expect(await service.get(gymId)).toMatchObject({ language: 'en', region: 'CA', revision: 3 });
+  });
+  it('refuses a language without a pack and a country the table doesn\'t list', async () => {
+    const gymId = uuidv7(); await factory('gyms', gymId);
+    const app = server('owner', gymId);
+    for (const body of [{ language: 'fr' }, { language: 'PT-BR' }, { region: 'br' }, { region: 'XX' }, { region: 'BRA' }, { currency: 'real' }])
+      expect((await patch(app, '/api/settings/language', { revision: 1, language: 'en', region: 'US', currency: 'USD', languageSwitcher: true, ...body })).status).toBe(400);
+    expect(await service.get(gymId)).toMatchObject({ language: 'en', region: null, revision: 1 });
+  });
+  it('refuses a currency change from the language panel once billing records exist, and saves nothing else', async () => {
+    const gymId = uuidv7(); await factory('gyms', gymId, { currency: 'CAD' });
+    await factory('plans', gymId);
+    const app = server('owner', gymId);
+    const refused = await patch(app, '/api/settings/language', { revision: 1, language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: true });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { message: 'Currency cannot change after billing records exist' } });
+    expect(await service.get(gymId)).toMatchObject({ language: 'en', region: null, currency: 'CAD', revision: 1 });
+    // The same currency keeps saving the rest.
+    expect((await patch(app, '/api/settings/language', { revision: 1, language: 'pt-BR', region: 'BR', currency: 'CAD', languageSwitcher: true })).status).toBe(200);
+    expect(await service.get(gymId)).toMatchObject({ language: 'pt-BR', region: 'BR', currency: 'CAD', revision: 2 });
   });
   it('reads address and branding a newer release added keys to, and a save keeps those keys', async () => {
     const gymId = uuidv7(), newer = { gymId, actor: { kind: 'system' } } as const;

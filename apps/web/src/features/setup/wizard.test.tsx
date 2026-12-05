@@ -13,6 +13,10 @@ import { fieldChecks, splitBucketAddress } from './checks.js';
 import { createSetupClient } from './api.js';
 import { createRegistries, type ExtensionView } from '../../lib/registries.js';
 
+vi.mock('../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
+/** The first screen's choice each test starts with, kept in the browser; null opens the wizard on that screen. */
+let kept: string | null = null;
+
 const services: ShellServices = {
   loadBootstrap: vi.fn(async () => ({ gym: { id: 'gym', name: 'Academy', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: 'owner', displayName: 'Test User', roles: ['owner'] as const, member: false }, login: { password: true, magicLink: false } })),
   signInWithPassword: vi.fn(async () => {}), requestMagicLink: vi.fn(async () => {}), signOut: vi.fn(async () => {}),
@@ -64,10 +68,14 @@ function start(step = 0, completedSteps = Array.from({ length: step }, (_, i) =>
   // The registered step 8 component uses the global fetch.
   vi.stubGlobal('fetch', fetcher);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  if (kept && !localStorage.getItem('setup.country')) localStorage.setItem('setup.country', kept);
   render(<QueryClientProvider client={query}><ShellServicesContext.Provider value={services}><SetupWizard client={client} registries={registries} /></ShellServicesContext.Provider></QueryClientProvider>);
   return { fetcher, client, query };
 }
-beforeEach(() => { sessionStorage.clear(); localStorage.clear(); vi.clearAllMocks(); restorePolls = []; statusAnswer = null; });
+beforeEach(() => {
+  sessionStorage.clear(); localStorage.clear(); vi.clearAllMocks(); restorePolls = []; statusAnswer = null;
+  kept = JSON.stringify({ region: 'US', language: 'en', currency: 'USD' });
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe('setup wizard', () => {
   it('reports a structured setup refusal once and keeps its reason codes on the thrown error', async () => {

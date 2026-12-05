@@ -1,0 +1,16 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Idioma e região",
+  "help": "O país define o formato de datas, números e valores. A equipe, os alunos e os visitantes veem o idioma da academia, a menos que escolham o próprio.",
+  "country": "País",
+  "language": "Idioma",
+  "currency": "Moeda de cobrança",
+  "currencyHelp": "A moeda pode mudar até existirem registros de cobrança.",
+  "proposedUsd": "O app não consegue cobrar em {currency}, então sugerimos dólares americanos.",
+  "switcher": "Permitir que visitantes e alunos escolham o idioma",
+  "machineTranslated": "Os idiomas além do inglês são traduzidos automaticamente e podem ter erros. Qualquer pessoa pode corrigi-los:",
+  "guide": "leia o guia de tradução",
+  "currencyLocked": "A moeda não pode mudar depois que existem registros de cobrança, então nada foi salvo. Mantenha a moeda atual para salvar o resto.",
+  "noCountry": "Nenhum país encontrado. Tente o nome em inglês ou o código de duas letras.",
+  "typeCountry": "Digite o nome do seu país."
+}

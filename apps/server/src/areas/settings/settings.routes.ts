@@ -32,12 +32,13 @@ const middleware = {
   updateBillingRules: fieldErrors(updateBillingRulesRequestSchema, { retryDays: 'invalid_retry_days' }),
   updateGeneral: fieldErrors(updateGymSettingsRequestSchema, { timezone: 'invalid_timezone', 'address.country': 'unsupported_country' }),
 } as const;
-const kinds = { updateGeneral: 'general', updateBookingRules: 'booking', updateBillingRules: 'billing', updateCurrency: 'currency', updateDropIn: 'drop_in' } as const;
+const kinds = { updateGeneral: 'general', updateBookingRules: 'booking', updateBillingRules: 'billing', updateCurrency: 'currency', updateDropIn: 'drop_in',
+  updateLanguage: 'language' } as const;
 export function createSettingsRoutes(service = createSettingsService()) {
   const get = settingsContracts.get;
   return [route({ ...get, responses: { 200: { description: 'Gym settings', content: { 'application/json': { schema: get.response } } } } },
     async (c) => c.json({ data: await service.get(c.get('context').gym.gymId) }, 200)),
-    ...(['updateGeneral', 'updateBookingRules', 'updateBillingRules', 'updateCurrency', 'updateDropIn'] as const).map((name) => {
+    ...(['updateGeneral', 'updateBookingRules', 'updateBillingRules', 'updateCurrency', 'updateDropIn', 'updateLanguage'] as const).map((name) => {
       const contract = settingsContracts[name];
       return route({ ...contract,
         ...(name === 'updateBillingRules' || name === 'updateGeneral' ? { middleware: middleware[name] } : {}),

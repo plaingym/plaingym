@@ -17,6 +17,17 @@ Settings opens with Gym details and a section menu. Gym details contains the
 single brand-color control; Website links back to it. The advanced logo setting
 is a storage reference for an existing upload. Use Website to upload a logo.
 
+Gym details ends with **Language and region**: the gym's country (which fills its
+language and billing currency, each changeable before saving), its language, the
+billing currency (it can't change once billing records exist) and **Let visitors
+and members choose their language** (on by default). A language or country change
+reloads the page in the new language and formats, unless a language of your own
+wins (a `?lang=` link's cookie, or one set on your staff profile). Languages other than English are
+machine translated; the panel links the translation guide (`locales/README.md`). A
+gym without a country (one from before languages, or one created without the
+wizard) keeps English formats, and its dashboard shows **Choose your country** to
+those who can change it until one is saved.
+
 `deploy/compose.yaml` has no `env_file`: the app container gets only the variables
 its `environment:` block names. From `.env` it passes `GYM_HOSTNAME`, the `SMTP_*`
 settings, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, `SOURCE_URL`, `APP_ENCRYPTION_KEY`, `AUTH_SECRET`, `SETUP_TOKEN`,

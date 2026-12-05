@@ -132,10 +132,15 @@ describe('first-boot setup', () => {
     const [unchanged] = await database.forSystem((tx) => tx.select({ address: gyms.address }).from(gyms));
     expect(unchanged!.address).toEqual({});
     // A pasted zone with spaces around it is the same zone here as in settings and `gyms create`.
-    const updated = await call('/api/setup/gym', 'PUT', { ...details, address: { line1: '123 Main', country: 'GB' }, timezone: ' America/Vancouver ', revision }, cookie); expect(updated.status).toBe(200);
-    const [stored] = await database.forSystem((tx) => tx.select({ address: gyms.address, timezone: gyms.timezone }).from(gyms));
+    // The wizard's first screen chose a language and country: a language without a pack or an unlisted country is refused.
+    for (const choice of [{ language: 'fr', region: 'CA' }, { language: 'en', region: 'ca' }, { language: 'en', region: 'XX' }])
+      expect((await call('/api/setup/gym', 'PUT', { ...details, ...choice, revision }, cookie)).status).toBe(400);
+    const updated = await call('/api/setup/gym', 'PUT', { ...details, address: { line1: '123 Main', country: 'GB' }, timezone: ' America/Vancouver ',
+      language: 'pt-BR', region: 'BR', currency: 'BRL', revision }, cookie); expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ data: { language: 'pt-BR', region: 'BR', currency: 'BRL' } });
+    const [stored] = await database.forSystem((tx) => tx.select({ address: gyms.address, timezone: gyms.timezone, language: gyms.language, region: gyms.region, currency: gyms.currency }).from(gyms));
     expect(gymAddressSchema.parse(stored!.address)).toEqual({ line1: '123 Main', country: 'GB' });
-    expect(stored!.timezone).toBe('America/Vancouver');
+    expect(stored).toMatchObject({ timezone: 'America/Vancouver', language: 'pt-BR', region: 'BR', currency: 'BRL' });
     expect((await call('/api/setup/gym', 'PUT', { ...details, revision }, cookie)).status).toBe(409);
     revision = (await service.status()).revision;
     expect((await call('/api/setup/packs', 'POST', { revision, packs: [{ packId: 'unknown', version: 1 }] }, cookie)).status).toBe(400);

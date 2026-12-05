@@ -58,6 +58,18 @@ async function destination(page: Page, config: Config) {
   ]) await page.getByLabel(label, { exact: true }).fill(value);
 }
 const next = (page: Page) => page.getByRole('button', { name: 'Save and continue', exact: true }).click();
+/**
+ * The wizard's first screen asks for the gym's country until this browser has chosen one; the United States keeps the
+ * steps in English, so their labels stay as these checks name them.
+ */
+async function chooseCountry(page: Page) {
+  await expect(page.getByRole('heading', { name: /^(Where is your gym\?|Start fresh or restore a backup)$/ })).toBeVisible();
+  if(!await page.getByRole('heading', { name: 'Where is your gym?', exact: true }).isVisible()) return;
+  await page.getByRole('combobox', { name: 'Country', exact: true }).fill('United States');
+  await page.getByRole('option', { name: 'United States', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Start fresh or restore a backup', exact: true })).toBeVisible();
+}
 export interface Witness { memberId: string; photoSha256: string; snapshotId: string; privateKey: string; gymName: string }
 export async function wizard(page: Page, config: Config, setupLink: string): Promise<Omit<Witness, 'snapshotId'>> {
   await page.goto(setupLink);
@@ -83,6 +95,7 @@ export async function wizard(page: Page, config: Config, setupLink: string): Pro
     return draft;
   }
   if(step === 0) {
+    await chooseCountry(page);
     await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
   }
   if(step <= 1) {
@@ -185,6 +198,7 @@ export async function photoDigest(page: Page, memberId: string) {
 }
 export async function restoreWizard(page: Page, config: Config, link: string, witness: Witness) {
   await page.goto(link);
+  await chooseCountry(page);
   await page.getByRole('button', { name: 'Restore a backup', exact: true }).click();
   await destination(page, config);
   await page.getByLabel('Snapshot ID or snapshots/ID/ prefix', { exact: true }).fill(witness.snapshotId);

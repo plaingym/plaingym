@@ -23,8 +23,6 @@
   "cancellationCutoff": "Cancellation cutoff (minutes)",
   "openMatCountsAsClass": "Count open mat as classes attended",
   "openMatHelp": "When off, open-mat visits are recorded but do not count toward classes attended or promotion requirements.",
-  "currency": "Billing currency",
-  "currencyHelp": "Currency can be changed before billing records are created.",
   "save": "Save changes",
   "saved": "Changes saved.",
   "loading": "Loading settings…",

@@ -1,0 +1,16 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Language and region",
+  "help": "The country sets how dates, numbers and money look. Staff, members and visitors see the gym's language unless they choose their own.",
+  "country": "Country",
+  "language": "Language",
+  "currency": "Billing currency",
+  "currencyHelp": "The currency can change until billing records exist.",
+  "proposedUsd": "The app can't bill in {currency}, so US dollars are proposed.",
+  "switcher": "Let visitors and members choose their language",
+  "machineTranslated": "Languages other than English are machine translated and may have mistakes. Anyone can fix them:",
+  "guide": "read the translation guide",
+  "currencyLocked": "The currency can't change once billing records exist, so nothing was saved. Keep the current currency to save the rest.",
+  "noCountry": "No country matches. Try its name in English or its two-letter code.",
+  "typeCountry": "Type your country's name."
+}

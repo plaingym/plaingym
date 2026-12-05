@@ -36,8 +36,9 @@ exports no `Route`, so a component exported again or a helper file put there (a
 
 **Language and display locale.** `src/main.tsx` loads the page's language (`src/lib/page-language.ts`, from the
 shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then shows that language with English for
-anything its catalog lacks; a language change reloads the page. `displayLocale()` is the page's formatting locale:
-`en` for an English gym with no country, as before.
+anything its catalog lacks; a language change reloads the page (`reloadPage` in `src/lib/reload.ts`). `displayLocale()`
+is the page's formatting locale: `en` for an English gym with no country, as before. On `/setup`, the language the
+wizard's first screen chose wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet.
 
 **Display counts.** Format numeric counts with `src/lib/count.ts` before passing
 them to `t()` or rendering them. It uses the page's display locale, like dates (`src/lib/instant.ts`). Keep form
@@ -161,6 +162,7 @@ API:
 | `Input`, `Select`, `Textarea`, `CheckboxField`, `Label` | Form controls |
 | `PhoneInput` | A country code choice and a phone number; sends `+<code> <number>` unless the number starts with + (typing the + forgets an earlier country choice, and shows "Choose a country") or with one of the chosen country's international prefixes (replaced with +, or kept as typed when its prefix carries a carrier code), and calls `onChange` only on user input. Autofills as `tel`; `error` shows a field error; a new `resetKey` drops the person's choice on a form reset |
 | `Autocomplete` | One searchable selection input; keyboard arrows, Enter and Escape, selected label, loading/empty feedback; suggestions flow within scrollable dialogs |
+| `CountrySearch` (`src/components/country-search.tsx`) | An `Autocomplete` over every country in the shared table, matching its name in the page's language, its English name, its own name (Brasil) and its code; `countryDefaults` in `src/lib/countries.ts` gives the language and currency a choice fills |
 | `TableContainer`, `StackedList`, `StackedItem` | Wide tables and their phone layout |
 | `Dialog` | A modal open while mounted, full screen on phones and a centered panel from `sm` (`size="wide"` for more room). Only the body scrolls. The body and dialog contain overscroll, and the page keeps its scroll position until the last open dialog (or the phone menu, which shares the same counted lock) closes or suspends, and keeps its scrollbar space only when the page had a scrollbar; the panel is placed by the side the root scrollbar is on, so it also fits a right-to-left page. If the browser closes the dialog on its own (a second Escape, Android back), the lock is released and `onClose` runs. Escape, the backdrop and the close button request dismissal, with inline confirmation for changed inputs. Focus returns to the opener. Use `dismissible={false}` or `useDialogOperation` during operations. |
 | `DialogCancel` | A Cancel or Close button inside a `Dialog`; its click uses the dialog's guarded dismissal, so it asks before discarding changed inputs like Escape and the close button. |

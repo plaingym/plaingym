@@ -34,6 +34,33 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
   });
   page.on('requestfailed', request => requests.push(`failed ${new URL(request.url()).pathname} ${request.failure()?.errorText}`));
   page.on('response', response => requests.push(`response ${response.status()} ${new URL(response.url()).pathname}`));
+  // The first screen comes before any gym exists: the country fills the language and currency, kept in the browser, and
+  // the wizard starts again in the chosen language at once.
+  await page.setViewportSize(sizes[0]!);
+  await page.goto(gymOrigin + '/setup#token=' + process.env.E2E_SETUP_TOKEN);
+  await expect(page.getByRole('heading', { name: 'Where is your gym?', exact: true })).toBeVisible();
+  for (const size of sizes) { await page.setViewportSize(size); await capture('country', size.width); }
+  await page.getByRole('combobox', { name: 'Country', exact: true }).fill('Brasil');
+  await page.getByRole('option', { name: 'Brazil (Brasil)', exact: true }).click();
+  await expect(page.getByLabel('Language', { exact: true })).toHaveValue('pt-BR');
+  await expect(page.getByLabel('Billing currency (three letters)', { exact: true })).toHaveValue('BRL');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Começar do zero ou restaurar um backup', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  for (const size of sizes) { await page.setViewportSize(size); await capture('start-pt-BR', size.width); }
+  await page.getByRole('button', { name: 'Mudar país', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Onde fica sua academia?', exact: true })).toBeVisible();
+  for (const size of sizes) { await page.setViewportSize(size); await capture('country-pt-BR', size.width); }
+  await page.getByRole('combobox', { name: 'País', exact: true }).fill('Estados Unidos');
+  // In Portuguese the country's own name shows beside it.
+  await page.getByRole('option', { name: 'Estados Unidos (United States)', exact: true }).click();
+  await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('en');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Start fresh or restore a backup', exact: true })).toBeVisible();
+  await expect(page.getByText('United States · English · USD', { exact: true })).toBeVisible();
+  // Nothing about the gym was saved: the choice waits in the browser for the gym details.
+  expect((await guest.json<{ data: { currentStep: number } }>('/api/setup')).data.currentStep).toBe(0);
+  probes.length = 0;
   for (const { width, height } of sizes) {
     await page.goto('about:blank');
     await page.setViewportSize({ width, height });

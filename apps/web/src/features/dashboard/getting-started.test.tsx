@@ -11,9 +11,11 @@ vi.mock('../../lib/api.js', () => ({ api: { GET: vi.fn() } }));
 const checklist = (status = 'needs_attention') => ({ data: { revision: 3, billingEnabled: false, memberEmailsEnabled: false,
   memberSmsEnabled: false,
   items: [{ id: 'members_imported', status, message: 'Members' }] } });
-function start(roles: StaffRole[] = ['owner'], gymId = 'gym-a') {
+/** `region: null` is a gym without a country. */
+function start(roles: StaffRole[] = ['owner'], gymId = 'gym-a', options: { region?: string | null; newGym?: boolean } = {}) {
+  const region = options.region === null ? undefined : options.region ?? 'CA', newGym = options.newGym ?? true;
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return { cache, ...render(<QueryClientProvider client={cache}><GettingStarted gymId={gymId} roles={roles}/></QueryClientProvider>) };
+  return { cache, ...render(<QueryClientProvider client={cache}><GettingStarted gymId={gymId} roles={roles} region={region} newGym={newGym}/></QueryClientProvider>) };
 }
 beforeEach(() => { vi.mocked(api.GET).mockReset().mockResolvedValue({ response: new Response(), data: checklist() } as Awaited<ReturnType<typeof api.GET>>); });
 afterEach(cleanup);
@@ -51,8 +53,30 @@ describe('getting started on an empty gym dashboard', () => {
   });
   it('uses a new cache entry when the gym changes', async () => {
     const view = start(); await screen.findByRole('heading');
-    view.rerender(<QueryClientProvider client={view.cache}><GettingStarted gymId="gym-b" roles={['owner']}/></QueryClientProvider>);
+    view.rerender(<QueryClientProvider client={view.cache}><GettingStarted gymId="gym-b" roles={['owner']} region="CA" newGym/></QueryClientProvider>);
     await waitFor(() => expect(api.GET).toHaveBeenCalledTimes(2));
     expect(view.cache.getQueryData(['dashboard-getting-started', 'gym-a', ['owner']])).toBeDefined();
+  });
+});
+describe('choosing the country on the dashboard', () => {
+  const country = () => screen.queryByRole('link', { name: 'Choose your country' });
+  it('offers it to a gym without a country, even once it has members, and links to the general settings', async () => {
+    const view = start(['owner'], 'gym-a', { region: null, newGym: false });
+    expect(country()!.getAttribute('href')).toBe('/admin/settings#settingsSections.settings.general');
+    expect(screen.queryByRole('link', { name: 'Add classes' })).toBeNull();
+    // An upgraded gym's readiness isn't read just for the country.
+    expect(api.GET).not.toHaveBeenCalled();
+    // Once a country is saved, the item goes, and with nothing else to do so does the panel.
+    view.rerender(<QueryClientProvider client={view.cache}><GettingStarted gymId="gym-a" roles={['owner']} region="BR" newGym={false}/></QueryClientProvider>);
+    expect(screen.queryByRole('heading')).toBeNull();
+  });
+  it('shows beside the first steps of a new gym', async () => {
+    start(['admin'], 'gym-a', { region: null });
+    expect(await screen.findByRole('link', { name: 'Add classes' })).toBeDefined();
+    expect(country()).not.toBeNull();
+  });
+  it.each<StaffRole[]>([['coach'], ['front_desk']])('is not offered to %s, who can\'t change it', (role) => {
+    start([role], 'gym-a', { region: null, newGym: false });
+    expect(screen.queryByRole('heading')).toBeNull();
   });
 });

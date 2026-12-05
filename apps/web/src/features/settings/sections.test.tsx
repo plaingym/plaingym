@@ -42,7 +42,8 @@ beforeEach(() => {
   server.GET.mockReset(); server.PATCH.mockReset(); billing.charges.mockReset(); billing.charges.mockResolvedValue([mat]);
   gym = { id: id(1), name: 'Gym', slug: 'gym', timezone: 'America/Vancouver', currency: 'CAD', address: {}, branding: {}, websiteEnabled: false,
     existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false, billingEnabled: false, bankDebitsEnabled: false,
-    memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, retryDays: [3, 7], dropInChargeTypeId: null, revision: 3, createdAt: '2026-10-26T12:00:00Z', updatedAt: '2026-10-26T12:00:00Z' };
+    memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, retryDays: [3, 7], dropInChargeTypeId: null, revision: 3, createdAt: '2026-10-26T12:00:00Z', updatedAt: '2026-10-26T12:00:00Z',
+    language: 'en', region: 'CA', languageSwitcher: true };
   fakeServer();
 });
 afterEach(cleanup);
@@ -63,11 +64,11 @@ describe('settings sections on one page', () => {
     expect(await screen.findByText('Drop-in fee saved.')).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Turn on: Member emails' }));
     expect(await screen.findByRole('button', { name: 'Turn off: Member emails' })).toBeDefined();
-    const currency = screen.getByRole('form', { name: 'Billing currency' });
+    const currency = screen.getByRole('form', { name: 'Language and region' });
     await user.clear(within(currency).getByLabelText('Billing currency')); await user.type(within(currency).getByLabelText('Billing currency'), 'usd');
     await user.click(within(currency).getByRole('button', { name: 'Save changes' }));
     await vi.waitFor(() => expect(gym.currency).toBe('USD'));
-    expect(bodies()).toEqual([['/api/settings/billing', 3], ['/api/settings/drop-in', 4], ['/api/settings/go-live', 5], ['/api/settings/currency', 6]]);
+    expect(bodies()).toEqual([['/api/settings/billing', 3], ['/api/settings/drop-in', 4], ['/api/settings/go-live', 5], ['/api/settings/language', 6]]);
     expect(gym).toMatchObject({ retryDays: [2, 9], dropInChargeTypeId: mat.id, memberEmailsEnabled: true, revision: 7 });
     expect(screen.queryByText(/changed elsewhere/)).toBeNull();
     expect(server.GET.mock.calls.filter(([path]) => path === '/api/settings')).toHaveLength(1);
@@ -312,7 +313,7 @@ describe('settings sections on one page', () => {
     }, /Check the drop-in fee shown before saving again/],
     ['the gym details', '/api/settings', submit('Gym details'), /Check the settings shown before saving again/],
     ['the booking rules', '/api/settings/booking', submit('Class and booking rules'), /Check the settings shown before saving again/],
-    ['the currency', '/api/settings/currency', submit('Billing currency'), /Check the settings shown before saving again/],
+    ['the language and region', '/api/settings/language', submit('Language and region'), /Check the settings shown before saving again/],
     ['a go-live switch', '/api/settings/go-live', (user) => user.click(screen.getByRole('button', { name: 'Turn on: Member emails' })),
       /Check the switches shown before trying again/],
   ];

@@ -81,6 +81,15 @@ keys, in this browser until the step saves, so a reopened wizard picks up where 
 left off. A skipped Google page and backups set up later are remembered on the
 server. When a step fails, the message at the top of the step is scrolled into view.
 
+The wizard starts with **Where is your gym?**: find your country by its name (in
+English or its own language, such as Brasil) or its two-letter code. It fills the
+gym's language (the country's own when the app has it, else English), the country
+that sets date, number and money formats, and the billing currency (US dollars when
+the app can't bill in the country's currency); change any of them before you
+continue. The wizard switches to the chosen language at once. The choice stays in
+this browser until the gym details step saves it, and **Change country** reopens the
+screen until then. A restore ignores it and keeps the backup's own settings.
+
 The wizard's steps:
 
 1. **Start fresh or restore a backup.** A restore needs the bucket, its
@@ -88,8 +97,9 @@ The wizard's steps:
    [Restore](#restore)).
 2. **Owner account**: your name and email, and a password if the install has no
    email yet.
-3. **Gym details**: name, timezone, address, billing currency and brand color.
-   The currency can't change once billing data exists.
+3. **Gym details**: name, timezone, address, billing currency and brand color,
+   saved with the first screen's language and country. The currency can't change
+   once billing data exists.
 4. **What do you teach?** Choose content packs (rank systems, programs, class
    tags), or none. Everything stays editable.
 5. **Your website**: use the built-in public website, or link to the site you
