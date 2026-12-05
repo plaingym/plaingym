@@ -7,6 +7,7 @@ import * as c from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
 import { t } from '../../lib/i18n.js';
+import { calendarDateLabel } from '../../lib/instant.js';
 import { cn } from '../../lib/utils.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
@@ -69,7 +70,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
       <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
           <dl className="grid gap-3 sm:grid-cols-2">{(['status', 'email', 'phone', 'dateOfBirth'] as const).map((field) => <div key={field} className="min-w-0"><dt className="text-sm text-muted-foreground">{text(field)}</dt>
-            <dd>{field === 'status' ? text('status.' + member.status) : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null}/></dl>
+            <dd>{field === 'status' ? text('status.' + member.status) : field === 'dateOfBirth' && member.dateOfBirth ? calendarDateLabel(member.dateOfBirth) : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null}/></dl>
           <h3 className="font-medium">{text('emergencyContacts')}</h3>
           {member.emergencyContacts.length ? <ul className="space-y-2">{member.emergencyContacts.map((contact, index) => <li key={index} className="rounded-lg border border-border p-3">
             <p className="font-medium">{contact.name}{contact.relationship && <span className="font-normal text-muted-foreground"> · {contact.relationship}</span>}</p>

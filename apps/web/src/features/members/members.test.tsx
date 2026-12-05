@@ -28,8 +28,8 @@ const homeId = '019ab4f0-0000-7000-8000-000000000001', memberId = '019ab4f0-0000
 const member: Member = { id: memberId, householdId: homeId, firstName: 'Alex', lastName: 'Smith', email: null, phone: null, photoKey: null,
   sms: { phoneValid: false, phoneE164: null, notices: null, announcements: null },
   dateOfBirth: null, status: 'active', emergencyContacts: [], emailOptOut: false, emailDeliverable: true, anonymizedAt: null, revision: 1, createdAt: '2026-10-22T12:00:00Z' };
-function bootstrap(roles: readonly StaffRole[], country?: string) {
-  const data: ShellBootstrap = { gym: { id: homeId, name: 'Test gym', timezone: 'UTC', currency: 'USD', enabledModules: [], ...(country ? { country } : {}) }, session: { userId: memberId, displayName: 'Test User', roles, member: false }, login: { password: true, magicLink: false } };
+function bootstrap(roles: readonly StaffRole[], country?: string, timezone = 'UTC') {
+  const data: ShellBootstrap = { gym: { id: homeId, name: 'Test gym', timezone, currency: 'USD', enabledModules: [], ...(country ? { country } : {}) }, session: { userId: memberId, displayName: 'Test User', roles, member: false }, login: { password: true, magicLink: false } };
   vi.mocked(useBootstrap).mockReturnValue(new QueryObserver(new QueryClient(), { queryKey: ['bootstrap'], initialData: data, queryFn: async () => data }).getCurrentResult());
 }
 const household = (pinSet = false) => ({ id: homeId, name: 'Smith family', email: null, phone: null, sms: { phoneValid: false, phoneE164: null, notices: null },
@@ -180,6 +180,27 @@ describe('member admin UI', () => {
       expect(screen.queryByRole('combobox', { name: label })).toBeNull();
       cleanup();
       expect((await shown(null)).textContent).toBe(gymDefault);
+    } finally { await loadLanguage('en'); }
+  });
+  it.each([
+    ['en', undefined, 'Date of birth', 'Jan 1, 2012', 'Dec 31, 2012'],
+    ['pt-BR', 'BR', 'Data de nascimento', '1 de jan. de 2012', '31 de dez. de 2012'],
+  ])('shows a view-only role the date of birth as a date in %s, on its own day', async (page, region, label, first, last) => {
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    const shown = async (dateOfBirth: string | null) => {
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId ? { data: { ...member, dateOfBirth } } : fallback(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      const value = (await screen.findByText(label, { selector: 'dt' })).nextElementSibling!.textContent;
+      cleanup();
+      return value;
+    };
+    try {
+      await loadLanguage(page, region);
+      // A gym west of UTC: formatting the date as an instant in the gym's zone would show the day before.
+      bootstrap(['coach'], undefined, 'America/Los_Angeles');
+      expect(await shown('2012-01-01')).toBe(first);
+      expect(await shown('2012-12-31')).toBe(last);
+      expect(await shown(null)).toBe('—');
     } finally { await loadLanguage('en'); }
   });
   it('submits member changes with the revision and validates emergency contacts', async () => {
