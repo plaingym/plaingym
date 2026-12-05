@@ -202,8 +202,8 @@ async function prepare(env: NodeJS.ProcessEnv) {
   const demo = demoBootCheck(env);
   const key = parseEncryptionKey(required(env, 'APP_ENCRYPTION_KEY'));
   const mode = tenancyMode(env.TENANCY ?? 'single');
-  // Multi-gym installs read only row-bound `v2` secrets, in the server and in `gym-app` commands alike; the rewrite
-  // after migrations already turned every `v1` one.
+  // Multi-gym installs read only row-bound `v2` secrets, in the server and in `gym-app` commands alike, and their
+  // rewrite after migrations opens no `v1` value.
   configureSecrets({ acceptV1: mode !== 'multi' });
   const config = demo.enabled ? authConfig({ ...env, AUTH_PASSWORD_LOGIN: 'off' }, true) : authConfig(env);
   const install = publicOrigin(env) ?? (demo.enabled ? `https://${demo.domain}` : undefined);
