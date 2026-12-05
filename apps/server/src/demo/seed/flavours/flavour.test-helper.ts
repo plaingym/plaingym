@@ -4,7 +4,7 @@ import { createRoundTimerRequestSchema } from '@plaingym/shared/contracts';
 import { loadContentPacks } from '../../../areas/ranks/packs.loader.js';
 import { matProfiles } from '../mat.js';
 import { demoStaff } from '../members.js';
-import { demoFlavours } from './index.js';
+import { classPrograms, demoFlavours } from './index.js';
 import type { DemoFlavour, DemoPromotion } from './types.js';
 
 /**
@@ -24,7 +24,12 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
     for (const tag of item.tags) expect(tags.has(tag), `${item.name}: ${tag}`).toBe(true);
     if (item.coach) expect(coaches).toContain(item.coach);
     expect(item.weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6), item.name).toBe(true);
+    for (const name of classPrograms(flavour, item)) expect(program(name), `${item.name}: ${name}`).toBeDefined();
+    // Members train by a class's name, so one name is one track.
+    expect(new Set(flavour.templates.filter((other) => other.name === item.name).map((other) => other.track)).size, item.name).toBe(1);
   }
+  // The schedule has mornings and lunchtimes on some weekdays only, and the cover requests fall on any of them.
+  expect(JSON.stringify(flavour)).not.toMatch(/this weekend|every weekday morning/i);
   const adultClasses = new Set(flavour.templates.filter((item) => item.track === 'adult' && item.kind === 'class').map((item) => item.name));
   expect(adultClasses.has(flavour.cancelledClass), flavour.cancelledClass).toBe(true);
   expect(adultClasses.has(flavour.student.waitlistClass), flavour.student.waitlistClass).toBe(true);
@@ -34,6 +39,7 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
   expect(Object.keys(flavour.staff).sort()).toEqual([...coaches].sort());
 
   for (const name of Object.keys(flavour.promotions)) expect(matProfiles, name).toHaveProperty([name]);
+  expect('criteria' in flavour).toBe(flavour.ranks);
   if (!flavour.ranks) {
     expect(Object.values(flavour.promotions).flat()).toEqual([]);
     expect(flavour.student.promotions).toEqual([]);

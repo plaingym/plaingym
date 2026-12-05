@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import pack from '../../../../../../packs/functional-fitness.json' with { type: 'json' };
+import { presetTimers } from '../pack-timers.js';
 import type { DemoClassTemplate, DemoFlavour } from './types.js';
 
 /**
@@ -10,7 +12,8 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
 /** Eleven adult classes, three teen classes, and a Saturday open gym each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Foundations', [1, 3, 5], '06:30', 60, 'adult', ['Strength', 'Mobility'], 'Jordan Lee', { capacity: 24 }),
+  template('Foundations', [1, 3, 5], '06:30', 60, 'adult', ['Strength', 'Mobility'], 'Jordan Lee',
+    { capacity: 24, programs: ['Fitness Foundations'] }),
   template('Lunchtime Conditioning', [1, 3], '12:00', 60, 'adult', ['Conditioning'], 'Sam Okafor'),
   template('All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Strength', 'Conditioning'], 'Ana Ribeiro', { capacity: 30 }),
   template('Weightlifting', [2, 4], '19:30', 60, 'adult', ['Weightlifting'], 'Sam Okafor'),
@@ -25,8 +28,6 @@ export const flavour: DemoFlavour = {
   gymName: 'Riverside Strength & Conditioning',
   ranks: false,
   programs: { adult: 'Functional Fitness', kids: 'Strength and Conditioning' },
-  // Without ranks there is nothing to set criteria on; the seed reads none of these.
-  criteria: { adult: { classes: 0, days: 0, perRank: false }, kids: { classes: 0, days: 0, perRank: false } },
   templates,
   cancelledClass: 'Weightlifting',
   promotions: {},
@@ -42,26 +43,22 @@ export const flavour: DemoFlavour = {
     { name: 'Teen Strength', coach: 'Priya Nair', past: true, asks: 'owner', note: 'Priya is at a coaching seminar.', taken: 'Jordan Lee' },
     { name: 'Lunchtime Conditioning', coach: 'Sam Okafor', past: true, asks: 'owner', note: 'Sam is off sick.', swapped: 'Priya Nair' },
     { name: 'Lunchtime Conditioning', coach: 'Sam Okafor', past: false, asks: 'owner',
-      note: 'Sam is at a weightlifting meet this weekend. Can someone take lunchtime?' },
+      note: 'Sam is away at a competition. Can someone take lunchtime?' },
     { name: 'Foundations', coach: 'Jordan Lee', past: false, asks: 'coach', note: 'Dentist appointment that morning.' },
     { name: 'All Levels', coach: 'Ana Ribeiro', past: false, asks: 'owner', note: 'Travelling to a coaching course.', taken: 'Jordan Lee' },
   ],
   website: {
     tagline: 'Strength and conditioning for adults and teens, beginners always welcome.',
-    about: 'This is a sample gym for trying PlainGym. Classes run every weekday morning, lunchtime and evening, '
-      + 'with Teen Strength after school and on Saturday mornings. Your first class is free: book a trial and bring clean training shoes.',
+    about: 'This is a sample gym for trying PlainGym. Classes run Monday, Wednesday and Friday mornings, Monday and '
+      + 'Wednesday lunchtimes and Monday to Thursday evenings, with Teen Strength after school and on Saturday mornings. '
+      + 'Your first class is free: book a trial and bring clean training shoes.',
     // The same sample photo as the other flavours, described as what it shows.
     photoAlt: 'Sunlit training mats in a sample gym',
     phone: '555-0100', email: 'hello@example.invalid',
     address: { line1: '120 Sample Street', city: 'Riverside', region: 'CA', postalCode: '90000', country: 'US' },
   },
   privateLessons: ['A short one-to-one session on one lift or question.', 'A full hour one-to-one with a coach, at your pace.'],
-  // The pack's timer presets.
-  timers: [
-    { name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 10, warningSeconds: 0 },
-    { name: 'EMOM', rounds: 10, roundSeconds: 60, restSeconds: 0, prepSeconds: 10, warningSeconds: 10 },
-    { name: 'AMRAP 20', rounds: 1, roundSeconds: 1200, restSeconds: 0, prepSeconds: 10, warningSeconds: 60 },
-  ],
+  timers: presetTimers(pack, ['Tabata', 'EMOM', 'AMRAP 20']),
   // The display's text document holds the gym's rules; the rules sheet beside it covers the lifting floor.
   creed: {
     title: 'Gym rules',

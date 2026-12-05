@@ -11,7 +11,10 @@ export async function withFixtureFlavours(original: () => Promise<{ flavourFiles
   const { flavourFiles } = await original();
   const bjj = flavourFiles.find(([id]) => id === 'bjj')![1];
   const judo: DemoFlavour = { ...bjj, id: 'judo', gymName: 'Riverside Judo Club' };
-  const rankless: DemoFlavour = { ...bjj, id: 'fixture-rankless', gymName: 'Riverside Strength', ranks: false, promotions: {},
+  // A flavour without ranks holds no promotion criteria.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Taken out of the copy.
+  const { criteria: _criteria, ...content } = bjj;
+  const rankless: DemoFlavour = { ...content, id: 'fixture-rankless', gymName: 'Riverside Strength', ranks: false, promotions: {},
     student: { ...bjj.student, promotions: [] } };
   return { flavourFiles: [...flavourFiles.filter(([id]) => id !== 'judo' && id !== 'fixture-rankless'), ['judo', judo] as const, ['fixture-rankless', rankless] as const] };
 }

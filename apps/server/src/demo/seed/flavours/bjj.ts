@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import pack from '../../../../../../packs/bjj.json' with { type: 'json' };
+import { presetTimers } from '../pack-timers.js';
 import type { DemoClassTemplate, DemoCover, DemoFlavour, DemoPromotion } from './types.js';
 
 /** A Brazilian jiu-jitsu academy: the default flavour. */
@@ -45,21 +47,23 @@ export const demoCovers: readonly DemoCover[] = [
   { name: 'Fundamentals', coach: 'Jordan Lee', past: true, asks: 'coach', note: 'Family wedding out of town.', taken: 'Ana Ribeiro' },
   { name: 'Kids BJJ', coach: 'Priya Nair', past: true, asks: 'owner', note: 'Priya is at a coaching seminar.', taken: 'Jordan Lee' },
   { name: 'No-Gi All Levels', coach: 'Sam Okafor', past: true, asks: 'owner', note: 'Sam is off sick.', swapped: 'Priya Nair' },
-  { name: 'No-Gi All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is competing this weekend. Can someone take No-Gi?' },
+  { name: 'No-Gi All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is away at a competition. Can someone take No-Gi?' },
   { name: 'Fundamentals', coach: 'Jordan Lee', past: false, asks: 'coach', note: 'Dentist appointment that morning.' },
   { name: 'Gi All Levels', coach: 'Ana Ribeiro', past: false, asks: 'owner', note: 'Travelling to a referee course.', taken: 'Jordan Lee' },
 ];
 /** Fictional text and contact details; the address and phone are sample values, the email uses the reserved `.invalid` domain. */
 export const demoWebsite = {
   tagline: 'Friendly jiu-jitsu for adults and kids, beginners always welcome.',
-  about: 'This is a sample gym for trying PlainGym. Classes run every weekday morning, lunchtime and evening, '
-    + 'with kids classes after school and on Saturday mornings. Your first class is free: book a trial and borrow a gi.',
+  about: 'This is a sample gym for trying PlainGym. Classes run Monday, Wednesday and Friday mornings, Monday and '
+    + 'Wednesday lunchtimes and Monday to Thursday evenings, with kids classes after school and on Saturday mornings. '
+    + 'Your first class is free: book a trial and borrow a gi.',
   photoAlt: 'Sunlit training mats in a sample martial arts academy',
   phone: '555-0100', email: 'hello@example.invalid',
   address: { line1: '120 Sample Street', city: 'Riverside', region: 'CA', postalCode: '90000', country: 'US' },
 } as const;
 export const demoTimers: DemoFlavour['timers'] = [
-  { name: 'BJJ rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 },
+  // The pack's round preset under a shorter name, and intervals for conditioning.
+  ...presetTimers(pack, [{ preset: 'Rolling rounds', name: 'BJJ rounds' }]),
   { name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 0, warningSeconds: 0 },
 ];
 /** Fictional sample documents. */

@@ -396,16 +396,21 @@ with `id` equal to the file name, and has its own test calling `expectValidFlavo
 `pnpm generate` lists the folder's files in the git-ignored `flavours.gen.ts`, so adding a flavour edits no shared
 file. A flavour holds the content pack, the gym's name, whether the pack has ranks (`ranks`; without them the seed
 sets no promotion criteria and records no promotions), the adult and kids (or teen) programs, the weekly classes with their
-tags, coaches and capacities, the class whose next session is cancelled, the criteria targets, each sample member's
-promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover requests, the website
-text and contact details, the private lesson descriptions, the round timers and the display's creed and rules sheet.
-Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are the same in every
-flavour.
+tags, coaches and capacities, the class whose next session is cancelled, the criteria targets (a flavour with ranks only),
+each sample member's promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover
+requests, the website text and contact details, the private lesson descriptions, the round timers and the display's
+creed and rules sheet. Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
+the same in every flavour.
+
+A class belongs to its track's program unless its template names others (`programs`). Outside `bjj`, the adult
+beginners' class (**Fundamentals**, or **Foundations**) is in the pack's fundamentals program; in a flavour with ranks
+it is in the adult program too, so its visits count toward those grades. Sample members train by the class's track, and
+the one-click student, past the beginners' class, neither visits nor books it.
 
 `judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks, with the
-pack's fundamentals program for the children, and the same members are ready for promotion as in `bjj`. A flavour
-creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`), so their settings stay the
-pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
+pack's fundamentals program for the children, and the same members are ready for promotion as in `bjj`. Every flavour
+creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`; a flavour may give one its own
+name), so their settings stay the pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
 of the flavour, checked against its file and compared with the default academy.
 
 Two flavours have no ranks, as their content packs have no rank system: `muay-thai` (a Muay Thai gym, with kids

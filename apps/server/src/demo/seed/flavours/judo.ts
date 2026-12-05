@@ -9,7 +9,8 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Tachi-waza', 'Kata'], 'Jordan Lee', { capacity: 24 }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Tachi-waza', 'Kata'], 'Jordan Lee',
+    { capacity: 24, programs: ['Judo Fundamentals', 'Judo All Levels'] }),
   template('Ne-waza All Levels', [1, 3], '12:00', 60, 'adult', ['Ne-waza'], 'Sam Okafor'),
   template('Tachi-waza All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Tachi-waza'], 'Ana Ribeiro', { capacity: 30 }),
   template('Competition Randori', [2, 4], '19:30', 60, 'adult', ['Randori'], 'Sam Okafor'),
@@ -69,15 +70,16 @@ export const flavour: DemoFlavour = {
     { name: 'Fundamentals', coach: 'Jordan Lee', past: true, asks: 'coach', note: 'Family wedding out of town.', taken: 'Ana Ribeiro' },
     { name: 'Kids Judo', coach: 'Priya Nair', past: true, asks: 'owner', note: 'Priya is at a coaching seminar.', taken: 'Jordan Lee' },
     { name: 'Ne-waza All Levels', coach: 'Sam Okafor', past: true, asks: 'owner', note: 'Sam is off sick.', swapped: 'Priya Nair' },
-    { name: 'Ne-waza All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is competing this weekend. Can someone take Ne-waza?' },
+    { name: 'Ne-waza All Levels', coach: 'Sam Okafor', past: false, asks: 'owner', note: 'Sam is away at a competition. Can someone take Ne-waza?' },
     { name: 'Fundamentals', coach: 'Jordan Lee', past: false, asks: 'coach', note: 'Dentist appointment that morning.' },
     { name: 'Tachi-waza All Levels', coach: 'Ana Ribeiro', past: false, asks: 'owner', note: 'Travelling to a referee course.', taken: 'Jordan Lee' },
   ],
   // Fictional text and contact details; the address and phone are sample values, the email uses the reserved `.invalid` domain.
   website: {
     tagline: 'Friendly judo for adults and kids, beginners always welcome.',
-    about: 'This is a sample gym for trying PlainGym. Classes run every weekday morning, lunchtime and evening, '
-      + 'with kids classes after school and on Saturday mornings. Your first class is free: book a trial and borrow a judogi.',
+    about: 'This is a sample gym for trying PlainGym. Classes run Monday, Wednesday and Friday mornings, Monday and '
+      + 'Wednesday lunchtimes and Monday to Thursday evenings, with kids classes after school and on Saturday mornings. '
+      + 'Your first class is free: book a trial and borrow a judogi.',
     photoAlt: 'Sunlit training mats in a sample judo club',
     phone: '555-0100', email: 'hello@example.invalid',
     address: { line1: '120 Sample Street', city: 'Riverside', region: 'CA', postalCode: '90000', country: 'US' },

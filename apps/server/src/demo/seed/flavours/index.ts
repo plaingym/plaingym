@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { flavourFiles } from './flavours.gen.js';
-import type { DemoFlavour } from './types.js';
+import type { DemoClassTemplate, DemoFlavour } from './types.js';
 
 export type { DemoFlavour } from './types.js';
+/** The names of the programs a class of the schedule belongs to: its own, or its track's. */
+export const classPrograms = (flavour: DemoFlavour, item: DemoClassTemplate): readonly string[] =>
+  item.programs ?? [flavour.programs[item.track]];
 /** The flavour a gym gets when none is named: a sandbox whose settings name none, or `pnpm seed` without `--flavour`. */
 export const defaultFlavourId = 'bjj';
 
