@@ -11,8 +11,10 @@ them through the gym settings service, with no additional runtime wiring.
 ## Language
 
 An open or completed `/l/<token>` page is written in the language of whoever the
-link was made for: the link's member, else the household member with the
-household's email address who chose a language, else the gym's language. Dates
+link was made for: the link's member (their own language, else the one their lead
+chose), else the choice among the household members with the household's email
+address (`addressLanguage`, [`areas/members`](../../areas/members/README.md)),
+else the gym's language. Dates
 and money follow that language with the gym's country. A language the visitor
 chose earlier with the website's switcher (the `lang` cookie) comes first while
 the gym allows the switcher; signed-link pages have no switcher of their own. An

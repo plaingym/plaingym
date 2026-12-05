@@ -352,9 +352,11 @@ transition notifications, honoring the gym's email switch and member preferences
 
 ## Languages
 
-Billing notices to a household render in its person's language: a text in the own language of a member at that phone
-number, else (and an email) of a member at the household's billing address, else the gym's
-(`householdLocaleIn` in `recipient-locale.ts`, rendered under `withLocale`). Staff notices and alerts are one
+Billing notices to a household render in its person's language: a text in that of the first member at that phone
+number, in the caller's order, who has one; else (and an email) the one chosen among the members at the household's
+billing address (the payer there decides, else all of them must agree: `addressLanguage`,
+[`areas/members`](../members/README.md)); else the gym's. A member's language is their own, else the one their lead
+chose (`householdLocaleIn` in `recipient-locale.ts`, rendered under `withLocale`). Staff notices and alerts are one
 message to every staff recipient, in the gym's language (`gymNoticeLocaleIn`). Dates and amounts use that language
 with the gym's country; the amount stays in the invoice's currency. This covers receipts, failed-payment and
 authentication notices, card-expiry emails and texts, and price-change notices. API messages follow the request's

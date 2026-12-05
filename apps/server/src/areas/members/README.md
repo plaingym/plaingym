@@ -80,8 +80,8 @@ language is used only if every member at the address has it, else the gym's. It 
 only the household's own members. `householdRecipient` reports the reader's
 `language` with the address: the named member's, else the choice among the members
 whose own address is the household's, else null. `householdLanguage` gives billing
-notices and signed links the same choice (a billing text takes the first of the
-members whose own phone it is with a language, in its member order, first).
+notices and signed links the same choice (a billing text first takes the language
+of the first member whose own phone it is who has one, in its member order).
 `reader-language.ts` picks whose language a message to an address or phone shared
 by members is written in (`readReaderLocales`: the choice among the members who own
 it when one of them has a language, else the households' email reader, else the
