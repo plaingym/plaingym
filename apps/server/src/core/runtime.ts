@@ -19,6 +19,7 @@ import { createTenantResolver, defaultHostname, listGyms, normalizeHostname, rep
 import { authConfig, passwordLogin } from '../infra/auth/config.js';
 import { createAuthService } from '../infra/auth/service.js';
 import { configureCookies } from './cookies.js';
+import { createLanguageMiddleware } from './language.js';
 import { createGoogleAuthExtension, googleFromEnvironment } from '../infra/auth/google.js';
 import { createAuthEmailSender } from '../infra/auth/delivery.js';
 import { sessionMiddleware } from '../infra/auth/middleware.js';
@@ -583,6 +584,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     // Signed-link routes resolve their own bearer after normal session loading.
     session: (context, next) => /^\/api\/links\/(onboarding|pay-invoice|update-card|sign-waiver|unsubscribe)(\/|$)/.test(context.req.path)
       ? session(context, next) : kioskSession(context, next),
+    language: createLanguageMiddleware(),
     origin: originFor, ...(install ? { installOrigin: install } : {}), strictTransportSecurity: env.NODE_ENV === 'production',
     rateLimit: { ...proxyTrust, ...(limit ? { limit } : {}) },
     ...(demo ? { restoreGate: demoWebhookMiddleware({ configured: Boolean(env.DEMO_STRIPE_TEST_KEY), inbox, demoGyms: demo.payments.demoGyms,

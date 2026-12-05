@@ -27,6 +27,8 @@ export interface AppOptions {
   /** Tenant policy after flood protection, before sessions and tenant routes. */
   readonly demoGuard?: MiddlewareHandler<RequestEnvironment>;
   readonly session: MiddlewareHandler<RequestEnvironment>;
+  /** The request's language (`createLanguageMiddleware`), after the session, whose signed-in person it reads. */
+  readonly language?: MiddlewareHandler<RequestEnvironment>;
   readonly authorize: PermissionMiddleware;
   readonly contributions?: ServerContributions;
   readonly clock?: Clock;
@@ -201,6 +203,7 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
     : [options.resolveGym, floodLimit, listLimit]) app.use('*', handler);
   if (options.demoGuard) app.use('*', options.demoGuard);
   app.use('*', options.session);
+  if (options.language) app.use('*', options.language);
   app.use('*', csrf(options.origin));
   const registry = createServerRegistry({ ...contributions,
     routes: (contributions.routes ?? []).filter((entry) => !installRoutes.includes(entry) && !demoInstallRoutes.includes(entry)),
