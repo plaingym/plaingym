@@ -6,7 +6,8 @@ import { TestClock } from '../../core/clock.js';
 import { createCoachingReportService } from '../../areas/reports/coaching.js';
 import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
-import { coverSeed, coverSeeded, demoCovers } from './cover.js';
+import { coverSeed, coverSeeded } from './cover.js';
+import { demoCovers } from './flavours/bjj.js';
 
 const { db } = useUnconfiguredSandbox();
 // The sandbox's seed clock (`portalFixture`).

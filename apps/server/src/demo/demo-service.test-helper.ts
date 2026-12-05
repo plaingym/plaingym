@@ -15,7 +15,7 @@ import { demoBootCheck } from './config.js';
 import { createDemoPayments } from './payments.js';
 import { createDemoService } from './service.js';
 import { createDemoIdentities } from './identities.js';
-import { runSeeds } from './seed/index.js';
+import { createSeeds, runSeeds, type SeedContext, type SeedKind, type SeedStep } from './seed/index.js';
 import type { BillingSeedProvider } from './seed/billing-payments.js';
 import type { TestDatabase } from './seed/seeded-database.test-helper.js';
 
@@ -38,6 +38,10 @@ export function chargingPayments(isDeclined: (paymentMethodId: string) => boolea
 export function demoServiceFixture(db: TestDatabase, options: {
   env: Record<string, string> & { APP_ENCRYPTION_KEY: string }; clock: TestClock; pinSecret: (() => Promise<Uint8Array>) | null;
   uploads?: Map<string, FakeUploads>; declineFailingCards?: boolean;
+  /** Runs only the shared or only the flavour steps, unless a call names its own `part`. */
+  seedPart?: SeedKind;
+  /** The steps a sandbox is seeded with, made from the fixture's own seed options; without it, the default steps. */
+  seedSteps?: (options: Parameters<typeof createSeeds>[0]) => readonly SeedStep[];
 }) {
   const { env, clock } = options, uploads = options.uploads ?? new Map<string, FakeUploads>();
   const config = demoBootCheck(env), scope = db.forGym, gateways = new Map<string, BillingSeedProvider>();
@@ -61,11 +65,13 @@ export function demoServiceFixture(db: TestDatabase, options: {
     accounts: createAccountService(authentication, () => db.system.db),
     authFactory: options => createAuthService({ ...options, database: () => db.system.db }) });
   const log = vi.fn();
-  const seed: typeof runSeeds = (context, steps) => runSeeds(context, steps, { env, scope, clock, pinSecret: options.pinSecret, log,
-    billingPaymentsFor: payments.forSeed, uploadsFor: async (gymId: string) => {
-      if (!uploads.has(gymId)) uploads.set(gymId, new FakeUploads(gymId, clock));
-      return uploads.get(gymId)!;
-    } });
+  const uploadsFor = async (gymId: string) => {
+    if (!uploads.has(gymId)) uploads.set(gymId, new FakeUploads(gymId, clock));
+    return uploads.get(gymId)!;
+  };
+  const seedOptions = { scope, clock, pinSecret: options.pinSecret, log, billingPaymentsFor: payments.forSeed, uploadsFor };
+  const seed = (context: SeedContext, steps?: readonly SeedStep[], run: { part?: SeedKind | undefined } = {}) =>
+    runSeeds(context, steps ?? options.seedSteps?.(seedOptions), { ...seedOptions, part: run.part ?? options.seedPart, env });
   const removeUploads = vi.fn(async (_gymId: string) => {});
   const deletion = createGymDeleteService({ clock, scope, system: db.forSystem, removeUploads });
   const service = createDemoService({ config, key: parseEncryptionKey(env.APP_ENCRYPTION_KEY), clock, scope, system: db.forSystem, identities, seed, deletion });

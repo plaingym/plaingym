@@ -33,15 +33,15 @@ import type { BillingSeedProvider } from './billing-payments.js';
 import { sessionsBetween } from './mat.js';
 import { day, demoPin, environmentPinSecret, findDemoMembers, settableClock } from './members.js';
 import { demoSignaturePng } from './waivers-image.js';
-import type { SeedStep } from './index.js';
+import { flavourOf } from './flavours/index.js';
+import type { DemoPromotion } from './flavours/types.js';
+import type { SeedContext, SeedStep } from './index.js';
 
 const page = { limit: 100, offset: 0 } as const, hour = 3_600_000;
 export { demoStudent };
-/** Rank name, sub-rank and days ago, oldest first. Two classes a week since the last stripe leave the next one partly earned. */
-export const studentPromotions = [['White belt', 0, 240], ['White belt', 1, 160], ['White belt', 2, 80]] as const;
+/** The student's visits a week since their last promotion (the flavour's `student.promotions`), so the next is partly earned. */
 export const studentClassesPerWeek = 2;
-/** The competition team fills a small group class, so the student holds the first waitlist place. */
-export const waitlistClass = 'Competition Training';
+/** The competition team fills the flavour's small class (`student.waitlistClass`), so the student holds the first waitlist place. */
 export const waitlistFillers = ['Marcus Rivera', 'Aisha Khan', 'Tobi Adeyemi'] as const;
 /** Upcoming bookings start after this margin, so the cancellation cutoff is still ahead when the sandbox opens. */
 const bookingMargin = 3 * hour, bookingHorizon = 7 * day;
@@ -58,16 +58,35 @@ export interface PortalSeedOptions extends WaiverOptions {
 
 /** Gives the sandbox's one-click student a portal worth exploring, through the same services staff and members use. */
 export function portalSeed(options: PortalSeedOptions): SeedStep {
+  const parts = studentParts(options);
+  return { id: 'portal', async run(context) { await parts.prepare(context); await parts.train(context); await parts.bill(context); } };
+}
+/** The student's PIN, waiver, check-in code and billing. */
+export function studentSeed(options: PortalSeedOptions): SeedStep {
+  const parts = studentParts(options);
+  return { id: 'portal', kind: 'shared', async run(context) { await parts.prepare(context); await parts.bill(context); } };
+}
+/** The student's promotions, visits and bookings in the flavour's classes. */
+export function studentTrainingSeed(options: PortalSeedOptions): SeedStep {
+  const parts = studentParts(options);
+  return { id: 'portal-training', kind: 'flavour', run: parts.train };
+}
+
+function studentParts(options: PortalSeedOptions) {
   const scope = options.scope ?? forGym;
-  return { id: 'portal', async run(context) {
+  const setup = async (context: SeedContext) => {
     const gymId = context.gymId, now = (options.clock ?? defaultClock).now(), fixed = { now: () => new Date(now) };
     const actor: MutationContext = { gymId, actor: { kind: 'system' } };
     const key = options.pinSecret === undefined ? environmentPinSecret(scope) : options.pinSecret;
     const people = createMembersService({ scope, clock: fixed, ...(key ? { pinSecret: key } : {}) });
     const student = await findStudent(scope, people, gymId);
     // Only demo sandboxes have the student login; the seed command leaves other gyms alone.
-    if (!student) return;
-    const { household, member } = student;
+    return student ? { gymId, now, fixed, actor, key, people, student } : null;
+  };
+  async function prepare(context: SeedContext) {
+    const found = await setup(context);
+    if (!found) return;
+    const { gymId, now, fixed, actor, key, people, student } = found, { household, member } = student;
     if (key && !await scope(gymId, async tx => (await tx.select({ pin: households.pinHash }).from(households).where(eq(households.id, household.id)))[0]?.pin))
       await people.setHouseholdPin(actor, household.id, { pin: demoPin, revision: household.revision });
 
@@ -106,19 +125,30 @@ export function portalSeed(options: PortalSeedOptions): SeedStep {
       const current = await codes.read(gymId, member.id);
       if (!current.code) await codes.regenerate(actor, member.id, { revision: current.revision });
     }
-
+  }
+  async function train(context: SeedContext) {
+    const found = await setup(context);
+    if (!found) return;
+    const { gymId, now, fixed, student } = found, flavour = flavourOf(context);
     const schedule = createScheduleService({ scope, clock: fixed });
     const ranks = createRanksService({ scope, clock: fixed, criteria: createPromotionCriteria(createAttendanceQueries({ scope })) });
-    const program = (await ranks.listPrograms(gymId, page)).data.find(row => row.name === 'BJJ All Levels');
-    const sessions = program?.rankSystemId ? await sessionsBetween(schedule, gymId, new Date(now.getTime() - 5 * 7 * day), new Date(now.getTime() + bookingHorizon)) : [];
-    if (program?.rankSystemId) {
-      await progress(scope, ranks, now, gymId, member.id, { id: program.id, rankSystemId: program.rankSystemId },
-        sessions.filter(row => row.status === 'scheduled' && row.kind === 'class' && row.programIds.includes(program.id) && Date.parse(row.startsAt) < now.getTime()));
-      await bookings(scope, fixed, gymId, student, sessions.filter(row => row.status === 'scheduled' && row.kind === 'class'
-        && row.programIds.includes(program.id) && Date.parse(row.startsAt) > now.getTime() + bookingMargin));
-    }
-    if (options.billingPaymentsFor) await billing(scope, options.clock ?? defaultClock, gymId, household.id, member.id, await options.billingPaymentsFor(gymId));
-  } };
+    const program = (await ranks.listPrograms(gymId, page)).data.find(row => row.name === flavour.programs.adult);
+    if (!program || (flavour.ranks && !program.rankSystemId)) return;
+    const sessions = await sessionsBetween(schedule, gymId, new Date(now.getTime() - 5 * 7 * day), new Date(now.getTime() + bookingHorizon));
+    await progress(scope, ranks, now, gymId, student.member.id,
+      flavour.ranks ? { id: program.id, rankSystemId: program.rankSystemId!, promotions: flavour.student.promotions } : null,
+      sessions.filter(row => row.status === 'scheduled' && row.kind === 'class' && row.programIds.includes(program.id) && Date.parse(row.startsAt) < now.getTime()));
+    await bookings(scope, fixed, gymId, student, flavour.student.waitlistClass, sessions.filter(row => row.status === 'scheduled' && row.kind === 'class'
+      && row.programIds.includes(program.id) && Date.parse(row.startsAt) > now.getTime() + bookingMargin));
+  }
+  async function bill(context: SeedContext) {
+    if (!options.billingPaymentsFor) return;
+    const found = await setup(context);
+    if (!found) return;
+    await billing(scope, options.clock ?? defaultClock, found.gymId, found.student.household.id, found.student.member.id,
+      await options.billingPaymentsFor(found.gymId));
+  }
+  return { prepare, train, bill };
 }
 
 export interface Student {
@@ -136,18 +166,23 @@ export async function findStudent(scope: typeof forGym, people: ReturnType<typeo
   return member && login ? { household, member, login: { gymId, householdId: household.id, userId: login.userId } } : null;
 }
 
-/** Promotions through the ranks service, then visits since the last one through the attendance service. */
+/**
+ * Promotions through the ranks service (a flavour without ranks has none), then visits since the last one through the
+ * attendance service.
+ */
 async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRanksService>, now: Date, gymId: string, memberId: string,
-  program: { id: string; rankSystemId: string }, past: ClassSession[]) {
+  program: { id: string; rankSystemId: string; promotions: readonly DemoPromotion[] } | null, past: ClassSession[]) {
   const actor: MutationContext = { gymId, actor: { kind: 'system' } };
-  const list = (await ranks.listRanks(gymId, { ...page, rankSystemId: program.rankSystemId })).data;
-  const done = new Set((await ranks.listPromotions(gymId, { ...page, memberId, programId: program.id })).data.map(row => `${row.rankId}:${row.subRank}`));
-  for (const [rankName, subRank, daysAgo] of studentPromotions) {
-    const rank = list.find(row => row.name === rankName);
-    if (!rank) throw new Error(`Demo seed requires the "${rankName}" rank`);
-    if (done.has(`${rank.id}:${subRank}`)) continue;
-    await ranks.promote(actor, { memberId, programId: program.id, rankId: rank.id, rankSystemId: program.rankSystemId,
-      subRank, promotedAt: new Date(now.getTime() - daysAgo * day).toISOString() });
+  if (program) {
+    const list = (await ranks.listRanks(gymId, { ...page, rankSystemId: program.rankSystemId })).data;
+    const done = new Set((await ranks.listPromotions(gymId, { ...page, memberId, programId: program.id })).data.map(row => `${row.rankId}:${row.subRank}`));
+    for (const [rankName, subRank, daysAgo] of program.promotions) {
+      const rank = list.find(row => row.name === rankName);
+      if (!rank) throw new Error(`Demo seed requires the "${rankName}" rank`);
+      if (done.has(`${rank.id}:${subRank}`)) continue;
+      await ranks.promote(actor, { memberId, programId: program.id, rankId: rank.id, rankSystemId: program.rankSystemId,
+        subRank, promotedAt: new Date(now.getTime() - daysAgo * day).toISOString() });
+    }
   }
   const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at }), target = 4 * studentClassesPerWeek;
   // A retry finishes a partial run; a later rerun, whose weeks have shifted, adds nothing once the target is reached.
@@ -168,7 +203,7 @@ async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRan
 }
 
 /** The student books two classes in the portal; the competition team fills a small class whose waitlist the student joins. */
-async function bookings(scope: typeof forGym, clock: Clock, gymId: string, student: Student, upcoming: ClassSession[]) {
+async function bookings(scope: typeof forGym, clock: Clock, gymId: string, student: Student, waitlistClass: string, upcoming: ClassSession[]) {
   const service = createBookingService({ scope, clock }), schedule = createScheduleService({ scope, clock });
   const self = { gymId, actor: { kind: 'user' as const, userId: student.login.userId }, portal: student.login };
   // Each part tops up what a failed or earlier run left, and a later rerun adds nothing once both are in place.

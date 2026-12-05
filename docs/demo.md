@@ -115,6 +115,15 @@ submissions, magic-link requests and signed links, and runs no gym jobs. Its
 signed in as the selected seeded role on the same static page where possible.
 Resource-detail URLs open the role's home because each seed has different resource IDs.
 
+The sample content comes in **flavours**, one per kind of gym: its content pack, programs, class
+schedule, ranks and promotion history, coaches' ranks and bios, website text, timers and display
+documents. Households, members, attendance patterns, billing and waivers are the same in every
+flavour. The one flavour today, and the default, is `bjj`, the jiu-jitsu academy described above;
+every sandbox is seeded with it. The same sample content can fill a test gym on any install:
+`pnpm seed <gym-uuid>` (or `gym-app seed <gym-uuid>` in the container) with `--flavour <id>` to
+pick a flavour; an unknown id is refused with the list. Flavours live in
+`apps/server/src/demo/seed/flavours/`, one file each ([its README](../apps/server/src/demo/README.md#flavours)).
+
 A demo needs a multi-gym install: `TENANCY=multi`, `DEMO_MODE=true`, a
 `DEMO_DOMAIN` with wildcard DNS and TLS, and working S3-compatible storage (even
 though visitors can't upload). The variables are in [configuration.md](configuration.md).

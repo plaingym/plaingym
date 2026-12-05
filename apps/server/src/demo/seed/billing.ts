@@ -39,7 +39,7 @@ export function billingSeed(options: {
   scope?: typeof forGym; clock?: Clock; paymentsFor(gymId: string): Promise<BillingSeedProvider>;
 }): SeedStep {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  return { id: 'billing', async run(context) {
+  return { id: 'billing', kind: 'shared', async run(context) {
     const { gymId } = context, actor = system(gymId);
     const provider = await options.paymentsFor(gymId);
     if (provider.mode !== 'test' || provider.gymId !== gymId) throw new Error('Billing seed requires this gym and test mode');

@@ -381,7 +381,39 @@ first downloads or several app processes can store more than 64. This path
 accepts no visitor files.
 
 `gym-app seed <gym-uuid>` and `pnpm seed <gym-uuid>` run the registered seed steps.
+`--flavour <id>` picks the kind of gym the sample content shows (below); without it, a demo sandbox gets
+its own flavour again and any other gym the default, `bjj`. An unknown id is refused with the list of flavours.
 Demo and gym-deletion HTTP contracts live in `@plaingym/shared/contracts`.
+
+## Flavours
+
+A flavour is one kind of sample gym: everything the seed writes that depends on the discipline. Each is one file in
+`seed/flavours/` (`bjj.ts`, a Brazilian jiu-jitsu academy, is the default), exporting a `DemoFlavour` as `flavour`
+with `id` equal to the file name, and has its own test calling `expectValidFlavour` (`flavour.test-helper.ts`).
+`pnpm generate` lists the folder's files in the git-ignored `flavours.gen.ts`, so adding a flavour edits no shared
+file. A flavour holds the content pack, the gym's name, whether the pack has ranks (`ranks`; without them the seed
+sets no promotion criteria and records no promotions), the adult and kids programs, the weekly classes with their
+tags, coaches and capacities, the class whose next session is cancelled, the criteria targets, each sample member's
+promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover requests, the website
+text and contact details, the private lesson descriptions, the round timers and the display's creed and rules sheet.
+Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are the same in every
+flavour.
+
+A sandbox's settings name its flavour (`SandboxSettings.flavour`); absent, it is the default. `DemoService.reserve`
+takes a flavour id (an unknown one is an invalid request), a replacement keeps the flavour of the gym it replaces, and
+the gym is named after the flavour. The seed context carries the flavour (`SeedContext.flavour`, read with
+`flavourOf`). The demo contracts accept an optional `flavour` on the creation request and in discovery and the
+created copy; nothing sets or reads them yet.
+
+Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never read the flavour, and every one of them
+runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
+`{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
+households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS and the
+display settings and avatars (`displays`). Flavour: the content pack (`foundation`), the staff profiles (`staff`),
+the schedule, promotions and attendance history (`mat`), the student's promotions, visits and bookings
+(`portal-training`), the website, private lessons, cover requests, private lesson bookings and the display's timers,
+documents and week of check-ins (`display-content`). A module's whole factory (`membersSeed`, `portalSeed`,
+`displaysSeed`) still runs both of its parts as one step for its own tests; a split run refuses a step without a kind.
 
 ## Composition
 
@@ -415,11 +447,12 @@ Runtime and shared composition use these exports:
   and gives no hint, so a cosmetic note never fails the join page. The demo
   runtime exposes it and the server runtime passes it to `configureJoin`, so the
   join page shows the note on its `continue` and `cancelled` steps.
-- `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid>` script.
-  `runSeeds(context)` applies foundation, members, billing, waivers, mat, portal, website, SMS, private lesson, cover,
-  private lesson booking and displays seeds.
-  The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type, taught by two
-  sample coaches at their own prices, with weekday availability (rows written directly, once).
+- `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
+  `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
+  settings), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
+  private lesson booking and display content seeds); see **Flavours**.
+  The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type with the flavour's
+  descriptions, taught by two sample coaches at their own prices, with weekday availability (rows written directly, once).
   The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach
   login, with the clock set before each class starts: three past classes covered (taken twice through the cover
   action, once by the owner's coach swap), so the coaching report counts covers, and three upcoming requests (two
@@ -433,11 +466,13 @@ Runtime and shared composition use these exports:
   are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
   It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
   are the only ones a sandbox without the shared test account has.
-  The displays seed (`seed/displays.ts`) runs last and once (`demo.displays_seeded`), so an owner's later changes are
-  kept. It creates the display link, turns the leaderboard on in the Podium style with member photos and without
-  members under 18, adds the **BJJ rounds**
-  (5 × 5:00, 1:00 rest, 10 s get-ready, 30 s warning) and **Tabata** (8 × 0:20, 0:10 rest) timers and three documents:
-  a text student creed, a gym rules PDF rendered at seed time and a poster image
+  The displays seed (`seed/displays.ts`) runs once (`demo.displays_seeded`, written when its last part ends), so an
+  owner's later changes are kept. Its shared part (`displays`) creates the display link, the leaderboard settings, the
+  hidden adult and the avatars; its flavour part (`display-content`) runs last and adds the timers, documents and
+  this week's check-ins. It creates the display link, turns the leaderboard on in the Podium style with member photos and without
+  members under 18, adds the flavour's timers (for `bjj`, **BJJ rounds**:
+  5 × 5:00, 1:00 rest, 10 s get-ready, 30 s warning; and **Tabata**: 8 × 0:20, 0:10 rest) and three documents:
+  the flavour's text creed (`bjj`: a student creed), its rules PDF rendered at seed time and a poster image
   (`assets/demo/display-poster.png`), both stored through the trusted seed upload resolver and checked like a
   manager's upload. It hides one seeded adult (Kenji Watanabe) from the
   leaderboard. It gives ten adults, the student among them, an illustrated avatar as their member photo
@@ -454,15 +489,15 @@ Runtime and shared composition use these exports:
   several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
   shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that
   week gets no more. A private copy still in use when a new week starts is left as it is.
-  The SMS seed enables the sample gym's SMS switch, gives three active members
+  The SMS seed enables the sample gym's SMS switch, gives the three longest-standing active members with a phone
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending
   ID order with a shared cursor; only email has an HTML preview. Detail and
   preview reads remain scoped to the requesting gym.
-  The website seed uploads a fictional academy photo and logo through the trusted
+  The website seed uploads a fictional academy photo (with the flavour's alt text) and logo through the trusted
   seed upload resolver, keeping existing images on retries. Once (`demo.website_published`) it
-  fills in the site's tagline, about text, phone and email when its text is empty and the
-  gym's address when it has none, and turns the public website on, so an owner who turns
+  fills in the flavour's tagline, about text, phone and email when the site's text is empty and the
+  flavour's address when the gym has none, and turns the public website on, so an owner who turns
   it off later keeps it off. Visitor uploads remain disabled. `demoRequestGuard` sends
   `X-Robots-Tag: noindex, nofollow` on every demo gym response, so search engines leave the
   fictional sites out even though their `robots.txt` allows crawling.

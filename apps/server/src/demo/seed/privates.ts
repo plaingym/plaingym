@@ -6,6 +6,7 @@ import {
 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
+import { flavourOf } from './flavours/index.js';
 import type { SeedStep } from './index.js';
 
 export const privatesSeeded = 'demo.privates_seeded';
@@ -14,18 +15,20 @@ export const demoInstructors = [
   { displayName: 'Ana Ribeiro', prices: [5000, 9000], window: { startMinute: 10 * 60, endMinute: 14 * 60 } },
   { displayName: 'Sam Okafor', prices: [4000, 7000], window: { startMinute: 13 * 60, endMinute: 17 * 60 } },
 ] as const;
+/** The flavour describes each (its `privateLessons`, in this order). */
 export const demoLessonTypes = [
-  { name: 'Private lesson, 30 minutes', durationMinutes: 30, description: 'A short one-to-one session on one technique or question.' },
-  { name: 'Private lesson, 1 hour', durationMinutes: 60, description: 'A full hour one-to-one with a coach, at your pace.' },
+  { name: 'Private lesson, 30 minutes', durationMinutes: 30 }, { name: 'Private lesson, 1 hour', durationMinutes: 60 },
 ] as const;
 
 /**
- * Turns private lessons on for the sample gym and adds two lesson types, two instructors with their prices and weekday
- * availability, written directly in one transaction. A retry after it committed changes nothing.
+ * Turns private lessons on for the sample gym and adds two lesson types, with the flavour's descriptions, and two
+ * instructors with their prices and weekday availability, written directly in one transaction. A retry after it
+ * committed changes nothing.
  */
 export function privatesSeed(options: { scope?: typeof forGym; clock?: Clock } = {}): SeedStep {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  return { id: 'privates', async run(context) {
+  return { id: 'privates', kind: 'flavour', async run(context) {
+    const descriptions = flavourOf(context).privateLessons;
     await scope(context.gymId, async tx => {
       const [gym] = await tx.select({ currency: gyms.currency, revision: gyms.revision }).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
       if (!gym) throw new Error('Demo gym not found');
@@ -36,7 +39,8 @@ export function privatesSeed(options: { scope?: typeof forGym; clock?: Clock } =
         .where(inArray(staffProfiles.displayName, names))).map(row => [row.displayName, row.id]));
       if (profiles.size !== names.length) throw new Error('Demo privates need the sample coaches');
       const now = clock.now();
-      const types = demoLessonTypes.map(type => ({ ...type, id: uuidv7(now.getTime()), gymId: context.gymId, currency: gym.currency, createdAt: now }));
+      const types = demoLessonTypes.map((type, index) => ({ ...type, description: descriptions[index]!, id: uuidv7(now.getTime()), gymId: context.gymId,
+        currency: gym.currency, createdAt: now }));
       await tx.insert(privateLessonTypes).values(types);
       for (const instructor of demoInstructors) {
         const id = uuidv7(now.getTime());

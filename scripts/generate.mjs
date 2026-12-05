@@ -83,6 +83,19 @@ await writeChanged(join(root, 'packages/shared/dist/locale-chunks.gen.ts'), head
   'export const catalogLoaders: Readonly<Record<string, () => Promise<LocaleCatalog>>> = {\n' +
   languagePacks.filter(({ tag }) => tag !== 'en').map(({ tag }) =>
     `  ${JSON.stringify(tag)}: () => import('./locales/${tag}.gen.js').then((module) => module.catalog),\n`).join('') + '};\n');
+// Every demo flavour is one file in its folder, named by its id; the list is generated so adding one edits no shared file.
+const flavourDirectory = join(root, 'apps/server/src/demo/seed/flavours');
+const flavourIds = (await readdir(flavourDirectory)).map((file) => /^([a-z0-9]+(?:-[a-z0-9]+)*)\.ts$/.exec(file)?.[1])
+  .filter((id) => id !== undefined && id !== 'index' && id !== 'types').sort();
+/** @param {number} index */
+const flavourName = (index) => `flavour${index}`;
+await writeChanged(join(flavourDirectory, 'flavours.gen.ts'), header +
+  '\n// Written by `pnpm generate` from the flavour files in this folder.\n' +
+  "import type { DemoFlavour } from './types.js';\n" +
+  flavourIds.map((id, index) => `import { flavour as ${flavourName(index)} } from './${id}.js';\n`).join('') +
+  '\n/** Each flavour file\'s name and the flavour it exports. */\nexport const flavourFiles: readonly (readonly [string, DemoFlavour])[] = [\n' +
+  // An id is only lowercase letters, digits and hyphens (the file name pattern above), so it is a literal as it stands.
+  flavourIds.map((id, index) => `  ['${id}', ${flavourName(index)}],\n`).join('') + '];\n');
 // Routes import email templates, which need the generated locales even on a clean checkout.
 const { areaContributions } = await import('../apps/server/src/core/registry-areas.ts');
 const { createServerRegistry } = await import('../apps/server/src/core/registry.ts');

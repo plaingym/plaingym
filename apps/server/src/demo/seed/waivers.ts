@@ -7,7 +7,7 @@ import { createWaiversService, type WaiverOptions } from '../../areas/waivers/wa
 
 /** The trusted seed provider does not consume the visitor signature-image allowance. */
 export function waiversSeed(options: WaiverOptions): SeedStep {
-  return { id: 'waivers', async run(context) {
+  return { id: 'waivers', kind: 'shared', async run(context) {
     const service = createWaiversService(options), members = createMembersService({ ...(options.scope ? { scope: options.scope } : {}), ...(options.clock ? { clock: options.clock } : {}) });
     const actor = { gymId: context.gymId, actor: { kind: 'system' as const } };
     const name = 'Demo participation waiver';

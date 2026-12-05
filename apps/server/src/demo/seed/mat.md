@@ -1,8 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Demo seed: members and mat
 
-`membersSeed()` (`members.ts`) and `matSeed()` (`mat.ts`) run after the foundation step, which
-applies the sample content pack. Both write only through the area services (members, staff
+`members.ts` writes the households and members (`householdsSeed()`, a shared step that runs first)
+and the coaches' staff profiles (`staffSeed()`, a flavour step); `matSeed()` (`mat.ts`) runs after
+the foundation step, which applies the sample content pack, and the staff step. The schedule, ranks, promotions and the instructors' ranks and bios
+are the flavour's (`flavours/`, see the demo README's **Flavours**); what follows describes the
+default, `bjj`. Both write only through the area services (members, staff
 profiles, ranks, schedule, attendance), as the system actor, in their short transactions. They
 send no email and write no upload, so they are safe in demo mode and as the development seed
 (`gym-app seed <gym-uuid>`).

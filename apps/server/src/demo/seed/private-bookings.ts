@@ -67,7 +67,8 @@ const noJobs: Jobs = {
  */
 export function privateBookingsSeed(options: { scope?: typeof forGym; clock?: Clock } = {}): SeedStep {
   const scope = options.scope ?? forGym;
-  return { id: 'private-bookings', async run(context) {
+  // A flavour step: it books the lesson types the privates step adds.
+  return { id: 'private-bookings', kind: 'flavour', async run(context) {
     const now = (options.clock ?? defaultClock).now(), gymId = context.gymId, timezone = context.timezone, at = settableClock(now);
     const system: MutationContext = { gymId, actor: { kind: 'system' } };
     const found = await scope(gymId, async tx => ({

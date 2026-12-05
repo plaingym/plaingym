@@ -4,7 +4,8 @@ import { and, eq } from 'drizzle-orm';
 import { attendances, classBookings, classSessions, households } from '@plaingym/db';
 import { createSeedCommand } from '../seed-cli.js';
 import { studentRows, useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
-import { studentClassesPerWeek, studentPromotions, waitlistClass } from './portal.js';
+import { studentClassesPerWeek } from './portal.js';
+import { studentPromotions, waitlistClass } from './flavours/bjj.js';
 
 // One sandbox, created without the shared test account, that every test below starts from in its own copy of the
 // database. The reruns that configure billing are in `portal.reruns.billing.test.ts` and `portal.reruns.failure.test.ts`,

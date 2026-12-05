@@ -10,15 +10,17 @@ const t = createTranslator(locales.en ?? {});
 /** Fictional consent and numbers belong only to the sample dataset. No transport is constructed here. */
 export function smsSeed(options: { scope?: typeof forGym; clock?: Clock } = {}): SeedStep {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  return { id: 'sms', async run(context) {
+  return { id: 'sms', kind: 'shared', async run(context) {
     await scope(context.gymId, async tx => {
       const [gym] = await tx.select({ id: gyms.id, name: gyms.name, revision: gyms.revision }).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
       if (!gym) throw new Error('Demo gym not found');
       const [seeded] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(eq(auditEvents.action, 'demo.sms_seeded')).limit(1);
       if (seeded) return;
       const now = clock.now();
+      // The longest-standing members first, by name between equals: ids made in the same millisecond have no set order.
       const people = await tx.select({ id: members.id, householdId: members.householdId, revision: members.revision }).from(members)
-        .where(and(eq(members.status, 'active'), isNotNull(members.phone))).orderBy(asc(members.id)).limit(3);
+        .where(and(eq(members.status, 'active'), isNotNull(members.phone)))
+        .orderBy(asc(members.createdAt), asc(members.lastName), asc(members.firstName), asc(members.id)).limit(3);
       for (const [index, person] of people.entries()) {
         // NANPA's reserved fictional range, never a real recipient.
         const phone = '+120255501' + String(10 + index).padStart(2, '0');

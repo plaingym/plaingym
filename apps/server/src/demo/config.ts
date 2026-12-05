@@ -33,6 +33,8 @@ export function requireDemo(config: DemoConfig): void {
 export interface SandboxSettings {
   sandbox: true; expiresAt: string; ready: boolean;
   kind?: 'pool' | 'queued' | 'private' | 'showcase' | 'retired';
+  /** The demo flavour the gym was seeded as (`seed/flavours/`); absent reads as the default. */
+  flavour?: string;
   seededAt?: string; seedStartedAt?: string; promotedAt?: string; allocatedAt?: string; lastActivityAt?: string;
   /** The release whose seed filled the gym (`DemoService.seedRevision` when it was ready). */
   seedRevision?: string;

@@ -46,7 +46,8 @@ pnpm cli setup-link
 ```
 
 The token is required to create the first owner or restore a backup. Backups
-can be deferred with **Set up later** and added in **Settings → Integrations**. Use `pnpm seed <gym-uuid>` to apply sample content.
+can be deferred with **Set up later** and added in **Settings → Integrations**. Use `pnpm seed <gym-uuid>` to apply sample content
+(`--flavour <id>` picks the kind of gym, default `bjj`; see [demo.md](demo.md)).
 `pnpm cli <command>` runs any server command with the root `.env`, as `gym-app <command>`
 does in a deployed container.
 

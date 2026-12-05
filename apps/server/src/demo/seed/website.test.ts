@@ -8,7 +8,8 @@ import { createSettingsService } from '../../areas/settings/settings.js';
 import { createWebsiteService } from '../../modules/website/service.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { demoUploads } from '../uploads.js';
-import { demoWebsite, websiteSeed } from './website.js';
+import { websiteSeed } from './website.js';
+import { demoWebsite } from './flavours/bjj.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-11-16T12:00:00Z');
 const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });

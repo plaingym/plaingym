@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Demo portal seed
 
-`portalSeed(options)` runs last, after the mat seed. It fills in the sandbox's
+`portal.ts` runs as two steps: `studentSeed(options)` (shared: the PIN, waiver,
+check-in code and billing) after the billing and waivers steps, and
+`studentTrainingSeed(options)` (flavour: promotions, visits and bookings) after
+the mat seed; `portalSeed(options)` runs both as one. It fills in the sandbox's
 one-click student, Alex Student of the "Demo student" household, which the demo
 identities create with its payer login. A gym without that household (the seed
 command on an ordinary gym) is left alone. Every change goes through the same

@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { attendances, auditEvents, forGym, gyms, members, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import type { CreateRoundTimerRequest } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight, startOfWeek, zonedInstant } from '@plaingym/shared/time';
 import { demoAvatarsUrl, demoDisplayPosterUrl } from '../../assets.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -19,7 +18,9 @@ import { sandboxSettings } from '../config.js';
 import { demoStudent } from '../identities.js';
 import { findDemoMembers, memberKey, settableClock } from './members.js';
 import { findStudent } from './portal.js';
+import { flavourOf, type DemoFlavour } from './flavours/index.js';
 import type { SeedStep } from './index.js';
+import { seedSequence } from './sequence.js';
 
 export const displaysSeeded = 'demo.displays_seeded';
 export const displaysToppedUp = 'demo.displays_topped_up';
@@ -51,34 +52,7 @@ export const demoAvatars: ReadonlyMap<string, { readonly file: string; readonly 
   ['Jonas Weber', 'jonas.webp'], ['Bruno Silva', 'bruno.webp'], ['Maya Lindqvist', 'maya.webp'], ['Elena Petrova', 'elena.webp'],
 ].map(([name, file]) => [name!, { file: file!, onBoard: name !== 'Rosa Delgado' }]));
 
-export const demoTimers: readonly CreateRoundTimerRequest[] = [
-  { name: 'BJJ rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 },
-  { name: 'Tabata', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 0, warningSeconds: 0 },
-];
-
-/** Fictional sample documents, in the order the display shows them. */
-export const demoCreed = {
-  title: 'Student creed',
-  body: [
-    'I train to improve myself, not to prove myself.',
-    'I show up, I listen, and I help the person next to me learn.',
-    'I tap early and let go at once, so my partners go home healthy.',
-    'I keep the mats clean and my word good.',
-    'After every setback, I start again.',
-  ].join('\n\n'),
-} as const;
-export const demoRules = {
-  title: 'Gym rules',
-  rules: [
-    'Check in at the front desk or the kiosk before class.',
-    'Arrive clean, with short nails and a washed uniform.',
-    'Take off rings, watches and other jewellery before training.',
-    'Wear sandals off the mat and never shoes on it.',
-    'Tell your coach about any injury before you start.',
-    'Respect every partner. Stop as soon as they tap or ask.',
-    'Wipe down shared equipment and take your things home.',
-  ],
-} as const;
+/** The display's poster image, shown after the flavour's creed and rules sheet. */
 export const demoPoster = { title: 'Open mat poster' } as const;
 
 /** Times of day check-ins are placed at, the busiest first. */
@@ -111,35 +85,49 @@ export interface DisplaysSeedOptions {
 
 /**
  * Shows off the gym's displays: the display link, the leaderboard (on, Podium, with photos, without members under
- * 18), two round timers, three documents, one adult who hides from the leaderboard, the sample members' avatars
- * (`demoAvatars`), and this week's check-ins of the sample members up to the time of the seed. It runs once; a retry
+ * 18), one adult who hides from the leaderboard, the sample members' avatars (`demoAvatars`), the flavour's round timers,
+ * three documents, and this week's check-ins of the sample members up to the time of the seed. It runs once; a retry
  * after an interruption adds only what is missing, and an owner's later changes are kept. Documents and avatars go
  * through the same checks as a manager's upload, with the seed's own upload resolver.
  */
 export function displaysSeed(options: DisplaysSeedOptions = {}): SeedStep {
+  return seedSequence('displays', displaySettingsSeed(options), displayContentSeed(options));
+}
+/** The display link, the leaderboard settings, the adult who hides from it and the avatars: the same in every flavour. */
+export function displaySettingsSeed(options: DisplaysSeedOptions = {}): SeedStep {
   const scope = options.scope ?? forGym;
-  return { id: 'displays', async run(context) {
-    const { gymId, timezone } = context, clock = options.clock ?? defaultClock, now = clock.now();
+  return { id: 'displays', kind: 'shared', async run(context) {
+    const { gymId } = context, clock = options.clock ?? defaultClock;
     const actor: MutationContext = { gymId, actor: { kind: 'system' } };
-    const seeded = (tx: Transaction) => displaysWereSeeded(tx, gymId);
-    if (await scope(gymId, seeded)) return;
+    if (await scope(gymId, (tx) => displaysWereSeeded(tx, gymId))) return;
 
     const links = createDisplayLinkService({ scope, clock }), link = await links.read(gymId);
     if (!link.link) await links.create(actor, { revision: link.revision });
     const leaderboard = createLeaderboardSettingsService({ scope, clock }), settings = await leaderboard.read(gymId);
     if (!settings.enabled)
       await leaderboard.update(actor, { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: settings.revision });
-    await seedTimers(scope, now, actor);
-    await seedDocuments({ ...options, scope }, now, actor);
 
-    const people = createMembersService({ scope, clock }), found = await findDemoMembers(people, gymId);
-    const ids = new Map([...found].map(([name, member]) => [name, member.id]));
-    const student = await findStudent(scope, people, gymId);
-    if (student) ids.set(demoStudentName, student.member.id);
+    const people = createMembersService({ scope, clock }), { found, ids } = await seededMembers(scope, people, gymId);
     const hidden = found.get(demoHiddenMember);
     if (hidden && !hidden.leaderboardHidden)
       await people.changeMemberLeaderboardHidden(actor, hidden.id, { hidden: true, revision: hidden.revision });
     if (options.uploadsFor) await seedAvatars(people, options.uploadsFor, actor, ids);
+  } };
+}
+/**
+ * The flavour's round timers and documents, and this week's check-ins, which count the visits the flavour's classes
+ * already hold. Its marker audit ends the displays seed.
+ */
+export function displayContentSeed(options: DisplaysSeedOptions = {}): SeedStep {
+  const scope = options.scope ?? forGym;
+  return { id: 'display-content', kind: 'flavour', async run(context) {
+    const { gymId, timezone } = context, clock = options.clock ?? defaultClock, now = clock.now(), flavour = flavourOf(context);
+    const actor: MutationContext = { gymId, actor: { kind: 'system' } };
+    const seeded = (tx: Transaction) => displaysWereSeeded(tx, gymId);
+    if (await scope(gymId, seeded)) return;
+    await seedTimers(scope, now, actor, flavour.timers);
+    await seedDocuments({ ...options, scope }, now, actor, flavour);
+    const { ids } = await seededMembers(scope, createMembersService({ scope, clock }), gymId);
 
     await scope(gymId, async (tx) => {
       // The gym row is locked so two runs of this step can't both add the week's check-ins.
@@ -176,6 +164,14 @@ export async function topUpBoardCheckIns(gymId: string, options: { scope?: typeo
     if (checkIns) await writeAudit(tx, { gymId, actorKind: 'system', action: displaysToppedUp, targetType: 'gym', targetId: gymId,
       after: { checkIns }, occurredAt: now });
   });
+}
+
+/** The seeded members by name, the student among them in a sandbox. */
+async function seededMembers(scope: typeof forGym, people: MembersService, gymId: string) {
+  const found = await findDemoMembers(people, gymId), ids = new Map([...found].map(([name, member]) => [name, member.id]));
+  const student = await findStudent(scope, people, gymId);
+  if (student) ids.set(demoStudentName, student.member.id);
+  return { found, ids };
 }
 
 async function displaysWereSeeded(tx: Transaction, gymId: string) {
@@ -254,7 +250,7 @@ async function seedAvatars(people: MembersService, uploadsFor: MemberUploads, ac
   }
 }
 
-async function seedTimers(scope: typeof forGym, now: Date, actor: MutationContext) {
+async function seedTimers(scope: typeof forGym, now: Date, actor: MutationContext, demoTimers: DemoFlavour['timers']) {
   const at = settableClock(now), timers = createTimerService({ scope, clock: at });
   const names = new Set((await timers.list(actor.gymId)).map((timer) => timer.name));
   for (const [index, timer] of demoTimers.entries()) {
@@ -264,7 +260,8 @@ async function seedTimers(scope: typeof forGym, now: Date, actor: MutationContex
   }
 }
 
-async function seedDocuments(options: DisplaysSeedOptions & { scope: typeof forGym }, now: Date, actor: MutationContext) {
+async function seedDocuments(options: DisplaysSeedOptions & { scope: typeof forGym }, now: Date, actor: MutationContext,
+  { creed: demoCreed, rules: demoRules }: DemoFlavour) {
   const documents = createDisplayDocumentService({ scope: options.scope, clock: { now: () => now },
     ...(options.uploadsFor ? { uploadsFor: options.uploadsFor } : {}) });
   const titles = new Set((await documents.list(actor.gymId)).map((document) => document.title));

@@ -5,7 +5,8 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { verifyHouseholdPin } from '../../areas/members/pin.js';
 import { demoHouseholds, demoPin, demoStaff } from './members.js';
-import { demoTemplates, historyWeeks } from './mat.js';
+import { historyWeeks } from './mat.js';
+import { demoTemplates } from './flavours/bjj.js';
 import { day, matHarness, pinKey, widget } from './mat.fixture.test-helper.js';
 
 const db = useTestDatabase();

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Demo billing seed
 
-`billingSeed({ scope, clock, paymentsFor })` runs after `membersSeed`. Its provider
+`billingSeed({ scope, clock, paymentsFor })` runs after the households step (`householdsSeed`). Its provider
 must belong to the current gym and declare test mode. `billingSeedPayments`
 constructs that provider from a shared Stripe test account's secret/restricted key
 and webhook secret. It rejects live keys before constructing a transport and live

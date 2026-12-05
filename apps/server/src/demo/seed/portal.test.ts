@@ -20,7 +20,8 @@ import { demoWebhookMiddleware } from '../webhook.js';
 import { createSeedCommand } from '../seed-cli.js';
 import { demoPin } from './members.js';
 import { baseEnv, pinKey, portalFixture, studentRows as rowsOf } from './portal.fixture.test-helper.js';
-import { demoStudent, studentClassesPerWeek, studentPromotions, waitlistClass, waitlistFillers } from './portal.js';
+import { demoStudent, studentClassesPerWeek, waitlistFillers } from './portal.js';
+import { studentPromotions, waitlistClass } from './flavours/bjj.js';
 
 // A second sandbox's student and QR key are checked against the first in `portal.isolation.test.ts`.
 const db = useTestDatabase(), factory = createFactories(db);

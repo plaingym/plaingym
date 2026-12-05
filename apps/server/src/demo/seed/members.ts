@@ -10,7 +10,9 @@ import { createMembersService, type MembersService } from '../../areas/members/m
 import type { HouseholdPinSecret } from '../../areas/members/pin.js';
 import { createGymKeyResolver } from '../../areas/settings/gym-keys.js';
 import { createStaffProfileService } from '../../areas/staff/profiles.js';
+import { flavourOf, type DemoFlavour } from './flavours/index.js';
 import type { SeedStep } from './index.js';
+import { seedSequence } from './sequence.js';
 
 export const day = 86_400_000;
 /** Every seeded household shares this kiosk PIN, so visitors can try name and PIN check-in. */
@@ -53,13 +55,15 @@ export const demoHouseholds: readonly DemoHousehold[] = [
   { name: 'Maya Lindqvist', slug: 'lindqvist', phone: '555-0117', billsNextCycle: true, members: [adult('Maya', 'Lindqvist', 41, 90)] },
 ];
 const memberTags: Readonly<Record<string, string>> = { 'Competition team': '#dc2626', 'Founding member': '#ca8a04', 'Needs follow-up': '#2563eb' };
-/** The owner and coach profiles link to the gym's first owner (or admin) and coach accounts when they have none yet. */
+/**
+ * The coaches of every flavour; their ranks and bios are the flavour's. The owner and coach profiles link to the gym's
+ * first owner (or admin) and coach accounts when they have none yet.
+ */
 export const demoStaff = [
-  { displayName: 'Ana Ribeiro', account: 'manager', rank: 'Black belt', bio: 'Head instructor. Teaches the evening gi classes and runs the competition team.' },
-  { displayName: 'Jordan Lee', account: 'coach', rank: 'Brown belt', bio: 'Teaches the early fundamentals classes; patient with beginners.' },
-  { displayName: 'Priya Nair', account: null, rank: 'Purple belt', bio: 'Runs the kids program: games, movement, and good habits on and off the mat.' },
-  { displayName: 'Sam Okafor', account: null, rank: 'Black belt', bio: 'No-gi and competition coach.' },
+  { displayName: 'Ana Ribeiro', account: 'manager' }, { displayName: 'Jordan Lee', account: 'coach' },
+  { displayName: 'Priya Nair', account: null }, { displayName: 'Sam Okafor', account: null },
 ] as const;
+export type DemoCoach = typeof demoStaff[number]['displayName'];
 export const householdEmail = (home: DemoHousehold) => `${home.slug}@example.invalid`;
 export const memberKey = (member: { firstName: string; lastName: string }) => `${member.firstName} ${member.lastName}`;
 /** A seed-local clock lets the real services backdate join dates without bypassing them. */
@@ -99,9 +103,15 @@ export function environmentPinSecret(scope: typeof forGym): HouseholdPinSecret |
   return key ? createGymKeyResolver({ key: parseEncryptionKey(key), scope }) : null;
 }
 
-export function membersSeed(options: { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret | null } = {}): SeedStep {
+type MembersSeedOptions = { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret | null };
+/** The sample households and members, then the coaches' staff profiles. */
+export function membersSeed(options: MembersSeedOptions = {}): SeedStep {
+  return seedSequence('members', householdsSeed(options), staffSeed(options));
+}
+/** The sample households, their members and member tags. */
+export function householdsSeed(options: MembersSeedOptions = {}): SeedStep {
   const scope = options.scope ?? forGym;
-  return { id: 'members', async run(context) {
+  return { id: 'members', kind: 'shared', async run(context) {
     const now = (options.clock ?? defaultClock).now(), at = settableClock(now), today = localDate(now, context.timezone);
     const pinSecret = options.pinSecret === undefined ? environmentPinSecret(scope) : options.pinSecret;
     const service = (clock: Clock) => createMembersService({ scope, clock, ...(pinSecret ? { pinSecret } : {}) });
@@ -133,12 +143,20 @@ export function membersSeed(options: { scope?: typeof forGym; clock?: Clock; pin
         for (const tag of person.tags ?? []) await members.addTag(actor, row.id, { tagId: tags.get(tag)! });
       }
     });
-    await seedStaffProfiles(scope, { now: () => now }, context.gymId);
   } };
 }
 
-/** Profiles are created as the gym's owner (or admin), as staff management requires; a gym without one gets none. */
-async function seedStaffProfiles(scope: typeof forGym, clock: Clock, gymId: string) {
+/**
+ * The coaches' staff profiles, with the flavour's ranks and bios. Profiles are created as the gym's owner (or admin), as
+ * staff management requires; a gym without one gets none.
+ */
+export function staffSeed(options: { scope?: typeof forGym; clock?: Clock } = {}): SeedStep {
+  return { id: 'staff', kind: 'flavour', async run(context) {
+    const now = (options.clock ?? defaultClock).now();
+    await seedStaffProfiles(options.scope ?? forGym, { now: () => now }, flavourOf(context).staff, context.gymId);
+  } };
+}
+async function seedStaffProfiles(scope: typeof forGym, clock: Clock, ranks: DemoFlavour['staff'], gymId: string) {
   const staff = createStaffProfileService(scope);
   const roles = (await staff.listRoles(gymId, page)).data;
   const manager = roles.find((row) => row.role === 'owner') ?? roles.find((row) => row.role === 'admin');
@@ -148,8 +166,9 @@ async function seedStaffProfiles(scope: typeof forGym, clock: Clock, gymId: stri
     if ((await staff.listProfiles(gymId, { ...page, search: profile.displayName })).data.some((row) => row.displayName === profile.displayName)) continue;
     const account = profile.account ? accounts[profile.account] : undefined;
     const unlinked = account && (await staff.listProfiles(gymId, { ...page, userId: account })).pagination.total === 0;
-    await staff.createProfile({ gymId, actorUserId: manager.userId, clock }, { displayName: profile.displayName, bio: profile.bio,
-      rank: profile.rank, isPublic: true, ...(unlinked ? { userId: account } : {}) });
+    const { rank, bio } = ranks[profile.displayName];
+    await staff.createProfile({ gymId, actorUserId: manager.userId, clock }, { displayName: profile.displayName, bio,
+      rank, isPublic: true, ...(unlinked ? { userId: account } : {}) });
   }
 }
 export const seeds: readonly SeedStep[] = [membersSeed()];
