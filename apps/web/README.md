@@ -38,7 +38,9 @@ exports no `Route`, so a component exported again or a helper file put there (a
 shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then shows that language with English for
 anything its catalog lacks; a language change reloads the page (`reloadPage` in `src/lib/reload.ts`). `displayLocale()`
 is the page's formatting locale: `en` for an English gym with no country, as before. On `/setup`, the language the
-wizard's first screen chose wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet.
+wizard's first screen chose wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet;
+a listed language in `?lang=` wins over it. Once setup is past the gym details or complete, even through another
+browser, the page forgets the choice and shows the gym's language.
 The sign-in page's switcher (`VisitorLanguageChoice signIn`, `src/features/account/language.tsx`) marks its choice in a
 `lang_choice` cookie, so the server saves only that choice for a member with no language saved. A password sign-in
 stays in the page, so when the signed-in bootstrap answers in another language (the login's saved one),

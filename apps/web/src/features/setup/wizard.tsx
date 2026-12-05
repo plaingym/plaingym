@@ -13,7 +13,8 @@ import { formattingLocale } from '@plaingym/shared';
 import { displayLocale, pageLanguage, t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
 import { reloadPage } from '../../lib/reload.js';
-import { clearSetupChoice, readSetupChoice, saveSetupChoice, type SetupChoice } from '../../lib/setup-choice.js';
+import { clearSetupChoice, pastGymDetails, readSetupChoice, restoreJobKey, saveSetupChoice, type SetupChoice } from '../../lib/setup-choice.js';
+import { bootstrapLanguage } from '../../lib/page-language.js';
 import { choiceSummary, CountryStep } from './country-step.js';
 import { useShellServices, bootstrapKey } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
@@ -124,7 +125,7 @@ const stripeStep = 'setupSteps.setup.stripe', finalStep = 'setupSteps.setup.impo
 const appPaths = ['/portal', '/join', '/trial', '/drop-in'].join(' · ');
 export function SetupWizard({ client = setupClient, registries = createRegistries() }: { client?: Client; registries?: ReturnType<typeof createRegistries> }) {
   const services = useShellServices(), queries = useQueryClient();
-  const [jobId, setJobId] = useState<string | null>(() => sessionStorage.getItem('setup.restore'));
+  const [jobId, setJobId] = useState<string | null>(() => sessionStorage.getItem(restoreJobKey));
   const [restoreSending, setRestoreSending] = useState(false);
   // A restore request got no answer, then a status read met a restore's hold, the read awaited after the request got no
   // clear answer either (none, a gateway's, or none in time), a later read after its save error got none or a gateway's,
@@ -170,7 +171,12 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     const kept = saveSetupChoice(next); setChoice(next); setChoosing(false);
     // The page loads one language: it starts again in the chosen one, which the page start reads from the kept choice.
     // A browser that can't keep it would lose it on that reload, so the wizard stays in this page's language instead.
-    if (kept && (next.language !== pageLanguage() || formattingLocale(next.language, next.region) !== displayLocale())) reloadPage();
+    if (kept && (next.language !== pageLanguage() || formattingLocale(next.language, next.region) !== displayLocale())) {
+      // A `?lang=` in the address would win over the choice just made.
+      const address = new URL(window.location.href);
+      if (address.searchParams.has('lang')) { address.searchParams.delete('lang'); window.history.replaceState(window.history.state, '', address); }
+      reloadPage();
+    }
   };
   const [restoreState, setRestoreState] = useState<'running' | 'failed' | 'restored' | null>(null);
   const [restoreFailure, setRestoreFailure] = useState<{ reason: SetupRestoreFailureReason; staged: boolean } | null>(null);
@@ -243,7 +249,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         setUnreachable(false);
         setThrottled(false);
         restoreAnswer(state);
-        if (state.status !== 'running') { sessionStorage.removeItem('setup.restore'); setJobId(null); }
+        if (state.status !== 'running') { sessionStorage.removeItem(restoreJobKey); setJobId(null); }
         // A status read that met the restore's hold on the gym answers 404, which says nothing once the restore has failed.
         const read = queries.getQueryState(key);
         if (state.status === 'failed' && (read?.status === 'error' || read?.fetchStatus === 'fetching')) void reread();
@@ -254,7 +260,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         if (failure instanceof ApiError && failure.status === 429) { setThrottled(true); return; }
         // No answer, the proxy's answer for an app that is down, or a server error: the restore may still be running, so keep checking.
         if (failure instanceof TypeError || (failure instanceof ApiError && failure.status >= 500)) { setUnreachable(true); return; }
-        setError('pollFailed'); setJobId(null); setRestoreState(null); setUnreachable(false); setThrottled(false); sessionStorage.removeItem('setup.restore');
+        setError('pollFailed'); setJobId(null); setRestoreState(null); setUnreachable(false); setThrottled(false); sessionStorage.removeItem(restoreJobKey);
         // A cached 404 from while the restore held the gym would hide that message.
         void reread();
       }
@@ -281,6 +287,20 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   const awaitingAnswer = unansweredAt !== null && (finished || gateClosed);
   const noSteps = !jobId && !restoreSending && !restoreUnanswered && !awaitingAnswer && !done && !finalFinishing && !restoreStays;
   const unavailable = finished && noSteps;
+  // Setup finished or moved past the gym details elsewhere: the kept choice is stale, and a page showing it starts again
+  // in the gym's language. A 404 says so only once the owner was saved: before that a restore's hold answers it too,
+  // and the restore may fail. A page opened on a finished setup forgets the choice as it starts (`startPageLanguage`).
+  const choiceUsed = status.data !== undefined && (pastGymDetails(status.data) || (unavailable && status.data.currentStep === 2));
+  useEffect(() => {
+    if (!choiceUsed || choice === null) return;
+    clearSetupChoice(); setChoice(null); setChoosing(false);
+    // A browser that couldn't forget it would start the page in it again.
+    if (readSetupChoice() !== null) return;
+    void services.loadBootstrap().then((bootstrap) => {
+      const language = bootstrapLanguage(bootstrap);
+      if (language !== pageLanguage() || formattingLocale(language, bootstrap.gym.region) !== displayLocale()) reloadPage();
+    }, () => { /* no answer: the page keeps its language until it is next loaded */ });
+  }, [choiceUsed, choice, services]);
   // A first read that failed for any other reason says nothing about the install, so it offers only another try.
   const loadFailed = status.isError && !status.data && !finished && noSteps;
   const reloadShown = loadFailed || (status.isError && Boolean(status.data) && !finished && !awaitingAnswer && !finalFinishing)
@@ -402,7 +422,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         try {
           const result = await client.call('restore', { choice: 'restore', source: destination(data), snapshotPrefix: text(data, 'snapshotPrefix'), privateKey: text(data, 'privateKey') });
           setRestoreFailure(null); setUnreachable(false); setThrottled(false); setPhase(null);
-          restoreAnswer(result); setJobId(result.jobId); sessionStorage.setItem('setup.restore', result.jobId);
+          restoreAnswer(result); setJobId(result.jobId); sessionStorage.setItem(restoreJobKey, result.jobId);
         } catch (failure) {
           // No answer, or a proxy's (its own 503 page lacks the app's code), doesn't say the server refused the restore.
           const unanswered = failure instanceof TypeError || (failure instanceof ApiError && ([502, 504, 520, 522, 524].includes(failure.status) || (failure.status === 503 && failure.code !== 'unavailable')));

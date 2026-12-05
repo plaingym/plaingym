@@ -8,6 +8,8 @@ import { createWebRegistries } from '@plaingym/shared';
 import { ShellServicesContext } from '../../app/context.js';
 import type { ShellServices } from '../../app/services.js';
 import { ApiError, onApiError } from '../../lib/api.js';
+import { loadLanguage } from '../../lib/i18n.js';
+import { reloadPage } from '../../lib/reload.js';
 import { SetupWizard } from './wizard.js';
 import { fieldChecks, splitBucketAddress } from './checks.js';
 import { createSetupClient } from './api.js';
@@ -900,6 +902,66 @@ describe('setup wizard storage fields', () => {
     const restoreForms = storageLabels.map((label) => (screen.getByLabelText(label) as HTMLInputElement).form);
     expect(restoreForms.every(Boolean)).toBe(true);
     expect(new Set(restoreForms).size).toBe(1);
+  });
+});
+
+describe('setup wizard’s kept country choice', () => {
+  const portuguese = JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
+  // The page started in the kept choice's language; the services' gym is in English.
+  beforeEach(async () => { kept = portuguese; await loadLanguage('pt-BR', 'BR'); });
+  afterEach(() => loadLanguage('en', null));
+
+  it.each([
+    ['past the gym details', () => start(3)],
+    ['completed', () => {
+      statusAnswer = () => Response.json({ data: { currentStep: 8, completedSteps: [0, 1, 2, 3, 4, 5, 6, 7, 8], completed: true, revision: 9 } });
+      start(8);
+    }],
+    ['finished elsewhere, so its status is gone', async () => {
+      start(2);
+      await screen.findByText('Brasil · Português (Brasil) · BRL');
+      statusAnswer = () => Response.json({}, { status: 404 });
+      fireEvent(window, new Event('visibilitychange'));
+    }],
+  ])('forgets it once setup is %s, and starts the page again in the gym’s language', async (_, open) => {
+    await open();
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+    expect(localStorage.getItem('setup.country')).toBeNull();
+  });
+  it('keeps it when the status is gone before an owner is saved, as while a restore holds it', async () => {
+    start(0);
+    await screen.findByRole('button', { name: 'Começar do zero' });
+    statusAnswer = () => Response.json({}, { status: 404 });
+    fireEvent(window, new Event('visibilitychange'));
+    await screen.findByRole('button', { name: 'Tentar de novo' });
+    expect(localStorage.getItem('setup.country')).toBe(portuguese);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it('keeps it through an unfinished setup', async () => {
+    start(2);
+    await screen.findByText('Brasil · Português (Brasil) · BRL');
+    expect(localStorage.getItem('setup.country')).toBe(portuguese);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it('forgets a stale choice without a reload when the page already shows the gym’s language', async () => {
+    kept = JSON.stringify({ region: 'US', language: 'en', currency: 'USD' });
+    await loadLanguage('en', null);
+    start(3);
+    await waitFor(() => expect(localStorage.getItem('setup.country')).toBeNull());
+    await waitFor(() => expect(services.loadBootstrap).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it('drops ?lang= from the address when a newly chosen language reloads the page', async () => {
+    window.history.replaceState(null, '', '/setup?lang=pt-BR&x=1');
+    try {
+      start(2);
+      await userEvent.click(await screen.findByRole('button', { name: 'Mudar país' }));
+      await userEvent.selectOptions(screen.getByLabelText('Idioma'), 'en');
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      expect(reloadPage).toHaveBeenCalledOnce();
+      expect(window.location.search).toBe('?x=1');
+    } finally { window.history.replaceState(null, '', '/'); }
   });
 });
 

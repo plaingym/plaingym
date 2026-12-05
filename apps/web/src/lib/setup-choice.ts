@@ -43,9 +43,20 @@ export function saveSetupChoice(choice: SetupChoice): boolean {
   }
 }
 
+/** Whether setup no longer uses the choice: the gym details step is done, or setup is complete. */
+export const pastGymDetails = (status: { readonly currentStep: number; readonly completed: boolean }) =>
+  status.completed || status.currentStep > 2;
+
 /** Forgets the choice once the gym holds its own (the gym details saved it, or a restore brought the backup's). */
 export function clearSetupChoice(): void {
   try { storage()?.removeItem(storageKey); } catch { /* storage off */ }
+}
+
+/** Where the wizard keeps, for this tab, the job of a restore it started. */
+export const restoreJobKey = 'setup.restore';
+/** Whether this tab has a restore the wizard started and hasn't seen end. */
+export function restoreStarted(): boolean {
+  try { return window.sessionStorage.getItem(restoreJobKey) !== null; } catch { return false; }
 }
 
 /** Whether `pathname` is the setup wizard's page. */

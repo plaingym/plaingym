@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogLoaders } from '@plaingym/shared/locale-chunks';
 import { catalog as english } from '@plaingym/shared/locales/en';
 import { formatMinorUnits } from '@plaingym/shared/money';
@@ -114,6 +114,57 @@ describe('entry point language', () => {
     await startPageLanguage(fetcher(bootstrap({}, { language: 'pt-BR', region: 'BR' })), { pathname: '/setup/', search: '' }, () => null);
     expect(pageLanguage()).toBe('pt-BR');
     await loadLanguage('en', null);
+  });
+});
+
+describe('the setup wizard\'s kept country choice', () => {
+  const kept = JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
+  const setupPage = { pathname: '/setup', search: '' };
+  /** Answers the bootstrap with a gym (or 404 before one exists) and the setup status with `status`. */
+  const server = (gym: Record<string, unknown> | null, status: { currentStep: number; completed?: boolean } | number) =>
+    vi.fn(async (path: RequestInfo | URL) => {
+      if (String(path) !== '/api/setup') return gym ? Response.json(bootstrap({}, gym)) : Response.json({}, { status: 404 });
+      return typeof status === 'number' ? Response.json({}, { status })
+        : Response.json({ data: { completed: false, completedSteps: [], revision: 1, ...status } });
+    });
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('setup.country', kept); });
+  afterEach(() => { localStorage.clear(); sessionStorage.clear(); });
+
+  it.each([
+    ['past the gym details', { currentStep: 3 }],
+    ['completed', { currentStep: 8, completed: true }],
+    ['over, so its status is gone', 404],
+  ])('is forgotten once setup is %s, and the page shows the gym\'s language', async (_, status) => {
+    await startPageLanguage(server({ language: 'en', region: 'CA' }, status), setupPage);
+    expect([pageLanguage(), displayLocale()]).toEqual(['en', 'en-CA']);
+    expect(localStorage.getItem('setup.country')).toBeNull();
+  });
+
+  it.each([
+    ['no gym exists yet', null, { currentStep: 0 }],
+    ['only the owner is saved', {}, { currentStep: 2 }],
+    ['the status read fails', {}, 503],
+    ['neither read finds anything', null, 404],
+    ['a restore started elsewhere is being verified', { name: 'Restore pending' }, 404],
+    ['the bootstrap read finds nothing, whatever the status says', null, { currentStep: 3 }],
+  ])('is kept while %s', async (_, gym, status) => {
+    await startPageLanguage(server(gym, status), setupPage);
+    expect([pageLanguage(), displayLocale()]).toEqual(['pt-BR', 'pt-BR']);
+    expect(localStorage.getItem('setup.country')).toBe(kept);
+  });
+
+  it('is kept while this tab\'s restore holds the setup status', async () => {
+    sessionStorage.setItem('setup.restore', gymId);
+    await startPageLanguage(server({}, 404), setupPage);
+    expect(localStorage.getItem('setup.country')).toBe(kept);
+  });
+
+  it('gives way to a listed language in ?lang=', async () => {
+    await startPageLanguage(server(null, { currentStep: 0 }), { pathname: '/setup', search: '?lang=en' });
+    expect([pageLanguage(), displayLocale()]).toEqual(['en', 'en-BR']);
+    expect(localStorage.getItem('setup.country')).toBe(kept);
+    await startPageLanguage(server(null, { currentStep: 0 }), { pathname: '/setup', search: '?lang=zz' });
+    expect(pageLanguage()).toBe('pt-BR');
   });
 });
 
