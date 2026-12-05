@@ -2,26 +2,29 @@
 import { minorUnitsToInput } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
-import { displayLocale, t } from '../../lib/i18n.js';
+import { t } from '../../lib/i18n.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('reports/screens:' + key, values);
 /**
  * Date and month cells keep ISO text (`YYYY-MM-DD`, `YYYY-MM`) for CSV; the table shows readable labels. Money cells keep
  * plain decimal text for CSV; the table shows them as amounts, from `money.values` (minor units, by row, in the order of
- * `money.columns`).
+ * `money.columns`). Percentage cells keep `en-US` text for CSV (a dot decimal, such as `30.00%`); the table writes them in
+ * the page's display locale, from `percents.values` (ratios, by row, in the order of `percents.columns`; null leaves the
+ * cell's own text).
  */
 export interface ReportTable {
   columns: string[]; rows: string[][]; textColumns?: number[]; countColumns?: number[]; dateColumns?: number[]; monthColumns?: number[];
   money?: { currency: string; columns: number[]; values: number[][] };
+  percents?: { columns: number[]; values: (number | null)[][] };
 }
 export function defaultRange(timezone: string, now = new Date()): ReportRangeQuery {
   const to = localDate(now, timezone).slice(0, 7);
   const month = Number(to.slice(0, 4)) * 12 + Number(to.slice(5)) - 1 - 11;
   return { from: `${Math.floor(month / 12).toString().padStart(4, '0')}-${(month % 12 + 1).toString().padStart(2, '0')}`, to };
 }
-/** A churn ratio as a percentage with two decimals, in the page's display locale; the same text on screen and in the CSV file. */
-const churnPercent = (ratio: number) =>
-  new Intl.NumberFormat(displayLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(ratio);
+/** A ratio as a percentage with two decimals. */
+export const percentLabel = (ratio: number, locale: string, useGrouping = true) =>
+  new Intl.NumberFormat(locale, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping }).format(ratio);
 const periodColumns = () => [text('start'), text('end'), text('periodStatus')];
 /** Find count cells by stable column keys, independent of column order or labels. */
 export const countColumns = (columns: readonly string[], counts: readonly string[]) =>
@@ -36,9 +39,14 @@ const period = (bucket: ReportBucket, current: string | undefined) => {
 export function membersTable(data: MembersReportResponse['data']): ReportTable {
   const current = currentPeriod(data.buckets);
   const keys = ['start', 'end', 'periodStatus', ...memberCounts, 'churn'];
+  const churn = data.buckets.map(bucket => bucket.churn ? bucket.churn.numerator / bucket.churn.denominator : null);
   return { dateColumns: [0, 1], columns: keys.map(key => text(key)), countColumns: countColumns(keys, memberCounts),
-    rows: data.buckets.map(bucket => [...period(bucket, current), ...memberCounts.map(key => String(bucket[key])), bucket.churn
-      ? churnPercent(bucket.churn.numerator / bucket.churn.denominator) : text('notAvailable')]) };
+    percents: { columns: [keys.indexOf('churn')], values: churn.map(ratio => [ratio]) },
+    rows: data.buckets.map((bucket, index) => {
+      const ratio = churn[index] ?? null;
+      return [...period(bucket, current), ...memberCounts.map(key => String(bucket[key])),
+        ratio === null ? text('notAvailable') : percentLabel(ratio, 'en-US', false)];
+    }) };
 }
 export const allPrograms = 'all';
 export const unassignedProgram = 'unassigned';

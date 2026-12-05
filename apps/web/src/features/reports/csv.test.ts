@@ -34,6 +34,11 @@ describe('report CSV', () => {
       .toBe('\uFEFF"Name"\r\n""\r\n"2026-10-01"\r\n"O\'Brien"\r\n');
   });
 });
+it('writes churn in the file as an ungrouped dot decimal percentage', () => {
+  const table = membersTable({ ...membersFixture,
+    buckets: membersFixture.buckets.map(bucket => ({ ...bucket, churn: { numerator: 25, denominator: 2 } })) });
+  expect(reportCsv(table)).toContain('"1250.00%"');
+});
 it('defaults to twelve inclusive gym-local months across a year boundary', () => {
   expect(defaultRange('America/Los_Angeles', new Date('2026-01-01T00:30:00Z'))).toEqual({ from: '2025-01', to: '2025-12' });
   expect(defaultRange('Asia/Tokyo', new Date('2026-01-01T00:30:00Z'))).toEqual({ from: '2025-02', to: '2026-01' });

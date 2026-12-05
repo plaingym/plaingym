@@ -264,7 +264,9 @@ Display timestamps through `src/lib/instant.ts`: `useGymTime()` reads the gym's
 bootstrap timezone, while presentational components can pass the zone explicitly.
 Formatters are cached by style, zone and locale. Calendar dates use
 `calendarDateLabel` and month ranges use `monthLabel`, so the browser's timezone
-cannot move them to another day. Admin schedule labels use the same locale clock
+cannot move them to another day. A range that shows its date once, with the
+start, takes both labels from `instantRangeLabels`, so the two times use the
+same hour format. Admin schedule labels use the same locale clock
 as the portal (`6:30 AM` in English), including weekly-class summaries through
 `wallTimeLabel`; time inputs still use `HH:MM`.
 Kiosk class pickers also use the bootstrap gym zone and English locale, including

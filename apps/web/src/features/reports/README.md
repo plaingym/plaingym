@@ -46,9 +46,11 @@ the CSV file keeps them as plain decimals alongside currency codes.
 `views.tsx` memoizes tables, program choices and chart series by report data and
 program selection. `DataTable` renders those columns and rows and
 passes the same object to `csv.ts` for browser downloads. Date columns format calendar labels only in the view. Count columns and count
-charts group digits in the page's display locale on screen;
-the table model retains ISO dates, plain numeric strings and plain decimal amounts for CSV downloads. Headers and labels are in the
-page's language, and the churn percentage is written in its locale, in the CSV file as on screen.
+charts group digits in the page's display locale on screen, and the table writes
+the churn percentage in that locale;
+the table model retains ISO dates, plain numeric strings, plain decimal amounts and
+churn as a dot decimal percentage (`30.00%`) for CSV downloads, whatever the page's locale. Headers and labels are in the
+page's language.
 Monthly charts label each bucket with its month and year; weekly charts use dates. Text columns retain their existing representation.
 CSV includes a UTF-8 BOM, quoted fields, CRLF records, ISO calendar dates and formula-prefix neutralization
 except for plain numbers matching `^-?\d+(\.\d+)?$`, which stay numeric, including

@@ -7,7 +7,7 @@ import {
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
 import { t } from '../../../lib/i18n.js';
-import { instantLabel, timeLabel } from '../../../lib/instant.js';
+import { instantLabel, instantRangeLabels } from '../../../lib/instant.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel, useDialogOperation } from '../../../components/ui/dialog.js';
@@ -90,7 +90,7 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
   const card = (booking: PrivateBooking) => <li key={booking.id} className="space-y-2 rounded-xl border border-border p-4">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 space-y-1">
-        <p className="font-semibold">{text('when', { start: instantLabel(booking.startsAt, timezone), end: timeLabel(booking.endsAt, timezone) })}</p>
+        <p className="font-semibold">{text('when', instantRangeLabels(booking.startsAt, booking.endsAt, timezone))}</p>
         <p>{text('with', { lessonType: booking.lessonTypeName, instructor: booking.instructorDisplayName })}</p>
         {members > 1 && <p className="text-sm">{text('memberNamed', { name: booking.memberFirstName })}</p>}
       </div>

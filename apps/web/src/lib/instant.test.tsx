@@ -5,7 +5,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { bootstrapKey, ShellServicesContext } from '../app/context.js';
 import { createShellServices, type ShellBootstrap } from '../app/services.js';
-import { calendarDateLabel, dateFormatter, dateLabel, instantLabel, monthLabel, timeLabel, useGymTime, wallTimeLabel } from './instant.js';
+import { calendarDateLabel, dateFormatter, dateLabel, instantLabel, instantRangeLabels, monthLabel, timeLabel, useGymTime, wallTimeLabel } from './instant.js';
 
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 describe('gym date labels', () => {
@@ -39,7 +39,15 @@ describe('gym date labels', () => {
     expect(timeLabel('2026-11-01T14:30:00Z', 'America/Los_Angeles', 'en-GB')).toBe('6:30');
     expect(wallTimeLabel('06:30', 'en-GB')).toBe('6:30');
   });
+  it.each([
+    ['en', 'Dec 4, 2026, 5:00 AM', '6:00 AM'],
+    ['en-GB', '4 Dec 2026, 05:00', '06:00'],
+    ['pt-BR', '4 de dez. de 2026, 05:00', '06:00'],
+  ])('writes both ends of a range with the same hour format in %s', (locale, start, end) => {
+    expect(instantRangeLabels('2026-12-04T05:00:00Z', '2026-12-04T06:00:00Z', 'UTC', locale)).toEqual({ start, end });
+  });
   it('preserves non-date values', () => {
+    expect(instantRangeLabels('unknown', 'later', 'UTC')).toEqual({ start: 'unknown', end: 'later' });
     expect(instantLabel('not a date', 'UTC')).toBe('not a date');
     expect(dateLabel('not a date', 'UTC')).toBe('not a date');
     expect(calendarDateLabel('unknown')).toBe('unknown');

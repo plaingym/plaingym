@@ -2,12 +2,12 @@
 import { useBootstrap } from '../app/context.js';
 import { displayLocale } from './i18n.js';
 
-type Style = 'instant' | 'date' | 'time' | 'month' | 'fullDate' | 'day' | 'dayShort';
+type Style = 'instant' | 'date' | 'time' | 'rangeEnd' | 'month' | 'fullDate' | 'day' | 'dayShort';
 const options: Record<Style, Intl.DateTimeFormatOptions> = {
   fullDate: { dateStyle: 'full' }, day: { weekday: 'long', month: 'long', day: 'numeric' },
   dayShort: { weekday: 'short', month: 'short', day: 'numeric' },
   instant: { dateStyle: 'medium', timeStyle: 'short' }, date: { dateStyle: 'medium' },
-  time: { hour: 'numeric', minute: '2-digit' }, month: { month: 'long', year: 'numeric' },
+  time: { hour: 'numeric', minute: '2-digit' }, rangeEnd: { timeStyle: 'short' }, month: { month: 'long', year: 'numeric' },
 };
 const cache = new Map<string, Intl.DateTimeFormat>();
 /**
@@ -32,6 +32,12 @@ function label(value: string, style: Style, timezone?: string, locale?: string) 
 export const instantLabel = (value: string, timezone?: string, locale?: string) => label(value, 'instant', timezone, locale);
 export const dateLabel = (value: string, timezone?: string, locale?: string) => label(value, 'date', timezone, locale);
 export const timeLabel = (value: string, timezone?: string, locale?: string) => label(value, 'time', timezone, locale);
+/**
+ * The two ends of a range that shows its date once, with the start. The end is a time alone, written with the hour
+ * format of the start's time: some locales pad the hour there (`05:00`) but not in `timeLabel` (`5:00`).
+ */
+export const instantRangeLabels = (start: string, end: string, timezone?: string, locale?: string) =>
+  ({ start: instantLabel(start, timezone, locale), end: label(end, 'rangeEnd', timezone, locale) });
 /** A wall-clock time has no offset: use a fixed UTC anchor only to format its hour and minute. */
 export const wallTimeLabel = (value: string, locale?: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
   ? label('2000-01-01T' + value + ':00Z', 'time', 'UTC', locale) : value;

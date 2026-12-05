@@ -42,7 +42,7 @@ it.each(['attendance', 'members'])('groups %s counts for display and preserves p
   expect(csv).not.toContain('"1,200"');
 });
 
-it('shows report figures in a Brazilian gym\'s formats, keeping money plain in the file', async () => {
+it('shows report figures in a Brazilian gym\'s formats, keeping money and churn as dot decimals in the file', async () => {
   await loadLanguage('pt-BR', 'BR');
   try {
     const revenue = revenueTable(revenueFixture.currencies[0]!);
@@ -55,7 +55,10 @@ it('shows report figures in a Brazilian gym\'s formats, keeping money plain in t
     render(<DataTable title="Alunos" filename="members.csv" table={members}/>);
     expect(screen.getAllByText('30,00%').length).toBeGreaterThan(0);
     expect(screen.getByText('1 de out. de 2026')).toBeDefined();
-    expect(reportCsv(members)).toContain('"30,00%"');
+    expect(reportCsv(members)).toContain('"30.00%"');
+    expect(reportCsv(members)).not.toContain('30,00');
+    // A month without a churn figure keeps its translated text.
+    expect(screen.getByText(members.rows[1]!.at(-1)!)).toBeDefined();
   } finally { await loadLanguage('en'); }
 });
 

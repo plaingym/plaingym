@@ -6,7 +6,7 @@ import { displayLocale } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
 import { TableContainer } from '../../components/ui/table.js';
 import { downloadCsv } from './csv.js';
-import { text, type ReportTable } from './data.js';
+import { percentLabel, text, type ReportTable } from './data.js';
 
 function countCell(cell: string): string {
   const value = Number(cell);
@@ -18,6 +18,8 @@ function headerCell(table: ReportTable, cell: string): string {
 function dataCell(table: ReportTable, cell: string, row: number, column: number): string {
   const amount = table.money ? table.money.values[row]?.[table.money.columns.indexOf(column)] : undefined;
   if (amount !== undefined) return formatMinorUnits(amount, table.money!.currency, displayLocale());
+  const ratio = table.percents?.values[row]?.[table.percents.columns.indexOf(column)];
+  if (typeof ratio === 'number') return percentLabel(ratio, displayLocale());
   return table.countColumns?.includes(column) ? countCell(cell) : table.dateColumns?.includes(column) ? calendarDateLabel(cell) : cell;
 }
 
