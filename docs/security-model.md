@@ -435,8 +435,9 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   the leaderboard's refresh script is served from the app, reads the page without cookies and swaps in the board
   as inert markup). No log line, audit
   row or error carries the token: errors name the route pattern, a CSP report's page becomes `/display/[link]`,
-  and Caddy cuts the token, and a timer page's key, from the path, in its access log and in the error and warning
-  lines it writes whether or not that log is on (`deploy/README.md`, "Access log").
+  and Caddy cuts the token, a timer page's key and a leaderboard photo's reference (below) from the path, in its
+  access log and in the error and warning lines it writes whether or not that log is on (`deploy/README.md`,
+  "Access log").
 * **Member photos by opaque reference.** The leaderboard shows a member's photo only while the gym's photo switch
   is on and the member has a photo and opted in; the page names no member ID, last name or storage key, and never
   carries a storage provider's signed link (whose key names the member). Each photo is linked as
@@ -1203,8 +1204,8 @@ or signed copies.
   Caddy's access log is off unless the owner turns it on. Its error and warning
   lines, written either way, can carry the request, without its query string,
   setup token header, or a link token (a private lesson cancel link's included),
-  demo creation ticket or timer key in the path (`deploy/README.md`,
-  "Access log").
+  demo creation ticket, timer key or leaderboard photo reference in the path
+  (`deploy/README.md`, "Access log").
 
 ## The server
 

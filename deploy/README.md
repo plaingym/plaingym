@@ -501,7 +501,8 @@ agent). It records no query string and no request body, Caddy masks the
 `Cookie` and `Authorization` headers as `REDACTED`, the setup token header is
 removed, and these are cut from the path: a signed link's token (`/l/<token>`),
 the gym's display link token (`/display/<token>`), a round timer's key
-(`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link),
+(`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link), a
+leaderboard photo's reference (`/display/<token>/leaderboard/photos/<reference>`),
 the token of the cancel link emailed for a private lesson booking
 (`/privates/cancel/<token>`) and, in demo mode, the ticket a visitor waiting for
 a private copy polls with (`/api/demo/creations/<ticket>`).
@@ -517,9 +518,9 @@ logs an error line with the request: client address, method, host, path and
 request headers. A warning about a response that broke off carries the request
 too. The `log default` block in the `Caddyfile` cuts the address in those lines
 as in the access log (no query string, no signed link token, display link token,
-round timer key, private lesson cancel link token or demo creation ticket) and
-removes the setup token header; Caddy masks `Cookie` and `Authorization` there
-too.
+round timer key, leaderboard photo reference, private lesson cancel link token or
+demo creation ticket) and removes the setup token header; Caddy masks `Cookie`
+and `Authorization` there too.
 
 **Existing installs:** updates don't replace an install's `Caddyfile`. Merge the
 `log default` block and the site's `log` block from the new release's

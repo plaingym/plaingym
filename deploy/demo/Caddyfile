@@ -3,12 +3,13 @@
 	email {$ACME_EMAIL}
 	admin off
 	# An error or warning line carries the request: keep no query string, setup token header, or link token, demo
-	# creation ticket or timer key in its path, as deploy/Caddyfile does. Caddy itself masks Cookie and Authorization.
+	# creation ticket, timer key or leaderboard photo reference in its path, as deploy/Caddyfile does. Caddy itself
+	# masks Cookie and Authorization.
 	log default {
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/)[^/?]*)?|\?.*$" "$1$2"
+				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
 				request>headers>X-Setup-Token delete
 			}
 		}

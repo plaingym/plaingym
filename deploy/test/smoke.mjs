@@ -239,8 +239,8 @@ try {
   sql(`DELETE FROM jobs WHERE id IN ('${retried}', '${exhausted}')`);
   assert.equal(sql(`SELECT count(*) FROM jobs WHERE idempotency_key LIKE '${jobKey}:%'`).trim(), '0');
   // Caddy's access log is off unless turned on. Turned on, it keeps no link token (a signed, display or private lesson
-  // cancel link's), round timer key, demo creation ticket, query string or setup token, neither in the logged address
-  // nor in the Location of the redirect from plain HTTP.
+  // cancel link's), round timer key, leaderboard photo reference, demo creation ticket, query string or setup token,
+  // neither in the logged address nor in the Location of the redirect from plain HTTP.
   const caddyLines = () => {
     const logs = spawnSync('docker', [...prefix, 'logs', '--no-color', '--no-log-prefix', 'caddy'],
       { env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
@@ -255,17 +255,18 @@ try {
   const secret = (bytes) => randomBytes(bytes).toString('base64url');
   // While the app doesn't answer, as during a restart, Caddy answers 502 itself and logs the failed request in an error
   // line, which the site's access log block doesn't cover. With the access log off or on, no line Caddy logs keeps a
-  // link token, round timer key, demo creation ticket, query string, cookie, authorization or setup token, and the
-  // error line still says what failed.
+  // link token, round timer key, leaderboard photo reference, demo creation ticket, query string, cookie,
+  // authorization or setup token, and the error line still says what failed.
   const checkUnanswered = async (ports, accessLogOn) => {
     const state = accessLogOn ? 'on' : 'off';
     compose(['stop', 'app']);
-    const unanswered = Object.fromEntries(['timerKey', 'linkToken', 'cancelToken', 'demoTicket', 'query', 'setupToken',
-      'cookie', 'authorization'].map((name) => [name, secret(32)]));
+    const unanswered = Object.fromEntries(['timerKey', 'linkToken', 'photoReference', 'cancelToken', 'demoTicket',
+      'query', 'setupToken', 'cookie', 'authorization'].map((name) => [name, secret(32)]));
     const failing = [
       [`/timer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/timer//state'],
       [`/display/${unanswered.linkToken}?v=${unanswered.query}`, '/display/'],
       [`/display/${unanswered.linkToken}/timers/${unanswered.timerKey}/run?v=${unanswered.query}`, '/display//timers//run', {}],
+      [`/display/${unanswered.linkToken}/leaderboard/photos/${unanswered.photoReference}`, '/display//leaderboard/photos/'],
       [`/l/${unanswered.linkToken}?v=${unanswered.query}`, '/l/'],
       [`/privates/cancel/${unanswered.cancelToken}?v=${unanswered.query}`, '/privates/cancel/'],
       [`/privates/cancel/${unanswered.cancelToken}`, '/privates/cancel/', {}],
@@ -323,9 +324,9 @@ try {
     assert.ok(Date.now() < servingBy, 'Caddy must serve again with its access log on');
     await pause();
   }
-  const secrets = { timerKey: secret(16), linkToken: secret(32), cancelToken: secret(48), demoTicket: secret(32),
-    query: secret(16), setupToken: secret(32) };
-  const { timerKey, linkToken, cancelToken, demoTicket, query } = secrets;
+  const secrets = { timerKey: secret(16), linkToken: secret(32), photoReference: secret(32), cancelToken: secret(48),
+    demoTicket: secret(32), query: secret(16), setupToken: secret(32) };
+  const { timerKey, linkToken, photoReference, cancelToken, demoTicket, query } = secrets;
   // The requested address, the address the log keeps and, for a POST, its body.
   const addresses = [
     [`/timer/${timerKey}`, '/timer/'],
@@ -337,6 +338,8 @@ try {
     [`/l/${linkToken}?v=${query}`, '/l/'],
     [`/display/${linkToken}`, '/display/'],
     [`/display/${linkToken}/leaderboard?v=${query}`, '/display//leaderboard'],
+    [`/display/${linkToken}/leaderboard/photos/${photoReference}`, '/display//leaderboard/photos/'],
+    [`/display/${linkToken}/leaderboard/photos/${photoReference}?v=${query}`, '/display//leaderboard/photos/'],
     [`/privates/cancel/${cancelToken}`, '/privates/cancel/'],
     [`/privates/cancel/${cancelToken}?v=${query}`, '/privates/cancel/', {}],
     [`/api/demo/creations/${demoTicket}`, '/api/demo/creations/'],
