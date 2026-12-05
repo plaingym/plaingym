@@ -284,4 +284,7 @@ answer shows). What the gym typed (its name, plans, classes, waivers) is
 shown as typed. A visitor who chose a language with the switcher has it saved on
 the member and lead that a join, trial, drop-in or private lesson booking creates;
 otherwise those follow the gym. The sign-in link a join sends and each staff
-notice are written in their reader's own language, else the gym's.
+notice are written in their reader's own language, else the gym's. The lines a
+join writes into its first invoice (the sign-up fee, the family discount) are in
+the gym's language, as the charge runner writes the household's later invoices;
+its refusals are in the visitor's.

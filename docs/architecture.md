@@ -162,6 +162,13 @@ it; else the gym's. A billing text first takes the language of the first of its 
 The exception is a billing notice or alert sent as one message to all of a gym's staff
 (duplicate payments, refunds, disputes, cash owed back), which is in the gym's language.
 
+**Invoice lines the app writes itself** (the family discount, a sign-up fee, an upgrade credit) are stored in the gym's
+language when the invoice is created, whoever's request or job creates it (`invoiceText`,
+`areas/billing/runner/store.ts`), so all of a household's invoices read alike and a public join's first invoice doesn't
+follow the visitor's choice. An amount inside such a line is formatted in that language without the gym's country.
+Stored text isn't rendered again: an invoice keeps its lines when the gym's language changes later. What staff typed
+(plan and product names, charge descriptions) is stored as typed.
+
 **Translators.** `createTranslator` (`@plaingym/shared`) shows a message the language lacks in English (never the
 raw key) and picks plural forms (`<message>_one`, `<message>_other`, ...) with `Intl.PluralRules` from a numeric
 `count`, which it shows formatted in its `formattingLocale` where it fills `{count}`. On the server,

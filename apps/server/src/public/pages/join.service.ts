@@ -23,7 +23,8 @@ import { createMembershipService, reconcileMemberStatus } from '../../areas/bill
 import { parseSignatureImageKey } from '../../areas/waivers/signature-image-key.js';
 import { recordLeadIntake } from '../../areas/leads/intake.js';
 import { calculateCycleInvoice, calculateOneOffInvoice } from '../../areas/billing/invoicing/index.js';
-import { issue, system } from '../../areas/billing/runner/store.js';
+import { invoiceText, issue, system } from '../../areas/billing/runner/store.js';
+import { englishInvoiceText } from '../../areas/billing/invoicing/plan-change.js';
 import type { CheckoutReturn, createSignedLinkCheckout } from '../../areas/billing/signed-link-checkout.js';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { createSignedLinksService } from '../../areas/links/service.js';
@@ -42,6 +43,7 @@ import { joinAdmissionExpired } from './join.expiry.js';
 import { liveDiscounts, priceDiscount, resolveDiscount, takeDiscountCycle, takeDiscountUses, type ResolvedDiscount } from '../../areas/billing/discounts/apply.js';
 import { createContextTranslator } from '../../core/language.js';
 
+// The visitor's language: refusals and page text. Invoice lines the join writes follow the gym's (`invoiceText`).
 const t = createContextTranslator();
 /** Fixed same-origin return pages, never request values. Checkout and its reservation last an hour. */
 export const joinCheckoutFlow: CheckoutReturn = { successPath: '/join/return', cancelPath: '/join/cancelled', lifetimeMs: 60 * 60 * 1000 };
@@ -323,13 +325,15 @@ export function createJoinService(options: JoinOptions) {
         return discount ? { discount } : {};
       };
       // Priced as the runner prices an active membership on its due date; the memberships stay pending until it is paid.
+      // Its lines are written in the gym's language, as the runner writes the household's later invoices.
+      const text = await invoiceText(tx, gymId);
       const cycle = trialEndsOn !== null ? null : calculateCycleInvoice({ householdId: home.id, currency, billingDay, familyDiscountBasisPoints: home.familyDiscountBasisPoints,
-        discountDescription: t('billing/runner:familyDiscount'), dueOn: today, memberships: rows.map(r => ({ membership: { ...snapshot(r), status: 'active' as const },
+        discountDescription: text.t('billing/runner:familyDiscount'), dueOn: today, memberships: rows.map(r => ({ membership: { ...snapshot(r), status: 'active' as const },
           description, taxRates: taxes, ...price(r.id), ...(r.anniversaryOn === null ? {} : { annualAnchorOn: r.anniversaryOn }) })) });
       if (cycle && !cycle.invoice) changed();
       const charged = rows.filter(r => !applications.get(r.id)?.waivesSignupFee);
       const fees = signupFeeCents > 0 && charged.length ? calculateOneOffInvoice({ householdId: home.id, currency, dueOn: today, charges: charged.map(r => ({
-        kind: 'signup_fee' as const, description: t('billing/runner:signupFee', { plan: description }), membershipId: r.id, planId: r.planId,
+        kind: 'signup_fee' as const, description: text.t('billing/runner:signupFee', { plan: description }), membershipId: r.id, planId: r.planId,
         amountCents: signupFeeCents, currency, taxRates: taxes })) }) : null;
       // A trial owes only its sign-up fee now; its first full period is due when the trial ends.
       // Trial invoices have no membership lines: the generic paid-invoice effect would activate trials early.
@@ -617,12 +621,13 @@ export function createJoinService(options: JoinOptions) {
         const [home] = await tx.select().from(households).where(eq(households.id, found.householdId));
         const assigned = await tx.select().from(memberships).where(inArray(memberships.id, found.membershipIds));
         const live = found.discountId ? await liveDiscounts(tx, found.membershipIds) : new Map();
-        // Price the next full cycle as the runner does, including family discounts and integer rounding.
+        // Price the next full cycle as the runner does, including family discounts and integer rounding (only its
+        // amount is read, so its line text is never stored).
         // A finite discount still needs a card for charges after its remaining cycles.
         const dueOn = assigned[0]!.nextDueOn;
         const later = calculateCycleInvoice({ householdId: home!.id, currency: c.currencySchema.parse(bill!.currency),
           billingDay: home!.billingDay, familyDiscountBasisPoints: home!.familyDiscountBasisPoints, dueOn,
-          discountDescription: t('billing/runner:familyDiscount'), memberships: assigned.map(m => {
+          discountDescription: englishInvoiceText.t('billing/runner:familyDiscount'), memberships: assigned.map(m => {
             const applied = live.get(m.id);
             const discount = applied?.duration === 'forever' ? priceDiscount(applied) : undefined;
             return { membership: { ...snapshot(m), status: 'active' as const, nextDueOn: dueOn }, description: selectedPlan.name, taxRates: [],

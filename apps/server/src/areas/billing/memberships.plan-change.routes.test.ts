@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { auditEvents, households, invoices, members, memberships, uuidv7 } from '@plaingym/db';
 import type { StaffRole } from '@plaingym/shared';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { createApp } from '../../app.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { authorize } from '../staff/auth.permissions.js';
@@ -215,6 +216,16 @@ describe('switch a plan now through the routes', () => {
     const april = (await f.read()).invoices.find(invoice => invoice.kind === 'cycle' && invoice.dueOn === '2028-04-01')!;
     expect((await f.read()).lines.filter(line => line.invoiceId === april.id).map(line => [line.planId, line.amountCents])).toEqual([[premium.id, 13_000]]);
     expect(await f.switchInvoices()).toHaveLength(1);
+  });
+  it.each([
+    ['en', (plan: string) => `${plan} (credits ${formatMinorUnits(10_000, 'CAD', 'en')} per period before proration)`],
+    ['pt-BR', (plan: string) => `${plan} (crédito de ${formatMinorUnits(10_000, 'CAD', 'pt-BR')} por período antes do cálculo proporcional)`],
+  ] as const)('writes an upgrade\'s credit line in the gym\'s language (%s) from an English request', async (language, credit) => {
+    const f = await setup({ language }), premium = await f.newPlan({ amountCents: 13_000 });
+    const reply = await f.switchNow(premium.id);
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    expect((await f.read()).lines.filter(line => line.invoiceId === reply.body.data!.invoiceId).map(line => [line.kind, line.description, line.amountCents]))
+      .toEqual([['membership', credit(premium.name), 1_548]]);
   });
   it('charges once when the same upgrade is submitted twice at once', async () => {
     const f = await setup(), premium = await f.newPlan({ amountCents: 13_000 }), charges = vi.spyOn(f.provider, 'createCharge');
@@ -438,7 +449,8 @@ describe('switch now refusals', () => {
     const { f, premium } = await resumedAnnual();
     const row = await f.row(), membership = await f.service.get(f.gymId, f.membership.id);
     const home = (await db.forGym(f.gymId, tx => tx.select().from(households).where(eq(households.id, f.home.id))))[0]!;
-    const expected = calculatePlanChange({ ...pricing(home, row.currency), membership, changeOn: '2027-02-25', annualAnchorOn: '2027-03-15',
+    const terms = await db.forGym(f.gymId, tx => pricing(tx, home, row.currency));
+    const expected = calculatePlanChange({ ...terms, membership, changeOn: '2027-02-25', annualAnchorOn: '2027-03-15',
       newPlan: { id: premium.id, amountCents: 130_000, currency: row.currency, interval: 'annual', description: premium.name, taxRates: [] } });
     expect(expected).toMatchObject({ periodStartsOn: '2026-03-15', periodEndsOn: '2027-03-15', billedDays: 18, periodDays: 365 });
     expect(expected.invoice!.amountCents).toBeGreaterThan(0);

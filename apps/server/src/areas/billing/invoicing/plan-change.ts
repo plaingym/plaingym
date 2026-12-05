@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { idSchema } from '@plaingym/shared/contracts';
 import type { BillingInterval, Currency, Id, IsoDate } from '@plaingym/shared/contracts';
-import { createTranslator } from '@plaingym/shared';
+import { createTranslator, englishLanguage, type Translator } from '@plaingym/shared';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import messages from '../../../../../../locales/en/billing/runner.json' with { type: 'json' };
 import type { MembershipSnapshot } from '../../../core/interfaces/membership-lifecycle.js';
@@ -12,7 +12,17 @@ import {
   membershipDiscountAmount, chargeUnit, step, validateDiscount, validateTaxRates,
 } from './pricing.js';
 import type { AppliedTaxRate, CalculatedInvoice, HouseholdPricing, MembershipDiscount, PricedMembership } from './pricing.js';
-const t = createTranslator({ 'billing/runner': messages });
+
+/**
+ * The language of the line text the app writes into an invoice itself (the family discount, a sign-up fee, an upgrade
+ * credit): a translator in that language, and its tag, which amounts inside the text are formatted in.
+ */
+export interface InvoiceText {
+  readonly t: Translator;
+  readonly language: string;
+}
+/** English: the text a caller that names no language gets. */
+export const englishInvoiceText: InvoiceText = { t: createTranslator({ 'billing/runner': messages }), language: englishLanguage };
 
 /** The plan a membership switches to. */
 export interface PlanChangeTarget {
@@ -37,6 +47,8 @@ export interface PlanChangeInput extends HouseholdPricing {
   readonly newPlan: PlanChangeTarget;
   /** The gym-local date the change takes effect, from `localDate(clock.now(), timezone)`. */
   readonly changeOn: IsoDate;
+  /** The language the upgrade credit line is written in: the gym's, from the runner's `pricing`; English when absent. */
+  readonly text?: InvoiceText;
 }
 export interface PlanChangeResult {
   readonly invoice: CalculatedInvoice | null;
@@ -72,7 +84,7 @@ export function currentPeriodStart(input: HouseholdPricing, item: PricedMembersh
  * and is refused.
  */
 export function calculatePlanChange(input: PlanChangeInput): PlanChangeResult {
-  const { membership, newPlan, changeOn } = input;
+  const { membership, newPlan, changeOn, text = englishInvoiceText } = input;
   const item: PricedMembership = { membership, description: newPlan.description, taxRates: newPlan.taxRates,
     ...input.annualAnchorOn === undefined ? {} : { annualAnchorOn: input.annualAnchorOn } };
   validateHousehold(input); validateMembership(input, item);
@@ -109,8 +121,8 @@ export function calculatePlanChange(input: PlanChangeInput): PlanChangeResult {
   if (amount === 0) return none;
   const price = { ...membershipPrice(next, amount, { billedDays, periodDays }), planId: newPlan.id,
     discountBaseCents: prorate(input.currency, newPlan.amountCents, billedDays, periodDays),
-    description: t('billing/runner:upgradeCredit', { plan: newPlan.description,
-      amount: formatMinorUnits(Number(currentEffective), input.currency) }) };
+    description: text.t('billing/runner:upgradeCredit', { plan: newPlan.description,
+      amount: formatMinorUnits(Number(currentEffective), input.currency, text.language) }) };
   // `prorate` lands the amount on the step, so the invoice rounds its discount to the step: check with the same unit.
   if (membershipDiscountAmount(price, BigInt(amount), step(input.currency)) === BigInt(amount)) return none;
   return { periodStartsOn, periodEndsOn, periodDays, billedDays, invoice: { householdId: input.householdId,

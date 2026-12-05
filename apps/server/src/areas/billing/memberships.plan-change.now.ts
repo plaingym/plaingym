@@ -81,7 +81,7 @@ export async function prorateNow(tx: Transaction, home: Household, row: Row, mem
   const newPlan = { id: plan.id, amountCents: plan.amountCents, currency: plan.currency, interval: plan.interval as c.BillingInterval,
     description: plan.name, taxRates: newTaxes };
   const newDiscount = switchDiscount(membership.discount, plan.id) === 'kept' ? priceDiscount(membership.discount) : undefined;
-  const terms = pricing(home, row.currency);
+  const terms = await pricing(tx, home, row.currency);
   const item = { membership, description: newPlan.description, taxRates: newTaxes,
     ...(row.anniversaryOn === null ? {} : { annualAnchorOn: row.anniversaryOn }) };
   // The due date's own day is the earliest possible start: February 28 can follow January 28 through 31.

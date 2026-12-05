@@ -55,6 +55,7 @@ import { createJoinCleanup } from './join.cleanup.js';
 import { jobs as joinJobs, joinSignInJob } from './join.jobs.js';
 import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
 import portugueseJoin from '../../../../../locales/pt-BR/public/join.json' with { type: 'json' };
+import englishJoin from '../../../../../locales/en/public/join.json' with { type: 'json' };
 
 const db = useTestDatabase(), factory = createFactories(db), png = demoSignaturePng(), pngBase64 = png.toString('base64');
 const origin = 'https://gym.example.test', timezone = 'America/Vancouver', key = new Uint8Array(32).fill(9);
@@ -2480,6 +2481,26 @@ describe('joining in the visitor\'s language', () => {
     expect(state.leads.map(lead => lead.language)).toEqual(['pt-BR']);
     expect(f.sent.map(link => link.email)).toEqual([email]);
     expect(f.sentIn).toEqual(['pt-BR']);
+  });
+
+  it.each([
+    ['a Portuguese visitor at an English gym', 'en', 'pt-BR', 'Adult monthly sign-up fee', portugueseJoin.codeRefused],
+    ['an English visitor at a Portuguese gym', 'pt-BR', 'en', 'Taxa de matrícula de Adult monthly', englishJoin.codeRefused],
+  ] as const)('writes the invoice lines of %s in the gym\'s language and refuses in the visitor\'s', async (_name, gym, visitor, fee, refusal) => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(gyms).set({ language: gym }).where(eq(gyms.id, f.gymId)));
+    const server = f.app(f.gymId, { language: gym, region: 'CA' });
+    const cookie = languageCookiePair(await f.get(`/join?lang=${visitor}`, '', server))!;
+    const people = [adult()], email = `${visitor.toLowerCase()}-visitor@example.invalid`;
+    const body = f.body(people, await f.admit(people, email, f.plan.id, cookie, server), email, f.plan.id);
+    const refused = await f.post('/api/public/join', { ...body, code: 'NOPE-123' }, cookie, server);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { message: refusal, details: { reason: ['code_refused'] } } });
+    const response = await f.post('/api/public/join', body, cookie, server);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const state = await f.rows(), home = state.homes.find(h => h.email === email)!;
+    expect(state.lines.filter(line => line.householdId === home.id).map(line => [line.kind, line.description]))
+      .toEqual(expect.arrayContaining([['membership', 'Adult monthly'], ['signup_fee', fee]]));
   });
 
   it('points the native join\'s review step switcher at the review page, not a fresh form', async () => {

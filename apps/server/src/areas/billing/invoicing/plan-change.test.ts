@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { invoiceDetailSchema } from '@plaingym/shared/contracts';
 import type { BillingInterval, Currency } from '@plaingym/shared/contracts';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { localDate, zonedInstant } from '@plaingym/shared/time';
 import type { MembershipSnapshot } from '../../../core/interfaces/membership-lifecycle.js';
 import { calculateFirstPeriod, calculatePlanChange } from './index.js';
@@ -245,6 +246,15 @@ describe('plan change discount and taxes', () => {
     expect(calculated).toEqual({ ...first.invoice, dueOn: '2026-04-16',
       lineItems: first.invoice!.lineItems.map(line => line.kind === 'membership'
         ? { ...line, description: 'Gold, rest of this period (credits CA$100.00 per period before proration)' } : line) });
+  });
+  it('writes the credit line with the given text, its amount formatted in that text\'s language, and the same amounts', () => {
+    const english = charged(quote({ familyDiscountBasisPoints: 1_000 }));
+    const t = (key: string, values?: Record<string, unknown>) => `${key} ${JSON.stringify(values)}`;
+    const written = charged(quote({ familyDiscountBasisPoints: 1_000, text: { t, language: 'pt-BR' } }));
+    expect(written.lineItems.map(line => line.amountCents)).toEqual(english.lineItems.map(line => line.amountCents));
+    expect(written.lineItems.find(line => line.kind === 'membership')!.description).toBe(t('billing/runner:upgradeCredit',
+      { plan: 'Gold, rest of this period', amount: formatMinorUnits(10_000, 'CAD', 'pt-BR') }));
+    expect(formatMinorUnits(10_000, 'CAD', 'pt-BR')).toContain('100,00');
   });
   it('records the membership and the new plan on the priced line, and no plan on its discount and tax lines', () => {
     const calculated = charged(quote({ familyDiscountBasisPoints: 1_000, plan: { taxRates: [tax(130_000, true), tax(50_000, false, 51)] } }));

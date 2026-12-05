@@ -17,6 +17,8 @@ export interface FixtureOptions {
   currency?: 'USD' | 'CAD';
   now?: string; dueOn?: string; interval?: string; anniversaryOn?: string | null;
   startsOn?: string; status?: string; enabled?: boolean; amount?: number; timezone?: string;
+  /** The gym's language; English by default. */
+  language?: string;
 }
 
 /**
@@ -29,7 +31,7 @@ export function useRunnerFixture() {
     const gymId = uuidv7();
     // A fixed creation date: left to the database's own time, a gym turns new to the tests' 2028 clock as that date nears.
     await factory('gyms', gymId, { currency: options.currency ?? 'CAD', timezone: options.timezone ?? 'America/Vancouver', billingEnabled: options.enabled ?? true,
-      createdAt: new Date('2026-01-01T00:00:00Z') });
+      createdAt: new Date('2026-01-01T00:00:00Z'), ...(options.language === undefined ? {} : { language: options.language }) });
     const clock = new TestClock(options.now ?? '2028-03-01T17:00:00Z');
     const home = await factory('households', gymId, { billingDay: 1, stripeCustomerId: 'cus_test' });
     const member = await factory('members', gymId, { householdId: home.id });

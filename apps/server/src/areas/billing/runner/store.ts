@@ -2,20 +2,22 @@
 import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 import { allocateInvoiceNumber, households, invoiceLineItems, invoices, memberships, paymentAttempts, plans,
   uuidv7, writeAudit, assertRevised, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import type { Clock } from '@plaingym/shared';
 import { membershipSchema, type Membership } from '@plaingym/shared/contracts';
 import { addDays } from '@plaingym/shared/time';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import type { GymSettings } from '../../../core/interfaces/gym-settings.js';
+import { createContextTranslator, personLocale, withLocale } from '../../../core/language.js';
+import { readGymLocale } from '../../../core/tenancy-locale.js';
 import type { MembershipOptions } from '../memberships.js';
 import { applyScheduledSwitch } from '../memberships.plan-change.js';
 import { planTaxes } from '../memberships.plan-change.taxes.js';
 import { calculateCycleInvoice, calculateFirstPeriod, calculateOneOffInvoice, type CalculatedInvoice,
   type PricedMembership } from '../invoicing/index.js';
+import type { InvoiceText } from '../invoicing/plan-change.js';
 import { liveDiscounts, presentDiscount, priceDiscount, takeDiscountCycle } from '../discounts/apply.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 export const cycleConflictAction = 'billing.runner.cycle_conflict';
 export const system = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'system' } });
 export async function audit(tx: Transaction, context: MutationContext, clock: Clock, action: string,
@@ -58,10 +60,25 @@ export async function issue(tx: Transaction, context: MutationContext, clock: Cl
     { ...fields, needsReview, membershipPricing });
   return id;
 }
-/** The household's pricing terms for the invoice engine; the plan switch's proration uses them too. */
-export function pricing(home: typeof households.$inferSelect, currency: GymSettings['currency']) {
+/**
+ * The language of the line text the app writes into a gym's invoices itself: the gym's, read when the invoice is
+ * created, whoever's request or job creates it, so every invoice of a household reads alike. Its amounts are formatted
+ * in that language too. Staff-typed descriptions and plan names are stored as typed.
+ */
+export async function invoiceText(tx: Pick<Transaction, 'select'>, gymId: string): Promise<InvoiceText> {
+  // The language alone, with no country: an English gym's text and amounts stay as they always were stored.
+  const locale = personLocale(null, { ...await readGymLocale(tx, gymId), region: null });
+  return { t: (key, values) => withLocale(locale, () => t(key, values)), language: locale.language };
+}
+/**
+ * The household's pricing terms for the invoice engine, with the line text in the gym's language (`invoiceText`); the
+ * plan switch's proration uses them too.
+ */
+export async function pricing(tx: Pick<Transaction, 'select'>, home: typeof households.$inferSelect,
+  currency: GymSettings['currency']) {
+  const text = await invoiceText(tx, home.gymId);
   return { householdId: home.id, currency, billingDay: home.billingDay,
-    familyDiscountBasisPoints: home.familyDiscountBasisPoints, discountDescription: t('billing/runner:familyDiscount') };
+    familyDiscountBasisPoints: home.familyDiscountBasisPoints, discountDescription: text.t('billing/runner:familyDiscount'), text };
 }
 async function priced(tx: Transaction, row: typeof memberships.$inferSelect,
   discount: Membership['discount']): Promise<PricedMembership & { membership: Membership }> {
@@ -100,7 +117,7 @@ export async function generateCycle(tx: Transaction, gym: GymSettings, clock: Cl
   for (const [index, row] of current.entries()) current[index] = await applyScheduledSwitch(tx, row, clock);
   const applied = await liveDiscounts(tx, current.map(row => row.id));
   const pricingSnapshot = await Promise.all(current.map(row => priced(tx, row, presentDiscount(applied.get(row.id)))));
-  const result = calculateCycleInvoice({ ...pricing(home, gym.currency), dueOn, memberships: pricingSnapshot });
+  const result = calculateCycleInvoice({ ...await pricing(tx, home, gym.currency), dueOn, memberships: pricingSnapshot });
   if (!result.nextDueDates.length) return false;
   if (result.invoice) {
     const calculated = previous ? { ...result.invoice, kind: 'one_off' as const, periodStartsOn: null, periodEndsOn: null } : result.invoice;
@@ -124,7 +141,8 @@ export function assignmentInvoices(clock: Clock): NonNullable<MembershipOptions[
     const home = (await tx.select().from(households).where(eq(households.id, membership.householdId)))[0]!;
     const plan = (await tx.select().from(plans).where(eq(plans.id, membership.planId)))[0]!;
     const discount = priceDiscount(membership.discount);
-    const input = { ...pricing(home, membership.currency), membership, description: plan.name,
+    const terms = await pricing(tx, home, membership.currency);
+    const input = { ...terms, membership, description: plan.name,
       ...(discount ? { discount } : {}),
       taxRates: billing.taxes, firstPeriod: billing.firstPeriod,
       ...(billing.annualAnchorOn === undefined ? {} : { annualAnchorOn: billing.annualAnchorOn }) };
@@ -134,7 +152,7 @@ export function assignmentInvoices(clock: Clock): NonNullable<MembershipOptions[
     if (first.invoice && first.billedDays === first.periodDays) await takeDiscountCycle(tx, context, clock, membership.id);
     if (billing.signupFeeCents > 0) await issue(tx, context, clock, calculateOneOffInvoice({
       householdId: home.id, currency: membership.currency, dueOn: membership.startsOn,
-      charges: [{ kind: 'signup_fee', description: t('billing/runner:signupFee', { plan: plan.name }),
+      charges: [{ kind: 'signup_fee', description: terms.text.t('billing/runner:signupFee', { plan: plan.name }),
         membershipId: membership.id, planId: membership.planId, amountCents: billing.signupFeeCents, currency: membership.currency,
         taxRates: billing.taxes }] }));
   };

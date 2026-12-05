@@ -73,6 +73,11 @@ onto an already-issued period gets a separate one-off for that period with
 existing cycle, including paid and void invoices, stays unchanged. An audit links
 the held invoice to the conflicting cycle and records the period.
 
+The lines the runner writes itself (the family discount, a sign-up fee, and through
+`pricing` a plan switch's upgrade credit) are stored in the gym's language when the
+invoice is created (`invoiceText`), whether a job or a staff request creates it; an
+issued invoice keeps its lines when the gym's language changes.
+
 Before pricing each membership due in a cycle, generation passes the locked row
 to `applyScheduledSwitch` (`../memberships.plan-change.ts`) and prices the row it
 returns. An active membership whose scheduled switch is dated on or before its due
