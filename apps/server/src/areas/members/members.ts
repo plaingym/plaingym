@@ -29,6 +29,8 @@ import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-op
 
 /** The queue and gym timezone an erasure's cleanup jobs are inserted with. */
 export interface ErasureQueue { jobs: Pick<Jobs, 'enqueue'>; timezone: string }
+/** Where a member's own language was changed: the member page, the portal, or kept from the visitor's choice at sign-in. */
+export type LanguageSource = 'staff' | 'portal' | 'sign_in';
 
 /** Expires the Checkout a held invoice of an erased household still stores, after the erasure commits (payload `{ invoiceId, sessionId }`). */
 export const releaseErasedCheckoutJob = 'members.erasure.release_checkout';
@@ -40,7 +42,7 @@ const memberFields = { id: members.id, householdId: members.householdId, firstNa
   lastName: members.lastName, email: members.email, phone: members.phone, photoKey: members.photoKey,
   dateOfBirth: members.dateOfBirth, status: members.status, emergencyContacts: members.emergencyContacts,
   emailOptOut: members.emailOptOut, emailDeliverable: members.emailDeliverable, leaderboardHidden: members.leaderboardHidden,
-  leaderboardPhoto: members.leaderboardPhoto, anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
+  leaderboardPhoto: members.leaderboardPhoto, language: members.language, anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
 const householdFields = { id: households.id, name: households.name, email: households.email,
   phoneE164: households.phoneE164, smsNoticesConsentAt: households.smsNoticesConsentAt, smsNoticesConsentSource: households.smsNoticesConsentSource,
   phone: households.phone, address: households.address, revision: households.revision, createdAt: households.createdAt,
@@ -94,6 +96,9 @@ export function createMembersService(options: MembersOptions = {}) {
   /** Each change of the leaderboard photo opt-in has its own audit row, naming where it was made. */
   const auditLeaderboardPhoto = (tx: Transaction, context: MutationContext, id: string, showPhoto: boolean, source: SmsSource) =>
     audit(tx, context, 'member.leaderboard_photo_changed', 'member', id, { showPhoto: String(!showPhoto) }, { showPhoto: String(showPhoto), changeSource: source });
+  /** Each change of a member's own language has its own audit row: the old and new tag (`gym` when it follows the gym's) and where it was made. */
+  const auditLanguage = (tx: Transaction, context: MutationContext, id: string, before: string | null, after: string | null, source: LanguageSource) =>
+    audit(tx, context, 'member.language_changed', 'member', id, { language: before ?? 'gym' }, { language: after ?? 'gym', changeSource: source });
   /** Staff may turn a member's photo opt-in off but never on: only the member, or the payer for a child, opts in. */
   const refuseOptIn = () => { throw new AppError('forbidden', 'Members opt in to showing their photo themselves'); };
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
@@ -171,6 +176,8 @@ export function createMembersService(options: MembersOptions = {}) {
           await auditLeaderboardHidden(tx, context, id, changes.leaderboardHidden, source);
         if (changes.leaderboardPhoto !== undefined && changes.leaderboardPhoto !== before.leaderboardPhoto)
           await auditLeaderboardPhoto(tx, context, id, changes.leaderboardPhoto, source);
+        if (changes.language !== undefined && changes.language !== before.language)
+          await auditLanguage(tx, context, id, before.language, changes.language, source === 'portal' ? 'portal' : 'staff');
         // Only a new status the portal accepts (a prospect needs a usable class credit) can let the member book again;
         // a freeze or cancellation never does.
         const bookable = changes.status !== undefined && changes.status !== before.status
@@ -239,6 +246,40 @@ export function createMembersService(options: MembersOptions = {}) {
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         await auditLeaderboardPhoto(tx, context, id, showPhoto, source);
         return member(row, country);
+      });
+    },
+    /**
+     * Sets a member's own language (null follows the gym's) under the revision check; an unchanged choice writes nothing.
+     * Whoever decides for the member (an adult, or the payer for a child) is checked by the caller.
+     */
+    async changeMemberLanguage(context: MutationContext, id: string, input: c.ChangeMemberLanguageRequest, source: LanguageSource = 'staff') {
+      const { language, revision } = c.changeMemberLanguageRequestSchema.parse(input);
+      return scope(context.gymId, async tx => {
+        const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
+        if (before.revision !== revision) throw new RevisionConflictError();
+        const country = await phoneCountry(tx, context.gymId, [before.phone]);
+        if (before.language === language) return member(await getMemberRow(tx, id), country);
+        const guard = revisionGuard(members.revision, revision);
+        const row = assertRevised(await tx.update(members).set({ language, revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
+        await auditLanguage(tx, context, id, before.language, language, source);
+        return member(row, country);
+      });
+    },
+    /**
+     * Keeps the language a visitor chose before signing in as the member's own, only while the member has none saved.
+     * Returns whether it was saved; a member with a language, or an erased one, is left as is.
+     */
+    async adoptMemberLanguage(context: MutationContext, id: string, language: string) {
+      const chosen = c.languageSchema.parse(language);
+      return scope(context.gymId, async tx => {
+        const before = await lockMemberForWrite(tx, id, 'update');
+        if (before.language !== null || before.anonymizedAt !== null) return false;
+        const guard = revisionGuard(members.revision, before.revision);
+        assertRevised(await tx.update(members).set({ language: chosen, revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches)).returning({ id: members.id }));
+        await auditLanguage(tx, context, id, null, chosen, 'sign_in');
+        return true;
       });
     },
     async changeHouseholdSmsConsent(context: MutationContext, id: string, input: c.ChangeHouseholdSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {

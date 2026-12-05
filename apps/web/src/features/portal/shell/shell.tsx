@@ -15,6 +15,7 @@ import { parseResponse } from '../../../lib/response.js';
 import { ownAnswer, householdListsVersion, portalHouseholdKey, portalHouseholdsKey, portalHouseholdsOptions, portalLoginKey, refreshHouseholds, runPortalOperation, portalRecoveryNoticeKey, clearPortalRecoveryNotice } from '../household/api.js';
 import { t } from '../../../lib/i18n.js';
 import { PortalRecoveryNotice } from '../household/recovery.js';
+import { PortalLanguageChoice } from '../household/language.js';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Select } from '../../../components/ui/select.js';
@@ -104,8 +105,10 @@ export function HouseholdPicker({ households, onChoose, pending = false, failed 
       </Button></li>)}</ul>
   </Page>;
 }
-export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, account = false, onElementsChange }:
+export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, language, account = false, onElementsChange }:
   { name: string; person?: string; scope?: PortalContext['role']; entries: readonly NavigationEntry[]; children: ReactNode; onSignOut(): void; signingOut?: boolean; switcher?: ReactNode;
+    /** The language choice in the account menu. */
+    language?: ReactNode;
     /** Told when elements come or go anywhere in the layout, a render of a child alone included. Pass a stable function. */
     onElementsChange?(): void;
     /** What the page area says above a sign-out failure. */
@@ -211,7 +214,7 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
         </p>}
       </div>
       {switcher && <div className="order-last flex w-full min-w-0 sm:order-none sm:w-auto">{switcher}</div>}
-      <AccountMenu accountPath={account ? '/portal/account' : undefined} onSignOut={onSignOut} signingOut={signingOut} />
+      <AccountMenu accountPath={account ? '/portal/account' : undefined} onSignOut={onSignOut} signingOut={signingOut} language={language} />
     </header>
     <div className="flex min-w-0 flex-1 flex-col md:flex-row">
       {open && <div ref={backdrop} aria-hidden="true" className="fixed inset-x-0 bottom-0 z-10 bg-foreground/20 md:hidden" style={{ top: menuTop }} onClick={close} />}
@@ -392,7 +395,8 @@ function AuthenticatedPortal() {
     {context.isError && !households.isFetching && <ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); void households.refetch(); void context.refetch(); }} />}
     <PortalRecoveryNotice />
   </>;
-  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={notices} failure={signOutError} account onElementsChange={refocus}>
+  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={notices} failure={signOutError} account onElementsChange={refocus}
+    language={<PortalLanguageChoice memberId={context.data.memberId} />}>
     {choose.isError && <Alert variant="error">{text('chooseFailed')}</Alert>}<Outlet key={current} />
   </PortalLayout>;
 }

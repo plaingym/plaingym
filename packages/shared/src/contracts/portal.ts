@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { memberStatusSchema, classSessionStatusSchema, membershipStatusSchema, billingIntervalSchema,
   attendanceSourceSchema, classKindSchema, invoiceKindSchema, invoiceStatusSchema } from './states.js';
 import type { EndpointContract } from './definition.js';
-import { storedLanguageSchema } from './language.js';
+import { languageSchema, storedLanguageSchema } from './language.js';
 import { householdParamsSchema, householdUserParamsSchema, householdUserSchema, memberSmsSchema, householdSmsSchema, changeSmsConsentRequestSchema, changeHouseholdSmsConsentRequestSchema, uploadMemberPhotoRequestSchema } from './members.js';
 import {
   amountCentsSchema, currencySchema, dateSchema, idSchema, instantSchema,
@@ -68,6 +68,11 @@ export const portalMemberUpdateRequestSchema = portalMemberSchema.pick({
   firstName: true, lastName: true, email: true, phone: true, dateOfBirth: true,
   photoKey: true, emergencyContacts: true,
 }).partial().extend({ revision: revisionSchema });
+/**
+ * A member's own language: a shipped pack, or null to follow the gym's. An adult sets their own and the payer each child's,
+ * under `language.self`.
+ */
+export const changeMemberLanguageRequestSchema = z.strictObject({ language: languageSchema.nullable(), revision: revisionSchema });
 export const portalHouseholdSchema = z.strictObject({
   sms: householdSmsSchema,
   id: idSchema, name: z.string().min(1), email: z.email().nullable(), phone: z.string().nullable(),
@@ -218,6 +223,8 @@ export const portalContracts = {
   uploadMemberPhoto: { method: 'post', path: '/api/portal/members/{memberId}/photo', permission: { kind: 'member', capability: 'photo.self' }, params: portalMemberParamsSchema, body: uploadMemberPhotoRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
   removeMemberPhoto: { method: 'delete', path: '/api/portal/members/{memberId}/photo', permission: { kind: 'member', capability: 'photo.self' }, params: portalMemberParamsSchema, body: portalRemoveMemberPhotoRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
   changeMemberSmsConsent: { method: 'put', path: '/api/portal/members/{memberId}/sms-consent', permission: { kind: 'member', capability: 'sms_consent.manage' }, params: portalMemberParamsSchema, body: changeSmsConsentRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
+  /** Sets a member's own language (null follows the gym's); 403 while the gym has the language switcher off. */
+  changeMemberLanguage: { method: 'put', path: '/api/portal/members/{memberId}/language', permission: { kind: 'member', capability: 'language.self' }, params: portalMemberParamsSchema, body: changeMemberLanguageRequestSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
   changeHouseholdSmsConsent: { method: 'put', path: '/api/portal/household/sms-consent', permission: { kind: 'member', capability: 'household.manage' }, body: changeHouseholdSmsConsentRequestSchema, response: portalAnswerSchema(portalHouseholdResponseSchema) },
   context: { method: 'get', path: '/api/portal/context', permission: { kind: 'member', capability: 'profile.read' }, response: portalAnswerSchema(portalContextResponseSchema) },
   profile: { method: 'get', path: '/api/portal/members/{memberId}', permission: { kind: 'member', capability: 'profile.read' }, params: portalMemberParamsSchema, response: portalAnswerSchema(portalMemberResponseSchema) },
@@ -283,6 +290,7 @@ export type PortalContext = z.infer<typeof portalContextSchema>;
 export type PortalEmergencyContact = z.infer<typeof portalEmergencyContactSchema>;
 export type PortalMember = z.infer<typeof portalMemberSchema>;
 export type PortalMemberUpdateRequest = z.infer<typeof portalMemberUpdateRequestSchema>;
+export type ChangeMemberLanguageRequest = z.infer<typeof changeMemberLanguageRequestSchema>;
 export type PortalHousehold = z.infer<typeof portalHouseholdSchema>;
 export type PortalHouseholdUpdateRequest = z.infer<typeof portalHouseholdUpdateRequestSchema>;
 export type PortalScheduleQuery = z.infer<typeof portalScheduleQuerySchema>;

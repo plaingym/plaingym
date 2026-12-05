@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { instantSchema } from './common.js';
 import { staffRoleNameSchema } from './staff.js';
+import { languageSchema, storedLanguageSchema } from './language.js';
 import type { EndpointContract } from './definition.js';
 
 /**
@@ -36,7 +37,11 @@ export const accountSummarySchema = z.strictObject({
    * for the gym); `current_address`, a link sent to the current sign-in email, opened before the new address gets its link.
    */
   emailChangeProof: z.enum(['password', 'current_address']),
+  /** A staff user's own language for the admin; null follows the gym's. Absent for a login without staff roles here. */
+  language: storedLanguageSchema.nullable().optional(),
 });
+/** A staff user's own language: a shipped pack, or null to follow the gym's. */
+export const changeOwnLanguageSchema = z.strictObject({ language: languageSchema.nullable() });
 /** `currentPassword` is required where the account's `emailChangeProof` is `password`, and ignored otherwise. */
 export const requestEmailChangeSchema = z.strictObject({ newEmail: accountEmailSchema, currentPassword: z.string().min(1).max(128).optional() });
 export const confirmEmailChangeSchema = z.strictObject({ token: emailChangeTokenSchema });
@@ -58,6 +63,10 @@ export const accountContracts = {
     description: 'Changes the signed-in login\'s own password after checking the current one. Ends the login\'s other sessions in this gym. Answers 401 without a staff or portal session, 403 where password sign-in is off.',
     body: changePasswordSchema,
     response: z.strictObject({ data: z.null() }) },
+  changeLanguage: { method: 'put', path: '/api/account/language', permission: signedIn,
+    description: 'Sets the signed-in staff user\'s own language for the admin in this gym: a shipped pack, or null to follow the gym\'s. It clears the browser\'s language switcher choice, so the next page follows the saved language. Answers 401 without a staff or portal session, 403 for a login without staff roles (members choose theirs in the portal).',
+    body: changeOwnLanguageSchema,
+    response: z.strictObject({ data: z.strictObject({ language: storedLanguageSchema.nullable() }) }) },
 } as const satisfies Record<string, EndpointContract>;
 export type AccountSummary = z.infer<typeof accountSummarySchema>;
 export type EmailChangeAvailability = z.infer<typeof emailChangeAvailabilitySchema>;

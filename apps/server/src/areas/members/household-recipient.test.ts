@@ -26,7 +26,7 @@ describe('household email recipient with PostgreSQL', () => {
         const found = await householdRecipients(tx, h.gymId, [h.home.id, ...homes.map(home => home.id), empty.id, foreign.home.id, h.home.id]);
         expect(select).toHaveBeenCalledTimes(2);
         expect(found.size).toBe(42);
-        expect(found.get(h.home.id)).toEqual({ email: 'shared@example.invalid', suppressed: false });
+        expect(found.get(h.home.id)).toEqual({ email: 'shared@example.invalid', suppressed: false, language: null });
         expect(found.get(homes[0]!.id)?.suppressed).toBe(true);
         expect(homes.slice(1).every(home => found.get(home.id)?.suppressed === false)).toBe(true);
         expect(found.get(empty.id)).toBeNull(); expect(found.has(foreign.home.id)).toBe(false);
@@ -39,7 +39,7 @@ describe('household email recipient with PostgreSQL', () => {
     const h = await household('  Payer@Example.invalid ');
     await factory('members', h.gymId, { householdId: h.home.id, email: 'payer@example.INVALID ' });
     await factory('members', h.gymId, { householdId: h.home.id, email: 'child@example.invalid', emailOptOut: true });
-    expect(await h.recipient()).toEqual({ email: 'Payer@Example.invalid', suppressed: false });
+    expect(await h.recipient()).toEqual({ email: 'Payer@Example.invalid', suppressed: false, language: null });
   });
   it.each([
     ['opted out', { emailOptOut: true }],
@@ -47,7 +47,7 @@ describe('household email recipient with PostgreSQL', () => {
   ])('suppresses the address when a member at it is %s', async (_label, flags) => {
     const h = await household('payer@example.invalid');
     await factory('members', h.gymId, { householdId: h.home.id, email: 'PAYER@example.invalid', ...flags });
-    expect(await h.recipient()).toEqual({ email: 'payer@example.invalid', suppressed: true });
+    expect(await h.recipient()).toEqual({ email: 'payer@example.invalid', suppressed: true, language: null });
   });
   it.each([null, '', '   '])('has no recipient without a household address (%j)', async email => {
     const h = await household(email);
@@ -58,9 +58,20 @@ describe('household email recipient with PostgreSQL', () => {
     const h = await household('payer@example.invalid');
     const signer = await factory('members', h.gymId, { householdId: h.home.id, email: 'signer@example.invalid', emailDeliverable: false });
     const other = await factory('members', h.gymId, { householdId: h.home.id, email: 'other@example.invalid' });
-    expect(await h.recipient()).toEqual({ email: 'payer@example.invalid', suppressed: false });
-    expect(await h.recipient(other.id)).toEqual({ email: 'payer@example.invalid', suppressed: false });
-    expect(await h.recipient(signer.id)).toEqual({ email: 'payer@example.invalid', suppressed: true });
+    expect(await h.recipient()).toEqual({ email: 'payer@example.invalid', suppressed: false, language: null });
+    expect(await h.recipient(other.id)).toEqual({ email: 'payer@example.invalid', suppressed: false, language: null });
+    expect(await h.recipient(signer.id)).toEqual({ email: 'payer@example.invalid', suppressed: true, language: null });
+  });
+  it("names the reader's language: the named member's, else that of the member at the household's address", async () => {
+    const h = await household('payer@example.invalid');
+    const child = await factory('members', h.gymId, { householdId: h.home.id, email: null, language: null });
+    const kid = await factory('members', h.gymId, { householdId: h.home.id, email: null, language: 'en' });
+    expect((await h.recipient())?.language).toBeNull();
+    await factory('members', h.gymId, { householdId: h.home.id, email: 'Payer@example.invalid', language: 'pt-BR' });
+    expect((await h.recipient())?.language).toBe('pt-BR');
+    // A named member's own choice wins, including following the gym's.
+    expect((await h.recipient(kid.id))?.language).toBe('en');
+    expect((await h.recipient(child.id))?.language).toBeNull();
   });
   it("never reads another gym's household or members", async () => {
     const a = await household('payer@example.invalid'), b = await household('other@example.invalid');

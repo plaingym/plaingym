@@ -368,6 +368,7 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 | `sms_consent.manage` | yes | yes |
 | `leaderboard.self` | yes | yes |
 | `photo.self` | yes | yes |
+| `language.self` | yes | yes |
 | `progress.read` | yes | yes |
 | `attendance.read` | yes | yes |
 | `checkin.manage` | yes | yes |
@@ -398,6 +399,13 @@ and audit the change: uploads with their source (`staff` or `portal`), portal
 removals as `portal`, and a staff removal (the profile update clearing the photo)
 as a member update. The portal's profile edit never
 sets a photo key. Demo mode refuses portal uploads and removals.
+
+`language.self` follows the same rule for a member's own language: an adult sets
+their own and the payer each child's, after the household boundary; a payer's
+change to another adult's language and a child's own login's change are 403, and a
+member of another household is 404. While the gym has the language switcher off it
+is 403 for every login; staff with `members.manage` set any member's language
+through the member update either way.
 
 ### Display link
 

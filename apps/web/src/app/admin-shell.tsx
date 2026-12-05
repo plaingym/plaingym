@@ -11,6 +11,7 @@ import type { ShellBootstrap, ShellSession } from './services.js';
 import { sessionName } from './identity.js';
 import { useDemoSandbox } from '../features/demo/notice.js';
 import { AccountMenu, useDismiss } from './account-menu.js';
+import { StaffLanguageChoice } from '../features/account/language.js';
 import { useMenuCovers } from './menu-covers.js';
 export function visibleAdminNavigation(
   entries: readonly NavigationEntry[], session: ShellSession, enabledModules: readonly string[],
@@ -140,6 +141,7 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
           </p>
         </div>
         <AccountMenu accountPath="/admin/account" onSignOut={onSignOut} signingOut={signingOut}
+          language={state.session.roles.length > 0 ? <StaffLanguageChoice userId={state.session.userId} /> : undefined}
           identity={<p className="px-3 pb-2 pt-1 text-sm text-muted-foreground">
             {state.session.displayName === null ? sessionName(state.session) : <>{t('shell/shell:signedInAs')} <span className="wrap-anywhere font-medium text-foreground">{sessionName(state.session)}</span></>}{state.session.roles.length > 0 && ` (${roleNames(state.session)})`}
           </p>} />

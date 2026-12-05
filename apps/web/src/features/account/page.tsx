@@ -11,11 +11,11 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
-import { AccountRequestError, createAccountClient, type AccountClient } from './client.js';
+import { AccountRequestError, accountKey, createAccountClient, type AccountClient } from './client.js';
 
+export { accountKey };
 const text = (key: string, values?: Record<string, string>) => t('auth/account:' + key, values);
 const defaultClient = createAccountClient();
-export const accountKey = (userId: string) => ['account', userId] as const;
 
 function errorText(error: unknown) {
   if (error instanceof AccountRequestError) {

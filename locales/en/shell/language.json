@@ -1,0 +1,9 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "label": "Language",
+  "labelFor": "Language for {name}",
+  "gymDefault": "Gym default ({language})",
+  "saving": "Saving the language…",
+  "failed": "The language wasn't saved. Try again.",
+  "adminHint": "Only you see the admin in this language."
+}

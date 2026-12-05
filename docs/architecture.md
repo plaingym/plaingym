@@ -125,7 +125,12 @@ switch for letting visitors and members choose another language (`gyms.language_
 staff profiles and leads have a language of their own (`language`, null to follow the gym's). A language is checked
 against the list in the app, not by the database, so a new pack needs no migration. The owner sets the gym's
 language, country and currency on the setup wizard's first screen (saved with the gym details) and later in
-**Settings → Gym details → Language and region** (`PATCH /api/settings/language`).
+**Settings → Gym details → Language and region** (`PATCH /api/settings/language`). An adult member sets their own
+language in the portal and the payer each child's (`PUT /api/portal/members/{memberId}/language`, the leaderboard's
+manage rule), staff set any member's through the member update, and each staff user sets their own for the admin
+(`PUT /api/account/language`, on their staff profile). Saving one's own language expires the `lang` cookie, so the
+saved language applies from the next page; an adult member who signs in with none saved keeps the cookie's language as
+their own (`areas/portal/household.md`).
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else

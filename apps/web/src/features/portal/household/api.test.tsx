@@ -17,7 +17,8 @@ const signed = { memberId: home, templateId: home, templateVersion: 1, signer: {
 const inputs: Record<string, unknown> = { updateMember: { revision: 1 }, updateHousehold: { revision: 1 }, regenerateCheckin: { revision: 1 },
   changeMemberSmsConsent: { kind: 'notices', consent: false, revision: 1 }, changeHouseholdSmsConsent: { consent: false, revision: 1 },
   signWaiver: signed, signHouseholdWaiver: signed, uploadSignature: { memberId: home, pngBase64: 'YQ==' }, uploadHouseholdSignature: { memberId: home, pngBase64: 'YQ==' },
-  uploadMemberPhoto: { revision: 1, contentType: 'image/jpeg', base64: 'YQ==' }, removeMemberPhoto: { revision: 1 } };
+  uploadMemberPhoto: { revision: 1, contentType: 'image/jpeg', base64: 'YQ==' }, removeMemberPhoto: { revision: 1 },
+  changeMemberLanguage: { language: 'pt-BR', revision: 1 } };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it('never raises a notice from late answers; the shell owns change notices', async () => {
   const cache = portalTestCache('gym', 'user', home), login = portalLoginKey('gym', 'user');

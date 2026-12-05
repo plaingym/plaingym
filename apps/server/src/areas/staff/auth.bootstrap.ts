@@ -63,7 +63,9 @@ export function createAuthBootstrapRoutes(options: {
     return context.json({ data: { gym: { id: gym.gymId, name: details.name, timezone: gym.timezone, currency: details.currency, enabledModules: [...gym.enabledModules].sort(),
       ...(details.address.country ? { country: details.address.country } : {}), ...(leaderboardEnabled === undefined ? {} : { leaderboardEnabled }),
       // The language middleware's answer for this request, and the gym's own language (the kiosk's) and country.
-      ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}) },
+      ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}),
+      // Only a gym that turned the switcher off says so; absent reads as on.
+      ...(gym.languageSwitcher === false ? { languageSwitcher: false } : {}) },
       ...(language ? { language } : {}), session, login } }, 200);
   })];
 }

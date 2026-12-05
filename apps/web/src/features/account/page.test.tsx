@@ -25,6 +25,7 @@ function start(account: Partial<AccountSummary> = {}, login: ShellBootstrap['log
       return { email: newEmail, expiresAt: '2026-11-12T11:00:00.000Z', awaiting: 'new_address' as const };
     })),
     changePassword: vi.fn(changePassword),
+    changeLanguage: vi.fn(async (language: string | null) => ({ language })),
   };
   render(<QueryClientProvider client={cache}>
     <AccountPage login={login} userId={userId} client={client} /></QueryClientProvider>);
@@ -51,7 +52,7 @@ describe('your account page', () => {
 
   it('offers a retry when the first read of the account fails', async () => {
     const client: AccountClient = { summary: vi.fn(async () => { throw new Error('offline'); }),
-      requestEmailChange: vi.fn(), changePassword: vi.fn() };
+      requestEmailChange: vi.fn(), changePassword: vi.fn(), changeLanguage: vi.fn() };
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AccountPage login={{ password: true, magicLink: false }} userId={userId} client={client} /></QueryClientProvider>);
     expect(await screen.findByText('Your account could not be loaded.')).toBeTruthy();

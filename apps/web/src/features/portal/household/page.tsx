@@ -20,6 +20,8 @@ import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/sta
 import { conflict, gymToday, knownMinor, usePortalContext, usePortalScope, type PortalScope } from './api.js';
 import { samePhoneAs, SmsConsentControls, type SamePhone } from '../../members/sms-consent.js';
 import { LeaderboardChoices } from '../../members/leaderboard.js';
+import { useGymLanguage } from '../../account/language.js';
+import { MemberLanguage } from './language.js';
 import { resizeMemberPhoto } from '../../members/api.js';
 import { useDemoSandbox } from '../../demo/notice.js';
 import { ApiError } from '../../../lib/api.js';
@@ -35,6 +37,7 @@ export function PortalHousehold() {
 function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope: PortalScope }) {
   const bootstrap = useBootstrap(), cache = useQueryClient(), { ready, own } = scope, payer = context.role === 'payer';
   const gymName = bootstrap.data?.gym.name ?? '', leaderboardOn = bootstrap.data?.gym.leaderboardEnabled === true;
+  const { switcher } = useGymLanguage();
   const [editingId, setEditingId] = useState<string | null>(null), [saved, setSaved] = useState<'saved' | 'unchanged' | null>(null);
   // One pending flag per member, shared by their consent controls and editor. The ref guards
   // handlers before React Query publishes the new pending state.
@@ -114,6 +117,9 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
             name={member.id === context.memberId ? undefined : `${member.firstName} ${member.lastName}`}
             onHiddenChange={hidden => changeLeaderboard(member, portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision })}
             onPhotoChange={showPhoto => changeLeaderboard(member, portalLeaderboardContracts.changeMemberPhoto, { showPhoto, revision: member.revision })}/>}
+          {/* The same rule picks who sets a language: an adult their own, the payer each child's. Hidden while the gym has the switcher off. */}
+          {switcher && member.manageable === true && <MemberLanguage member={member} scope={scope} self={member.id === context.memberId}
+            pending={pending} start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />}
           {payer && member.id !== context.memberId && member.dateOfBirth === null && <p className="text-sm text-muted-foreground">{text('smsNeedsBirthDate', { name: `${member.firstName} ${member.lastName}` })}</p>}
           {editable(member) && <div><Button variant="outline" disabled={pending} onClick={() => setEditingId(member.id)}>{text('edit')}</Button></div>}
         </StackedItem>;

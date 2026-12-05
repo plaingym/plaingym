@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { accountContracts, changePasswordSchema, requestEmailChangeSchema, type AccountSummary } from '@plaingym/shared/contracts';
+import { accountContracts, changeOwnLanguageSchema, changePasswordSchema, requestEmailChangeSchema, type AccountSummary } from '@plaingym/shared/contracts';
 import { parseResponse } from '../../lib/response.js';
 import { readRefusal } from '../../lib/api.js';
 
+/** The signed-in login's account summary, cached per login. */
+export const accountKey = (userId: string) => ['account', userId] as const;
 /** A refused account request, with the API's error code and field details when it sent them. */
 export class AccountRequestError extends Error {
   constructor(readonly status: number, readonly code?: string, readonly details?: Readonly<Record<string, readonly string[]>>) { super('Account request failed'); }
@@ -32,6 +34,13 @@ export function createAccountClient(fetcher: typeof fetch = (...args) => fetch(.
         headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(changePasswordSchema.parse({ currentPassword, newPassword })) });
       if (!response.ok) throw await failure(response);
       parseResponse(accountContracts.changePassword.response, await response.json());
+    },
+    /** Saves a staff user's own language for the admin; null follows the gym's. */
+    async changeLanguage(language: string | null) {
+      const response = await fetcher(accountContracts.changeLanguage.path, { method: 'PUT', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(changeOwnLanguageSchema.parse({ language })) });
+      if (!response.ok) throw await failure(response);
+      return parseResponse(accountContracts.changeLanguage.response, await response.json()).data;
     },
   };
 }

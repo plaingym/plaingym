@@ -9,6 +9,7 @@ import { useBootstrap } from '../../app/context.js';
 import { t } from '../../lib/i18n.js';
 import { CheckboxField, Select } from '../../components/ui/select.js';
 import { memberRequest } from './api.js';
+import { LanguageSelect } from '../account/language.js';
 import { ErrorMessage, Field, text, useDraft, useMemberSave } from './common.js';
 
 export function MemberForm({ member, householdId, onSaved }: { member?: c.Member; householdId: string; onSaved?: (member: c.Member) => void }) {
@@ -16,7 +17,9 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
   const dateOfBirthHintId = useId();
   const draft = useDraft({ firstName: member?.firstName ?? '', lastName: member?.lastName ?? '', email: member?.email ?? '',
     phone: member?.phone ?? '', dateOfBirth: member?.dateOfBirth ?? '', status: member?.status ?? ('prospect' as c.MemberStatus),
-    emailOptOut: member?.emailOptOut ?? false, emergencyContacts: member?.emergencyContacts ?? ([] as c.EmergencyContact[]) });
+    emailOptOut: member?.emailOptOut ?? false, emergencyContacts: member?.emergencyContacts ?? ([] as c.EmergencyContact[]),
+    // Empty follows the gym's language.
+    language: member?.language ?? '' });
   const state = useMemberSave(), { values, set } = draft, contacts = values.emergencyContacts;
   const country = useBootstrap().data?.gym.country;
   // Counts resets, so the phone field drops a country chosen with no number even when the reset leaves its value unchanged.
@@ -27,9 +30,11 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
       // Empty text inputs clear optional fields.
       const changed = member ? draft.changes() : values;
       if (member && !Object.keys(changed).length) return;
-      const { email, phone, dateOfBirth, ...rest } = changed;
+      const { email, phone, dateOfBirth, language, ...rest } = changed;
       const fields = { ...rest, ...(email === undefined ? {} : { email: email || null }), ...(phone === undefined ? {} : { phone: phone || null }),
-        ...(dateOfBirth === undefined ? {} : { dateOfBirth: dateOfBirth || null }) };
+        ...(dateOfBirth === undefined ? {} : { dateOfBirth: dateOfBirth || null }),
+        // A new member follows the gym's language; staff set another on the member's page.
+        ...(member && language !== undefined ? { language: language || null } : {}) };
       const result = member ? await memberRequest(c.memberResponseSchema, `/api/members/${member.id}`, 'PATCH', c.updateMemberRequestSchema.parse({ ...fields, revision: member.revision }))
         : await memberRequest(c.memberResponseSchema, '/api/members', 'POST', c.createMemberRequestSchema.parse({ ...fields, householdId }));
       onSaved?.(result.data);
@@ -43,6 +48,7 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
         <p id={dateOfBirthHintId} className="text-sm text-muted-foreground">{text('dateOfBirthHint')}</p></div>
       <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('status')}<Select aria-describedby={statusHelpId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></Label>
         <p id={statusHelpId} className="text-sm text-muted-foreground">{text('statusHelp')}</p></div>
+      {member && <LanguageSelect label={t('shell/language:label')} value={values.language || null} onChange={(language) => set('language', language ?? '')}/>}
     </div><CheckboxField label={text('emailOptOut')} checked={values.emailOptOut} onChange={(event) => set('emailOptOut', event.target.checked)}/>
     <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('emergencyContacts')}</legend>{contacts.map((contact, index) => {
       const change = (key: keyof c.EmergencyContact, value: string) => set('emergencyContacts', contacts.map((entry, position) => position === index ? { ...entry, [key]: value || (key === 'name' || key === 'phone' ? '' : null) } : entry));

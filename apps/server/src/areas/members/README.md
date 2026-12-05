@@ -62,6 +62,20 @@ changes it both ways through `changeMemberLeaderboardPhoto` after its manage che
 writes `member.leaderboard_photo_changed` with the old and new value and `changeSource`;
 an unchanged value writes no such audit.
 
+`language` is the member's own language: a shipped pack's tag, or null to follow the
+gym's. Staff member reads report it, and staff with `members.manage` set it through the
+member update (`language`, a listed tag or `null`; not on create, where a new member
+follows the gym). The portal sets it through `changeMemberLanguage` after its manage
+check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps an adult visitor's
+switcher choice at the member's first portal read when none is saved. Each change
+writes `member.language_changed` with the old and new tag (`gym` for null) and
+`changeSource` (`staff`, `portal` or `sign_in`); an unchanged value writes none.
+`householdRecipient` (`household-recipient.ts`) reports the reader's `language` with
+the address: the named member's, else that of a member whose own address is the
+household's, else null. A message that follows its reader's language renders under
+`withLocale(personLocale(language, gym), ...)` (`core/language.ts`); each area's
+messages do so as they are translated, and until then they read in English.
+
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;
 `memberIds` and `householdIds` identify whom the notice covers. Pass the separate

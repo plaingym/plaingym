@@ -91,6 +91,15 @@ Members open `https://your-gym/portal` (or the root address, when the website
 module is off) and sign in. In the **Account** menu, members can choose **Light**,
 **Dark**, or **System** to follow the device. The browser remembers the choice.
 
+Each adult member also chooses their **Language** in the **Account** menu: the gym's
+default or any language the app ships, saved as their own, after which the portal
+reloads in it. A child's own login has no such choice: the payer decides it. The
+sign-in page has the same choice for visitors; it is kept in the browser, and an adult
+who signs in with no language saved keeps it as their own. On
+the **Household** page each adult sets their own language and the payer each
+child's. Staff set any member's on the member page. A gym that turns the language
+switcher off hides these choices from members and visitors; staff still set them.
+
 | Page | Who | What it does |
 | :--- | :--- | :--- |
 | **Schedule** | Everyone | One week of classes at a time. **Book**, or **Join the waitlist** once the booking window opens; **Cancel booking** or **Leave the waitlist** until the cutoff. A payer can book for each household member. |

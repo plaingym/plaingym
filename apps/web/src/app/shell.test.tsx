@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { NavigationEntry } from '@plaingym/shared';
 import { App } from '../app.js';
 import { createAppRouter } from './router.js';
@@ -171,7 +172,8 @@ describe('admin shell', () => {
     const signOut = vi.fn();
     const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={signOut}><p>Child content</p></AdminShell> });
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
-    render(<RouterProvider router={router} />);
+    // The open account menu reads the staff user's own language, as the app's query client provides.
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>);
     await screen.findByRole('navigation', { name: 'Gym navigation' });
     expect(screen.getByRole('link', { name: 'Members' }).getAttribute('href')).toBe('/admin/members');
     expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();

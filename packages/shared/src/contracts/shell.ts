@@ -28,7 +28,9 @@ export const shellBootstrapSchema = z.strictObject({
     /** The gym's language, which the kiosk shows. Absent reads as English. */
     language: storedLanguageSchema.optional(),
     /** The gym's country for date, number and money formats. Absent keeps the English formats. */
-    region: storedRegionSchema.optional() }),
+    region: storedRegionSchema.optional(),
+    /** Whether visitors and members may choose their own language (the switcher). Absent reads as on. */
+    languageSwitcher: z.boolean().optional() }),
   /**
    * The language this request resolved: the switcher's choice (`?lang=` on this request, else the `lang` cookie) while
    * the gym allows it, else the signed-in person's own, else the gym's. Absent reads as English.

@@ -153,7 +153,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     email: members.email, phone: members.phone, checkinCodeVersion: members.checkinCodeVersion,
     phoneE164: members.phoneE164, smsNoticesConsentAt: members.smsNoticesConsentAt, smsNoticesConsentSource: members.smsNoticesConsentSource,
     smsAnnouncementsConsentAt: members.smsAnnouncementsConsentAt, smsAnnouncementsConsentSource: members.smsAnnouncementsConsentSource,
-    leaderboardHidden: members.leaderboardHidden, leaderboardPhoto: members.leaderboardPhoto,
+    leaderboardHidden: members.leaderboardHidden, leaderboardPhoto: members.leaderboardPhoto, language: members.language,
     revision: members.revision, createdAt: members.createdAt,
     ...(grant.contacts ? { emergencyContacts: members.emergencyContacts } : {}),
   };

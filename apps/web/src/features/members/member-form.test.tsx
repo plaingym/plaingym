@@ -82,3 +82,24 @@ it('still saves a changed date of birth', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', expect.objectContaining({ dateOfBirth: '2010-05-05' })));
 });
+it('lets staff set an existing member\'s language, and back to the gym\'s', async () => {
+  view(<MemberForm member={member} householdId={homeId}/>);
+  const select = screen.getByLabelText('Language') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  fireEvent.change(select, { target: { value: 'pt-BR' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', { language: 'pt-BR', revision: 1 }));
+  cleanup(); vi.mocked(memberRequest).mockClear();
+  view(<MemberForm member={{ ...member, language: 'pt-BR' }} householdId={homeId}/>);
+  fireEvent.change(screen.getByLabelText('Language'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', { language: null, revision: 1 }));
+});
+it('leaves the language out of a new member, who follows the gym\'s', async () => {
+  view(<MemberForm householdId={homeId}/>);
+  expect(screen.queryByLabelText('Language')).toBeNull();
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'New' } });
+  fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Person' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members', 'POST', expect.not.objectContaining({ language: expect.anything() })));
+});

@@ -56,6 +56,8 @@ export const memberPermissions = {
   'leaderboard.self': ['payer', 'member'],
   /** An adult's own photo, and a payer's for the household's children; the route checks which member. */
   'photo.self': ['payer', 'member'],
+  /** An adult's own language, and a payer's choice for the household's children; the route checks which member. */
+  'language.self': ['payer', 'member'],
   'progress.read': ['payer', 'member'],
   'attendance.read': ['payer', 'member'],
   'checkin.manage': ['payer', 'member'],

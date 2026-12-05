@@ -30,6 +30,31 @@ household page shows both switches only while the gym's leaderboard is on, and a
 member this login doesn't decide for (`manageable: false`) with their choices but
 no switches.
 
+`PUT /api/portal/members/{memberId}/language` (`{ language, revision }`) sets a
+member's own language: a shipped pack's tag, or `null` to follow the gym's. It
+uses `language.self` and the same manage check: an adult sets their own and the
+payer each child's; a payer's request for another adult, and a child's own
+login's request, are 403; a member outside the login's scope is 404. While the
+gym has the language switcher off it is 403, and the portal hides its language
+controls (staff still set languages on the member page). The members service
+writes it with the revision check and a `member.language_changed` audit (`before`
+and `after` name the tag, or `gym`; `changeSource: 'portal'`); the same choice
+again writes nothing. When the login changes its own member's language, the
+answer also expires the browser's `lang` cookie, so the next page follows the
+saved language rather than the switcher's earlier choice. Member reads report
+`language` from the household query. The account menu in the portal's header
+offers the login's own member's language when the login decides it, and reloads
+the portal in it (a child's own login gets no choice; a payer who isn't on the
+roster switches like a visitor, through `?lang=`); the household page offers each
+member the login decides for.
+
+`GET /api/portal/context`, which the portal reads first after a sign-in, keeps a
+visitor's choice: when the request carries a `lang` cookie naming a shipped pack,
+the gym has the switcher on, and the login's own member has no language saved and
+is one the login decides for (the same manage rule; never a child's own login), it
+saves that language as the member's (`changeSource: 'sign_in'`) and expires the
+cookie. A failure to save it is logged and never refuses the answer.
+
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route
 declares its member permission, `createPortalAuthorization` reloads the login's

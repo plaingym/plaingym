@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { test, expect, gymOrigin } from '../support.js';
+import { accessibleLayout } from '../responsive.js';
+
+// A person's own language at phone and desktop widths, in English and in Portuguese, against fixture answers: the server's
+// own routes and rules are covered by its tests; here the screens, the saves they send and the reload into the language.
+const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const gymId = id(1), userId = id(2), householdId = id(3), memberId = id(4), childId = id(5);
+const gym = (switcher = true) => ({ id: gymId, name: 'Language Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [], language: 'en',
+  ...(switcher ? {} : { languageSwitcher: false }) });
+const list = (data: unknown[]) => ({ data, pagination: { limit: 100, offset: 0, total: data.length } });
+const sms = { phoneValid: false, phoneE164: null, notices: null, announcements: null };
+const notFound = { status: 404, json: { error: { code: 'not_found' } } };
+
+for (const width of [360, 1280]) {
+  test(`a member chooses their own language in the portal at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const own = { id: memberId, firstName: 'Pat', lastName: 'Rivera', email: null, phone: null, sms, dateOfBirth: '1980-04-02', photoKey: null,
+      status: 'active', emergencyContacts: [], language: null as string | null, manageable: true, revision: 1 };
+    const child = { ...own, id: childId, firstName: 'Kim', dateOfBirth: '2016-06-01' };
+    const writes: { path: string; household: string | null; body: unknown }[] = [];
+    await page.route('**/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+      if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: gym(),
+        ...(own.language ? { language: own.language } : {}),
+        session: { userId, displayName: 'Pat Rivera', roles: [], member: true }, login: { password: true, magicLink: false } } } });
+      if (path === '/api/portal/households') return route.fulfill({ json: { data: { current: householdId, households: [{ householdId, name: 'Rivera household', role: 'payer' }] } } });
+      if (path === '/api/portal/context') return route.fulfill({ json: { householdId, data: { role: 'payer', memberId } } });
+      if (request.method() === 'PUT' && path.endsWith('/language')) {
+        writes.push({ path, household: await request.headerValue('x-portal-household'), body: request.postDataJSON() });
+        const target = path.includes(childId) ? child : own;
+        target.language = request.postDataJSON().language; target.revision++;
+        return route.fulfill({ json: { householdId, data: target } });
+      }
+      if (path === '/api/portal/household') return route.fulfill({ json: { householdId, data: { id: householdId, name: 'Rivera household',
+        email: 'pat@example.test', phone: null, sms: { phoneValid: false, phoneE164: null, notices: null }, address: {}, billingDay: 1, revision: 1 } } });
+      if (path === '/api/portal/members') return route.fulfill({ json: { householdId, ...list([own, child]) } });
+      if (path === `/api/portal/members/${memberId}`) return route.fulfill({ json: { householdId, data: own } });
+      if (path.endsWith('/memberships')) return route.fulfill({ json: { householdId, ...list([]) } });
+      return route.fulfill(notFound);
+    });
+    await page.goto(gymOrigin + '/portal/household');
+    // The payer sets a child's language on the household page; the portal stays as it is.
+    const childLanguage = page.getByLabel('Language for Kim Rivera');
+    await expect(childLanguage).toHaveValue('');
+    await expect(childLanguage.locator('option').first()).toHaveText('Gym default (English)');
+    await childLanguage.selectOption('pt-BR');
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toEqual({ path: `/api/portal/members/${childId}/language`, household: householdId, body: { language: 'pt-BR', revision: 1 } });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+
+    // The header's account menu saves the member's own language, and the portal reloads in it.
+    await page.locator('[aria-controls="account-menu"]').click();
+    const menuLanguage = page.locator('#account-menu').getByLabel('Language');
+    await expect(menuLanguage).toHaveValue('');
+    await accessibleLayout(page, info, 'portal-language-menu-en-' + width);
+    await info.attach('portal-language-menu-en-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await menuLanguage.selectOption('pt-BR');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    expect(writes[1]).toEqual({ path: `/api/portal/members/${memberId}/language`, household: householdId, body: { language: 'pt-BR', revision: 1 } });
+    await page.locator('[aria-controls="account-menu"]').click();
+    await expect(page.locator('#account-menu').getByLabel('Idioma')).toHaveValue('pt-BR');
+    await expect(page.locator('#account-menu').getByRole('button', { name: 'Sair' })).toBeVisible();
+    await accessibleLayout(page, info, 'portal-language-menu-pt-BR-' + width);
+    await info.attach('portal-language-menu-pt-BR-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+  });
+
+  test(`a visitor switches the sign-in page's language, unless the gym turned it off, at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    let switcher = true;
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url()), path = url.pathname;
+      if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+      // The server keeps a listed `?lang=` while the switcher is on; this fixture answers as it would.
+      const chosen = switcher ? url.searchParams.get('lang') : null;
+      if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: gym(switcher), ...(chosen ? { language: chosen } : {}),
+        session: null, login: { password: true, magicLink: false } } } });
+      return route.fulfill(notFound);
+    });
+    await page.goto(gymOrigin + '/login');
+    const language = page.getByLabel('Language', { exact: true });
+    await expect(language).toHaveValue('en');
+    await accessibleLayout(page, info, 'sign-in-language-en-' + width);
+    await info.attach('sign-in-language-en-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await language.selectOption('pt-BR');
+    await expect(page).toHaveURL(/\/login\?lang=pt-BR$/);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await expect(page.getByText('Entre na sua academia')).toBeVisible();
+    await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('pt-BR');
+    await accessibleLayout(page, info, 'sign-in-language-pt-BR-' + width);
+    await info.attach('sign-in-language-pt-BR-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+
+    switcher = false;
+    await page.goto(gymOrigin + '/login');
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Language', { exact: true })).toHaveCount(0);
+  });
+
+  test(`a staff user chooses their own admin language at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    let own: string | null = null;
+    const saves: unknown[] = [];
+    await page.route('**/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+      if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: gym(), ...(own ? { language: own } : {}),
+        session: { userId, displayName: 'Owner', roles: ['owner'], member: false }, login: { password: true, magicLink: false, google: false } } } });
+      if (path === '/api/account/language') { saves.push(request.postDataJSON()); own = request.postDataJSON().language; return route.fulfill({ json: { data: { language: own } } }); }
+      if (path === '/api/account') return route.fulfill({ json: { data: { email: 'owner@example.invalid', password: true, googleLinked: false, roles: ['owner'],
+        households: [], pendingEmail: null, emailChange: 'no_email', emailChangeProof: 'password', language: own } } });
+      return route.fulfill(notFound);
+    });
+    await page.goto(gymOrigin + '/admin/account');
+    await page.locator('[aria-controls="account-menu"]').click();
+    const language = page.locator('#account-menu').getByLabel('Language');
+    await expect(language).toHaveValue('');
+    await expect(page.locator('#account-menu').getByText('Only you see the admin in this language.')).toBeVisible();
+    await accessibleLayout(page, info, 'admin-language-en-' + width);
+    await info.attach('admin-language-en-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await language.selectOption('pt-BR');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    expect(saves).toEqual([{ language: 'pt-BR' }]);
+    await page.locator('[aria-controls="account-menu"]').click();
+    await expect(page.locator('#account-menu').getByLabel('Idioma')).toHaveValue('pt-BR');
+    await accessibleLayout(page, info, 'admin-language-pt-BR-' + width);
+    await info.attach('admin-language-pt-BR-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+  });
+}

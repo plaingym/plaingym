@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The route test checks the login's address, password and the gym's audit in real PostgreSQL.
-import { authAccount, authUser, auditEvents, uuidv7 } from '@plaingym/db';
+import { authAccount, authUser, auditEvents, staffProfiles, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports -- Initialize the real database pools for this isolated composition test.
 import { closeDatabase, initializeDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -58,7 +58,7 @@ async function fixture() {
   const payerA = await withPassword(householdA.userId), payerB = await withPassword(householdB.userId);
   const email = new FakeEmail();
   const mail: EmailChangeMail = async (id) => ({ origin: origins[id]!, email, gymName: 'Test Gym', t });
-  return { gymId, otherGymId, origins, auth, signIn, owner, payerA, payerB, householdA, email, mail };
+  return { gymId, otherGymId, origins, auth, signIn, withPassword, owner, payerA, payerB, householdA, email, mail };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 function routeApp(f: Fixture, options: { tenancy?: 'single' | 'multi'; smtp?: boolean; passwordLogin?: 'auto' | 'on'; accounts?: boolean } = {}) {
@@ -105,7 +105,7 @@ describe('your account routes', () => {
     const f = await fixture(), app = routeApp(f);
     const current = await f.signIn(f.gymId, f.owner.email), other = await f.signIn(f.gymId, f.owner.email);
     expect(await summary(app, f, current)).toEqual({ status: 200, body: { email: f.owner.email, password: true, googleLinked: false,
-      roles: ['owner'], households: [], pendingEmail: null, emailChange: 'available', emailChangeProof: 'password' } });
+      roles: ['owner'], households: [], pendingEmail: null, emailChange: 'available', emailChangeProof: 'password', language: null } });
 
     const asked = await request(app, f, f.gymId, '/api/account/email', current, { newEmail: 'owner.moved@example.test', currentPassword: password });
     expect(asked.status).toBe(200);
@@ -363,5 +363,72 @@ describe('your account routes', () => {
       if (separate) await client.closeDatabase();
       vi.stubEnv('AUTH_SECRET', secret);
     }
+  });
+});
+
+describe('a staff user\'s own language', () => {
+  const put = (app: ReturnType<typeof routeApp>, f: Fixture, cookie: string, body: unknown, gymId = f.gymId) => app.request(f.origins[gymId] + '/api/account/language', {
+    method: 'PUT', headers: { origin: f.origins[gymId]!, 'content-type': 'application/json', ...cookie ? { cookie } : {} }, body: JSON.stringify(body) });
+  const profileOf = async (gymId: string, userId: string) => (await database.forGym(gymId, tx => tx.select().from(staffProfiles).where(eq(staffProfiles.userId, userId))))[0];
+  const audits = (gymId: string, targetId: string) => database.forGym(gymId, async tx => (await tx.select().from(auditEvents).where(eq(auditEvents.targetId, targetId)))
+    .map(row => [row.action, row.actorUserId, row.before, row.after]));
+  const clearsCookie = (response: Response) => response.headers.getSetCookie().some(cookie => /^lang=;/.test(cookie) && /Max-Age=0/i.test(cookie));
+
+  it('saves only the signed-in staff user\'s own, giving a login with no profile one, and clears the switcher\'s choice', async () => {
+    const f = await fixture(), app = routeApp(f);
+    const coach = await f.withPassword((await factory('staffRoles', f.gymId, { role: 'coach' })).userId);
+    const coachProfile = await factory('staffProfiles', f.gymId, { userId: coach.id, displayName: 'Casey Coach', language: 'en' });
+    const owner = await f.signIn(f.gymId, f.owner.email);
+    expect((await summary(app, f, owner)).body).toMatchObject({ roles: ['owner'], language: null });
+    expect(await profileOf(f.gymId, f.owner.id)).toBeUndefined();
+
+    const saved = await put(app, f, owner, { language: 'pt-BR' });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ data: { language: 'pt-BR' } });
+    expect(clearsCookie(saved)).toBe(true);
+    expect((await summary(app, f, owner)).body).toMatchObject({ language: 'pt-BR' });
+    const created = await profileOf(f.gymId, f.owner.id);
+    // Named as the shell names the login, and kept off the public site.
+    expect(created).toMatchObject({ language: 'pt-BR', isPublic: false });
+    expect([f.owner.name, f.owner.email]).toContain(created!.displayName);
+    expect(await audits(f.gymId, created!.id)).toEqual(expect.arrayContaining([['staff.profile_created', f.owner.id, null, null],
+      ['staff.language_changed', f.owner.id, { language: 'gym' }, { language: 'pt-BR' }]]));
+
+    // A change moves the profile's revision like any profile edit; the same choice again writes nothing.
+    expect((await put(app, f, owner, { language: null })).status).toBe(200);
+    const after = await profileOf(f.gymId, f.owner.id);
+    expect(after).toMatchObject({ language: null, revision: created!.revision + 1 });
+    expect((await put(app, f, owner, { language: null })).status).toBe(200);
+    expect((await profileOf(f.gymId, f.owner.id))!.revision).toBe(after!.revision);
+    expect((await audits(f.gymId, created!.id)).filter(([action]) => action === 'staff.language_changed')).toHaveLength(2);
+
+    // Another staff user's choice is theirs alone.
+    const coachSession = await f.signIn(f.gymId, coach.email);
+    expect((await summary(app, f, coachSession)).body).toMatchObject({ roles: ['coach'], language: 'en' });
+    expect((await put(app, f, coachSession, { language: 'pt-BR' })).status).toBe(200);
+    expect(await profileOf(f.gymId, coach.id)).toMatchObject({ id: coachProfile.id, language: 'pt-BR', displayName: 'Casey Coach', revision: coachProfile.revision + 1 });
+    expect((await profileOf(f.gymId, f.owner.id))!.language).toBeNull();
+
+    // A new profile that follows the gym's language records its creation, but no change of language.
+    const desk = await f.withPassword((await factory('staffRoles', f.gymId, { role: 'front_desk' })).userId);
+    expect((await put(app, f, await f.signIn(f.gymId, desk.email), { language: null })).status).toBe(200);
+    const deskProfile = await profileOf(f.gymId, desk.id);
+    expect(deskProfile).toMatchObject({ language: null });
+    expect((await audits(f.gymId, deskProfile!.id)).map(([action]) => action)).toEqual(['staff.profile_created']);
+  });
+
+  it('refuses a portal login, no session, another gym\'s session and a language that isn\'t shipped', async () => {
+    const f = await fixture(), app = routeApp(f);
+    const payer = await f.signIn(f.gymId, f.payerA.email);
+    expect((await summary(app, f, payer)).body).not.toHaveProperty('language');
+    expect((await put(app, f, payer, { language: 'pt-BR' })).status).toBe(403);
+    expect(await profileOf(f.gymId, f.payerA.id)).toBeUndefined();
+    expect((await put(app, f, '', { language: 'pt-BR' })).status).toBe(401);
+    const owner = await f.signIn(f.gymId, f.owner.email);
+    expect((await put(app, f, owner, { language: 'xx' })).status).toBe(400);
+    // The session is the gym's own: at another gym's address it is refused before the route runs.
+    expect((await put(app, f, owner, { language: 'pt-BR' }, f.otherGymId)).status).toBe(403);
+    expect(await profileOf(f.gymId, f.owner.id)).toBeUndefined();
+    expect(await profileOf(f.otherGymId, f.owner.id)).toBeUndefined();
   });
 });

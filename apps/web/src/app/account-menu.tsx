@@ -39,8 +39,9 @@ function ThemeChoice({ choice, onChoose }: { choice: ThemeChoiceValue; onChoose(
   </fieldset>;
 }
 
-export function AccountMenu({ accountPath, identity, onSignOut, signingOut }:
-  { accountPath: '/admin/account' | '/portal/account' | undefined; identity?: ReactNode; onSignOut(): void; signingOut: boolean }) {
+/** `language` is the person's language choice, shown after the theme while the menu is open. */
+export function AccountMenu({ accountPath, identity, language, onSignOut, signingOut }:
+  { accountPath: '/admin/account' | '/portal/account' | undefined; identity?: ReactNode; language?: ReactNode; onSignOut(): void; signingOut: boolean }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [refs] = useState(() => [trigger, panel]);
@@ -79,6 +80,7 @@ export function AccountMenu({ accountPath, identity, onSignOut, signingOut }:
         <Link to={accountPath} activeProps={{ 'aria-current': 'page' }} onClick={leave}>{t('auth/account:menuLink')}</Link>
       </Button>}
       {open && <ThemeChoice choice={theme} onChoose={chooseTheme} />}
+      {open && language}
       <Button variant="ghost" className="w-full justify-start" onClick={() => { close(); trigger.current?.focus(); onSignOut(); }} disabled={signingOut}>{t('shell/shell:signOut')}</Button>
     </div>
     {/* The closed menu hides its disabled Sign out, so the wait shows here. Always mounted, and empty at first even when the

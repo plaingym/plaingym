@@ -5,7 +5,7 @@ import {
   paginationSchema, portalHouseholdSchema, portalHouseholdUpdateRequestSchema, portalMemberSchema, portalMemberUpdateRequestSchema,
   portalMembershipSchema, type Pagination, type PortalEmergencyContact, type PortalHouseholdUpdateRequest, type PortalMemberUpdateRequest,
   type ChangeSmsConsentRequest, type ChangeHouseholdSmsConsentRequest, type ChangeLeaderboardHiddenRequest, type ChangeLeaderboardPhotoRequest,
-  type UploadMemberPhotoRequest,
+  type UploadMemberPhotoRequest, type ChangeMemberLanguageRequest,
 } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
@@ -43,7 +43,7 @@ function project(row: Awaited<ReturnType<HouseholdQueries['members']>>[number], 
   return portalMemberSchema.parse({ id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone,
     sms: sms(smsState(row, row.phone, country), row.id, optedOut),
     dateOfBirth: row.dateOfBirth, photoKey: row.photoKey, status: row.status, leaderboardHidden: row.leaderboardHidden,
-    leaderboardPhoto: row.leaderboardPhoto, revision: row.revision,
+    leaderboardPhoto: row.leaderboardPhoto, language: row.language, revision: row.revision,
     emergencyContacts: ('emergencyContacts' in row ? row.emergencyContacts as StoredContact[] | null : null)?.map(contact) ?? [],
     ...(manageable === undefined ? {} : { manageable }) });
 }
@@ -204,6 +204,16 @@ export function createPortalHouseholdService(options: {
     async changeLeaderboardPhoto(identity: PortalIdentity, memberId: string, input: ChangeLeaderboardPhotoRequest, timezone: string) {
       await requireManaged(identity, memberId, 'leaderboard.self', timezone);
       await members.changeMemberLeaderboardPhoto(actor(identity), memberId, input, 'portal');
+      return { ...await member(identity, memberId), manageable: true };
+    },
+    /**
+     * Sets a member's own language under the same rule as the leaderboard switches: an adult for themselves, the payer for
+     * the household's children. While the gym has the language switcher off, members don't choose (staff still can).
+     */
+    async changeLanguage(identity: PortalIdentity, memberId: string, input: ChangeMemberLanguageRequest, gym: { timezone: string; languageSwitcher?: boolean }) {
+      await requireManaged(identity, memberId, 'language.self', gym.timezone);
+      if (gym.languageSwitcher === false) throw new AppError('forbidden', 'This gym chooses the language for its members');
+      await members.changeMemberLanguage(actor(identity), memberId, input, 'portal');
       return { ...await member(identity, memberId), manageable: true };
     },
     async changeHouseholdSmsConsent(identity: PortalIdentity, input: ChangeHouseholdSmsConsentRequest) {

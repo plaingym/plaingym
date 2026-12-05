@@ -15,6 +15,7 @@ import { bootstrapKey, useBootstrap, useShellServices } from '../app/context.js'
 import { sessionDestination } from '../app/services.js';
 import { useDemoDiscoveryStatus, useDemoMode } from '../features/demo/notice.js';
 import { DemoShowcaseSignIn, DemoSignInLink } from '../features/demo/sign-in-link.js';
+import { VisitorLanguageChoice } from '../features/account/language.js';
 /** Messages for the error codes a sign-in returns with: Google's, and those of an email sign-in link (Better Auth's magic-link
  * verify codes). Any other code gets the generic message. */
 const returnedErrors: Record<string, string> = {
@@ -145,6 +146,8 @@ function LoginPage() {
             <Button type="submit" value="magic" variant="outline" className="w-full" disabled={login.isPending || google.isPending}>{t('shell/shell:magicSubmit')}</Button></>}
         </form> : !googleOn && <Alert>{t('shell/shell:unavailable')}</Alert>}
       </>}
+      {/* A visitor chooses the language here; a member who signs in with none saved keeps it as their own. */}
+      <VisitorLanguageChoice />
     </Card>
   </main>;
 }

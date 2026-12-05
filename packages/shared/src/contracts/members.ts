@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { memberStatusSchema } from './states.js';
-import { storedLanguageSchema } from './language.js';
+import { languageSchema, storedLanguageSchema } from './language.js';
 import {
   dateSchema, idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
 } from './common.js';
@@ -98,6 +98,8 @@ export const createMemberRequestSchema = memberEditableFieldsSchema.partial().ex
  */
 export const updateMemberRequestSchema = memberEditableFieldsSchema.partial().extend({
   leaderboardPhoto: z.boolean().optional(),
+  /** The member's own language: a shipped pack, or null to follow the gym's. */
+  language: languageSchema.nullable().optional(),
   revision: revisionSchema,
 });
 export const updateMemberMedicalNotesRequestSchema = z.strictObject({
