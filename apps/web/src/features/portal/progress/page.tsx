@@ -39,33 +39,34 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
   if (!members.data) return members.isPending || scope.settling ? <LoadingState /> : <ErrorState message={text('error')} onRetry={() => void members.refetch()} />;
   const data = progress.data, programName = (id: string | null) => data?.programs.find(item => item.id === id)?.name;
   const visits = attendance.data?.pages.flatMap(page => page.data) ?? [];
+  // A member with no program that has ranks and no promotion (every member of a gym without ranks) sees their attendance alone.
+  const unranked = !!data && !data.programs.length && !data.history.length;
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
-    <PageHeader title={text('title')} description={text('description')} />
+    <PageHeader title={text('title')} description={data ? text(unranked ? 'attendanceDescription' : 'description') : undefined} />
     <MemberPicker label={text('member')} members={members.data} value={memberId} onChange={choose} />
     {progress.isPending || (!progress.data && scope.settling) ? <LoadingState label={text('loading')} />
       : progress.isError || !data ? <ErrorState message={text('error')} onRetry={() => void progress.refetch()} />
         : <>
-          <PageSection title={text('ranks')}>
-            {!data.programs.length ? <EmptyState title={text('noRanks')} description={text('noRanksHelp')} />
-              : <ul className="space-y-3">{data.programs.map(program => {
-                const criteria = data.criteria.filter(item => item.programId === program.id);
-                const ready = criteria.length > 0 && criteria.every(item => item.eligible);
-                return <li key={program.id} className="space-y-3 rounded-xl border border-border p-4">
-                  <h3 className="font-semibold">{program.name}</h3>
-                  {/* The server picks the current rank with the same ordering it uses for the next step. */}
-                  {program.current ? <p className="flex items-center gap-2 text-sm"><Swatch ranks={data.ranks} rankId={program.current.rankId} />
-                    <span>{text('current', { rank: rankLabel(data.ranks, program.current.rankId, program.current.subRank) })}</span></p>
-                    : <p className="text-sm">{text('noCurrent')}</p>}
-                  {program.next ? <div className="space-y-2">
-                    <p className="flex flex-wrap items-center gap-2 text-sm"><Swatch ranks={data.ranks} rankId={program.next.rankId} />
-                      <span>{text('next', { rank: rankLabel(data.ranks, program.next.rankId, program.next.subRank) })}</span>
-                      {ready && <Badge tone="success">{text('ready')}</Badge>}</p>
-                    {criteria.length ? <Criteria name={program.name} criteria={criteria.map(item => ({ labelKey: item.labelKey, current: item.current, target: item.required }))} />
-                      : <p className="text-sm text-muted-foreground">{text('coachDecides')}</p>}
-                  </div> : <p className="text-sm text-muted-foreground">{text('noNext')}</p>}
-                </li>;
-              })}</ul>}
-          </PageSection>
+          {data.programs.length > 0 && <PageSection title={text('ranks')}>
+            <ul className="space-y-3">{data.programs.map(program => {
+              const criteria = data.criteria.filter(item => item.programId === program.id);
+              const ready = criteria.length > 0 && criteria.every(item => item.eligible);
+              return <li key={program.id} className="space-y-3 rounded-xl border border-border p-4">
+                <h3 className="font-semibold">{program.name}</h3>
+                {/* The server picks the current rank with the same ordering it uses for the next step. */}
+                {program.current ? <p className="flex items-center gap-2 text-sm"><Swatch ranks={data.ranks} rankId={program.current.rankId} />
+                  <span>{text('current', { rank: rankLabel(data.ranks, program.current.rankId, program.current.subRank) })}</span></p>
+                  : <p className="text-sm">{text('noCurrent')}</p>}
+                {program.next ? <div className="space-y-2">
+                  <p className="flex flex-wrap items-center gap-2 text-sm"><Swatch ranks={data.ranks} rankId={program.next.rankId} />
+                    <span>{text('next', { rank: rankLabel(data.ranks, program.next.rankId, program.next.subRank) })}</span>
+                    {ready && <Badge tone="success">{text('ready')}</Badge>}</p>
+                  {criteria.length ? <Criteria name={program.name} criteria={criteria.map(item => ({ labelKey: item.labelKey, current: item.current, target: item.required }))} />
+                    : <p className="text-sm text-muted-foreground">{text('coachDecides')}</p>}
+                </div> : <p className="text-sm text-muted-foreground">{text('noNext')}</p>}
+              </li>;
+            })}</ul>
+          </PageSection>}
           {data.history.length > 0 && <PageSection title={text('history')}>
             <ul className="divide-y divide-border rounded-xl border border-border">{data.history.map(row => <li key={row.id} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:justify-between">
               <span>{programName(row.programId) ?? text('program')} · {rankLabel(data.ranks, row.rankId, row.subRank)}</span>
@@ -75,7 +76,7 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
     <PageSection title={text('attendance')}>
       {attendance.isPending || (!attendance.data && scope.settling) ? <LoadingState label={text('loading')} />
         : attendance.isError ? <ErrorState message={text('error')} onRetry={() => void attendance.refetch()} />
-          : !visits.length ? <EmptyState title={text('noAttendance')} />
+          : !visits.length ? <EmptyState title={text('noAttendance')} description={text('noAttendanceHelp')} />
             : <><p className="text-sm text-muted-foreground">{text('attendanceTotal', { count: formatCount(attendance.data.pages[0]!.pagination.total) })}</p>
               <ul className="divide-y divide-border rounded-xl border border-border">{visits.map(visit => <li key={visit.id} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:justify-between">
                 <span>{visit.sessionName ?? text(visit.kind === 'open_mat' ? 'openMat' : 'class')}{programName(visit.programId) ? ' · ' + programName(visit.programId) : ''}</span>

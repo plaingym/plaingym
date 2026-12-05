@@ -89,11 +89,12 @@ export function PortalHome({ client = portalClient }: { client?: PortalClient })
           <Button asChild variant="outline"><Link to="/portal/billing">{text('viewInvoices')}</Link></Button>
         </>}
       </PageSection>
-      <PageSection className={card} title={text('rankProgress')}>
+      {/* A member with no program that has ranks, as in a gym without ranks, is offered their progress page only. */}
+      <PageSection className={card} title={text(progress.data?.programs.length ? 'rankProgress' : 'progress')}>
         {waiting(members) ? <LoadingState /> : members.isError ? <ErrorState onRetry={() => void members.refetch()} /> : <>
           <MemberPicker label={text('progressFor')} members={members.data ?? []} value={memberId} onChange={choose} />
           {memberId && waiting(progress) ? <LoadingState /> : progress.isError ? <ErrorState onRetry={() => void progress.refetch()} />
-            : !progress.data?.programs.length ? <p>{text('noRankProgress')}</p>
+            : !progress.data?.programs.length ? <p>{text('attendanceHint')}</p>
               : <ul className="space-y-4">{progress.data.programs.map(program => <li key={program.id} className="space-y-2">
                 <h3 className="font-semibold">{program.name}</h3>
                 <p>{program.current ? text('currentRank', { rank: rankLabel(progress.data.ranks, program.current.rankId, program.current.subRank) }) : text('noCurrentRank')}</p>

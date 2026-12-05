@@ -51,7 +51,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
   const targetRank = ranks.data?.find((item) => item.id === rankId);
   const eligibility = useQuery({ queryKey: [...key, 'eligibility', programId, rankId, readyOnly],
     queryFn: () => client.eligibility(programId, rankId, readyOnly), enabled: promote && !!programId && !!rankId });
-  const roster = useQuery({ queryKey: [...key, 'member-names'], queryFn: () => client.members(), enabled: promote });
+  const roster = useQuery({ queryKey: [...key, 'member-names'], queryFn: () => client.members(), enabled: promote && !!system });
   const memberName = (id: string) => { const member = roster.data?.find((item) => item.id === id); return member ? member.firstName + ' ' + member.lastName : id; };
   const refresh = () => void cache.invalidateQueries({ queryKey: key });
   async function run(action: () => Promise<unknown>) {
@@ -107,7 +107,8 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
       update={async changes => {
         if (editor !== 'new' && await run(() => client.call('updateRank', { ...changes, revision: editor.revision }, editor.id))) setEditor(null);
       }} cancel={() => { setMessage(''); setEditor(null); }}/>}
-    {promote && <PageSection title={text('ready')} description={text('readyHelp')}><div className={card}>
+    {/* Without a rank system nobody can be ready, so a gym without ranks sees no promotion list. */}
+    {promote && system && <PageSection title={text('ready')} description={text('readyHelp')}><div className={card}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setSelected([]); }}>
           {!matchingPrograms.length && <option value="">{text('noPrograms')}</option>}{matchingPrograms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}

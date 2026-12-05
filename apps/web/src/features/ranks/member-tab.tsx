@@ -9,7 +9,7 @@ import { ApiError } from '../../lib/api.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Select } from '../../components/ui/select.js';
-import { ErrorState, LoadingState } from '../../components/ui/states.js';
+import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
 import { Badge } from '../../components/ui/table.js';
 import { ranksClient, type RanksClient } from './api.js';
 import { Criteria, Field } from './page.js';
@@ -48,6 +48,9 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const retry = () => void cache.invalidateQueries({ queryKey: key });
   if (history.isPending || catalog.isPending) return <LoadingState label={text('loading')}/>;
   if (!history.data || !catalog.data) return <ErrorState message={text('loadFailed')} onRetry={retry}/>;
+  // A promotion needs an active program with a rank system; a gym may run without any.
+  const noRankedPrograms = <EmptyState title={text('noRankedProgramsTitle')} description={text('noRankedPrograms')}/>;
+  if (!programs.length && !history.data.length) return noRankedPrograms;
   return <section className="grid items-start gap-6 lg:grid-cols-2">
     <div className="min-w-0 space-y-4">
       <h2 className="text-lg font-semibold">{text('history')}</h2>
@@ -62,12 +65,12 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
         </li>;
       })}</ol>
     </div>
-    {promote ? <form onSubmit={(event) => void submit(event)} className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
+    {!programs.length ? noRankedPrograms : promote ? <form onSubmit={(event) => void submit(event)} className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
       <h3 className="text-lg font-semibold">{text('promote')}</h3><p className="text-sm text-muted-foreground">{text('manualHelp')}</p>
       {message && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); }}>
-          {!programs.length && <option value="">{text('noPrograms')}</option>}{programs.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {programs.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => setRank(event.target.value)}>

@@ -86,7 +86,9 @@ The home page summarizes the next booked, scheduled class within 30 days (not a
 waitlist place), with the attending household members, and links directly to the
 check-in code. It shows the current unsigned-waiver count and, for payers only,
 the total number of open and past-due invoices. Rank progress follows the selected
-visible member and includes the current rank, next rank and criterion bars.
+visible member and includes the current rank, next rank and criterion bars; for a
+member in no program with ranks, as in a gym without ranks, the card only links to
+their progress page.
 Each summary loads independently and offers a retry on failure. Every read uses
 the open household's cache key and checks the response's household before display.
 

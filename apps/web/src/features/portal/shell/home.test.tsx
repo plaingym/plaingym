@@ -91,7 +91,20 @@ it('never requests or renders invoice summaries for a non-payer', async () => {
 it('shows explicit empty summaries without a misleading pending task', async () => {
   const f = fixture('payer', true); f.view();
   await screen.findByText('No booked classes in the next 30 days.');
-  await screen.findByText('Your waivers are up to date.'); await screen.findByText('No unpaid invoices.'); await screen.findByText('No rank progress yet.');
+  await screen.findByText('Your waivers are up to date.'); await screen.findByText('No unpaid invoices.'); await screen.findByText('See your attendance history on the progress page.');
+});
+it('offers a member without any ranked program their progress page, with no word of ranks', async () => {
+  const f = fixture('payer', true); f.view();
+  await screen.findByText('See your attendance history on the progress page.');
+  expect(screen.getByRole('heading', { name: 'Progress' })).toBeDefined();
+  expect(screen.queryByText(/rank/i)).toBeNull();
+  expect(screen.getByRole('link', { name: 'View progress' }).getAttribute('href')).toBe('/portal/progress');
+});
+it('names no ranks on the progress card when progress cannot be read', async () => {
+  const f = fixture(); f.client.progress.mockRejectedValue(new Error('unavailable')); f.view();
+  await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.getByRole('heading', { name: 'Progress' })).toBeDefined();
+  expect(screen.queryByText(/rank/i)).toBeNull();
 });
 it('keeps other summaries and the shortcut usable when the schedule fails', async () => {
   const f = fixture(); f.client.schedule.mockRejectedValue(new Error('unavailable')); f.view();

@@ -395,7 +395,7 @@ A flavour is one kind of sample gym: everything the seed writes that depends on 
 with `id` equal to the file name, and has its own test calling `expectValidFlavour` (`flavour.test-helper.ts`).
 `pnpm generate` lists the folder's files in the git-ignored `flavours.gen.ts`, so adding a flavour edits no shared
 file. A flavour holds the content pack, the gym's name, whether the pack has ranks (`ranks`; without them the seed
-sets no promotion criteria and records no promotions), the adult and kids programs, the weekly classes with their
+sets no promotion criteria and records no promotions), the adult and kids (or teen) programs, the weekly classes with their
 tags, coaches and capacities, the class whose next session is cancelled, the criteria targets, each sample member's
 promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover requests, the website
 text and contact details, the private lesson descriptions, the round timers and the display's creed and rules sheet.
@@ -407,6 +407,12 @@ pack's fundamentals program for the children, and the same members are ready for
 creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`), so their settings stay the
 pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
 of the flavour, checked against its file and compared with the default academy.
+
+Two flavours have no ranks, as their content packs have no rank system: `muay-thai` (a Muay Thai gym, with kids
+classes in the pack's fundamentals program and a gym creed) and `functional-fitness` (a strength and conditioning
+gym, where the households' children train in **Teen Strength**, the text document holds the gym rules and the rules
+sheet covers lifting safety). Their timers are the pack's presets, with **Tabata** added for Muay Thai, and both use
+the same website photo as `bjj`. Their tests seed a sandbox through `rankless-seed.test-helper.ts`.
 
 A sandbox's settings name its flavour (`SandboxSettings.flavour`); absent, it is the default. `DemoService.reserve`
 takes a flavour id (an unknown one is an invalid request), a replacement keeps the flavour of the gym it replaces, and

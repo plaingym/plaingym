@@ -43,7 +43,7 @@ describe('portal progress', () => {
   });
   it("a parent sees a child's rank, next step, criterion bars and attendance", async () => {
     const user = userEvent.setup(); page();
-    await screen.findByText('No ranks yet');
+    await screen.findByText('No attendance recorded yet');
     await user.selectOptions(screen.getByLabelText('Progress for'), child);
     await screen.findByText('Current: First, One stripe');
     expect(screen.getByText('Next: Second')).toBeDefined();
@@ -55,6 +55,32 @@ describe('portal progress', () => {
     await screen.findByText('Class · Grappling');
     expect(client.attendance).toHaveBeenLastCalledWith(child, 1, 'household');
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+  it('shows a member without any ranked program their attendance alone, as in a gym without ranks', async () => {
+    client.progress.mockResolvedValue(answer({ history: [], programs: [], ranks: [], criteria: [] }));
+    client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null }],
+      pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
+    page();
+    await screen.findByText('Evening conditioning');
+    await screen.findByText('Attendance history.');
+    expect(screen.getByText('Visits: 1')).toBeDefined();
+    expect(screen.getAllByRole('heading', { level: 2 }).map(item => item.textContent)).toEqual(['Attendance']);
+    expect(screen.queryByText(/rank/i)).toBeNull();
+  });
+  it('explains an empty attendance history without promising a rank', async () => {
+    page();
+    await screen.findByText('No attendance recorded yet');
+    await screen.findByText('Attendance history.');
+    expect(screen.getByText('Visits show here after a check-in, along with rank progress in any program that has ranks.')).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Ranks' })).toBeNull();
+  });
+  it('keeps a promotion history the server sends without any program', async () => {
+    client.progress.mockResolvedValue(answer({ ...progress, programs: [], criteria: [] }));
+    page();
+    await screen.findByText('Program · First, One stripe');
+    expect(screen.getByRole('heading', { name: 'Promotion history' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Ranks' })).toBeNull();
+    expect(screen.queryByText('Attendance history.')).toBeNull();
   });
   it('shows the current rank the server chose, even when a same-time promotion is listed first', async () => {
     const tied = { ...progress.history[0], id: 'h2', subRank: 0 };

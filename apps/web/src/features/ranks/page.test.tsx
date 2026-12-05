@@ -202,6 +202,49 @@ describe('rank management', () => {
   });
 });
 
+describe('a gym without ranks', () => {
+  const unranked: Program = { ...program, name: 'Conditioning', rankSystemId: null };
+  function ranklessClient() {
+    const client = makeClient();
+    client.systems.mockResolvedValue([]); client.programs.mockResolvedValue([unranked]);
+    return client;
+  }
+  it('says ranks are optional and offers no promotion list, keeping its programs and their setup', async () => {
+    const client = ranklessClient(); start(<RanksWorkspace gymId={gymId} configure promote client={client}/>);
+    await screen.findByText('No rank systems');
+    expect(screen.getByText('Ranks are optional. To track promotions, create a rank system or apply a content pack that has one under Configure ranks.')).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Ready for promotion' })).toBeNull();
+    expect(screen.queryByLabelText('Target rank')).toBeNull();
+    expect((screen.getByLabelText('Program name') as HTMLInputElement).value).toBe('Conditioning');
+    expect(screen.getByLabelText('New rank system')).toBeDefined();
+    // Nothing names a member without a promotion list, so the member list isn't read either.
+    expect(client.eligibility).not.toHaveBeenCalled(); expect(client.members).not.toHaveBeenCalled();
+  });
+  it('tells staff who cannot set ranks up who can', async () => {
+    start(<RanksWorkspace gymId={gymId} configure={false} promote client={ranklessClient()}/>);
+    await screen.findByText('Ranks are optional. To track promotions, an owner or admin can set up a rank system.');
+    expect(screen.queryByRole('heading', { name: 'Ready for promotion' })).toBeNull();
+    expect(screen.getByText('Conditioning')).toBeDefined();
+  });
+  it.each([true, false])('shows one note on a member profile in place of an empty history and form (may promote: %s)', async promote => {
+    const client = ranklessClient(); start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote={promote} client={client}/>);
+    await screen.findByText('No programs with ranks');
+    expect(screen.getByText('Ranks are optional. Promotions can be recorded in a program once it is active and uses a rank system.')).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Promotion history' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record promotion' })).toBeNull();
+    expect(client.eligibility).not.toHaveBeenCalled();
+  });
+  it('keeps the history of a member promoted before no program used ranks any more', async () => {
+    const client = makeClient(); client.programs.mockResolvedValue([{ ...program, rankSystemId: null }]);
+    client.history.mockResolvedValue([{ id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, createdAt }]);
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    await screen.findByText('Adults — Foundation');
+    expect(screen.getByText('No programs with ranks')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Record promotion' })).toBeNull();
+  });
+});
+
 describe('a background read that fails while the ranks are held', () => {
   async function failRead(cache: QueryClient, queryKey: readonly unknown[]) {
     await act(() => cache.fetchQuery({ queryKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
