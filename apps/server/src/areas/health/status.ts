@@ -26,19 +26,30 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
   const { tileTimeoutMs = 5000, slowTileMs = 2000, maxReadAgeMs = healthReadAgeMs, maxReplacedAgeMs = 4 * maxReadAgeMs, maxUnsettledReads = 3, maxUnsettledAgeMs = 30 * 60_000, maxHungReads = 12, statementTimeoutMs = 10_000, now = () => performance.now() } = options;
   const registry = new Map(providers.map((provider) => [provider.id, provider]));
   if (registry.size !== providers.length) throw new Error('Duplicate health provider');
+  // At 0 no tile would ever be read.
+  if (!Number.isSafeInteger(maxUnsettledReads) || maxUnsettledReads < 1) throw new Error('maxUnsettledReads must be a positive integer');
   if (maxHungReads < maxUnsettledReads) throw new Error('maxHungReads must be at least maxUnsettledReads');
   if (!Number.isSafeInteger(statementTimeoutMs) || statementTimeoutMs < Math.max(1, tileTimeoutMs)) throw new Error('statementTimeoutMs must be a positive integer of at least tileTimeoutMs');
   type Entry = { read: Promise<HealthTile>; startedAt: number; loggedSlow: boolean };
   const inFlight = new Map<string, Entry>();
   const replaced = new Map<string, Entry>();
+  // Reads are shared per gym, tile and locale, but counted against the caps per gym and tile, whatever the locale.
   const unsettled = new Map<string, Set<Entry>>();
-  // Keys whose wait at the maxHungReads cap is already logged.
+  // Requests with no read of their own locale to wait on, woken when one of their tile's reads starts (it may be in
+  // their locale) or settles.
+  const waiting = new Map<string, Set<() => void>>();
+  const wakeWaiting = (tileKey: string) => {
+    const woken = waiting.get(tileKey);
+    waiting.delete(tileKey);
+    woken?.forEach((wake) => wake());
+  };
+  // Tiles whose wait at the maxHungReads cap is already logged.
   const hungLogged = new Set<string>();
   // A read stops counting toward maxUnsettledReads once it is maxUnsettledAgeMs old (it keeps running), so a tile
   // whose reads hang for good is checked again, until maxHungReads reads of any age are unsettled.
-  const youngUnsettled = (key: string) => {
+  const youngUnsettled = (tileKey: string) => {
     let count = 0;
-    for (const entry of unsettled.get(key) ?? []) if (now() - entry.startedAt < maxUnsettledAgeMs) count++;
+    for (const entry of unsettled.get(tileKey) ?? []) if (now() - entry.startedAt < maxUnsettledAgeMs) count++;
     return count;
   };
   return { async get(context: StaffProviderContext) {
@@ -51,64 +62,80 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
       // same gym, tile and locale (a tile's message is written in its reader's language) waits for it instead of
       // starting another unless it is older than maxReadAgeMs, either
       // no replaced read is still pending or the running read has reached maxReplacedAgeMs (replacing the tracked
-      // replaced read with the running one), fewer than maxUnsettledReads reads younger than maxUnsettledAgeMs are still unsettled for it,
-      // and fewer than maxHungReads reads of any age are; the permission is still checked per request.
-      let entry: Entry;
-      if (!canStaff(context.roles, provider.permission)) {
-        entry = { read: Promise.resolve(failed()), startedAt: now(), loggedSlow: false };
-      } else {
+      // replaced read with the running one), fewer than maxUnsettledReads reads younger than maxUnsettledAgeMs are
+      // still unsettled for its gym and tile, and fewer than maxHungReads reads of any age are; the permission is
+      // still checked per request.
+      const tileKey = [context.gymId, id].join(':');
+      /** The read this request waits on, started if due; null while the caps hold it back and its locale has none. */
+      const join = (): Entry | null => {
+        if (!canStaff(context.roles, provider.permission)) return { read: Promise.resolve(failed()), startedAt: now(), loggedSlow: false };
         const { language, formattingLocale } = currentLocale();
-        const key = [context.gymId, id, language, formattingLocale].join(':');
+        const key = [tileKey, language, formattingLocale].join(':');
         const running = inFlight.get(key);
         const age = running ? now() - running.startedAt : 0;
-        const shared = age <= maxReadAgeMs || (replaced.has(key) && age < maxReplacedAgeMs);
-        const unsettledCount = unsettled.get(key)?.size ?? 0;
+        if (running && (age <= maxReadAgeMs || (replaced.has(key) && age < maxReplacedAgeMs))) return running;
+        const unsettledCount = unsettled.get(tileKey)?.size ?? 0;
         const capped = unsettledCount >= maxHungReads;
-        if (running && (shared || capped || youngUnsettled(key) >= maxUnsettledReads)) {
-          if (!shared && capped && !hungLogged.has(key)) {
-            hungLogged.add(key);
+        if (capped || youngUnsettled(tileKey) >= maxUnsettledReads) {
+          if (capped && !hungLogged.has(tileKey)) {
+            hungLogged.add(tileKey);
             logWarn('health.tile_hung', { gymId: context.gymId, tile: id, unsettled: unsettledCount });
           }
-          entry = running;
-        } else {
-          if (running) {
-            replaced.set(key, running);
-            void running.read.finally(() => { if (replaced.get(key) === running) replaced.delete(key); });
-          }
-          const startedAt = now();
-          const fresh: Entry = {
-            read: (async (): Promise<HealthTile> => {
-              try {
-                // A database statement stuck past the limit is cancelled, so the read gives its pool connection back.
-                const tile = healthTileSchema.parse(provider.schema.parse(await withStatementTimeout(statementTimeoutMs, () => provider.read(context))));
-                if (tile.id !== id) throw new Error('Provider returned another tile');
-                return tile;
-              } catch {
-                return failed();
-              }
-            })(),
-            startedAt,
-            loggedSlow: false,
-          };
-          inFlight.set(key, fresh);
-          const pending = unsettled.get(key) ?? new Set<Entry>();
-          pending.add(fresh);
-          unsettled.set(key, pending);
-          void fresh.read.finally(() => {
-            const remaining = unsettled.get(key);
-            remaining?.delete(fresh);
-            if (remaining?.size === 0) unsettled.delete(key);
-            if ((remaining?.size ?? 0) < maxHungReads) hungLogged.delete(key);
-            if (inFlight.get(key) === fresh) inFlight.delete(key);
-          });
-          entry = fresh;
+          return running ?? null;
         }
-      }
+        if (running) {
+          replaced.set(key, running);
+          void running.read.finally(() => { if (replaced.get(key) === running) replaced.delete(key); });
+        }
+        const startedAt = now();
+        const fresh: Entry = {
+          read: (async (): Promise<HealthTile> => {
+            try {
+              // A database statement stuck past the limit is cancelled, so the read gives its pool connection back.
+              const tile = healthTileSchema.parse(provider.schema.parse(await withStatementTimeout(statementTimeoutMs, () => provider.read(context))));
+              if (tile.id !== id) throw new Error('Provider returned another tile');
+              return tile;
+            } catch {
+              return failed();
+            }
+          })(),
+          startedAt,
+          loggedSlow: false,
+        };
+        inFlight.set(key, fresh);
+        const pending = unsettled.get(tileKey) ?? new Set<Entry>();
+        pending.add(fresh);
+        unsettled.set(tileKey, pending);
+        void fresh.read.finally(() => {
+          const remaining = unsettled.get(tileKey);
+          remaining?.delete(fresh);
+          if (remaining?.size === 0) unsettled.delete(tileKey);
+          if ((remaining?.size ?? 0) < maxHungReads) hungLogged.delete(tileKey);
+          if (inFlight.get(key) === fresh) inFlight.delete(key);
+          wakeWaiting(tileKey);
+        });
+        // A slot can also free with nothing settling (a read reaching maxUnsettledAgeMs).
+        wakeWaiting(tileKey);
+        return fresh;
+      };
+      let entry = join();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), tileTimeoutMs); });
-      const tile = await Promise.race([entry.read, limit]);
+      // Held back with no read in its own locale: within the same limit, try again as the tile's reads start or settle.
+      while (!entry) {
+        let wake!: () => void;
+        const settled = new Promise<true>((resolve) => { wake = () => resolve(true); });
+        const queue = waiting.get(tileKey) ?? new Set<() => void>();
+        waiting.set(tileKey, queue.add(wake));
+        if (!await Promise.race([settled, limit])) {
+          queue.delete(wake);
+          break;
+        }
+        entry = join();
+      }
+      const tile = entry ? await Promise.race([entry.read, limit]) : null;
       clearTimeout(timer);
-      if (tile === null) {
+      if (!entry || !tile) {
         logWarn('health.tile_slow', { tile: id, ms: tileTimeoutMs, timedOut: true });
         return { id, status: 'unavailable', checkedAt: context.clock.now().toISOString(), details: null, message: statusMessage('stillChecking') };
       }

@@ -4,6 +4,7 @@ import { healthTileSchema, type HealthTile } from '@plaingym/shared/contracts';
 import { currentStatementTimeout, uuidv7 } from '@plaingym/db';
 import type { StaffProviderContext } from '../../core/interfaces/extensions.js';
 import { TestClock } from '../../core/clock.js';
+import { currentLocale, withLocale } from '../../core/language.js';
 import { setLogSink } from '../../core/log.js';
 import { createHealthService, healthProvider } from './status.js';
 
@@ -376,6 +377,88 @@ describe('health tile time limit', () => {
     expect(calls).toBe(2);
     await vi.advanceTimersByTimeAsync(5000);
     await other;
+  });
+  const english = { language: 'en', formattingLocale: 'en' };
+  const portuguese = { language: 'pt-BR', formattingLocale: 'pt-BR' };
+  const stillChecking = { en: 'Still checking. Refresh in a moment.', 'pt-BR': 'Ainda verificando. Atualize daqui a pouco.' };
+  /** A provider that answers in its caller's language, and only when the test settles the read. */
+  function manual() {
+    const resolvers: Array<() => void> = [];
+    const provider = healthProvider(b, () => {
+      const { language } = currentLocale();
+      return new Promise<HealthTile>((resolve) => { resolvers.push(() => resolve({ ...tileOf(b), message: 'Answered in ' + language })); });
+    });
+    return { provider, resolvers };
+  }
+  const ask = (service: ReturnType<typeof createHealthService>, locale: typeof english, gymId = context.gymId) =>
+    withLocale(locale, () => service.get({ ...context, gymId })).then((response) => response.data.tiles.find((tile) => tile.id === b)?.message);
+  it('keeps a hanging tile within one set of caps for two languages, and reads for both once it settles', async () => {
+    const { provider, resolvers } = manual();
+    const service = createHealthService([provider], options);
+    while (Date.now() < eightHours) {
+      const answers = Promise.all([ask(service, english), ask(service, portuguese)]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await answers).toEqual([stillChecking.en, stillChecking['pt-BR']]);
+      await vi.advanceTimersByTimeAsync(55_000);
+    }
+    expect(resolvers).toHaveLength(12);
+    expect(hungLines()).toHaveLength(1);
+    resolvers.forEach((resolve) => resolve());
+    await vi.advanceTimersByTimeAsync(0);
+    const answers = Promise.all([ask(service, english), ask(service, portuguese)]);
+    expect(resolvers).toHaveLength(14);
+    resolvers.slice(12).forEach((resolve) => resolve());
+    expect(await answers).toEqual(['Answered in en', 'Answered in pt-BR']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('starts the read of a held-back language as soon as a slot frees within the time limit', async () => {
+    const { provider, resolvers } = manual();
+    const service = createHealthService([provider], { ...options, maxUnsettledReads: 1, maxHungReads: 1 });
+    const first = ask(service, english);
+    const held = [ask(service, portuguese), ask(service, portuguese)];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(resolvers).toHaveLength(1);
+    resolvers[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    // Both held requests share the one read of their language.
+    expect(resolvers).toHaveLength(2);
+    resolvers[1]!();
+    expect(await Promise.all([first, ...held])).toEqual(['Answered in en', 'Answered in pt-BR', 'Answered in pt-BR']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('gives a held-back language its own still-checking message at the limit, without limiting another gym', async () => {
+    const { provider, resolvers } = manual();
+    const service = createHealthService([provider], { ...options, maxUnsettledReads: 1, maxHungReads: 1 });
+    const first = ask(service, english);
+    const held = ask(service, portuguese);
+    const other = ask(service, portuguese, uuidv7());
+    expect(resolvers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await Promise.all([first, held, other])).toEqual([stillChecking.en, stillChecking['pt-BR'], stillChecking['pt-BR']]);
+    // A request that gave up waiting starts nothing when the slot frees later.
+    resolvers[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolvers).toHaveLength(2);
+  });
+  it('has a held-back request share a read of its language started in a slot freed by age', async () => {
+    const { provider, resolvers } = manual();
+    const service = createHealthService([provider], { ...options, maxUnsettledReads: 1, maxHungReads: 2, maxUnsettledAgeMs: 10_000 });
+    const first = ask(service, english);
+    await vi.advanceTimersByTimeAsync(8000);
+    const held = ask(service, portuguese);
+    expect(resolvers).toHaveLength(1);
+    // The English read is now too old to count, though nothing has settled.
+    await vi.advanceTimersByTimeAsync(3000);
+    const next = ask(service, portuguese);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolvers).toHaveLength(2);
+    resolvers[1]!();
+    expect(await Promise.all([held, next])).toEqual(['Answered in pt-BR', 'Answered in pt-BR']);
+    expect(resolvers).toHaveLength(2);
+    expect(await first).toBe(stillChecking.en);
+  });
+  it('refuses a maxUnsettledReads below 1', () => {
+    expect(() => createHealthService([], { maxUnsettledReads: 0 })).toThrow('maxUnsettledReads must be a positive integer');
   });
   it('refuses a maxHungReads below maxUnsettledReads', () => {
     expect(() => createHealthService([], { maxHungReads: 2 })).toThrow('maxHungReads');

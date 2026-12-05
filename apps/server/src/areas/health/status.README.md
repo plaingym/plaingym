@@ -8,15 +8,17 @@ tile without exposing exception messages. Each tile has 5 seconds to answer; aft
 it reads "Still checking" and the other tiles render (the slow check keeps running and
 its late result is discarded; a refresh while it runs waits on that same check, one per
 gym and tile (and per reader's language and formats, since a tile's message is written
-for its reader; each limit below counts those apart), instead of starting another until the running read is 30 seconds old, when
-a new one replaces it, keeping at most one replaced read tracked per gym and tile and
-waiting for the newest read while it does; once the newest read is two minutes old, a
+for its reader), instead of starting another until the running read is 30 seconds old, when
+a new one replaces it, keeping at most one replaced read tracked (again per gym, tile,
+language and formats) and waiting for the newest read while it does; once the newest read is two minutes old, a
 refresh starts another even while the replaced one is pending (the older read keeps
-running, no longer tracked), up to at most three unsettled reads per gym and tile at once:
-while three are unsettled a refresh waits on the newest, and one settling lets the next
-refresh start another; a read still unsettled 30 minutes after it started no longer counts
+running, no longer tracked), up to at most three unsettled reads per gym and tile at once,
+counted across all languages and formats: while three are unsettled a refresh waits on the
+newest read in its own language and formats, or, having none, waits within its 5 seconds for
+one of the tile's reads to settle and then starts its own (or shares one just started in its
+language and formats), reading "Still checking" if neither happens; and one settling lets the next refresh start another; a read still unsettled 30 minutes after it started no longer counts
 toward the three, so a tile whose reads hang for good is checked again, but never beyond 12
-unsettled reads of any age per gym and tile: at that cap a refresh waits on the newest, and
+unsettled reads of any age per gym and tile: at that cap a refresh waits as it does at the cap of three, and
 the first refresh held back by it logs `health.tile_hung` once, with the gym ID, the tile ID
 and the count, until the count falls below the cap; if none of those reads ever settles, the tile reads
 "Still checking" until the app restarts, even after its dependency answers again). Each read's
