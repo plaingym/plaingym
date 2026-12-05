@@ -333,13 +333,13 @@ export function createMembersService(options: MembersOptions = {}) {
         editable(before); const guard = revisionGuard(members.revision, revision), now = clock.now();
         const row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
           phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null,
-          photoKey: null, emergencyContacts: [], medicalNotes: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
+          photoKey: null, emergencyContacts: [], medicalNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
           checkinCodeHash: null, anonymizedAt: now, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));
         await eraseCreditReasons(tx, id);
-        // Keep the funnel history, but remove free text that can identify the person.
-        await tx.update(leads).set({ lostReason: null }).where(eq(leads.memberId, id));
+        // Keep the funnel history, but remove free text that can identify the person and the language they chose.
+        await tx.update(leads).set({ lostReason: null, language: null }).where(eq(leads.memberId, id));
         await tx.delete(leadContacts).where(inArray(leadContacts.leadId,
           tx.select({ id: leads.id }).from(leads).where(eq(leads.memberId, id))));
         await tx.update(memberships).set({ switchOverrideReason: null })

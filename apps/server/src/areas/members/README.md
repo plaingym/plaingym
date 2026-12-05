@@ -63,7 +63,8 @@ writes `member.leaderboard_photo_changed` with the old and new value and `change
 an unchanged value writes no such audit.
 
 `language` is the member's own language: a shipped pack's tag, or null to follow the
-gym's. Staff member reads report it, and staff with `members.manage` set it through the
+gym's. Staff member reads report it, the member page shows it (or **Gym default**) to
+staff who can only view the member, and staff with `members.manage` set it through the
 member update (`language`, a listed tag or `null`; not on create, where a new member
 follows the gym). The portal sets it through `changeMemberLanguage` after its manage
 check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps an adult visitor's
@@ -170,8 +171,8 @@ Anonymization erases a member's personal data on request; ordinary off-boarding 
 the status to `cancelled` instead. It keeps member, household, invoice and attendance
 identifiers. It
 clears the member's contact details, birth date, emergency contacts, medical
-notes, photo and check-in hash, clears the notes on its promotion history (ranks
-and dates stay), clears its lead's lost reason and deletes its lead contact rows
+notes, own language, photo and check-in hash, clears the notes on its promotion history (ranks
+and dates stay), clears its lead's lost reason and language and deletes its lead contact rows
 (the lead row stays for aggregate history), clears the reasons on its class credit adjustments (the credit ledger rows stay), clears the commitment override reason on its memberships, deletes the member's signed waivers and their signature images,
 removes tag and member-login links, revokes
 member-specific signed links, cancels the member's memberships (in the same

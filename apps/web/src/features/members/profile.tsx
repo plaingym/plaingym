@@ -23,6 +23,7 @@ import { HouseholdDetails } from './households.js';
 import { MemberTabActivity } from './tab-activity.js';
 import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
 import { StaffLeaderboardChoices } from './leaderboard.js';
+import { languageName, useGymLanguage } from '../account/language.js';
 
 function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
@@ -68,7 +69,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
       <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
           <dl className="grid gap-3 sm:grid-cols-2">{(['status', 'email', 'phone', 'dateOfBirth'] as const).map((field) => <div key={field} className="min-w-0"><dt className="text-sm text-muted-foreground">{text(field)}</dt>
-            <dd>{field === 'status' ? text('status.' + member.status) : member[field] || '—'}</dd></div>)}</dl>
+            <dd>{field === 'status' ? text('status.' + member.status) : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null}/></dl>
           <h3 className="font-medium">{text('emergencyContacts')}</h3>
           {member.emergencyContacts.length ? <ul className="space-y-2">{member.emergencyContacts.map((contact, index) => <li key={index} className="rounded-lg border border-border p-3">
             <p className="font-medium">{contact.name}{contact.relationship && <span className="font-normal text-muted-foreground"> · {contact.relationship}</span>}</p>
@@ -89,6 +90,12 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
         </section>}
     </>}
   </Page>;
+}
+/** The member's own language among their details, in its own name; one who saved none follows the gym's. */
+function MemberLanguage({ language }: { language: string | null }) {
+  const { gymLanguage } = useGymLanguage();
+  return <div className="min-w-0"><dt className="text-sm text-muted-foreground">{t('shell/language:label')}</dt>
+    <dd>{language ? <span lang={language}>{languageName(language)}</span> : t('shell/language:gymDefault', { language: languageName(gymLanguage) })}</dd></div>;
 }
 function Photo({ member, manage }: { member: c.Member; manage: boolean }) {
   const state = useMemberSave();

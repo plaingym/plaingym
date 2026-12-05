@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq, inArray } from 'drizzle-orm';
-import { members, memberRanks, memberships, waiverSignatures, households, invoices, invoiceLineItems, attendances, householdUsers, signedLinks, auditEvents, paymentMethods, classBookings, classSessions, staffProfiles, allocateInvoiceNumber, uuidv7, RevisionConflictError } from '@plaingym/db';
+import { members, memberRanks, memberships, waiverSignatures, households, invoices, invoiceLineItems, attendances, householdUsers, signedLinks, auditEvents, paymentMethods, classBookings, classSessions, staffProfiles, leads, allocateInvoiceNumber, uuidv7, RevisionConflictError } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -568,6 +568,11 @@ describe('members and households', () => {
     const attendance = await factory('attendances', gymA, { memberId: person.id });
     const promotion = await factory('memberRanks', gymA, { memberId: person.id, notes: 'Private Person, 555-0100, asthma' });
     const otherPromotion = await factory('memberRanks', gymA, { notes: 'Someone else' });
+    // The languages the member and their lead chose go too; another person keeps theirs.
+    await database.forGym(gymA, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, person.id)));
+    const lead = await factory('leads', gymA, { memberId: person.id, language: 'pt-BR', lostReason: 'Private Person moved' });
+    const neighbour = await factory('members', gymA, { language: 'pt-BR' });
+    const otherLead = await factory('leads', gymA, { memberId: neighbour.id, language: 'pt-BR' });
     const signatureKey = gymA + '/waivers/' + uuidv7();
     await (await uploadsFor(gymA)).put(signatureKey, png, 'image/png');
     await factory('waiverSignatures', gymA, { memberId: person.id, signatureImageKey: signatureKey });
@@ -591,8 +596,13 @@ describe('members and households', () => {
       attendance: await tx.select().from(attendances).where(eq(attendances.id, attendance.id)), users: await tx.select().from(householdUsers).where(eq(householdUsers.householdId, home.id)),
       signed: (await tx.select().from(signedLinks).where(eq(signedLinks.id, signed.id)))[0]!,
       promotions: await tx.select().from(memberRanks).where(inArray(memberRanks.id, [promotion.id, otherPromotion.id])),
-      waivers: await tx.select().from(waiverSignatures) }));
+      waivers: await tx.select().from(waiverSignatures),
+      neighbour: (await tx.select().from(members).where(eq(members.id, neighbour.id)))[0]!,
+      leads: await tx.select().from(leads).where(inArray(leads.id, [lead.id, otherLead.id])) }));
     expect(raw.member).toMatchObject({ email: null, phone: null, dateOfBirth: null, medicalNotes: null, emergencyContacts: [], photoKey: null, checkinCodeHash: null, status: 'cancelled' });
+    expect(saved.language).toBeNull(); expect(raw.member.language).toBeNull();
+    expect(raw.leads).toEqual(expect.arrayContaining([{ ...lead, language: null, lostReason: null }, otherLead]));
+    expect(raw.neighbour.language).toBe('pt-BR');
     expect(raw.home).toMatchObject({ name: 'Anonymized household', email: null, phone: null, address: {}, pinHash: null });
     expect(raw.member).toMatchObject({ phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null });
     expect(raw.home).toMatchObject({ phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null });

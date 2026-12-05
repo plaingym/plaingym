@@ -15,6 +15,7 @@ import { HouseholdDetails, HouseholdForm } from './households.js';
 import { memberRequest } from './api.js';
 import { ApiError } from '../../lib/api.js';
 import { instantLabel } from '../../lib/instant.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import { memberDeleteBlockedReason } from '@plaingym/shared/contracts';
 import type { Member } from '@plaingym/shared/contracts';
 import type { StaffRole } from '@plaingym/shared';
@@ -158,6 +159,28 @@ describe('member admin UI', () => {
     await screen.findByText('Private medical note');
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(vi.mocked(memberRequest).mock.calls.some((call) => call[1].includes('billing-settings'))).toBe(false);
+  });
+  it.each([
+    ['en', 'Language', 'Gym default (English)'],
+    ['pt-BR', 'Idioma', 'Padrão da academia (English)'],
+  ])('shows a view-only role the member\'s language, or the gym default, in %s', async (page, label, gymDefault) => {
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    const shown = async (language: string | null) => {
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId ? { data: { ...member, language } } : fallback(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      return (await screen.findByText(label, { selector: 'dt' })).nextElementSibling!;
+    };
+    try {
+      await loadLanguage(page);
+      // A coach reads members but doesn't edit them, so the profile has no form.
+      bootstrap(['coach']);
+      const own = await shown('pt-BR');
+      expect(own.textContent).toBe('Português (Brasil)');
+      expect(own.querySelector('[lang="pt-BR"]')).not.toBeNull();
+      expect(screen.queryByRole('combobox', { name: label })).toBeNull();
+      cleanup();
+      expect((await shown(null)).textContent).toBe(gymDefault);
+    } finally { await loadLanguage('en'); }
   });
   it('submits member changes with the revision and validates emergency contacts', async () => {
     view(<MemberForm member={member} householdId={homeId}/>);

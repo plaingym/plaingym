@@ -97,8 +97,10 @@ reloads in it. A child's own login has no such choice: the payer decides it. The
 sign-in page has the same choice for visitors; it is kept in the browser, and an adult
 who signs in with no language saved keeps it as their own. On
 the **Household** page each adult sets their own language and the payer each
-child's. Staff set any member's on the member page. A gym that turns the language
+child's. Staff set any member's on the member page, which shows it (or **Gym
+default**) to staff who can only view the member. A gym that turns the language
 switcher off hides these choices from members and visitors; staff still set them.
+Erasing a member's personal data clears their saved language.
 
 Booking confirmations from the waitlist, staff cancellations of a booking and
 notices that a whole class was cancelled or restored, by email or text, are written
