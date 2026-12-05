@@ -4,11 +4,11 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { households, members, type Transaction } from '@plaingym/db';
 import { personLocale, type Locale } from '../../core/language.js';
-import { gymLocaleIn } from '../../core/tenancy.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 
 /** A staff notice is one message to every staff recipient, so it is in the gym's language and formats. */
 export async function gymNoticeLocaleIn(tx: Transaction, gymId: string): Promise<Locale> {
-  return personLocale(null, await gymLocaleIn(tx, gymId));
+  return personLocale(null, await readGymLocale(tx, gymId));
 }
 
 /**
@@ -18,7 +18,7 @@ export async function gymNoticeLocaleIn(tx: Transaction, gymId: string): Promise
  */
 export async function householdLocaleIn(tx: Transaction, gymId: string, householdId: string,
   memberIds: readonly string[] = []): Promise<Locale> {
-  const gym = await gymLocaleIn(tx, gymId);
+  const gym = await readGymLocale(tx, gymId);
   const family = await tx.select({ id: members.id, email: members.email, language: members.language }).from(members)
     .where(and(eq(members.gymId, gymId), eq(members.householdId, householdId))).orderBy(asc(members.id));
   let own = memberIds.map(id => family.find(member => member.id === id)?.language).find(Boolean);

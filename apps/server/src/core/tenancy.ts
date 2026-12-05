@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { domainToASCII } from 'node:url';
 import { and, eq, isNotNull } from 'drizzle-orm';
-import { forSystem, gymDomains, gyms, type Transaction } from '@plaingym/db';
+import { forSystem, gymDomains, gyms } from '@plaingym/db';
 import type { MiddlewareHandler } from 'hono';
 import { enabledModules } from './modules.js';
 import type { RequestEnvironment, GymContext } from './context.js';
@@ -113,12 +113,4 @@ export async function defaultHostname(gymId: string, system: typeof forSystem = 
   const [row] = await system((tx) => tx.select({ hostname: gymDomains.hostname }).from(gymDomains)
     .where(and(eq(gymDomains.gymId, gymId), eq(gymDomains.kind, 'default'))).limit(1));
   return row?.hostname ?? null;
-}
-/**
- * A gym's language and country, read inside its own `forGym` transaction: what a job needs for `personLocale` when it
- * addresses a person, since a job has no request's gym context. A missing row reads as English with no country.
- */
-export async function gymLocaleIn(tx: Transaction, gymId: string): Promise<Pick<GymContext, 'language' | 'region'>> {
-  const [row] = await tx.select({ language: gyms.language, region: gyms.region }).from(gyms).where(eq(gyms.id, gymId)).limit(1);
-  return row ?? { language: 'en', region: null };
 }
