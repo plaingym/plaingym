@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
-import { test, expect, demoClient, type Person, type RecordId } from '../support.js';
+import { test, expect, demoClient, type Person, type Program, type Rank, type RecordId } from '../support.js';
 import { openContext, settle, themes } from './capture.js';
 import { adminScreens } from './screens.js';
 import type { Page } from '@playwright/test';
@@ -20,11 +20,14 @@ test('capture the seeded product screens in both themes and densities', async ({
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
   let keys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'];
+  // The product page's own set keeps the promotion list as it opens.
+  let promotion: PromotionChoice | undefined;
   if (flavour) {
     const seeded = (await owner.json<{ data: { flavour: string; ranks: boolean } }>('/api/demo/flavours')).data;
     expect(seeded.flavour).toBe(flavour);
     // A gym without ranks has no promotion screen to picture.
     if (!seeded.ranks) keys = keys.filter(key => key !== 'ranks');
+    else promotion = await readyPromotion(owner);
   }
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
   const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
@@ -82,9 +85,18 @@ test('capture the seeded product screens in both themes and densities', async ({
           }
           if (key === 'ranks') {
             await page.getByLabel('Show ready members only', { exact: true }).uncheck();
+            const ready = page.getByRole('checkbox', { name: / — Ready / }).first();
+            if (promotion) {
+              // By role: each label wraps its list, so the label's text holds the options too.
+              await page.getByRole('combobox', { name: 'Program', exact: true }).selectOption(promotion.programId);
+              await page.getByRole('combobox', { name: 'Target rank', exact: true }).selectOption(promotion.rankId);
+              await expect(ready).toBeEnabled();
+              await page.waitForLoadState('networkidle');
+            }
             await settle(page);
             await page.getByRole('heading', { name: 'Ready for promotion', exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
             await page.evaluate(() => scrollBy(0, -120));
+            if (promotion) await expect(ready).toBeInViewport();
           }
           // Freeze client time before navigation; the container clock fixes the seed and server labels too.
           const bytes = await webp(await page.screenshot({ animations: 'disabled', caret: 'hide' }));
@@ -111,6 +123,31 @@ test('capture the seeded product screens in both themes and densities', async ({
     console.log(`Captured ${evidence.length} images; largest ${Math.max(...evidence.map(row => row.bytes))} bytes`);
   } finally { await encoderContext.close(); }
 });
+
+interface PromotionChoice { programId: string; rankId: string }
+
+/**
+ * The program and target rank whose list of all members shows a ready one soonest, then has the most of them: the
+ * lowest target rank, which the page opens on, may have nobody ready. Only the rank system the page opens on is looked at.
+ */
+async function readyPromotion(owner: Awaited<ReturnType<typeof demoClient>>): Promise<PromotionChoice> {
+  const list = async <T>(path: string) => (await owner.json<{ data: T[] }>(path)).data;
+  const [system] = await list<RecordId>('/api/rank-systems?limit=100');
+  expect(system).toBeDefined();
+  const programs = (await list<Program & { active: boolean }>('/api/programs?limit=100'))
+    .filter(program => program.active && program.rankSystemId === system!.id);
+  const ranks = await list<Rank>('/api/ranks?limit=100&rankSystemId=' + system!.id);
+  const choices: (PromotionChoice & { first: number; ready: number })[] = [];
+  for (const program of programs) for (const rank of ranks) {
+    const rows = await list<{ eligible: boolean }>(`/api/promotions/eligibility?limit=100&programId=${program.id}&rankId=${rank.id}`);
+    const first = rows.findIndex(row => row.eligible);
+    if (first >= 0) choices.push({ programId: program.id, rankId: rank.id, first, ready: rows.filter(row => row.eligible).length });
+  }
+  // The sort is stable: between equals the first program and the lowest rank win.
+  const [best] = choices.sort((a, b) => a.first - b.first || b.ready - a.ready);
+  expect(best, 'a member ready for promotion').toBeDefined();
+  return best!;
+}
 
 async function kiosk(page: Page, origin: string, token: string) {
   await page.goto(origin + '/kiosk');

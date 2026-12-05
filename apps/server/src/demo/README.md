@@ -545,10 +545,13 @@ Runtime and shared composition use these exports:
   kiosk examples look up, has none, so a few places show initials. It
   records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
   earlier that day, so ten adults fill the board with one tie and every day so far has check-ins, whatever the day;
-  the student always holds third place. The student's QR code checks in at the kiosk too, so their visits are
-  dated before today, except on a Monday, when today is all the week has. Two of the adults, **Marcus Rivera**
-  and **Elena Petrova**, are free to check in at the kiosk: none of these open-mat check-ins of theirs is dated today
-  (on a Monday they get none, and stay below the ten places). A gym counts one open-mat visit per member a day, so a
+  those already seen more often that week take the higher places, but only the first of those who show initials takes
+  a podium step. On a board filled from Tuesday to Sunday the student holds third place. The student's QR code checks
+  in at the kiosk too, so their visits are dated before today. On a Monday the student gets none and isn't among the ten places: their progress
+  page then opens on the class visits of earlier weeks, not on a week's worth of check-ins in one morning. Two of the
+  adults, **Marcus Rivera** and **Elena Petrova**, are free to check in at the kiosk: none of these open-mat
+  check-ins of theirs is dated today (on a Monday they get none, and stay below the ten places). A gym counts one
+  open-mat visit per member a day, so a
   visitor's open-mat check-in of either adds a visit to their count for the week. The check-ins are written directly,
   several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
   shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that

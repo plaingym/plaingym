@@ -66,7 +66,10 @@ node e2e/ux-pass/product.mjs --flavour judo
 This captures the same screens from a sample gym of that demo flavour (the flavours are
 described in `apps/server/src/demo/README.md`). The capture's demo runs only that flavour
 (`DEMO_FLAVOURS`), and the pictures come from a private copy of it, seeded as its
-showcase is. A flavour without ranks has no `ranks` screen, so its set has ten.
+showcase is. A flavour without ranks has no `ranks` screen, so its set has ten. In the
+others, the `ranks` screen opens its promotion list on the program and target rank that
+show a member ready for promotion soonest (the product page's own set keeps the list's
+first ones); the run fails if no ready member is in the picture.
 
 Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,
 `screenshots.json` and `product-capture.json` (sizes). The committed

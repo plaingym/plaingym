@@ -56,7 +56,8 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   copy still in use when a new week starts shows only the new week's check-ins, like any gym. One sample
   adult is hidden from the leaderboard, and members under 18 are left out. The board starts in the
   Podium style, and most adults on it show an illustrated sample avatar they opted in to showing; a few
-  show initials. The student login is on the podium with theirs, and in a private copy turning it off
+  show initials. The student login is on the podium with theirs, except on a board filled on a Monday,
+  which has no check-ins of theirs yet; where they are on it, in a private copy turning the avatar off
   under **Household** shows their initials at the board's next update. In the demo, the leaderboard page
   has a button for each board style that changes the board on your screen only and saves nothing. The
   start page gives the leaderboard its own card, with a picture of the podium, its link and a link to

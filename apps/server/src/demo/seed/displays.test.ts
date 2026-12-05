@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, lte } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, auditEvents, households, kioskDevices, members } from '@plaingym/db';
+import { attendances, auditEvents, classSessions, households, kioskDevices, members } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
 import { createDisplayDocumentService } from '../../areas/displays/documents.js';
@@ -21,7 +21,7 @@ import { checkInTimes, demoAvatars, demoBoardCounts, demoHiddenMember, demoKiosk
 import { demoCreed, demoRules, demoTimers } from './flavours/bjj.js';
 import { demoPin, memberKey } from './members.js';
 import { matHarness } from './mat.fixture.test-helper.js';
-import { baseEnv, pinKey, portalFixture } from './portal.fixture.test-helper.js';
+import { baseEnv, pinKey, portalFixture, studentRows } from './portal.fixture.test-helper.js';
 
 const db = useTestDatabase(), mat = matHarness(db);
 const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });
@@ -50,11 +50,9 @@ async function expectFullBoard(gymId: string, now: Date) {
   // The board, the hidden adult and the two below it; on a Monday the kiosk members may have nothing yet.
   expect(new Set(week.filter((row) => row.member.dateOfBirth! <= adultsBorn).map((row) => row.member.id)).size)
     .toBeGreaterThanOrEqual(today === startOfWeek(today) ? 11 : 13);
-  // A visitor's kiosk check-in of these adults still counts today: the seed writes no open-mat visit of theirs today.
-  expect(week.filter((row) => demoKioskMembers.includes(memberKey(row.member)) && row.visit.sessionId === null
-    && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
-  // So does the student's QR code, except on a Monday, when the student's visits are today's.
-  if (today !== startOfWeek(today)) expect(week.filter((row) => memberKey(row.member) === demoStudentName && row.visit.sessionId === null
+  // A visitor's kiosk check-in of these adults, or with the student's QR code, still counts today: the seed writes no
+  // open-mat visit of theirs today.
+  expect(week.filter((row) => [...demoKioskMembers, demoStudentName].includes(memberKey(row.member)) && row.visit.sessionId === null
     && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
   // The hidden adult checks in as often as the best of the board and is still left off it.
   const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
@@ -140,6 +138,35 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
       expect(full.totals.lastWeek.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(0);
       expect(full.totals.lastWeekToDate).toBeGreaterThan(0);
     });
+
+  // Evenings on which two members who show initials had been to more classes than anyone with a photo.
+  it.each([['judo', '2026-12-07T23:30:00Z'], ['muay-thai', '2026-12-21T19:30:00Z'], ['karate', '2026-12-07T23:30:00Z']])(
+    'keeps photos on the podium of a %s gym filled on a Monday, here %s', async (flavour, at) => {
+      const clock = new TestClock(at), demo = portalFixture(db, false, clock);
+      const { gymId } = await demo.service.reserve('pool', undefined, flavour);
+      await demo.service.prepare(gymId);
+      await expectFullBoard(gymId, clock.now());
+      expect((await photoBoard(gymId, clock.now())).slice(0, 3).filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
+    });
+
+  it.each(['bjj', 'muay-thai'])('shows the student\'s recent visits across days, at class times, in a %s gym seeded at Monday noon', async (flavour) => {
+    const clock = new TestClock('2026-11-30T12:00:00Z'), demo = portalFixture(db, false, clock);
+    const { gymId } = await demo.service.reserve('pool', undefined, flavour);
+    await demo.service.prepare(gymId);
+    const own = await studentRows(db, gymId);
+    const sessions = new Map((await db.forGym(gymId, (tx) => tx.select().from(classSessions))).map((row) => [row.id, row]));
+    // The newest visits, those a progress page opens on.
+    const recent = own.visits.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 8);
+    expect(recent).toHaveLength(8);
+    expect(new Set(recent.map((visit) => localDate(visit.occurredAt, 'UTC'))).size).toBeGreaterThanOrEqual(4);
+    for (const visit of recent) {
+      const early = sessions.get(visit.sessionId!)!.startsAt.getTime() - visit.occurredAt.getTime();
+      expect(early, visit.occurredAt.toISOString()).toBeGreaterThanOrEqual(0);
+      expect(early, visit.occurredAt.toISOString()).toBeLessThanOrEqual(15 * 60_000);
+    }
+    // The board is still filled from this week's check-ins.
+    await expectFullBoard(gymId, clock.now());
+  });
 
   it('resumes an interrupted run without repeating anything, then keeps the owner\'s later changes', async () => {
     const clock = new TestClock('2026-12-02T14:00:00Z');

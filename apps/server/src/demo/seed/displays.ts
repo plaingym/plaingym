@@ -29,7 +29,8 @@ export const displaysToppedUp = 'demo.displays_topped_up';
 export const demoHiddenMember = 'Kenji Watanabe';
 /**
  * Adults a visitor can check in at the kiosk and see the leaderboard move: this step never dates their check-ins today,
- * as a gym counts one open-mat visit per member a day. On a Monday they therefore get none.
+ * as a gym counts one open-mat visit per member a day. On a Monday they therefore get none. The student, whose own QR
+ * code checks in there, is dated the same way.
  */
 export const demoKioskMembers: readonly string[] = ['Marcus Rivera', 'Elena Petrova'];
 /** The one-click student, whose portal shows their own leaderboard photo switch. */
@@ -180,9 +181,9 @@ async function displaysWereSeeded(tx: Transaction, gymId: string) {
 }
 
 /**
- * Adds the open-mat check-ins the week of `now` still lacks, up to `now` (up to yesterday for `demoKioskMembers`), so
- * the leaderboard shows the roster in the order of `demoBoardCounts` with the hidden adult left off. Visits already
- * recorded count towards them. `ids` names the seeded members. Returns how many check-ins it added.
+ * Adds the open-mat check-ins the week of `now` still lacks, up to `now` (up to yesterday for `demoKioskMembers` and
+ * the student), so the leaderboard shows the roster in the order of `demoBoardCounts` with the hidden adult left off.
+ * Visits already recorded count towards them. `ids` names the seeded members. Returns how many check-ins it added.
  */
 async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone: string; now: Date }, ids: ReadonlyMap<string, string>) {
   const { gymId, timezone, now } = week, today = localDate(now, timezone), weekStart = localMidnight(startOfWeek(today), timezone);
@@ -200,16 +201,21 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
     if (!row) return undefined;
     // The student's member is made with the sandbox, yet the portal seed has them training for weeks before it.
     const from = name !== demoStudentName && row.createdAt > weekStart && row.createdAt <= now ? row.createdAt : weekStart;
-    // The student's own QR code checks in at the kiosk too, so their visits keep off today as well, but on a Monday,
-    // when today is all the week has, they take today's and stay on the podium.
-    const until = demoKioskMembers.includes(name) || (name === demoStudentName && today !== startOfWeek(today)) ? yesterdayEnd : now;
-    return from <= until ? { row, from, until, earlier: earlier.get(row.id) ?? 0 } : undefined;
+    // The student's own QR code checks in at the kiosk too, so their visits keep off today as well. On a Monday that
+    // leaves them none: a whole week's visits in one morning would fill their progress page with it.
+    const until = demoKioskMembers.includes(name) || name === demoStudentName ? yesterdayEnd : now;
+    const photo = demoAvatars.get(name)?.onBoard === true;
+    return from <= until ? { row, from, until, photo, earlier: earlier.get(row.id) ?? 0 } : undefined;
   };
   // Those already seen most this week take the higher places; the sort keeps the roster's order between equals. A
-  // kiosk member with no day to fill (on a Monday) is left out, and stays below the board like any other member. The
-  // student keeps their place on the podium whatever their earlier visits.
+  // member with no day to fill (a kiosk member or the student, on a Monday) is left out, and stays below the board like
+  // any other member. The podium is mostly photos: only the first of those who show initials may take a step of it.
+  // The student, when listed, keeps their place on the podium whatever their earlier visits.
   const student = attending(demoStudentName);
-  const roster = demoBoardRoster.flatMap((name) => name === demoStudentName ? [] : attending(name) ?? []).sort((a, b) => b.earlier - a.earlier);
+  const seen = demoBoardRoster.flatMap((name) => name === demoStudentName ? [] : attending(name) ?? []).sort((a, b) => b.earlier - a.earlier);
+  const initials = seen.find((entry) => !entry.photo);
+  const steps = seen.filter((entry) => entry.photo || entry === initials).slice(0, 3);
+  const roster = [...steps, ...seen.filter((entry) => !steps.includes(entry))];
   if (student) roster.splice(Math.min(demoBoardRoster.indexOf(demoStudentName), roster.length), 0, student);
   const listed = new Set([...roster.map(({ row }) => row.id), ids.get(demoHiddenMember)]);
   // Every target is raised by the same amount until nobody's earlier visits break the order, on the roster or off it.
