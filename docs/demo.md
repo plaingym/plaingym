@@ -97,13 +97,14 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   Cleanup checks every five minutes.
 * **Ready copies.** `DEMO_POOL_SIZE` (default 5) keeps gyms seeded ahead, one at
   a time. It must be at most `DEMO_MAX_SANDBOXES - 3`, leaving slots for the
-  showcase, its replacement and a private copy. Empty-pool visitors see their
+  showcase, its replacement and a private copy (with several flavours, below, every
+  flavour's pool and two slots per flavour). Empty-pool visitors see their
   place in line, including unfinished pool seeds ahead of them. The oldest live
   ticket receives the next ready pool gym; abandoned tickets expire after an hour
   and release their reservations. `DEMO_MAX_SANDBOXES` (default 50) includes the
   showcase, pool and queued reservations.
 
-The showcase uses `showcase.<DEMO_DOMAIN>`, one level below the demo domain, and
+The showcase uses `showcase.<DEMO_DOMAIN>` (another flavour's, `showcase-<id>.<DEMO_DOMAIN>`), one level below the demo domain, and
 is replaced 24 hours after promotion, or when a new week starts on Monday (demo gyms
 run on UTC), remaining available until the replacement is ready if capacity delays
 the swap. Each gym records the release whose seed filled
@@ -118,8 +119,26 @@ Resource-detail URLs open the role's home because each seed has different resour
 The sample content comes in **flavours**, one per kind of gym: its content pack, programs, class
 schedule, ranks and promotion history, coaches' ranks and bios, website text, timers and display
 documents. Households, members, attendance patterns, billing and waivers are the same in every
-flavour. The one flavour today, and the default, is `bjj`, the jiu-jitsu academy described above;
-every sandbox is seeded with it. The same sample content can fill a test gym on any install:
+flavour. The default flavour is `bjj`, the jiu-jitsu academy described above. `DEMO_FLAVOURS`
+(comma-separated flavour ids, the default first; unset, `bjj` alone) picks the flavours a demo runs.
+Each keeps its own ready pool (`DEMO_POOL_SIZE` for the default, `DEMO_FLAVOUR_POOL_SIZE` for each
+other) and its own showcase, replaced on the same schedule: the default's at `showcase.<DEMO_DOMAIN>`,
+each other's at `showcase-<id>.<DEMO_DOMAIN>`. A visitor's copy is of the flavour they were looking at,
+and waits only behind copies of the same flavour. With several flavours:
+
+* The product page's **Try the demo** opens the default flavour's showcase, and a row of links under it
+  opens each other flavour's (a flavour whose showcase is still starting shows a disabled button).
+  `/?flavour=<id>` on the product page makes **Try the demo** open that flavour's showcase, so a link
+  can take visitors straight to it; an unknown flavour, or one the demo doesn't run, opens the default.
+* The start page and the **Demo menu** offer **Switch gym type**, a link to each other flavour's
+  showcase. On a showcase, `/demo?flavour=<id>` opens that flavour's showcase if it is ready;
+  while it is still starting, the visitor stays on the showcase they opened.
+* **Make my own copy** copies the flavour of the showcase you're on.
+
+A gym type without ranks shows a **Class packs and attendance** step on the start page where a gym
+with ranks shows **Ranks and promotions**, and its coach and student descriptions speak of attendance
+instead of promotions. A flavour removed from `DEMO_FLAVOURS` has its pool and showcase removed at the
+next refill. The same sample content can fill a test gym on any install:
 `pnpm seed <gym-uuid>` (or `gym-app seed <gym-uuid>` in the container) with `--flavour <id>` to
 pick a flavour; an unknown id is refused with the list. Flavours live in
 `apps/server/src/demo/seed/flavours/`, one file each ([its README](../apps/server/src/demo/README.md#flavours)).

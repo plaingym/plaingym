@@ -11,10 +11,16 @@ import { repositoryRoot } from '../core/source-repository.js';
 import { button, buttonControl, secondaryButton } from '../public/pages/page.js';
 import messages from '../../../../locales/en/demo/product.json' with { type: 'json' };
 import screenshots from './screenshots.json' with { type: 'json' };
+import { demoFlavours } from './seed/flavours/index.js';
 
 const english = { 'demo/product': messages };
 const tEnglish = createTranslator(english);
 const tCurrent = createContextTranslator(english);
+/** A flavour's name as a kind of gym (`flavour.<id>` in the namespace), or its sample gym's name when no message names it. */
+export function flavourLabel(t: (key: string) => string, namespace: string, id: string): string {
+  const key = `${namespace}:flavour.${id}`, label = t(key);
+  return label !== key ? label : demoFlavours.get(id)?.gymName ?? id;
+}
 /** Host-qualified CSP script source for a DNS host; IPv4 and IPv6 literals, which CSP host sources don't match, fall back to `'self'`. */
 export function menuScriptSource(host: string, file: string): string {
   return /^(?=[^:]*[A-Za-z])[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host) ? `${host}/demo-assets/${file}` : "'self'";
@@ -67,8 +73,10 @@ const muted = 'text-muted-foreground dark:text-gray-400';
 /** The entry-host product page uses one script to close the phone menu after an unmodified primary click follows a link, and to move focus to a section link's heading.
  * It reads in the current language, or from a supplied catalogue. */
 export function demoLandingPage(showcaseHref: string | undefined, source: string,
-    { stylesheetFile, menuScriptFile, catalog: supplied }: {
+    { stylesheetFile, menuScriptFile, catalog: supplied, flavours }: {
       stylesheetFile?: string | undefined; menuScriptFile?: string | undefined; catalog?: LocaleCatalog;
+      /** The install's other flavours, each with its showcase's address (none while it is starting). */
+      flavours?: readonly { id: string; href: string | undefined }[];
     } = {}) {
   const language = currentLanguage();
   const catalog = supplied ?? locales[language] ?? english;
@@ -97,7 +105,21 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
       h('div', { class: 'flex flex-col gap-3 sm:flex-row' },
         tryDemo((band ? bandPrimary : primary) + ' px-6 py-3', note),
         repository((band ? bandSecondary : secondary) + ' px-6 py-3')),
-      showcaseHref ? null : h('p', { id: note, class: 'mt-2 text-sm' }, text('starting')));
+      showcaseHref ? null : h('p', { id: note, class: 'mt-2 text-sm' }, text('starting')),
+      band ? null : flavourLinks());
+  };
+  // The other kinds of gym the demo runs as, each opening its own showcase; one still starting is a disabled button, as Try the demo is.
+  const flavourLinks = () => {
+    if (!flavours?.length) return null;
+    const chip = `${secondary} min-w-0 px-4 py-2 text-sm whitespace-normal`;
+    return h('div', { class: 'mt-6 space-y-3' },
+      h('p', { id: 'flavours-label', class: 'text-sm font-semibold ' + muted }, text('tryAs')),
+      h('ul', { 'aria-labelledby': 'flavours-label', class: 'flex flex-wrap gap-2' }, ...flavours.map(({ id, href }) => {
+        const label = flavourLabel(t, 'demo/product', id);
+        return h('li', { class: 'min-w-0' }, href ? h('a', { href, class: chip }, label)
+          : h('button', { type: 'button', disabled: true, 'aria-describedby': 'flavours-starting', class: chip }, label));
+      })),
+      flavours.some(({ href }) => !href) ? h('p', { id: 'flavours-starting', class: 'text-sm' }, text('flavoursStarting')) : null);
   };
   const sectionLinks = [['#strengths', 'navWhy'], ['#features', 'navFeatures'], ['#explore', 'explore']] as const;
   // One list of links feeds the desktop row and both phone menus (popover, and a details fallback).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { html as htmlTemplate } from 'hono/html';
 import { createDemoRoutes } from './demo.routes.js';
@@ -21,6 +21,14 @@ const source = 'https://github.com/plaingym/plaingym/tree/v1.2.3';
 const showcase = 'https://showcase.demo.example.test/demo#kioskToken=device';
 const cssFile = new URL('./screenshots/landing.css', import.meta.url);
 const stylesheetName = (css: Buffer) => `landing-${createHash('sha256').update(css).digest('hex').slice(0, 16)}.css`;
+type Pool = NonNullable<Parameters<typeof createDemoRoutes>[1]['pool']>;
+/** The pool's showcase discovery, the only part the landing mounts use: each flavour's ready showcase. */
+function poolOf(ready: Readonly<Record<string, string | undefined>>, flavours = ['bjj']): Pool {
+  const hostnames = new Map(flavours.map((id, index) => [index ? `showcase-${id}.demo.example.test` : 'showcase.demo.example.test', id]));
+  return { flavours, defaultFlavour: flavours[0]!, showcaseHostnames: hostnames, showcaseHostname: 'showcase.demo.example.test',
+    showcases: async () => new Map(Object.entries(ready).filter((entry): entry is [string, string] => !!entry[1])),
+    showcase: async (flavour = flavours[0]!) => ready[flavour] } as Partial<Pool> as Pool;
+}
 function appFor(enabled: boolean, { sourceUrl = source, ready = true, mountSource = true, readAsset }: {
   sourceUrl?: string; ready?: boolean; mountSource?: boolean;
   readAsset?: NonNullable<Parameters<typeof createDemoRoutes>[1]['readAsset']>;
@@ -31,7 +39,7 @@ function appFor(enabled: boolean, { sourceUrl = source, ready = true, mountSourc
   };
   // Landing mounts only use the pool's showcase discovery.
   const service = new Proxy({} as DemoService, { get: () => { throw new Error('Unexpected demo service access'); } });
-  const pool = { showcase: async () => ready ? showcase : undefined } as NonNullable<Parameters<typeof createDemoRoutes>[1]['pool']>;
+  const pool = poolOf({ bjj: ready ? showcase : undefined });
   if (mountSource) mountSourceLink(app, sourceUrl, authorize);
   for (const route of createDemoRoutes(service, { installOrigin: origin, enabled, sourceUrl, pool, ...(readAsset ? { readAsset } : {}) }))
     route.mount(app, authorize);
@@ -459,7 +467,7 @@ it('uses host-qualified script-src for DNS hosts and falls back to self for IPv4
     const app = new OpenAPIHono<RequestEnvironment>();
     const authorize: PermissionMiddleware = () => async (_c, next) => { await next(); };
     const service = new Proxy({} as DemoService, { get: () => { throw new Error('Unexpected demo service access'); } });
-    const pool = { showcase: async () => showcase } as NonNullable<Parameters<typeof createDemoRoutes>[1]['pool']>;
+    const pool = poolOf({ bjj: showcase });
     for (const route of createDemoRoutes(service, { installOrigin, enabled: true, sourceUrl: source, pool }))
       route.mount(app, authorize);
     const response = await app.request(installOrigin + '/');
@@ -471,4 +479,51 @@ it('uses host-qualified script-src for DNS hosts and falls back to self for IPv4
   expect(await scriptSrcFor('https://gym.example.com')).toBe(`script-src gym.example.com/demo-assets/${scriptFile}`);
   expect(await scriptSrcFor('http://192.0.2.1:3000')).toBe("script-src 'self'");
   expect(await scriptSrcFor('http://[::1]:3000')).toBe("script-src 'self'");
+});
+describe('with several flavours', () => {
+  const judo = 'https://showcase-judo.demo.example.test/demo#kioskToken=judo-device';
+  const appWith = (ready: Record<string, string | undefined>) => {
+    const app = new OpenAPIHono<RequestEnvironment>();
+    const authorize: PermissionMiddleware = () => async (_c, next) => { await next(); };
+    const service = new Proxy({} as DemoService, { get: () => { throw new Error('Unexpected demo service access'); } });
+    for (const route of createDemoRoutes(service, { installOrigin: origin, enabled: true, sourceUrl: source, pool: poolOf(ready, ['bjj', 'judo', 'karate']) }))
+      route.mount(app, authorize);
+    return app;
+  };
+  const links = (html: string) => {
+    const list = /<ul aria-labelledby="flavours-label"[^>]*>(.*?)<\/ul>/s.exec(html)?.[1] ?? '';
+    return [...list.matchAll(/<(a|button)\b([^>]*)>([^<]*)<\/\1>/g)].map(([, tag, attributes, label]) =>
+      [label, tag === 'a' ? /href="([^"]*)"/.exec(attributes!)![1]!.replaceAll('&amp;', '&') : 'disabled']);
+  };
+  it('offers the other flavours under Try the demo, a starting one disabled with its note', async () => {
+    const html = await (await appWith({ bjj: showcase, judo }).request(origin + '/')).text();
+    expect(html).toContain(`href="${showcase}"`);
+    expect(html).toContain('Or try it as another kind of gym');
+    expect(links(html)).toEqual([['Judo club', judo], ['Karate dojo', 'disabled']]);
+    expect(html).toContain('id="flavours-starting"');
+  });
+  it('opens the flavour a link names with ?flavour=, and the default for one the install does not run', async () => {
+    const named = await (await appWith({ bjj: showcase, judo, karate: 'https://showcase-karate.demo.example.test/demo#kioskToken=k' }).request(origin + '/?flavour=judo')).text();
+    // Every Try the demo opens the judo showcase; the flavour links offer the others.
+    expect(named.split(`href="${judo}"`)).toHaveLength(7);
+    expect(named.split(`href="${showcase}"`)).toHaveLength(2);
+    expect(links(named).map(([label]) => label)).toEqual(['Jiu-jitsu academy', 'Karate dojo']);
+    expect(named).not.toContain('id="flavours-starting"');
+    for (const unknown of ['curling', 'JUDO', '']) {
+      const html = await (await appWith({ bjj: showcase, judo }).request(origin + '/?flavour=' + unknown)).text();
+      expect(html).toContain(`href="${showcase}"`);
+      expect(links(html).map(([label]) => label)).toEqual(['Judo club', 'Karate dojo']);
+    }
+    // A starting flavour's Try the demo is disabled, as the default's is.
+    expect(await (await appWith({ bjj: showcase }).request(origin + '/?flavour=judo')).text()).toContain('The demo is starting. Reload in a minute.');
+  });
+  it('carries the chosen language to every flavour link', async () => {
+    const html = await (await appWith({ bjj: showcase, judo }).request(origin + '/?lang=pt-BR')).text();
+    expect(links(html)[0]).toEqual(['Clube de judô', 'https://showcase-judo.demo.example.test/demo?lang=pt-BR#kioskToken=judo-device']);
+  });
+  it('shows no flavour links when the install runs one flavour', async () => {
+    const html = await (await appFor(true).request(origin + '/?flavour=judo')).text();
+    expect(html).not.toContain('flavours-label');
+    expect(html).toContain(`href="${showcase}"`);
+  });
 });

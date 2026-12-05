@@ -64,7 +64,8 @@ activation and offers explicit retry feedback. Structured `demo.seed_started`,
 durations in milliseconds. Failures retain the step, safe error classification
 and elapsed duration; no credentials or signed-link tokens enter these logs.
 
-The entry button opens `showcase.<DEMO_DOMAIN>`, a shared, read-only gym with the
+The entry button opens `showcase.<DEMO_DOMAIN>` (another flavour's: `showcase-<id>.<DEMO_DOMAIN>`, see
+**Flavours**), a shared, read-only gym with the
 same role logins and kiosk. `demoRequestGuard` runs after tenant resolution and
 before sessions and routes. It refuses mutations with `forbidden` and
 `details.reason: [demo_showcase_read_only]`, including kiosk, booking, public
@@ -94,7 +95,8 @@ cap refuses a reservation). Allocation hands out current gyms first. Keep every
 app process on one release, or each treats the other's gyms as outdated.
 
 `DEMO_POOL_SIZE` (default 5, 0 through `DEMO_MAX_SANDBOXES - 3`) maintains ready gyms.
-Startup reserves three slots for the showcase, its replacement and a private copy.
+Startup reserves three slots for the showcase, its replacement and a private copy
+(with several flavours, every flavour's pool and two slots each, see **Flavours**).
 One install job seeds at a time across processes using the worker's renewed lease.
 Reservations and creation tickets live in gym settings; claims and handoffs use
 row locks. Ready pool gyms go to the oldest live ticket before a new visitor.
@@ -142,7 +144,8 @@ Ready sandboxes do not retain bootstrap email. No bootstrap email is sent.
 
 `DEMO_MODE=true` requires `TENANCY=multi`, `DEMO_DOMAIN` (a lowercase hostname with
 wildcard DNS/TLS), and optionally `DEMO_MAX_SANDBOXES` (up to 1000 and at least
-`DEMO_POOL_SIZE + 3`, default 50).
+`DEMO_POOL_SIZE + 3`, default 50, or the several-flavour total under **Flavours**), `DEMO_FLAVOURS` and
+`DEMO_FLAVOUR_POOL_SIZE`.
 `demoBootCheck` rejects live Stripe keys in the environment; `verifyDemoStoredKeys`
 also decrypts and checks existing gym Stripe configuration before startup.
 
@@ -408,8 +411,37 @@ of the flavour, checked against its file and compared with the default academy.
 A sandbox's settings name its flavour (`SandboxSettings.flavour`); absent, it is the default. `DemoService.reserve`
 takes a flavour id (an unknown one is an invalid request), a replacement keeps the flavour of the gym it replaces, and
 the gym is named after the flavour. The seed context carries the flavour (`SeedContext.flavour`, read with
-`flavourOf`). The demo contracts accept an optional `flavour` on the creation request and in discovery and the
-created copy; nothing sets or reads them yet.
+`flavourOf`). A sandbox of the default flavour stores none, so gyms seeded before flavours read the same.
+
+`DEMO_FLAVOURS` (`config.ts`: `enabledFlavours`, `installFlavour`, `chosenFlavour`) names the flavours the install
+runs, the install's default first; unset, the seed's default alone, and the pool, hostnames and capacity check are
+exactly the one-flavour ones. `demoBootCheck` refuses an unknown or repeated id with the list, and with several
+flavours checks that the pools (`DEMO_POOL_SIZE` for the default, `DEMO_FLAVOUR_POOL_SIZE`, default 2, for each other),
+two slots per flavour for its showcase and replacement, and one private copy fit in `DEMO_MAX_SANDBOXES`, printing the
+numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per flavour:
+
+- **Showcases.** Each flavour's showcase is on its own host (`showcaseHostnameOf`): `showcase.<DEMO_DOMAIN>` for the
+  default, `showcase-<id>.<DEMO_DOMAIN>` for each other. `promote` makes a ready pool gym of that flavour the showcase
+  and moves the host to it in one transaction with the old showcase's retirement, so the host never names a gym of
+  another flavour or none; when the install's default changes, a showcase on the other flavour's host is retired in
+  the same step. `showcases()` offers only a ready showcase of the flavour on that flavour's own host. Each is replaced
+  daily, weekly and after an update, as before.
+- **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else the showcase host's,
+  else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
+  waits only behind its flavour's older tickets, and its place in line counts only them. A ticket's own reservation
+  is seeded as its flavour.
+- **Refill.** A flavour without a showcase or a gym on the way gets one before any pool fills, then each pool fills
+  to its size, the default first; one install job still seeds one gym at a time. A pool gym or showcase of a flavour
+  the install no longer runs, and an unseeded ticket of a flavour no code knows, are retired (`demo.flavour_retired`)
+  and removed by the expiry pass. A gym orphaned between its reservation and its settings is recovered as the flavour
+  its name gives (`gymName`).
+
+Discovery (`GET /api/demo`) names the gym's flavour on a showcase or copy, and on the entry host the flavour
+`?flavour=` names (the default for one the install doesn't run) with that flavour's showcase. The product page takes
+the same `?flavour=` for **Try the demo** and lists the other flavours' showcases under it (`flavour.<id>` messages in
+`demo/product`, else the flavour's gym name). `GET /api/demo/flavours` on a showcase or copy gives the start page and
+Demo menu their **Switch gym type** links and whether the gym has ranks: without them the start page's
+**Ranks and promotions** step becomes **Class packs and attendance** (`features/demo/flavours.tsx`, `landing.tsx`).
 
 Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never read the flavour, and every one of them
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later

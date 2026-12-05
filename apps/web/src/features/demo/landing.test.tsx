@@ -7,11 +7,14 @@ import { instantLabel } from '../../lib/instant.js';
 import { qrDataUrl } from '../../lib/qr.js';
 
 const context = vi.hoisted(() => ({ mode: undefined as 'disabled' | 'entry' | 'sandbox' | 'showcase' | undefined, join: true, login: vi.fn(), pending: false, error: false,
-  members: [] as { id: string; name: string }[] }));
+  members: [] as { id: string; name: string }[], ranks: true }));
+// The flavour switch has its own tests (`flavours.test.tsx`); here the gym's flavour has ranks, or (a fixture flavour) none.
+vi.mock('./flavours.js', async (original) => ({ ...await original<typeof import('./flavours.js')>(), useDemoRanks: () => context.ranks,
+  SwitchGymType: () => null }));
 vi.mock('./notice.js', async (original) => ({ ...await original<typeof import('./notice.js')>(), useDemoMode: () => context.mode, useDemoJoin: () => context.join,
   useDemoExpiry: () => context.mode === 'sandbox' ? '2099-11-15T16:12:00.000Z' : undefined,
   useDemoLogin: () => ({ login: context.login, pending: context.pending, error: context.error }), useDemoMenu: () => ({ data: { members: context.members, website: false, privates: false } }) }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); context.join = true; context.login.mockReset(); context.pending = false; context.error = false; context.members = []; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); context.join = true; context.login.mockReset(); context.pending = false; context.error = false; context.members = []; context.ranks = true; });
 
 it.each(['disabled', undefined] as const)('shows a neutral sign-in route in %s mode', (mode) => {
   context.mode = mode;
@@ -151,5 +154,33 @@ it('disables the sandbox sign-ins while one is pending, leaving failures to the 
   render(<DemoPage />);
   expect(screen.queryByRole('alert')).toBeNull();
   for (const name of ['Sign in as owner', 'Sign in as coach', 'Sign in as student', 'Open the demo outbox'])
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+});
+it.each(['sandbox', 'showcase'] as const)('offers the ranks step in a gym with ranks (%s)', (mode) => {
+  context.mode = mode;
+  render(<DemoPage />);
+  expect(screen.getByRole('heading', { name: 'Ranks and promotions' })).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Class packs and attendance' })).toBeNull();
+  expect(screen.getByText(/rank progress/)).toBeDefined();
+  expect(screen.getByText('Open the schedule, take attendance, and record promotions.')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Open ranks and promotions' }));
+  expect(context.login).toHaveBeenLastCalledWith('owner', '/admin/ranks');
+});
+it.each(['sandbox', 'showcase'] as const)('offers class packs and attendance in place of the ranks step in a gym without ranks (%s)', (mode) => {
+  // A fixture flavour without ranks, as the discovery of a rankless gym answers.
+  context.mode = mode; context.ranks = false;
+  render(<DemoPage />);
+  expect(screen.queryByRole('heading', { name: 'Ranks and promotions' })).toBeNull();
+  expect(screen.queryByText(/rank|promotion/i)).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Class packs and attendance' })).toBeDefined();
+  expect(screen.getByText("Explore Alex Student's bookings, waitlist, attendance, check-in QR code and paid invoices.")).toBeDefined();
+  expect(screen.getByText('Open the schedule and take attendance.')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Open plans and class packs' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open attendance reports' }));
+  expect(context.login.mock.calls).toEqual([['owner', '/admin/billing/plans'], ['owner', '/admin/reports']]);
+  // The step's buttons wait with the other sign-ins.
+  cleanup(); context.pending = true;
+  render(<DemoPage />);
+  for (const name of ['Open plans and class packs', 'Open attendance reports'])
     expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
 });

@@ -87,9 +87,31 @@ def validate(config):
     maximum = int(config.get("DEMO_MAX_SANDBOXES", "50"))
     pool = int(config.get("DEMO_POOL_SIZE", "5"))
     idle = float(config.get("DEMO_IDLE_HOURS", "2"))
-    # Matches the app's boot check: the showcase, its daily replacement and one private copy keep three slots.
-    if not 1 <= maximum <= 1000 or not 0 <= pool <= maximum - 3 or not 0 < idle <= 24:
+    flavours = demo_flavours(config.get("DEMO_FLAVOURS", ""))
+    other_pool = config.get("DEMO_FLAVOUR_POOL_SIZE", "").strip() or "2"
+    if not re.fullmatch(r"[0-9]+", other_pool):
+        raise ValueError("DEMO_FLAVOUR_POOL_SIZE must be a whole number.")
+    # Matches the app's boot check: each flavour's pool, its showcase and that showcase's daily replacement, and one private copy.
+    pools = pool + (len(flavours) - 1) * int(other_pool)
+    needed = pools + 2 * len(flavours) + 1
+    if not 1 <= maximum <= 1000 or not 0 <= pool or not 0 < idle <= 24:
         raise ValueError("Invalid demo capacity, pool size or idle hours.")
+    if needed > maximum:
+        raise ValueError(f"Invalid demo capacity: {len(flavours)} flavour(s) need {needed} sandboxes (pools {pools}, "
+                         f"two per flavour {2 * len(flavours)}, one private copy), but DEMO_MAX_SANDBOXES is {maximum}.")
+
+
+def demo_flavours(value):
+    """The comma-separated demo flavour ids, the default first; empty means the app's default alone. The app checks each id is one it has."""
+    if not value.strip():
+        return ["default"]
+    ids = [item.strip() for item in value.split(",")]
+    for item in ids:
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", item) or len(item) > 40:
+            raise ValueError(f"DEMO_FLAVOURS: {item!r} is not a flavour id (lowercase letters, digits and hyphens).")
+    if len(set(ids)) != len(ids):
+        raise ValueError("DEMO_FLAVOURS names a flavour twice.")
+    return ids
 
 
 def validate_billing_key(config):
@@ -336,7 +358,8 @@ def main():
                           ("DEMO_UPDATE_TIMEZONE", "America/New_York"),
                           ("RELEASE_REPOSITORY", "plaingym/plaingym")):
         config.setdefault(name, os.environ.get(name, default))
-    for name, default in (("DEMO_MAX_SANDBOXES", "50"), ("DEMO_POOL_SIZE", "5"), ("DEMO_IDLE_HOURS", "2")):
+    for name, default in (("DEMO_MAX_SANDBOXES", "50"), ("DEMO_POOL_SIZE", "5"), ("DEMO_IDLE_HOURS", "2"),
+                          ("DEMO_FLAVOURS", ""), ("DEMO_FLAVOUR_POOL_SIZE", "2")):
         config.setdefault(name, os.environ.get(name, default))
     # The required inputs are validated and checked before the optional billing question, so a mistake in
     # them is reported before the operator types a key.

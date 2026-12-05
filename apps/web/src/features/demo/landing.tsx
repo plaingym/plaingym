@@ -10,6 +10,7 @@ import { DemoMenuLink, useDemoExpiry, useDemoJoin, useDemoLogin, useDemoMenu, us
 import { instantLabel } from '../../lib/instant.js';
 import { CreateCopyButton } from './copy.js';
 import { qrDataUrl } from '../../lib/qr.js';
+import { SwitchGymType, useDemoRanks } from './flavours.js';
 
 const roles = ['owner', 'coach', 'student'] as const;
 /** Each gym screen the start page offers beside the leaderboard's own card, with its label's key. */
@@ -30,6 +31,33 @@ function TestCard() {
   </div>;
 }
 
+/** A role card's help: the coach's and the student's speak of attendance and class packs in a gym without ranks. */
+function roleHelp(role: typeof roles[number], ranks: boolean): string {
+  if (role === 'owner') return 'demo/demo:ownerHelp';
+  if (role === 'coach') return ranks ? 'demo/demo:coachHelp' : 'demo/landing:coachHelpNoRanks';
+  return ranks ? 'demo/landing:studentHelp' : 'demo/landing:studentHelpNoRanks';
+}
+/** A step that signs in as the owner and opens an admin page, for the start page's ranks or class packs step. */
+function StepCard({ title, help, links }: { title: string; help: string; links: readonly (readonly [`/admin/${string}`, string])[] }) {
+  const { login, pending } = useDemoLogin();
+  return <Card className="p-4 sm:p-6">
+    <PageSection title={title}>
+      <p>{help}</p>
+      <div className="grid gap-2 sm:grid-cols-2">{links.map(([path, label]) => <Button key={path} type="button" variant="outline" className="min-h-11 w-full"
+        disabled={pending} onClick={() => { void login('owner', path); }}>{label}</Button>)}</div>
+    </PageSection>
+  </Card>;
+}
+/** A gym with ranks: who is ready for a promotion. */
+function RanksStep() {
+  return <StepCard title={t('demo/landing:ranksTitle')} help={t('demo/landing:ranksHelp')} links={[['/admin/ranks', t('demo/landing:ranksOpen')]]} />;
+}
+/** A gym without ranks: class packs and attendance, in place of the ranks step. */
+function PacksStep() {
+  return <StepCard title={t('demo/landing:packsTitle')} help={t('demo/landing:packsHelp')}
+    links={[['/admin/billing/plans', t('demo/landing:packsOpen')], ['/admin/reports', t('demo/landing:attendanceOpen')]]} />;
+}
+
 export function DemoPage() {
   const mode = useDemoMode();
   if (mode === 'sandbox' || mode === 'showcase') return <SandboxLanding />;
@@ -45,19 +73,20 @@ export function DemoPage() {
  * Navigation is a menu link and signing in is a button, as in the demo menu. The demo controls report sign-in failures. */
 function SandboxLanding() {
   const { login, pending } = useDemoLogin(), join = useDemoJoin(), members = useDemoMenu().data?.members ?? [], expires = useDemoExpiry();
-  const showcase = useDemoMode() === 'showcase';
+  const showcase = useDemoMode() === 'showcase', ranks = useDemoRanks();
   return <main id="main-content" className="flex-1 p-4 sm:p-6">
     <Page className="max-w-4xl">
       <div className="rounded-xl border-t-4 border-primary bg-secondary p-5 sm:p-8">
         <PageHeader title={t('demo/landing:title')} description={t(join ? 'demo/landing:intro' : 'demo/landing:introWithoutJoin')} />
         {/* The shared demo's way to a private copy, also in the Demo menu. */}
         {showcase && <div className="mt-4 space-y-3"><p>{t('demo/demo:copyHelp')}</p><CreateCopyButton /></div>}
+        <div className="mt-6 sm:max-w-sm"><SwitchGymType headingId="demo-start-switch" headingClassName="text-base font-semibold" /></div>
       </div>
       <PageSection title={t('demo/landing:rolesTitle')}>
         <div className="grid gap-4 md:grid-cols-3">{roles.map((role) => <Card key={role} className="flex flex-col gap-3 p-4 sm:p-6">
           <span className="w-fit rounded-lg bg-secondary p-3 text-primary"><DemoIcon name={role} /></span>
           <h3 className="text-lg font-semibold">{t(`demo/demo:${role}Label`)}</h3>
-          <p className="flex-1">{t(role === 'student' ? 'demo/landing:studentHelp' : `demo/demo:${role}Help`)}</p>
+          <p className="flex-1">{t(roleHelp(role, ranks))}</p>
           <Button type="button" variant="outline" className="w-full" disabled={pending} onClick={() => { void login(role); }}>{t(`demo/demo:${role}`)}</Button>
         </Card>)}</div>
         {members.length > 0 && <Card className="space-y-3 p-4 sm:p-6">
@@ -77,6 +106,7 @@ function SandboxLanding() {
           </ol>}
         </PageSection>
       </Card>
+      {ranks ? <RanksStep /> : <PacksStep />}
       <Card className="p-4 sm:p-6">
         <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="kiosk" /></span>
         <PageSection title={t('demo/landing:kioskTitle')}>

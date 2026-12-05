@@ -241,7 +241,9 @@ sign in), or remove both variables and restart; people then sign in another way.
 | `DEMO_MODE` | `false` | `true` turns on sandbox gyms for visitors (multi-gym only). See `apps/server/src/demo/README.md`. |
 | `DEMO_DOMAIN` | none | Demo mode: the domain sandboxes are created under. |
 | `DEMO_MAX_SANDBOXES` | `50` | Demo mode: the most sandboxes that may exist at once. |
-| `DEMO_POOL_SIZE` | `5` | Demo mode: preseeded gyms to keep ready (0 through `DEMO_MAX_SANDBOXES - 3`). Startup leaves three slots for the showcase, its replacement and a private copy. Pool and showcase count toward the cap; one install job seeds at a time. |
+| `DEMO_POOL_SIZE` | `5` | Demo mode: preseeded gyms of the default flavour to keep ready (0 through `DEMO_MAX_SANDBOXES - 3` with one flavour). Startup leaves three slots for the showcase, its replacement and a private copy. Pool and showcase count toward the cap; one install job seeds at a time. |
+| `DEMO_FLAVOURS` | `bjj` | Demo mode: the kinds of sample gym to run, comma-separated flavour ids (`apps/server/src/demo/seed/flavours/`), the default first. Each keeps its own pool and showcase: the default's at `showcase.<DEMO_DOMAIN>`, each other's at `showcase-<id>.<DEMO_DOMAIN>`. Empty means `bjj` alone. An unknown or repeated id stops the app at start, with the list of flavours. With several, the pools, two slots per flavour (its showcase and replacement) and one private copy must fit in `DEMO_MAX_SANDBOXES`, or the app stops at start and prints the numbers. |
+| `DEMO_FLAVOUR_POOL_SIZE` | `2` | Demo mode: preseeded gyms to keep ready for each flavour after the first in `DEMO_FLAVOURS`. |
 | `DEMO_IDLE_HOURS` | `2` | Demo mode: private copy idle lifetime, greater than 0 through 24 hours. Activity is persisted at most every five minutes, with a hard 24-hour limit after allocation. |
 | `DEMO_STRIPE_TEST_KEY` | unset | Demo mode: a Stripe test-mode key shared by sandboxes. Live keys are refused. |
 | `DEMO_STRIPE_WEBHOOK_SECRET` | unset | Demo mode: the signing secret (`whsec_…`) of that account's webhook endpoint. Required with `DEMO_STRIPE_TEST_KEY`. |

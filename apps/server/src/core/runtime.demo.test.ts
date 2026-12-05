@@ -28,10 +28,10 @@ it('serves the demo entry and creates sandboxes before tenant resolution, with s
   const sandbox = app.sandbox;
   const discovery = await app.runtime.app.request(origin + '/api/demo');
   expect(discovery.status).toBe(200);
-  expect(await discovery.json()).toEqual({ data: { mode: 'entry', showcase: expect.stringContaining('https://showcase.demo.example.test/demo#kioskToken=') } });
+  expect(await discovery.json()).toEqual({ data: { mode: 'entry', showcase: expect.stringContaining('https://showcase.demo.example.test/demo#kioskToken='), flavour: 'bjj' } });
   const status = await app.runtime.app.request(sandbox.origin + '/api/demo', { headers: app.headers(sandbox) });
   expect(status.status).toBe(200);
-  expect(await status.json()).toEqual({ data: { mode: 'sandbox', expiresAt: expect.any(String), join: false } });
+  expect(await status.json()).toEqual({ data: { mode: 'sandbox', expiresAt: expect.any(String), join: false, flavour: 'bjj' } });
   expect((await app.runtime.app.request('https://unknown.example.test/api/demo')).status).toBe(404);
   expect((await app.post('/api/setup/owner', {}, sandbox.origin)).status).toBe(404);
   expect((await app.runtime.app.request(sandbox.origin + '/api/setup', { headers: app.headers(sandbox) })).status).toBe(404);

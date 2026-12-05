@@ -6,11 +6,13 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { localDate, startOfWeek } from '@plaingym/shared/time';
 import { demoCopyRequest, idSchema, type DemoRole } from '@plaingym/shared/contracts';
 import type { DemoService } from './service.js';
-import { logError } from '../core/log.js';
+import { logError, logWarn } from '../core/log.js';
 import { gymsWithLiveJobs } from '../infra/jobs/postgres.js';
-import { requireDemo, sandboxSettings, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
+import { chosenFlavour, enabledFlavours, flavourPoolSize, installFlavour, requireDemo, sandboxFlavourId, sandboxSettings, showcaseHostnameOf,
+  storedFlavour, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
 import { demoText } from './queries.js';
 import { topUpBoardCheckIns } from './seed/displays.js';
+import { defaultFlavourId, demoFlavours } from './seed/flavours/index.js';
 
 const day = 86_400_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -32,7 +34,14 @@ export function createDemoPool(options: {
     try { await topUp(gymId); }
     catch (error) { logError('demo.top_up_failed', { gymId }, error); }
   }
-  const showcaseHostname = `showcase.${options.config.domain}`;
+  /** Each flavour keeps its own pool and showcase; a ticket, a ready gym and a showcase only ever pair within one flavour. */
+  const flavours = enabledFlavours(options.config), defaultFlavour = installFlavour(options.config);
+  const showcaseHostname = showcaseHostnameOf(options.config, defaultFlavour);
+  /** Each flavour's showcase host, and the flavour it shows. */
+  const showcaseHostnames: ReadonlyMap<string, string> = new Map(flavours.map(flavour => [showcaseHostnameOf(options.config, flavour), flavour]));
+  const flavourOf = (gym: Pick<Gym, 'settings'>) => sandboxFlavourId(sandboxSettings(gym.settings) ?? {});
+  /** The flavour a gym's name says, for a gym reserved before its flavour was stored; the seed's default when none has that name. */
+  const flavourNamed = (name: string) => [...demoFlavours.values()].find(flavour => flavour.gymName === name)?.id ?? defaultFlavourId;
   let wake: () => Promise<void> = async () => {};
   let checkpoint: (recovery: SeedRecovery) => Promise<void> = async () => {};
   let recoveryFor: (ticketHash: string) => Promise<SeedRecovery | undefined> = async () => undefined;
@@ -56,6 +65,56 @@ export function createDemoPool(options: {
       return next;
     });
   }
+  /** Retires a pool gym, an unseeded ticket or a showcase now; the expiry pass deletes it. A showcase gives up its host in the same step. */
+  async function retire(gymId: string, now: Date): Promise<boolean> {
+    const [gym] = await system(tx => tx.select().from(gyms).where(eq(gyms.id, gymId)));
+    if (sandboxSettings(gym?.settings)?.kind !== 'showcase') {
+      let retired = false;
+      await update(gymId, demo => {
+        if (demo.allocationPending || !(demo.kind === 'pool' || (demo.kind === 'queued' && !demo.ready))) return demo;
+        retired = true;
+        return { ...demo, kind: 'retired', expiresAt: now.toISOString() };
+      });
+      return retired;
+    }
+    return system(async tx => {
+      const [old] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
+      const demo = sandboxSettings(old?.settings);
+      if (!old || demo?.kind !== 'showcase') return false;
+      await tx.update(gymDomains).set({ hostname: `retired-${old.id}.${options.config.domain}` }).where(and(eq(gymDomains.gymId, old.id), eq(gymDomains.kind, 'default')));
+      await tx.update(gyms).set({ settings: { ...settingsOf(old), demo: { ...demo, kind: 'retired', expiresAt: now.toISOString() } } }).where(eq(gyms.id, old.id));
+      return true;
+    });
+  }
+  /**
+   * Makes a ready pool gym its flavour's showcase on the flavour's host, retiring the showcase it replaces in the same
+   * transaction, so the host always names one gym of that flavour. A showcase of another flavour still on the host (the
+   * install's default flavour changed) is retired in that step too.
+   */
+  async function promote(next: Gym, showcase: Gym | undefined, hostname: string, now: Date): Promise<boolean> {
+    // Before the swap: from then on the gym is the showcase, which nothing writes.
+    await freshen(next.id);
+    return system(async tx => {
+      const [holder] = await tx.select({ gymId: gymDomains.gymId }).from(gymDomains).where(eq(gymDomains.hostname, hostname));
+      const ids = [...new Set([next.id, ...(showcase ? [showcase.id] : []), ...(holder ? [holder.gymId] : [])])];
+      const locked = await tx.select().from(gyms).where(inArray(gyms.id, ids)).orderBy(asc(gyms.id)).for('update');
+      const candidate = locked.find(gym => gym.id === next.id);
+      const flavour = showcaseHostnames.get(hostname);
+      if (!candidate || candidate.status !== 'active' || sandboxSettings(candidate.settings)?.kind !== 'pool'
+        || !sandboxSettings(candidate.settings)?.ready || flavourOf(candidate) !== flavour) return false;
+      if (showcase && !locked.some(gym => gym.id === showcase.id)) return false;
+      const replaced = locked.filter(gym => gym.id !== next.id && (gym.id === showcase?.id || gym.id === holder?.gymId));
+      // Only showcases give up a host here; anything else holding it stops the swap.
+      if (replaced.some(gym => sandboxSettings(gym.settings)?.kind !== 'showcase')) return false;
+      for (const old of replaced) {
+        await tx.update(gymDomains).set({ hostname: `retired-${old.id}.${options.config.domain}` }).where(and(eq(gymDomains.gymId, old.id), eq(gymDomains.kind, 'default')));
+        await tx.update(gyms).set({ settings: { ...settingsOf(old), demo: { ...sandboxSettings(old.settings)!, kind: 'retired', expiresAt: now.toISOString() } } }).where(eq(gyms.id, old.id));
+      }
+      await tx.update(gymDomains).set({ hostname }).where(and(eq(gymDomains.gymId, next.id), eq(gymDomains.kind, 'default')));
+      await tx.update(gyms).set({ settings: { ...settingsOf(candidate), demo: { ...sandboxSettings(candidate.settings)!, kind: 'showcase', promotedAt: now.toISOString(), expiresAt: new Date(now.getTime() + day).toISOString() } } }).where(eq(gyms.id, next.id));
+      return true;
+    });
+  }
   async function completed(gym: Gym, ticket: string) {
     const demo = sandboxSettings(gym?.settings);
     if (!gym || !demo || demo.ticketHash !== hash(ticket) || !demo.ready || demo.kind !== 'private'
@@ -64,7 +123,7 @@ export function createDemoPool(options: {
     const [domain] = await system(tx => tx.select().from(gymDomains).where(and(eq(gymDomains.gymId, gymId), eq(gymDomains.kind, 'default'))));
     if (!domain) throw new AppError('not_found', 'Not found');
     return { gymId, origin: `https://${domain.hostname}`, expiresAt: demo.expiresAt,
-      kioskToken: options.service.kioskTokenFor(gymId), handoffToken: copyToken(ticket) };
+      kioskToken: options.service.kioskTokenFor(gymId), handoffToken: copyToken(ticket), flavour: sandboxFlavourId(demo) };
   }
   function assigned(demo: SandboxSettings, ticketHash: string, input: { role: DemoRole; page: string }, now: Date): SandboxSettings {
     return { ...demo, kind: 'private', allocatedAt: now.toISOString(), lastActivityAt: now.toISOString(), expiresAt: idleExpiry(now),
@@ -90,8 +149,9 @@ export function createDemoPool(options: {
   /** All allocators lock the same pool/queue rows in ID order, and select tickets in arrival order.
    * `exclude` names gyms with live jobs: refill must not claim them or jump an older ticket blocked by one.
    * Only system lifecycle metadata moves between gyms; seeded gym-owned data never moves.
+   * Each flavour is its own line: a ticket takes only a ready gym of its own flavour, and waits only behind its flavour's older tickets.
    */
-  async function allocateReady(visitor?: { ticket: string; input: { role: DemoRole; page: string } },
+  async function allocateReady(visitor?: { ticket: string; input: { role: DemoRole; page: string }; flavour: string },
     exclude?: ReadonlySet<string>) {
     const allocated = await system(async tx => {
       const locked = await tx.select().from(gyms).where(inArray(demoText('kind'), ['pool', 'queued']))
@@ -111,11 +171,17 @@ export function createDemoPool(options: {
           .where(eq(gyms.id, row.id)).returning();
         Object.assign(row, saved!);
       }
+      // The flavours with an older ticket left waiting: a newer ticket of the same flavour would jump it.
+      const blocked = new Set<string>();
       for (const reservation of waiting) {
+        const flavour = flavourOf(reservation);
+        if (blocked.has(flavour)) continue;
         // A busy older ticket keeps its place: serving a newer ticket would jump the queue.
-        if (exclude?.has(reservation.id)) break;
-        const candidate = ready.shift() ?? (sandboxSettings(reservation.settings)?.ready ? reservation : undefined);
-        if (!candidate) break;
+        if (exclude?.has(reservation.id)) { blocked.add(flavour); continue; }
+        const index = ready.findIndex(row => flavourOf(row) === flavour);
+        const candidate = (index >= 0 ? ready.splice(index, 1)[0] : undefined)
+          ?? (sandboxSettings(reservation.settings)?.ready ? reservation : undefined);
+        if (!candidate) { blocked.add(flavour); continue; }
         const ticket = sandboxSettings(reservation.settings)!;
         if (candidate.id !== reservation.id) {
           const cleared = { ...ticket, kind: 'pool' as const };
@@ -131,9 +197,9 @@ export function createDemoPool(options: {
         changes.push(candidate);
       }
       let own: Gym | undefined;
-      // A new arrival can only take a remaining pool gym after every older live ticket was served.
-      if (visitor && changes.length === waiting.length) {
-        const candidate = ready.find(row => sandboxSettings(row.settings)?.kind === 'pool');
+      // A new arrival can only take a remaining pool gym after every older live ticket of its flavour was served.
+      if (visitor && !blocked.has(visitor.flavour)) {
+        const candidate = ready.find(row => sandboxSettings(row.settings)?.kind === 'pool' && flavourOf(row) === visitor.flavour);
         if (candidate) {
           const demo = { ...sandboxSettings(candidate.settings)!, kind: 'queued' as const, allocationPending: true,
             ticketHash: hash(visitor.ticket), ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
@@ -173,14 +239,16 @@ export function createDemoPool(options: {
     if (!row || !demo || !demo.ticketExpiresAt || Date.parse(demo.ticketExpiresAt) <= now) throw new AppError('not_found', 'Not found');
     if (demo.ready && demo.kind === 'private') return completed(row, ticket);
     const waiting = await system(tx => tx.select({ id: gyms.id, createdAt: gyms.createdAt, order: demoText('ticketOrder'),
-      ready: demoText('ready'), started: demoText('seedStartedAt') }).from(gyms)
+      ready: demoText('ready'), started: demoText('seedStartedAt'), flavour: demoText('flavour') }).from(gyms)
       .where(and(eq(gyms.status, 'active'), gt(demoText('expiresAt'), new Date(now).toISOString()), or(
         and(eq(demoText('kind'), 'queued'), gt(demoText('ticketExpiresAt'), new Date(now).toISOString())),
         and(eq(demoText('kind'), 'pool'), eq(demoText('ready'), 'false')))))
       .orderBy(asc(gyms.createdAt), asc(gyms.id)));
     waiting.sort((a, b) => (a.order ?? `${a.createdAt.toISOString()}:${a.id}`).localeCompare(b.order ?? `${b.createdAt.toISOString()}:${b.id}`));
     if (!waiting.some(gym => gym.started && gym.ready === 'false')) await wake();
-    return { pending: true as const, ticket, position: Math.max(1, waiting.findIndex(gym => gym.id === row.id) + 1), retryAfterSeconds: 2 as const };
+    // The place in line counts only the ticket's own flavour: other flavours' tickets wait for other gyms.
+    const line = waiting.filter(gym => sandboxFlavourId({ flavour: gym.flavour ?? undefined }) === flavourOf(row));
+    return { pending: true as const, ticket, position: Math.max(1, line.findIndex(gym => gym.id === row.id) + 1), retryAfterSeconds: 2 as const };
   }
   async function recoverSeed(payload: unknown) {
     requireDemo(options.config);
@@ -209,23 +277,41 @@ export function createDemoPool(options: {
     if (recoveryDemo.ticketHash && rows.some(gym => gym.id !== gymId && sandboxSettings(gym.settings)?.ticketHash === recoveryDemo.ticketHash)) return;
     await options.service.reserve(recoveryDemo.kind, { gymId, demo: recoveryDemo });
   }
+  /** Each running flavour's showcase address, for the flavours whose showcase is ready on its own host. */
+  async function showcases(): Promise<ReadonlyMap<string, string>> {
+    // The active showcase remains available past its replacement deadline until the swap commits.
+    const rows = await system(tx => tx.select({ id: gyms.id, settings: gyms.settings, hostname: gymDomains.hostname }).from(gyms)
+      .innerJoin(gymDomains, and(eq(gymDomains.gymId, gyms.id), eq(gymDomains.kind, 'default')))
+      .where(and(eq(gyms.status, 'active'), eq(demoText('kind'), 'showcase'), eq(demoText('ready'), 'true')))
+      .orderBy(asc(gyms.createdAt), asc(gyms.id)));
+    const found = new Map<string, string>();
+    for (const row of rows) {
+      // Only a gym of the flavour, on that flavour's own host: a showcase never serves another flavour's gym.
+      const flavour = showcaseHostnames.get(row.hostname);
+      if (flavour && flavour === flavourOf(row) && !found.has(flavour))
+        found.set(flavour, `https://${row.hostname}/demo#kioskToken=${options.service.kioskTokenFor(row.id)}`);
+    }
+    return found;
+  }
   return {
-    showcaseHostname, progress, recoverSeed,
+    showcaseHostname, showcaseHostnames, flavours, defaultFlavour, progress, recoverSeed,
     setWake(callback: () => Promise<void>) { wake = callback; },
     setRecoveryCheckpoint(callback: (recovery: SeedRecovery) => Promise<void>) { checkpoint = callback; },
     setRecoveryLookup(callback: (ticketHash: string) => Promise<SeedRecovery | undefined>) { recoveryFor = callback; },
-    async showcase() {
-      // The active showcase remains available past its replacement deadline until the swap commits.
-      const [gym] = await system(tx => tx.select({ id: gyms.id }).from(gyms)
-        .where(and(eq(gyms.status, 'active'), eq(demoText('kind'), 'showcase'), eq(demoText('ready'), 'true'))).limit(1));
-      return gym ? `https://${showcaseHostname}/demo#kioskToken=${options.service.kioskTokenFor(gym.id)}` : undefined;
+    /** The flavour's showcase address (the install's default flavour without one), or none while it is starting. */
+    async showcase(flavour = defaultFlavour) {
+      return (await showcases()).get(flavour);
     },
-    async request(body: unknown) {
+    showcases,
+    /** A private copy of the named flavour, else of the showcase it was asked from (`hostFlavour`), else of the default.
+     * A flavour the install doesn't run gets the default, as a link naming one does. */
+    async request(body: unknown, hostFlavour?: string) {
       requireDemo(options.config);
-      const input = demoCopyRequest.parse(body), ticket = randomBytes(32).toString('base64url'), now = options.clock.now();
-      const { gym } = await allocateReady({ ticket, input });
+      const parsed = demoCopyRequest.parse(body), ticket = randomBytes(32).toString('base64url'), now = options.clock.now();
+      const input = { role: parsed.role, page: parsed.page }, flavour = chosenFlavour(options.config, parsed.flavour ?? hostFlavour);
+      const { gym } = await allocateReady({ ticket, input, flavour });
       if (gym) { await wake(); return completed(gym, ticket); }
-      const reservation = await options.service.reserve('queued');
+      const reservation = await options.service.reserve('queued', undefined, storedFlavour(flavour));
       await update(reservation.gymId, (demo, gym) => ({ ...demo, kind: 'queued', ticketHash: hash(ticket), copy: input, ticketOrder: queueOrder(gym),
         ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), handoffHash: hash(copyToken(ticket)) }));
       return progress(ticket);
@@ -233,7 +319,7 @@ export function createDemoPool(options: {
     /** Called only by an install job: the job worker serializes the null-gym lane across processes and renews its lease. */
     async refill() {
       requireDemo(options.config);
-      const cleanupFailed = new Set<string>();
+      const cleanupFailed = new Set<string>(), passedOver = new Set<string>();
       // A gym with a live lease waits for the next refill, so one long job cannot hold up the others.
       // Leave every busy gym untouched for this run: never expire, seed or promote work beneath a running job.
       const busy = await gymsWithLiveJobs({ clock: options.clock, system });
@@ -255,8 +341,25 @@ export function createDemoPool(options: {
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }
           continue;
         }
+        // A gym of a flavour the install no longer runs, or that no code knows, is retired: a pool gym or showcase
+        // the install doesn't want, or a visitor's copy that can't be seeded. A queued copy of a known flavour still seeds.
+        const unwanted = rows.find(gym => {
+          const demo = sandboxSettings(gym.settings);
+          if (!demo || cleanupFailed.has(gym.id) || demo.allocationPending) return false;
+          const flavour = sandboxFlavourId(demo);
+          return (demo.kind === 'pool' || demo.kind === 'showcase') ? !flavours.includes(flavour)
+            : demo.kind === 'queued' && !demo.ready && !demoFlavours.has(flavour);
+        });
+        if (unwanted) {
+          try {
+            if (await retire(unwanted.id, now)) logWarn('demo.flavour_retired', { gymId: unwanted.id, flavour: flavourOf(unwanted) });
+            else cleanupFailed.add(unwanted.id);
+          } catch (error) { cleanupFailed.add(unwanted.id); logError('demo.cleanup_failed', { gymId: unwanted.id }, error); }
+          continue;
+        }
         const orphan = rows.find(gym => !sandboxSettings(gym.settings) && /^demo-(?:reservation|replacement)\.[0-9a-f-]{36}@example[.]invalid$/.test(String(settingsOf(gym).bootstrapOwnerEmail ?? '')));
-        if (orphan) { await options.service.recover(orphan.id, 'pool'); continue; }
+        // An orphan was named after its flavour before the reservation could store it; its name recovers it.
+        if (orphan) { await options.service.recover(orphan.id, 'pool', undefined, storedFlavour(flavourNamed(orphan.name))); continue; }
         const claimed = rows.find(gym => !cleanupFailed.has(gym.id) && sandboxSettings(gym.settings)?.allocationPending);
         if (claimed) {
           await finishAllocation(claimed);
@@ -274,6 +377,7 @@ export function createDemoPool(options: {
           const previous = sandboxSettings(waiting.settings)!;
           // An already-prepared ticket can still be waiting behind a busy older ticket.
           // The busy set lasts for this refill, so another allocation attempt cannot advance it.
+          // Every flavour's pool and showcase work waits for the next refill too.
           if (previous.ready) return;
           if (previous.seedStartedAt) {
             // A previous lease ended mid-seed. Seed steps aren't repeatable: discard the partial gym.
@@ -286,57 +390,55 @@ export function createDemoPool(options: {
           await options.service.prepare(waiting.id);
           continue;
         }
-        const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase');
-        const shownSince = showcase && new Date(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt);
-        // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready. A new week
-        // replaces it too: the leaderboard counts only the current week, and the read-only showcase gains no check-ins.
-        const replace = !showcase || outdated(showcase) || now.getTime() - shownSince!.getTime() >= day
-          || weekOf(shownSince!, showcase.timezone) !== weekOf(now, showcase.timezone);
-        const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool');
-        // Outdated pool gyms don't count toward the pool size and never become the showcase.
-        const current = pool.filter(gym => !outdated(gym));
-        const next = current.find(gym => !busy.has(gym.id) && sandboxSettings(gym.settings)?.ready);
-        if (replace && next && (!showcase || !busy.has(showcase.id))) {
-          // Before the swap: from then on the gym is the showcase, which nothing writes.
-          await freshen(next.id);
-          await system(async tx => {
-            const locked = await tx.select().from(gyms).where(inArray(gyms.id, showcase ? [showcase.id, next.id] : [next.id])).orderBy(asc(gyms.id)).for('update');
-            const candidate = locked.find(gym => gym.id === next.id);
-            if (!candidate || candidate.status !== 'active' || sandboxSettings(candidate.settings)?.kind !== 'pool'
-              || !sandboxSettings(candidate.settings)?.ready) return;
-            if (showcase) {
-              const old = locked.find(gym => gym.id === showcase.id);
-              if (!old || sandboxSettings(old.settings)?.kind !== 'showcase') return;
-              await tx.update(gymDomains).set({ hostname: `retired-${old.id}.${options.config.domain}` }).where(and(eq(gymDomains.gymId, old.id), eq(gymDomains.kind, 'default')));
-              await tx.update(gyms).set({ settings: { ...settingsOf(old), demo: { ...sandboxSettings(old.settings)!, kind: 'retired', expiresAt: now.toISOString() } } }).where(eq(gyms.id, old.id));
-            }
-            await tx.update(gymDomains).set({ hostname: showcaseHostname }).where(and(eq(gymDomains.gymId, next.id), eq(gymDomains.kind, 'default')));
-            await tx.update(gyms).set({ settings: { ...settingsOf(candidate), demo: { ...sandboxSettings(candidate.settings)!, kind: 'showcase', promotedAt: now.toISOString(), expiresAt: new Date(now.getTime() + day).toISOString() } } }).where(eq(gyms.id, next.id));
-          });
-          continue;
-        }
+        // Each flavour's showcase and pool, the default first. A flavour that has neither a showcase nor a gym on the way
+        // gets one before any pool fills, so every flavour's showcase starts within the first few seeds.
+        const showcaseIds = inventory.filter(gym => sandboxSettings(gym.settings)?.kind === 'showcase').map(gym => gym.id);
+        const hosts = new Map(showcaseIds.length ? (await system(tx => tx.select({ gymId: gymDomains.gymId, hostname: gymDomains.hostname }).from(gymDomains)
+          .where(and(inArray(gymDomains.gymId, showcaseIds), eq(gymDomains.kind, 'default'))))).map(row => [row.gymId, row.hostname]) : []);
+        const plans = flavours.map(flavour => {
+          const hostname = showcaseHostnameOf(options.config, flavour);
+          const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase' && flavourOf(gym) === flavour);
+          const shownSince = showcase && new Date(sandboxSettings(showcase.settings)!.promotedAt ?? sandboxSettings(showcase.settings)!.seededAt ?? showcase.createdAt);
+          // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready. A new week
+          // replaces it too: the leaderboard counts only the current week, and the read-only showcase gains no check-ins.
+          // A showcase off its flavour's host (the install's default flavour changed) moves to a gym on the right one.
+          const replace = !showcase || outdated(showcase) || now.getTime() - shownSince!.getTime() >= day
+            || weekOf(shownSince!, showcase.timezone) !== weekOf(now, showcase.timezone) || hosts.get(showcase.id) !== hostname;
+          const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool' && flavourOf(gym) === flavour);
+          // Outdated pool gyms don't count toward the pool size and never become the showcase.
+          const current = pool.filter(gym => !outdated(gym));
+          const next = current.find(gym => !busy.has(gym.id) && !passedOver.has(gym.id) && sandboxSettings(gym.settings)?.ready);
+          const old = pool.find(gym => outdated(gym) && !busy.has(gym.id) && !cleanupFailed.has(gym.id));
+          return { flavour, hostname, showcase, replace, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
+        });
+        const swap = plans.find(plan => plan.replace && plan.next && (!plan.showcase || !busy.has(plan.showcase.id)));
+        // A gym the swap passed over (claimed meanwhile, or its host held by a gym that isn't a showcase) isn't tried again this run.
+        if (swap) { if (!await promote(swap.next!, swap.showcase, swap.hostname, now)) passedOver.add(swap.next!.id); continue; }
         // Retire an outdated pool gym once current ones fill the pool, or when the cap leaves no room for a current one.
         // The expiry pass above deletes it. A visitor's claim since the read leaves the gym as it is.
-        const old = pool.find(gym => outdated(gym) && !busy.has(gym.id) && !cleanupFailed.has(gym.id));
-        const retireOld = async () => {
+        const retireOld = async (old: Gym) => {
           let retired = false;
-          await update(old!.id, demo => {
+          await update(old.id, demo => {
             if (demo.kind !== 'pool' || !demo.ready || demo.allocationPending) return demo;
             retired = true;
             return { ...demo, kind: 'retired', expiresAt: now.toISOString() };
           });
-          if (!retired) cleanupFailed.add(old!.id);
+          if (!retired) cleanupFailed.add(old.id);
         };
-        const full = current.length >= (options.config.poolSize ?? 5);
-        if (old && full) { await retireOld(); continue; }
+        const overdue = plans.find(plan => plan.old && plan.full);
+        if (overdue) { await retireOld(overdue.old!); continue; }
         // Every pool reservation counts toward capacity, including one still waiting to be seeded.
         // Even a zero-sized pool needs one reservation when the showcase is due for replacement.
-        if (full && (current.length > 0 || !replace)) return;
-        try { await options.service.reserve('pool'); }
+        const wanted = (plan: typeof plans[number]) => !plan.full || (plan.current.length === 0 && plan.replace);
+        const fill = plans.find(plan => !plan.showcase && plan.current.length === 0) ?? plans.find(wanted);
+        if (!fill) return;
+        try { await options.service.reserve('pool', undefined, storedFlavour(fill.flavour)); }
         catch (error) {
           if (!(error instanceof AppError) || error.code !== 'rate_limited') throw error;
+          // Any flavour's outdated pool gym makes room: it never becomes a showcase, and its own flavour may not be filling.
+          const old = fill.old ?? plans.find(plan => plan.old)?.old;
           if (!old) return;
-          await retireOld();
+          await retireOld(old);
         }
       }
     },

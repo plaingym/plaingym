@@ -110,7 +110,7 @@ describe('demo runtime discovery', () => {
   it('serves entry without a tenant or session', async () => {
     const response = await get(demoOrigin);
     expect(response.status).toBe(200);
-    expect(demoEntryResponse.parse(await response.json())).toEqual({ data: { mode: 'entry' } });
+    expect(demoEntryResponse.parse(await response.json())).toEqual({ data: { mode: 'entry', flavour: 'bjj' } });
   });
   it('uses the configured source URL on the demo entry page and the source redirect', async () => {
     const landing = await get(demoOrigin, '/');
@@ -143,7 +143,7 @@ describe('demo runtime discovery', () => {
     const response = await get('https://' + hostname);
     expect(response.status).toBe(scenario.expected);
     if (scenario.expected === 200)
-      expect(demoEntryResponse.parse(await response.json())).toEqual({ data: { mode: 'sandbox', expiresAt, join: false } });
+      expect(demoEntryResponse.parse(await response.json())).toEqual({ data: { mode: 'sandbox', expiresAt, join: false, flavour: 'bjj' } });
   });
 
   it('rejects ordinary gyms and unknown hosts rather than advertising a sandbox', async () => {
@@ -186,9 +186,9 @@ describe('demo runtime discovery with sandbox billing configured', () => {
     await factory('gyms', gymId, { settings: { demo: { sandbox: true, ready: true, expiresAt } } });
     await factory('gymDomains', gymId, { hostname, verifiedAt: new Date() });
     const response = await get('https://' + hostname), text = await response.text();
-    expect(demoEntryResponse.parse(JSON.parse(text))).toEqual({ data: { mode: 'sandbox', expiresAt, join: false } });
+    expect(demoEntryResponse.parse(JSON.parse(text))).toEqual({ data: { mode: 'sandbox', expiresAt, join: false, flavour: 'bjj' } });
     expect(text).not.toMatch(/rk_test|whsec_|discovery"/);
-    expect(await (await get(demoOrigin)).json()).toEqual({ data: { mode: 'entry' } });
+    expect(await (await get(demoOrigin)).json()).toEqual({ data: { mode: 'entry', flavour: 'bjj' } });
     expect(await (await get('https://' + hostname, '/api/demo/status')).json()).toEqual({ data: { expiresAt } });
   });
 });

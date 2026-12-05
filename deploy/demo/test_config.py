@@ -90,6 +90,22 @@ class PreflightTests(unittest.TestCase):
         for maximum, pool in (("8", "6"), ("6", "5"), ("2", "0")):
             with self.subTest(maximum=maximum, pool=pool), self.assertRaises(ValueError):
                 config.validate({**inputs(), "DEMO_MAX_SANDBOXES": maximum, "DEMO_POOL_SIZE": pool})
+        # Naming only one flavour, or none, is the same check.
+        for flavours in ("", "bjj"):
+            config.validate({**inputs(), "DEMO_FLAVOURS": flavours, "DEMO_MAX_SANDBOXES": "8", "DEMO_POOL_SIZE": "5"})
+
+    def test_flavours_need_their_pools_two_slots_each_and_one_copy_like_the_app_boot_check(self):
+        # 5 + 2 × 2 pool gyms, 3 × 2 showcase slots and one copy: 16.
+        flavours = {**inputs(), "DEMO_FLAVOURS": "bjj,judo,karate"}
+        config.validate({**flavours, "DEMO_MAX_SANDBOXES": "16"})
+        config.validate({**flavours, "DEMO_MAX_SANDBOXES": "13", "DEMO_FLAVOUR_POOL_SIZE": "0"})
+        with self.assertRaisesRegex(ValueError, r"3 flavour\(s\) need 16 sandboxes .* DEMO_MAX_SANDBOXES is 15"):
+            config.validate({**flavours, "DEMO_MAX_SANDBOXES": "15"})
+        for key, value in (("DEMO_FLAVOURS", "bjj,BJJ"), ("DEMO_FLAVOURS", "bjj,,judo"), ("DEMO_FLAVOURS", "bjj,judo,bjj"),
+                           ("DEMO_FLAVOURS", "bjj;judo"), ("DEMO_FLAVOURS", "$FLAVOUR"), ("DEMO_FLAVOUR_POOL_SIZE", "-1"),
+                           ("DEMO_FLAVOUR_POOL_SIZE", "1.5")):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                config.validate({**flavours, key: value})
 
     def test_validation_rejects_interpolation_live_test_domains_and_unpinned_images(self):
         config.validate(inputs())

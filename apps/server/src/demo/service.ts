@@ -7,7 +7,7 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { isReserveGymConflict, reserveGym, reserveGymConflict } from '../core/tenancy-bootstrap.js';
 import { logError } from '../core/log.js';
 import type { GymDeleteService } from '../areas/settings/gym-delete.js';
-import { requireDemo, sandboxSettings, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
+import { requireDemo, sandboxFlavourId, sandboxSettings, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
 import type { DemoLoginTarget } from '@plaingym/shared/contracts';
 import type { JoinService } from '../public/pages/join.service.js';
 import { currentDemoGym } from './request.js';
@@ -38,17 +38,17 @@ export function createDemoService(options: {
     if (!gym || gym.status !== 'active' || !settings?.ready || (settings.kind !== 'showcase' && Date.parse(settings.expiresAt) <= options.clock.now().getTime()))
       throw new AppError('not_found', 'Not found');
     if (settings.kind === 'pool' || settings.kind === 'queued' || settings.kind === 'retired') throw new AppError('not_found', 'Not found');
-    return { expiresAt: settings.expiresAt };
+    return { expiresAt: settings.expiresAt, flavour: sandboxFlavourId(settings) };
   }
   /** Discovery: `live` plus whether the join page would take a member now. Only this runs the readiness queries. */
   async function status(gymId: string) {
-    const { expiresAt } = await live(gymId);
+    const { expiresAt, flavour } = await live(gymId);
     let join = false;
     if (joinReadiness) {
       try { await joinReadiness.ready(gymId); join = true; }
       catch (error) { if (!(error instanceof AppError) || error.code !== 'unavailable') throw error; }
     }
-    return { expiresAt, join };
+    return { expiresAt, join, flavour };
   }
   /** A new sandbox of this flavour; without one, a replacement keeps the flavour of the gym it replaces. */
   async function reserve(kind?: SandboxSettings['kind'], replacement?: SeedRecovery, flavourId?: string) {
@@ -140,8 +140,9 @@ export function createDemoService(options: {
     status, live, reserve, recover, prepare, kioskTokenFor, seedRevision: options.seedRevision,
     /** Integration supplies the same service that serves /join, after composing its dependencies. */
     setJoinReadiness(service: Pick<JoinService, 'ready'>) { joinReadiness = service; },
-    async create() {
-      const sandbox = await reserve(), { gymId } = sandbox;
+    /** A ready private sandbox of the flavour (an install without the pool). */
+    async create(flavourId?: string) {
+      const sandbox = await reserve(undefined, undefined, flavourId), { gymId } = sandbox;
       try {
         await prepare(gymId);
         return sandbox;

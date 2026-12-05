@@ -31,12 +31,21 @@ Optional settings accepted by the installer and saved in its protected `.env`:
 | Setting | Default | Meaning |
 | :--- | :--- | :--- |
 | `DEMO_MAX_SANDBOXES` | `50` | Total cap including the showcase, ready pool and queued reservations. |
-| `DEMO_POOL_SIZE` | `5` | Gyms seeded ahead, one at a time; 0 through `DEMO_MAX_SANDBOXES - 3`. Empty-pool visitors see their place in line. |
+| `DEMO_POOL_SIZE` | `5` | The default flavour's gyms seeded ahead, one at a time; 0 through `DEMO_MAX_SANDBOXES - 3` with one flavour. Empty-pool visitors see their place in line. |
 | `DEMO_IDLE_HOURS` | `2` | Private copy lifetime without requests; activity is persisted at most every five minutes, with a hard 24-hour limit after allocation. |
+| `DEMO_FLAVOURS` | empty (`bjj`) | The kinds of sample gym the demo runs, comma-separated flavour ids, the default first. Each runs its own pool and showcase. |
+| `DEMO_FLAVOUR_POOL_SIZE` | `2` | Gyms seeded ahead for each flavour after the first. |
 
 Keep settings identical across app processes. The pool-size boot check reserves
 three slots for the showcase, its daily replacement and at least one private copy
-(so the sandbox cap must be at least 3). Failed or interrupted seeds are discarded and replaced with fresh
+(so the sandbox cap must be at least 3). With several flavours, the pools (`DEMO_POOL_SIZE`
+plus `DEMO_FLAVOUR_POOL_SIZE` for each other flavour), two slots per flavour for its showcase and
+replacement, and one private copy must fit in `DEMO_MAX_SANDBOXES`; the installer and the app
+refuse a smaller cap and print the numbers. `bjj,judo,karate` with the defaults needs 16. The installer
+checks the ids' form; the app refuses an id it has no flavour for and lists the ones it has. The
+default flavour's showcase is `showcase.<domain>` and each other flavour's `showcase-<id>.<domain>`,
+both covered by the wildcard certificate. A flavour removed from the list has its pool and showcase
+retired at the next refill; copies already handed out stay until they expire. Failed or interrupted seeds are discarded and replaced with fresh
 gyms; Stripe test rate limits back off before failing a seed. Cleanup checks every
 five minutes and logs individual failures while continuing with other gyms.
 Background discovery polls do not extend a private copy's idle lifetime.

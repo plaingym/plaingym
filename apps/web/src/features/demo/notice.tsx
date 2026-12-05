@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { demoEntryResponse, demoMenuResponse, demoHandoffResponse, type DemoLoginTarget, type DemoRole } from '@plaingym/shared/contracts';
 import { CopyPrompt, CreateCopyButton, inPageLanguage, rememberDemoRole } from './copy.js';
+import { SwitchGymType, useFlavourLink } from './flavours.js';
 import { VisitorLanguageChoice } from '../account/language.js';
 import { useBootstrap } from '../../app/context.js';
 import { Button } from '../../components/ui/button.js';
@@ -218,6 +219,7 @@ const shortTime = (iso: string) => new Date(iso).toLocaleString(displayLocale(),
 export function DemoNotice() {
   const mode = useContext(DemoContext), expires = mode?.mode === 'sandbox' || mode?.mode === 'showcase' ? mode.expiresAt : undefined;
   const { error } = useDemoLogin();
+  useFlavourLink(mode?.mode === 'showcase');
   const { menuOpen, setMenuOpen, cards } = useContext(DemoErrorPlacement);
   // An open menu belongs to this notice: when the sandbox stops being usable it must not
   // open by itself after discovery recovers. Activity moves `expires` later, so its own
@@ -279,6 +281,7 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
       {showcase && <section className={section} aria-labelledby="demo-menu-copy"><h3 id="demo-menu-copy" className={heading}>{t('demo/demo:sharedTitle')}</h3>
         <p className="text-sm">{t('demo/demo:copyHelp')}</p><CreateCopyButton />
       </section>}
+      <SwitchGymType headingId="demo-menu-switch" headingClassName={heading} />
       <section className={section} aria-labelledby="demo-menu-sign-in"><h3 id="demo-menu-sign-in" className={heading}>{t('demo/demo:signInAs')}</h3>
         {error && <Alert variant="error" focusOnReveal>{t('demo/demo:error')}</Alert>}
         <DemoSignInButtons members={menu.data?.members ?? []} />

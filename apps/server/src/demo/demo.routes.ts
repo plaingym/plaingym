@@ -10,7 +10,9 @@ import { clientIp, rateLimit, type ClientIpOptions } from '../core/rate-limit.js
 import { csrf } from '../core/csrf.js';
 import { setPolicy } from '../core/csp.js';
 import { createTenantResolver, type TenancyMode } from '../core/tenancy.js';
-import { demoContracts, demoTestCard, leaderboardStyleSchema } from '@plaingym/shared/contracts';
+import { demoContracts, demoFlavourId, demoTestCard, leaderboardStyleSchema } from '@plaingym/shared/contracts';
+import { demoFlavours } from './seed/flavours/index.js';
+import { storedFlavour } from './config.js';
 import { styledPath } from '../areas/displays/leaderboard.page.js';
 import { createOutboxQuery } from './outbox.js';
 import { demoScreenPath, demoScreens } from './screens.js';
@@ -25,6 +27,11 @@ import { createLandingAssets, type readLandingAsset } from './landing.assets.js'
 import { demoLandingDirectives, demoLandingPage, menuScriptSource } from './landing.page.js';
 import screenshots from './screenshots.json' with { type: 'json' };
 
+// TODO(CCR): move to `@plaingym/shared/contracts` (demo) beside `demoEntryResponse`, shared with `features/demo/flavours.tsx`.
+export const demoFlavoursResponse = z.strictObject({ data: z.strictObject({
+  flavour: demoFlavourId, ranks: z.boolean(),
+  flavours: z.array(z.strictObject({ id: demoFlavourId, showcase: z.url().nullable() })),
+}) });
 const screenshotFiles = new Set(Object.values(screenshots).flatMap(shot => [...shot.light, ...shot.dark]));
 const landingAssets = createLandingAssets();
 /** The start page's leaderboard picture in each theme and pixel density. */
@@ -55,8 +62,12 @@ export function createDemoRoutes(service: DemoService, options: {
   const assets = options.readAsset ? createLandingAssets(options.readAsset) : landingAssets;
   const limiter = rateLimit({ ...options.clientIp, sharedKey: 'demo.create', limit: 3, windowMs: 60 * 60 * 1000, reason: 'demo_copy_limit' });
   const loginLimiter = rateLimit({ ...options.clientIp, sharedKey: 'demo.login', limit: demoLoginRateLimit.max, windowMs: demoLoginRateLimit.window * 1000 });
-  const guard = csrf(c => options.pool && (c.req.header('host') ?? new URL(c.req.url).host) === options.pool.showcaseHostname
-    ? `https://${options.pool.showcaseHostname}` : options.installOrigin), outbox = options.outbox ?? createOutboxQuery();
+  const hostOf = (c: Context) => c.req.header('host') ?? new URL(c.req.url).host;
+  /** The flavour whose showcase this host is, if it is one. */
+  const showcaseFlavour = (c: Context) => options.pool?.showcaseHostnames.get(hostOf(c));
+  /** A flavour a link or request names, when the install runs it; else the install's default. */
+  const chosen = (id: string | undefined) => options.pool ? (id && options.pool.flavours.includes(id) ? id : options.pool.defaultFlavour) : undefined;
+  const guard = csrf(c => showcaseFlavour(c) ? `https://${hostOf(c)}` : options.installOrigin), outbox = options.outbox ?? createOutboxQuery();
   const modeGuard: MiddlewareHandler<RequestEnvironment> = async (_c, next) => { if (options.enabled === false) throw new AppError('not_found', 'Not found'); await next(); };
   const { create, progress, handoff, status, login, menu, signInLink, outbox: list, message, preview, entry } = demoContracts;
   // The configured install host is known before setup creates a gym and after a
@@ -71,24 +82,32 @@ export function createDemoRoutes(service: DemoService, options: {
     return resolveDiscoveryGym(c, next);
   };
   const installHost: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
-    const host = c.req.header('host') ?? new URL(c.req.url).host;
-    if (!isInstallHost(host) && host !== options.pool?.showcaseHostname) throw new AppError('not_found', 'Not found');
+    if (!isInstallHost(hostOf(c)) && !showcaseFlavour(c)) throw new AppError('not_found', 'Not found');
     await next();
   };
+  // The entry host's discovery may name a flavour (`?flavour=`, from a link to the product page): its showcase is offered.
   const discovery = route({ ...entry, middleware: [discoveryHost], responses: { 200: { description: 'Demo discovery', content: { 'application/json': { schema: entry.response } } } } },
     async (c) => {
       c.header('cache-control', 'no-store');
       if (options.enabled === false) return c.json({ data: { mode: 'disabled' as const } }, 200);
-      if (isInstallHost(c.req.header('host') ?? new URL(c.req.url).host))
-        return c.json({ data: { mode: 'entry' as const, ...(options.pool ? { showcase: await options.pool.showcase() } : {}) } }, 200);
-      const host = c.req.header('host') ?? new URL(c.req.url).host;
-      return c.json({ data: { mode: host === options.pool?.showcaseHostname ? 'showcase' as const : 'sandbox' as const, ...await service.status(c.get('context').gym.gymId) } }, 200);
+      if (isInstallHost(hostOf(c))) {
+        const flavour = chosen(c.req.query('flavour'));
+        return c.json({ data: { mode: 'entry' as const, ...(options.pool ? { showcase: await options.pool.showcase(flavour), flavour } : {}) } }, 200);
+      }
+      return c.json({ data: { mode: showcaseFlavour(c) ? 'showcase' as const : 'sandbox' as const, ...await service.status(c.get('context').gym.gymId) } }, 200);
     });
   return [
     route({ ...create, middleware: [modeGuard, installHost, guard, limiter],
       request: { body: { required: true, content: { 'application/json': { schema: create.body } } } },
       responses: { 201: { description: 'Created or queued', content: { 'application/json': { schema: create.response } } } },
-    }, async (c) => { c.header('cache-control', 'no-store'); return c.json({ data: options.pool ? await options.pool.request(c.req.valid('json')) : await service.create() }, 201); }),
+    }, async (c) => {
+      c.header('cache-control', 'no-store');
+      // A copy asked for on a showcase's host is of that showcase's flavour unless the request names one. Without a pool a
+      // flavour the seed doesn't know makes a copy of the seed's default.
+      const flavour = c.req.valid('json').flavour;
+      return c.json({ data: options.pool ? await options.pool.request(c.req.valid('json'), showcaseFlavour(c))
+        : await service.create(flavour && demoFlavours.has(flavour) ? storedFlavour(flavour) : undefined) }, 201);
+    }),
     route({ ...progress, middleware: [modeGuard, installHost], request: { params: progress.params },
       responses: { 200: { description: 'Creation progress', content: { 'application/json': { schema: progress.response } } } },
     }, async c => { c.header('cache-control', 'no-store'); c.header('referrer-policy', 'no-referrer');
@@ -149,6 +168,17 @@ export function createDemoRoutes(service: DemoService, options: {
       c.header('cache-control', 'no-store'); c.header('referrer-policy', 'no-referrer');
       const { screen } = c.req.valid('param'), { style } = c.req.valid('query'), path = await demoScreenPath(gymId, screen, options.scope);
       return c.redirect(screen === 'leaderboard' && style && path.endsWith('/leaderboard') ? styledPath(path, style) : path, 302);
+    }),
+    // The start page's and the Demo menu's Switch gym type: the gym's own flavour, whether it has ranks, and each flavour the
+    // install runs with its showcase's address (none while that showcase is starting). The product page names them all too.
+    route({ method: 'get', path: '/api/demo/flavours', permission: { kind: 'public' }, middleware: [modeGuard],
+      responses: { 200: { description: 'The demo gym types', content: { 'application/json': { schema: demoFlavoursResponse } } } },
+    }, async (c) => {
+      const { flavour } = await service.live(c.get('context').gym.gymId);
+      c.header('cache-control', 'no-store');
+      const showcases = options.pool ? await options.pool.showcases() : new Map<string, string>();
+      return c.json({ data: { flavour, ranks: demoFlavours.get(flavour)?.ranks ?? true,
+        flavours: (options.pool?.flavours ?? [flavour]).map(id => ({ id, showcase: showcases.get(id) ?? null })) } }, 200);
     }),
     // The start page's picture of the leaderboard: the product page's podium screenshot, served on the gym's own host.
     route({ method: 'get', path: '/api/demo/leaderboard-picture/{variant}', permission: { kind: 'public' }, middleware: [modeGuard],
@@ -217,13 +247,18 @@ export function createDemoRoutes(service: DemoService, options: {
           const host = c.req.header('host') ?? new URL(c.req.url).host;
           if (!isInstallHost(host)) return next();
           await authorize({ kind: 'public' })(c, async () => {
-            const [showcase, stylesheet, menuScript] = await Promise.all([options.pool?.showcase(), assets.stylesheet(), assets.menuScript()]);
+            const [showcases, stylesheet, menuScript] = await Promise.all([options.pool?.showcases(), assets.stylesheet(), assets.menuScript()]);
             const menuScriptFile = menuScript?.file;
             c.header('cache-control', 'no-store');
             setPolicy(c, demoLandingDirectives(menuScriptFile ? menuScriptSource(host, menuScriptFile) : undefined));
             const language = visitorLanguage(c);
-            c.res = c.html(withLocale(personLocale(language, {}), () => demoLandingPage(language ? inLanguage(showcase, language) : showcase,
-              options.sourceUrl ?? defaultSourceUrl, { stylesheetFile: stylesheet?.file, menuScriptFile })));
+            const linked = (href: string | undefined) => language ? inLanguage(href, language) : href;
+            // `?flavour=` names the showcase Try the demo opens; the others are offered below it when the install runs several.
+            const flavour = chosen(c.req.query('flavour')), pool = options.pool;
+            const others = pool && pool.flavours.length > 1
+              ? pool.flavours.filter(id => id !== flavour).map(id => ({ id, href: linked(showcases?.get(id)) })) : undefined;
+            c.res = c.html(withLocale(personLocale(language, {}), () => demoLandingPage(linked(flavour ? showcases?.get(flavour) : undefined),
+              options.sourceUrl ?? defaultSourceUrl, { stylesheetFile: stylesheet?.file, menuScriptFile, ...(others ? { flavours: others } : {}) })));
           });
           return c.res;
         });
@@ -233,8 +268,8 @@ export function createDemoRoutes(service: DemoService, options: {
   ];
 }
 /** For the join page's payment steps (`joinStatusPage`'s `testCardHint`): the test card to pay with, only in a sandbox that takes joins. */
-export function joinTestCardHint(service: Pick<DemoService, 'status'>, t: Translator, clock: Clock = defaultClock) {
-  const cache = new Map<string, { until: number; status: ReturnType<DemoService['status']> }>();
+export function joinTestCardHint(service: { status(gymId: string): Promise<{ expiresAt: string; join: boolean }> }, t: Translator, clock: Clock = defaultClock) {
+  const cache = new Map<string, { until: number; status: Promise<{ expiresAt: string; join: boolean }> }>();
   return async (gymId: string): Promise<string | undefined> => {
     const now = clock.now().getTime();
     let entry = cache.get(gymId);

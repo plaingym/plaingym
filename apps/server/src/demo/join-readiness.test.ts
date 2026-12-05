@@ -41,6 +41,6 @@ it('propagates readiness errors other than joining being unavailable', async () 
 it('keeps the expiry guard independent of join readiness', async () => {
   const { gymId } = db.seeded, f = fixture(true), ready = vi.fn(async () => { throw new AppError('internal', 'Read failed'); });
   f.service.setJoinReadiness({ ready });
-  expect(await f.service.live(gymId)).toEqual({ expiresAt: expect.any(String) });
+  expect(await f.service.live(gymId)).toEqual({ expiresAt: expect.any(String), flavour: 'bjj' });
   expect(ready).not.toHaveBeenCalled();
 });
