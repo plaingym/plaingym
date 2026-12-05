@@ -5,14 +5,14 @@ import { privatesPortalPacksContracts as contracts, type PortalPrivatePack } fro
 import { useBootstrap } from '../../../../app/context.js';
 import { ApiError } from '../../../../lib/api.js';
 import { formatCount } from '../../../../lib/count.js';
-import { t } from '../../../../lib/i18n.js';
+import { displayLocale, t } from '../../../../lib/i18n.js';
 import { dateLabel } from '../../../../lib/instant.js';
 import { Alert } from '../../../../components/ui/alert.js';
 import { Button } from '../../../../components/ui/button.js';
 import { Page, PageHeader, PageSection } from '../../../../components/ui/page.js';
 import { StackedItem, StackedList } from '../../../../components/ui/table.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../../components/ui/states.js';
-import { money } from '../../../billing/catalog/format.js';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { unavailable } from '../../household/api.js';
 import { PortalRecovery } from '../../household/recovery.js';
 import { portalClient, type PortalClient } from '../../schedule/client.js';
@@ -89,7 +89,7 @@ export function PortalPrivatePacksPage({ client = portalClient, navigate = leave
                 <p className="text-sm text-muted-foreground">{terms.expiry}</p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <span className="font-semibold tabular-nums">{money(pack.totalCents, pack.currency)}</span>
+                <span className="font-semibold tabular-nums">{formatMinorUnits(pack.totalCents, pack.currency, displayLocale())}</span>
                 {payer && <Button disabled={buy.isPending} aria-label={text('buyFor', { pack: pack.name, member: member?.name ?? '' })}
                   onClick={() => buy.mutate(pack.id)}>{text('buy')}</Button>}
               </div>

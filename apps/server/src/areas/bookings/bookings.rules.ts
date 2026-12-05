@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import { classBookings, classSessions, members, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
+import { createContextTranslator } from '../../core/language.js';
 import type { GymSettings } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { readBookingRules } from '../settings/settings.js';
@@ -11,7 +11,7 @@ import { isPackHolder, lacksClassEligibility, usableLots } from '../billing/pack
 
 export type BookingRow = typeof classBookings.$inferSelect;
 export type SessionRow = typeof classSessions.$inferSelect;
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 export function bookingConflict(key: string): never { throw new AppError('conflict', t('bookings/bookings:' + key), { reason: [key] }); }
 
 /** Days are gym-local calendar days; the opening instant is local midnight. Cutoffs are elapsed minutes. */

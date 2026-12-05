@@ -39,6 +39,7 @@ additional runtime wiring and offer no purchase or adjustment action.
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.
-Receipt money and dates use English formatting; dates use the gym's timezone.
+A receipt is written in the request's language, with money, dates and counts in
+its formats; dates use the gym's timezone.
 Demo receipts use a dedicated generated-PDF path, capped at 1 MiB, and reuse a
 content-keyed copy until sandbox cleanup. A refund changes the content key.

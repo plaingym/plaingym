@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { crc32, deflateSync } from 'node:zlib';
+import { createContextTranslator, currentLanguage } from '../../core/language.js';
 import { route } from '../../core/registry.js';
 
-export const portalManifest = { id: '/portal', name: 'PlainGym member portal', short_name: 'PlainGym', start_url: '/portal', scope: '/portal', display: 'standalone', background_color: '#ffffff', theme_color: '#163c38',
-  icons: [192, 512].map(size => ({ src: `/portal/icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose: 'any maskable' })) };
+const t = createContextTranslator();
+/** The web app manifest, named in the language of the request for it. */
+export const portalManifest = () => ({ id: '/portal', name: t('portal/shell:appName'), lang: currentLanguage(), short_name: 'PlainGym', start_url: '/portal', scope: '/portal', display: 'standalone', background_color: '#ffffff', theme_color: '#163c38',
+  icons: [192, 512].map(size => ({ src: `/portal/icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose: 'any maskable' })) });
 // No fetch handler or Cache API: personalized responses are never stored for offline use.
 export const portalWorker = "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));";
 function icon(size: number) {
@@ -24,7 +27,7 @@ function icon(size: number) {
 }
 export function createPortalPwaRoutes() {
   return [
-    route({ method: 'get', path: '/portal/manifest.webmanifest', permission: { kind: 'public' }, responses: { 200: { description: 'Member portal manifest' } } }, () => new Response(JSON.stringify(portalManifest), { headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } })),
+    route({ method: 'get', path: '/portal/manifest.webmanifest', permission: { kind: 'public' }, responses: { 200: { description: 'Member portal manifest' } } }, () => new Response(JSON.stringify(portalManifest()), { headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } })),
     route({ method: 'get', path: '/portal/sw.js', permission: { kind: 'public' }, responses: { 200: { description: 'Online-only service worker' } } }, () => new Response(portalWorker, { headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/portal' } })),
     ...[192, 512].map(size => {
       const png = icon(size);

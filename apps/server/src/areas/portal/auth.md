@@ -189,6 +189,7 @@ only for the session's own login, never take a household or login from the
 request, and refuse a change link opened while another household's login is
 signed in.
 
-The PWA manifest, generated PNG icons and service worker are public assets.
+The PWA manifest, generated PNG icons and service worker are public assets. The
+manifest names the app in the language of the request for it.
 The worker has no fetch handler and stores no offline caches. Portal API responses
 are private and uncached; the portal needs an internet connection.

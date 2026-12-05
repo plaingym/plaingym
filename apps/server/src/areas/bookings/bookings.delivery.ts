@@ -4,6 +4,8 @@ import { auditEvents, classBookings, classSessions, forGym, members, writeAudit,
 import { z } from 'zod';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { personLocale, withLocale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import { createEmailDeliveries, DeliveryError, SmtpEmail, type Email } from '../../infra/email/index.js';
 import { logEmailSuppression, type SuppressionReason } from '../../infra/email/member.js';
 import { defaultSucceededRetentionDays, type JobTransaction, type Jobs } from '../../infra/jobs/index.js';
@@ -154,8 +156,9 @@ export function createBookingDelivery(options: BookingDeliveryOptions) {
         if (!latest) return suppress('opt_out');
         const [current] = await scope(gymId, tx => readMemberNoticeEmails(tx, gymId, [latest.memberId]));
         if (!current || current.address !== recipient.address) return suppress('opt_out');
-        message = await renderBookingPromotion({ gymName: details.name, name: latest.session.name,
-          startsAt: latest.session.startsAt, timezone: gym.timezone, memberNames: [`${current.firstName} ${current.lastName}`] });
+        const locale = personLocale(current.language, await scope(gymId, tx => readGymLocale(tx, gymId)));
+        message = await withLocale(locale, () => renderBookingPromotion({ gymName: details.name, name: latest.session.name,
+          startsAt: latest.session.startsAt, timezone: gym.timezone, memberNames: [`${current.firstName} ${current.lastName}`] }));
       } catch (cause) { throw new DeliveryError('not_accepted', 'Promotion notice could not be prepared', { cause }); }
       return email.sendEmail({ to: recipient.address, ...message });
     } };

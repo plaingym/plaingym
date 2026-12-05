@@ -5,7 +5,7 @@ import {
   attendanceFilterPredicate, forGym, forHousehold, HouseholdAccessError, leads, members, programs, uuidv7, auditActor, writeAudit,
   type AttendanceRowFilter, type HouseholdAttendanceFilter, type Transaction,
 } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import {
   attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema, classKindSchema,
   idSchema, instantSchema, paginationSchema, recordAttendanceRequestSchema,
@@ -14,6 +14,7 @@ import {
 } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import type { AttendanceFilter, AttendanceQueries, AttendanceScope } from '../../core/interfaces/attendance.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
@@ -21,9 +22,8 @@ import { advanceLeadOnCheckIn, correctLeadAfterUndo } from '../leads/stages.js';
 import { isLeadMember } from '../leads/eligibility.js';
 import { memberWriteScope } from '../members/member-write.js';
 import { drawCredits, hasActiveMembership, isPackHolder, lockMemberCredits, returnCredit } from '../billing/packs/ledger.js';
-import messages from '../../../../../locales/en/attendance/attendance.json' with { type: 'json' };
 
-const t = createTranslator({ 'attendance/attendance': messages });
+const t = createContextTranslator();
 /** How far ahead of the server's clock a visit may be dated, for clock drift between devices; any past time is accepted. */
 const maxFutureMs = 5 * 60_000;
 

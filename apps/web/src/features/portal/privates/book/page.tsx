@@ -14,7 +14,7 @@ import { Select } from '../../../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../../components/ui/states.js';
 import { ApiError } from '../../../../lib/api.js';
 import { formatCount } from '../../../../lib/count.js';
-import { t } from '../../../../lib/i18n.js';
+import { displayLocale, t } from '../../../../lib/i18n.js';
 import { instantLabel, timeLabel } from '../../../../lib/instant.js';
 import { PortalRecovery } from '../../household/recovery.js';
 import { portalClient, type PortalClient } from '../../schedule/client.js';
@@ -142,7 +142,7 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
             return <label key={key} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary">
               <input type="radio" name={id + '-time'} value={key} checked={choice === key} onChange={() => { setChoice(key); setBooked(null); setError(''); }} />
               <span className="min-w-0">{text('timeChoice', { time: timeLabel(time.startsAt, timezone), instructor: row.displayName,
-                price: formatMinorUnits(row.amountCents, row.currency) })}</span>
+                price: formatMinorUnits(row.amountCents, row.currency, displayLocale()) })}</span>
             </label>;
           }))}
         </div>

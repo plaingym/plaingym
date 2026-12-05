@@ -100,6 +100,12 @@ the **Household** page each adult sets their own language and the payer each
 child's. Staff set any member's on the member page. A gym that turns the language
 switcher off hides these choices from members and visitors; staff still set them.
 
+Booking confirmations from the waitlist and staff cancellations of a booking, by
+email or text, are written in the reader's own language, else the gym's. So is the
+portal's sign-in link. Notices that a whole class was cancelled or restored are
+still in English. A receipt follows the language the portal shows. The check-in
+kiosk shows the gym's language.
+
 | Page | Who | What it does |
 | :--- | :--- | :--- |
 | **Schedule** | Everyone | One week of classes at a time. **Book**, or **Join the waitlist** once the booking window opens; **Cancel booking** or **Leave the waitlist** until the cutoff. A payer can book for each household member. |

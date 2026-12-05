@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Both emails are written in the current locale: their sender runs them under the recipient's (`withLocale`).
 import type { EmailTemplate } from '../../core/registry.js';
 import { createElement } from 'react';
-import { createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
-import { localDate } from '@plaingym/shared/time';
+import { createContextTranslator, currentFormattingLocale, currentLanguage } from '../../core/language.js';
 import { EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
+import { noticeDate, noticeTime } from './when.js';
 
 export const templates: readonly EmailTemplate[] = [];
+const t = createContextTranslator();
 
 /** A staff cancellation of one booking. The member line appears when `showMembers` is set; the staff cancellation notice always sets it. */
 export function renderBookingCancellation(input: {
   name: string; startsAt: Date; timezone: string; gymName: string; memberNames: string[]; showMembers: boolean; note: string;
 }) {
-  const t = createTranslator(locales.en ?? {});
-  const values = { name: input.name, date: localDate(input.startsAt, input.timezone),
-    time: new Intl.DateTimeFormat('en', { timeZone: input.timezone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(input.startsAt) };
-  return renderEmail({ gymName: input.gymName.trim() || t('bookings/bookings:gym'), language: 'en', t,
+  const values = { name: input.name, date: noticeDate(input.startsAt, input.timezone, { dateStyle: 'medium' }),
+    time: noticeTime(input.startsAt, input.timezone) };
+  return renderEmail({ gymName: input.gymName.trim() || t('bookings/bookings:gym'), language: currentLanguage(), t,
     subjectKey: 'bookings/bookings:cancelNoticeSubject', subjectValues: { name: input.name.replace(/[\r\n\0]/g, ' ') },
     footerKey: 'bookings/bookings:cancelNoticeFooter',
     children: createElement('div', { style: { overflowWrap: 'anywhere' } },
@@ -28,9 +28,8 @@ export function renderBookingCancellation(input: {
 }
 
 export function renderBookingPromotion(input: { name: string; startsAt: Date; timezone: string; gymName: string; memberNames?: string[] }) {
-  const t = createTranslator(locales.en ?? {});
-  const values = { name: input.name, date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt) };
-  return renderEmail({ gymName: input.gymName.trim() || t('bookings/bookings:gym'), language: 'en', t,
+  const values = { name: input.name, date: new Intl.DateTimeFormat(currentFormattingLocale(), { dateStyle: 'full', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt) };
+  return renderEmail({ gymName: input.gymName.trim() || t('bookings/bookings:gym'), language: currentLanguage(), t,
     subjectKey: 'bookings/bookings:promotionSubject', subjectValues: values, footerKey: 'bookings/bookings:emailFooter',
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: 'bookings/bookings:promotionSubject', values }),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { forHousehold, uuidv7 } from '@plaingym/db';
-import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import { AppError, type Clock, type Translator } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import {
   portalClassCreditsResponseSchema, portalInvoiceDetailSchema, portalInvoiceListQuerySchema, portalInvoiceSchema, portalPaymentMethodsResponseSchema,
@@ -10,6 +10,7 @@ import {
 import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfaces/member-household.js';
 import { notFound } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { formatMoney } from '../../core/money.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { renderPdf, type PdfInput } from '../../infra/pdf/index.js';
@@ -21,7 +22,6 @@ import { createMemberHouseholdContext } from '../members/household-users.context
 import { householdReader, type HouseholdQueries } from './household.js';
 import { createSignedLinksService } from '../links/service.js';
 import { createSettingsService } from '../settings/settings.js';
-import messages from '../../../../../locales/en/portal/billing.json' with { type: 'json' };
 
 type InvoiceRow = Awaited<ReturnType<HouseholdQueries['invoicePage']>>['rows'][number];
 type LineRow = Awaited<ReturnType<HouseholdQueries['invoiceLines']>>[number];
@@ -42,15 +42,13 @@ export interface PortalBillingOptions {
 /** A started Checkout and the internal link it belongs to; the token never reaches the browser's page script. */
 export interface PortalCheckoutStart { session: CheckoutSession; expiresAt: string; linkId: string; token: string }
 const receiptStatuses = new Set(['paid', 'partially_refunded', 'refunded']);
-/** Gyms have no locale setting; receipts format like the signed-link pages, which also default to English. */
-const receiptLocale = 'en';
 /** Long enough to finish a Checkout; the session itself expires within 23 hours. */
 const checkoutLinkLifetimeMs = 24 * 60 * 60 * 1000;
 
 export function createPortalBillingService(options: PortalBillingOptions) {
   const households = options.households ?? createMemberHouseholdContext(), scope = options.householdScope ?? forHousehold;
   const clock = options.clock ?? defaultClock, links = options.links ?? createSignedLinksService({ clock });
-  const t = options.t ?? createTranslator({ 'portal/billing': messages });
+  const t = options.t ?? createContextTranslator();
   const gymName = options.gymName ?? (async (gymId: string) => (await createSettingsService({ clock }).get(gymId)).name);
   const read = householdReader(scope);
   /** Invoices, cards and payment actions require the payer, with the household grant checked again in every query. */
@@ -114,19 +112,20 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       return { data: rows.map(invoice), pagination: { limit: query.limit, offset: query.offset, total } };
     },
     get: detail,
-    /** A five-minute receipt link; ordinary copies are swept and demo copies are cached. */
+    /** A five-minute receipt link, in the request's language and formats; ordinary copies are swept and demo copies are cached. */
     async receipt(identity: PortalIdentity, invoiceId: string, timezone: string) {
       const { invoice: row, lines } = await detail(identity, invoiceId);
       if (!row.paidAt || !receiptStatuses.has(row.status)) throw new AppError('conflict', 'Invoice has no receipt yet');
-      const money = (cents: number) => formatMoney(cents, row.currency, receiptLocale);
+      const locale = currentFormattingLocale();
+      const money = (cents: number) => formatMoney(cents, row.currency, locale);
       const paidAt = new Date(row.paidAt), gym = await gymName(identity.gymId);
       const refundedCents = await read(identity, queries => queries.invoiceRefundedAmount(row.id));
       const input: PdfInput = { title: t('portal/billing:receiptTitle', { number: row.number }), createdAt: paidAt,
         footer: t('portal/billing:receiptFooter', { gym, number: row.number }), blocks: [
           { kind: 'text', text: gym, size: 14 },
           { kind: 'text', text: t('portal/billing:receiptTitle', { number: row.number }), size: 18 },
-          { kind: 'text', text: t('portal/billing:receiptPaid', { date: new Intl.DateTimeFormat(receiptLocale, { timeZone: timezone, dateStyle: 'medium' }).format(paidAt) }) },
-          ...lines.map(item => ({ kind: 'text' as const, text: `${item.description} × ${formatCount(item.quantity, receiptLocale)}: ${money(item.amountCents)}` })),
+          { kind: 'text', text: t('portal/billing:receiptPaid', { date: new Intl.DateTimeFormat(locale, { timeZone: timezone, dateStyle: 'medium' }).format(paidAt) }) },
+          ...lines.map(item => ({ kind: 'text' as const, text: `${item.description} × ${formatCount(item.quantity, locale)}: ${money(item.amountCents)}` })),
           { kind: 'text', text: t('portal/billing:receiptTotal', { amount: money(row.amountCents) }), size: 14 },
           ...(refundedCents > 0 ? [{ kind: 'text' as const, text: t('portal/billing:receiptRefunded', { amount: money(refundedCents) }) }] : []),
           ...(row.status === 'paid' ? [] : [{ kind: 'text' as const, text: t('portal/billing:status_' + row.status) }]),

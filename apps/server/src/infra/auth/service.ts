@@ -8,9 +8,9 @@ import { isIP } from 'node:net';
 import { setTimeout } from 'node:timers/promises';
 import { eq } from 'drizzle-orm';
 import { jsx } from 'hono/jsx/jsx-runtime';
-import { createTranslator, type Translator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import type { Translator } from '@plaingym/shared';
 import { reportedPolicy, reportingEndpoints } from '../../core/csp.js';
+import { createContextTranslator, currentLanguage } from '../../core/language.js';
 import { scopedDatabase, systemDatabase, validateUuid, type Database } from '@plaingym/db/client';
 import { authUser, authSession, authAccount, authVerification, authRateLimit, householdUsers, staffRoles } from '@plaingym/db';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -101,7 +101,7 @@ function portalClaimCallback(value: string | null, origin: URL): string | null {
 const linkTokenHash = (token: string) => createHash('sha256').update(token).digest('base64url');
 /** Where a browser signed in as another login completes a login link it chose to follow. */
 export const loginSwitchPath = '/magic-link/switch';
-const authText = createTranslator(locales.en ?? {});
+const authText = createContextTranslator();
 const switchPageStyle = 'body{margin:0;padding:1.5rem 1rem;font-family:system-ui,sans-serif;line-height:1.5}'
   + 'main{max-width:28rem;margin:0 auto}h1{font-size:1.5rem;line-height:1.25;margin:0 0 1rem}p{overflow-wrap:anywhere}'
   + '.action{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:.75rem;padding:.625rem 1rem;border-radius:.5rem;'
@@ -118,7 +118,7 @@ const switchReferrerPolicy = 'strict-origin';
  */
 export function loginSwitchPage(text: Translator, page: { current: string; next: string; token: string; callbackURL: string | null }) {
   const values = { current: page.current, next: page.next };
-  return jsx('html', { lang: 'en', children: [
+  return jsx('html', { lang: currentLanguage(), children: [
     jsx('head', { children: [jsx('meta', { charset: 'utf-8' }), jsx('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       jsx('meta', { name: 'color-scheme', content: 'light dark' }), jsx('meta', { name: 'referrer', content: switchReferrerPolicy }),
       jsx('title', { children: text('staff/auth:switchTitle') }), jsx('style', { children: switchPageStyle })] }),

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray } from 'drizzle-orm';
 import { classBookings, classSessions, databaseCode, forGym, households, members, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
-import { localDate } from '@plaingym/shared/time';
+import type { Clock } from '@plaingym/shared';
+import { createContextTranslator, personLocale, withLocale, type Locale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
+import { noticeDate, noticeTime } from '../../emails/bookings/when.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { createSmsDeliveries, MemberSms, SmsRecheckBusy, type MemberSmsOptions, type Sms, type SmsRecheckSettings, type SmsSuppression } from '../../infra/sms/index.js';
 import type { SmsResolver } from '../settings/sms.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { memberNoticePhones } from '../members/sms-recipients.js';
-import messages from '../../../../../locales/en/bookings/bookings.json' with { type: 'json' };
+import { householdRecipients } from '../members/household-recipient.js';
 
 type GymSettings = Awaited<ReturnType<typeof readGymSettings>>;
 type SmsSuppressionReason = SmsSuppression['reason'];
@@ -68,19 +70,25 @@ export async function lockBookingNotice<T extends { memberId: string }>(
   if (!(await shareNoticeRecipients(tx, gymId, [loaded.memberId]))) return 'no_consent';
   return { gym, loaded };
 }
-/** Only members in the notice's snapshot can contribute a name or authorize a destination. */
+/**
+ * Only members in the notice's snapshot can contribute a name or authorize a destination. `language` is the reader's
+ * own: a consenting member's at their own phone, else that of whoever reads for the household. Null follows the gym's.
+ */
 export async function readNoticePhones(tx: Transaction, gymId: string, memberIds: readonly string[]) {
   const groups = await memberNoticePhones(tx, gymId, memberIds);
   if (!groups.length) return [];
-  const people = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName }).from(members)
-    .where(inArray(members.id, groups.flatMap(group => group.memberIds)));
-  const names = new Map(people.map(person => [person.id, `${person.firstName} ${person.lastName}`]));
-  return groups.map(group => ({ ...group, memberNames: group.memberIds.map(id => names.get(id)!) }));
+  const people = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName, language: members.language })
+    .from(members).where(inArray(members.id, groups.flatMap(group => group.memberIds)));
+  const byId = new Map(people.map(person => [person.id, person]));
+  const homes = await householdRecipients(tx, gymId, groups.flatMap(group => group.consentMemberIds.length ? [] : group.consentHouseholdIds));
+  return groups.map(group => ({ ...group,
+    memberNames: group.memberIds.map(id => `${byId.get(id)!.firstName} ${byId.get(id)!.lastName}`),
+    language: (group.consentMemberIds.length ? group.consentMemberIds.map(id => byId.get(id)?.language)
+      : group.consentHouseholdIds.map(id => homes.get(id)?.language)).find(Boolean) ?? null }));
 }
+/** A class's date and time as a notice text writes them, in the current locale. */
 export function noticeWhen(startsAt: Date, timezone: string) {
-  return { date: localDate(startsAt, timezone), time: new Intl.DateTimeFormat('en', {
-    timeZone: timezone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-  }).format(startsAt) };
+  return { date: noticeDate(startsAt, timezone, { day: '2-digit', month: '2-digit', year: 'numeric' }), time: noticeTime(startsAt, timezone) };
 }
 /**
  * A class notice text's sender. A job sending many texts passes its own `resolver` (`onceResolver`) and a `settings`
@@ -98,7 +106,7 @@ interface PromotionNotice { memberId: string; session: { name: string; startsAt:
 export function createBookingSms(options: ClassNoticeDeliveryOptions & {
   load(tx: Transaction, gymId: string, bookingId: string): Promise<PromotionNotice | undefined>;
 }) {
-  const deliveries = createSmsDeliveries(options), t = createTranslator({ 'bookings/bookings': messages });
+  const deliveries = createSmsDeliveries(options), t = createContextTranslator();
   return async (gymId: string, bookingId: string) => {
     if (!options.sms || !(await options.settings.get(gymId)).memberSmsEnabled) return;
     const row = await options.scope(gymId, tx => options.load(tx, gymId, bookingId));
@@ -115,11 +123,11 @@ export function createBookingSms(options: ClassNoticeDeliveryOptions & {
       const [current] = await readNoticePhones(tx, gymId, [latest.memberId]);
       if (!current) return { reason: 'no_consent' } as const;
       if (current.phoneE164 !== group.phoneE164) return { reason: 'phone_changed' } as const;
-      return { latest, current };
+      return { latest, current, locale: personLocale(current.language, await readGymLocale(tx, gymId)) };
     };
-    const promotionBody = (latest: PromotionNotice, current: typeof group, timezone: string) =>
-      t('bookings/bookings:promotionSms', { name: latest.session.name, ...noticeWhen(latest.session.startsAt, timezone),
-        names: current.memberNames.join(', ') });
+    const promotionBody = (latest: PromotionNotice, current: typeof group, timezone: string, locale: Locale) =>
+      withLocale(locale, () => t('bookings/bookings:promotionSms', { name: latest.session.name,
+        ...noticeWhen(latest.session.startsAt, timezone), names: current.memberNames.join(', ') }));
     // Staff cancellation takes the session lock before changing the booking. Holding it through the cap reservation
     // keeps cancellation from overtaking the eligibility check. The member and household locks protect the recipient choice.
     // Member erasure and deletion lock the household and member before the session, so those two locks never wait: when
@@ -133,7 +141,7 @@ export function createBookingSms(options: ClassNoticeDeliveryOptions & {
         ...noticeCapSettings(locked.gym),
         memberIds: checked.current.memberIds,
         householdIds: checked.current.consentHouseholdIds,
-        body: promotionBody(checked.latest, checked.current, locked.gym.timezone),
+        body: promotionBody(checked.latest, checked.current, locked.gym.timezone, checked.locale),
       };
     };
     const guarded: Sms = {
@@ -141,11 +149,11 @@ export function createBookingSms(options: ClassNoticeDeliveryOptions & {
       async sendSms() {
         const checked = await options.scope(gymId, tx => recipientCheck(tx));
         if ('reason' in checked) return { status: 'suppressed', reason: checked.reason };
-        const { latest, current } = checked;
+        const { latest, current, locale } = checked;
         const gym = await options.settings.get(gymId);
         return noticeSender(options, gymId, current, lastCheck).sendSms({
           to: current.phoneE164,
-          body: promotionBody(latest, current, gym.timezone),
+          body: promotionBody(latest, current, gym.timezone, locale),
         });
       },
     };

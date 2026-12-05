@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, gt, isNull, ne, or } from 'drizzle-orm';
 import { auditEvents, classBookings, classSessions, forGym, members, writeAudit, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
+import type { Clock } from '@plaingym/shared';
 import { cancellationNoticeChannelsSchema, idSchema } from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { logInfo } from '../../core/log.js';
 import { createEmailDeliveries, DeliveryError, type Email } from '../../infra/email/index.js';
@@ -15,7 +17,6 @@ import { renderBookingCancellation } from '../../emails/bookings/bookings.js';
 import { createGymSettingsAccessor, createSettingsService } from '../settings/settings.js';
 import { readMemberNoticeEmails } from './bookings.recipients.js';
 import { lockBookingNotice, noticeCapSettings, noticeSender, noticeWhen, readNoticePhones, type ClassNoticeSmsOptions } from './bookings.sms.js';
-import messages from '../../../../../locales/en/bookings/bookings.json' with { type: 'json' };
 
 export const cancelNoticeJob = 'bookings.cancel_notice';
 /** The job key. Each channel has its own delivery key, apart from the waitlist promotion's keys. */
@@ -45,7 +46,10 @@ export function createBookingCancelNotice(options: BookingCancelNoticeOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? createGymSettingsAccessor({ scope });
   const emails = createEmailDeliveries({ scope, clock }), texts = createSmsDeliveries({ scope, clock });
-  const t = createTranslator({ 'bookings/bookings': messages });
+  const t = createContextTranslator();
+  /** The locale a notice to a reader with this language of their own is written in. */
+  const readerLocale = async (gymId: string, own: string | null) =>
+    personLocale(own, await scope(gymId, tx => readGymLocale(tx, gymId)));
 
   const skipped = (gymId: string, bookingId: string, channel: 'email' | 'sms',
     reason: 'class_started' | 'not_current' | 'recipient_changed' | 'no_mailer' | 'no_recipient') =>
@@ -123,8 +127,9 @@ export function createBookingCancelNotice(options: BookingCancelNoticeOptions) {
           return { status: 'suppressed', reason: 'opt_out' } as const;
         }
         // Always name the member: siblings can have one parent's address on their own records.
-        message = await renderBookingCancellation({ gymName, name: latest.name, startsAt: latest.startsAt, timezone: gym.timezone,
-          memberNames: [`${current.firstName} ${current.lastName}`], showMembers: true, note: notice.note });
+        message = await withLocale(await readerLocale(gymId, current.language), () => renderBookingCancellation({ gymName,
+          name: latest.name, startsAt: latest.startsAt, timezone: gym.timezone,
+          memberNames: [`${current.firstName} ${current.lastName}`], showMembers: true, note: notice.note }));
       } catch (cause) { throw new DeliveryError('not_accepted', 'Booking cancellation notice could not be prepared', { cause }); }
       return email.sendEmail({ to: recipient.address, ...message });
     } };
@@ -195,8 +200,8 @@ export function createBookingCancelNotice(options: BookingCancelNoticeOptions) {
           };
           sender = noticeSender(delivery, gymId, current, lastCheck);
           message = { to: current.phoneE164,
-            body: t('bookings/bookings:cancelNoticeSms', { name: latest.name,
-              ...noticeWhen(latest.startsAt, timezone), names: current.memberNames.join(', ') }) };
+            body: withLocale(await readerLocale(gymId, current.language), () => t('bookings/bookings:cancelNoticeSms', {
+              name: latest.name, ...noticeWhen(latest.startsAt, timezone), names: current.memberNames.join(', ') })) };
         } catch (cause) { throw new DeliveryError('not_accepted', 'Booking cancellation text could not be prepared', { cause }); }
         // MemberSms rechecks the text switch, notices consent and caps after the last check above, so nothing reaches
         // the earlier phone once the recipient changes.

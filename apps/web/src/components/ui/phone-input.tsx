@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useMemo, useState } from 'react';
 import { joinPhone, phoneCountryOptions, splitPhone } from '@plaingym/shared/phone-countries';
-import { t } from '../../lib/i18n.js';
+import { pageLanguage, t } from '../../lib/i18n.js';
 import { Input } from './input.js';
 import { Label } from './label.js';
 import { Select } from './select.js';
@@ -26,7 +26,7 @@ export function PhoneInput({ id, label, value, onChange, defaultCountry, hint, e
   else if (edit && value !== sent) setEdit(null);
   const current = key !== resetKey ? null : edit;
   const { country, number } = current ?? splitPhone(value, defaultCountry);
-  const options = useMemo(() => phoneCountryOptions('en'), []);
+  const options = useMemo(() => phoneCountryOptions(pageLanguage()), []);
   const update = (next: { country: string; number: string }) => {
     const joined = joinPhone(next.country, next.number);
     setEdit(next); setSent(joined); onChange(joined);

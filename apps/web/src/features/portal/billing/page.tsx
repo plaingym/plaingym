@@ -4,11 +4,11 @@ import { calendarDateLabel as date, dateLabel } from '../../../lib/instant.js';
 import { PortalRecovery } from '../household/recovery.js';
 import { paymentMethodLabel } from '../../../lib/card-brand.js';
 import { useState } from 'react';
-import { cardChargeIssue } from '@plaingym/shared/money';
+import { cardChargeIssue, formatMinorUnits } from '@plaingym/shared/money';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { portalContracts as contracts, type PortalInvoice } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
-import { t } from '../../../lib/i18n.js';
+import { displayLocale, t } from '../../../lib/i18n.js';
 import { ApiError } from '../../../lib/api.js';
 import { Button } from '../../../components/ui/button.js';
 import { Pager } from '../../../components/ui/pager.js';
@@ -16,10 +16,10 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Page, PageHeader, PageSection } from '../../../components/ui/page.js';
 import { Badge, StackedItem, StackedList } from '../../../components/ui/table.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
-import { money } from '../../billing/catalog/format.js';
 import { unavailable, usePortalContext, usePortalScope, type PortalScope } from '../household/api.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/billing:' + key, values);
+const money = (minorUnits: number, currency: string) => formatMinorUnits(minorUnits, currency, displayLocale());
 const payable = new Set(['open', 'past_due']), receipted = new Set(['paid', 'partially_refunded', 'refunded']);
 const tones: Record<PortalInvoice['status'], 'default' | 'success' | 'warning' | 'destructive' | 'muted'> = {
   open: 'default', processing: 'muted', past_due: 'destructive', paid: 'success', void: 'muted', partially_refunded: 'warning', refunded: 'muted',
@@ -62,7 +62,7 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
       {credits.data?.length === 0 && <EmptyState title={text('noCredits')} />}
       {!!credits.data?.length && <StackedList>{credits.data.map(row => <StackedItem key={row.memberId} className="gap-1">
         <p className="min-w-0 font-semibold">{row.firstName} {row.lastName}</p>
-        <p>{text(row.balance === 1 ? 'classLeft' : 'classesLeft', { count: formatCount(row.balance) })}</p>
+        <p>{text('classesLeft', { count: row.balance, number: formatCount(row.balance) })}</p>
         {row.soonestExpiry && <p className="text-sm text-muted-foreground">{text('creditsExpiry', { date: instant(new Date(Date.parse(row.soonestExpiry) - 1).toISOString()) })}</p>}
       </StackedItem>)}</StackedList>}
     </PageSection>}

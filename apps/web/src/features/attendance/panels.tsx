@@ -297,7 +297,7 @@ function Roster({ sessionId }: { sessionId: string }) {
   return <section className="space-y-4" aria-label={text('roster')}>
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="text-lg font-semibold">{text('roster')}</h3>
-      {roster && <p className="text-sm text-muted-foreground" aria-live="polite">{text('checkedCount', { count: formatCount(roster.counts.checkedIn) })}</p>}
+      {roster && <p className="text-sm text-muted-foreground" aria-live="polite">{text('checkedCount', { count: roster.counts.checkedIn, number: formatCount(roster.counts.checkedIn) })}</p>}
     </div>
     <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
       <form ref={walkInForm} onSubmit={event => event.preventDefault()}>
