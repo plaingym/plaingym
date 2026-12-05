@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { AppError, createTranslator, errorResponse, type Translator } from '@plaingym/shared';
+import { AppError, errorResponse, type Translator } from '@plaingym/shared';
 import { publicPrivatesContracts as contracts } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { rateLimit } from '../../core/rate-limit.js';
@@ -18,14 +18,10 @@ import {
 } from './privates.js';
 import { privatesPage, privatesStatusPage, type PrivatesStatusState } from './privates.page.js';
 import { privatesBrowserScript } from './privates.browser.js';
-import messages from '../../../../../locales/en/public/privates.json' with { type: 'json' };
-import pageMessages from '../../../../../locales/en/public/pages.json' with { type: 'json' };
-import waiverMessages from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
-import phoneMessages from '../../../../../locales/en/shell/phone.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import { languageChoices, visitorLanguage } from '../language.page.js';
 
-const translator = createTranslator({ 'public/privates': messages, 'public/pages': pageMessages, 'waivers/waivers': waiverMessages,
-  'shell/shell': shellMessages, 'shell/phone': phoneMessages });
+const translator = createContextTranslator();
 interface PrivatesRouteOptions {
   service: PublicPrivatesService; continuations: ReturnType<typeof privatesContinuations>; visitors: ReturnType<typeof privatesVisitors>;
   t?: Translator;
@@ -74,7 +70,9 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
   async function page(ctx: Context<RequestEnvironment>, state: PrivatesStatusState, view?: PublicPrivateView | null, status: 200 | 404 | 409 = 200,
     extra: { outcome?: Parameters<typeof privatesStatusPage>[0]['outcome']; action?: string } = {}) {
     const gym = await options().service.branding(gymOf(ctx));
-    return ctx.html(privatesStatusPage({ gym, t: t(), state, view: view ?? undefined, ...extra }), status);
+    // The release step's answer can't be opened again by its address: its language links go to the page that can.
+    const shownAt = ctx.req.method === 'POST' && ctx.req.path === '/privates/release' ? '/privates/released' : undefined;
+    return ctx.html(privatesStatusPage({ gym, t: t(), languages: languageChoices(ctx, shownAt), state, view: view ?? undefined, ...extra }), status);
   }
   /** The visitor's own booking as its return page shows it. */
   const stateOf = (view: PublicPrivateView | null): PrivatesStatusState => !view ? 'missing'
@@ -91,7 +89,7 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
       const gymId = gymOf(ctx), service = options().service;
       const [gym, offer] = await Promise.all([service.branding(gymId), service.options(gymId)]);
       const templates = offer.state === 'open' && offer.waiversRequired ? (await service.templates(gymId)) : [];
-      return ctx.html(privatesPage({ gym, t: t(), options: offer, templates }), 200);
+      return ctx.html(privatesPage({ gym, t: t(), languages: languageChoices(ctx), options: offer, templates }), 200);
     })),
     protect(route({ ...contracts.options, responses: json(contracts.options.response) }, async ctx =>
       ctx.json(contracts.options.response.parse({ data: await options().service.options(gymOf(ctx)) }), 200))),
@@ -110,7 +108,8 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
       try {
         // The validator checks a JSON body only when the request says it sends one; the service parses every body.
         const result = await options().service.book(gymId, await readJsonBody(ctx.req),
-          { timezone: context.gym.timezone, ipAddress: context.clientIp ?? 'unknown', requestId: context.requestId, visitor, remember });
+          { timezone: context.gym.timezone, ipAddress: context.clientIp ?? 'unknown', requestId: context.requestId, visitor, remember,
+            language: visitorLanguage(ctx) });
         const expiresAt = new Date(context.clock.now().getTime() + privatesCookieLifetimeMs);
         setAppCookie(ctx, privatesCookie, options().continuations.seal({ gymId, linkId: result.bookingId, expiresAt }),
           { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: privatesCookieLifetimeMs / 1000 });

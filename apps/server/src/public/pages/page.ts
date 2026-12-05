@@ -5,6 +5,8 @@ import type { PublicBranding, WaiverTemplate } from '@plaingym/shared/contracts'
 import { formatMoney } from '../../core/money.js';
 import { buildLabel, buildLabelItem } from '../../areas/health/build-label.js';
 import { logoVersion } from '../short-hash.js';
+import { currentFormattingLocale, currentLanguage } from '../../core/context-locale.js';
+import { languageSwitcher, type LanguageChoice } from '../language.page.js';
 import { callingCode, internationalPrefixList, keepsInternationalPrefix, phoneCountryOptions } from '@plaingym/shared/phone-countries';
 /** Native browser preview and a separate link also work without JavaScript. */
 export function waiverDocumentView(template: WaiverTemplate, t: Translator, href = `/api/public/waivers/${template.id}/document?view=1`, preview = true) {
@@ -47,14 +49,15 @@ export function contactBlock(gym: PublicBranding, t: Translator) {
 /** Whether the request's gym has private lessons on, so its public pages' footer links `/privates`. */
 export const privatesOn = (context: { readonly gym: { readonly enabledModules: ReadonlySet<string> } }) => context.gym.enabledModules.has('privates');
 /**
- * Shared server-rendered shell for the gym's core public pages. The footer links `/privates` only when `privates` says
- * the gym has private lessons on (the request's enabled modules), as that page exists only then.
+ * Shared server-rendered shell for the gym's core public pages, in the request's language. The footer links `/privates`
+ * only when `privates` says the gym has private lessons on (the request's enabled modules), as that page exists only
+ * then, and shows the language switcher while `languages` gives its choices.
  */
-export function publicLayout(input: { gym: PublicBranding; title: string; t: Translator; content: ReturnType<typeof h>; locale?: string; script?: boolean; noscriptRefreshSeconds?: number; privates?: boolean | undefined }) {
+export function publicLayout(input: { gym: PublicBranding; title: string; t: Translator; content: ReturnType<typeof h>; script?: boolean; noscriptRefreshSeconds?: number; privates?: boolean | undefined; languages?: readonly LanguageChoice[] | undefined }) {
   const text = pageText(input.t);
   const links = [['/join', 'join'], ['/trial', 'trial'], ['/drop-in', 'drop-in'], ...(input.privates ? [['/privates', 'privates']] : []),
     ['/portal', 'portal'], ['/source', 'source']];
-  return '<!doctype html>' + h('html', { lang: input.locale ?? 'en', class: 'theme-system' },
+  return '<!doctype html>' + h('html', { lang: currentLanguage(), class: 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('meta', { name: 'color-scheme', content: 'light dark' }),
       h('meta', { name: 'robots', content: 'noindex, nofollow' }), h('title', null, input.title + ' · ' + input.gym.name),
@@ -68,7 +71,8 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
         input.content, contactBlock(input.gym, input.t),
         h('footer', { class: 'flex flex-wrap gap-3' },
           ...links.map(([href, key]) =>
-            h('a', { href, class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, text(key!))), buildLabelItem(undefined, buildLabel(undefined, undefined, input.t)))))).toString();
+            h('a', { href, class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, text(key!))), buildLabelItem(undefined, buildLabel(undefined, undefined, input.t)),
+          languageSwitcher(input.languages, text('language')))))).toString();
 }
 /**
  * A country code choice beside the phone number. Works without script: the form handler (or the page script) joins
@@ -77,7 +81,7 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
  * wins over the gym's country.
  */
 export function phoneField(t: Translator, options: { label: string; country?: string | null | undefined; selected?: string; value?: string }) {
-  const choices = phoneCountryOptions();
+  const choices = phoneCountryOptions(currentLanguage());
   const selected = typeof options.selected === 'string' ? options.selected : callingCode(options.country) !== null ? options.country!.toUpperCase() : '';
   return h('div', { class: 'space-y-1' },
     h('label', { for: 'phoneCountry', class: 'block' }, t('shell/phone:country')),
@@ -95,10 +99,12 @@ export function phoneField(t: Translator, options: { label: string; country?: st
 }
 export interface IntakePageInput {
   kind: 'trial' | 'drop-in'; gym: PublicBranding; t: Translator; templates?: WaiverTemplate[];
-  dropInFee: { amountCents: number; currency: string; plusTax: boolean } | null; locale?: string;
+  dropInFee: { amountCents: number; currency: string; plusTax: boolean } | null;
   state?: 'received' | 'failed' | 'unavailable' | 'limited' | 'retry';
   /** Whether the gym has private lessons on, so the footer links `/privates`. */
   privates?: boolean;
+  /** The language switcher's choices, while the gym allows it. */
+  languages?: readonly LanguageChoice[] | undefined;
 }
 export function intakePage(input: IntakePageInput) {
   const text = pageText(input.t), title = text(input.state === 'received' ? 'received' : input.kind);
@@ -106,7 +112,7 @@ export function intakePage(input: IntakePageInput) {
     h('label', { for: name, class: 'block space-y-1' }, text(label),
       h('input', { id: name, name, type, required, autocomplete, maxlength: max, class: inputClass }));
   const fee = input.kind === 'drop-in' ? h('p', { class: 'font-semibold' }, input.dropInFee
-    ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, input.locale) }) : text('feeUnknown')) : null;
+    ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, currentFormattingLocale()) }) : text('feeUnknown')) : null;
   const content = h('section', { class: 'space-y-4' }, fee,
     input.state ? h('section', { class: panel, role: 'status' }, h('p', null, text(input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited' : input.state)))
       : h('form', { method: 'post', action: '/' + input.kind, enctype: input.kind === 'drop-in' ? 'multipart/form-data' : 'application/x-www-form-urlencoded',
@@ -120,8 +126,7 @@ export function intakePage(input: IntakePageInput) {
         h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
         h('button', { type: 'submit', class: button }, text('submit')),
         ...['failed', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key)))));
-  return publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}), script: !input.state,
-    privates: input.privates });
+  return publicLayout({ gym: input.gym, title, t: input.t, content, script: !input.state, privates: input.privates, languages: input.languages });
 }
 /** One template's review and signature fields, as `/drop-in` shows them (also on `/privates`). */
 export function waiverForm(template: WaiverTemplate, i: number, t: Translator) {

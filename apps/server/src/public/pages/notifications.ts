@@ -3,7 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { jsx } from 'hono/jsx';
 import { z } from 'zod';
 import { forGym, households, members } from '@plaingym/db';
-import { createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import { type Clock, type Translator } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
@@ -11,7 +11,9 @@ import type { AccountService } from '../../infra/auth/accounts.js';
 import { createEmailDeliveries, normalizeAddress, recipientDigest, type Email } from '../../infra/email/index.js';
 import type { JobContext, Jobs } from '../../infra/jobs/index.js';
 import { createGymSettingsAccessor } from '../../areas/settings/settings.js';
-import messages from '../../../../../locales/en/public/pages.json' with { type: 'json' };
+import { currentLanguage, withLocale } from '../../core/context-locale.js';
+import { createContextTranslator, personLocale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 
 export const staffNoticeJob = 'public.pages.staff_notice';
 /** The queued payload carries identifiers only; the visitor's details are read when the notice is sent. */
@@ -29,13 +31,13 @@ async function compose(t: Translator, gymName: string, kind: Notice['kind'], int
   const text = t('public/pages:staffBody', {
     name: line(intake.name), contact: line(intake.contact), email: intake.email, phone: line(intake.phone ?? ''),
   });
-  const html = await jsx('p', { style: 'white-space:pre-wrap' }, text).toString();
+  const html = await jsx('p', { lang: currentLanguage(), style: 'white-space:pre-wrap' }, text).toString();
   return { subject, text, html };
 }
 
 export interface PublicStaffNoticesOptions {
   jobs: Jobs;
-  accounts: Pick<AccountService, 'staffEmails'>;
+  accounts: Pick<AccountService, 'staffRecipients'>;
   /** The gym's SMTP transport (or the demo outbox) and name; null when an ordinary install has no SMTP yet. */
   prepare(gymId: string): Promise<{ email: Email; gymName: string } | null>;
   scope?: typeof forGym;
@@ -52,7 +54,7 @@ export function createPublicStaffNotices(options: PublicStaffNoticesOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? createGymSettingsAccessor({ scope });
   const deliveries = createEmailDeliveries({ scope, clock });
-  const t = options.t ?? createTranslator({ 'public/pages': messages });
+  const t = options.t ?? createContextTranslator();
   const noticeKey = ({ kind, memberId }: Notice) => `public.${kind}.staff_notice:${memberId}`;
   /** The hook the public pages call after commit; extra intake fields are ignored so no visitor data is queued. */
   async function publish(gymId: string, intake: Notice) {
@@ -70,14 +72,16 @@ export function createPublicStaffNotices(options: PublicStaffNoticesOptions) {
       .where(and(eq(members.id, notice.memberId), isNull(members.anonymizedAt))));
     // An erased intake has nothing left to report.
     if (!intake) return;
-    const message = await compose(t, prepared.gymName, notice.kind, { name: intake.firstName + ' ' + intake.lastName,
-      contact: intake.contact, email: intake.email ?? '', phone: intake.phone });
     // Deduplicated and keyed case-insensitively, but sent to each address as stored.
-    const recipients = new Map((await options.accounts.staffEmails(gymId, ['owner', 'admin']))
-      .map(email => [normalizeAddress(email), email.trim()] as const));
+    const recipients = new Map((await options.accounts.staffRecipients(gymId, ['owner', 'admin']))
+      .map(staff => [normalizeAddress(staff.email), { to: staff.email.trim(), language: staff.language }] as const));
+    const gymLocale = await scope(gymId, tx => readGymLocale(tx, gymId));
     let failure: unknown;
     // One send-state key per recipient: a retry resends only to staff the message provably did not reach.
-    for (const [address, to] of recipients) {
+    for (const [address, { to, language }] of recipients) {
+      // Each notice is written in its reader's own language, else the gym's.
+      const message = await withLocale(personLocale(language, gymLocale), () => compose(t, prepared.gymName, notice.kind,
+        { name: intake.firstName + ' ' + intake.lastName, contact: intake.contact, email: intake.email ?? '', phone: intake.phone }));
       const key = noticeKey(notice) + ':' + recipientDigest(address);
       try { await deliveries.send(gymId, key, prepared.email, { to, ...message }); }
       catch (error) { failure ??= error; }

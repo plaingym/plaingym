@@ -1,0 +1,6 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "country": "Código do país",
+  "choose": "Escolha um país",
+  "noGymCountry": "Defina o código do país da academia em Configurações → Dados da academia para pré-selecioná-lo aqui."
+}

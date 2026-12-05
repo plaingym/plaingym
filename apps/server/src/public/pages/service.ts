@@ -137,10 +137,11 @@ export function createPublicPagesService(options: PublicPagesOptions) {
   }
   /**
    * Public callers never select an existing household, even when the address matches. With a request ID, requests
-   * that share it take turns on one lock, and a later one gets the member the first made (`made` false).
+   * that share it take turns on one lock, and a later one gets the member the first made (`made` false). The new member
+   * and lead keep `language`, the one the visitor chose; without one they follow the gym's.
    */
   async function intake(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, action: string, source: c.LeadSource,
-    requestId?: string): Promise<{ id: string; made: boolean }> {
+    requestId?: string, language: string | null = null): Promise<{ id: string; made: boolean }> {
     return scope(gymId, async tx => {
       if (requestId) {
         // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and request ID bound as data.
@@ -151,10 +152,10 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       const now = clock.now(), householdId = uuidv7(now.getTime()), id = uuidv7(now.getTime());
       await tx.insert(households).values({ id: householdId, gymId, name: input.contact.name, email: input.contact.email,
         phone: input.contact.phone ?? null, address: input.contact.address ?? {}, createdAt: now });
-      await tx.insert(members).values({ id, gymId, householdId, ...input.member, email: input.contact.email, status: 'prospect', createdAt: now });
+      await tx.insert(members).values({ id, gymId, householdId, ...input.member, email: input.contact.email, status: 'prospect', language, createdAt: now });
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'household.created', targetType: 'household', targetId: householdId, occurredAt: now });
       await audit(tx, gymId, action, id, requestId ? { requestId } : undefined);
-      await recordLeadIntake(tx, { gymId, memberId: id, source, now });
+      await recordLeadIntake(tx, { gymId, memberId: id, source, now, language });
       return { id, made: true };
     });
   }
@@ -184,7 +185,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
    * running gives its participant back. A request ID whose earlier prospects staff erased or changed makes a new one.
    */
   async function prospect(gymId: string, input: Pick<c.PublicTrialRequest, 'contact' | 'member'>, timezone: string,
-    record: { action: string; source: c.LeadSource; requestId?: string }) {
+    record: { action: string; source: c.LeadSource; requestId?: string; language?: string | undefined }) {
     applicant(input, timezone);
     const { requestId } = record;
     const found = requestId ? await scope(gymId, tx => earlier(tx, input, record.action, requestId)) : null;
@@ -192,7 +193,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     // The ceiling's store is outside the gym's transaction, so the lock can't cover the reservation: give it back instead.
     const release = await reserveIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: 0 });
     let result;
-    try { result = await intake(gymId, input, record.action, record.source, requestId); }
+    try { result = await intake(gymId, input, record.action, record.source, requestId, record.language); }
     catch (error) {
       // A refusal under the lock rolled back and made nothing.
       if (error instanceof AppError) await release();
@@ -271,12 +272,13 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       if (!key || !options.uploadsFor || version !== logoVersion(key)) return missing();
       return serveGymImage(await options.uploadsFor(gymId), gymId, key);
     },
-    async trial(gymId: string, body: unknown, timezone: string, requestId?: string) {
-      const id = await prospect(gymId, c.publicTrialRequestSchema.parse(body), timezone, { action: 'public.trial.received', source: 'trial_form' });
+    /** `language`: the one the visitor chose with the switcher, kept on the new member and lead. */
+    async trial(gymId: string, body: unknown, timezone: string, requestId?: string, language?: string) {
+      const id = await prospect(gymId, c.publicTrialRequestSchema.parse(body), timezone, { action: 'public.trial.received', source: 'trial_form', language });
       await notifyStaff(gymId, { kind: 'trial', memberId: id }, requestId);
       return received();
     },
-    async admit(gymId: string, body: unknown, timezone: string) {
+    async admit(gymId: string, body: unknown, timezone: string, language?: string) {
       const input = c.publicAdmissionSchema.parse(body); applicant(input, timezone);
       // Signers sent with the admission, and the guardian rule for them, are refused here, before anything is
       // reserved or written.
@@ -287,7 +289,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       const images = input.signatures.map(s => Buffer.from(s.pngBase64, 'base64'));
       images.forEach(validateSignatureImage);
       await reserveIntake({ gymId, timezone, now: clock.now().getTime(), participants: 1, signatureBytes: images.reduce((total, image) => total + image.length, 0) });
-      const { id } = await intake(gymId, input, 'public.drop_in.admitted', 'drop_in');
+      const { id } = await intake(gymId, input, 'public.drop_in.admitted', 'drop_in', undefined, language);
       const data = [];
       for (const [i, accepted] of input.signatures.entries()) {
         const image = await options.waivers.uploadSignature(mutation(gymId), id, images[i]!);

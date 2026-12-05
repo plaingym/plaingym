@@ -2,7 +2,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, invoices, signedLinks, waiverSignatures, waiverTemplates, uuidv7 } from '@plaingym/db';
+import { auditEvents, invoices, members, signedLinks, waiverSignatures, waiverTemplates, uuidv7 } from '@plaingym/db';
+import englishLinks from '../../../../../locales/en/public/links.json' with { type: 'json' };
+import portugueseLinks from '../../../../../locales/pt-BR/public/links.json' with { type: 'json' };
+import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
 import { createTranslator } from '@plaingym/shared';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -38,9 +41,10 @@ import { reportingEndpoints } from '../../core/csp.js';
 import { appCookieName, configureCookies } from '../../core/cookies.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
-async function fixture(purpose: SignedLinkPurposeName = 'pay_invoice', customer = true, demo = false) {
+async function fixture(purpose: SignedLinkPurposeName = 'pay_invoice', customer = true, demo = false, spoken?: { language: string; region: string }) {
   const clock = new TestClock('2026-10-25T12:00:00Z'), gymId = uuidv7();
-  await factory('gyms', gymId, { name: 'North <Gym>', branding: { logoKey: gymId + '/website/logo/one.png' }, billingEnabled: true });
+  await factory('gyms', gymId, { name: 'North <Gym>', branding: { logoKey: gymId + '/website/logo/one.png' }, billingEnabled: true, ...spoken });
+  const language = createLanguageMiddleware({ ownLanguage: createOwnLanguageReader(db.forGym) });
   const household = await factory('households', gymId, { stripeCustomerId: customer ? 'cus_' + gymId : null });
   const member = await factory('members', gymId, { householdId: household.id, firstName: 'Target', dateOfBirth: '2020-01-01' });
   const sibling = await factory('members', gymId, { householdId: household.id, firstName: 'Sibling' });
@@ -67,8 +71,11 @@ async function fixture(purpose: SignedLinkPurposeName = 'pay_invoice', customer 
   const service = configureLinkPages({ brandingFor: gymId => createSettingsService({ scope: db.forGym }).get(gymId), portalInvitations, scope: db.forHousehold, waivers, checkout, links, receiptKey: new Uint8Array(32).fill(7), stylesheet: async () => '' });
   const app = (resolvedGym = gymId, principal: Principal = { kind: 'anonymous' }) => createApp({ clock, skipSetup: true, authorize,
     origin: 'https://gym.example.test', contributions: areaContributions,
-    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: resolvedGym, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
-    session: async (c, next) => { c.set('context', { ...c.get('context'), principal }); await next(); },
+    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: resolvedGym, timezone: 'UTC', enabledModules: new Set(), ...spoken } }); await next(); },
+    session: async (c, next) => {
+      c.set('context', { ...c.get('context'), principal });
+      if (spoken) await language(c, next); else await next();
+    },
     rateLimit: { limit: 10000 },
   });
   const handlers = new Map<string, WebhookHandler>();
@@ -87,6 +94,45 @@ async function fixture(purpose: SignedLinkPurposeName = 'pay_invoice', customer 
   });
   return { gymId, clock, household, member, sibling, other, invoice, invoiceB, template, links, link, create, provider, uploads, waivers, checkout, service, app, request, path, mutation, completeAtStripe, accounts, portalInvitations };
 }
+describe('signed-link pages in the reader\'s language', () => {
+  const portugueseGym = { language: 'pt-BR', region: 'BR' };
+  const page = async (f: Awaited<ReturnType<typeof fixture>>, cookie = '') => {
+    const response = await f.app().request('/l/' + f.link.token, { headers: cookie ? { cookie } : {} });
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+
+  it('follows the link\'s member, not the gym: an English member\'s waiver link at a Portuguese gym is English', async () => {
+    const f = await fixture('sign_waiver', true, false, portugueseGym);
+    await db.forGym(f.gymId, tx => tx.update(members).set({ language: 'en' }).where(eq(members.id, f.member.id)));
+    const html = await page(f);
+    expect(html).toContain('<html lang="en"');
+    expect(html).toContain(englishLinks.sign_waiver);
+    expect(html).not.toContain(portugueseLinks.sign_waiver);
+    // A choice the visitor made with the switcher, kept in its cookie, still comes first.
+    expect(await page(f, appCookieName('lang') + '=pt-BR')).toContain('<html lang="pt-BR"');
+  });
+
+  it('keeps an unavailable link in the request\'s language, as for a made-up token', async () => {
+    const f = await fixture('sign_waiver', true, false, portugueseGym);
+    await db.forGym(f.gymId, async tx => {
+      await tx.update(members).set({ language: 'en' }).where(eq(members.id, f.member.id));
+      await tx.update(signedLinks).set({ revokedAt: f.clock.now() }).where(eq(signedLinks.id, f.link.link.id));
+    });
+    const revoked = await f.app().request('/l/' + f.link.token), madeUp = await f.app().request('/l/' + 'x'.repeat(43));
+    expect(revoked.status).toBe(404); expect(madeUp.status).toBe(404);
+    expect(await revoked.text()).toContain('<html lang="pt-BR"');
+    expect(await madeUp.text()).toContain('<html lang="pt-BR"');
+  });
+
+  it('follows the gym for a member who chose no language', async () => {
+    const f = await fixture('sign_waiver', true, false, portugueseGym), html = await page(f);
+    expect(html).toContain('<html lang="pt-BR"');
+    expect(html).toContain(portugueseLinks.sign_waiver);
+    expect(html).toContain('Participation');
+  });
+});
+
 describe('signed-link pages through production registrations', () => {
   it.each([true, false])('starts branding, password and locale reads together for an active=%s token', async active => {
     const f = await fixture(), started = new Set<string>();

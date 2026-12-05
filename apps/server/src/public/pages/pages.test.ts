@@ -28,6 +28,8 @@ import { createIntakeRateLimitStore } from '../../core/rate-limit-store.js';
 import { publicIntakeLimits } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs, dropInCleanupJob } from './pages.cleanup.js';
 import pagesText from '../../../../../locales/en/public/pages.json' with { type: 'json' };
+import portuguesePages from '../../../../../locales/pt-BR/public/pages.json' with { type: 'json' };
+import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
 
 const db = useTestDatabase(), factory = createFactories(db), png = demoSignaturePng();
 const origin = 'https://gym.example.test';
@@ -56,10 +58,15 @@ async function fixture(demo = false, country?: string, primaryColor = '#ffff00')
     stylesheet: async () => '/* shared css */',
     dropInFeeFor: async id => id === gymId ? { amountCents: 2500, currency: 'CAD', plusTax: false } : null,
     notifyStaff: async (id, intake) => { notices.push({ gymId: id, kind: intake.kind, memberId: intake.memberId }); } });
-  const app = (resolved = gymId, principal: Principal = { kind: 'anonymous' }) => createApp({ skipSetup: true, clock, authorize,
+  const language = createLanguageMiddleware({ ownLanguage: createOwnLanguageReader(db.forGym) });
+  /** With `spoken`, the app also resolves each request's language, as it does for a gym with those settings. */
+  const app = (resolved = gymId, principal: Principal = { kind: 'anonymous' }, spoken?: { language: string; region: string }) => createApp({ skipSetup: true, clock, authorize,
     contributions: areaContributions, origin, rateLimit: { limit: 10_000 },
-    resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: resolved, timezone: 'America/Vancouver', enabledModules: new Set() } }); await next(); },
-    session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal }); await next(); } });
+    resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: resolved, timezone: 'America/Vancouver', enabledModules: new Set(), ...spoken } }); await next(); },
+    session: async (ctx, next) => {
+      ctx.set('context', { ...ctx.get('context'), principal });
+      if (spoken) await language(ctx, next); else await next();
+    } });
   const server = app();
   const post = (path: string, input: unknown, target = server) => target.request(origin + path, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(input) });
   const admission = (input = body()) => ({ ...input, signatures: [template, secondTemplate].map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64: png.toString('base64') })) });
@@ -710,6 +717,46 @@ describe('core public pages through the production registrations', () => {
     const f = await fixture();
     const response = await f.server.request(origin + '/api/public/trial', { method: 'POST', headers: { origin: 'https://attacker.invalid', cookie: 'session=untrusted', 'content-type': 'application/json' }, body: JSON.stringify(body()) });
     expect(response.status).toBe(403); expect(f.notices).toHaveLength(0);
+  });
+});
+
+describe('the intake pages in another language', () => {
+  const languageCookiePair = (response: Response) => response.headers.getSetCookie().map(line => line.split(';')[0]!)
+    .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === 'lang');
+
+  it.each(['/trial', '/drop-in'] as const)('shows a Portuguese gym\'s %s in Portuguese, leaving what the gym typed as typed', async path => {
+    const f = await fixture(false, 'BR'), server = f.app(f.gymId, { kind: 'anonymous' }, { language: 'pt-BR', region: 'BR' });
+    const response = await server.request(origin + path), html = await response.text();
+    expect(response.status).toBe(200);
+    expect(html).toContain('<html lang="pt-BR"');
+    expect(html).toContain(path === '/trial' ? portuguesePages.trial : portuguesePages['drop-in']);
+    expect(html).toContain('>Código do país<');
+    expect(html).toContain('North &lt;Gym&gt;');
+    expect(html).not.toMatch(/\b(shell|public|waivers)\/[a-z-]+:[A-Za-z]/);
+    if (path === '/drop-in') expect(html).toContain('Participation');
+  });
+
+  it('saves the language a visitor chose on the contact they send, and answers in it', async () => {
+    const f = await fixture(), server = f.app(f.gymId, { kind: 'anonymous' }, { language: 'en', region: 'CA' });
+    const cookie = languageCookiePair(await server.request(origin + '/trial?lang=pt-BR'))!;
+    const send = (email: string, headers: Record<string, string>) => server.request(origin + '/trial', { method: 'POST', headers: { origin, ...headers },
+      body: new URLSearchParams({ firstName: 'New', lastName: 'Visitor', dateOfBirth: '1990-01-02', contactName: 'Alex Contact', email, honeypot: '' }) });
+    const portuguese = await send('portugues@example.invalid', { cookie });
+    expect(portuguese.status).toBeLessThan(400);
+    const answer = portuguese.status === 303 ? await (await server.request(new URL(portuguese.headers.get('location')!, origin), { headers: { cookie } })).text() : await portuguese.text();
+    expect(answer).toContain('<html lang="pt-BR"');
+    expect(answer).toContain(portuguesePages.receivedBody);
+    // Its switcher shows the answer again, not an empty form that would send a second contact.
+    expect(answer).toContain('href="/trial/received?lang=en"');
+    expect(answer).not.toContain('href="/trial?lang=en"');
+    expect((await send('english@example.invalid', {})).status).toBeLessThan(400);
+    const state = await f.rows();
+    for (const [email, language] of [['portugues@example.invalid', 'pt-BR'], ['english@example.invalid', null]] as const) {
+      const home = state.homes.find(home => home.email === email)!;
+      const member = state.members.find(member => member.householdId === home.id)!;
+      expect(member.language).toBe(language);
+      expect(state.leads.find(lead => lead.memberId === member.id)!.language).toBe(language);
+    }
   });
 });
 

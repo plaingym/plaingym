@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { createContextTranslator } from '../../core/language.js';
 import { commandDigest, createEmailDeliveries, loginLinkKeyPrefix, SmtpEmail, type Email, type EmailDeliveries, type SmtpConfig } from '../email/index.js';
 import { renderAuthLink } from '../../emails/staff/auth.js';
 
@@ -12,7 +11,8 @@ import { renderAuthLink } from '../../emails/staff/auth.js';
  */
 export function createAuthEmailSender(smtpFor: (gymId: string) => Promise<SmtpConfig | null>,
   deliveries: EmailDeliveries = createEmailDeliveries(), transport: (config: SmtpConfig) => Email = config => new SmtpEmail(config)) {
-  const t = createTranslator(locales.en ?? {});
+  // Written in the language of whoever it is for: the caller sets it with `withLocale`, else the request's.
+  const t = createContextTranslator();
   return async (input: { email: string; url: string; gymId: string }) => {
     const config = await smtpFor(input.gymId);
     if (!config) throw new Error('Login email is not configured for this gym');

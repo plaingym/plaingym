@@ -8,7 +8,7 @@ import { scanPdfObject } from './document-syntax.js';
 
 export const documentByteLimit = 10 * 1024 * 1024;
 function invalid(message = pdfText('malformed')): never { throw new AppError('invalid_request', message); }
-const activeMessage = pdfText('active');
+const activeMessage = () => pdfText('active');
 const forbidden = new Set(['JavaScript', 'JS', 'AA', 'Launch', 'EmbeddedFiles', 'EmbeddedFile', 'Filespec',
   // A file specification's /Type is optional in practice, so its file entries are refused by name.
   'AF', 'EF', 'RF',
@@ -21,7 +21,7 @@ const forbidden = new Set(['JavaScript', 'JS', 'AA', 'Launch', 'EmbeddedFiles', 
 interface EnvelopeObject { start: number; object: PDFObject; stream?: { start: number; size: number; eol: number } }
 type Xrefs = Map<number, readonly [number, number, number]>;
 interface XrefSection { dict: PDFDict; xrefs: Xrefs }
-const revisionsMessage = pdfText('revisions');
+const revisionsMessage = () => pdfText('revisions');
 
 /** A lexical envelope check supplements the repair-oriented vendor parser. It does not decode streams.
  * Static documents only: ambiguous revisions, duplicate objects and unaccounted bytes are refused. */
@@ -63,17 +63,17 @@ function envelope(bytes: Uint8Array) {
       const parsed = PDFObjectParser.forBytes(bytes.subarray(start, at), context).parseObject();
       if (!(parsed instanceof PDFDict)) invalid();
       sections.set(xref, { dict: parsed, xrefs });
-      if (sections.size > 4) invalid(revisionsMessage);
+      if (sections.size > 4) invalid(revisionsMessage());
       skip();
     } else if (text.startsWith('startxref', at)) {
       const start = at, tail = match(/^startxref\s+(\d+)\s+%%EOF[\x00\t\n\f\r ]*/);
       tails.push({ start, target: Number(tail[1]) });
-      if (tails.length > 2) invalid(revisionsMessage);
+      if (tails.length > 2) invalid(revisionsMessage());
       skip();
     } else {
       const start = at, header = match(/^(\d+)\s+(\d+)\s+obj\b\s*/);
       const key = `${Number(header[1])} ${Number(header[2])}`;
-      if (objectIds.has(Number(header[1]))) invalid(revisionsMessage);
+      if (objectIds.has(Number(header[1]))) invalid(revisionsMessage());
       if (Number(header[1]) < 1 || Number(header[1]) > 100_000 || Number(header[2]) > 65535) invalid();
       objectIds.add(Number(header[1]));
       const bodyStart = at; value(); const bodyEnd = at; skip();
@@ -133,24 +133,24 @@ function resolveSections(entries: Map<string, EnvelopeObject>, sections: Map<num
   if (linear) {
     if (first.lookup(PDFName.of('Linearized'), PDFNumber).asNumber() !== 1 || first.lookup(PDFName.of('L'), PDFNumber).asNumber() !== length ||
       last.target !== Math.min(...sections.keys()) || sections.size !== 2 ||
-      primary.dict.lookup(PDFName.of('Prev'), PDFNumber).asNumber() <= last.target || tails.length === 2 && tails[0]!.target !== 0) invalid(revisionsMessage);
+      primary.dict.lookup(PDFName.of('Prev'), PDFNumber).asNumber() <= last.target || tails.length === 2 && tails[0]!.target !== 0) invalid(revisionsMessage());
   } else if (sections.size > 1) {
     // Word writes a base table and an empty compatibility trailer pointing to a
     // supplemental stream. All objects precede the first EOF: nothing was revised.
     if (!primary.dict.has(PDFName.of('XRefStm')) || tails.length === 2 &&
-      (primary.dict.lookup(PDFName.of('Prev'), PDFNumber).asNumber() !== tails[0]!.target || [...entries.values()].some(e => e.start > tails[0]!.start))) invalid(revisionsMessage);
-  } else if (tails.length !== 1) invalid(revisionsMessage);
+      (primary.dict.lookup(PDFName.of('Prev'), PDFNumber).asNumber() !== tails[0]!.target || [...entries.values()].some(e => e.start > tails[0]!.start))) invalid(revisionsMessage());
+  } else if (tails.length !== 1) invalid(revisionsMessage());
   const xrefs: Xrefs = new Map(), visited = new Set<number>();
   let root: PDFRef | undefined;
   const walk = (offset: number) => {
-    if (visited.has(offset) || visited.size > 4) invalid(revisionsMessage);
+    if (visited.has(offset) || visited.size > 4) invalid(revisionsMessage());
     visited.add(offset);
     const section = sections.get(offset); if (!section) invalid();
     const { dict } = section;
     if (dict.has(PDFName.of('Encrypt'))) invalid(pdfText('encrypted'));
     const catalog = dict.get(PDFName.of('Root'));
     if (catalog) {
-      if (!(catalog instanceof PDFRef) || root && root !== catalog) invalid(revisionsMessage);
+      if (!(catalog instanceof PDFRef) || root && root !== catalog) invalid(revisionsMessage());
       root = catalog;
     }
     if (dict.has(PDFName.of('Prev'))) walk(dict.lookup(PDFName.of('Prev'), PDFNumber).asNumber());
@@ -158,7 +158,7 @@ function resolveSections(entries: Map<string, EnvelopeObject>, sections: Map<num
       const old = xrefs.get(id);
       // Free placeholders in hybrid tables can name compressed objects. Two
       // different live definitions (or deletion of a live definition) cannot.
-      if (old?.[0] && old.some((value, i) => value !== entry[i])) invalid(revisionsMessage);
+      if (old?.[0] && old.some((value, i) => value !== entry[i])) invalid(revisionsMessage());
       xrefs.set(id, entry);
     }
     if (dict.has(PDFName.of('XRefStm'))) walk(dict.lookup(PDFName.of('XRefStm'), PDFNumber).asNumber());
@@ -329,7 +329,7 @@ function validateUploadPolicy(document: PDFDocument) {
   const collect = (object: PDFObject): void => {
     if (seen.has(object)) return; seen.add(object);
     if (object instanceof PDFRawStream) {
-      if (object.dict.has(name('F'))) invalid(activeMessage);
+      if (object.dict.has(name('F'))) invalid(activeMessage());
       collect(object.dict);
     } else if (object instanceof PDFArray) object.asArray().forEach(collect);
     else if (object instanceof PDFDict) { dicts.push(object); object.values().forEach(collect); }
@@ -344,43 +344,43 @@ function validateUploadPolicy(document: PDFDocument) {
     }
     if (!dict.has(name('Annots'))) continue;
     const annots = dict.lookup(name('Annots'));
-    if (!(annots instanceof PDFArray)) invalid(activeMessage);
+    if (!(annots instanceof PDFArray)) invalid(activeMessage());
     for (const raw of annots.asArray()) {
       const annot = raw instanceof PDFRef ? document.context.lookup(raw) : raw;
       if (!(annot instanceof PDFDict) || annot.lookup(name('Subtype')) !== name('Link') ||
-        ['AP', 'AS', 'AA'].some(key => annot.has(name(key)))) invalid(activeMessage);
+        ['AP', 'AS', 'AA'].some(key => annot.has(name(key)))) invalid(activeMessage());
       const flags = annot.lookup(name('F'));
-      if (flags && (!(flags instanceof PDFNumber) || (flags.asNumber() & (1 | 2 | 32)) !== 0)) invalid(activeMessage);
+      if (flags && (!(flags instanceof PDFNumber) || (flags.asNumber() & (1 | 2 | 32)) !== 0)) invalid(activeMessage());
       links.add(annot);
       const action = annot.lookup(name('A'));
-      if (action && !(action instanceof PDFDict)) invalid(activeMessage);
+      if (action && !(action instanceof PDFDict)) invalid(activeMessage());
       if (action instanceof PDFDict) { uriActions.add(action); actions.add(action); }
     }
   }
   for (const dict of dicts) {
     if (dict.lookup(name('Type')) === name('Annot') && !links.has(dict) ||
-      dict.has(name('Subtype')) && dict.lookup(name('Subtype')) === name('Link') && !links.has(dict)) invalid(activeMessage);
+      dict.has(name('Subtype')) && dict.lookup(name('Subtype')) === name('Link') && !links.has(dict)) invalid(activeMessage());
     if (dict.has(name('OpenAction'))) {
       const action = dict.lookup(name('OpenAction'));
       if (action instanceof PDFArray) {
         const destination = action.lookup(0);
-        if (!(destination instanceof PDFDict) || !pages.has(destination)) invalid(activeMessage);
-      } else if (!(action instanceof PDFDict) || action.lookup(name('S')) !== name('GoTo')) invalid(activeMessage);
+        if (!(destination instanceof PDFDict) || !pages.has(destination)) invalid(activeMessage());
+      } else if (!(action instanceof PDFDict) || action.lookup(name('S')) !== name('GoTo')) invalid(activeMessage());
     }
     const action = dict.lookup(name('S'));
     // /S is also used by ordinary graphics dictionaries (for example /S /Transparency).
     const isAction = dict.lookup(name('Type')) === name('Action') || actions.has(dict);
-    if (isAction && (action !== name('GoTo') && action !== name('URI') || dict.has(name('Next')))) invalid(activeMessage);
+    if (isAction && (action !== name('GoTo') && action !== name('URI') || dict.has(name('Next')))) invalid(activeMessage());
     if (dict.has(name('URI')) || dict.lookup(name('S')) === name('URI')) {
       const uri = dict.lookup(name('URI'));
       if (!uriActions.has(dict) || dict.lookup(name('S')) !== name('URI') ||
-        !(uri instanceof PDFString || uri instanceof PDFHexString) || !/^(https?:|mailto:)/i.test(uri.decodeText())) invalid(activeMessage);
+        !(uri instanceof PDFString || uri instanceof PDFHexString) || !/^(https?:|mailto:)/i.test(uri.decodeText())) invalid(activeMessage());
     }
     for (const [key, item] of dict.entries()) {
       const value = item instanceof PDFRef ? document.context.lookup(item) : item;
       if (forbidden.has(key.decodeText()) || ['Type', 'Subtype', 'S'].includes(key.decodeText()) && value instanceof PDFName && forbidden.has(value.decodeText()) ||
         key === name('S') && value === name('Thread') ||
-        key === name('Ref') && (dict.lookup(name('Type')) === name('XObject') || dict.lookup(name('Subtype')) === name('Form'))) invalid(activeMessage);
+        key === name('Ref') && (dict.lookup(name('Type')) === name('XObject') || dict.lookup(name('Subtype')) === name('Form'))) invalid(activeMessage());
     }
   }
 }

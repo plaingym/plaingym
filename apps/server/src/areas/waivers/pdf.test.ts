@@ -10,6 +10,7 @@ import { renderWaiver } from './pdf.js';
 import { missingGlyphs } from '../../infra/pdf/index.js';
 import { digest, needsGuardian, readSnapshot, serializeSnapshot } from './snapshot.js';
 import { pdfFixture, scripts } from './pdf.fixture.js';
+import portuguese from '../../../../../locales/pt-BR/waivers/waivers.json' with { type: 'json' };
 
 describe('immutable waiver rendering', () => {
   it('renders a hash-matching stored document despite current upload policy, and refuses changed bytes', async () => {
@@ -67,6 +68,22 @@ describe('immutable waiver rendering', () => {
         expect(font.data!.length).toBeLessThan(250_000); // Embedded subsets, never a full CJK face.
       }
       expect(missingGlyphs(script)).toEqual([]);
+      expect(Buffer.from(bytes).toString('latin1')).toMatch(/\/FontFile[23]/);
+    } finally { await task.destroy(); }
+  });
+  it('labels a Portuguese member\'s signed copy in Portuguese and embeds every accented letter', async () => {
+    const terms = 'Aceito as condições: á é í ó ú â ê ô à ã õ ç, Á É Í Ó Ú Â Ê Ô À Ã Õ Ç.';
+    const f = pdfFixture(terms, 'João Conceição');
+    const bytes = await renderWaiver(f.snapshot, f.snapshotHash, f.png, undefined, 'gym-test', { language: 'pt-BR', formattingLocale: 'pt-BR' });
+    const task = getDocument({ data: Uint8Array.from(bytes), useSystemFonts: false });
+    try {
+      const content = await (await (await task.promise).getPage(1)).getTextContent();
+      const extracted = content.items.flatMap(item => 'str' in item ? [item.str] : []).join(' ').normalize('NFC').replace(/\s+/g, ' ');
+      expect(extracted).toContain(terms);
+      expect(extracted).toContain(`${portuguese.signer}: João Conceição`);
+      expect(extracted).toContain(`${portuguese.member}: Alex Example`);
+      expect(extracted).toContain(`${portuguese.signedAt}: 2026-10-24T12:00:00.000Z`);
+      expect(missingGlyphs(terms + portuguese.guardianSignature + portuguese.commitment)).toEqual([]);
       expect(Buffer.from(bytes).toString('latin1')).toMatch(/\/FontFile[23]/);
     } finally { await task.destroy(); }
   });

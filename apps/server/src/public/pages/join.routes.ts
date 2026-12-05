@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { AppError, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, type Translator } from '@plaingym/shared';
 import { idSchema, maxJoinMembers, paginationSchema, publicContracts as contracts, publicSubmissionResponseSchema } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
@@ -19,13 +19,10 @@ import { joinFormPage, joinPlansPage, joinStatusPage, type JoinPageState } from 
 import { joinBrowserScript } from './join.browser.js';
 import { codeRefused, JoinFormError, joinRefusalProblems, readJoinForm } from './join.form.js';
 import { configureJoinCleanup, configureJoinSignIn } from './join.jobs.js';
-import pages from '../../../../../locales/en/public/pages.json' with { type: 'json' };
-import messages from '../../../../../locales/en/public/join.json' with { type: 'json' };
-import waiverMessages from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
-import phoneMessages from '../../../../../locales/en/shell/phone.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import { languageChoices, visitorLanguage } from '../language.page.js';
 
-const translator = createTranslator({ 'public/pages': pages, 'public/join': messages, 'waivers/waivers': waiverMessages, 'shell/shell': shellMessages, 'shell/phone': phoneMessages });
+const translator = createContextTranslator();
 /** In a demo sandbox, `testCardHint` names the test card for a gym's payment steps. */
 type TestCardHint = (gymId: string) => Promise<string | undefined>;
 interface JoinRouteOptions { service: JoinService; continuations: JoinContinuations; t?: Translator; testCardHint?: TestCardHint }
@@ -74,8 +71,15 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
     const testCardHint = config.testCardHint && ['continue', 'cancelled', 'card', 'cancelledCard'].includes(state) ? await config.testCardHint(gymOf(ctx)) : undefined;
     // The review step: the first invoice, with any code's discount, before payment or card setup.
     const invoice = linkId && ['continue', 'card', 'manual'].includes(state) ? await config.service.firstInvoice(gymOf(ctx), linkId) : null;
-    return ctx.html(joinStatusPage({ gym: await config.service.branding(gymOf(ctx)), t: config.t ?? translator, privates: privatesOn(ctx.get('context')), state, testCardHint,
-      invoice, processing }), status);
+    // A page answered to a form post can't be opened again by its address: its language links go to the page that can.
+    // The review step shows again at /join/review. After a persisted admission failed there is none that doesn't invite
+    // a second submission, so those pages have no switcher.
+    const posted = ctx.req.method === 'POST';
+    const shownAt = !posted ? undefined : ctx.req.path !== '/join' ? '/join/return'
+      : ['continue', 'card', 'manual'].includes(state) ? '/join/review' : '/join';
+    const languages = posted && ['admittedFailed', 'admittedUnavailable'].includes(state) ? undefined : languageChoices(ctx, shownAt);
+    return ctx.html(joinStatusPage({ gym: await config.service.branding(gymOf(ctx)), t: config.t ?? translator, privates: privatesOn(ctx.get('context')),
+      languages, state, testCardHint, invoice, processing }), status);
   }
   /**
    * HttpOnly, Secure, SameSite=Lax (it survives the return from Checkout), signed for this gym and short-lived. At `Path=/`,
@@ -97,7 +101,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
       ctx.json(await options().service.plans(gymOf(ctx), ctx.req.valid('query')), 200)),
     route({ ...contracts.joinAdmission, middleware: [admissions, bounded],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.joinAdmission.body } } } }, responses: json(contracts.joinAdmission.response) }, async ctx => {
-      try { return ctx.json(await options().service.admit(gymOf(ctx), ctx.req.valid('json'), ctx.get('context').gym.timezone), 200); }
+      try { return ctx.json(await options().service.admit(gymOf(ctx), ctx.req.valid('json'), ctx.get('context').gym.timezone, undefined, visitorLanguage(ctx)), 200); }
       catch (error) { throw refusal(error, ctx)?.error ?? error; }
     }),
     // The same response for every address; only the cookie, naming this new household's pending join, continues it.
@@ -110,7 +114,8 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
     route({ method: 'get', path: '/join', permission: { kind: 'public' }, request: { query: z.object({ plan: z.string().optional(), members: z.string().optional() }) },
       responses: html }, async ctx => {
       const config = options(), gymId = gymOf(ctx), query = ctx.req.valid('query');
-      const common = { gym: await config.service.branding(gymId), t: config.t ?? translator, privates: privatesOn(ctx.get('context')) };
+      const common = { gym: await config.service.branding(gymId), t: config.t ?? translator, privates: privatesOn(ctx.get('context')),
+        languages: languageChoices(ctx, '/join') };
       let templates: Awaited<ReturnType<JoinService['ready']>>;
       try { templates = await config.service.ready(gymId); }
       catch (error) {
@@ -124,7 +129,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
         try {
           const plan = await config.service.joinablePlan(gymId, query.plan);
           const count = Math.min(maxJoinMembers, Math.max(1, Math.trunc(Number(query.members ?? 1)) || 1));
-          return ctx.html(joinFormPage({ ...common, plan, count, templates }), 200);
+          return ctx.html(joinFormPage({ ...common, languages: languageChoices(ctx, `/join?plan=${plan.id}&members=${count}`), plan, count, templates }), 200);
         } catch (error) { if (!(error instanceof AppError && error.code === 'not_found')) throw error; }
       }
       return ctx.html(joinPlansPage({ ...common, plans: (await config.service.plans(gymId, { limit: 100, offset: 0 })).data }), 200);
@@ -142,7 +147,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
         fields = submitted;
         templates = await service.ready(gymId);
         const admission = await readJoinForm(submitted, templates, options().t ?? translator, context.clock.now(), context.gym.timezone);
-        const images = await service.admit(gymId, admission, context.gym.timezone, templates);
+        const images = await service.admit(gymId, admission, context.gym.timezone, templates, visitorLanguage(ctx));
         admitted = true;
         const { members, ...common } = admission;
         const { linkId } = await service.join(gymId, { ...common, members: members.map(({ member, signatures }, i) => ({ member,
@@ -171,7 +176,8 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
               const [plan, currentTemplates, gym] = await Promise.all([service.joinablePlan(gymId, values.planId!),
                 templates && !(error instanceof AppError && error.code === 'conflict') ? templates : service.ready(gymId), service.branding(gymId)]);
               const t = options().t ?? translator;
-              return ctx.html(joinFormPage({ gym, t, privates: privatesOn(ctx.get('context')), plan, count, templates: currentTemplates, values,
+              return ctx.html(joinFormPage({ gym, t, privates: privatesOn(ctx.get('context')),
+                languages: languageChoices(ctx, `/join?plan=${plan.id}&members=${count}`), plan, count, templates: currentTemplates, values,
                 errors: joinRefusalProblems(error, t) }), 400);
             } catch (retryError) {
               if (!(retryError instanceof AppError && ['not_found', 'unavailable'].includes(retryError.code))) throw retryError;

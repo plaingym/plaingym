@@ -1,0 +1,22 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "malformed": "O PDF está truncado ou malformado. Salve um novo PDF a partir do documento original e envie de novo",
+  "active": "O PDF contém conteúdo ativo, formulários, anexos, conteúdo oculto ou referências externas. Remova esses recursos ou salve uma cópia estática e achatada",
+  "revisions": "Este PDF tem revisões de documento conflitantes. Salve uma cópia achatada como um novo PDF e envie",
+  "notPdf": "Este arquivo não é um PDF",
+  "complex": "O PDF é complexo demais",
+  "flate": "Salve este PDF com compressão Flate padrão e envie de novo",
+  "prediction": "Salve este PDF sem predição na tabela de referências cruzadas e envie de novo",
+  "encrypted": "PDFs criptografados ou protegidos por senha não são aceitos",
+  "byteLimit": "O PDF deve ter no máximo 10 MiB",
+  "malformedComplex": "O PDF está malformado ou é complexo demais",
+  "unreadable": "Não é possível ler o PDF; ele pode estar malformado ou protegido por senha",
+  "chained": "O PDF usa referências de objeto encadeadas. Salve uma cópia achatada e envie de novo",
+  "pageTree": "A árvore de páginas do PDF está malformada",
+  "pageCount": "O PDF deve ter entre 1 e 20 páginas",
+  "busy": "O processamento de PDF está ocupado; tente de novo em instantes",
+  "rendererBusy": "O gerador de PDF está ocupado; tente de novo em instantes",
+  "inputLimit": "O PDF é grande demais",
+  "outputLimit": "PDF grande demais",
+  "renderPageLimit": "O PDF passa do limite de páginas"
+}

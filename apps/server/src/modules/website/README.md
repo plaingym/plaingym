@@ -93,6 +93,15 @@ description and order. The core public pages still show the logo and public
 contact details. All settings reads cancel earlier
 ones; a successful save supplies its own revision without another website read.
 
+The pages are written in the request's language, with dates and prices in that
+language with the gym's country; what the gym typed (tagline, about text, class,
+program and plan names, bios, photo descriptions) is shown as typed. While the
+gym's language switcher is on, the footer lists the shipped languages as plain
+`?lang=` links (`public/language.page.ts`), each page names every language's
+address with `hreflang` alternates (`x-default` is the address without `?lang=`),
+and a page asked for with `?lang=` has that address as its canonical one. With the
+switcher off there are neither, and `?lang=` changes nothing.
+
 Public contact pages omit missing channels. On `/contact`, a Contact card with no
 public phone or email shows a visitor-facing line instead. Address, phone and
 email setup guidance stays in the admin Website section; owners may publish only
@@ -118,7 +127,7 @@ The pages share the core public stylesheet (`/public/pages/styles.css`), which
 `public/links/styles.build.mjs` compiles from every `page.ts` and `*.page.ts`
 under `public/` and `modules/`: write Tailwind classes in full in `site.page.ts`.
 The admin's customization section is `apps/web/src/features/website/`, available
-whether the module is on or off. Strings are in `locales/en/website/` (`site.json` for the
+whether the module is on or off. Strings are in `locales/<language>/website/` (`site.json` for the
 pages, `website.json` for the admin).
 
 `website.test.ts` runs the real area and module registrations against PostgreSQL:

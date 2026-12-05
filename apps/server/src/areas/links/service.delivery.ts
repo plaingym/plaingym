@@ -14,6 +14,8 @@ import { householdRecipient } from '../members/household-recipient.js';
 import { householdNoticePhones } from '../members/sms-recipients.js';
 import type { SmsResolver } from '../settings/sms.js';
 import { DeliveryError } from '../../infra/sms/index.js';
+import { withLocale } from '../../core/context-locale.js';
+import { recipientLocale } from './recipient-locale.js';
 
 const payerOnly = (purpose: SignedLinkRecord['purpose']) => purpose === 'pay_invoice' || purpose === 'update_card';
 
@@ -133,14 +135,16 @@ export async function deliverSignedLink(input: {
       link.purpose === 'sign_waiver' ? link.memberId ?? undefined : undefined);
     if (!found || /[\r\n\0]/.test(found.email)) throw new AppError('invalid_request', 'Household email is missing or invalid', { reason: ['household_email_missing'] });
     if (found.suppressed) throw new AppError('unavailable', 'Signed link recipient email is suppressed', { reason: ['recipient_suppressed'] });
-    return found.email;
+    return { email: found.email, locale: await recipientLocale(tx, context.gymId, link.householdId,
+      link.purpose === 'sign_waiver' ? link.memberId : undefined) };
   });
   const url = manualPayment ? '' : new URL(`/l/${token}`, delivery.origin).href;
-  const content = await renderSignedLink({ gymName: delivery.gymName, url, purpose: link.purpose, manualPayment,
-    ...(input.noticeKey ? { noticeKey: input.noticeKey } : {}) }, delivery.t);
+  const purpose = link.purpose;
+  const content = await withLocale(recipient.locale, () => renderSignedLink({ gymName: delivery.gymName, url, purpose, manualPayment,
+    ...(input.noticeKey ? { noticeKey: input.noticeKey } : {}) }, delivery.t));
   if (!(await createGymSettingsAccessor({ scope }).get(context.gymId)).memberEmailsEnabled)
     throw new AppError('unavailable', 'Member email is disabled', { reason: ['email_disabled'] });
-  const result = await delivery.email.sendEmail({ to: recipient, ...content });
+  const result = await delivery.email.sendEmail({ to: recipient.email, ...content });
   if (result.status !== 'sent') throw new AppError('unavailable', 'Signed link email was suppressed',
     { reason: [result.reason === 'disabled' ? 'email_disabled' : 'recipient_suppressed'] });
   return !manualPayment;

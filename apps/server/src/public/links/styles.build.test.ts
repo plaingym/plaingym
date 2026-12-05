@@ -24,7 +24,7 @@ describe('public stylesheet sources', () => {
     expect(names(sources.filter(file => file.startsWith(publicRoot)))).toEqual(names(pages.map(file => join(publicRoot, file)).sort()));
     expect(names(sources)).toEqual(['../areas/displays/documents.page.ts', '../areas/displays/hub.page.ts', '../areas/displays/leaderboard.page.ts',
       '../areas/displays/leaderboard.pips.ts', '../areas/displays/leaderboard.podium.ts', '../areas/displays/leaderboard.pulse.ts',
-      '../areas/displays/leaderboard.race.ts', '../areas/displays/leaderboard.week-grid.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'links/page.ts', 'pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
+      '../areas/displays/leaderboard.race.ts', '../areas/displays/leaderboard.week-grid.ts', '../areas/health/build-label.ts', '../areas/staff/profiles.accept.ts', '../areas/timers/screen.page.ts', '../demo/copy.page.ts', '../demo/landing.page.ts', '../modules/website/site.page.ts', 'language.page.ts', 'links/page.ts','pages/join.page.ts', 'pages/page.ts', 'pages/privates.page.ts']);
   });
 
   it('compiles dark utilities for both the explicit and device-following classes', async () => {

@@ -45,7 +45,8 @@ its `send` to the `public.pages.staff_notice` job through `configurePublicStaffN
 keyed `public.<kind>.staff_notice:<memberId>`, so no visitor details reach the jobs
 table. The job reads the intake when it runs (an erased one sends nothing), resolves
 the gym's mail through `prepare(gymId)` (including the demo outbox), and mails
-`accounts.staffEmails(gymId, ['owner', 'admin'])` one message each, never the
+`accounts.staffRecipients(gymId, ['owner', 'admin'])` one message each, in that
+person's own language, else the gym's, never the
 visitor. That fixed recipient list is what exempts the notice from the member-email
 switch; any visitor confirmation must apply the switch. Each recipient has its own
 durable send-state key (`infra/email/README.md`), so a retry reaches only staff a
@@ -241,3 +242,18 @@ signature allowance before storage.
 `pages.test.ts` exercises real PostgreSQL and the production route registrations.
 `mobile-check.mjs` renders the real pages and shared assets in Edge at 360 and
 1280 px, checks touch targets and axe, and submits drawn and file signatures.
+
+## Language
+
+The pages are written in the request's language
+([`docs/architecture.md`](../../../../../docs/architecture.md#languages)): a visitor's
+switcher choice, else a signed-in person's own language, else the gym's, with
+`<html lang>` set and dates, times and prices formatted in that language with the
+gym's country. While the gym's language switcher is on, each page's footer lists
+the shipped languages as plain `?lang=` links, with no script
+(`public/language.page.ts`); a page answered to a form post links to the address
+that shows it again. What the gym typed (its name, plans, classes, waivers) is
+shown as typed. A visitor who chose a language with the switcher has it saved on
+the member and lead that a join, trial, drop-in or private lesson booking creates;
+otherwise those follow the gym. The sign-in link a join sends and each staff
+notice are written in their reader's own language, else the gym's.

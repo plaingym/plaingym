@@ -5,6 +5,8 @@ import { addressLines, telephoneHref } from '../../public/pages/page.js';
 import type { Translator } from '@plaingym/shared';
 import { formatMoney } from '../../core/money.js';
 import { buildLabel, buildLabelItem } from '../../areas/health/build-label.js';
+import { currentFormattingLocale, currentLanguage } from '../../core/context-locale.js';
+import { languageSwitcher, type LanguageChoice } from '../../public/language.page.js';
 import type { Site, SiteClass, SitePlan, SiteSession } from './service.js';
 
 // The shared public stylesheet is built from the classes in every public page file, including this one
@@ -26,20 +28,23 @@ export interface SitePageInput {
   readonly origin: string;
   /** The response's CSP nonce, for the structured-data block. */
   readonly nonce: string;
-  readonly locale?: string;
+  /** The language switcher's choices; absent while the gym has it off. */
+  readonly languages?: readonly LanguageChoice[] | undefined;
+  /** The language the page's address names (`?lang=`), which its canonical address then keeps. */
+  readonly addressLanguage?: string | undefined;
   /** Whether the gym has private lessons on, so the footer and page buttons link `/privates`. */
   readonly privates?: boolean;
 }
 const textFor = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('website/site:' + key, values);
 
 /** `HH:MM` wall time in the gym's own zone, as written; formatting only, no conversion between zones. */
-export function wallTime(localStartTime: string, offsetMinutes: number, locale = 'en') {
+export function wallTime(localStartTime: string, offsetMinutes: number, locale = currentFormattingLocale()) {
   const [hours, minutes] = localStartTime.split(':').map(Number) as [number, number];
   const at = Date.UTC(2000, 0, 1, hours, minutes + offsetMinutes);
   return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(at);
 }
 /** Weekday 0 is Sunday (2023-01-01 was one). */
-export const weekdayName = (weekday: number, locale = 'en') =>
+export const weekdayName = (weekday: number, locale = currentFormattingLocale()) =>
   new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + weekday));
 const photoUrl = (id: string) => '/website/photos/' + id;
 /** Versioned by the logo file, so the address survives settings saves (search engines and open pages keep it). */
@@ -81,15 +86,20 @@ function navigation(input: SitePageInput, label: string, listClass: string, link
 
 function layout(input: SitePageInput, content: Node) {
   const text = textFor(input.t), { site, origin } = input, title = input.page === 'home' ? site.gym.name : text('nav.' + input.page) + ' · ' + site.gym.name;
-  const description = describe(input), url = origin + pagePath(input.page), image = site.content.photos[0];
+  const description = describe(input), base = origin + pagePath(input.page), image = site.content.photos[0];
+  const inLanguage = (tag: string) => base + '?lang=' + encodeURIComponent(tag);
+  // Each language's own address is its own canonical page; the address without one follows the visitor.
+  const url = input.languages && input.addressLanguage ? inLanguage(input.addressLanguage) : base;
+  const alternates = input.languages ? [...input.languages.map((choice) => h('link', { rel: 'alternate', hreflang: choice.tag, href: inLanguage(choice.tag) })),
+    h('link', { rel: 'alternate', hreflang: 'x-default', href: base })] : [];
   const structured = input.page === 'home' || input.page === 'contact';
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
   const navLink = 'flex min-h-11 items-center rounded-md px-3 hover:bg-muted';
   const lines = addressLines(site.gym.address);
-  return '<!doctype html>' + h('html', { lang: input.locale ?? 'en' },
+  return '<!doctype html>' + h('html', { lang: currentLanguage() },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('title', null, title), h('meta', { name: 'description', content: description }),
-      h('link', { rel: 'canonical', href: url }),
+      h('link', { rel: 'canonical', href: url }), ...alternates,
       h('meta', { property: 'og:type', content: 'website' }), h('meta', { property: 'og:site_name', content: site.gym.name }),
       h('meta', { property: 'og:title', content: title }), h('meta', { property: 'og:description', content: description }),
       h('meta', { property: 'og:url', content: url }),
@@ -121,7 +131,8 @@ function layout(input: SitePageInput, content: Node) {
             site.content.email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + site.content.email, class: 'inline-flex min-h-11 items-center underline' }, site.content.email)) : null),
           h('nav', { 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
             ...[['/trial', 'trial'], ['/drop-in', 'dropIn'], ...(input.privates ? [['/privates', 'privates']] : []), ['/join', 'join'], ['/portal', 'signIn'], ['/source', 'source']].map(([href, key]) =>
-              h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t))))))))).toString();
+              h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t))))),
+          input.languages ? h('div', { class: 'min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
 }
 
 function calls(input: SitePageInput, extra = false) {
@@ -137,14 +148,14 @@ const empty = (message: string) => h('p', { class: card }, message);
 
 type Line = Pick<SiteClass, 'name' | 'localStartTime' | 'durationMinutes' | 'kind' | 'coach' | 'programIds'>;
 /** A date as a heading, such as "Wednesday, Nov 4"; `date` is a calendar date, so the zone is fixed. */
-const dateHeading = (date: string, locale = 'en') =>
-  new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(Date.parse(date + 'T00:00:00Z'));
+const dateHeading = (date: string) =>
+  new Intl.DateTimeFormat(currentFormattingLocale(),{ weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(Date.parse(date + 'T00:00:00Z'));
 function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<string, string>, day: number | null, change?: SiteSession['change']) {
-  const text = textFor(input.t), locale = input.locale;
-  const time = text('timeRange', { start: wallTime(item.localStartTime, 0, locale), end: wallTime(item.localStartTime, item.durationMinutes, locale) });
+  const text = textFor(input.t);
+  const time = text('timeRange', { start: wallTime(item.localStartTime, 0), end: wallTime(item.localStartTime, item.durationMinutes) });
   const names = item.programIds.map((id) => programNames.get(id)).filter((name): name is string => !!name);
   return h('li', { class: 'min-w-0 space-y-1 border-t border-border py-3 first:border-t-0' },
-    h('p', { class: 'font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day, locale), time }) : time),
+    h('p', { class: 'font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day), time }) : time),
     h('p', { class: change === 'cancelled' ? 'break-words line-through' : 'break-words' }, item.name,
       change ? h('span', { class: 'ml-2 rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
       item.kind === 'open_mat' ? h('span', { class: 'ml-2 rounded bg-muted px-2 py-0.5 text-sm' }, text('openMat')) : null),
@@ -189,7 +200,7 @@ function weekChanges(input: SitePageInput, names: ReadonlyMap<string, string>) {
   const dates = [...new Set(sessions.map((session) => session.date))];
   return section(text('thisWeek'), h('p', null, text('thisWeekIntro')),
     h('div', { class: 'grid gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...dates.map((date) =>
-      h('section', { class: card }, h('h3', { class: 'text-lg font-semibold' }, dateHeading(date, input.locale)),
+      h('section', { class: card }, h('h3', { class: 'text-lg font-semibold' }, dateHeading(date)),
         h('ul', null, ...sessions.filter((session) => session.date === date).map((session) => classLine(session, input, names, null, session.change)))))));
 }
 function schedulePage(input: SitePageInput) {
@@ -198,14 +209,14 @@ function schedulePage(input: SitePageInput) {
   return [h('h1', { class: 'text-3xl font-bold' }, text('nav.schedule')),
     h('p', null, text('scheduleIntro', { timezone: site.gym.timezone })),
     days.length ? h('div', { class: 'grid gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...days.map((day) =>
-      h('section', { class: card }, h('h2', { class: 'text-lg font-semibold' }, weekdayName(day, input.locale)),
+      h('section', { class: card }, h('h2', { class: 'text-lg font-semibold' }, weekdayName(day)),
         h('ul', null, ...site.classes.filter((item) => item.weekday === day).map((item) => classLine(item, input, names, null))))))
       : empty(text('noClasses')),
     weekChanges(input, names),
     h('p', null, text('bookInPortal'), ' ', h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn'))), calls(input)];
 }
 function planLine(plan: SitePlan, input: SitePageInput) {
-  const text = textFor(input.t), money = (cents: number) => formatMoney(cents, plan.currency, input.locale);
+  const text = textFor(input.t), money = (cents: number) => formatMoney(cents, plan.currency, currentFormattingLocale());
   const price = text(plan.interval === 'annual' ? 'perYear' : 'perMonth', { amount: money(plan.amountCents) });
   return h('li', { class: card + ' space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, plan.name),
     h('p', { class: 'text-2xl font-bold' }, plan.plusTax ? text('plusTax', { price }) : price),

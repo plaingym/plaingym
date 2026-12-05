@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The gym's language and country, and the locale of its staff, read for what is rendered outside a request: a job's
-// result or a notice from a command. A request already carries its own (`language.ts`).
+// result, a send, or a notice from a command. A request already carries its own (`language.ts`).
 import { eq } from 'drizzle-orm';
 import { gyms, staffProfiles, type Transaction } from '@plaingym/db';
 import { englishLanguage } from '@plaingym/shared';

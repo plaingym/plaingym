@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Waivers and agreements
 
-User-facing validation and conflict messages use `locales/en/waivers/validation.json` through `messages.ts`.
+User-facing validation and conflict messages use `locales/<language>/waivers/validation.json` through `messages.ts`,
+in the request's language. A signed copy's PDF labels are in the signing member's language, else the gym's, whoever
+downloads it; the template's own text and the recorded names and dates are as signed.
 
 `createWaiversService({ uploadsFor, documentDelivery?, clock?, scope? })` manages versioned templates,
 signature uploads, signing, signed-copy reads and PDF downloads. All changes are
@@ -214,9 +216,9 @@ button; the other rows are unaffected. Current-version status uses a scoped
 signature query for each visible immutable template ID, independently of history
 pagination, and shows an error if the copy it reads can't be parsed. The member
 tab reads the gym timezone from the existing staff-readable
-schedule options endpoint and formats dates in the active UI language (there is
-no separate gym-locale field). Conflict messages and the demo's uploads-disabled
-message are displayed; unexpected server errors retain a generic message.
+schedule options endpoint and formats dates in the page's display locale.
+Conflict messages and the demo's uploads-disabled message are displayed;
+unexpected server errors retain a generic message.
 `apps/web/src/features/waivers/mobile-check.mjs` checks 360 px and desktop
 layouts against the isolated Vite `browser-fixture.html`, including modal flows,
 44 px controls, no horizontal page scroll and axe WCAG A/AA. It requires the

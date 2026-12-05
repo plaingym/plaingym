@@ -4,6 +4,8 @@ import { waiverDocumentView } from './page.js';
 import type { Translator } from '@plaingym/shared';
 import type { PublicBranding, PublicPlan, WaiverTemplate } from '@plaingym/shared/contracts';
 import { formatMoney } from '../../core/money.js';
+import { currentFormattingLocale } from '../../core/context-locale.js';
+import type { LanguageChoice } from '../language.page.js';
 import { button, secondaryButton, publicLayout, phoneField } from './page.js';
 import { maxJoinMembers } from '@plaingym/shared/contracts';
 import type { JoinInvoice } from './join.service.js';
@@ -20,20 +22,21 @@ const priceKeys = {
   annual: { plain: 'annual', plusTax: 'annualPlusTax' },
 } as const satisfies Record<PublicPlan['interval'], { plain: string; plusTax: string }>;
 const signupFeeKeys = { plain: 'signupFee', plusTax: 'signupFeePlusTax' } as const;
-/** `privates`: whether the gym has private lessons on, so the footer links `/privates`. */
-export interface JoinPageInput { gym: PublicBranding; t: Translator; locale?: string; privates?: boolean }
+/** `privates`: whether the gym has private lessons on, so the footer links `/privates`. `languages`: the switcher's choices. */
+export interface JoinPageInput { gym: PublicBranding; t: Translator; privates?: boolean; languages?: readonly LanguageChoice[] | undefined }
 function layout(input: JoinPageInput, title: string, content: ReturnType<typeof h>, script = false, refresh = false) {
-  return publicLayout({ gym: input.gym, title, t: input.t, ...(input.locale ? { locale: input.locale } : {}), ...(refresh ? { noscriptRefreshSeconds: 5 } : {}),
-    privates: input.privates,
+  return publicLayout({ gym: input.gym, title, t: input.t, ...(refresh ? { noscriptRefreshSeconds: 5 } : {}),
+    privates: input.privates, languages: input.languages,
     content: script ? h('div', { class: 'space-y-6' }, content, h('script', { src: '/join/client.js', defer: true })) : content });
 }
+const money = (cents: number, currency: string) => formatMoney(cents, currency, currentFormattingLocale());
 function price(input: JoinPageInput, plan: PublicPlan) {
   const text = joinText(input.t);
   const which = plan.plusTax ? 'plusTax' : 'plain';
-  return [h('p', { class: 'font-semibold' }, text(priceKeys[plan.interval][which], { amount: formatMoney(plan.amountCents, plan.currency, input.locale) })),
-    plan.trialDays ? h('p', null, text('trialDays', { days: plan.trialDays })) : null,
-    plan.signupFeeCents ? h('p', null, text(signupFeeKeys[which], { amount: formatMoney(plan.signupFeeCents, plan.currency, input.locale) })) : null,
-    plan.commitmentMonths ? h('p', null, text('commitment', { months: plan.commitmentMonths })) : null];
+  return [h('p', { class: 'font-semibold' }, text(priceKeys[plan.interval][which], { amount: money(plan.amountCents, plan.currency) })),
+    plan.trialDays ? h('p', null, text('trialDays', { count: plan.trialDays })) : null,
+    plan.signupFeeCents ? h('p', null, text(signupFeeKeys[which], { amount: money(plan.signupFeeCents, plan.currency) })) : null,
+    plan.commitmentMonths ? h('p', null, text('commitment', { count: plan.commitmentMonths })) : null];
 }
 /** Plans a visitor can join online, or where to turn when online joining is off. */
 export function joinPlansPage(input: JoinPageInput & { plans: readonly PublicPlan[] }) {
@@ -73,7 +76,7 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
   const counter = h('form', { method: 'get', action: '/join', class: panel },
     h('input', { type: 'hidden', name: 'plan', value: plan.id }),
     h('label', { for: 'members', class: 'block space-y-1' }, text('count'), h('select', { id: 'members', name: 'members', class: inputClass },
-      ...Array.from({ length: maxJoinMembers }, (_, i) => h('option', { value: i + 1, selected: i + 1 === input.count }, i ? text('people', { count: i + 1 }) : text('person'))))),
+      ...Array.from({ length: maxJoinMembers }, (_, i) => h('option', { value: i + 1, selected: i + 1 === input.count }, text('people', { count: i + 1 }))))),
     h('button', { type: 'submit', class: secondaryButton }, text('update')));
   const people = Array.from({ length: input.count }, (_, i) => h('fieldset', { class: panel, 'data-member': i },
     h('legend', { class: 'text-lg font-semibold' }, text('member', { number: i + 1 })),
@@ -111,11 +114,11 @@ export type JoinPageState = 'continue' | 'confirming' | 'welcomeEmail' | 'resent
   | 'cancelled' | 'closed' | 'ended' | 'missing' | 'unavailable' | 'failed' | 'admittedFailed' | 'admittedUnavailable' | 'limited' | 'retry' | 'tooLarge' | 'manual' | 'card' | 'confirmingCard' | 'cancelledCard' | 'codeRefused';
 /** The first invoice's lines and total, as the review step shows them. */
 function invoiceSummary(input: JoinPageInput, invoice: JoinInvoice) {
-  const text = joinText(input.t), money = (cents: number) => formatMoney(cents, invoice.currency, input.locale);
+  const text = joinText(input.t);
   return h('div', { class: 'space-y-2', 'data-join-invoice': true }, h('h2', { class: 'text-lg font-semibold' }, text('invoiceTitle')),
     h('ul', { class: 'space-y-1' }, ...invoice.lines.map(line => h('li', { class: 'flex flex-wrap justify-between gap-x-4' },
-      h('span', { class: 'min-w-0 break-words' }, line.description), h('span', { class: 'ml-auto whitespace-nowrap' }, money(line.amountCents))))),
-    h('p', { class: 'font-semibold' }, text('invoiceTotal', { amount: money(invoice.amountCents) })));
+      h('span', { class: 'min-w-0 break-words' }, line.description), h('span', { class: 'ml-auto whitespace-nowrap' }, money(line.amountCents, invoice.currency))))),
+    h('p', { class: 'font-semibold' }, text('invoiceTotal', { amount: money(invoice.amountCents, invoice.currency) })));
 }
 /** Every step after the form. None of these pages grants anything; actions post back to fixed join routes.
  * In a demo sandbox, `testCardHint` names the test card on the steps that lead to payment. */

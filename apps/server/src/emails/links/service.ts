@@ -4,6 +4,7 @@ import type { Translator } from '@plaingym/shared';
 import { signedLinkPurposeSchema } from '@plaingym/shared/contracts';
 import type { SignedLinkPurposeName } from '@plaingym/shared/contracts';
 import type { EmailTemplate } from '../../core/registry.js';
+import { currentLanguage } from '../../core/context-locale.js';
 import { EmailButton, EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 
 export function renderSignedLink(input: {
@@ -11,7 +12,7 @@ export function renderSignedLink(input: {
 }, t: Translator) {
   const purpose = signedLinkPurposeSchema.exclude(['unsubscribe']).parse(input.purpose);
   return renderEmail({
-    gymName: input.gymName, t, subjectKey: `links/service:${purpose}.subject`, footerKey: 'links/service:footer',
+    gymName: input.gymName, t, language: currentLanguage(), subjectKey: `links/service:${purpose}.subject`, footerKey: 'links/service:footer',
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: `links/service:${purpose}.subject` }),
       input.manualPayment

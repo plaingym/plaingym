@@ -8,6 +8,22 @@ its storage key is never put in the HTML. `brandingFor` optionally supplies thes
 settings to `configureLinkPages` or `createLinkRoutes`; by default the routes read
 them through the gym settings service, with no additional runtime wiring.
 
+## Language
+
+An open or completed `/l/<token>` page is written in the language of whoever the
+link was made for: the link's member, else the household member with the
+household's email address who chose a language, else the gym's language. Dates
+and money follow that language with the gym's country. A language the visitor
+chose earlier with the website's switcher (the `lang` cookie) comes first while
+the gym allows the switcher; signed-link pages have no switcher of their own. An
+unavailable link (expired, revoked or unknown), and the return and cleared pages,
+follow the request's language, so an unavailable page looks the same for a real
+token as for a made-up one ([`docs/architecture.md`](../../../../../docs/architecture.md#languages)).
+Link emails are written in the same reader's language; a text in that of the
+member whose phone it goes to, else the same reader's.
+
+## Unavailable and unpayable links
+
 Campaign reminders with a link rotate their token. An unresolvable token in the public
 `campaign_` format renders a static **This link was replaced** page with instructions
 to use the newest email or text. It returns 404, exposes no data or actions, and looks the
@@ -260,10 +276,10 @@ The public-area barrel includes these routes. The runtime calls
 - optional `brandingFor(gymId)` for the gym name and logo on every page, including
   announcements; by default the existing gym settings service reads both once.
   Branding, password requirements and locale reads run concurrently;
+- optional `links`, the signed-link service that resolves tokens and reads their
+  readers' languages; `createSignedLinksService()` by default;
 - the default translator and asset readers. An optional `localeFor(gymId)` resolver
-  is supported. These pages don't read the request context's language; the
-  resolver defaults to `en`. It controls the HTML language, date and money formatting on every page,
-  including return and cleared pages, which also use the configured translator.
+  replaces the language of the HTML, dates and money (see [Language](#language)).
   Production defaults read `./public/links.css` and `./public/links.js` from the
   server working directory once per process. Missing files log once and return
   an explicit 503; build the files and restart the server to retry.

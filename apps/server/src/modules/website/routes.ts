@@ -2,7 +2,7 @@
 import { z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { AppError, createTranslator, type RoutePermission, type Translator } from '@plaingym/shared';
+import { AppError, listedLanguage, type RoutePermission, type Translator } from '@plaingym/shared';
 import { websiteContracts } from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
@@ -13,8 +13,8 @@ import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteS
 import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage } from './site.page.js';
 import { coachParamsSchema, photoParamsSchema, removeLogoRequestSchema, updateWebsiteRequestSchema, uploadLogoRequestSchema,
   uploadPhotoRequestSchema, websiteSettingsResponseSchema } from './content.js';
-import messages from '../../../../../locales/en/website/site.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import { languageChoices } from '../../public/language.page.js';
 
 type Ctx = Context<RequestEnvironment>;
 export interface WebsiteRouteOptions {
@@ -23,7 +23,7 @@ export interface WebsiteRouteOptions {
   readonly origin?: (context: Ctx) => string;
   readonly t?: Translator;
 }
-const translator = createTranslator({ 'website/site': messages, 'shell/shell': shellMessages });
+const translator = createContextTranslator();
 let configured: WebsiteRouteOptions | undefined;
 /** The runtime supplies gym uploads and the canonical origin; until then the module's routes fail closed. */
 export function configureWebsite(options: WebsiteOptions & { origin?: WebsiteRouteOptions['origin']; t?: Translator }) {
@@ -64,7 +64,8 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
       const site = await config.service.site(gym.gymId, parts[page]);
       setPolicy(c, siteDirectives(nonce));
       c.header('Cache-Control', 'no-cache'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-      return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originOf(c), nonce, privates: privatesOn(c.get('context')) }), 200);
+      return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originOf(c), nonce, privates: privatesOn(c.get('context')),
+        languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')) }), 200);
     })),
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);

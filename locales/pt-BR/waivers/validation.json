@@ -1,0 +1,23 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "templateBounds": "Modelo grande demais ou vazio",
+  "imageDigest": "A verificação da imagem da assinatura não confere",
+  "documentPageCount": "A contagem de páginas do documento do termo não confere",
+  "documentExpired": "Este documento enviado é antigo demais para ser usado; envie-o de novo",
+  "templateFamily": "O nome e o tipo de uma família de modelos não podem mudar",
+  "guardian": "Um responsável legal precisa assinar por este aluno",
+  "signerDetails": "Confira o nome e o parentesco de quem assina.",
+  "commitment": "Data de fim do compromisso inválida",
+  "invalidPng": "PNG de assinatura inválido",
+  "unsupportedPng": "PNG de assinatura não compatível",
+  "familyExists": "Já existe uma família de modelos com este nome",
+  "templateSave": "O modelo mudou; recarregue antes de salvar",
+  "templateRetire": "O modelo mudou; recarregue antes de desativar",
+  "imageUsed": "Imagem de assinatura já usada",
+  "templateReview": "O modelo mudou; revise a versão atual",
+  "memberReview": "O aluno ou o modelo mudou; revise antes de assinar",
+  "pdfType": "Envie um documento application/pdf",
+  "requestSize": "Solicitação grande demais",
+  "waiverSize": "O termo é grande demais",
+  "unsupportedCharacters": "Caracteres do modelo não compatíveis: {characters}"
+}

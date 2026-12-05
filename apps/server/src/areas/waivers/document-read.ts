@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx } from 'hono/jsx';
 import type { Context, MiddlewareHandler } from 'hono';
-import { AppError, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, type Translator } from '@plaingym/shared';
 import type { RequestEnvironment } from '../../core/context.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { setPolicy } from '../../core/csp.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
-import messages from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import { currentLanguage } from '../../core/context-locale.js';
 
 export const documentReadBudget = 300;
-const t = createTranslator({ 'waivers/waivers': messages, 'shell/shell': shellMessages });
+const t = createContextTranslator();
 /** A frame must explain a refusal without exposing a token or document details. */
-export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 | 404, translate: Translator = t, locale = 'en') {
+export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 | 404, translate: Translator = t, locale = currentLanguage()) {
   setPolicy(ctx, ["default-src 'none'", "style-src 'self'", "frame-ancestors 'self'"]);
   ctx.header('Cache-Control', 'private, no-store');
   ctx.header('Referrer-Policy', 'no-referrer');

@@ -9,6 +9,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
+import { currentFormattingLocale } from '../../core/context-locale.js';
 import { notFound } from '../../core/interfaces/common.js';
 import { formatMoney } from '../../core/money.js';
 import { readPrivateLessonRules, type PrivateLessonRules } from '../../areas/settings/private-lessons.js';
@@ -42,7 +43,6 @@ export interface PublicPrivatesOptions {
   cancel?: (context: { gymId: string }, input: PrivateCancelInput) => Promise<PrivateCancelResult>;
   /** Whether the gym has payment keys; with billing on as well, the page may take payment online. */
   paymentsConfigured: (gymId: string) => Promise<boolean>;
-  locale?: string;
 }
 
 function refuse(reason: string, message: string): never { throw new AppError('conflict', message, { reason: [reason] }); }
@@ -92,7 +92,8 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
   const bookings = () => (options.bookings ?? configuredPrivateBookings)()
     ?? (() => { throw new AppError('unavailable', 'Private lesson booking is not available'); })();
   const cancel = options.cancel ?? cancelPrivateBooking;
-  const price = (amountCents: number, currency: string) => formatMoney(amountCents, currency, options.locale);
+  /** In the request's formats: the gym's country with the visitor's language. */
+  const price = (amountCents: number, currency: string) => formatMoney(amountCents, currency, currentFormattingLocale());
 
   async function rulesOf(tx: Transaction, gymId: string) {
     const rules = await readPrivateLessonRules(tx, gymId);
@@ -220,7 +221,7 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
      * that prospect for exactly the same details (no new household, lead or intake participant), else makes a new one.
      */
     async book(gymId: string, body: unknown, request: { timezone: string; ipAddress: string; requestId?: string | undefined;
-      visitor?: string | null; remember?: (memberId: string) => void }) {
+      visitor?: string | null; remember?: (memberId: string) => void; language?: string | undefined }) {
       const input = c.publicPrivateBookingRequestSchema.parse(body), { timezone } = request;
       options.pages.checkApplicant(input, timezone);
       const configured = await options.paymentsConfigured(gymId);
@@ -252,7 +253,7 @@ export function createPublicPrivatesService(options: PublicPrivatesOptions) {
             source: 'private_lesson' });
       } else if (!memberId) {
         memberId = checked.reused ?? await options.pages.prospect(gymId, input, timezone,
-          { action: publicPrivatesReceived, source: 'private_lesson', requestId: input.requestId });
+          { action: publicPrivatesReceived, source: 'private_lesson', requestId: input.requestId, language: request.language });
       }
       let result;
       try {

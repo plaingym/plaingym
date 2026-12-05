@@ -98,6 +98,12 @@ font exceeded the repeated-render memory budget; runtime instancing of the
 variable TrueType face also failed in Fontkit's subset encoder. Shipping a static
 TrueType instance avoids both issues without patching the libraries.
 
+The parsed fonts are shared by every render. Fontkit keeps each glyph with the
+code points it was first asked for, and embedding an accented letter loads the
+glyphs it is composed of with none, which would leave those letters out of the
+text of later documents. `index.ts` makes such a glyph again when a render asks
+for it by its code points.
+
 ## Verification
 
 The waiver tests independently extract CJK (Chinese, Japanese and Korean),

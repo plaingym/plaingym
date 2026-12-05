@@ -52,6 +52,8 @@ import { joinBodyBytes, joinFieldProblems } from './join.service.js';
 import { joinCookie } from './join.continuation.js';
 import { createJoinCleanup } from './join.cleanup.js';
 import { jobs as joinJobs, joinSignInJob } from './join.jobs.js';
+import { createLanguageMiddleware, createOwnLanguageReader, currentLanguage } from '../../core/language.js';
+import portugueseJoin from '../../../../../locales/pt-BR/public/join.json' with { type: 'json' };
 
 const db = useTestDatabase(), factory = createFactories(db), png = demoSignaturePng(), pngBase64 = png.toString('base64');
 const origin = 'https://gym.example.test', timezone = 'America/Vancouver', key = new Uint8Array(32).fill(9);
@@ -87,8 +89,10 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
   const waivers = createWaiversService({ scope: db.forGym, clock, uploadsFor, documentDelivery, ...waiverOptions });
   const checkout = createSignedLinkCheckout({ scope: db.forGym, clock, paymentsFor, originFor: async () => origin });
   const config = mode === 'password' ? passwordConfig : emailConfig, mail = new FakeEmail(), sent: Parameters<PortalLoginLinkSender>[0][] = [];
+  // The language each sign-in link is written in: the one current when it is sent.
+  const sentIn: string[] = [];
   const invitations = createPortalInvitationService({ config, database: () => db.system.db, scope: db.forGym, householdScope: db.forHousehold,
-    smtpConfigured: async () => mode === 'email', mailer: async () => mail, loginLink: async input => { sent.push(input); } });
+    smtpConfigured: async () => mode === 'email', mailer: async () => mail, loginLink: async input => { sent.push(input); sentIn.push(currentLanguage()); } });
   const accounts = createAccountService(config, () => db.system.db);
   const settings = createGymSettingsAccessor({ scope: db.forGym, clock }), lifecycle = createMembershipService({ scope: db.forGym, clock, settings });
   const assigned = vi.fn(async (_scope: typeof db.forGym, _membership: Awaited<ReturnType<typeof lifecycle.assign>>) => {});
@@ -127,9 +131,15 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
     if (thenDrain) await drain();
   }
   async function drain() { await effects.publish(gymId); while (await jobs.runNext()) { /* every effect now due */ } }
-  const app = (resolved = gymId) => createApp({ skipSetup: true, clock, authorize, contributions: areaContributions, origin, rateLimit: { limit: 10_000 },
-    resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: resolved, timezone: gymTimezone, enabledModules: new Set() } }); await next(); },
-    session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal: { kind: 'anonymous' } }); await next(); } });
+  const language = createLanguageMiddleware({ ownLanguage: createOwnLanguageReader(db.forGym) });
+  /** With `spoken`, the app also resolves each request's language, as it does for a gym with those settings. */
+  const app = (resolved = gymId, spoken?: { language: string; region: string; languageSwitcher?: boolean }) => createApp({ skipSetup: true, clock, authorize,
+    contributions: areaContributions, origin, rateLimit: { limit: 10_000 },
+    resolveGym: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), gym: { gymId: resolved, timezone: gymTimezone, enabledModules: new Set(), ...spoken } }); await next(); },
+    session: async (ctx, next) => {
+      ctx.set('context', { ...ctx.get('context'), principal: { kind: 'anonymous' } });
+      if (spoken) await language(ctx, next); else await next();
+    } });
   const server = app();
   const get = (path: string, cookie = '', target = server) => target.request(origin + path, { headers: cookie ? { cookie } : {} });
   const post = (path: string, body: unknown, cookie = '', target = server) => {
@@ -139,9 +149,9 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
   };
   const signer = (person: Person) => person.dateOfBirth > '2008-10-29' ? { kind: 'guardian' as const, name: 'Pat Payer', relationship: 'Parent' }
     : { kind: 'self' as const, name: person.firstName + ' ' + person.lastName };
-  async function admit(people: Person[], email: string, planId: string) {
+  async function admit(people: Person[], email: string, planId: string, cookie = '', target = server) {
     const response = await post('/join/signatures', { planId, contact: { name: 'Pat Payer', email }, honeypot: '',
-      members: people.map(member => ({ member, signatures: templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64, signer: signer(member) })) })) });
+      members: people.map(member => ({ member, signatures: templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64, signer: signer(member) })) })) }, cookie, target);
     expect(response.status, await response.clone().text()).toBe(200);
     return joinAdmissionResponseSchema.parse(await response.json()).data;
   }
@@ -165,7 +175,7 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
     logins: await tx.select().from(householdUsers), methods: await tx.select().from(paymentMethods), audits: await tx.select().from(auditEvents), leads: await tx.select().from(leads) }));
   const joined = async () => (await rows()).homes.filter(h => h.id !== existingHome.id);
   return { gymId, otherGym, clock, plan, annual, trial, free, retired, foreignPlan, templates, foreignTemplate, existingHome, existing, provider, paymentsFor,
-    uploads, uploadsFor, paymentsConfigured, waivers, checkout, invitations, accounts, settings, lifecycle, assigned, join, jobs, transitions, sent, mail, afterCheckout, afterInvoicePaid, webhook, drain,
+    uploads, uploadsFor, paymentsConfigured, waivers, checkout, invitations, accounts, settings, lifecycle, assigned, join, jobs, transitions, sent, sentIn, mail, afterCheckout, afterInvoicePaid, webhook, drain,
     app, server, get, post, admit, body, submit, pay, rows, joined };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -2412,6 +2422,78 @@ describe('join return page after a membership ends', () => {
     }
     expect(start).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe('joining in the visitor\'s language', () => {
+  const languageCookiePair = (response: Response) => response.headers.getSetCookie().map(line => line.split(';')[0]!)
+    .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === 'lang');
+  const english = { language: 'en', region: 'CA' };
+
+  it('shows a Portuguese gym\'s join pages in Portuguese, leaving what the gym typed as typed', async () => {
+    const f = await fixture(), server = f.app(f.gymId, { language: 'pt-BR', region: 'BR' });
+    for (const path of ['/join', `/join?plan=${f.plan.id}&members=1`]) {
+      const response = await f.get(path, '', server), html = await response.text();
+      expect(response.status, path).toBe(200);
+      expect(html, path).toContain('<html lang="pt-BR"');
+      expect(html, path).toContain(portugueseJoin.title);
+      expect(html, path).toContain('North &lt;Gym&gt;');
+      expect(html, path).toContain('Adult monthly');
+    }
+  });
+
+  it('keeps a visitor\'s choice across the pages, saves it on the new member and lead, and sends the sign-in in it', async () => {
+    const f = await fixture(), server = f.app(f.gymId, english);
+    const first = await (await f.get('/join', '', server)).text();
+    expect(first).toContain('<html lang="en"');
+    expect(first).toContain('href="/join?lang=pt-BR"');
+    const chosen = await f.get('/join?lang=pt-BR', '', server), cookie = languageCookiePair(chosen)!;
+    expect(cookie).toContain('=pt-BR');
+    const form = await (await f.get(`/join?plan=${f.free.id}&members=1`, cookie, server)).text();
+    expect(form).toContain('<html lang="pt-BR"');
+    expect(form).toContain(portugueseJoin.title);
+    // The switcher keeps the form the visitor is on.
+    expect(form).toContain(`href="/join?plan=${f.free.id}&amp;members=1&amp;lang=en"`);
+    const people = [adult()], email = 'portugues@example.invalid';
+    const images = await f.admit(people, email, f.free.id, cookie, server);
+    const response = await f.post('/api/public/join', f.body(people, images, email, f.free.id), cookie, server);
+    expect(response.status, await response.clone().text()).toBe(200);
+    await f.drain();
+    const state = await f.rows(), home = state.homes.find(h => h.email === email)!;
+    expect(state.members.filter(m => m.householdId === home.id).map(m => m.language)).toEqual(['pt-BR']);
+    expect(state.leads.map(lead => lead.language)).toEqual(['pt-BR']);
+    expect(f.sent.map(link => link.email)).toEqual([email]);
+    expect(f.sentIn).toEqual(['pt-BR']);
+  });
+
+  it('points the native join\'s review step switcher at the review page, not a fresh form', async () => {
+    const f = await fixture(), server = f.app(f.gymId, english);
+    const response = await server.request(await requestWithLength(origin + '/join', { method: 'POST', headers: { origin },
+      body: nativeForm(f, f.trial.id, 'review-switch@example.invalid') }));
+    const html = await response.text();
+    expect(response.status).toBe(200); expect(html).toContain('Save card securely');
+    expect(html).toContain('href="/join/review?lang=pt-BR"');
+    expect(html).not.toContain('href="/join?lang=pt-BR"');
+  });
+
+  it('offers no switcher and ignores a choice while the gym has it off', async () => {
+    const f = await fixture(), off = f.app(f.gymId, { ...english, languageSwitcher: false });
+    const kept = languageCookiePair(await f.get('/join?lang=pt-BR', '', f.app(f.gymId, english)))!;
+    for (const [path, cookie] of [['/join?lang=pt-BR', ''], ['/join', kept]] as const) {
+      const response = await f.get(path, cookie, off), html = await response.text();
+      expect(html).toContain('<html lang="en"');
+      expect(html).not.toContain('lang=pt-BR');
+      expect(languageCookiePair(response)).toBeUndefined();
+    }
+    const people = [adult()], email = 'switch-off@example.invalid';
+    const images = await f.admit(people, email, f.free.id, kept, off);
+    const response = await f.post('/api/public/join', f.body(people, images, email, f.free.id), kept, off);
+    expect(response.status, await response.clone().text()).toBe(200);
+    await f.drain();
+    const state = await f.rows(), home = state.homes.find(h => h.email === email)!;
+    expect(state.members.filter(m => m.householdId === home.id).map(m => m.language)).toEqual([null]);
+    expect(state.leads.map(lead => lead.language)).toEqual([null]);
+    expect(f.sentIn).toEqual(['en']);
   });
 });
 

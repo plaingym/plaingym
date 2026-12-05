@@ -126,6 +126,7 @@ mounted before static assets so it also covers the admin and portal pages. A pag
 navigation (a `GET` or `HEAD` accepting `text/html`, outside `/api` and `/webhooks`,
 with no file extension; `isPageNavigation`) at a `suspended` gym's hostname gets
 `suspendedNoticePage`: the gym's name and the text of
-`locales/en/public/suspended.json`, with no assets of its own, its one style allowed
-by hash, 503 and `no-store`. Every other request is passed on, so tenant resolution
+`public/suspended` messages in the gym's language (or, while the gym allows the
+switcher, the one the visitor's `?lang=` or `lang` cookie names), with no assets of
+its own, its one style allowed by hash, 503 and `no-store`. Every other request is passed on, so tenant resolution
 answers it 404. A single-gym install passes every request on.

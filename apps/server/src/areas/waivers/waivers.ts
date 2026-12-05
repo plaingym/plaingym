@@ -21,6 +21,8 @@ import { headWaiverDocument, readWaiverDocument, verifyWaiverDocument, type Waiv
 import { checkSignatureImage } from './signature-images.js';
 import { templateDocumentNamingAge } from './template-documents.sweep.js';
 import { hasControlCharacter } from '../../lib/control-characters.js';
+import { personLocale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 
 export interface WaiverOptions {
   scope?: typeof forGym; clock?: Clock; uploadsFor: (gymId: string) => Promise<Uploads>;
@@ -279,10 +281,15 @@ export function createWaiversService(options: WaiverOptions) {
       const row = await service.getSignature(gymId, id), snapshot = readSnapshot(row.snapshot, row.snapshotHash);
       if (snapshot.signatureImage.key !== row.signatureImageKey || snapshot.signatureImage.hash !== row.signatureImageHash) throw new Error('Waiver image integrity failure');
       const uploads = await options.uploadsFor(gymId);
+      // The copy is the signing member's, whoever downloads it: a demo keeps the first one rendered.
+      const locale = await scope(gymId, async tx => {
+        const [signer] = await tx.select({ language: members.language }).from(members).where(eq(members.id, row.memberId));
+        return personLocale(signer?.language, await readGymLocale(tx, gymId));
+      });
       const render = async () => {
         const png = await image(gymId, row.memberId, row.signatureImageKey, row.signatureImageHash);
         return (options.render ?? renderWaiver)(row.snapshot, row.snapshotHash, png,
-          snapshot.template.document ? () => documentBytes(gymId, snapshot.template.document!) : undefined, gymId);
+          snapshot.template.document ? () => documentBytes(gymId, snapshot.template.document!) : undefined, gymId, locale);
       };
       const freshKey = () => `${gymId}/waivers/${row.memberId}/pdf/${uuidv7(clock.now().getTime())}.pdf`;
       let key: string;

@@ -28,6 +28,8 @@ import { websiteModule } from './index.js';
 import { createWebsiteRoutes, createWebsiteSettingsRoutes } from './routes.js';
 import { createWebsiteService } from './service.js';
 import { sitePages, pagePath } from './site.page.js';
+import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
+import portugueseSite from '../../../../../locales/pt-BR/website/site.json' with { type: 'json' };
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-11-03T12:00:00Z');
 const origin = 'https://north.example.test', gymA = uuidv7(), gymB = uuidv7();
@@ -77,16 +79,22 @@ beforeAll(async () => {
 });
 
 /** The real composition: area routes plus the module, with each request's modules read from the gym, as the tenant resolver does. */
-function app(gymId = gymA, principal: Principal = { kind: 'anonymous' }, permissions = authorize) {
+const language = createLanguageMiddleware({ ownLanguage: createOwnLanguageReader(db.forGym) });
+/** With `spoken`, the app also resolves each request's language, as it does for a gym with those settings. */
+function app(gymId = gymA, principal: Principal = { kind: 'anonymous' }, permissions = authorize,
+  spoken?: { language: string; region: string; languageSwitcher?: boolean }) {
   const website = { ...websiteModule, routes: createWebsiteRoutes({ service, origin: () => origin }),
     settingsRoutes: createWebsiteSettingsRoutes({ service }) };
   return createApp({ skipSetup: true, clock, authorize: permissions, publicDirectory, contributions: { ...areaContributions, modules: [website] }, origin,
     rateLimit: { limit: 10_000 },
     resolveGym: async (ctx, next) => {
       const gym = await gymSettings.get(gymId);
-      ctx.set('context', { ...ctx.get('context'), gym: { gymId, timezone: gym.timezone, enabledModules: enabledModules(gym) } }); await next();
+      ctx.set('context', { ...ctx.get('context'), gym: { gymId, timezone: gym.timezone, enabledModules: enabledModules(gym), ...spoken } }); await next();
     },
-    session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal }); await next(); } });
+    session: async (ctx, next) => {
+      ctx.set('context', { ...ctx.get('context'), principal });
+      if (spoken) await language(ctx, next); else await next();
+    } });
 }
 const get = (path: string, target = app()) => target.request(origin + path, { headers: { accept: 'text/html' } });
 const send = (method: string, path: string, body: unknown, target = app(gymA, owner())) =>
@@ -328,6 +336,55 @@ describe('the pages', () => {
     expect((await get(`/website/coaches/${ids.coach}/photo`, app(gymB))).status).toBe(404);
     const other = (await html('/', app(gymB))).body;
     expect(other).toContain('Private Other Gym'); expect(other).not.toContain('North &lt;Gym&gt;'); expect(other).not.toContain('The mats');
+  });
+});
+
+describe('the website in another language', () => {
+  const spoken = (settings: { language: string; region: string; languageSwitcher?: boolean }) => app(gymA, { kind: 'anonymous' }, authorize, settings);
+  const english = { language: 'en', region: 'CA' };
+  const languageCookiePair = (response: Response) => response.headers.getSetCookie().map(line => line.split(';')[0]!)
+    .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === 'lang');
+  const page = async (target: ReturnType<typeof app>, path: string, cookie = '') => {
+    const response = await target.request(origin + path, { headers: { accept: 'text/html', ...(cookie ? { cookie } : {}) } });
+    expect(response.status, path).toBe(200);
+    return response.text();
+  };
+
+  it('writes a Portuguese gym\'s chrome in Portuguese on every page, leaving what the gym typed as typed', async () => {
+    const server = spoken({ language: 'pt-BR', region: 'BR' });
+    for (const path of sitePages.map(pagePath)) {
+      const html = await page(server, path);
+      expect(html, path).toContain('<html lang="pt-BR"');
+      expect(html, path).toContain(portugueseSite['nav.schedule']);
+      expect(html, path).toContain('North &lt;Gym&gt;');
+      expect(html, path).not.toMatch(/\b(website|public|shell)\/[a-z-]+:[A-Za-z]/);
+    }
+    expect(await page(server, '/schedule')).toContain('Morning basics');
+    expect(await page(server, '/plans')).toContain('Unlimited');
+  });
+
+  it('keeps a visitor\'s choice from page to page, and names each language\'s address', async () => {
+    const server = spoken(english), first = await page(server, '/');
+    expect(first).toContain('<html lang="en"');
+    expect(first).toContain(`<link rel="alternate" hreflang="pt-BR" href="${origin}/?lang=pt-BR"/>`);
+    expect(first).toContain(`<link rel="alternate" hreflang="x-default" href="${origin}/"/>`);
+    expect(first).toContain('href="/?lang=pt-BR"');
+    const chosen = await server.request(origin + '/?lang=pt-BR', { headers: { accept: 'text/html' } });
+    expect(await chosen.text()).toContain(`<link rel="canonical" href="${origin}/?lang=pt-BR"/>`);
+    const cookie = languageCookiePair(chosen)!;
+    const next = await page(server, '/schedule?utm_source=flyer', cookie);
+    expect(next).toContain('<html lang="pt-BR"');
+    expect(next).toContain(`<link rel="canonical" href="${origin}/schedule"/>`);
+    expect(next).toContain('href="/schedule?lang=en"');
+    expect(next).not.toContain('utm_source');
+  });
+
+  it('offers no switcher, alternates or other language while the gym has the switcher off', async () => {
+    const server = spoken({ ...english, languageSwitcher: false }), html = await page(server, '/?lang=pt-BR', 'lang=pt-BR');
+    expect(html).toContain('<html lang="en"');
+    expect(html).not.toContain('hreflang');
+    expect(html).not.toContain('lang=pt-BR');
+    expect(html).toContain(`<link rel="canonical" href="${origin}/"/>`);
   });
 });
 

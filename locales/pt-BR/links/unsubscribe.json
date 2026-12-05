@@ -1,0 +1,8 @@
+{
+  "title": "Preferências de comunicados",
+  "subscribed": "{name} recebe os comunicados desta academia.",
+  "unsubscribed": "{name} não recebe mais os comunicados desta academia.",
+  "help": "Isso muda apenas os comunicados deste aluno. Os outros e-mails da academia não são afetados.",
+  "unsubscribe": "Cancelar inscrição",
+  "resubscribe": "Inscrever de novo"
+}

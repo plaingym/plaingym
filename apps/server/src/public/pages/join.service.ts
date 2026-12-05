@@ -4,8 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { forGym, auditEvents, households, householdUsers, invoices, members, memberships, plans, planTaxRates, signedLinks,
   paymentMethods, staffRoles, taxRates, uuidv7, writeAudit, revisionGuard, assertRevised, membershipDiscounts, invoiceLineItems,
   type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
 import { auditSmsConsent, readPhoneCountry } from '../../areas/members/member-write.js';
@@ -41,8 +40,11 @@ import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createInvoiceTransitions } from '../../areas/billing/transitions/index.js';
 import { joinAdmissionExpired } from './join.expiry.js';
 import { liveDiscounts, priceDiscount, resolveDiscount, takeDiscountCycle, takeDiscountUses, type ResolvedDiscount } from '../../areas/billing/discounts/apply.js';
+import { withLocale } from '../../core/context-locale.js';
+import { createContextTranslator } from '../../core/language.js';
+import { recipientLocale } from '../../areas/links/recipient-locale.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 /** Fixed same-origin return pages, never request values. Checkout and its reservation last an hour. */
 export const joinCheckoutFlow: CheckoutReturn = { successPath: '/join/return', cancelPath: '/join/cancelled', lifetimeMs: 60 * 60 * 1000 };
 /** Join's form and admission bodies: a family's chosen PNG files (256 KB each) or dozens of drawn signatures. */
@@ -380,12 +382,13 @@ export function createJoinService(options: JoinOptions) {
         .where(and(eq(invoices.id, record.invoiceId), eq(invoices.householdId, householdId)));
       if (!bill || await completedStatus(tx, householdId, record, bill) !== 'active') return 'not_active' as const;
       if (password) { await requestPortalConfirmation(tx, gymId, householdId, clock); return 'password_mode' as const; }
-      return { email: home.email, name: home.name };
+      return { email: home.email, name: home.name, locale: await recipientLocale(tx, gymId, householdId) };
     });
     if (password) return skipped('password_mode');
     if (typeof found === 'string') return skipped(found);
     const invitation = await invite(gymId, householdId, found.email, found.name);
-    if (invitation.status === 'invited') await options.invitations.accept(gymId, { token: invitation.token }, clock);
+    // The sign-in email is the new member's welcome: it is written in their language.
+    if (invitation.status === 'invited') await withLocale(found.locale, () => options.invitations.accept(gymId, { token: invitation.token }, clock));
     if (invitation.status === 'refused') logWarn('public.join.sign_in_refused', { gymId, householdId });
   }
   /** Every passwordless sign-in leaves the request through this job, so a staff and an ordinary address answer after the same work. */
@@ -481,8 +484,9 @@ export function createJoinService(options: JoinOptions) {
     async branding(gymId: string) {
       return scope(gymId, tx => readPublicBranding(tx, gymId));
     },
-    /** Creates the new household and its prospects, then stores each validated signature image. Never looks up an address. */
-    async admit(gymId: string, body: unknown, timezone: string, preparedTemplates?: readonly c.WaiverTemplate[]) {
+    /** Creates the new household and its prospects, then stores each validated signature image. Never looks up an address.
+     * `language` is the one the visitor chose, saved on each new member; none follows the gym's. */
+    async admit(gymId: string, body: unknown, timezone: string, preparedTemplates?: readonly c.WaiverTemplate[], language: string | null = null) {
       const input = c.joinAdmissionSchema.parse(body);
       validateFields(input.contact, input.members, timezone);
       const country = await readPhoneCountry([input.contact.phone], async () => (await settings(gymId)).address.country);
@@ -510,7 +514,7 @@ export function createJoinService(options: JoinOptions) {
           phone: input.contact.phone ?? null, address: input.contact.address ?? {}, billingDay: Number(today.slice(8)), createdAt: now });
         await tx.insert(members).values(input.members.map((m, i) => ({ id: ids[i]!, gymId, householdId, ...m.member,
           phone: input.contact.phone ?? null, phoneE164, ...notices, ...announcements,
-          email: input.contact.email, status: 'prospect', createdAt: now })));
+          email: input.contact.email, language, status: 'prospect', createdAt: now })));
         if (input.smsNoticesConsent || input.smsAnnouncementsConsent) await clearSmsOptOut(tx, phoneE164);
         await audit(tx, gymId, 'household.created', 'household', householdId);
         const context = system(gymId), off = { at: null, source: null };
@@ -583,7 +587,9 @@ export function createJoinService(options: JoinOptions) {
         if (!home || await marked(tx, 'public.join.cleanup.started', home.id)) missing();
         if (!await marked(tx, 'public.join.submitting', home.id)) await audit(tx, gymId, 'public.join.submitting', 'household', home.id);
         const now = clock.now();
-        for (const memberId of found.memberIds) await recordLeadIntake(tx, { gymId, memberId, source: 'join', now });
+        const chosen = await tx.select({ id: members.id, language: members.language }).from(members).where(inArray(members.id, found.memberIds));
+        for (const memberId of found.memberIds) await recordLeadIntake(tx, { gymId, memberId, source: 'join', now,
+          language: chosen.find(member => member.id === memberId)?.language ?? null });
       });
       for (const [i, m] of input.members.entries()) for (const acceptance of m.waivers)
         await options.waivers.sign(system(gymId), { ...acceptance, memberId: found.memberIds[i]! }, { timezone, ipAddress });

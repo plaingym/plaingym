@@ -20,6 +20,9 @@ import { createPublicPrivatesRoutes } from './privates.routes.js';
 import { createPublicIntakeCeiling } from '../../core/rate-limit-intake.js';
 import type { SharedRateLimitStore } from '../../core/rate-limit.js';
 import pagesText from '../../../../../locales/en/public/pages.json' with { type: 'json' };
+import portuguesePrivates from '../../../../../locales/pt-BR/public/privates.json' with { type: 'json' };
+import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
+import { formatMoney } from '../../core/money.js';
 
 const db = useTestDatabase(), png = demoSignaturePng();
 beforeEach(() => clearJobs(db));
@@ -34,7 +37,7 @@ const paths = ['GET /privates', 'GET /api/public/privates/options', 'GET /api/pu
  * with the public pages and `/privates` mounted as production does, the drop-in waiver review included.
  */
 async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { waivers?: boolean; templates?: number;
-  reserveIntake?: ReturnType<typeof createPublicIntakeCeiling> } = {}) {
+  reserveIntake?: ReturnType<typeof createPublicIntakeCeiling>; spoken?: { language: string; region: string } } = {}) {
   const f = await bookingFixture(db, options);
   await f.setRules({ privateWaiversRequired: options.waivers ?? false });
   const templates: { id: string; version: number }[] = [];
@@ -49,12 +52,12 @@ async function publicFixture(options: Parameters<typeof bookingFixture>[1] & { w
   const cancellation = createPrivateCancellation({ scope: db.forGym, clock: f.clock, jobs: () => f.queue, payments: () => f.paymentService });
   const service = createPublicPrivatesService({ scope: db.forGym, clock: f.clock, pages, bookings: f.booking, cancelLinks: f.cancelLinks,
     cancel: cancellation.cancel, paymentsConfigured: async () => options.provider ?? true });
-  const modules = new Set(['privates']);
+  const modules = new Set(['privates']), language = createLanguageMiddleware({ ownLanguage: createOwnLanguageReader(db.forGym) });
   const app = createApp({ skipSetup: true, clock: f.clock, authorize, origin, rateLimit: { limit: 10_000 },
     contributions: { routes: [...createPublicRoutes({ service: pages, stylesheet: async () => '' }),
       ...createPublicPrivatesRoutes({ service, continuations: privatesContinuations(cookieKey), visitors: privatesVisitors(cookieKey) })] },
-    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: f.timezone, enabledModules: modules } }); await next(); },
-    session: async (_c, next) => { await next(); } });
+    resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: f.gymId, timezone: f.timezone, enabledModules: modules, ...options.spoken } }); await next(); },
+    session: async (c, next) => { if (options.spoken) await language(c, next); else await next(); } });
   async function call(path: string, init: { method?: string; body?: unknown; raw?: string; cookie?: string | undefined } = {}) {
     const text = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
     return app.request(origin + path, { method: init.method ?? 'GET', headers: { origin, ...(init.cookie ? { cookie: init.cookie } : {}),
@@ -116,6 +119,27 @@ describe('the page and its open times', () => {
     const times = await (await f.call(`/api/public/privates/open-times?lessonTypeId=${f.type.id}&from=${date}&to=${date}`)).json() as { data: { startsAt: string }[] };
     expect(times.data.map(time => time.startsAt)).toContain(f.startsAt().toISOString());
     expect(times.data[0]).toMatchObject({ instructors: [{ displayName: 'Ana Coach', amountCents: 8000, currency: 'USD', price: '$80.00' }] });
+  });
+
+  it('shows a Portuguese gym\'s page in Portuguese, its prices in the gym\'s formats, and books in that language', async () => {
+    const f = await publicFixture({ spoken: { language: 'pt-BR', region: 'BR' }, paymentMode: 'gym' });
+    const price = formatMoney(8000, 'USD', 'pt-BR');
+    expect(price).toContain(',00');
+    const html = await (await f.call('/privates')).text();
+    expect(html).toContain('<html lang="pt-BR"');
+    expect(html).toContain(portuguesePrivates.title);
+    expect(html).toContain('One-to-one (60 minutos)');
+    expect(html).toContain(`Ana Coach: ${price}`);
+    const options = await (await f.call('/api/public/privates/options')).json() as { data: unknown };
+    expect(options.data).toMatchObject({ lessonTypes: [{ instructors: [{ price }] }] });
+    // Without a switcher choice the visitor follows the gym; with one, the new record keeps it.
+    const cookie = (await f.call('/privates?lang=pt-BR')).headers.getSetCookie().map(line => line.split(';')[0]!)
+      .find(pair => pair.split('=')[0]!.replace(/^__Host-/, '') === 'lang');
+    const booked = await f.book(f.request({ pay: 'gym' }), cookie);
+    expect(booked.status, await booked.clone().text()).toBe(201);
+    const state = await f.people();
+    expect(visitorsOf(state).map(member => member.language)).toEqual(['pt-BR']);
+    expect(state.leads.map(lead => lead.language)).toEqual(['pt-BR']);
   });
 
   it('says "Contact the gym to book a private lesson." with no lesson type that has an instructor with availability', async () => {

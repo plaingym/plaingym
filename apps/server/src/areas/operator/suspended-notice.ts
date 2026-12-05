@@ -3,13 +3,15 @@ import { createHash } from 'node:crypto';
 import { jsx as h } from 'hono/jsx';
 import type { MiddlewareHandler } from 'hono';
 import { forSystem } from '@plaingym/db';
-import { createTranslator, type Translator } from '@plaingym/shared';
+import { listedLanguage, type Translator } from '@plaingym/shared';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
+import { readAppCookie } from '../../core/cookies.js';
+import { currentLanguage, withLocale } from '../../core/context-locale.js';
+import { createContextTranslator, languageCookie, personLocale } from '../../core/language.js';
 import { gymForHostname, normalizeHostname, tenancyMode, type TenancyMode } from '../../core/tenancy.js';
-import messages from '../../../../../locales/en/public/suspended.json' with { type: 'json' };
 
-const translator = createTranslator({ 'public/suspended': messages });
+const translator = createContextTranslator();
 
 /** The notice's only style, allowed by its hash: the page loads nothing else, as its gym's assets aren't served. */
 const style = 'body{margin:0;font-family:system-ui,sans-serif;line-height:1.5;color-scheme:light dark}'
@@ -33,7 +35,7 @@ export function isPageNavigation(request: Request): boolean {
 /** The notice a suspended gym's page navigations get, naming the gym. */
 export function suspendedNoticePage(gymName: string, t: Translator = translator): string {
   const text = (key: string, values?: Record<string, string>) => t('public/suspended:' + key, values);
-  return '<!doctype html>' + h('html', { lang: 'en' },
+  return '<!doctype html>' + h('html', { lang: currentLanguage() },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('meta', { name: 'robots', content: 'noindex, nofollow' }), h('title', null, text('title') + ' · ' + gymName),
       h('style', null, style)),
@@ -60,6 +62,8 @@ MiddlewareHandler<RequestEnvironment> {
     setPolicy(context, noticeDirectives);
     context.header('Cache-Control', 'no-store');
     context.header('Referrer-Policy', 'no-referrer');
-    return context.html(suspendedNoticePage(gym.name, t), 503);
+    // This runs before the gym is resolved for the request: the visitor's kept choice, else the gym's language.
+    const chosen = gym.languageSwitcher ? listedLanguage(context.req.query('lang')) ?? listedLanguage(readAppCookie(context, languageCookie)) : undefined;
+    return withLocale(personLocale(chosen, gym), () => context.html(suspendedNoticePage(gym.name, t), 503));
   };
 }

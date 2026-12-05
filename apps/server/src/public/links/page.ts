@@ -8,6 +8,7 @@ import { needsGuardian } from '../../areas/waivers/snapshot.js';
 import { formatMoney } from '../../core/money.js';
 import { buildLabel, buildLabelItem } from '../../areas/health/build-label.js';
 import { button, gymLogo, secondaryButton, waiverDocumentView } from '../pages/page.js';
+import { currentFormattingLocale, currentLanguage, withLocale } from '../../core/context-locale.js';
 
 const input = 'block min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base';
 const panel = 'space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6';
@@ -26,11 +27,19 @@ export interface PageInput {
   tablet?: boolean;
   now: Date;
   timezone: string;
+  /** What dates and money are formatted in; the request's by default. */
   locale?: string;
+  /** The language of the link's reader, when it isn't the request's. */
+  language?: string;
   t: Translator;
 }
 /** Server-rendered Hono JSX; dynamic terms and names are escaped as text. */
-export function linkPage({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, locale = 'en', t, documentBase, gymName, logoKey }: PageInput) {
+export function linkPage(input: PageInput) {
+  const { language } = input;
+  return language ? withLocale({ language, formattingLocale: input.locale ?? language }, () => linkDocument(input)) : linkDocument(input);
+}
+function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey }: PageInput) {
+  const locale = formats ?? currentFormattingLocale(), lang = language ?? formats ?? currentLanguage();
   const text = (key: string, values?: Record<string, string | number>) => t('public/links:' + key, values);
   const unsigned = data && (data.purpose === 'onboarding' || data.purpose === 'sign_waiver')
     && (data.purpose === 'onboarding' ? data.members : [data.member]).some(member => data.templates.some(template =>
@@ -122,7 +131,7 @@ export function linkPage({ data, state, portalClaim, keepCard, processing = fals
     h('p', { class: 'break-words', 'data-announcement-status': true }, announcementText(data.optedOut ? 'unsubscribed' : 'subscribed', { name: data.member.firstName + ' ' + data.member.lastName })),
     h('p', null, announcementText('help')),
     h('button', { type: 'button', class: button, 'data-announcement-opt-out': String(!data.optedOut) }, announcementText(data.optedOut ? 'resubscribe' : 'unsubscribe'))) : null;
-  return '<!doctype html>' + h('html', { lang: locale, class: 'theme-system' },
+  return '<!doctype html>' + h('html', { lang, class: 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('meta', { name: 'color-scheme', content: 'light dark' }),
       h('meta', { name: 'robots', content: 'noindex, nofollow' }), h('title', null, gymName ? title + ' · ' + gymName : title), h('link', { rel: 'stylesheet', href: '/l/styles.css' }),

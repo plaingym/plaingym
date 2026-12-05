@@ -1,0 +1,14 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "manualPayment": "Esta fatura não pode ser paga com cartão. Fale com a academia para combinar o pagamento.",
+  "onboarding.subject": "Conclua seu cadastro",
+  "onboarding.button": "Concluir cadastro",
+  "pay_invoice.subject": "Pague sua fatura",
+  "pay_invoice.button": "Ver e pagar a fatura",
+  "update_card.subject": "Atualize seu cartão de pagamento",
+  "update_card.button": "Atualizar cartão",
+  "sign_waiver.subject": "Assine seu termo",
+  "sign_waiver.button": "Revisar e assinar o termo",
+  "description": "Use o link seguro abaixo. Ele expira e só pode ser concluído uma vez.",
+  "footer": "Não compartilhe este link. Se você não esperava este e-mail, fale com sua academia."
+}

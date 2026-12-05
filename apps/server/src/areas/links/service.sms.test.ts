@@ -13,6 +13,7 @@ import { createServerRegistry } from '../../core/registry.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { DeliveryError, FakeSms } from '../../infra/sms/index.js';
 import { smsInFlightMs } from '../../infra/sms/deliveries.js';
+import { createContextTranslator } from '../../core/language.js';
 import { createSignedLinksService } from './service.js';
 import { createSignedLinksRoutes } from './service.routes.js';
 
@@ -81,6 +82,17 @@ describe('signed links by text', () => {
     await db.forGym(f.gymId, tx => tx.update(members).set({ email: 'PAYER@example.test' }).where(eq(members.id, f.member.id)));
     await f.links.send(f.context, { ...request, sendGeneration: uuidv7(), recipientMemberId: f.member.id });
     expect(f.sms.messages[1]!.to).toBe(f.member.phoneE164);
+  });
+  it('writes the text in the language of the member whose phone it goes to', async () => {
+    const f = await fixture();
+    await useMemberPayer(f);
+    const child = await make('members', f.gymId, { householdId: f.home.id, language: 'en' });
+    await db.forGym(f.gymId, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, f.member.id)));
+    const links = createSignedLinksService({ scope: db.forGym, clock: f.clock,
+      smsDelivery: { prepare: async () => ({ ...await f.smsDelivery.prepare(), t: createContextTranslator() }) } });
+    await links.send(f.context, { ...f.request(), purpose: 'sign_waiver', memberId: child.id, recipientMemberId: f.member.id });
+    expect(f.sms.messages[0]!.to).toBe(f.member.phoneE164);
+    expect(f.sms.messages[0]!.body).toContain('Assine seu termo');
   });
   it.each(['pay_invoice', 'update_card'] as const)('%s refuses a consenting non-payer before minting, including one sharing the billing phone', async purpose => {
     const f = await fixture();

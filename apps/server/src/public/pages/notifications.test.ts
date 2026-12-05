@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The test inspects the queued notice's payload and key in its isolated database.
-import { households, jobs, members, uuidv7 } from '@plaingym/db';
+import { authUser, gyms, households, jobs, members, uuidv7 } from '@plaingym/db';
+import portuguesePages from '../../../../../locales/pt-BR/public/pages.json' with { type: 'json' };
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -65,6 +66,22 @@ describe('queued public staff notices', () => {
     await f.drain();
     expect(await f.readJobs()).toHaveLength(1);
     expect(f.email.messages).toHaveLength(2);
+  });
+
+  it('writes each notice in its reader\'s own language, else the gym\'s', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(gyms).set({ language: 'pt-BR', region: 'BR' }).where(eq(gyms.id, f.gymId)));
+    const [owner] = await db.system.db.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, f.staff.owner!));
+    await factory('staffProfiles', f.gymId, { userId: owner!.id, language: 'en' });
+    await f.pages.trial(f.gymId, visitor(), f.timezone);
+    await f.drain();
+    const to = (address: string) => f.email.messages.find(message => message.to === address)!;
+    expect(to(f.staff.owner!)).toMatchObject({ subject: 'North Gym: Try a class' });
+    expect(to(f.staff.owner!).text).toContain('Participant: Private Applicant');
+    expect(to(f.staff.owner!).html).toContain('<p lang="en"');
+    expect(to(f.staff.admin!)).toMatchObject({ subject: `North Gym: ${portuguesePages.trial}` });
+    expect(to(f.staff.admin!).text).toContain('Participante: Private Applicant');
+    expect(to(f.staff.admin!).html).toContain('<p lang="pt-BR"');
   });
 
   it('puts each stored visitor value on one line, whatever line breaks it holds', async () => {

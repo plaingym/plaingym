@@ -14,6 +14,8 @@ import { campaignRecipient, completeCampaignIn } from './campaigns.model.js';
 import { deliverSignedLink, householdBoundSmsResolver, validateSignedLinkDelivery, validateSignedLinkOrigin,
   type SignedLinkDelivery, type SignedLinkSmsDelivery, type PreparedSignedLinkSmsDelivery } from './service.delivery.js';
 import { revokeSignedLinkIn } from './service.js';
+import { recipientLocale } from './recipient-locale.js';
+import { withLocale } from '../../core/context-locale.js';
 
 /** The request is fulfilled when its invoice no longer needs payment, including payment outside this link. */
 async function completeClosedInvoiceIn(tx: Transaction, gymId: string, row: typeof signedLinks.$inferSelect, now: Date) {
@@ -153,12 +155,15 @@ export async function deliverCampaignLink(options: { scope: typeof forGym; clock
           if (previous.some(text => text.state === 'sending' && text.updatedAt.getTime() > clock.now().getTime() - smsInFlightMs))
             throw new DeliveryError('not_accepted', 'Campaign text is in flight');
           const recipientId = group.consentMemberIds[0] ?? row.householdId;
+          const reader = await scope(gymId, tx => recipientLocale(tx, gymId, row.householdId, group.consentMemberIds[0]))
+            .catch(() => { throw new DeliveryError('not_accepted', 'Campaign text recipient could not be read'); });
+          const body = withLocale(reader, () => `${preparedSms.t('links/service:update_card.subject')}: ${new URL(`/l/${token}`, preparedSms.origin).href} ${preparedSms.t('links/campaigns:smsReplacementNotice')}`);
           const result: RecordedSmsResult = previous.length
             ? { status: 'skipped', state: previous.some(text => text.state === 'accepted') ? 'accepted' : 'unknown' }
             : await deliveries.send(gymId, prefix + recipientId,
               new MemberSms({ gymId, memberIds: group.consentMemberIds, householdIds: group.consentHouseholdIds,
                 kind: 'notices', resolver: householdBoundSmsResolver(resolver, scope, gymId, row.householdId, group.consentMemberIds, 'update_card'), settings, scope, clock }),
-              { to: group.phoneE164, body: `${preparedSms.t('links/service:update_card.subject')}: ${new URL(`/l/${token}`, preparedSms.origin).href} ${preparedSms.t('links/campaigns:smsReplacementNotice')}` });
+              { to: group.phoneE164, body });
           if (result.status === 'sent') keepCredential = true;
           smsOutcome = result.status === 'sent' ? 'sent' : result.status === 'skipped' ? result.state === 'accepted' ? 'sent' : 'unknown' : 'not_accepted';
         } catch (error) {

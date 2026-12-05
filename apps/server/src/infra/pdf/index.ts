@@ -32,9 +32,25 @@ function font(index: number): Font {
     const bytes = readFileSync(existsSync(source) ? source : new URL('./assets/pdf/' + entry.file, import.meta.url));
     if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) throw new Error('PDF font integrity failure');
     const font = create(bytes); if (!('layout' in font)) throw new Error('Expected a single font');
+    keepCodePoints(font);
     parsed.set(index, font);
   }
   return parsed.get(index)!;
+}
+/**
+ * fontkit caches a glyph with the code points it was first asked for, and embedding an accented letter first asks for
+ * its parts with none. PDFKit builds a document's text map from them, so a part such as the O of Ó would then be missing
+ * from the text of later documents. Make such a glyph again for the caller that names its code points.
+ */
+function keepCodePoints(font: Font) {
+  const cached = font as unknown as { _glyphs: Record<number, unknown> };
+  const getGlyph = font.getGlyph.bind(font);
+  font.getGlyph = (id, points) => {
+    const found = getGlyph(id, points);
+    if (!points?.length || found.codePoints.length) return found;
+    delete cached._glyphs[id];
+    return getGlyph(id, points);
+  };
 }
 /** Diagnostics expose only asset names, never parsed vendor objects. */
 export const loadedFontFiles = () => [...parsed.keys()].map(index => provenance[index]!.file);

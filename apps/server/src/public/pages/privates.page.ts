@@ -2,6 +2,8 @@
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import type { PrivateCancelOutcome, PublicBranding, PublicPrivateOptions, WaiverTemplate } from '@plaingym/shared/contracts';
+import { currentFormattingLocale } from '../../core/context-locale.js';
+import type { LanguageChoice } from '../language.page.js';
 import { button, inputClass, panel, phoneField, publicLayout, secondaryButton, waiverForm } from './page.js';
 import type { PublicPrivateView } from './privates.js';
 
@@ -17,9 +19,9 @@ export const timeClasses = {
   label: 'min-w-0 break-words',
 } as const;
 
-interface PageInput { gym: PublicBranding; t: Translator; locale?: string | undefined }
+interface PageInput { gym: PublicBranding; t: Translator; languages?: readonly LanguageChoice[] | undefined }
 const layout = (input: PageInput, title: string, content: ReturnType<typeof h>, options: { refresh?: boolean } = {}) =>
-  publicLayout({ gym: input.gym, title, t: input.t, content, ...(input.locale ? { locale: input.locale } : {}),
+  publicLayout({ gym: input.gym, title, t: input.t, content, languages: input.languages,
     ...(options.refresh ? { noscriptRefreshSeconds: 5 } : {}), privates: true });
 const say = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('public/privates:' + key, values);
 const linkClass = 'inline-flex min-h-11 items-center underline';
@@ -28,7 +30,7 @@ const pageScript = () => h('script', { src: '/privates/client.js', defer: true }
 /** The lesson, the instructor and the local date and time of one booking. */
 function lesson(view: PublicPrivateView, input: PageInput) {
   const text = say(input.t), b = view.booking;
-  const when = new Intl.DateTimeFormat(input.locale ?? 'en', { dateStyle: 'full', timeStyle: 'short', timeZone: view.timezone }).format(new Date(b.startsAt));
+  const when = new Intl.DateTimeFormat(currentFormattingLocale(), { dateStyle: 'full', timeStyle: 'short', timeZone: view.timezone }).format(new Date(b.startsAt));
   return h('dl', { class: 'grid gap-1 break-words' },
     h('dt', { class: 'font-semibold' }, text('lessonType')), h('dd', null, b.lessonTypeName),
     h('dt', { class: 'font-semibold' }, text('instructor')), h('dd', null, b.instructorDisplayName),
@@ -62,18 +64,18 @@ export function privatesPage(input: PrivatesPageInput) {
   const prices = h('section', { class: panel, 'aria-labelledby': 'lessons' },
     h('h2', { id: 'lessons', class: 'text-xl font-semibold' }, text('lessons')),
     ...options.lessonTypes.map(type => h('div', { class: 'min-w-0 space-y-1' },
-      h('h3', { class: 'break-words font-semibold' }, text('typeTitle', { name: type.name, minutes: type.durationMinutes })),
+      h('h3', { class: 'break-words font-semibold' }, text('typeTitle', { name: type.name, count: type.durationMinutes })),
       type.description ? h('p', { class: 'whitespace-pre-wrap break-words' }, type.description) : null,
       h('ul', { class: 'space-y-1' }, ...type.instructors.map(instructor =>
         h('li', { class: 'break-words' }, text('instructorPrice', { instructor: instructor.displayName, price: instructor.price })))))));
   // Booking needs the page script; without it the form has no Book button and the page says so. The button is also
   // disabled until the script runs, so pressing Enter in a field never submits the form natively.
   const form = h('form', { method: 'post', action: '/privates', class: panel, 'data-privates-form': true, 'data-timezone': options.timezone,
-    'data-locale': input.locale ?? 'en' },
+    'data-locale': currentFormattingLocale() },
     h('noscript', null, h('p', { class: 'font-semibold' }, text('noscript'))),
     h('label', { for: 'lessonType', class: 'block space-y-1' }, text('lessonType'),
       h('select', { id: 'lessonType', name: 'lessonTypeId', required: true, class: inputClass },
-        ...options.lessonTypes.map(type => h('option', { value: type.id }, text('typeTitle', { name: type.name, minutes: type.durationMinutes }))))),
+        ...options.lessonTypes.map(type => h('option', { value: type.id }, text('typeTitle', { name: type.name, count: type.durationMinutes }))))),
     h('label', { for: 'date', class: 'block space-y-1' }, text('date'),
       h('input', { id: 'date', name: 'date', type: 'date', required: true, min: options.from, max: options.to, value: options.from, class: inputClass })),
     h('fieldset', { class: 'min-w-0 space-y-2', 'aria-describedby': 'times-help' },
@@ -116,7 +118,7 @@ export function privatesStatusPage(input: PrivatesStatusInput) {
   const text = say(input.t), { state, view } = input;
   const again = h('a', { href: '/privates', class: linkClass }, text('bookAnother'));
   const holdEnds = view?.booking.holdExpiresAt
-    ? new Intl.DateTimeFormat(input.locale ?? 'en', { timeStyle: 'short', timeZone: view.timezone }).format(new Date(view.booking.holdExpiresAt)) : '';
+    ? new Intl.DateTimeFormat(currentFormattingLocale(), { timeStyle: 'short', timeZone: view.timezone }).format(new Date(view.booking.holdExpiresAt)) : '';
   const paid = view && (view.booking.payment === 'checkout' || view.invoicePaid);
   const parts: Record<PrivatesStatusState, [string, ...(ReturnType<typeof h> | string | null)[]]> = {
     confirming: ['confirmingTitle', text('confirmingBody'),

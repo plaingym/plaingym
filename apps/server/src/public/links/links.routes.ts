@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
-import { AppError, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, type Translator } from '@plaingym/shared';
 import { portalSignedLinkContracts as contracts, signedLinkActionContracts as actions, signedLinkCardUnavailableSchema, portalAccessContracts, waiverDocumentReadContracts } from '@plaingym/shared/contracts';
 import type { PortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { failureBudget, rateLimit } from '../../core/rate-limit.js';
@@ -18,12 +18,11 @@ import { createLinkPageService, linkPrincipal, type LinkPageOptions, type LinkPa
 import { checkoutReceipts } from './receipt.js';
 import { linkPage } from './page.js';
 import { cachedLinkAsset, readSharedStylesheet } from './assets.js';
-import messages from '../../../../../locales/en/public/links.json' with { type: 'json' };
-import waiverMessages from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
-import unsubscribeMessages from '../../../../../locales/en/links/unsubscribe.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import type { Locale } from '../../core/context-locale.js';
+import { visitorLanguage } from '../language.page.js';
 
-const t = createTranslator({ 'public/links': messages, 'waivers/waivers': waiverMessages, 'links/unsubscribe': unsubscribeMessages, 'shell/shell': shellMessages });
+const t = createContextTranslator();
 const settings = createSettingsService();
 export const receiptCookie = 'plaingym_link_checkout';
 /** One-click POSTs with unknown or malformed tokens, per client and gym each minute. */
@@ -40,29 +39,34 @@ interface PageRoutesOptions {
   receipts: ReturnType<typeof checkoutReceipts>;
   t?: Translator;
   localeFor?: (gymId: string) => string | Promise<string>;
+  /** The language of whoever the link's token was made for; without it a page follows the request's. */
+  readerLocale?: (gymId: string, token: string) => Promise<Locale>;
   stylesheet?: () => Promise<string>;
   browserScript?: () => Promise<string>;
 }
 let configured: PageRoutesOptions | undefined;
 /** Runtime supplies real services, canonical payment origins and a stable receipt key. */
-export function configureLinkPages(options: LinkPageOptions & { brandingFor?: PageRoutesOptions['brandingFor']; portalInvitations?: PortalInvitationService; receiptKey: Uint8Array; links?: PageRoutesOptions['links']; t?: Translator; localeFor?: PageRoutesOptions['localeFor']; stylesheet?: () => Promise<string>; browserScript?: () => Promise<string> }) {
-  const service = createLinkPageService(options);
-  configured = { service, ...(options.brandingFor ? { brandingFor: options.brandingFor } : {}), ...(options.portalInvitations ? { portalInvitations: options.portalInvitations } : {}), links: options.links ?? createSignedLinksService(), receipts: checkoutReceipts(options.receiptKey),
+export function configureLinkPages(options: LinkPageOptions & { brandingFor?: PageRoutesOptions['brandingFor']; portalInvitations?: PortalInvitationService; receiptKey: Uint8Array; links?: Pick<ReturnType<typeof createSignedLinksService>, 'resolve' | 'readerLocale'>; t?: Translator; localeFor?: PageRoutesOptions['localeFor']; stylesheet?: () => Promise<string>; browserScript?: () => Promise<string> }) {
+  const service = createLinkPageService(options), links = options.links ?? createSignedLinksService();
+  configured = { service, ...(options.brandingFor ? { brandingFor: options.brandingFor } : {}), ...(options.portalInvitations ? { portalInvitations: options.portalInvitations } : {}), links, receipts: checkoutReceipts(options.receiptKey),
+    readerLocale: (gymId, token) => links.readerLocale(gymId, token),
     ...(options.t ? { t: options.t } : {}), ...(options.localeFor ? { localeFor: options.localeFor } : {}), ...(options.stylesheet ? { stylesheet: options.stylesheet } : {}), ...(options.browserScript ? { browserScript: options.browserScript } : {}) };
   return service;
 }
 export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRegistration[] {
   const options = () => supplied ?? configured ?? (() => { throw new AppError('unavailable', 'Signed-link pages are not configured'); })();
-  async function presentation(c: Context<RequestEnvironment>) {
+  /** A page with a token is written in its member's language, unless the visitor chose one with the switcher. */
+  async function presentation(c: Context<RequestEnvironment>, token?: string) {
     const ctx = c.get('context'), config = options();
-    const [gym, password, locale] = await Promise.all([
+    const [gym, password, locale, reader] = await Promise.all([
       (config.brandingFor ?? (gymId => settings.get(gymId)))(ctx.gym.gymId),
       config.portalInvitations?.passwordRequired(ctx.gym.gymId),
       config.localeFor?.(ctx.gym.gymId),
+      token && !visitorLanguage(c) ? config.readerLocale?.(ctx.gym.gymId, token) : undefined,
     ]);
     return { now: ctx.clock.now(), timezone: ctx.gym.timezone, t: config.t ?? t, gymName: gym.name, logoKey: gym.branding.logoKey ?? null,
       portalClaim: config.portalInvitations ? { password: password! } : undefined,
-      locale: locale ?? 'en' };
+      ...(locale ? { locale } : reader ? { locale: reader.formattingLocale, language: reader.language } : {}) };
   }
   const empty = z.strictObject({});
   const unsubscribeLimit = rateLimit({ sharedKey: 'links.unsubscribe', limit: 30 });
@@ -135,7 +139,9 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
         deleteAppCookie(c, receiptCookie);
         return c.redirect('/portal/billing', 302);
       }
-      const common = { ...await presentation(c), tablet: c.req.valid('query').tablet === '1' };
+      // Only a link that opens (or is done) follows its member's language: an unavailable one looks the same as a made-up token.
+      const common = { ...await presentation(c, resolution.status === 'active' || resolution.status === 'used' ? token : undefined),
+        tablet: c.req.valid('query').tablet === '1' };
       // A payer is often back from Checkout after its webhook has already paid the link, so the browser whose own session
       // paid gets the payment confirmation rather than the generic used-link page. A front-desk tablet keeps that page,
       // which clears itself.

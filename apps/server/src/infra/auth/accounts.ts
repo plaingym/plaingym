@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
-import { auditActor, authUser, authSession, authAccount, staffRoles, writeAudit, uuidv7, type Transaction } from '@plaingym/db';
+import { auditActor, authUser, authSession, authAccount, staffProfiles, staffRoles, writeAudit, uuidv7, type Transaction } from '@plaingym/db';
 import { systemDatabase, scopedDatabase } from '@plaingym/db/client';
 import { AppError, type Clock, type StaffRole } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -182,6 +182,13 @@ export function createAccountService(config: AuthConfig, database = systemDataba
       const rows = await forGym(gymId, (tx) => tx.select({ email: authUser.email }).from(staffRoles)
         .innerJoin(authUser, eq(authUser.id, staffRoles.userId)).where(inArray(staffRoles.role, [...roles])).orderBy(asc(authUser.email)));
       return rows.map((row) => row.email);
+    },
+    /** As `staffEmails`, with each one's own language (null follows the gym's), for notices written to each. */
+    async staffRecipients(gymId: string, roles: readonly StaffRole[]) {
+      assertNoTransaction('auth.staffRecipients');
+      return forGym(gymId, (tx) => tx.select({ email: authUser.email, language: staffProfiles.language }).from(staffRoles)
+        .innerJoin(authUser, eq(authUser.id, staffRoles.userId)).leftJoin(staffProfiles, eq(staffProfiles.userId, staffRoles.userId))
+        .where(inArray(staffRoles.role, [...roles])).orderBy(asc(authUser.email)));
     },
     /** Login email of one staff user of the gym, or null when the user holds no role there. */
     async userEmail(gymId: string, userId: string) {

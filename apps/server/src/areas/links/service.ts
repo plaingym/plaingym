@@ -23,6 +23,10 @@ import { createGymSettingsAccessor } from '../settings/settings.js';
 import { deliverSignedLink, householdBoundSmsResolver, signedLinkSmsRecipient, validateSignedLinkDelivery, validateSignedLinkOrigin,
   type SignedLinkDelivery, type SignedLinkSmsDelivery } from './service.delivery.js';
 import { completeCampaignIn } from './campaigns.model.js';
+import { recipientLocale } from './recipient-locale.js';
+import { withLocale } from '../../core/context-locale.js';
+import { personLocale, type Locale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
 
 type LinkRow = typeof signedLinks.$inferSelect;
 export const signedLinkExpiryDays = campaignLimits.expiryDays;
@@ -267,6 +271,16 @@ export function createSignedLinksService(options: {
         return status === 'active' ? { status, principal: principal(row) } : { status };
       });
     },
+    /** The language of whoever a link was made for, whatever its state now; the gym's for a token that names none. */
+    async readerLocale(gymId: string, token: string): Promise<Locale> {
+      return scope(gymId, async (tx) => {
+        const [row] = /^[A-Za-z0-9_-]{32,256}$/.test(token)
+          ? await tx.select({ householdId: signedLinks.householdId, memberId: signedLinks.memberId }).from(signedLinks)
+            .where(and(eq(signedLinks.gymId, gymId), eq(signedLinks.tokenHash, digest(token))))
+          : [];
+        return row ? recipientLocale(tx, gymId, row.householdId, row.memberId) : personLocale(null, await readGymLocale(tx, gymId));
+      });
+    },
     /** Call only with a verified link ID; a row lock serializes consumption and revocation. */
     async markUsed(context: LinkScope) {
       return scope(context.gymId, async (tx) => {
@@ -373,8 +387,11 @@ export function createSignedLinksService(options: {
             if (invoice.amountCents === 0) throw new AppError('conflict', 'No payment is needed', { reason: ['zero_invoice'] });
             manual ||= !!cardChargeIssue(invoice.amountCents, invoice.currency);
           }
-          const body = manual ? preparedSms.t('links/service:manualPayment')
-            : `${preparedSms.t(`links/service:${request.purpose}.subject`)}: ${new URL(`/l/${created.token}`, preparedSms.origin).href}`;
+          // Written in the language of whoever owns the texted phone: the member texted, else the link's member, else the household's.
+          const reader = await scope(context.gymId, tx => recipientLocale(tx, context.gymId, request.householdId,
+            recipient.memberIds[0] ?? created.link.memberId));
+          const body = withLocale(reader, () => manual ? preparedSms.t('links/service:manualPayment')
+            : `${preparedSms.t(`links/service:${request.purpose}.subject`)}: ${new URL(`/l/${created.token}`, preparedSms.origin).href}`);
           entered = true;
           const result = await smsDeliveries.attempt(reservation, sms, { to: recipient.to, body });
           suppressed = result.status !== 'sent';

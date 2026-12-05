@@ -4,7 +4,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import { waiverSigningSnapshotSchema, type WaiverTemplate, type WaiverDocument as DocumentReference } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { api } from '../../lib/api.js';
 import { parseResponse } from '../../lib/response.js';
 import { formatCount } from '../../lib/count.js';
@@ -91,7 +91,7 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
     </form>
   </Dialog>;
 }
-export function MemberWaivers({ gymId, memberId, manage, timezone = 'UTC', locale = 'en', client = waiversClient }: { gymId: string; memberId: string; manage: boolean; timezone?: string; locale?: string; client?: WaiversClient }) {
+export function MemberWaivers({ gymId, memberId, manage, timezone = 'UTC', locale = displayLocale(), client = waiversClient }: { gymId: string; memberId: string; manage: boolean; timezone?: string; locale?: string; client?: WaiversClient }) {
   const cache = useQueryClient(), key = ['waivers', gymId];
   const [signing, setSigning] = useState<WaiverTemplate | null>(null), [offset, setOffset] = useState(0), [templateOffset, setTemplateOffset] = useState(0);
   const [download, setDownload] = useState<string | null>(null), [error, setError] = useState<string | null>(null);
@@ -188,8 +188,7 @@ export function WaiversPage() {
 }
 export function WaiversTab({ memberId }: ExtensionViewProps) {
   const bootstrap = useBootstrap();
-  // The existing staff-readable options include the gym timezone. The shell's
-  // bootstrap and settings contract have no locale; use the active UI language.
+  // The existing staff-readable options include the gym timezone.
   const options = useQuery({ queryKey: ['waivers', bootstrap.data?.gym.id, 'formatting'], enabled: !!bootstrap.data?.session && !!memberId,
     queryFn: async () => {
       const response = await api.GET('/api/schedule/options');
@@ -200,5 +199,5 @@ export function WaiversTab({ memberId }: ExtensionViewProps) {
   if (options.isPending) return <LoadingState />;
   if (!options.data) return <ErrorState onRetry={() => void options.refetch()} />;
   return <MemberWaivers key={memberId} gymId={bootstrap.data.gym.id} memberId={memberId} timezone={options.data.timezone}
-    locale={document.documentElement.lang || 'en'} manage={canStaff(bootstrap.data.session.roles, 'members.manage')} />;
+    manage={canStaff(bootstrap.data.session.roles, 'members.manage')} />;
 }

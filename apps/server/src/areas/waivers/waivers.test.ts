@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, members, waiverSignatures, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- The test gives its isolated gym a language.
+import { auditEvents, gyms, members, waiverSignatures, uuidv7 } from '@plaingym/db';
+import { withLocale } from '../../core/context-locale.js';
+import { renderWaiver } from './pdf.js';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -40,6 +43,17 @@ describe('waivers against PostgreSQL', () => {
     expect(audits.some(r => r.action === 'waiver.signed')).toBe(true);
     expect(audits.every(r => r.actorKind === 'system' && r.before === null && r.after === null)).toBe(true);
     await expect(db.forGym(f.gymId, tx => tx.update(waiverSignatures).set({ snapshot: 'changed' }).where(eq(waiverSignatures.id, signed.id)))).rejects.toThrow();
+  });
+  it('renders a signed copy for the signing member\'s language, else the gym\'s, whoever asks for it', async () => {
+    const f = await fixture(), signed = await f.service.sign(f.ctx, f.input, f.signing);
+    const seen: unknown[] = [];
+    const service = createWaiversService({ scope: db.forGym, clock: f.clock, uploadsFor: async () => f.uploads,
+      render: async (...input) => { seen.push(input[5]); return renderWaiver(...input); } });
+    await db.forGym(f.gymId, tx => tx.update(gyms).set({ language: 'pt-BR', region: 'BR' }).where(eq(gyms.id, f.gymId)));
+    await service.pdf(f.gymId, signed.id);
+    await db.forGym(f.gymId, tx => tx.update(members).set({ language: 'en' }).where(eq(members.id, f.person.id)));
+    await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => service.pdf(f.gymId, signed.id));
+    expect(seen).toEqual([{ language: 'pt-BR', formattingLocale: 'pt-BR' }, { language: 'en', formattingLocale: 'en-BR' }]);
   });
   it('serializes publication, rejects stale saves, and does not resurrect retired versions', async () => {
     const f = await fixture();

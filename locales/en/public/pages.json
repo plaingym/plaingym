@@ -46,6 +46,7 @@
   "intakeLimited": "The gym's online forms are busy. Please try again later, or contact the gym to arrange your visit.",
   "portal": "Member sign in",
   "source": "Source code",
+  "language": "Language",
   "staffSubject": "{gym}: {kind}",
   "staffBody": "Participant: {name}\nContact: {contact}\nEmail: {email}\nPhone: {phone}"
 }

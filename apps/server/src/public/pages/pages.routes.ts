@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { AppError, createTranslator, type Translator } from '@plaingym/shared';
+import { AppError, type Translator } from '@plaingym/shared';
 import { publicContracts as contracts, paginationSchema, publicTrialRequestSchema, waiverDocumentReadContracts, waiverSignerSchema } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { joinPhone } from '@plaingym/shared/phone-countries';
@@ -17,12 +17,12 @@ import { checkSigners, createPublicPagesService, type PublicPagesOptions, type P
 import { intakePage, privatesOn, publicPageDirectives, themeCss } from './page.js';
 import { publicBrowserScript } from './browser.js';
 import { configureDropInCleanup } from './pages.jobs.js';
-import messages from '../../../../../locales/en/public/pages.json' with { type: 'json' };
-import waiverMessages from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
-import shellMessages from '../../../../../locales/en/shell/shell.json' with { type: 'json' };
-import phoneMessages from '../../../../../locales/en/shell/phone.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
+import { languageChoices, visitorLanguage } from '../language.page.js';
 
-const translator = createTranslator({ 'public/pages': messages, 'waivers/waivers': waiverMessages, 'shell/shell': shellMessages, 'shell/phone': phoneMessages });
+const translator = createContextTranslator();
+/** What each page's shell takes from the request: the footer's private lesson link and the language switcher. */
+const chrome = (ctx: Context<RequestEnvironment>) => ({ privates: privatesOn(ctx.get('context')), languages: languageChoices(ctx) });
 interface PublicRoutesOptions { service: PublicPagesService; t?: Translator; stylesheet?: () => Promise<string> }
 let configured: PublicRoutesOptions | undefined;
 export function readPublicStylesheet(options = configured) {
@@ -68,7 +68,8 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     route({ ...contracts.waivers, request: { query: paginationSchema }, responses: json(contracts.waivers.response) }, async ctx =>
       ctx.json(await options().service.templates(ctx.get('context').gym.gymId, ctx.req.valid('query')), 200)),
     route({ ...contracts.trial, middleware: [budget, bounded], request: { body: { required: true, content: { 'application/json': { schema: contracts.trial.body } } } }, responses: json(contracts.trial.response) }, async ctx => {
-      const context = ctx.get('context'); return ctx.json(await intake(ctx, () => options().service.trial(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.requestId)), 200);
+      const context = ctx.get('context');
+      return ctx.json(await intake(ctx, () => options().service.trial(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.requestId, visitorLanguage(ctx))), 200);
     }),
     route({ ...contracts.dropIn, middleware: [budget, bounded], request: { body: { required: true, content: { 'application/json': { schema: contracts.dropIn.body } } } }, responses: json(contracts.dropIn.response) }, async ctx => {
       const context = ctx.get('context'); return ctx.json(await options().service.dropIn(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.clientIp ?? 'unknown', context.requestId), 200);
@@ -76,7 +77,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     route({ ...contracts.dropInAdmission, middleware: [admissionBudget, bounded],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.dropInAdmission.body } } } },
       responses: json(contracts.dropInAdmission.response) }, async ctx => {
-      const context = ctx.get('context'); return ctx.json(await intake(ctx, () => options().service.admit(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone)), 200);
+      const context = ctx.get('context'); return ctx.json(await intake(ctx, () => options().service.admit(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, visitorLanguage(ctx))), 200);
     }),
     route({ method: 'get', path: '/public/pages/client.js', permission: { kind: 'public' }, responses: { 200: { description: 'Progressive form enhancement' } } }, ctx => {
       ctx.header('Content-Type', 'text/javascript; charset=utf-8'); return ctx.body(publicBrowserScript);
@@ -103,7 +104,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
           try { templates = await config.service.required(context.gym.gymId); }
           catch (error) { if (!(error instanceof AppError) || error.code !== 'unavailable') throw error; unavailable = true; }
         }
-        return ctx.html(intakePage({ ...data, kind, templates, t: config.t ?? translator, privates: privatesOn(context),
+        return ctx.html(intakePage({ ...data, kind, templates, t: config.t ?? translator, ...chrome(ctx),
           ...(received ? { state: 'received' } : unavailable ? { state: 'unavailable' } : {}) }), 200);
       }));
     }
@@ -119,7 +120,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
         const phone = joinPhone(value('phoneCountry'), value('phone'));
         const input = publicTrialRequestSchema.parse({ contact: { name: value('contactName'), email: value('email'), ...(phone ? { phone } : {}) },
           member: { firstName: value('firstName'), lastName: value('lastName'), dateOfBirth: value('dateOfBirth') }, honeypot: value('honeypot') });
-        if (kind === 'trial') await config.service.trial(context.gym.gymId, input, context.gym.timezone, context.requestId);
+        if (kind === 'trial') await config.service.trial(context.gym.gymId, input, context.gym.timezone, context.requestId, visitorLanguage(ctx));
         else {
           const templates = await config.service.required(context.gym.gymId);
           // Check the signers before admitting, so a refused name or relationship leaves no admission behind.
@@ -132,18 +133,19 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
             if (!(file instanceof File) || !file.size || file.size > 256 * 1024 || value(`waiver-${i}-consent`) !== 'on') throw new AppError('invalid_request', 'Signature and consent required');
             return { templateId: value(`waiver-${i}-template`), templateVersion: Number(value(`waiver-${i}-version`)), pngBase64: Buffer.from(await file.arrayBuffer()).toString('base64') };
           }));
-          const images = await config.service.admit(context.gym.gymId, { ...input, signatures, signers }, context.gym.timezone);
+          const images = await config.service.admit(context.gym.gymId, { ...input, signatures, signers }, context.gym.timezone, visitorLanguage(ctx));
           await config.service.dropIn(context.gym.gymId, { ...input, waivers: images.data.map((image, i) => ({ ...image,
             signer: signers[i], consent: true })) }, context.gym.timezone, context.clientIp ?? 'unknown', context.requestId);
         }
-        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context), state: 'received' }), 200);
+        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx),
+          languages: languageChoices(ctx, `/${kind}/received`), state: 'received' }), 200);
       } catch (error) {
         const refused = refusal(error, ctx);
         if (refused)
-          return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context),
+          return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx),
             state: refused.state }), 429);
         if (!(error instanceof z.ZodError) && !(error instanceof AppError && error.code === 'invalid_request')) throw error;
-        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, privates: privatesOn(context), state: 'failed' }), 400);
+        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx), state: 'failed' }), 400);
       }
     }));
   }
