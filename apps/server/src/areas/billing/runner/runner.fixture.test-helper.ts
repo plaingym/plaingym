@@ -27,7 +27,9 @@ export function useRunnerFixture() {
   const db = useTestDatabase(), factory = createFactories(db);
   async function fixture(options: FixtureOptions = {}) {
     const gymId = uuidv7();
-    await factory('gyms', gymId, { currency: options.currency ?? 'CAD', timezone: options.timezone ?? 'America/Vancouver', billingEnabled: options.enabled ?? true });
+    // A fixed creation date: left to the database's own time, a gym turns new to the tests' 2028 clock as that date nears.
+    await factory('gyms', gymId, { currency: options.currency ?? 'CAD', timezone: options.timezone ?? 'America/Vancouver', billingEnabled: options.enabled ?? true,
+      createdAt: new Date('2026-01-01T00:00:00Z') });
     const clock = new TestClock(options.now ?? '2028-03-01T17:00:00Z');
     const home = await factory('households', gymId, { billingDay: 1, stripeCustomerId: 'cus_test' });
     const member = await factory('members', gymId, { householdId: home.id });

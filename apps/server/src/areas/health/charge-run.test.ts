@@ -12,6 +12,7 @@ import { createChargeRunner } from '../billing/runner/index.js';
 import { reportChargeFailures } from '../billing/runner/failures.js';
 import { createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { createGoLiveService } from '../settings/go-live.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createHealthService } from './status.js';
@@ -20,8 +21,9 @@ import { createChargeRunHealthProvider, monitorChargeRunner } from './charge-run
 import { setLogSink } from '../../core/log.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
-async function fixture(enabled = true) {
-  const gymId = uuidv7(); await factory('gyms', gymId, { billingEnabled: enabled });
+const pending = "The first daily charge run hasn't happened yet.", overdue = 'The daily charge run is overdue: none has been recorded.';
+async function fixture(enabled = true, createdAt = new Date('2026-01-01T00:00:00Z')) {
+  const gymId = uuidv7(); await factory('gyms', gymId, { billingEnabled: enabled, createdAt });
   const clock = new TestClock('2026-10-26T12:00:00Z');
   const settings = createGymSettingsAccessor({ scope: db.forGym, clock });
   const options = { scope: db.forGym, clock, settings, jobs: new FakeJobs(clock) };
@@ -31,6 +33,45 @@ async function fixture(enabled = true) {
   return { gymId, clock, options, runner, provider, read };
 }
 describe('durable daily charge-run health', () => {
+  /** Saves the switches through the real go-live service, which writes the audit the tile reads. */
+  async function switches(f: Awaited<ReturnType<typeof fixture>>, changes: { billingEnabled?: boolean; memberEmailsEnabled?: boolean }) {
+    const service = createGoLiveService({ scope: db.forGym, clock: f.clock, smtpConfigured: async () => true });
+    const { revision } = await service.checklist(f.gymId);
+    await service.update({ gymId: f.gymId, actor: { kind: 'system' } }, { revision, ...changes });
+  }
+  it.each([[1, 'healthy', pending], [25, 'healthy', pending], [26, 'warning', overdue], [27, 'warning', overdue]] as const)(
+    'reads billing on for %i hours with no run as %s', async (hours, status, message) => {
+      // The gym is much older than its billing, which was turned on today.
+      const f = await fixture(false), other = await fixture();
+      await switches(f, { billingEnabled: true });
+      f.clock.advance(hours * 3_600_000);
+      expect(await f.read()).toMatchObject({ status, message, details: { result: 'never_run' } });
+      // Another gym's switch says nothing about this one.
+      expect(await other.read()).toMatchObject({ status: 'warning', message: overdue });
+    });
+  it.each([[1, 'healthy', pending], [27, 'warning', overdue]] as const)(
+    'counts from the gym\'s creation, %i hours ago, when no switch was recorded', async (hours, status, message) => {
+      const f = await fixture(true, new Date(Date.parse('2026-10-26T12:00:00Z') - hours * 3_600_000));
+      expect(await f.read()).toMatchObject({ status, message, details: { result: 'never_run' } });
+    });
+  it('counts from the latest time billing was turned on, not from other switch saves', async () => {
+    const f = await fixture(false);
+    await switches(f, { billingEnabled: true });
+    f.clock.advance(27 * 3_600_000);
+    await switches(f, { memberEmailsEnabled: true });
+    expect(await f.read()).toMatchObject({ status: 'warning', message: overdue });
+    await switches(f, { billingEnabled: false });
+    expect(await f.read()).toMatchObject({ status: 'not_configured' });
+    await switches(f, { billingEnabled: true });
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: pending });
+  });
+  it('shows open charge failures as an error during the first day', async () => {
+    const f = await fixture(true, new Date('2026-10-26T11:00:00Z')), home = await factory('households', f.gymId);
+    const invoice = await factory('invoices', f.gymId, { householdId: home.id, status: 'open', number: 7 });
+    await db.forGym(f.gymId, tx => reportChargeFailures(tx, { gymId: f.gymId, actor: { kind: 'system' } },
+      f.clock, uuidv7(), '2026-10-26', [{ invoiceId: invoice.id, cause: 'unexpected' }]));
+    expect(await f.read()).toMatchObject({ status: 'error', details: { result: 'never_run' } });
+  });
   it('preserves the runner error and logs a failed failure-record write', async () => {
     const f = await fixture(), runnerError = new Error('original processor failure'), auditError = new Error('private database failure');
     let records = 0;

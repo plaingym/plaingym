@@ -1,7 +1,8 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "disabled": "Automatic billing is paused.",
-  "never_run": "No charge run has been recorded.",
+  "first_run_pending": "The first daily charge run hasn't happened yet.",
+  "first_run_overdue": "The daily charge run is overdue: none has been recorded.",
   "running": "The daily charge run is in progress.",
   "succeeded": "The last daily charge run completed.",
   "failed": "The daily charge run needs attention.",

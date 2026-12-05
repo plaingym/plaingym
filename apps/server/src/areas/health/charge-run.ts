@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { auditEvents, forGym, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, forGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { createTranslator, type Clock } from '@plaingym/shared';
 import { chargeRunHealthDetailsSchema } from '@plaingym/shared/contracts';
 import type { ChargeRunHealthDetails } from '@plaingym/shared/contracts';
 import type { ChargeRunner } from '../billing/runner/index.js';
 import { openChargeFailures } from '../billing/runner/failures.js';
+import { readGymSettings } from '../settings/settings.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import messages from '../../../../../locales/en/health/charge-run.json' with { type: 'json' };
 import { healthProvider } from './status.js';
@@ -40,24 +41,39 @@ export function monitorChargeRunner(runner: ChargeRunner, options: ChargeRunOpti
     return result;
   } };
 }
+const billingOn = (switches: unknown) => (switches as { billingEnabled?: boolean } | null)?.billingEnabled;
+/** When billing was last turned on, from the go-live switch's audit; with no such record, when the gym was created. */
+async function billingOnSince(tx: Transaction, gymId: string) {
+  const saves = await tx.select({ before: auditEvents.before, after: auditEvents.after, occurredAt: auditEvents.occurredAt }).from(auditEvents)
+    .where(and(eq(auditEvents.action, 'settings.go_live.updated'), eq(auditEvents.targetType, 'gym'), eq(auditEvents.targetId, gymId)))
+    .orderBy(desc(auditEvents.occurredAt));
+  // The same audit records the other switches too: only a save that changed billing from off to on counts.
+  const turnedOn = saves.find(save => billingOn(save.before) === false && billingOn(save.after) === true);
+  return turnedOn?.occurredAt ?? new Date((await readGymSettings(tx, gymId)).createdAt);
+}
 export function createChargeRunHealthProvider(options: Pick<ChargeRunOptions, 'scope' | 'settings'>) {
   const scope = options.scope ?? forGym;
   return healthProvider('last_charge_run', async context => {
     const checkedAt = context.clock.now().toISOString(), gym = await options.settings.get(context.gymId);
-    const { rows, reports } = await scope(context.gymId, async tx => ({
-      rows: await tx.select({ after: auditEvents.after }).from(auditEvents)
+    const { rows, reports, onSince } = await scope(context.gymId, async tx => {
+      const rows = await tx.select({ after: auditEvents.after }).from(auditEvents)
         .where(and(inArray(auditEvents.action, [started, completed]), eq(auditEvents.targetType, 'charge_run')))
         // Completion sorts before start even when the injected clock has not advanced.
-        .orderBy(desc(auditEvents.targetId), asc(auditEvents.action)).limit(1),
-      reports: await openChargeFailures(tx, context.clock.now()),
-    }));
+        .orderBy(desc(auditEvents.targetId), asc(auditEvents.action)).limit(1);
+      return { rows, reports: await openChargeFailures(tx, context.clock.now()),
+        onSince: gym.billingEnabled && !rows.length ? await billingOnSince(tx, context.gymId) : null };
+    });
     const details = rows.length ? chargeRunHealthDetailsSchema.parse(rows[0]!.after) : {
       lastStartedAt: null, lastCompletedAt: null, result: 'never_run' as const, invoicesProcessed: 0, failures: 0,
     };
+    const age = (since: number) => context.clock.now().getTime() - since;
     // A completed run older than 26 hours or a running run older than 2 hours needs attention.
-    const stale = details.lastStartedAt !== null && context.clock.now().getTime() - Date.parse(details.lastStartedAt)
+    const stale = details.lastStartedAt !== null && age(Date.parse(details.lastStartedAt))
       > (details.result === 'running' ? 2 : 26) * 3_600_000;
-    const state = !gym.billingEnabled ? 'disabled' : details.result === 'failed' ? 'failed' : stale ? 'stale' : details.result;
+    // With no run yet, the first daily run has the same 26 hours to appear.
+    const firstRunPending = onSince !== null && age(onSince.getTime()) < 26 * 3_600_000;
+    const state = !gym.billingEnabled ? 'disabled' : details.result === 'failed' ? 'failed' : stale ? 'stale'
+      : details.result !== 'never_run' ? details.result : firstRunPending ? 'first_run_pending' : 'first_run_overdue';
     // A stopped run's failures stay until each invoice is collected or staff dismiss them, whatever later runs did.
     const failures = new Map(reports.flatMap(report => report.failures.map(failure => [failure.invoiceId, failure.number])));
     const numbers = [...failures.values()].flatMap(number => number === null ? [] : ['#' + number]);
@@ -65,7 +81,8 @@ export function createChargeRunHealthProvider(options: Pick<ChargeRunOptions, 's
       message: numbers.length ? t('health/charge-run:chargeFailures', { count: failures.size, invoices: numbers.slice(0, 5).join(', ') })
         : t('health/charge-run:chargeFailuresUnnumbered', { count: failures.size }) };
     return { id: 'last_charge_run', checkedAt, details,
-      status: state === 'disabled' ? 'not_configured' : state === 'failed' ? 'error' : state === 'succeeded' ? 'healthy' : 'warning',
+      status: state === 'disabled' ? 'not_configured' : state === 'failed' ? 'error'
+        : state === 'succeeded' || state === 'first_run_pending' ? 'healthy' : 'warning',
       message: t('health/charge-run:' + state) };
   });
 }

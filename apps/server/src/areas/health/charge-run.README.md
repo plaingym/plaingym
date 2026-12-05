@@ -33,8 +33,13 @@ paused by the gym switch does not create a run record. There is no new cron job.
 `createChargeRunHealthProvider({ scope, settings })` reads these durable audits,
 ordering by run identity before completion time so an older concurrent run's
 completion cannot hide a newer run.
-An enabled gym with no recorded run gets a warning; paused billing is reported as
-not configured. Failed runs are errors. So is a stopped run's failure report while it
+An enabled gym with no recorded run is healthy for its first day: for 26 hours
+after billing was last turned on, the tile says the first daily charge run hasn't
+happened yet, and after that, with still no run, it warns that the daily run is
+overdue. The start is read from the `settings.go_live.updated` audit that turned
+billing on; with no such record, it is the gym's creation. The details say
+`never_run` throughout. Paused billing is reported as not configured. Failed runs
+are errors. So is a stopped run's failure report while it
 lists an invoice (`billing/runner/README.md`), whatever later runs recorded: the
 message gives the count and up to five invoice numbers (the count alone when no
 invoice has a number yet), and the tile clears once each invoice is collected or
