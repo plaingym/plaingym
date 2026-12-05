@@ -10,6 +10,8 @@ import { assertCatalog } from '../../../../../packages/db/src/security/catalog.j
 // Maintenance fixtures must not keep an app session connected during a rotation.
 // eslint-disable-next-line no-restricted-imports
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
+import { clock } from '../../core/clock.js';
+import { setLogSink } from '../../core/log.js';
 import { decryptSecret, encryptSecret, openSecret, type SecretClass, type SecretContext } from '../../core/secrets.js';
 import { legacySecret } from '../../core/secrets.test-helper.js';
 import { KeyRotationFenceError, KeyRotationIncompleteError, PostgresMaintenance, UnreadableSecretsError } from './backups.database.js';
@@ -349,14 +351,46 @@ describe('APP_ENCRYPTION_KEY rotation', { timeout: 60_000 }, () => {
   });
 });
 
-describe('the one-time v1 to v2 rewrite after migrations', { timeout: 60_000 }, () => {
+describe('the v1 to v2 rewrite after migrations', { timeout: 60_000 }, () => {
+  it.each(['rotation', 're-key'] as const)('opens no v1 value on a multi-gym install, which a %s still turns into v2', async (maintenanceRun) => {
+    await withInstall(oldKey, async ({ database, stored, maintenance, gymIds }) => {
+      // Pending backup credentials share the active ones' context, and never count as unreadable.
+      const gymA = gymIds[0]!, pending = legacySecret(oldKey, 's3_config', 'pending credentials');
+      await database.forGym(gymA, (tx) => tx.update(gyms).set({ settings: { integrations: { backup: { s3Config: pending } } } }).where(eq(gyms.id, gymA)));
+      const pendingValue = async () => {
+        const [row] = await database.forGym(gymA, (tx) => tx.select({ settings: gyms.settings }).from(gyms).where(eq(gyms.id, gymA)));
+        return (row!.settings as { integrations: { backup: { s3Config: string } } }).integrations.backup.s3Config;
+      };
+      const before = await stored(), legacy = [...before].filter(([, value]) => value.startsWith('v1.'));
+      expect(legacy.length).toBe(8);
+      const logs: string[] = [], previous = setLogSink((line) => logs.push(line));
+      try {
+        expect(await maintenance.upgradeSecrets(oldKey, { acceptV1: false })).toEqual({ rewritten: 0, unreadable: 8 });
+      } finally { setLogSink(previous); }
+      expect(JSON.stringify([...(await stored())]) === JSON.stringify([...before])).toBe(true);
+      expect(await pendingValue() === pending).toBe(true);
+      const refused = logs.map((line) => JSON.parse(line) as { event: string; secretClass: string; owner: string });
+      expect(refused.every(({ event }) => event === 'secrets.v1_refused')).toBe(true);
+      expect(refused.map(({ secretClass, owner }) => secretClass + ':' + owner).sort())
+        .toEqual([...legacy.map(([where]) => where), 's3_config:' + gymA].sort());
+      for (const hidden of [...legacy.flatMap(([, value]) => value.split('.').slice(1)), 'private ', oldKey.toString('hex')])
+        expect(logs.join('\n').includes(hidden)).toBe(false);
+
+      if (maintenanceRun === 'rotation') await maintenance.rotateKey(oldKey, newKey);
+      else await maintenance.rekey(oldKey, newKey, clock);
+      expectRotated(await stored(), newKey, oldKey);
+      expect(openSecret(newKey, { secretClass: 's3_config', owner: gymA }, await pendingValue()).version).toBe('v2');
+      expect(await maintenance.upgradeSecrets(newKey, { acceptV1: false })).toEqual({ rewritten: 0, unreadable: 0 });
+    });
+  });
+
   it('rewrites v1 values as v2 under the same key, and leaves v2 values and ones the key cannot open', async () => {
     await withInstall(oldKey, async ({ database, stored, maintenance, gymIds }) => {
       const gymB = gymIds[1]!, unreadable = legacySecret(randomBytes(32), 'qr_key', 'under another key');
       await database.forGym(gymB, (tx) => tx.update(gyms).set({ qrKey: unreadable }).where(eq(gyms.id, gymB)));
       const before = await stored(), legacy = [...before].filter(([, value]) => value.startsWith('v1.'));
       expect(legacy.length).toBe(9);
-      expect(await maintenance.upgradeSecrets(oldKey)).toEqual({ rewritten: 8, unreadable: 1 });
+      expect(await maintenance.upgradeSecrets(oldKey, { acceptV1: true })).toEqual({ rewritten: 8, unreadable: 1 });
       const after = await stored();
       for (const [where, value] of after) {
         if (where === 'qr_key:' + gymB) { expect(value === unreadable).toBe(true); continue; }
@@ -368,7 +402,7 @@ describe('the one-time v1 to v2 rewrite after migrations', { timeout: 60_000 }, 
       // Each rewritten value is now bound to its gym: gym B's former v1 Stripe settings don't open in gym A's row.
       expect(() => decryptSecret(oldKey, { secretClass: 'stripe_config', owner: gymIds[0]! }, after.get('stripe_config:' + gymB)!)).toThrow();
       // Nothing more to do on the next start; the unreadable value is counted again and left alone.
-      expect(await maintenance.upgradeSecrets(oldKey)).toEqual({ rewritten: 0, unreadable: 1 });
+      expect(await maintenance.upgradeSecrets(oldKey, { acceptV1: true })).toEqual({ rewritten: 0, unreadable: 1 });
       expect(JSON.stringify([...(await stored())]) === JSON.stringify([...after])).toBe(true);
     });
   });

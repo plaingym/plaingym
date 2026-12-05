@@ -439,10 +439,18 @@ it for `snapshot` and `snapshot-check`.
   `BACKUP_STAGING_DIR` (the Compose files leave it unset), so the setup
   wizard's restore answers that it isn't configured and no restore gate
   pauses requests, and the daily upload sweep runs without the backup lock.
-  The `migrate` service holds `APP_ENCRYPTION_KEY` and runs the same `v1` to
-  `v2` rewrite after migrations, and the app and `gym-app` commands refuse to
-  read a `v1` value, so one moved into another gym's row doesn't open there
-  until that rewrite next runs (`docs/security-model.md`).
+  The app and `gym-app` commands refuse to read a stored secret still in a `v1`
+  envelope, and the `migrate` service, which holds `APP_ENCRYPTION_KEY`, doesn't
+  rewrite one: after migrations it leaves each as it is, counts it as unreadable
+  and logs `secrets.v1_refused` with its class and owning row ID, so one moved
+  into another gym's row stays refused (`docs/security-model.md`). `prepare`
+  runs as multi-gym mode itself; set `TENANCY=multi` on a migrate step that runs
+  any other way, which otherwise rewrites `v1` values as a single-gym install
+  does. Key rotation and restore's re-key still turn `v1` values into `v2`.
+  v1.2.0 was the first release to refuse `v1` values in multi-gym mode, so
+  upgrade a multi-gym install older than it to a v1.2 release first and let that
+  release's `migrate` service run, which rewrites them. Skipping it leaves any
+  remaining `v1` value refused.
 
 ### Monitoring extensions
 

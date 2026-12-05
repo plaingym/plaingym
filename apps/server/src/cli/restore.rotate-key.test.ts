@@ -12,7 +12,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 // eslint-disable-next-line no-restricted-imports
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { setLogSink } from '../core/log.js';
-import { encryptSecret, openSecret } from '../core/secrets.js';
+import { configureSecrets, decryptSecret, encryptSecret, openSecret } from '../core/secrets.js';
 import { legacySecret } from '../core/secrets.test-helper.js';
 import { PostgresMaintenance } from '../areas/health/backups.database.js';
 import { RestoreGate } from '../areas/health/restore.gate.js';
@@ -156,35 +156,57 @@ describe('maintenance.mjs rotate-key', { timeout: 60_000 }, () => {
     finally { await reset.close(); }
   });
 
-  it('rewrites both gyms\' v1 values in a multi-gym migrate run with the app key it is given', async () => {
-    const otherGym = uuidv7();
+  it('opens no v1 value in a multi-gym migrate run, rewrites them in a single-gym one, and refuses another TENANCY', async () => {
+    const otherGym = uuidv7(), moved = legacySecret(next, 'smtp_config', 'smtp-again');
     const connection = openConnection(db.maintenanceUrl, 1);
     try {
-      await connection.sql`update gyms set smtp_config_encrypted = ${legacySecret(next, 'smtp_config', 'smtp-again')} where id = ${gymId}::uuid`;
-      await createFactories(scopedDatabase(connection.db))('gyms', otherGym,
-        { smtpConfig: legacySecret(next, 'smtp_config', 'other-smtp') });
+      await connection.sql`update gyms set smtp_config_encrypted = ${moved} where id = ${gymId}::uuid`;
+      // Someone with database write access saved the first gym's value into another gym's row.
+      await createFactories(scopedDatabase(connection.db))('gyms', otherGym, { smtpConfig: moved });
     }
     finally { await connection.close(); }
-    const saved = { url: process.env.MAINTENANCE_DATABASE_URL, key: process.env.APP_ENCRYPTION_KEY, tenancy: process.env.TENANCY };
-    const logs: string[] = [], previous = setLogSink((line) => logs.push(line));
-    try {
-      process.env.MAINTENANCE_DATABASE_URL = db.maintenanceUrl; process.env.APP_ENCRYPTION_KEY = hex(next);
-      process.env.TENANCY = 'multi';
-      await maintenanceCommand(['migrate']);
-    } finally {
-      setLogSink(previous);
-      for (const [name, value] of [['MAINTENANCE_DATABASE_URL', saved.url], ['APP_ENCRYPTION_KEY', saved.key], ['TENANCY', saved.tenancy]] as const)
-        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    const otherValue = async () => {
+      const check = openConnection(db.maintenanceUrl, 1);
+      try {
+        const [row] = await check.sql<{ value: string }[]>`select smtp_config_encrypted as value from gyms where id = ${otherGym}::uuid`;
+        return row!.value;
+      } finally { await check.close(); }
+    };
+    async function migrate(tenancy: string | undefined): Promise<string[]> {
+      const saved = { url: process.env.MAINTENANCE_DATABASE_URL, key: process.env.APP_ENCRYPTION_KEY, tenancy: process.env.TENANCY };
+      const logs: string[] = [], previous = setLogSink((line) => logs.push(line));
+      const set = (name: string, value: string | undefined) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+      try {
+        set('MAINTENANCE_DATABASE_URL', db.maintenanceUrl); set('APP_ENCRYPTION_KEY', hex(next)); set('TENANCY', tenancy);
+        await maintenanceCommand(['migrate']);
+        return logs;
+      } finally {
+        setLogSink(previous);
+        set('MAINTENANCE_DATABASE_URL', saved.url); set('APP_ENCRYPTION_KEY', saved.key); set('TENANCY', saved.tenancy);
+      }
     }
-    const opened = openSecret(next, smtp, (await storedValues()).smtp);
-    expect(opened.version === 'v2' && opened.plaintext === 'smtp-again').toBe(true);
-    const check = openConnection(db.maintenanceUrl, 1);
-    try {
-      const [row] = await check.sql<{ value: string }[]>`select smtp_config_encrypted as value from gyms where id = ${otherGym}::uuid`;
-      const opened = openSecret(next, { secretClass: 'smtp_config', owner: otherGym }, row!.value);
-      expect(opened.version === 'v2' && opened.plaintext === 'other-smtp').toBe(true);
-    } finally { await check.close(); }
-    expect(logs.map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 2, unreadable: 0 })]);
+    const events = (logs: string[]) => logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    await expect(migrate('Multi')).rejects.toThrow('TENANCY must be single or multi');
+    expect((await storedValues()).smtp === moved && await otherValue() === moved).toBe(true);
+
+    const logs = await migrate('multi');
+    expect((await storedValues()).smtp === moved && await otherValue() === moved).toBe(true);
+    expect(events(logs)).toEqual([
+      ...[gymId, otherGym].sort().map((owner) => expect.objectContaining({ event: 'secrets.v1_refused', secretClass: 'smtp_config', owner })),
+      expect.objectContaining({ event: 'secrets.upgraded', rewritten: 0, unreadable: 2 }),
+    ]);
+    for (const hidden of [...moved.split('.').slice(1), 'smtp-again', hex(next)]) expect(logs.join('\n').includes(hidden)).toBe(false);
+    configureSecrets({ acceptV1: false });
+    try { expect(() => decryptSecret(next, { secretClass: 'smtp_config', owner: otherGym }, moved)).toThrow('Unable to decrypt secret'); }
+    finally { configureSecrets({ acceptV1: true }); }
+
+    // Without TENANCY the install is single-gym, whose step still rewrites each value, bound to the row holding it.
+    expect(events(await migrate(undefined))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 2, unreadable: 0 })]);
+    for (const [owner, value] of [[gymId, (await storedValues()).smtp], [otherGym, await otherValue()]] as const) {
+      const opened = openSecret(next, { secretClass: 'smtp_config', owner }, value);
+      expect(opened.version === 'v2' && opened.plaintext === 'smtp-again').toBe(true);
+    }
   });
 
   it('logs the skipped secret upgrade when migrate has no key', async () => {

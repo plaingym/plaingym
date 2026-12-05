@@ -63,28 +63,34 @@ export function configureSecrets(next: { acceptV1: boolean }): void {
 /** The class and owner of each refused `v1` value already logged by this process. */
 const refusedV1 = new Set<string>();
 /**
+ * Logs `secrets.v1_refused` with a refused `v1` value's class and owning row ID, once per process. The caller passes a
+ * registered class and a row ID; the log never holds the value or the key.
+ */
+export function logRefusedV1(context: SecretContext): void {
+  const owner = context.owner.toLowerCase(), seen = `${context.secretClass}:${owner}`;
+  if (refusedV1.has(seen)) return;
+  refusedV1.add(seen);
+  logWarn('secrets.v1_refused', { secretClass: context.secretClass, owner });
+}
+/**
  * The plaintext of a stored value; a `v1` envelope only while `configureSecrets` accepts them. A refused `v1` value
- * throws the same fixed error as any other failure, and logs `secrets.v1_refused` with its class and owner once per
- * process, so an operator can tell it from a wrong key or a damaged value. The log never holds the value or the key.
+ * throws the same fixed error as any other failure, and is logged ({@link logRefusedV1}), so an operator can tell it
+ * from a wrong key or a damaged value.
  */
 export function decryptSecret(key: Buffer, context: SecretContext, envelope: string): string {
   const opened = openSecret(key, context, envelope);
   if (opened.version === 'v1' && !settings.acceptV1) {
     // openSecret has checked the class is registered and the owner is a row ID.
-    const owner = context.owner.toLowerCase(), seen = `${context.secretClass}:${owner}`;
-    if (!refusedV1.has(seen)) {
-      refusedV1.add(seen);
-      logWarn('secrets.v1_refused', { secretClass: context.secretClass, owner });
-    }
+    logRefusedV1(context);
     throw new Error('Unable to decrypt secret');
   }
   return opened.plaintext;
 }
 /**
  * The stored value as a `v2` envelope under `to`, or null when it already is one (it opens as `v2` with `to`): what
- * restore's re-key, the one-time `v1` rewrite and a key rotation store. Anything else must open with `from`, as `v1` or
- * `v2`, whatever `configureSecrets` says; otherwise this throws the fixed decrypt error. `from` and `to` may be the same
- * key.
+ * restore's re-key, the `v1` rewrite after migrations and a key rotation store. Anything else must open with `from`, as
+ * `v1` or `v2`, whatever `configureSecrets` says; otherwise this throws the fixed decrypt error. A multi-gym install's
+ * rewrite after migrations never passes it a `v1` value. `from` and `to` may be the same key.
  */
 export function reencryptSecret(from: Buffer, to: Buffer, context: SecretContext, envelope: string): string | null {
   let current: ReturnType<typeof openSecret> | null;

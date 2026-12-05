@@ -72,8 +72,11 @@ export async function rotateKey(options: KeyRotationOptions): Promise<void> {
       + 'Check that APP_ENCRYPTION_KEY is the key the install runs with; a setting listed above that is already unreadable can be removed and entered again');
   }
 }
-/** The one-time step after migrations: stored `v1` secrets become `v2` under the same key. Logs counts only. */
-export async function upgradeStoredSecrets(database: PostgresMaintenance, appKey: Buffer): Promise<void> {
-  const { rewritten, unreadable } = await database.upgradeSecrets(appKey);
+/**
+ * The step after migrations: stored `v1` secrets become `v2` under the same key, unless `acceptV1` is false (a
+ * multi-gym install), where they stay as they are and are counted as unreadable. Logs counts here.
+ */
+export async function upgradeStoredSecrets(database: PostgresMaintenance, appKey: Buffer, options: { acceptV1: boolean }): Promise<void> {
+  const { rewritten, unreadable } = await database.upgradeSecrets(appKey, options);
   if (rewritten || unreadable) logInfo('secrets.upgraded', { rewritten, unreadable });
 }

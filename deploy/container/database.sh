@@ -43,6 +43,9 @@ SQL
   prepare)
     "$0" wait
     "$0" roles
+    # Only multi-gym installs run prepare, and their Compose files don't pass TENANCY to it, so it sets the mode
+    # itself: migrate then opens no `v1` stored secret.
+    export TENANCY=multi
     exec "$0" migrate
     ;;
   dump) maintenance; exec pg_dump --format=custom --compress=gzip:6 --no-owner ;;

@@ -70,6 +70,36 @@ def stub(path, body):
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX shell test")
+class DatabaseStepTests(unittest.TestCase):
+    """The one-shot `prepare` step migrates as a multi-gym install, which opens no `v1` stored secret."""
+
+    def migrated_as(self, command, tenancy=None):
+        """What database.sh's migrate step runs under `command`, as "TENANCY arguments", with fake tools."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "node.log"
+            for name in ("pg_isready", "psql"):
+                stub(root / name, "exit 0")
+            stub(root / "node", f"echo \"${{TENANCY:-unset}} $*\" >> '{log}'")
+            env = {key: value for key, value in os.environ.items() if key not in ("TENANCY", "PLAINGYM_NODE_FLAGS")}
+            env.update(PATH=f"{root}{os.pathsep}{env['PATH']}", APP_PASSWORD="x", MAINTENANCE_PASSWORD="x",
+                       **({} if tenancy is None else {"TENANCY": tenancy}))
+            result = subprocess.run(["sh", str(DEPLOY / "container" / "database.sh"), command],
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return log.read_text().splitlines()
+
+    def test_prepare_migrates_in_multi_gym_mode_whatever_its_environment_says(self):
+        for tenancy in (None, "single", "multi"):
+            with self.subTest(tenancy=tenancy):
+                self.assertEqual(self.migrated_as("prepare", tenancy), ["multi /app/maintenance.mjs migrate"])
+
+    def test_migrate_keeps_the_mode_it_is_given(self):
+        self.assertEqual(self.migrated_as("migrate", "single"), ["single /app/maintenance.mjs migrate"])
+        self.assertEqual(self.migrated_as("migrate"), ["unset /app/maintenance.mjs migrate"])
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX shell test")
 class ComposeVersionTests(unittest.TestCase):
     """install.sh and update.sh refuse an old or unreadable Compose before anything on the host changes."""
 

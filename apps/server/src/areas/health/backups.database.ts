@@ -12,7 +12,7 @@ import { advisoryLockNamespace, advisoryLocks, encryptedFields, uuidv7, writeAud
 import { migrateDatabase } from '@plaingym/db/migrate';
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
-import { reencryptSecret, type SecretClass } from '../../core/secrets.js';
+import { logRefusedV1, reencryptSecret, type SecretClass } from '../../core/secrets.js';
 
 type Transaction = Parameters<Parameters<Connection['db']['transaction']>[0]>[0];
 const restoreOverrides = { default_transaction_read_only: 'off', statement_timeout: '0', lock_timeout: '0',
@@ -57,25 +57,27 @@ async function secretRows(tx: Transaction | Connection['db'], table: string, fie
 }
 /**
  * A row's values as `v2` under `to` (only those that change), those that open with neither key, and how many are
- * already `v2` under `to` (`done`).
+ * already `v2` under `to` (`done`). With `refuseV1`, a `v1` value is never opened: it stays as it is, is listed in
+ * `refused`, and counts as unreadable.
  */
-function rewriteRow(row: SecretRow, fields: readonly SecretField[], from: Buffer, to: Buffer) {
-  const set = new Map<SecretField, string>(), unreadable: UnreadableSecret[] = [];
+function rewriteRow(row: SecretRow, fields: readonly SecretField[], from: Buffer, to: Buffer, refuseV1 = false) {
+  const set = new Map<SecretField, string>(), unreadable: UnreadableSecret[] = [], refused: UnreadableSecret[] = [];
   let done = 0;
   for (const field of fields) {
     const value = row[field.column];
     if (value == null) continue;
+    const secret = { secretClass: field.secretClass, owner: row.id };
+    // Pending credentials that don't open stay as they are and aren't counted, so they never block a restore or a
+    // rotation: confirming them answers that staff must generate a new backup key.
+    const leave = () => { if (!field.pending) unreadable.push(secret); };
+    if (refuseV1 && value.startsWith('v1.')) { refused.push(secret); leave(); continue; }
     try {
-      const next = reencryptSecret(from, to, { secretClass: field.secretClass, owner: row.id }, value);
+      const next = reencryptSecret(from, to, secret, value);
       if (next !== null) set.set(field, next);
       else done++;
-    } catch {
-      // Pending credentials that open with neither key stay as they are, so they never block a restore or a
-      // rotation: confirming them answers that staff must generate a new backup key.
-      if (!field.pending) unreadable.push({ secretClass: field.secretClass, owner: row.id });
-    }
+    } catch { leave(); }
   }
-  return { set, unreadable, done };
+  return { set, unreadable, refused, done };
 }
 async function updateRow(tx: Transaction, table: string, id: string, set: ReadonlyMap<SecretField, string>): Promise<void> {
   if (!set.size) return;
@@ -251,9 +253,11 @@ export class PostgresMaintenance {
    * transaction, and returns how many values changed. A value that already opens as `v2` with `to` is left alone;
    * any other must open with `from`. With `skipUnreadable`, values that don't are left unchanged and counted;
    * otherwise one rolls back its transaction and throws. Earlier transactions stay committed, so that error is not an
-   * {@link UnreadableSecretsError}, which promises nothing changed: run the rotation again.
+   * {@link UnreadableSecretsError}, which promises nothing changed: run the rotation again. With `refuseV1`, `v1`
+   * values are left unopened with those, and each is logged once its transaction has committed.
    */
-  async #rewriteSecrets(from: Buffer, to: Buffer, options: { legacyOnly: boolean; skipUnreadable: boolean; afterCommit?: (table: string) => void | Promise<void> }) {
+  async #rewriteSecrets(from: Buffer, to: Buffer, options: { legacyOnly: boolean; skipUnreadable: boolean; refuseV1?: boolean;
+    afterCommit?: (table: string) => void | Promise<void> }) {
     const connection = openConnection(this.url, 1);
     try {
       let rewritten = 0, unreadable = 0;
@@ -263,16 +267,19 @@ export class PostgresMaintenance {
           const page = await connection.db.transaction(async (tx) => {
             const rows = await secretRows(tx, table, fields, after, size, { lock: true, legacyOnly: options.legacyOnly });
             let changed = 0, skipped = 0;
+            const refused: UnreadableSecret[] = [];
             for (const row of rows) {
-              const result = rewriteRow(row, fields, from, to);
+              const result = rewriteRow(row, fields, from, to, options.refuseV1);
               if (result.unreadable.length && !options.skipUnreadable) throw new Error('A stored secret changed during the key rotation');
               skipped += result.unreadable.length;
+              refused.push(...result.refused);
               await updateRow(tx, table, row.id, result.set);
               changed += result.set.size;
             }
-            return { last: rows.at(-1)?.id ?? null, count: rows.length, changed, skipped };
+            return { last: rows.at(-1)?.id ?? null, count: rows.length, changed, skipped, refused };
           });
           rewritten += page.changed; unreadable += page.skipped;
+          page.refused.forEach(logRefusedV1);
           if (page.count) await options.afterCommit?.(table);
           if (page.count < size) break;
           after = page.last;
@@ -282,12 +289,14 @@ export class PostgresMaintenance {
     } finally { await connection.close(); }
   }
   /**
-   * The one-time step after migrations: rewrites each remaining `v1` value as `v2` under the same key, binding it to
-   * the row it is in now. Values the key doesn't open stay as they are and are counted. Does nothing once all are `v2`.
+   * The step after migrations: rewrites each remaining `v1` value as `v2` under the same key, binding it to the row it
+   * is in now. Values the key doesn't open stay as they are and are counted. Without `acceptV1`, as on a multi-gym
+   * install, no `v1` value is opened: each stays as it is, is counted with those and is logged as `secrets.v1_refused`,
+   * so one moved into another gym's row is never bound to it. Does nothing once all are `v2`.
    */
-  async upgradeSecrets(key: Buffer): Promise<{ rewritten: number; unreadable: number }> {
+  async upgradeSecrets(key: Buffer, { acceptV1 }: { acceptV1: boolean }): Promise<{ rewritten: number; unreadable: number }> {
     assertNoTransaction('secrets.upgrade');
-    return this.#rewriteSecrets(key, key, { legacyOnly: true, skipUnreadable: true });
+    return this.#rewriteSecrets(key, key, { legacyOnly: true, skipUnreadable: true, refuseV1: !acceptV1 });
   }
   /**
    * Replaces the app key: re-encrypts every registered secret from `from` to `to` as `v2`. Run it with the app stopped.
