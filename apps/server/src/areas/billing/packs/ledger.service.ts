@@ -10,7 +10,7 @@ import type { CatalogOptions } from '../catalog.js';
 import { audit } from '../transitions/store.js';
 import { creditBalance, drawCredits, lockMemberCredits, remainingLots, usableCreditLots, type CreditEntry } from './ledger.js';
 import { lockAdjustment } from './ledger.store.js';
-import { promoteWaitlistForMember } from '../../bookings/bookings.js';
+import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../../bookings/bookings.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 
 const t = createContextTranslator({ 'billing/packs': messages });
@@ -43,7 +43,7 @@ function adjustmentConstraint(error: unknown): boolean {
     || adjustmentConstraint(row.cause);
 }
 
-export function createCreditLedgerService(options: CatalogOptions = {}) {
+export function createCreditLedgerService(options: CatalogOptions & PromotionNoticeOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return {
     async adjust(context: MutationContext, input: unknown) {
@@ -87,7 +87,7 @@ export function createCreditLedgerService(options: CatalogOptions = {}) {
         throw error;
       });
       // Added credits may let the member book again.
-      if (request.credits > 0) await promoteWaitlistForMember(context.gymId, request.memberId, { scope, clock });
+      if (request.credits > 0) await promoteWaitlistForMember(context.gymId, request.memberId, { scope, clock, notices: options.promotionNotices });
       return result;
     },
     async read(gymId: string, memberId: string, input: unknown) {

@@ -12,7 +12,7 @@ import { createMembersService, releaseErasedCheckoutJob, type MembersService } f
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
-import { promoteWaitlist } from '../bookings/bookings.js';
+import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob } from './erasure-redaction.js';
@@ -71,9 +71,9 @@ const untaggedRefusal = (error: unknown) =>
 type Composition = ErasureOptions & { service: MembersService; photos: ReturnType<typeof createMemberPhotoService> | undefined; uploadsFor?: MemberUploads };
 let configured: Composition | undefined;
 /** Runtime supplies the gym key for household PINs, file storage for photos and the job queue for erasure before serving requests. */
-export function configureMembers(options: ErasureOptions & { pinSecret: HouseholdPinSecret; uploadsFor: MemberUploads; jobs: Pick<Jobs, 'enqueue'>; clock?: Clock }) {
+export function configureMembers(options: ErasureOptions & PromotionNoticeOptions & { pinSecret: HouseholdPinSecret; uploadsFor: MemberUploads; jobs: Pick<Jobs, 'enqueue'>; clock?: Clock }) {
   const service = createMembersService({ pinSecret: options.pinSecret, ...(options.billingEmailSecret ? { billingEmailSecret: options.billingEmailSecret } : {}),
-    ...(options.clock ? { clock: options.clock } : {}) });
+    ...(options.clock ? { clock: options.clock } : {}), promotionNotices: options.promotionNotices });
   configured = { ...options, service, photos: createMemberPhotoService(service, options.uploadsFor) };
 }
 /**

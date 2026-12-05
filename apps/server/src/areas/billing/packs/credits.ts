@@ -7,14 +7,14 @@ import { gymSettingsAccessor } from '../../settings/settings.js';
 import type { CatalogSettingsOptions } from '../catalog.js';
 import { audit, effect, hasCreditReversal, lockInvoice, recorded, systemContext as system } from '../transitions/store.js';
 import { markLeadWon } from '../../leads/stages.js';
-import { promoteWaitlistForMember } from '../../bookings/bookings.js';
+import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { insertCreditMovements, lockMemberCredits } from './ledger.js';
 
 /** Audited once per sale whose credits weren't granted because its member was erased before it was paid. */
 export const creditsNotGranted = 'billing.credits.not_granted';
 
 /** Invoice first, member second: every credit mutation serializes with the member's other ledger writes. */
-export function createPackCredits(options: CatalogSettingsOptions = {}) {
+export function createPackCredits(options: CatalogSettingsOptions & PromotionNoticeOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, settings = options.settings ?? gymSettingsAccessor;
   return {
     async grant(gymId: string, invoiceId: string) {
@@ -50,7 +50,7 @@ export function createPackCredits(options: CatalogSettingsOptions = {}) {
         return sale.memberId;
       });
       // New credits may let the member book again: a prospect, or a pack holder whose credits ran out.
-      if (granted) await promoteWaitlistForMember(gymId, granted, { scope, clock });
+      if (granted) await promoteWaitlistForMember(gymId, granted, { scope, clock, notices: options.promotionNotices });
     },
     /** Called only by the durable full-refund effect; a later failed refund never cancels this reversal. */
     async reverse(gymId: string, invoiceId: string) {

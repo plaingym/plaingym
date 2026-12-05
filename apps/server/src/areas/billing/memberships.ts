@@ -14,7 +14,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { logWarn } from '../../core/log.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { markLeadWon } from '../leads/stages.js';
-import { promoteWaitlistForMember } from '../bookings/bookings.js';
+import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { catalogAudit, catalogMissing } from './catalog.js';
 import { addCalendarMonths, advanceDue, calendarDaysBetween, householdNextDate, trialEnd } from './memberships.calendar.js';
@@ -104,7 +104,7 @@ export interface AssignmentBilling {
   annualAnchorOn?: string;
   taxes: { id: string; name: string; rateMillionths: number; inclusive: boolean }[];
 }
-export interface MembershipOptions {
+export interface MembershipOptions extends PromotionNoticeOptions {
   scope?: typeof forGym; clock?: Clock; settings?: GymSettingsAccessor;
   /** Database work only: issue first-period/fee invoices in the assigning transaction. Never charge here. */
   onAssigned?: (tx: Transaction, context: MutationContext, membership: c.Membership, billing: AssignmentBilling) => Promise<void>;
@@ -164,6 +164,9 @@ export async function reconcileMemberStatus(tx: Transaction, context: MutationCo
 export function createMembershipService(options: MembershipOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? gymSettingsAccessor;
+  // After commit: the waitlist places a member who can book again now takes, with their notices queued at once.
+  const promoteMember = (gymId: string, memberId: string) =>
+    promoteWaitlistForMember(gymId, memberId, { scope, clock, notices: options.promotionNotices });
   const getRow = async (tx: Transaction, id: string) => catalogMissing((await tx.select().from(memberships).where(eq(memberships.id, id)).for('update'))[0]);
   const getPlan = async (tx: Transaction, id: string, { allowInactive = false }: { allowInactive?: boolean } = {}) => {
     const plan = catalogMissing((await tx.select().from(plans).where(eq(plans.id, id)).for('share'))[0]);
@@ -296,7 +299,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
       const result = await assign(context, { ...c.assignMembershipRequestSchema.parse(input), id: uuidv7() }, true);
       // A trial starting at assignment may let the member book again. `assign` alone also runs inside a caller's
       // transaction (joining), so only this committed entry point promotes.
-      if (result.status === 'trial' || result.status === 'active') await promoteWaitlistForMember(context.gymId, result.memberId, { scope, clock });
+      if (result.status === 'trial' || result.status === 'active') await promoteMember(context.gymId, result.memberId);
       return result;
     },
     async setDiscount(context: MutationContext, membershipId: string, input: c.SetMembershipDiscountRequest) {
@@ -403,7 +406,7 @@ export function createMembershipService(options: MembershipOptions = {}) {
       // Staff or a paid invoice activate a pending membership; staff or the scheduled resume resume a frozen one.
       // Promotion runs after commit, so a scope that joins a caller's open transaction leaves it to the recovery sweep.
       if (promote && !isInTransaction())
-        await promoteWaitlistForMember(context.gymId, after.memberId, { scope, clock });
+        await promoteMember(context.gymId, after.memberId);
       return after;
     },
     async freeze(context: MutationContext, request: MembershipEdit & { resumesOn?: string | null }) {

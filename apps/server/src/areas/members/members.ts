@@ -19,7 +19,7 @@ import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/inde
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
-import { promoteWaitlistForMember } from '../bookings/bookings.js';
+import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
 import type { PhotoSource } from './photos.js';
@@ -81,7 +81,7 @@ async function queueReleasedFiles(transaction: JobTransaction, cleanup: ErasureQ
   }, transaction);
 }
 /** `pinSecret` resolves the gym's random key (`areas/settings/gym-keys.ts`); without it, setting a PIN fails closed. */
-export interface MembersOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string }
+export interface MembersOptions extends PromotionNoticeOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string }
 export function createMembersService(options: MembersOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const phoneCountry = (tx: Transaction, gymId: string, phones: readonly (string | null | undefined)[]) =>
@@ -184,7 +184,7 @@ export function createMembersService(options: MembersOptions = {}) {
           && await portalMayBook(tx, { id, status: changes.status }, clock.now());
         return { updated: member(row, country), bookable };
       });
-      if (bookable) await promoteWaitlistForMember(context.gymId, id, { scope, clock });
+      if (bookable) await promoteWaitlistForMember(context.gymId, id, { scope, clock, notices: options.promotionNotices });
       return updated;
     },
     async changeMemberSmsConsent(context: MutationContext, id: string, input: c.ChangeSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {

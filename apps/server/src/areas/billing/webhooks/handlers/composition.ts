@@ -26,6 +26,8 @@ export function composeBillingWebhooks(options: {
   prepare: Parameters<typeof createTransitionNotifications>[0]['prepare'];
   staffRecipients: Parameters<typeof createTransitionNotifications>[0]['staffRecipients'];
   sms?: NonNullable<Parameters<typeof createTransitionNotifications>[0]['sms']>;
+  /** Queues the notices of waitlist places a paid invoice's activation or credit grant fills. */
+  promotionNotices?: TransitionEffectOptions['promotionNotices'];
 }) {
   let retry: TransitionEffectOptions['retry'] | undefined;
   const notifications = createTransitionNotifications(options);

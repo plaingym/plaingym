@@ -80,8 +80,15 @@ or cancellation), a pack sale's credit grant
 adjustment that adds credits each call `promoteWaitlistForMember(gymId, memberId)`.
 It runs `promoteWaitlist` for every upcoming scheduled session where the member
 holds a portal waitlist entry, in start order; a failure is logged
-(`bookings.member_promotion_failed`) and never fails the caller. Its promotion
-notices go out through the recovery job, as for capacity changes and erasure. Any
+(`bookings.member_promotion_failed`) and never fails the caller. Each of those
+services takes the booking delivery as its `promotionNotices` option (the
+runtime passes it to the membership, member, credit ledger, paid-invoice and join
+services), and the call queues the promoted bookings' notices at once through the
+delivery's `enqueueNotices`. They share the notice job's key per booking, so a
+notice is sent once whether this call, a retry or the recovery job queues it
+first. A service built without the option, or a call whose queueing fails
+(logged as `bookings.notice_enqueue_failed`; the booking stays promoted), leaves
+the notices to the recovery job, as for capacity changes and erasure. Any
 other change (an import, or a failed refund that restores a pack) and any failed
 promotion wait for the recovery job's reconciliation. A cancelled member's entries
 are not cancelled: they stay skipped while the member stays cancelled, and end with

@@ -19,6 +19,7 @@ import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
 import { retriesStopped } from './bank.js';
 import { createPackCredits } from '../packs/credits.js';
+import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
 import { abandonedAttempt, audit, effectCompleted, effectCreated, effectPublished, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot,
@@ -79,7 +80,7 @@ export async function listExhaustedEffects(gymId: string, scope: typeof forGym =
     });
   });
 }
-export interface TransitionEffectOptions {
+export interface TransitionEffectOptions extends PromotionNoticeOptions {
   scope?: typeof forGym;
   clock?: Clock;
   jobs: Jobs;
@@ -98,7 +99,7 @@ export interface TransitionEffectOptions {
 }
 export function createTransitionEffects(options: TransitionEffectOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  const credits = createPackCredits({ scope, clock, settings: options.settings });
+  const credits = createPackCredits({ scope, clock, settings: options.settings, promotionNotices: options.promotionNotices });
   const privatePacks = createPrivatePackCredits({ scope, clock, settings: options.settings });
   async function effectState(tx: Transaction, gymId: string, effectId: string) {
     const event = await recorded(tx, effectCreated, effectId) ?? notFound();

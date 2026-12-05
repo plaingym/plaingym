@@ -80,13 +80,21 @@ export async function promoteWaitlist(gymId: string, sessionId: string, options:
   });
 }
 /**
+ * Queues the notices of committed promotions; the booking delivery (`bookings.delivery.ts`) is one. Each notice job
+ * has one key per booking, so a notice queued here, by a retry or by the recovery sweep is sent once.
+ */
+export interface PromotionNotices { enqueueNotices(gymId: string, bookingIds: readonly string[]): Promise<void>; }
+/** The services that make a member bookable again take the booking delivery as this option. */
+export interface PromotionNoticeOptions { promotionNotices?: PromotionNotices | undefined; }
+export interface MemberPromotionOptions extends BookingOptions { notices?: PromotionNotices | undefined; }
+/**
  * After commit, once a member may book in the portal again (a membership activates or resumes, staff change their
  * status, credits are granted): reconciles every upcoming scheduled session where they hold a portal waitlist entry,
  * in start order, so a skipped entry need not wait for that session's next booking change. A failure is logged and
- * never fails the caller. The promotion notices go out like those of capacity edits and erasure, through the
- * delivery's recovery sweep.
+ * never fails the caller. With `notices`, the promotions' notices are queued at once; without it, or when queueing
+ * fails, the delivery's recovery sweep queues them.
  */
-export async function promoteWaitlistForMember(gymId: string, memberId: string, options: BookingOptions = {}) {
+export async function promoteWaitlistForMember(gymId: string, memberId: string, options: MemberPromotionOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, promoted: BookingRow[] = [];
   let sessionIds: string[];
   try {
@@ -99,6 +107,10 @@ export async function promoteWaitlistForMember(gymId: string, memberId: string, 
   for (const sessionId of sessionIds) {
     try { promoted.push(...await promoteWaitlist(gymId, sessionId, { scope, clock })); }
     catch (error) { logError('bookings.member_promotion_failed', { gymId, memberId, sessionId }, error); }
+  }
+  if (promoted.length && options.notices) {
+    try { await options.notices.enqueueNotices(gymId, promoted.map(row => row.id)); }
+    catch (error) { logError('bookings.notice_enqueue_failed', { gymId, memberId }, error); }
   }
   return promoted;
 }

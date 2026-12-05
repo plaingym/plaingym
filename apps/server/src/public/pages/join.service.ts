@@ -19,7 +19,7 @@ import { createGymSettingsAccessor, readGymSettings } from '../../areas/settings
 import { addsTaxOnTop } from '../../areas/billing/invoicing/adds-tax-on-top.js';
 import { signedLinkWaiversComplete, type WaiversService } from '../../areas/waivers/waivers.js';
 import { needsGuardian, validateSignatureImage } from '../../areas/waivers/snapshot.js';
-import { createMembershipService, reconcileMemberStatus } from '../../areas/billing/memberships.js';
+import { createMembershipService, reconcileMemberStatus, type MembershipOptions } from '../../areas/billing/memberships.js';
 import { parseSignatureImageKey } from '../../areas/waivers/signature-image-key.js';
 import { recordLeadIntake } from '../../areas/leads/intake.js';
 import { calculateCycleInvoice, calculateOneOffInvoice } from '../../areas/billing/invoicing/index.js';
@@ -94,6 +94,8 @@ export interface JoinOptions {
   invitationStore?: Pick<ReturnType<typeof createPortalInvitationStore>, 'issue'>;
   /** Builds the lifecycle with the supplied scope, including inside the discounted join's transaction. */
   memberships?: (scope: typeof forGym) => Pick<ReturnType<typeof createMembershipService>, 'assign' | 'get' | 'update' | 'activate'>;
+  /** Without `memberships`: queues the notices of waitlist places an activation fills. */
+  promotionNotices?: MembershipOptions['promotionNotices'];
   links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'revoke'>;
   uploadsFor?(gymId: string): Promise<Uploads>;
   /** The runtime's payments resolver: the nightly cleanup confirms an unpaid join's Checkout sessions closed before voiding it. */
@@ -168,7 +170,8 @@ export function createJoinService(options: JoinOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = (gymId: string) => scope(gymId, tx => readGymSettings(tx, gymId));
   // No assignment callback: the join issues one first invoice with every first period and sign-up fee.
-  const membershipService = options.memberships ?? ((scope: typeof forGym) => createMembershipService({ scope, clock, settings: createGymSettingsAccessor({ scope, clock }) }));
+  const membershipService = options.memberships ?? ((scope: typeof forGym) => createMembershipService({ scope, clock, settings: createGymSettingsAccessor({ scope, clock }),
+    promotionNotices: options.promotionNotices }));
   const lifecycle = membershipService(scope);
   const links = options.links ?? createSignedLinksService({ scope, clock, allowZeroInvoices: true });
   const store = options.invitationStore ?? createPortalInvitationStore();
