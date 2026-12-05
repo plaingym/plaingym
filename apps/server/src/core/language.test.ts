@@ -10,6 +10,7 @@ import { clock } from './clock.js';
 import type { GymContext, Principal, RequestEnvironment } from './context.js';
 import {
   createContextTranslator, createLanguageMiddleware, currentFormattingLocale, currentLanguage, personLocale, withDefaultLocale, withLocale,
+  withPrincipalLanguage,
 } from './language.js';
 
 // Built at module scope, as the areas build theirs: it reads the language of whichever request or job calls it.
@@ -117,6 +118,56 @@ describe('request language', () => {
     const answers = await Promise.all(requests.map((kind, index) => page(server,
       `/page?wait=${(index * 7) % 11}${kind === 2 ? '&lang=pt-BR' : ''}`, { 'x-gym': kind === 1 ? 'brazil' : 'english' })));
     expect(answers.map(({ body }) => body.text)).toEqual(requests.map((kind) => (kind === 0 ? 'Sign in' : 'Entrar')));
+  });
+});
+
+describe('a principal resolved after the middleware', () => {
+  // The route learns the member only after the middleware ran for an anonymous request, as a signed link's does.
+  function late() {
+    const reads: string[] = [];
+    const server = new Hono<RequestEnvironment>();
+    server.use('*', async (context, next) => {
+      context.set('context', { requestId: 'request', clock, gym: gyms[context.req.header('x-gym') ?? 'brazil']!, principal: principals.anonymous! });
+      await next();
+    });
+    server.use('*', createLanguageMiddleware({ ownLanguage: async () => null }));
+    server.get('/answer', async (context) => {
+      const before = currentLanguage();
+      context.set('context', { ...context.get('context'), principal: principals.englishMember! });
+      const during = await withPrincipalLanguage(context, async () => {
+        await delay(1);
+        return [t('shell/shell:passwordSubmit'), currentLanguage(), currentFormattingLocale(), context.get('context').language];
+      }, { ownLanguage: async (_gymId, principal) => { reads.push(principal.kind); return 'en'; } });
+      return context.json({ before, during, after: currentLanguage() });
+    });
+    return { server, reads };
+  }
+  const answer = async (server: Hono<RequestEnvironment>, path = '/answer', headers: Record<string, string> = {}) => {
+    const response = await server.request(path, { headers });
+    return { body: await response.json() as { before: string; during: string[]; after: string }, cookies: response.headers.getSetCookie() };
+  };
+
+  it('answers in that person\'s language, with the gym\'s country, only while the callback runs', async () => {
+    const { server, reads } = late();
+    expect((await answer(server)).body).toEqual({ before: 'pt-BR', during: ['Sign in', 'en', 'en-BR', 'en'], after: 'pt-BR' });
+    expect(reads).toEqual(['member']);
+  });
+  it('keeps the switcher\'s choice first, without reading the person\'s own or setting the cookie again', async () => {
+    const { server, reads } = late();
+    const asked = await answer(server, '/answer?lang=pt-BR', { cookie: 'lang=en' });
+    expect(asked.body.during).toEqual(['Entrar', 'pt-BR', 'pt-BR', 'pt-BR']);
+    expect(asked.cookies).toHaveLength(1);
+    const kept = await answer(server, '/answer', { cookie: 'lang=pt-BR' });
+    expect(kept.body.during[1]).toBe('pt-BR');
+    expect(kept.cookies).toEqual([]);
+    expect(reads).toEqual([]);
+  });
+  it('ignores ?lang= and the cookie while the gym has the switcher off', async () => {
+    const { server, reads } = late();
+    const closed = await answer(server, '/answer?lang=pt-BR', { 'x-gym': 'closed', cookie: 'lang=pt-BR' });
+    expect(closed.body.during[1]).toBe('en');
+    expect(closed.cookies).toEqual([]);
+    expect(reads).toEqual(['member']);
   });
 });
 

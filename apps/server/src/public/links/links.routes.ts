@@ -18,7 +18,7 @@ import { createLinkPageService, linkPrincipal, type LinkPageOptions, type LinkPa
 import { checkoutReceipts } from './receipt.js';
 import { linkPage } from './page.js';
 import { cachedLinkAsset, readSharedStylesheet } from './assets.js';
-import { createContextTranslator } from '../../core/language.js';
+import { createContextTranslator, withPrincipalLanguage } from '../../core/language.js';
 import type { Locale } from '../../core/context-locale.js';
 import { visitorLanguage } from '../language.page.js';
 
@@ -39,7 +39,7 @@ interface PageRoutesOptions {
   receipts: ReturnType<typeof checkoutReceipts>;
   t?: Translator;
   localeFor?: (gymId: string) => string | Promise<string>;
-  /** The language of whoever the link's token was made for; without it a page follows the request's. */
+  /** The language of whoever the link's token was made for; without it a page and an answer follow the request's. */
   readerLocale?: (gymId: string, token: string) => Promise<Locale>;
   stylesheet?: () => Promise<string>;
   browserScript?: () => Promise<string>;
@@ -85,6 +85,11 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
           const resolved = await options().links.resolve(c.get('context').gym.gymId, token);
           if (resolved.status !== 'active') throw new AppError('not_found', 'Link not found');
           c.set('context', { ...c.get('context'), principal: resolved.principal });
+          // The request's language was set before the bearer was known. The answer is written in the language of the
+          // link's reader, as its pages are, unless the visitor chose one with the switcher.
+          const readerLocale = options().readerLocale;
+          if (readerLocale) return withPrincipalLanguage(c, async () => authorize(permission)(c, next),
+            { ownLanguage: async gymId => (await readerLocale(gymId, token)).language });
         }
         return authorize(permission)(c, next);
       });
