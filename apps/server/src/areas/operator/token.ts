@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AppError } from '@plaingym/shared';
 import type { MiddlewareHandler } from 'hono';
 import type { RequestEnvironment } from '../../core/context.js';
@@ -23,7 +23,10 @@ export function assertOperatorToken(token: string): void {
   if (!/^[\x21-\x7e]+$/.test(token)) throw new Error('OPERATOR_API_TOKEN may hold only visible ASCII characters, with no spaces');
 }
 
-const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+// A token is compared as the HMAC-SHA256 it keys over a value drawn once per process: equal tokens give equal 32-byte
+// digests, so `timingSafeEqual` always compares the same lengths, and the token is only ever a key, never hashed data.
+const challenge = randomBytes(32);
+const digest = (value: string) => createHmac('sha256', value).update(challenge).digest();
 /** The token of an `Authorization: Bearer <token>` header; anything else is no token. */
 function bearer(header: string | undefined): string {
   return /^Bearer +([\x21-\x7e]+) *$/i.exec(header ?? '')?.[1] ?? '';
@@ -36,8 +39,8 @@ function bearer(header: string | undefined): string {
  *
  * The count lives in the shared rate-limit store when it can be read there (`count`), so every app process sharing the
  * database sees the same failures; otherwise it is kept in this process. A refusal the store reported is remembered in
- * this process until its window ends, so a refused address costs no database work. The token is compared as SHA-256
- * digests with `timingSafeEqual`, and never reaches a log, an error or the store.
+ * this process until its window ends, so a refused address costs no database work. The token is compared as HMAC-SHA256
+ * digests it keys (`digest`) with `timingSafeEqual`, and never reaches a log, an error or the store.
  */
 export function createOperatorTokenCheck(options: {
   token: string; clientIp?: ClientIpOptions; store?: SharedRateLimitStore; maxBuckets?: number;

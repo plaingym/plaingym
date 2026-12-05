@@ -395,7 +395,7 @@ describe('the leaderboard page', () => {
     expect(html).not.toContain('http-equiv');
     expect(html).toContain(`<script src="${displayRefreshScriptPath}" defer=""></script>`);
     expect(html).toContain(`data-refresh-url="${displayPagePath(token, 'leaderboard')}" data-refresh-seconds="60"`);
-    expect(html).not.toMatch(/<script>/);
+    expect(html).not.toMatch(/<script>/i);
     expect(html).toContain('Monday, November 30 to Sunday, December 6');
     expect(html).toMatch(/data-place="1".*Rosa Q\..*3 check-ins.*data-place="2".*Ty B\..*1 check-in</s);
     for (const secret of ['Quintana', 'Secretname', 'Brooks', first.id, second.id, first.householdId]) expect(html).not.toContain(secret);

@@ -66,7 +66,7 @@ describe('the public timer page', () => {
     expect(html).toContain(`data-state-url="/timer/${g.key}/state"`);
     expect(html).not.toContain('data-run-url');
     expect(html).not.toContain('data-action=');
-    expect(html).not.toMatch(/<script>|<script [^>]*>[^<]/);
+    expect(html).not.toMatch(/<script>|<script\s[^>]*>[^<]/i);
     expect(html).toContain('>3:00<');
     expect(html).toContain('3 × 3:00, rest 1:00');
   });

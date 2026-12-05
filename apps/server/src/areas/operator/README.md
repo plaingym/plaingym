@@ -45,7 +45,8 @@ Otherwise it returns `{ app, routes, middleware }`:
   hostname and the gym app's flood limit doesn't count it.
 
 Every request first passes `createOperatorTokenCheck` (`token.ts`): a bearer token whose
-SHA-256 digest equals the configured one's (`timingSafeEqual`). A missing or wrong token
+HMAC-SHA256 over a random per-process value, keyed by the token, equals the configured
+one's (`timingSafeEqual`). A missing or wrong token
 answers 401 with `WWW-Authenticate: Bearer` and counts one failure for the client address
 (`clientIp`) in a fixed one-minute window. Once an address has 10 failures in the window,
 every request from it answers 429 until the window ends, a correct token included. The
