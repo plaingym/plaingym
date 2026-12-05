@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export const failureLabel = 'scheduled-failure';
 
+/** The account the workflow token comments as. Anyone can comment on a public issue, so only its reports count. */
+const reporterLogin = 'github-actions[bot]';
+const reportedRun = /^Run: \S+\/actions\/runs\/([0-9]+)\/attempts\/[0-9]+\r?$/gm;
+
+/** The newest run a failure report in the issue's body or the reporter's comments names, or 0. */
+async function newestReportedRun(github, repo, issue) {
+  const comments = await github.paginate(github.rest.issues.listComments, { ...repo, issue_number: issue.number, per_page: 100 });
+  const reports = [issue, ...comments.filter((comment) => comment.user?.login === reporterLogin)];
+  return reports.flatMap((report) => [...(report.body ?? '').matchAll(reportedRun)])
+    .reduce((newest, match) => Math.max(newest, Number(match[1])), 0);
+}
+
 /**
  * Report a scheduled run on main. The caller supplies the workflow's overall failure: a failure comments on (or opens)
- * the workflow's issue, and a pass closes that issue if one is open.
+ * the workflow's issue, and a pass closes that issue if one is open. A pass that proves no fix writes nothing: one
+ * whose `ran` is false (the work that can fail was not attempted), or one of a run older than a run the issue reports.
  */
-export async function reportScheduledFailure({ github, context, failed, dryRun = false, now = new Date() }) {
+export async function reportScheduledFailure({ github, context, failed, ran = true, dryRun = false, now = new Date() }) {
   if (context.eventName !== 'schedule' || context.ref !== 'refs/heads/main') return { action: 'skip' };
+  if (!failed && !ran) return { action: 'none' };
 
   const repo = context.repo;
   const title = `Scheduled workflow failed: ${context.workflow}`;
@@ -21,6 +35,8 @@ export async function reportScheduledFailure({ github, context, failed, dryRun =
 
   if (!failed) {
     if (!issue) return { action: 'none' };
+    // Run IDs only grow, and a re-run keeps its ID.
+    if (context.runId < await newestReportedRun(github, repo, issue)) return { action: 'none' };
     const passed = { action: 'close', issue: issue.number, body: `Passed: ${run}, ${date} (UTC)` };
     if (dryRun) return passed;
     await github.rest.issues.createComment({ ...repo, issue_number: issue.number, body: passed.body });

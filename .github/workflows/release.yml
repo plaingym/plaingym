@@ -23,6 +23,10 @@ on:
         description: On main, publish next's head as a nightly prerelease; any other ref gets a dry run of its own commit.
         type: boolean
         required: true
+    outputs:
+      publish_attempted:
+        description: "'true' when the prerelease plan chose to publish; empty or 'false' when nothing was to be published."
+        value: ${{ jobs.prepare.outputs.prerelease }}
 permissions:
   contents: read
 concurrency:

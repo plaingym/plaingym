@@ -229,7 +229,11 @@ times out. The issue has the label
 that workflow's open issue; closing it lets the next failure open a new one.
 A scheduled run on `main` that passes comments "Passed" with its run link and
 closes that workflow's open issue as completed; with no open issue it changes
-nothing. Manual runs, pushes and other branches never open, comment on or close one.
+nothing. Two passes prove no fix and leave the issue as it is: a **Prerelease**
+night that had nothing to publish (there was no `next` branch, `next` hadn't
+moved, its checks hadn't passed, or a release wasn't merged into it), and a re-run
+of a run older than one the issue reports. So an issue from a failed planning or
+pruning step also waits for a night that publishes. Manual runs, pushes and other branches never open, comment on or close one.
 Reports contain only the workflow name, run link (including its attempt), and UTC date.
 Cancelling an entire workflow run suppresses its report.
 Scheduled **End-to-end**, **Image scan**, and **Memory** runs use their own
