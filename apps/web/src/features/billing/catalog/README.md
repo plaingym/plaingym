@@ -18,9 +18,11 @@ inside their own container. A truncated preview disables All.
 
 Changing the price together with the billing interval or currency offers only **New members only**,
 with an explanation that existing memberships retain their current terms and price. This path opens
-without fetching a membership preview. The apply step shows only the price-change service's own
+without fetching a membership preview. The apply step words the price-change service's own
 refusals (an invalid request, a passed date, a price off the currency's step, a missing plan or
-membership); route validation, sign-in, permission and rate-limit errors use the generic error message.
+membership) from the catalog by the response's `details.reason`, in the page's language; it never reads
+or shows the server's message. Route validation, sign-in, permission and rate-limit errors use the
+generic error message.
 
 The effective date starts 30 days ahead in the gym's timezone. A changed date
 requires a fresh preview. Email is checked by default and disabled with its
@@ -113,5 +115,4 @@ the editor is still open.
 
 The catalog and invoice transports use `readRefusal` from `lib/api.ts` to
 read structured reason codes and report a 403 once. User messages come from locale keys; arbitrary
-server messages are never displayed. Price-change apply also displays bounded messages for
-expected client refusals, such as an effective date that has passed; server errors stay generic.
+server messages are never displayed.

@@ -20,35 +20,12 @@ describe('billing contract transport', () => {
     await expect(invalid.freezeHistory(id)).rejects.toThrow();
   });
   it.each([
-    { status: 400, code: 'invalid_request', message: 'The price change must start on or after today' },
-    { status: 400, code: 'invalid_request', message: 'Invalid price change request' },
-    { status: 400, code: 'invalid_request', message: 'Amounts in KWD must be a multiple of 10 minor units.' },
-    { status: 400, code: 'invalid_request', message: 'Amounts in ISK must be a multiple of 100 minor units.' },
-    { status: 404, code: 'not_found', message: 'Plan not found' },
-    { status: 404, code: 'not_found', message: 'Membership not found' },
-  ])('preserves the apply service refusal and code: $message', async ({ status, code, message }) => {
+    { status: 400, code: 'invalid_request', reason: 'price_change_date_passed' },
+    { status: 404, code: 'not_found', reason: 'membership_not_found' },
+  ])('keeps an apply refusal\'s status and reason, never the server\'s message: $reason', async ({ status, code, reason }) => {
     const request = { requestKey: id, planRevision: 2, amountCents: 12000, effectiveOn: '2026-12-13', notify: true, memberships: [{ id, revision: 1 }] };
-    const client = createBillingClient(async () => Response.json({ error: { code, message } }, { status }));
-    await expect(applyPriceChange(client, id, request)).rejects.toMatchObject({ status, code, message });
-    // The same message on another catalog endpoint still uses the generic error.
-    await expect(client.call('getPlan', undefined, { planId: id })).rejects.toMatchObject({ message: 'Request failed' });
-  });
-  it.each([
-    { status: 400, code: 'invalid_request', message: 'Request body must be JSON' },
-    { status: 400, code: 'invalid_request', message: 'Request too large' },
-    { status: 400, code: 'invalid_request', message: 'Amounts in CAD must be a multiple of 100 minor units.' },
-    { status: 400, code: 'invalid_request', message: 'Amounts in KWD must be a multiple of 100 minor units.' },
-    { status: 404, code: 'not_found', message: 'Resource not found' },
-    { status: 404, code: 'invalid_request', message: 'The price change must start on or after today' },
-    { status: 401, code: 'unauthenticated', message: 'Sign in first' },
-    { status: 403, code: 'forbidden', message: 'Permission denied' },
-    { status: 429, code: 'rate_limited', message: 'Too many requests' },
-    { status: 409, code: 'conflict', message: 'Plan not found' },
-    { status: 500, code: 'invalid_request', message: 'The price change must start on or after today' },
-  ])('keeps other price-apply errors generic: $status $message', async ({ status, code, message }) => {
-    const request = { requestKey: id, planRevision: 2, amountCents: 12000, effectiveOn: '2026-12-13', notify: true, memberships: [{ id, revision: 1 }] };
-    const client = createBillingClient(async () => Response.json({ error: { code, message } }, { status }));
-    await expect(applyPriceChange(client, id, request)).rejects.toMatchObject({ status, message: 'Request failed' });
+    const client = createBillingClient(async () => Response.json({ error: { code, message: 'Private SQL detail', details: { reason: [reason] } } }, { status }));
+    await expect(applyPriceChange(client, id, request)).rejects.toMatchObject({ status, reason: [reason], message: 'Request failed' });
   });
   it('validates a price preview including suppressed reach and counts', async () => {
     const preview = { plan, amountCents: 12000, effectiveOn: '2026-12-13', today: '2026-11-13', change: 'increase', memberships: [],

@@ -3,20 +3,25 @@ import { and, asc, count, desc, eq, gte, inArray, isNull, ne, or } from 'drizzle
 import { assertRevised, auditEvents, forGym, households, members, memberships, plans, revisionGuard,
   type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
+import { minorUnitStep } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import * as c from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { commandDigest } from '../../infra/email/deliveries.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import type { SmtpResolver } from '../settings/smtp.js';
-import { catalogAudit, catalogMissing } from './catalog.js';
+import { catalogAudit } from './catalog.js';
 import { planSwitchedAction, refuse, switchCancelledAction, switchScheduledAction } from './memberships.plan-change.js';
 import { priceNoticeJob, priceNoticePayload, priceNoticeReach } from './memberships.price-notice.js';
 import { lockPriceRequest, priceRequestKey, priceResultKey, priceSchedulePlan, priceTermsEdited } from './catalog.price-change.query.js';
+import messages from '../../../../../locales/en/billing/catalog.json' with { type: 'json' };
+
+const t = createContextTranslator({ 'billing/catalog': messages });
 
 type Row = typeof memberships.$inferSelect;
 type Plan = typeof plans.$inferSelect;
@@ -50,14 +55,28 @@ export interface PriceChangeOptions {
 }
 
 const invalid = (message: string): never => { throw new AppError('invalid_request', message); };
+/**
+ * A refusal the price change screen tells apart: `details.reason` names it for the screen, which words it itself, and
+ * the message is in the request's language.
+ */
+function refusal(code: 'invalid_request' | 'not_found', reason: string, key: string, values?: Record<string, string | number>) {
+  return new AppError(code, t('billing/catalog:' + key, values), { reason: [reason] });
+}
+function foundPlan(plan: Plan | undefined): Plan {
+  if (!plan) throw refusal('not_found', 'plan_not_found', 'pcPlanNotFound');
+  return plan;
+}
 const priceStepSchema = z.object({ currency: c.currencySchema, amountCents: z.number() }).superRefine(c.refinePriceStep(['amountCents']));
 /** The price must sit on the step of the plan's currency, as `updatePlan` checks it. */
 function checkPrice(plan: Plan, amountCents: number) {
   const result = priceStepSchema.safeParse({ currency: plan.currency, amountCents });
-  if (!result.success) invalid(result.error.issues[0]!.message);
+  if (result.success) return;
+  const issue = result.error.issues[0]!;
+  if (issue.code !== 'custom') invalid(issue.message);
+  throw refusal('invalid_request', 'price_off_step', 'pcAmountStep', { currency: plan.currency, step: minorUnitStep(plan.currency) });
 }
 function checkDate(effectiveOn: string, today: string) {
-  if (effectiveOn < today) invalid('The price change must start on or after today');
+  if (effectiveOn < today) throw refusal('invalid_request', 'price_change_date_passed', 'pcDatePassed');
 }
 /** Why a membership on the plan can't take the change, before any request: a scheduled change, or other terms. */
 function blocked(row: Row, plan: Plan): Reason | null {
@@ -102,7 +121,7 @@ export function createPriceChangeService(options: PriceChangeOptions) {
     return (event?.after as { result?: c.PlanPriceChangeResult } | undefined)?.result;
   }
   const lockPlan = async (tx: Transaction, planId: string) =>
-    catalogMissing((await tx.select().from(plans).where(eq(plans.id, planId)).for('update'))[0], 'Plan not found');
+    foundPlan((await tx.select().from(plans).where(eq(plans.id, planId)).for('update'))[0]);
 
   interface Chunk { householdIds: string[]; membershipIds: string[] }
   interface Outcome { scheduled: string[]; skipped: { id: string; reason: Reason }[]; notified: number; reach: Reach[] }
@@ -116,7 +135,7 @@ export function createPriceChangeService(options: PriceChangeOptions) {
       .orderBy(asc(memberships.id)).for('update');
     // One gym-local date per chunk, so a run across midnight treats each chunk's memberships alike.
     const late = request.effectiveOn < localDate(clock.now(), timezone);
-    const plan = catalogMissing((await tx.select().from(plans).where(eq(plans.id, planId)))[0], 'Plan not found');
+    const plan = foundPlan((await tx.select().from(plans).where(eq(plans.id, planId)))[0]);
     const erased = new Set((await tx.select({ id: members.id, anonymizedAt: members.anonymizedAt }).from(members)
       .where(inArray(members.id, rows.map(row => row.memberId)))).filter(member => member.anonymizedAt).map(member => member.id));
     // Checked before the revision: a membership this request already scheduled has moved on since its listed revision.
@@ -193,7 +212,7 @@ export function createPriceChangeService(options: PriceChangeOptions) {
       checkDate(query.effectiveOn, today);
       const canEmail = gym.memberEmailsEnabled && Boolean(await options.smtp?.configured(gymId));
       return scope(gymId, async tx => {
-        const plan = catalogMissing((await tx.select().from(plans).where(eq(plans.id, planId)))[0], 'Plan not found');
+        const plan = foundPlan((await tx.select().from(plans).where(eq(plans.id, planId)))[0]);
         checkPrice(plan, query.amountCents);
         // An erased member's memberships are cancelled; the join only keeps the listing to members the notice can name.
         const where = and(eq(memberships.planId, plan.id), live, isNull(members.anonymizedAt));
@@ -240,7 +259,7 @@ export function createPriceChangeService(options: PriceChangeOptions) {
      */
     async apply(context: MutationContext, planId: string, input: unknown): Promise<c.PlanPriceChangeResult> {
       const parsed = c.applyPlanPriceChangeRequestSchema.safeParse(input);
-      if (!parsed.success || !c.idSchema.safeParse(planId).success) return invalid('Invalid price change request');
+      if (!parsed.success || !c.idSchema.safeParse(planId).success) throw refusal('invalid_request', 'price_change_invalid', 'pcRequestInvalid');
       const request = parsed.data, gym = await settings.get(context.gymId);
       const ids = request.memberships.map(item => item.id).sort();
       const revisions = new Map(request.memberships.map(item => [item.id, item.revision]));
@@ -251,7 +270,7 @@ export function createPriceChangeService(options: PriceChangeOptions) {
         const plan = await lockPlan(tx, planId);
         const listed = await tx.select({ id: memberships.id, householdId: memberships.householdId }).from(memberships)
           .where(inArray(memberships.id, ids));
-        if (listed.length !== ids.length) throw new AppError('not_found', 'Membership not found');
+        if (listed.length !== ids.length) throw refusal('not_found', 'membership_not_found', 'pcMembershipNotFound');
         if (request.notify && !jobs) throw new AppError('unavailable', 'Price change notices are not configured');
         const prior = await recordedRequest(tx, request.requestKey);
         if (prior) {

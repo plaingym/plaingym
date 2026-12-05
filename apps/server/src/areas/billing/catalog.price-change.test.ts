@@ -7,6 +7,7 @@ import type { ApplyPlanPriceChangeRequest, ImportPlanRequest } from '@plaingym/s
 import { billingContracts } from '@plaingym/shared/contracts';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { errorHandler } from '../../core/errors.js';
+import { createLanguageMiddleware, withLocale } from '../../core/language.js';
 import { setLogSink } from '../../core/log.js';
 import { FakeEmail } from '../../infra/email/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
@@ -540,14 +541,15 @@ describe('plan price change isolation and routes', () => {
       ctx.set('context', { gym: { gymId: f.gymId, timezone: 'America/Vancouver', enabledModules: new Set() }, principal, clock: f.clock, requestId: 'price-change' });
       await next();
     });
+    app.use('*', createLanguageMiddleware({ ownLanguage: async () => null }));
     app.onError(errorHandler);
     createServerRegistry({ routes: createCatalogRoutes(createCatalogService(f.serviceOptions), f.service) }).mount(app, authorize, new Set());
     return app;
   }
   const staff = (f: Setup, role: string): Principal => ({ kind: 'staff', gymId: f.gymId, userId: f.user.id, roles: [role as 'owner'] });
   const path = (planId: string) => billingContracts.applyPlanPriceChange.path.replace('{planId}', planId);
-  const post = (app: OpenAPIHono<RequestEnvironment>, planId: string, body: unknown) =>
-    app.request(path(planId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (app: OpenAPIHono<RequestEnvironment>, planId: string, body: unknown, query = '') =>
+    app.request(path(planId) + query, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   for (const role of ['owner', 'admin', 'coach', 'front_desk']) {
     it(`lets ${role} ${['owner', 'admin'].includes(role) ? 'preview and apply' : 'neither preview nor apply'}`, async () => {
       const f = await setup(), app = server(f, staff(f, role)), allowed = ['owner', 'admin'].includes(role);
@@ -568,6 +570,40 @@ describe('plan price change isolation and routes', () => {
     expect((await post(app, other.plan.id, await f.request([f.membership.id]))).status).toBe(404);
     const input = await f.request([f.membership.id]);
     expect((await post(app, f.plan.id, { ...input, memberships: [{ id: other.membership.id, revision: 1 }] })).status).toBe(404);
+  });
+  it('names each refusal in the details and writes it in the request\'s language', async () => {
+    const f = await setup();
+    const input = await f.request([f.membership.id]);
+    const refused = async (g: Setup, planId: string, body: unknown, status: number, reason: string, english: string, portuguese: string) => {
+      for (const [query, message] of [['', english], ['?lang=pt-BR', portuguese]]) {
+        const response = await post(server(g, staff(g, 'owner')), planId, body, query);
+        expect([response.status, (await response.json() as { error: unknown }).error])
+          .toEqual([status, { code: status === 404 ? 'not_found' : 'invalid_request', message, details: { reason: [reason] } }]);
+      }
+    };
+    await refused(f, uuidv7(), input, 404, 'plan_not_found', 'Plan not found', 'Plano não encontrado');
+    await refused(f, f.plan.id, { ...input, memberships: [{ id: uuidv7(), revision: 1 }] }, 404, 'membership_not_found',
+      'Membership not found', 'Matrícula não encontrada');
+    await refused(f, f.plan.id, { ...input, effectiveOn: '2028-02-29' }, 400, 'price_change_date_passed',
+      'The price change must start on or after today', 'A mudança de preço precisa começar hoje ou depois');
+    // A gym whose currency charges in steps of 100 minor units, with one membership on its plan.
+    const gymId = uuidv7();
+    await factory('gyms', gymId, { currency: 'ISK', timezone: 'UTC' });
+    const plan = await factory('plans', gymId, { currency: 'ISK', amountCents: 100_000 });
+    const home = await factory('households', gymId);
+    const member = await factory('members', gymId, { householdId: home.id });
+    const membership = await factory('memberships', gymId, { householdId: home.id, memberId: member.id, planId: plan.id,
+      currency: 'ISK', amountCents: 100_000 });
+    const stepped = { ...f, gymId, service: createPriceChangeService({ scope: db.forGym, clock: f.clock, settings: createGymSettingsAccessor({ scope: db.forGym }) }) };
+    await refused(stepped, plan.id, { ...input, planRevision: plan.revision, amountCents: 150_050, notify: false,
+      memberships: [{ id: membership.id, revision: membership.revision }] }, 400, 'price_off_step',
+    'Amounts in ISK must be a multiple of 100 minor units.', 'Valores em ISK devem ser múltiplos de 100 unidades menores.');
+    // The route's own validation stops a malformed request first, so the service's refusal of one is asked directly.
+    for (const [language, message] of [['en', 'Invalid price change request'], ['pt-BR', 'Solicitação de mudança de preço inválida']] as const) {
+      await expect(withLocale({ language, formattingLocale: language }, () => f.service.apply(f.staff, f.plan.id, { invalid: true })))
+        .rejects.toMatchObject({ code: 'invalid_request', message, details: { reason: ['price_change_invalid'] } });
+    }
+    expect(await f.audits(planPriceChangedAction)).toEqual([]);
   });
   it('accepts a list of 2,000 memberships and refuses a longer or repeated one', async () => {
     const f = await setup(), app = server(f, staff(f, 'owner'));

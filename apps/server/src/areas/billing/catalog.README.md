@@ -66,6 +66,13 @@ members get; it changes no membership. Two owner and admin routes (`plans.manage
   Unreachable households still get a job, which skips them; they never count as notified. The first run
   to finish records the full result (`billing.plan.price_change_applied`); concurrent and later runs return it.
 
+The service's refusals that the screen tells apart carry a code in the error's `details.reason`,
+and their messages are in the request's language: `plan_not_found` and `membership_not_found` (404),
+`price_change_invalid` (an apply request the service can't read), `price_change_date_passed` (a date
+before the gym-local today) and `price_off_step` (an amount that isn't a multiple of the currency's
+charge step). The preview's date, step and missing-plan refusals carry theirs too. A request the
+route's own validation refuses has none.
+
 The preview, apply counts and notice job share the payer reach helper. It reads household recipients
 in two batched queries and erased payers in one additional query, regardless of the household count.
 Invalid addresses take precedence over erasure, then email suppression; a linked erased payer is

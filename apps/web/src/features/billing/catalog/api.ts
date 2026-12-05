@@ -1,24 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { billingContracts, settingsContracts, membersContracts, type ApplyPlanPriceChangeRequest, type EndpointContract, type ListResponse } from '@plaingym/shared/contracts';
-import { minorUnitStep } from '@plaingym/shared/money';
-import { ApiError, readRefusal } from '../../../lib/api.js';
+import { refusalError } from '../../../lib/api.js';
 import { parseResponse } from '../../../lib/response.js';
-
-/** Only the price-change endpoint's bounded, expected client errors may display its message. */
-export class PriceChangeError extends ApiError {
-  constructor(status: number, code: string, message: string, reasons: readonly string[]) {
-    super(status, code, reasons); this.message = message;
-  }
-}
-
-/** The apply service's refusals, excluding middleware and route validation messages. */
-function priceChangeRefusal(status: number, message: string): string | undefined {
-  if (status === 404 && ['Plan not found', 'Membership not found'].includes(message)) return 'not_found';
-  if (status !== 400) return;
-  if (['Invalid price change request', 'The price change must start on or after today'].includes(message)) return 'invalid_request';
-  const step = /^Amounts in ([A-Z]{3}) must be a multiple of (10|100) minor units\.$/.exec(message);
-  if (step && minorUnitStep(step[1]!) === Number(step[2])) return 'invalid_request';
-}
 
 export async function billingRequest<C extends EndpointContract>(contract: C,
   input?: unknown, params: Record<string, string> = {}, query: Record<string, string | number | undefined> = {}, fetcher: typeof fetch = fetch): Promise<ReturnType<C['response']['parse']>> {
@@ -30,14 +13,7 @@ export async function billingRequest<C extends EndpointContract>(contract: C,
     credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  if (!response.ok) {
-    const refusal = await readRefusal(response, contract.path === billingContracts.applyPlanPriceChange.path
-      && contract.method === billingContracts.applyPlanPriceChange.method
-      ? [{ status: 400, code: 'invalid_request' }, { status: 404, code: 'not_found' }] : []);
-    const code = refusal.message && priceChangeRefusal(response.status, refusal.message);
-    if (code && refusal.message) throw new PriceChangeError(response.status, code, refusal.message, refusal.reasons);
-    throw refusal.error(response.status === 409 ? 'conflict' : 'request_failed');
-  }
+  if (!response.ok) throw await refusalError(response, response.status === 409 ? 'conflict' : 'request_failed');
   return parseResponse(contract.response, await response.json()) as ReturnType<C['response']['parse']>;
 }
 export async function all<T>(load: (offset: number) => Promise<ListResponse<T>>) {

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Plan, PlanPriceChangeMembership, PlanPriceChangePreview, PlanPriceChangeResult } from '@plaingym/shared/contracts';
 import { ApiError } from '../../../lib/api.js';
-import { PriceChangeError, type BillingClient } from './api.js';
+import { loadLanguage } from '../../../lib/i18n.js';
+import { createBillingClient, type BillingClient } from './api.js';
+import { text } from './format.js';
 import { planTermsChanged, PriceChange, type PriceChangeState } from './price-change.js';
 
 const id = (n: number) => '019a0000-0000-7000-8000-' + String(n).padStart(12, '0');
@@ -91,14 +93,47 @@ describe('plan price change step', () => {
     await waitFor(() => expect(f.onResult).toHaveBeenCalledOnce());
     expect(f.call).toHaveBeenLastCalledWith('applyPlanPriceChange', expect.objectContaining({ planRevision: 7 }), { planId: plan.id });
   });
-  it('shows the server reason for an invalid apply date and keeps retry and reload available', async () => {
+  it('shows the refusal for an invalid apply date and keeps retry and reload available', async () => {
     const f = start();
     f.call.mockResolvedValueOnce({ data: { ...plan, revision: 5 } })
-      .mockRejectedValueOnce(new PriceChangeError(400, 'invalid_request', 'The price change must start on or after today', []));
+      .mockRejectedValueOnce(new ApiError(400, 'request_failed', ['price_change_date_passed']));
     choose(); review(); apply();
     expect((await screen.findByRole('alert')).textContent).toContain('The price change must start on or after today');
     expect(screen.getByRole('button', { name: 'Retry this price change' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reload plan and start again' })).toBeTruthy();
+  });
+  describe.each([
+    { language: 'en', texts: ['Plan not found', 'Membership not found', 'Invalid price change request',
+      'The price change must start on or after today', 'Amounts in KWD must be a multiple of 10 minor units.'] },
+    { language: 'pt-BR', texts: ['Plano não encontrado', 'Matrícula não encontrada', 'Solicitação de mudança de preço inválida',
+      'A mudança de preço precisa começar hoje ou depois', 'Valores em KWD devem ser múltiplos de 10 unidades menores.'] },
+  ])('apply refusals in $language', ({ language, texts }) => {
+    beforeAll(() => loadLanguage(language));
+    afterAll(() => loadLanguage('en'));
+    /** The alert's text after an apply the server refuses with `details`, in a Kuwaiti-dinar gym. */
+    async function refused(status: number, reason: string | undefined, message: string) {
+      const dinar: Plan = { ...plan, currency: 'KWD' };
+      const client = createBillingClient(async (_path, options) => options?.method === 'PATCH' ? Response.json({ data: { ...dinar, revision: 5 } })
+        : Response.json({ error: { code: status === 404 ? 'not_found' : 'invalid_request', message,
+          ...(reason ? { details: { reason: [reason] } } : {}) } }, { status }));
+      render(<PriceChange kind="price" plan={dinar} input={input} initial={{ ...initial, plan: dinar }} client={client}
+        done={async () => {}} reload={async () => {}} cancel={() => {}} onResult={() => {}}/>);
+      choose(text('pcChoice_chosen'));
+      fireEvent.click(screen.getByRole('button', { name: text('pcReview') }));
+      fireEvent.click(screen.getByRole('button', { name: text('pcApply') }));
+      return (await screen.findByRole('alert')).querySelector('p')!.textContent;
+    }
+    it.each([
+      [404, 'plan_not_found', 0], [404, 'membership_not_found', 1], [400, 'price_change_invalid', 2],
+      [400, 'price_change_date_passed', 3], [400, 'price_off_step', 4],
+    ] as const)('words a %i %s from the reason, whatever the server\'s message says', async (status, reason, index) => {
+      expect(await refused(status, reason, 'Something the server wrote')).toBe(texts[index]);
+    });
+    it('shows the general error without a reason it knows, even for a message the server used to be told by', async () => {
+      expect(await refused(404, undefined, 'Plan not found')).toBe(text('error'));
+      cleanup();
+      expect(await refused(400, 'unknown_reason', 'Private SQL detail')).toBe(text('error'));
+    });
   });
   it('saves new members only through the plan update, without calling apply', async () => {
     const f = start(); review(); apply();
