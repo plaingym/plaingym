@@ -41,6 +41,24 @@ describe('translator', () => {
     expect(pt('test/members:count', { count: 1_000_000 })).toBe('1000000 alunos');
     expect(languagePluralCategories('pt-BR')).toEqual(expect.arrayContaining(['one', 'other']));
   });
+  it('shows a numeric count in the formatting locale, and picks its form from the number', () => {
+    const en = createTranslator(english, { formattingLocale: 'en' });
+    const pt = createTranslator(portuguese, { language: 'pt-BR', fallback: english, formattingLocale: 'pt-BR' });
+    expect([1, 2, 1234].map((count) => en('test/members:count', { count }))).toEqual(['One member', '2 members', '1,234 members']);
+    expect([1, 1234, 1_000_000].map((count) => pt('test/members:count', { count }))).toEqual(['1 aluno', '1.234 alunos', '1.000.000 alunos']);
+    // The formats follow the formatting locale, whatever language the text is in.
+    expect(createTranslator(english, { formattingLocale: 'en-DE' })('test/members:count', { count: 1234 })).toBe('1.234 members');
+    expect(createTranslator({ 'test/members': {} }, { language: 'pt-BR', fallback: english, formattingLocale: 'pt-BR' })(
+      'test/members:count', { count: 1234 })).toBe('1.234 members');
+    // Without one the number shows as it is.
+    expect(createTranslator(english)('test/members:count', { count: 1234 })).toBe('1234 members');
+  });
+  it('shows every other value, and a count given as text, as it is', () => {
+    const t = createTranslator({ 'test/members': { title: '{count} of {total}: {name}' } }, { formattingLocale: 'pt-BR' });
+    expect(t('test/members:title', { count: '1,234', total: 5678, name: 2027 })).toBe('1,234 of 5678: 2027');
+    expect(t('test/members:title', { count: Number.NaN, total: '–', name: 'Ana' })).toBe('NaN of –: Ana');
+    expect(t('test/members:title')).toBe('{count} of {total}: {name}');
+  });
   it('falls back to the English plural forms, and to `_other` without a count', () => {
     const pt = createTranslator({ 'test/members': {} }, { language: 'pt-BR', fallback: english });
     expect(pt('test/members:count', { count: 1 })).toBe('One member');

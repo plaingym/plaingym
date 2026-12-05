@@ -4,7 +4,8 @@
 Every piece of text the app shows is a message in a catalog here, in
 `locales/<language>/<area>/<part>.json`, read through `t('<area>/<part>:<message>')`. English (`en`) is the source
 every other language translates. `{name}` in a message is a placeholder the code fills in; dates, numbers and money
-arrive already formatted.
+arrive already formatted. The one exception is a number passed as `count`, which the web app's and the server's
+translators show formatted for the reader: 1,234 in `en`, 1.234 in `pt-BR`.
 
 ## The language list
 
@@ -35,8 +36,10 @@ better word or a whole message is welcome as a pull request (below).
   another: Portugal, Angola and Mozambique read `pt-BR` until a `pt-PT` pack exists, and the gym's country sets their
   date, number and money formats.
 * A message with a count has a form per plural category: `items_one`, `items_other`, and any other category the
-  language uses (`Intl.PluralRules`). The code passes `count` as a number; Portuguese picks `_one` for 0 and 1. A
-  form the language uses but the file leaves out (Portuguese `many`, for a million) shows its `_other` form.
+  language uses (`Intl.PluralRules`). The code passes `count` as a number, never as formatted text (which picks no
+  form), and `{count}` shows it formatted. A message that shows the number under another name, such as `{number}`, gets
+  that value already formatted beside `count`. Portuguese picks `_one` for 0 and 1. A form the language uses but the
+  file leaves out (Portuguese `many`, for a million) shows its `_other` form.
 
 ## Fixing a translation
 

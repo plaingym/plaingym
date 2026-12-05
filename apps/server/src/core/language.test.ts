@@ -165,6 +165,31 @@ describe('recipient language', () => {
     });
     expect(currentLanguage()).toBe('en');
   });
+  it('shows a message\'s count in the current formatting locale, whichever locale the translator served before', () => {
+    const render = (count: number) => t('displays/leaderboard:checkins', { count });
+    const brazil = () => withLocale(personLocale(null, gyms.brazil!), () => [render(1), render(1234)]);
+    expect(brazil()).toEqual(['1 check-in', '1.234 check-ins']);
+    // One language, two countries: each reads its own formats from the same translator.
+    expect(withLocale(personLocale('en', { language: 'en', region: 'DE' }), () => render(1234))).toBe('1.234 check-ins');
+    expect([render(1), render(1234)]).toEqual(['1 check-in', '1,234 check-ins']);
+    expect(withLocale(personLocale('en', gyms.brazil!), () => render(1234))).toBe('1,234 check-ins');
+    expect(brazil()).toEqual(['1 check-in', '1.234 check-ins']);
+    // English text standing in for a language that lacks it keeps that locale's formats.
+    const missing = createContextTranslator({ 'test/untranslated': { items_one: 'One item', items_other: '{count} items' } });
+    expect(withLocale(personLocale('pt-BR', english), () => missing('test/untranslated:items', { count: 1234 }))).toBe('1.234 items');
+    expect(missing('test/untranslated:items', { count: 1234 })).toBe('1,234 items');
+  });
+  it('shows a request\'s counts in the gym\'s formats', async () => {
+    const server = new Hono<RequestEnvironment>();
+    server.use('*', async (context, next) => {
+      context.set('context', { requestId: 'r', clock, gym: context.req.header('x-gym') ? gyms.brazil! : english, principal: { kind: 'anonymous' } });
+      await next();
+    });
+    server.use('*', createLanguageMiddleware({ ownLanguage: async () => null }));
+    server.get('/count', (context) => context.text(t('public/join:people', { count: 1234 })));
+    expect(await (await server.request('/count', { headers: { 'x-gym': 'brazil' } })).text()).toBe('1.234 pessoas');
+    expect(await (await server.request('/count')).text()).toBe('1,234 people');
+  });
   it('resolves a person\'s locale from their own language, the gym\'s, and English', () => {
     expect(personLocale(null, gyms.brazil!)).toEqual({ language: 'pt-BR', formattingLocale: 'pt-BR' });
     expect(personLocale('en', gyms.brazil!)).toEqual({ language: 'en', formattingLocale: 'en-BR' });

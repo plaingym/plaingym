@@ -150,8 +150,9 @@ whose language that is. The exception is a billing notice or alert sent as one m
 
 **Translators.** `createTranslator` (`@plaingym/shared`) shows a message the language lacks in English (never the
 raw key) and picks plural forms (`<message>_one`, `<message>_other`, ...) with `Intl.PluralRules` from a numeric
-`count`. On the server, `createContextTranslator(english)` builds a translator at module scope that reads the current
-language on each call. The web app has one translator, `t` (`apps/web/src/lib/i18n.ts`): the entry point reads the
+`count`, which it shows formatted in its `formattingLocale` where it fills `{count}`. On the server,
+`createContextTranslator(english)` builds a translator at module scope that reads the current language and formatting
+locale on each call. The web app has one translator, `t` (`apps/web/src/lib/i18n.ts`): the entry point reads the
 page's language with the shell bootstrap (`/api/auth/bootstrap` answers the request's `language`), loads that
 language's catalog and only then imports the app, so translations read at module scope see it; a language change
 reloads the page. The web bundle holds English; each other language is its own chunk, loaded only on a page that

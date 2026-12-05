@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { displayDocumentListResponseSchema } from '@plaingym/shared/contracts';
+import { loadLanguage } from '../../lib/i18n.js';
 import { DocumentsDisplaySettings } from './documents.settings.js';
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
@@ -42,6 +44,16 @@ describe('the documents panel', () => {
     expect((screen.getByAltText('QR code of House rules') as HTMLImageElement).src.startsWith('data:image/svg+xml')).toBe(true);
     expect(screen.getByText('2 of 50 documents')).toBeDefined();
     expect((screen.getByRole('button', { name: 'Move Our creed up' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('shows a PDF\'s page count in the page\'s formats', async () => {
+    // More pages than the contract lets a document have, so the count needs a separator.
+    vi.spyOn(displayDocumentListResponseSchema, 'safeParse').mockImplementation((value) => ({ success: true, data: value as never }));
+    client.GET.mockResolvedValue(list({ ...pdf, file: { ...pdf.file, pages: 1234 } }));
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      panel();
+      expect(await screen.findByText('PDF · 1.234 páginas')).toBeDefined();
+    } finally { await loadLanguage('en'); }
   });
   it('shows no addresses or QR codes while the link is off', async () => {
     client.GET.mockResolvedValue(list(text));

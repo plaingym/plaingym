@@ -6,9 +6,9 @@ import { createTranslator, englishLanguage, formattingLocale, type LocaleCatalog
 import { catalog as english } from '@plaingym/shared/locales/en';
 import { catalogLoaders } from '@plaingym/shared/locale-chunks';
 
-export function createShellTranslator(catalog: LocaleCatalog = english, language = englishLanguage) {
+export function createShellTranslator(catalog: LocaleCatalog = english, language = englishLanguage, formats: string = language) {
   return createTranslator({ ...catalog, 'shell/shell': { ...english['shell/shell'], ...catalog['shell/shell'] } },
-    language === englishLanguage ? {} : { language, fallback: english });
+    { formattingLocale: formats, ...(language === englishLanguage ? {} : { language, fallback: english }) });
 }
 
 let active: Translator = createShellTranslator(), shown = englishLanguage, locale = englishLanguage;
@@ -29,6 +29,6 @@ export async function loadLanguage(language: string, region?: string | null): Pr
   }
   shown = catalog ? language : englishLanguage;
   locale = formattingLocale(shown, region);
-  active = catalog ? createShellTranslator(catalog, shown) : createShellTranslator();
+  active = createShellTranslator(catalog ?? english, shown, locale);
   document.documentElement.lang = shown;
 }

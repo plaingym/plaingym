@@ -12,7 +12,7 @@ import {
 import { locales } from '@plaingym/shared/locales';
 import { readAppCookie, setAppCookie } from './cookies.js';
 import type { GymContext, Principal, RequestEnvironment } from './context.js';
-import { currentLanguage, withLocale, type Locale } from './context-locale.js';
+import { currentLocale, withLocale, type Locale } from './context-locale.js';
 
 export {
   currentFormattingLocale, currentLanguage, currentLocale, withDefaultLocale, withLocale, type Locale,
@@ -28,23 +28,26 @@ export function personLocale(own: string | null | undefined, gym: GymLocale, pac
 }
 
 /**
- * A translator that reads the current language on each call: the language's catalog, with `english` for whatever that
- * catalog lacks. Build it at module scope, as `createTranslator` was: `createContextTranslator({ 'area/part': messages })`,
- * or with no argument for every English namespace.
+ * A translator that reads the current locale on each call: the language's catalog, with `english` for whatever that
+ * catalog lacks, and a numeric `count` shown in the formatting locale. Build it at module scope, as `createTranslator`
+ * was: `createContextTranslator({ 'area/part': messages })`, or with no argument for every English namespace.
  */
 export function createContextTranslator(english: LocaleCatalog = locales.en ?? {},
   catalogs: Readonly<Record<string, LocaleCatalog>> = locales): Translator {
-  const byLanguage = new Map<string, Translator>();
-  const translator = (language: string) => {
-    let found = byLanguage.get(language);
+  // One per language and formatting locale: a listed pack's tag with a gym's country, so there are only so many.
+  const built = new Map<string, Translator>();
+  const translator = ({ language, formattingLocale: formats }: Locale) => {
+    const key = `${language} ${formats}`;
+    let found = built.get(key);
     if (!found) {
       const catalog = language === englishLanguage || !Object.hasOwn(catalogs, language) ? undefined : catalogs[language];
-      found = catalog ? createTranslator(catalog, { language, fallback: english }) : createTranslator(english);
-      byLanguage.set(language, found);
+      found = catalog ? createTranslator(catalog, { language, fallback: english, formattingLocale: formats })
+        : createTranslator(english, { formattingLocale: formats });
+      built.set(key, found);
     }
     return found;
   };
-  return (key, values) => translator(currentLanguage())(key, values);
+  return (key, values) => translator(currentLocale())(key, values);
 }
 
 /** The cookie a visitor's switcher choice is kept in: a listed language tag, first-party, for a year, nothing personal. */

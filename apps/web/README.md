@@ -44,7 +44,8 @@ wizard's first screen chose wins while it is kept in the browser (`src/lib/setup
 them to `t()` or rendering them. It uses the page's display locale, like dates (`src/lib/instant.ts`). Keep form
 values, keypad digits, identifiers (including invoice numbers and card digits),
 and legal-record timestamps unchanged. Choose singular/plural messages using
-the numeric value before formatting, or pass the number as `count` to a message with plural forms.
+the numeric value before formatting, or pass the number as `count` to a message with plural forms: `t` picks the
+form from it and shows `{count}` formatted in the display locale.
 
 Vitest pins the default number and date locale to `en` in `test/locale.ts`, so tests can't
 see a locale-less call. In `apps/web/src` (test files aside), `locale/display-locale`

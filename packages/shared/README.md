@@ -114,7 +114,8 @@ generation): every language at `@plaingym/shared/locales` (the server's), Englis
 imports so each language is its own chunk. Translation keys have the form `area/part:message`. `createTranslator`
 substitutes named `{values}`, takes a `fallback` catalog (English) for messages the language lacks, and returns the key
 only when both lack it; with a numeric `count` it picks the message's plural form (`<message>_one`,
-`<message>_other`, ...) for the `language` option's plural rules. Locale JSON files use `$comment` for their license
+`<message>_other`, ...) for the `language` option's plural rules, and with a `formattingLocale` option it shows that
+number formatted in it (`formatCount`) where it fills `{count}`. Locale JSON files use `$comment` for their license
 notice; it is excluded from messages.
 
 `languages.ts` reads the list (`languagePacks`), resolves a choice of languages to a listed one (`resolveLanguage`),

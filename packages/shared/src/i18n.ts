@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { formatCount } from './format.js';
+
 export type Messages = Readonly<Record<string, string>>;
 export type LocaleCatalog = Readonly<Record<string, Messages>>;
 export type TranslationValues = Readonly<Record<string, string | number>>;
@@ -31,6 +33,11 @@ export interface TranslatorOptions {
   readonly language?: string;
   /** The English catalog: a message this catalog doesn't have shows its English text. */
   readonly fallback?: LocaleCatalog;
+  /**
+   * The reader's formatting locale (`formattingLocale` in languages.ts), which a numeric `count` is shown in:
+   * 1,234 in `en`, 1.234 in `pt-BR`. Left out, it shows as the bare number.
+   */
+  readonly formattingLocale?: string;
 }
 
 function lookup(catalog: LocaleCatalog, namespace: string, message: string): string | undefined {
@@ -51,11 +58,15 @@ function template(catalog: LocaleCatalog, language: string, namespace: string, m
 
 /**
  * A key is "<area>/<part>:<message>". A message with a count has a form per plural category (`<message>_one`,
- * `<message>_other`, and any other category the language uses); a numeric `count` value picks the form. A message
- * the catalog lacks shows its English text from `fallback`; a key missing from both stays visible as the key.
+ * `<message>_other`, and any other category the language uses); a numeric `count` value picks the form and, with a
+ * `formattingLocale`, fills `{count}` formatted in it. Every other value shows as given. A message the catalog lacks
+ * shows its English text from `fallback`; a key missing from both stays visible as the key.
  */
 export function createTranslator(catalog: LocaleCatalog, options: TranslatorOptions = {}): Translator {
-  const language = options.language ?? englishLanguage, fallback = options.fallback;
+  const language = options.language ?? englishLanguage, { fallback, formattingLocale } = options;
+  const shown = (name: string, value: string | number) =>
+    name === 'count' && formattingLocale !== undefined && typeof value === 'number' && Number.isFinite(value)
+      ? formatCount(value, formattingLocale) : String(value);
   return (key, values = {}) => {
     const separator = key.indexOf(':');
     const namespace = key.slice(0, separator), message = key.slice(separator + 1);
@@ -65,7 +76,7 @@ export function createTranslator(catalog: LocaleCatalog, options: TranslatorOpti
         ?? (fallback ? template(fallback, englishLanguage, namespace, message, count) : undefined)
       : undefined;
     return (text ?? key).replace(/\{([a-zA-Z0-9_]+)\}/g, (placeholder: string, name: string) =>
-      Object.hasOwn(values, name) ? String(values[name]) : placeholder,
+      Object.hasOwn(values, name) ? shown(name, values[name]!) : placeholder,
     );
   };
 }

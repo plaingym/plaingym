@@ -38,6 +38,18 @@ describe('page language', () => {
     expect(dateLabel('2026-12-04T12:00:00Z', 'UTC')).toBe('4 de dez. de 2026');
     expect(formatMinorUnits(123456, 'BRL', displayLocale()).replace(/\s/g, ' ')).toBe('R$ 1.234,56');
   });
+  it('shows a message\'s count in the page\'s formats, and picks its form from the number', async () => {
+    const people = (count: number) => t('public/join:people', { count });
+    expect([people(1), people(1234)]).toEqual(['1 person', '1,234 people']);
+    await loadLanguage('pt-BR', 'BR');
+    expect([people(1), people(1234)]).toEqual(['1 pessoa', '1.234 pessoas']);
+    // English with the gym's country, also when another language's chunk fails to load.
+    await loadLanguage('en', 'DE');
+    expect(people(1234)).toBe('1.234 people');
+    vi.spyOn(catalogLoaders, 'pt-BR').mockRejectedValueOnce(new Error('offline'));
+    await loadLanguage('pt-BR', 'DE');
+    expect([pageLanguage(), displayLocale(), people(1234)]).toEqual(['en', 'en-DE', '1.234 people']);
+  });
   it('reads a namespace the language\'s catalog lacks in English', async () => {
     const full = await catalogLoaders['pt-BR']!();
     const without = Object.fromEntries(Object.entries(full).filter(([namespace]) => namespace !== 'announcements/screens'));
