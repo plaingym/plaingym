@@ -6,6 +6,285 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
+### Added
+
+- serve the hostname check and the suspended notice from the running server
+- delete a gym and its uploads through the operator API
+- suspend and resume a gym through the operator API
+- add, verify and remove a gym's hostnames through the operator API
+- serve the operator API from the running server
+- create a gym through the operator API
+- add the operator API base for multi-gym installs
+- lead the demo with the leaderboard
+- draw the Race leaderboard board and slide rows that change places
+- draw the Week grid and Gym pulse leaderboard styles
+- draw the Podium and Pips leaderboard styles
+- let members opt in to leaderboard photos, each adult deciding their own
+- show opted-in member photos on the leaderboard through the display link
+- let members set portal photos, adults their own and the payer each child's
+- draw the leaderboard by board style, with per-day counts and gym totals
+- show off gym displays in the live demo
+- give a timer a new public address, and the server's time on the staff list
+- add round timers from content pack presets
+- show gym documents on the display link
+- let staff, members and payers hide a member from the leaderboard
+- add the weekly check-in leaderboard to gym displays
+- add the round timer screen, its public page and the display link's controls
+- manage round timers in the admin and the staff API
+- add the gym display link, its hub and the round timer run state
+- let the updater update itself before a release it doesn't understand
+- add a weekly class on several weekdays at once
+- link private lessons from the gym website and list it second in the demo menu
+- close a workflow's failure issue when its scheduled run passes
+- show private lessons, class cover and the gym website in the demo
+- let a multi-gym install open payments alone to gym owners
+- filter the invoice list to the invoices owed back in cash
+- add a coaching report of classes each coach taught
+- wire the class cover emails and dashboard tile into the runtime
+- email staff about cover requests and their covers
+- add class cover screens and a dashboard tile
+- warn when the database clock and the job worker's clock drift apart
+- let coaches ask for cover on a class
+- import how a household pays with the people CSV
+- show cash owed back for cancelled private lessons on the billing dashboard
+- continue an unpaid portal pack purchase and list only buyable packs with tax
+- let households pay at the gym, and list who owes cash
+- add the public private lesson booking page
+- book a private lesson in the member portal
+- cancel an erased member's future private lessons
+- buy a private lesson pack in the member portal
+- add private lesson lists, attendance and cancellation
+- add private lesson booking
+- add private lesson packs
+- add instructor availability windows and time off
+- add private lesson types, instructors and their prices
+- add private lesson settings
+- add the private lessons base
+- let self-hosted installs follow nightly prereleases
+- publish nightly prereleases of next as vX.Y.0-nightly.N
+
+### Changed
+
+- read a gym's local time through one shared helper
+- describe the Race bars now that a row's count matches its days
+- read the leaderboard photo opt-in with the portal's household members
+- describe the Race board in the displays module notes
+- bundle the timer screen script from the shared phase rule
+- add a browser check for round timers and the display leaderboard
+- wait for the status read the setup wizard restore cases count
+- share one age rule between waivers and the leaderboard
+- list gym documents and leaderboard hiding in the docs index
+- withdraw the cover requests the sweep passes over
+- fail when a route file exports more than its Route
+- measure the memory a large people import preview holds
+- aim the sweep's cover actions at the cover class and a coach at a staff profile
+- say when a hand-pulled image can be listed for removal
+- cover coaching report timing and prospect trial promotion
+- aim the cross-gym sweep at another gym's cover request
+- give the coaching report's cover case a cover notice sender
+- start deploy tests on every release script and check smoke variables both ways
+- read the cross-gym snapshots over one date range
+- give the runtime cover case's class a program
+- run more deploy checks on task branches and check two test copies
+- sweep the staff private lesson booking routes across gyms
+- match the image smoke's dump and restore to the app and count an unfiltered push
+- sweep the private lesson catalog routes with private lessons on
+- give the private pack sweep the options its grant pass reads
+- say how a manual private lesson payment comes back on a cancel
+- say which cancelled private lesson credits don't come back
+- cover nightly schema floors in the startup check and the updater
+- read each expiring lot's own movements through a lot index
+- stop naming 1.0.0 as the current version
+- report image scan errors apart from advisories and scan arm64 too
+- say the linked check's query count differs for a staff address
+- keep migrations that landed on next append-only
+- run every check on next and reuse passed runs on main and next
+- refresh the product screenshots from 1.1.0
+- link the public demo and recommend at least 1 GB of RAM
+- name auth test helpers so code scanning doesn't read them as passwords
+
+### Fixed
+
+- fit demo gym displays on a TV and keep showcase codes off tablets
+- let overlapping gym deletions succeed and keep a half-deleted gym paused
+- show the waiver preview on a gym's second hostname
+- report a raced hostname verify truly and refuse IP hostnames
+- keep a repeated gym create from handing ownership back
+- keep the leaderboard timing test steady on a busy machine
+- bring the household browser check up to date
+- open the demo board for an unknown style and load demo photos in end-to-end
+- fit every leaderboard style on a 1080p screen and show initials for a missing photo
+- take a leaderboard row's count from the days it draws
+- give the portal photo routes and the leaderboard the install's uploads
+- cut private lesson cancel link tokens from Caddy's logs
+- cut link tokens and timer keys from Caddy's error log
+- cut round timer keys from the Caddy access log
+- forward the display and timer pages through the dev proxy
+- let a demo kiosk check-in count on the leaderboard
+- refresh the leaderboard by script and stop display screens on an old link
+- sweep unnamed waiver template uploads and give oversized document uploads their reason
+- give round timer reads from one address room of their own
+- read the link revision in the gym documents runtime test
+- refuse timer state reads over their limit before the gym lookup
+- keep each display document's file its own and sweep unnamed uploads
+- give gym documents the install's file storage
+- keep timer screen state reads out of the app's flood limit
+- reseed the demo showcase and pool after an update
+- clear two code scanning alerts without changing behavior
+- take the zlib security update in the runtime image
+- float the demo controls in the corner instead of a row above every page
+- pass the update channel to the app on installs with an older compose.yaml
+- keep a job slot for batch and notice jobs that the other can't take
+- order a session's bookings as its lock serialized them
+- keep the invoice list's cash owed back filter in the URL
+- say on System health when the latest check can't be read
+- say when a screen couldn't be read again after a staff action
+- wait for an erasure's own redaction job in the daily erasure check
+- send a skipped cover email when a swap gives the class back
+- keep an import preview's planned rows out of its transaction result
+- expire the Checkout a held invoice keeps when its household is erased
+- keep the newer portal Checkout of one login open
+- name the signer fields for a blank signer on the join and signing forms
+- read every earlier prospect a private lesson request ID made
+- say why settings can't be saved while the gym settings can't be read
+- keep admin screens and typed input when a background read fails
+- keep a refused row from being a household's first in the people import
+- hide invoice actions after a saved action whose invoice can't be read again
+- queue no second customer redaction beside one still waiting or running
+- resend a restored class's cover email past a later request, and skip one after a coach swap
+- answer checkout_in_progress to an overtaken portal Checkout start
+- split route components out of the web entry bundle
+- leave an assignment's new invoices to its collection in the daily run
+- record a pack sale request ID once when two members send it at once
+- name the signer fields for a blank signer name or relationship
+- keep the winner's Checkout open when a simultaneous start revoked the loser's link
+- offer no settings save while the gym settings can't be read
+- keep screens and typed input when a background read fails
+- keep the reset sweep off a marker a linked skip settled
+- close a started class's cover request, and send an unsent cover email after a restore
+- record an unusable saved method on a paid or processing invoice and lock its attempt
+- say how many owed invoices the cash owed back card leaves out
+- recheck an unusable saved method's collection under the failure transition's locks
+- give a student at the billing address the private lesson payment result
+- answer 409 to a portal Checkout start a simultaneous one revoked
+- refuse a self signer for a visitor who needs a guardian at admission
+- refuse updated household members that disagree in a people import
+- keep admin screens when a background summary read fails
+- leave other new invoices to their assignment, and read only $0 invoices without a Stripe key
+- link a class needing cover by query string, and explain each cover refusal
+- stop offering cover for a started class, and skip the cover email for a cancelled one
+- record a continued portal pack purchase's request ID on its sale
+- name why the demo's rollback-floor check stopped and read the running nightly once
+- show open disputes during a currency mismatch and link each invoice owed back
+- check the private lesson page's waiver signers before admitting
+- leave an exhausted redaction a gym-wide linked skip settled
+- skip the PIN lock recheck just before a lock's end
+- keep private lesson settings current after stale and timed-out saves
+- read portal private lesson credits through the household scope and word cancellations truly
+- hold earlier overdue invoices at an assignment, and skip card invoices without a Stripe key
+- continue a portal pack purchase under the member lock, at the amount shown
+- let the demo move on past a release older than its nightly
+- keep cash owed back through a currency mismatch and list held cash invoices
+- wait for the latest private lesson rules after a stale save
+- check browser drop-in signers before admitting
+- queue an erasure again after an older job's gym-wide linked skip
+- keep the demo off a release older than its running nightly
+- count an annual switch's resume shift from the days the resume recorded
+- keep households that pay at the gym out of card collection and notices
+- word private lesson cancellations by what could have come back
+- keep the PIN lock warning steady through rechecks and drop it on time
+- promote the waitlist only when a member's booking rights can have changed
+- link a nightly's version on server pages and describe a run's lead attempt
+- keep a newer job lease and settle a linked redaction skip only while linked
+- steady the upgrade browser walk and run deploy tests on task branches
+- check a changed catalog currency under the gym row lock
+- grant, settle and isolate sales in the private pack sweep
+- spend one intake participant per public private lesson request ID
+- settle pending image pulls every run and finish the nightly texts
+- share the portal private lesson grant check and keep invoice state from non-payers
+- email only manifest refusals, keyed by reason, and stamp a run first
+- cap a renewed job lease at two leases, and drop the retry's lease-bound wait
+- word private lesson cancels by an expired credit and a cash payment
+- lock the gym currency for catalog creates and tighten availability edges
+- system erasure cancellations, a linked skip's own marker, and the signer refusal text
+- put private pack credits back in the reversal sweep too
+- keep one visitor record per public private lesson booker
+- report refused nightlies after every night's result, and email owners about refusals
+- keep the portal private lesson cancel answer to the household's own view
+- compare new branches with next in the checks and tidy repository tooling
+- never shorten a job lease, and end a late retry's wait inside the lease
+- refuse cancelled members in portal private booking and recheck the grant
+- skip uncharged bank defaults in the billing run and keep focus on billing actions
+- pick the switch error page by the token and keep slots for repeated failures
+- list cut-off infrastructure pulls, read quoted .env comments, report held nightlies
+- put private lesson pack credits back when a full refund fails
+- allow a hidden price in the portal booking confirmation
+- wire portal and public private lesson booking into the runtime
+- refuse portal pack purchases the sale can't complete for the household
+- hand back manual payments in person and retry erased members' lesson cancellations
+- tighten release, verification, memory reuse and CLA tooling
+- even out the linked check and lock the password cleanup only once
+- count the job heartbeat from the claim and hear abandoned renewals
+- expect no return to an expired lot in the pack expiry test
+- wire private lesson cancellation and portal pack sales into runtime
+- stop retrying customer redactions that can never settle
+- check waiver signers on every signing path before storing
+- keep expired credits and other households' payments out of lessons
+- count only frozen days in an annual switch and name uncharged cards
+- keep focus when menus close and invoice actions remove their button
+- keep ceiling slots for refused messages and answer failed switches
+- tighten the updater's image list, results and channel reading
+- give the private lessons runtime test's instructor a staff login
+- wire private lesson packs and booking into the runtime
+- keep the private lesson availability routes in the access sweeps
+- check the smoke test's table count in tests and restore as the app does
+- promote skipped waitlist entries when the member can book again
+- keep a full pool's renewals bounded, retry hung ones sooner, and start a claim's lease inside its transaction
+- expect the private lesson tables in the production smoke test
+- log a v1 value refused in multi-gym mode
+- show a returned sign-in error to a signed-in browser, and answer the switch form's limit with a page
+- nightly channel candidates, channel value, Settings text and new majors
+- first nightly floor, per-commit filters, image-first prune and a contract check
+- answer a Checkout release that meets a bank debit, count only a usable default, and redraw a refused keep's card panel
+- keep the focus on Account or Menu when its control goes
+- keep the login-link ceiling slot for refused recipients and messages
+- smoke each release's settings as shipped and exercise the image's dump tools
+- report nightly versions for updates by hand and failed restores
+- keep an old nightly's tag when pruning its release
+- refuse drop-in waiver signers with line breaks
+- reword the kiosk and pending refund notices, and drop the login page's back-forward handler
+- run only main's scripts in the job that holds the prerelease key
+- recheck the portal's status rule when promoting the waitlist
+- refuse v1 stored-secret envelopes on read in multi-gym installs
+- remove leftover staff passwords once, and clear a cookie under its own name
+- keep more of the auth library's errors in its log, and key the account page fallback's limits
+- show a PIN lock in the household panel while the server still holds it
+- report PostgreSQL and Caddy failures under their own reasons and show updates by hand
+- hold matching for a household two customers name, and retry exhausted customer redactions
+- limit the sign-in switch page and redirect refused form switches
+- keep one lease renewal in flight per job
+- close edges of the contributor agreement check
+- keep the keyboard focus on what changed in go-live, invoices and restore
+- check host-file rewrites and name every lock holder
+- apply an unusable saved method only to a still-eligible invoice
+- keep the email change proof when mail can't be prepared, and lock in request's order
+- switch an annual membership now after a resume, never resume to a past date
+- answer bank-debit and Checkout releases truly, and say why a keep was refused
+- clean up unused PostgreSQL and Caddy images and report a failed restore
+- announce pending sign-outs and keep focus where it belongs
+- give back unsent login-link slots and even out the ceiling's work
+- load an owner's own Compose files in every updater call
+- keep sign-in query errors off the console and log router 500s
+- let the CLA check comment on pull requests
+
+### Upgrade notes
+
+- Migrations: yes; take a pre-upgrade snapshot.
+- Rollback floor: 1.1.0.
+- Manual steps: review and copy the changed host files before updating: deploy/Caddyfile, deploy/compose.yaml, deploy/install.sh, deploy/lib.sh, deploy/rotate-key.sh, deploy/update.sh. Reload systemd if a unit changed. See deploy/README.md.
+
 ## [1.1.1] - 2026-11-28
 
 ### Changed
