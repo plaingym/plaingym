@@ -15,9 +15,9 @@ import {
 // Built at module scope, as the areas build theirs: it reads the language of whichever request or job calls it.
 const t = createContextTranslator();
 const shellOnly = createContextTranslator({ 'shell/shell': locales.en!['shell/shell']! });
-// A message no pt-BR file has yet: it shows in English on a Portuguese page.
-const [englishNamespace, englishMessages] = Object.entries(locales.en!).find(([name]) => !Object.hasOwn(locales['pt-BR']!, name))!;
-const englishKey = `${englishNamespace}:${Object.keys(englishMessages)[0]!}`;
+// A message no pt-BR file has, as in an incomplete pack (its namespace is made up, so no later translation adds it):
+// it shows in English on a Portuguese page.
+const untranslated = createContextTranslator({ 'test/untranslated': { message: 'Only in English' } });
 
 const gyms: Record<string, GymContext> = {
   english: { gymId: 'gym-en', timezone: 'UTC', enabledModules: new Set() },
@@ -47,7 +47,7 @@ function app() {
   server.get('/page', async (context) => {
     // A slow handler keeps concurrent requests overlapping.
     await delay(Number(context.req.query('wait') ?? 0));
-    return context.json({ text: t('shell/shell:passwordSubmit'), other: t(englishKey), shell: shellOnly('shell/shell:signOut'),
+    return context.json({ text: t('shell/shell:passwordSubmit'), other: untranslated('test/untranslated:message'), shell: shellOnly('shell/shell:signOut'),
       language: currentLanguage(), locale: currentFormattingLocale(), context: context.get('context').language,
       money: formatMinorUnits(123456, 'BRL', currentFormattingLocale()), count: formatCount(1234, currentFormattingLocale()) });
   });
@@ -63,7 +63,7 @@ describe('request language', () => {
   it('shows a pt-BR gym\'s shell in Portuguese and the rest in English, with Brazilian formats', async () => {
     const { body } = await page(app().server, '/page', { 'x-gym': 'brazil' });
     expect(body).toMatchObject({ text: 'Entrar', shell: 'Sair', language: 'pt-BR', locale: 'pt-BR', context: 'pt-BR', count: '1.234' });
-    expect(body.other).toBe(englishMessages[Object.keys(englishMessages)[0]!]);
+    expect(body.other).toBe('Only in English');
     expect(body.money.replace(/\s/g, ' ')).toBe('R$ 1.234,56');
   });
   it('keeps an English gym with no country exactly as before', async () => {

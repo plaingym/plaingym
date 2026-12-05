@@ -121,6 +121,9 @@ describe('login link language', () => {
     expect(await recipients(brazilian, user.email)).toMatchObject({ staff: true, locale: { language: 'pt-BR' } });
     await factory('staffProfiles', brazilian, { userId: user.id, language: 'en' });
     expect(await recipients(brazilian, user.email)).toMatchObject({ staff: true, locale: { language: 'en' } });
-    expect((await sentTo(brazilian, user.email)).html).not.toContain('lang=');
+    const toStaff = await sentTo(brazilian, user.email);
+    expect(toStaff.subject).toBe(english.subject);
+    // The staff link is a short document of its own; the portal's is a block.
+    expect(toStaff.html).toContain('<html lang="en"><body>');
   });
 });
