@@ -102,6 +102,8 @@ it('assigns 24 months of weekly visits once before joining the empty bucket list
   expect(bucketJoin).toBeDefined();
   expect(planNodes.some(node => /occurred_at/.test(node['Join Filter'] ?? ''))).toBe(false);
   expect(measured.reportStatements[0]).toContain('width_bucket');
+  // No part of the report may total the visits again for each period.
+  expect(planNodes.filter(node => node['Node Type'] === 'Aggregate' && node['Actual Loops'] > 1)).toEqual([]);
   evidence.weeklyAttendancePlan = measured.plans;
   console.info('Weekly attendance bucket join: ' + JSON.stringify({ type: bucketJoin?.['Node Type'],
     condition: bucketJoin?.['Hash Cond'] ?? bucketJoin?.['Merge Cond'], scans: measured.plans.flatMap(plan => scans(plan.Plan)) }));

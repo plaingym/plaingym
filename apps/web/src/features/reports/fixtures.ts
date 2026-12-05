@@ -3,6 +3,7 @@
 import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
 
 export const fixtureId = '01900000-0000-7000-8000-000000000001';
+export const tagId = '01900000-0000-7000-8000-000000000011', otherTagId = '01900000-0000-7000-8000-000000000012';
 const range = { from: '2026-10', to: '2026-11', timezone: 'America/Los_Angeles' };
 const buckets = [
   { startDate: '2026-10-01', endDate: '2026-11-01', startsAt: '2026-10-01T07:00:00Z', endsAt: '2026-11-01T07:00:00Z', partial: false, inProgress: false },
@@ -11,6 +12,10 @@ const buckets = [
 export const attendanceFixture: AttendanceReportResponse['data'] = { ...range, granularity: 'month', buckets: buckets.map((bucket, index) => ({ ...bucket,
   programs: index === 0 ? [{ programId: fixtureId, programName: '=Program, "adults"\nMonday', checkIns: 7, uniqueMembers: 3 },
     { programId: null, programName: null, checkIns: 2, uniqueMembers: 2 }] : [],
+  // Visits to a class with both tags count under each, so the tag rows add up to more than the total.
+  tags: index === 0 ? [{ tagId, tagName: '+Tag, "no-gi"', checkIns: 6, uniqueMembers: 3 },
+    { tagId: otherTagId, tagName: 'Striking', checkIns: 4, uniqueMembers: 2 },
+    { tagId: null, tagName: null, checkIns: 2, uniqueMembers: 2 }] : [],
   totals: { checkIns: index === 0 ? 9 : 0, uniqueMembers: index === 0 ? 4 : 0 },
 })) };
 export const membersFixture: MembersReportResponse['data'] = { ...range, buckets: buckets.map((bucket, index) => ({ ...bucket,

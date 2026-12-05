@@ -9,7 +9,7 @@ import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { PageSection } from '../../components/ui/page.js';
 import type { ReportClient } from './api.js';
-import { text, attendanceTable, coachingTable, membersTable, revenueTable, allPrograms, programKey } from './data.js';
+import { text, attendanceRows, attendanceTable, coachingTable, membersTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
 import { ReportChart } from './chart.js';
 import { DataTable } from './table.js';
 
@@ -23,35 +23,49 @@ const filename = (report: string, range: ReportRangeQuery, suffix = '') => `${re
 // Switching tabs reuses a recently read report while keeping explicit retries available.
 const staleTime = 60_000;
 export interface ReportViewProps { gymId: string; userId: string; range: ReportRangeQuery; client: ReportClient }
-export function AttendanceReport({ gymId, userId, range, client, granularity, selected, onSelect }: ReportViewProps & {
-  granularity: AttendanceReportQuery['granularity']; selected: string; onSelect: (program: string) => void;
+export function AttendanceReport({ gymId, userId, range, client, granularity, breakdown, onBreakdown, selected, onSelect }: ReportViewProps & {
+  granularity: AttendanceReportQuery['granularity']; breakdown: AttendanceBreakdown; onBreakdown: (breakdown: AttendanceBreakdown) => void;
+  selected: string; onSelect: (row: string) => void;
 }) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'attendance', range, granularity],
     staleTime, queryFn: ({ signal }) => client.attendance({ ...range, granularity }, signal) });
   const model = useMemo(() => {
     const data = query.data;
     if (!data) return undefined;
-    const programs = new Map(data.buckets.flatMap(bucket => bucket.programs.map(program => [programKey(program.programId), program.programName ?? text('unassigned')] as const)));
-    const selection = selected === allPrograms || programs.has(selected) ? selected : allPrograms;
-    const table = attendanceTable(data, selection);
-    const values = data.buckets.map(bucket => selection === allPrograms ? bucket.totals.checkIns
-      : bucket.programs.find(program => programKey(program.programId) === selection)?.checkIns ?? 0);
-    return { programs, selection, table, values, periods: data.buckets.map(bucket => bucket.startDate), series: [{ label: text('checkIns'), values }] };
-  }, [query.data, selected]);
+    const buckets = data.buckets.map(bucket => ({ total: bucket.totals.checkIns, rows: attendanceRows(bucket, breakdown) }));
+    const choices = new Map(buckets.flatMap(bucket => bucket.rows.map(row => [row.key, row.name] as const)));
+    // No program and No tag stay last, as in each period, even when only an earlier period has them.
+    const none = choices.get(unassignedRow);
+    if (none !== undefined) { choices.delete(unassignedRow); choices.set(unassignedRow, none); }
+    const selection = selected === allRows || choices.has(selected) ? selected : allRows;
+    const table = attendanceTable(data, selection, breakdown);
+    const values = buckets.map(bucket => selection === allRows ? bucket.total
+      : bucket.rows.find(row => row.key === selection)?.checkIns ?? 0);
+    return { choices, selection, table, values, periods: data.buckets.map(bucket => bucket.startDate), series: [{ label: text('checkIns'), values }] };
+  }, [query.data, breakdown, selected]);
   useEffect(() => { if (model && model.selection !== selected) onSelect(model.selection); }, [model, selected, onSelect]);
+  const messages = breakdownKeys[breakdown];
   return <Result query={query}>{() => {
-    const { programs, table, values, periods, series } = model!;
+    const { choices, table, values, periods, series } = model!;
     return <PageSection title={text('attendance')}>
-      <div className="max-w-full space-y-2 sm:max-w-sm"><Label htmlFor="report-program">{text('program')}</Label>
-        <Select id="report-program" value={model!.selection} onChange={event => onSelect(event.target.value)}>
-          <option value={allPrograms}>{text('allPrograms')}</option>
-          {[...programs].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </Select>
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2">
+        <div className="min-w-0 space-y-2"><Label htmlFor="report-breakdown">{text('breakdown')}</Label>
+          <Select id="report-breakdown" value={breakdown} onChange={event => onBreakdown(event.target.value as AttendanceBreakdown)}>
+            <option value="program">{text(breakdownKeys.program.column)}</option><option value="tag">{text(breakdownKeys.tag.column)}</option>
+          </Select>
+        </div>
+        <div className="min-w-0 space-y-2"><Label htmlFor="report-row">{text(messages.column)}</Label>
+          <Select id="report-row" value={model!.selection} onChange={event => onSelect(event.target.value)}>
+            <option value={allRows}>{text(messages.all)}</option>
+            {[...choices].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+        </div>
       </div>
-      <p className="text-sm text-muted-foreground">{text('attendanceHelp')}</p>
+      <p className="text-sm text-muted-foreground">{text(messages.help)}</p>
       {periods.length === 0 ? empty() : values.every(value => value === 0) && <p className="text-sm text-muted-foreground">{text('zeroHelp')}</p>}
       {periods.length > 0 && <ReportChart title={text('attendanceChart')} monthly={granularity === 'month'} periods={periods} series={series} />}
-      <DataTable title={text('attendanceTable')} table={table} filename={filename('attendance', range, '-' + granularity)} />
+      <DataTable title={text('attendanceTable')} table={table}
+        filename={filename('attendance', range, '-' + granularity + (breakdown === 'tag' ? '-tags' : ''))} />
     </PageSection>;
   }}</Result>;
 }

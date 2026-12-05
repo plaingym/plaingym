@@ -16,13 +16,15 @@ export function createAttendanceReportService(scope: typeof forGym = forGym) {
       const query = parsed.data;
       const boundaries = reportBuckets({ from: query.from, to: query.to }, context, query.granularity);
       const buckets: AttendanceReportResponse['data']['buckets'] = boundaries.map(bucket => ({ ...bucket,
-        programs: [], totals: { checkIns: 0, uniqueMembers: 0 } }));
+        programs: [], tags: [], totals: { checkIns: 0, uniqueMembers: 0 } }));
       const rows = await scope(context.gymId, tx => attendanceAggregate(tx, context.gymId, boundaries));
       for (const row of rows) {
         const bucket = buckets[row.bucket]!;
         const counts = { checkIns: row.checkIns, uniqueMembers: row.uniqueMembers };
-        if (row.total) bucket.totals = counts;
-        else if (row.checkIns) bucket.programs.push({ programId: row.programId, programName: row.programName, ...counts });
+        if (row.total) {
+          bucket.totals = counts;
+          bucket.tags = row.tags ?? [];
+        } else if (row.checkIns) bucket.programs.push({ programId: row.programId, programName: row.programName, ...counts });
       }
       return { data: { ...query, timezone: context.timezone, buckets } };
     },

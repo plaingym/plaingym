@@ -69,6 +69,7 @@ describe('attendance report with real PostgreSQL and RLS', () => {
       totals: { checkIns: 7, uniqueMembers: 2 } });
     expect(weekly.data.buckets.filter(bucket => bucket.partial).map(bucket => bucket.startDate)).toEqual(['2026-03-01', '2026-03-30']);
     expect(weekly.data.buckets[2]!.programs).toEqual([]);
+    expect(weekly.data.buckets[2]!.tags).toEqual([]);
     expect((await service.get(f, { from: '2026-02', to: '2026-04', granularity: 'month' })).data.buckets.map(bucket => bucket.totals.checkIns))
       .toEqual([1, 10, 1]);
   });
@@ -85,6 +86,63 @@ describe('attendance report with real PostgreSQL and RLS', () => {
       startsAt: '2026-10-26T04:00:00.000Z', endsAt: '2026-11-02T05:00:00.000Z', totals: { checkIns: 5, uniqueMembers: 1 } });
     const november = await service.get(f, { from: '2026-11', to: '2026-11', granularity: 'week' });
     expect(november.data.buckets.map(bucket => bucket.totals.checkIns)).toEqual([4, 1, 0, 0, 0, 1]);
+  });
+  it('counts a visit once under each tag of its session, and visits without a tag under no tag', async () => {
+    const f = await fixture();
+    const striking = await factory('classTags', f.gymId, { name: 'Striking' });
+    const grappling = await factory('classTags', f.gymId, { name: 'Grappling' });
+    await factory('classTags', f.gymId, { name: 'Unvisited' });
+    const both = await factory('classSessions', f.gymId), one = await factory('classSessions', f.gymId);
+    const untagged = await factory('classSessions', f.gymId);
+    for (const tagId of [striking.id, grappling.id]) await factory('classSessionTags', f.gymId, { sessionId: both.id, tagId });
+    await factory('classSessionTags', f.gymId, { sessionId: one.id, tagId: striking.id });
+    // Two programs on the same session must not multiply its tag counts.
+    for (const programId of [f.program.id, f.archived.id])
+      await factory('classSessionPrograms', f.gymId, { sessionId: both.id, programId });
+    await visit(f, '2026-03-03T12:00:00Z', { sessionId: both.id });
+    await visit(f, '2026-03-04T12:00:00Z', { sessionId: both.id, memberId: f.other.id });
+    await visit(f, '2026-03-04T13:00:00Z', { sessionId: one.id });
+    await visit(f, '2026-03-05T12:00:00Z', { sessionId: untagged.id });
+    await visit(f, '2026-03-06T12:00:00Z', { programId: null, kind: 'open_mat', memberId: f.other.id });
+    await visit(f, '2026-04-02T12:00:00Z', { sessionId: untagged.id, memberId: f.other.id });
+    const report = attendanceReportResponseSchema.parse(await service.get(f, { from: '2026-02', to: '2026-04', granularity: 'month' }));
+    expect(report.data.buckets.map(bucket => bucket.totals.checkIns)).toEqual([0, 5, 1]);
+    expect(report.data.buckets.map(bucket => bucket.tags)).toEqual([
+      [],
+      [
+        { tagId: grappling.id, tagName: 'Grappling', checkIns: 2, uniqueMembers: 2 },
+        { tagId: striking.id, tagName: 'Striking', checkIns: 3, uniqueMembers: 2 },
+        { tagId: null, tagName: null, checkIns: 2, uniqueMembers: 2 },
+      ],
+      [{ tagId: null, tagName: null, checkIns: 1, uniqueMembers: 1 }],
+    ]);
+    // The program breakdown keeps its own rows beside the tags.
+    expect(report.data.buckets[1]!.programs.map(program => [program.programName, program.checkIns]))
+      .toEqual([['Active program', 4], ['Archived program', 2], [null, 1]]);
+    const weekly = await service.get(f, { ...query, granularity: 'week' });
+    expect(weekly.data.buckets.map(bucket => bucket.tags.map(tag => [tag.tagName, tag.checkIns])))
+      .toEqual([[], [['Grappling', 2], ['Striking', 3], [null, 2]], [], [], [], []]);
+  });
+  it('never counts or names gym B tags, on the service or HTTP path', async () => {
+    const a = await fixture(), b = await fixture('FOREIGN SECRET ');
+    const tagged = async (f: typeof a, name: string) => {
+      const tag = await factory('classTags', f.gymId, { name }), session = await factory('classSessions', f.gymId);
+      await factory('classSessionTags', f.gymId, { sessionId: session.id, tagId: tag.id });
+      await visit(f, '2026-03-04T12:00:00Z', { sessionId: session.id });
+      return tag;
+    };
+    const own = await tagged(a, 'Striking'), foreign = await tagged(b, 'FOREIGN SECRET Striking');
+    await visit(b, '2026-03-05T12:00:00Z');
+    const response = await app(a).request(url());
+    expect(response.status).toBe(200);
+    const body = attendanceReportResponseSchema.parse(await response.json());
+    expect(body.data.buckets[0]!.tags).toEqual([{ tagId: own.id, tagName: 'Striking', checkIns: 1, uniqueMembers: 1 }]);
+    expect(JSON.stringify(body)).not.toContain(foreign.id);
+    expect(JSON.stringify(body)).not.toContain('FOREIGN SECRET');
+    expect((await service.get(b, query)).data.buckets[0]!.tags).toEqual([
+      { tagId: foreign.id, tagName: 'FOREIGN SECRET Striking', checkIns: 1, uniqueMembers: 1 },
+      { tagId: null, tagName: null, checkIns: 1, uniqueMembers: 1 },
+    ]);
   });
   it('never counts or names gym B programs, on the service or HTTP path', async () => {
     const a = await fixture(), b = await fixture('FOREIGN SECRET ');

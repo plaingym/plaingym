@@ -10,10 +10,17 @@ member-only sessions cannot open the page. The server enforces access on each
 report route independently. The page requests only the selected report, with
 gym, user, range and granularity in its query key and cancellation on navigation.
 Queries stay fresh for one minute, so switching tabs reuses recent answers. The
-attendance program and granularity survive tab switches; applying a range or
-changing granularity resets the program filter to All programs.
-A refreshed answer that no longer contains the selected program also resets it
-to All programs, using the same selection for the control, table, chart and CSV.
+attendance breakdown, filter and granularity survive tab switches; applying a
+range, changing granularity or changing the breakdown resets the filter to the
+total.
+A refreshed answer that no longer contains the selected program or class tag
+also resets it, using the same selection for the control, table, chart and CSV.
+
+Attendance breaks down by **Program** (the default) or **Class tag** (**Break
+down by**), from the one answer, without another request. The second control
+filters to one program or tag, including **No program** or **No tag**, so its
+visits can be read over time; its total choice is All programs or All class
+tags. The table, chart and CSV follow both controls.
 
 The **Coaching** tab, after Attendance, shows the classes each coach taught per
 month and how many were covers, with the same month range. Owners and admins get
@@ -28,9 +35,10 @@ Month ranges, table dates and chart labels use readable calendar labels without
 shifting dates into the browser's timezone. Each period includes its start date
 and stops before its Before date. A selection with zero counts keeps the chart
 and table and explains the zeros; an empty answer says there are no results.
-Apply a range of at most 24 months. Attendance supports month or week and a
-program filter. Zero-activity periods stay in filtered tables; unique members
-must not be added across program rows. Boundary periods retain the
+Apply a range of at most 24 months. Attendance supports month or week. Zero-activity
+periods stay in filtered tables; unique members must not be added across program
+or tag rows, and neither must a visit's check-ins, which count under each of its
+programs and tags. Boundary periods retain the
 API's partial marker, including alongside In progress or Upcoming. Current periods
 show In progress from the server clock's `inProgress` snapshot; later buckets
 in that same answer show Upcoming. Labels use only the snapshot, so browser
@@ -43,8 +51,8 @@ total including tax; it never adds currencies together. The table and the chart
 show amounts as money in the page's display locale (`@plaingym/shared/money`);
 the CSV file keeps them as plain decimals alongside currency codes.
 
-`views.tsx` memoizes tables, program choices and chart series by report data and
-program selection. `DataTable` renders those columns and rows and
+`views.tsx` memoizes tables, program or tag choices and chart series by report data,
+breakdown and selection. `DataTable` renders those columns and rows and
 passes the same object to `csv.ts` for browser downloads. Date columns format calendar labels only in the view. Count columns and count
 charts group digits in the page's display locale on screen, and the table writes
 the churn percentage in that locale;
@@ -56,7 +64,8 @@ CSV includes a UTF-8 BOM, quoted fields, CRLF records, ISO calendar dates and fo
 except for plain numbers matching `^-?\d+(\.\d+)?$`, which stay numeric, including
 negative discounts, refunds and nets. Every other cell starting with `-`, `=`,
 `+`, `@`, tab or carriage return gets a leading apostrophe. Filenames contain report, month range and,
-where applicable, currency or attendance granularity. No CSV or chart dependency
+where applicable, currency or attendance granularity (with `-tags` for the class
+tag breakdown). No CSV or chart dependency
 or additional API route is used.
 
 `api.test.ts`, `csv.test.ts` and `page.test.tsx` cover transport, roles, range

@@ -13,7 +13,7 @@ import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
 import { reportClient, type ReportClient } from './api.js';
-import { allPrograms, defaultRange, text } from './data.js';
+import { allRows, defaultRange, text, type AttendanceBreakdown } from './data.js';
 import { AttendanceReport, CoachingReport, MembersReport, RevenueReport } from './views.js';
 
 export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue';
@@ -33,7 +33,9 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
   const [from, setFrom] = useState(range.from), [to, setTo] = useState(range.to);
   const [invalid, setInvalid] = useState(false), [selected, setSelected] = useState<ReportName>('attendance');
   const [granularity, setGranularity] = useState<'week' | 'month'>('month');
-  const [program, setProgram] = useState(allPrograms);
+  const [breakdown, setBreakdown] = useState<AttendanceBreakdown>('program');
+  // The program or class tag the attendance report is filtered to, in the shown breakdown.
+  const [row, setRow] = useState<string>(allRows);
   const currentMonth = localDate(new Date(), timezone).slice(0, 7);
   const view = { gymId, userId, range, client };
   function tabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -49,7 +51,7 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
       event.preventDefault();
       const parsed = reportRangeQuerySchema.safeParse({ from, to });
       if (!parsed.success || to > currentMonth) { setInvalid(true); return; }
-      setInvalid(false); setRange(parsed.data); setProgram(allPrograms);
+      setInvalid(false); setRange(parsed.data); setRow(allRows);
     }}>
       <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-3">
         <div className="min-w-0 space-y-2"><Label htmlFor="report-from">{text('from')}</Label>
@@ -72,11 +74,12 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
       <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>
       {selected === 'attendance' && <>
         <div className="space-y-2 sm:max-w-sm"><Label htmlFor="report-granularity">{text('granularity')}</Label>
-          <Select id="report-granularity" value={granularity} onChange={event => { setGranularity(event.target.value as 'week' | 'month'); setProgram(allPrograms); }}>
+          <Select id="report-granularity" value={granularity} onChange={event => { setGranularity(event.target.value as 'week' | 'month'); setRow(allRows); }}>
             <option value="month">{text('month')}</option><option value="week">{text('week')}</option>
           </Select>
         </div>
-        <AttendanceReport {...view} granularity={granularity} selected={program} onSelect={setProgram} />
+        <AttendanceReport {...view} granularity={granularity} breakdown={breakdown}
+          onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />
       </>}
       {selected === 'coaching' && <CoachingReport {...view} />}
       {selected === 'members' && <MembersReport {...view} />}

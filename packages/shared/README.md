@@ -61,7 +61,9 @@ accepts inclusive month ranges up to 24 months; the service checks the current
 gym-local month using its clock. Report buckets expose local start dates and
 exclusive end dates alongside their instant boundaries, `partial` for a clipped
 week and `inProgress` when the request clock falls inside the bucket. Counts stay
-numeric; a null program ID and name means an unassigned visit.
+numeric; a null program ID and name means an unassigned visit. Each attendance
+bucket also lists `tags` with the same counts; a null tag ID and name counts the
+visits without a class tag.
 
 ## Registration
 

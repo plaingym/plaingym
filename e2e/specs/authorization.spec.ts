@@ -358,6 +358,28 @@ for (const width of [360, 1280]) test('report tabs retain their program and rece
     await info.attach(name + '-' + width, { path, contentType: 'image/png' });
   }
   await expect(program).toHaveValue(selected!);
+  // The class tag breakdown comes from the same answer: its rows, one tag over time, and its own CSV file.
+  await page.getByLabel('Break down by').selectOption('tag');
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Class tag', exact: true })).toBeVisible();
+  await expect(table.getByRole('cell', { name: 'All class tags', exact: true }).first()).toBeVisible();
+  await accessibleLayout(page, info, 'reports-attendance-tags-' + width);
+  const tagsPath = info.outputPath('reports-attendance-tags-' + width + '.png');
+  await page.screenshot({ path: tagsPath, fullPage: true });
+  await info.attach('Attendance-tags-' + width, { path: tagsPath, contentType: 'image/png' });
+  const tag = page.getByLabel('Class tag', { exact: true });
+  const chosen = tag.locator('option:not([value="all"]):not([value="unassigned"])').first();
+  const name = (await chosen.textContent())!;
+  await tag.selectOption((await chosen.getAttribute('value'))!);
+  await expect(table.getByRole('cell', { name: 'All class tags', exact: true })).toHaveCount(0);
+  await expect(table.getByRole('cell', { name, exact: true }).first()).toBeVisible();
+  const tagDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download CSV: Attendance data', exact: true }).click();
+  const tagFile = await tagDownload;
+  expect(tagFile.suggestedFilename()).toMatch(/-month-tags\.csv$/);
+  const tagCsv = await readFile((await tagFile.path())!, 'utf8');
+  expect(tagCsv).toContain('"Class tag"');
+  expect(tagCsv).toContain('"' + name + '"');
   expect(requests.filter(path => path.endsWith('/attendance'))).toHaveLength(1);
 });
 

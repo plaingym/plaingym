@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
 import { attendanceTable, coachingTable } from './data.js';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, fixtureId } from './fixtures.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, fixtureId, otherTagId } from './fixtures.js';
 
 const second = '01900000-0000-7000-8000-000000000002';
 const data = { ...attendanceFixture, buckets: attendanceFixture.buckets.map((bucket, index) => index === 1 ? bucket : ({ ...bucket,
@@ -30,6 +30,28 @@ it('builds one row per period for a selected program, with zeros where it has no
   expect(attendanceTable(data, 'unassigned').rows.map(cells)).toEqual([
     ['2026-10-01', '2026-11-01', 'No program', '2', '2'],
     ['2026-11-01', '2026-12-01', 'No program', '0', '0'],
+  ]);
+});
+it('builds a row for the total and each class tag, with the visits without a tag under No tag', () => {
+  const table = attendanceTable(attendanceFixture, 'all', 'tag');
+  expect(table.columns[3]).toBe('Class tag');
+  expect(table.rows.map(cells)).toEqual([
+    ['2026-10-01', '2026-11-01', 'All class tags', '9', '4'],
+    ['2026-10-01', '2026-11-01', '+Tag, "no-gi"', '6', '3'],
+    ['2026-10-01', '2026-11-01', 'Striking', '4', '2'],
+    ['2026-10-01', '2026-11-01', 'No tag', '2', '2'],
+    ['2026-11-01', '2026-12-01', 'All class tags', '0', '0'],
+  ]);
+  expect(table).toMatchObject({ textColumns: [3], countColumns: [4, 5] });
+});
+it('builds one row per period for a selected class tag or for the visits without one', () => {
+  expect(attendanceTable(attendanceFixture, otherTagId, 'tag').rows.map(cells)).toEqual([
+    ['2026-10-01', '2026-11-01', 'Striking', '4', '2'],
+    ['2026-11-01', '2026-12-01', 'Striking', '0', '0'],
+  ]);
+  expect(attendanceTable(attendanceFixture, 'unassigned', 'tag').rows.map(cells)).toEqual([
+    ['2026-10-01', '2026-11-01', 'No tag', '2', '2'],
+    ['2026-11-01', '2026-12-01', 'No tag', '0', '0'],
   ]);
 });
 it('builds coaching rows per month and coach for every coach, and per month only for the viewer', () => {

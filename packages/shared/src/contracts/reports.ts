@@ -23,6 +23,8 @@ export const attendanceReportResponseSchema = z.strictObject({ data: z.strictObj
   from: reportMonthSchema, to: reportMonthSchema, timezone: z.string(), granularity: z.enum(['week', 'month']),
   buckets: z.array(reportBucketSchema.extend({
     programs: z.array(z.strictObject({ programId: idSchema.nullable(), programName: z.string().nullable(), ...counts })),
+    /** Visits by the class tags of their session; null ID and name count the visits with no tag. */
+    tags: z.array(z.strictObject({ tagId: idSchema.nullable(), tagName: z.string().nullable(), ...counts })),
     totals: z.strictObject(counts),
   })),
 }) });

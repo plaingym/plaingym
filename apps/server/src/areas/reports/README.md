@@ -2,7 +2,7 @@
 # Reports
 
 `GET /api/reports/attendance?from=2026-01&to=2026-11&granularity=month`
-returns attendance grouped by program and calendar period. `reports.read` grants
+returns attendance grouped by program, by class tag and by calendar period. `reports.read` grants
 access to owners, admins and coaches; front desk staff alone and members cannot read
 reports. Responses carry `Cache-Control: no-store`.
 
@@ -41,6 +41,15 @@ with localized client text. Empty buckets have no program rows and zero totals.
 A multi-program visit can appear in several program rows, while overall totals
 count each check-in and each member once. Program names and all attendance reads
 stay inside the gym's forced RLS context.
+
+Each bucket's `tags` list has the same counts by class tag: tag ID and current
+name, ordered by name. A visit counts once under each tag its session links
+(`class_session_tags`, not the template's current tags). A visit without a class,
+or to a class with no tag, counts in a row with null tag ID and name, listed
+last, for display as **No tag**. Empty buckets have no tag rows. A visit with
+several tags appears in several rows, so tag rows can add up to more than the
+totals. The same single statement returns them, as a JSON list on each bucket's
+total row.
 
 ## Members
 

@@ -13,7 +13,7 @@ import { createRegistries } from '../../lib/registries.js';
 import { ReportsPage, ReportsWorkspace, type ReportName } from './page.js';
 import { reportClient, type ReportClient } from './api.js';
 import * as csv from './csv.js';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, membersFixture, otherCoachId, revenueFixture, fixtureId } from './fixtures.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, membersFixture, otherCoachId, otherTagId, revenueFixture, fixtureId } from './fixtures.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function client(): ReportClient {
@@ -106,6 +106,48 @@ describe('report tables and CSV downloads', () => {
     expect((screen.getByLabelText('Program', { exact: true }) as HTMLSelectElement).value).toBe('all');
     expect(service.members).not.toHaveBeenCalled(); expect(service.revenue).not.toHaveBeenCalled();
   });
+  it('breaks attendance down by class tag, filters to one tag and downloads the tag rows without another request', async () => {
+    const downloads: { value: string; filename: string }[] = [];
+    vi.spyOn(csv, 'downloadCsv').mockImplementation((table, filename) => { downloads.push({ value: csv.reportCsv(table), filename }); });
+    const service = client(); mount(service);
+    await screen.findByRole('table');
+    await userEvent.selectOptions(screen.getByLabelText('Program', { exact: true }), fixtureId);
+    await userEvent.selectOptions(screen.getByLabelText('Break down by'), 'tag');
+    expect(screen.queryByLabelText('Program', { exact: true })).toBeNull();
+    const filter = screen.getByLabelText('Class tag', { exact: true });
+    expect(filter).toHaveProperty('value', 'all');
+    expect(within(filter).getAllByRole('option').map(option => option.textContent)).toEqual(['All class tags', '+Tag, "no-gi"', 'Striking', 'No tag']);
+    expect(renderedCells(screen.getByRole('table')).slice(1).map(row => row.slice(-3))).toEqual([
+      ['All class tags', '9', '4'], ['+Tag, "no-gi"', '6', '3'], ['Striking', '4', '2'], ['No tag', '2', '2'], ['All class tags', '0', '0'],
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV: Attendance data' }));
+    expect(downloads.at(-1)!.filename).toMatch(/^attendance-\d{4}-\d{2}-\d{4}-\d{2}-month-tags\.csv$/);
+    const exported = csvCells(downloads.at(-1)!.value, 6);
+    expect(exported[0]!.slice(-3)).toEqual(['Class tag', 'Check-ins', 'Unique members']);
+    expect(exported.slice(1).map(row => row[3])).toEqual(['All class tags', '\'+Tag, "no-gi"', 'Striking', 'No tag', 'All class tags']);
+    await userEvent.selectOptions(filter, otherTagId);
+    expect(renderedCells(screen.getByRole('table')).slice(1).map(row => row.slice(-3))).toEqual([['Striking', '4', '2'], ['Striking', '0', '0']]);
+    await choose('members'); await choose('attendance');
+    expect(screen.getByLabelText('Break down by')).toHaveProperty('value', 'tag');
+    expect(screen.getByLabelText('Class tag', { exact: true })).toHaveProperty('value', otherTagId);
+    expect(service.attendance).toHaveBeenCalledTimes(1);
+    await userEvent.selectOptions(screen.getByLabelText('Break down by'), 'program');
+    expect(screen.getByLabelText('Program', { exact: true })).toHaveProperty('value', 'all');
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV: Attendance data' }));
+    expect(downloads.at(-1)!.filename).toMatch(/^attendance-\d{4}-\d{2}-\d{4}-\d{2}-month\.csv$/);
+    expect(service.attendance).toHaveBeenCalledTimes(1);
+  });
+  it('lists No tag last in the filter when only an earlier period has untagged visits', async () => {
+    const service = client(), counts = { checkIns: 1, uniqueMembers: 1 };
+    const rows = [{ tagId: null, tagName: null, ...counts }, { tagId: otherTagId, tagName: 'Striking', ...counts }];
+    service.attendance = vi.fn(async () => ({ ...attendanceFixture,
+      buckets: attendanceFixture.buckets.map((bucket, index) => ({ ...bucket, tags: [rows[index]!] })) }));
+    mount(service);
+    await screen.findByRole('table');
+    await userEvent.selectOptions(screen.getByLabelText('Break down by'), 'tag');
+    expect(within(screen.getByLabelText('Class tag', { exact: true })).getAllByRole('option').map(option => option.textContent))
+      .toEqual(['All class tags', 'Striking', 'No tag']);
+  });
   it('retains the program filter and fresh queries across every tab switch', async () => {
     const service = client(); mount(service);
     await screen.findByRole('table');
@@ -183,7 +225,7 @@ it('formats report ranges and calendar dates without raw ISO on screen', async (
 });
 it('keeps zero attendance periods visible with an explanation that matches them', async () => {
   const service = client();
-  service.attendance = vi.fn(async () => ({ ...attendanceFixture, buckets: attendanceFixture.buckets.map(bucket => ({ ...bucket, programs: [], totals: { checkIns: 0, uniqueMembers: 0 } })) }));
+  service.attendance = vi.fn(async () => ({ ...attendanceFixture, buckets: attendanceFixture.buckets.map(bucket => ({ ...bucket, programs: [], tags: [], totals: { checkIns: 0, uniqueMembers: 0 } })) }));
   mount(service);
   expect(await screen.findByText('All counts are zero for this selection. The chart and table include each period.')).toBeDefined();
   expect(screen.getByRole('table')).toBeDefined();

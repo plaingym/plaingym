@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture, revenueFixture, fixtureId } from './fixtures.ts';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.ts';
 const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
 const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
 const { build, preview } = webRequire('vite');
@@ -53,7 +53,10 @@ try {
       if (mode === 'error') return route.fulfill({ status: 500, json: { error: { message: 'private database detail' } } });
       const data = structuredClone(report === 'coaching' && role === 'coach' ? coachingOwnFixture : fixtures[report]);
       if (report === 'coaching' && role !== 'coach') data.coaches[1].name = '=Coach ' + 'x'.repeat(160);
-      if (report === 'attendance') data.buckets[0].programs[0].programName = '=Program ' + 'x'.repeat(160);
+      if (report === 'attendance') {
+        data.buckets[0].programs[0].programName = '=Program ' + 'x'.repeat(160);
+        data.buckets[0].tags[0].tagName = '+Tag ' + 'x'.repeat(160);
+      }
       if (report === 'revenue') data.currencies[0].buckets[0].groups[0].name = '@Plan ' + 'x'.repeat(160);
       if (mode === 'empty') { if (report === 'revenue') data.currencies = []; else data.buckets = []; }
       return route.fulfill({ json: { data } });
@@ -72,6 +75,15 @@ try {
     await page.getByLabel('Program', { exact: true }).selectOption(fixtureId); await check('attendance-filter');
     await page.getByLabel('Attendance period').selectOption('week');
     await expect(page.getByLabel('Program', { exact: true })).toHaveValue('all'); await check('attendance-week');
+    await page.getByLabel('Break down by').selectOption('tag');
+    await expect(page.getByRole('table')).toContainText('No tag'); await check('attendance-tags');
+    const tagDownloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download CSV: Attendance data', exact: true }).click();
+    const tagDownload = await tagDownloadEvent;
+    expect(tagDownload.suggestedFilename()).toBe('attendance-2025-12-2026-11-week-tags.csv');
+    expect(await readFile(await tagDownload.path(), 'utf8')).toContain('"\'+Tag ');
+    await page.getByLabel('Class tag', { exact: true }).selectOption(otherTagId);
+    await expect(page.getByRole('table')).not.toContainText('No tag'); await check('attendance-tag-filter');
     for (const name of ['Coaching', 'Members', 'Revenue']) {
       await page.getByRole('tab', { name, exact: true }).click();
       await page.getByRole('table').first().waitFor(); await check(name.toLowerCase());
@@ -103,7 +115,7 @@ try {
     await page.getByText('You do not have permission to view reports.').waitFor(); expect(requested).toEqual([]); await check('front-desk');
     await context.close();
   }
-  console.log('Reports passed at 360px and 1280px: all four views, program filtering, week selection, actual CSV download, empty and error states, coach/front-desk access, overflow, 44px targets and axe.');
+  console.log('Reports passed at 360px and 1280px: all four views, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, 44px targets and axe.');
 } finally {
   clearTimeout(timeout);
   await browser?.close();

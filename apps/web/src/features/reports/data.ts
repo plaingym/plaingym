@@ -48,24 +48,33 @@ export function membersTable(data: MembersReportResponse['data']): ReportTable {
         ratio === null ? text('notAvailable') : percentLabel(ratio, 'en-US', false)];
     }) };
 }
-export const allPrograms = 'all';
-export const unassignedProgram = 'unassigned';
-export const programKey = (programId: string | null) => programId ?? unassignedProgram;
-export function attendanceTable(data: AttendanceReportResponse['data'], selected = allPrograms): ReportTable {
-  const current = currentPeriod(data.buckets);
-  const selectedName = data.buckets.flatMap(bucket => bucket.programs).find(program => programKey(program.programId) === selected)?.programName ?? text('unassigned');
-  const keys = ['start', 'end', 'periodStatus', 'program', ...attendanceCounts];
-  return { dateColumns: [0, 1], columns: keys.map(key => text(key)), textColumns: [keys.indexOf('program')], countColumns: countColumns(keys, attendanceCounts),
+export type AttendanceBreakdown = 'program' | 'tag';
+/** The message keys of each attendance breakdown: its column, its total row and its row for visits without one. */
+export const breakdownKeys = {
+  program: { column: 'program', all: 'allPrograms', none: 'unassigned', help: 'attendanceHelp' },
+  tag: { column: 'classTag', all: 'allTags', none: 'untagged', help: 'attendanceTagHelp' },
+} as const satisfies Record<AttendanceBreakdown, Record<string, string>>;
+export const allRows = 'all';
+export const unassignedRow = 'unassigned';
+export const rowKey = (id: string | null) => id ?? unassignedRow;
+/** A period's rows in one breakdown, each with its selection key and displayed name. */
+export function attendanceRows(bucket: AttendanceReportResponse['data']['buckets'][number], breakdown: AttendanceBreakdown) {
+  const rows = breakdown === 'program'
+    ? bucket.programs.map(({ programId, programName, ...counts }) => ({ id: programId, name: programName, ...counts }))
+    : bucket.tags.map(({ tagId, tagName, ...counts }) => ({ id: tagId, name: tagName, ...counts }));
+  return rows.map(row => ({ ...row, key: rowKey(row.id), name: row.name ?? text(breakdownKeys[breakdown].none) }));
+}
+export function attendanceTable(data: AttendanceReportResponse['data'], selected: string = allRows, breakdown: AttendanceBreakdown = 'program'): ReportTable {
+  const current = currentPeriod(data.buckets), messages = breakdownKeys[breakdown];
+  const selectedName = data.buckets.flatMap(bucket => attendanceRows(bucket, breakdown)).find(row => row.key === selected)?.name ?? text(messages.none);
+  const keys = ['start', 'end', 'periodStatus', messages.column, ...attendanceCounts];
+  return { dateColumns: [0, 1], columns: keys.map(key => text(key)), textColumns: [keys.indexOf(messages.column)], countColumns: countColumns(keys, attendanceCounts),
     rows: data.buckets.flatMap(bucket => {
       const row = (name: string, counts: Record<typeof attendanceCounts[number], number>) =>
         [...period(bucket, current), name, ...attendanceCounts.map(key => String(counts[key]))];
-      const programs = bucket.programs.filter(program => selected === allPrograms || programKey(program.programId) === selected);
-      if (selected !== allPrograms) {
-        const counts = programs[0];
-        return [row(selectedName, { checkIns: counts?.checkIns ?? 0, uniqueMembers: counts?.uniqueMembers ?? 0 })];
-      }
-      return [row(text('allPrograms'), bucket.totals),
-        ...programs.map(program => row(program.programName ?? text('unassigned'), program))];
+      const rows = attendanceRows(bucket, breakdown);
+      if (selected !== allRows) return [row(selectedName, rows.find(item => item.key === selected) ?? { checkIns: 0, uniqueMembers: 0 })];
+      return [row(text(messages.all), bucket.totals), ...rows.map(item => row(item.name, item))];
     }) };
 }
 /** Every coach: a row per month and coach. Own scope: a row per month, without the coach column. */

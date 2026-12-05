@@ -29,6 +29,19 @@ describe('reports contracts', () => {
       permission: { kind: 'staff', capability: 'reports.revenue' } });
     expect(attendanceReportResponseSchema.safeParse({ data: { ...range, granularity: 'month', timezone: 'UTC', buckets: [] } }).success).toBe(true);
   });
+  it('gives every attendance period a tag list beside its programs, with nullable IDs and names', () => {
+    const counts = { checkIns: 2, uniqueMembers: 1 }, id = '0190f5f0-0000-7000-8000-000000000001';
+    const period = { startDate: '2026-10-01', endDate: '2026-11-01', startsAt: '2026-10-01T04:00:00.000Z',
+      endsAt: '2026-11-01T04:00:00.000Z', partial: false, inProgress: false, programs: [], totals: counts };
+    const answer = (bucket: object) => ({ data: { from: '2026-10', to: '2026-10', granularity: 'month', timezone: 'UTC', buckets: [bucket] } });
+    const tags = [{ tagId: id, tagName: 'Striking', ...counts }, { tagId: null, tagName: null, ...counts }];
+    expect(attendanceReportResponseSchema.safeParse(answer({ ...period, tags })).success).toBe(true);
+    expect(attendanceReportResponseSchema.safeParse(answer({ ...period, tags: [] })).success).toBe(true);
+    expect(attendanceReportResponseSchema.safeParse(answer(period)).success).toBe(false);
+    for (const row of [{ programId: id, tagName: 'Striking', ...counts }, { tagId: id, ...counts },
+      { tagId: id, tagName: 'Striking', checkIns: -1, uniqueMembers: 1 }])
+      expect(attendanceReportResponseSchema.safeParse(answer({ ...period, tags: [row] })).success).toBe(false);
+  });
   it('serves the coaching report at reports.read with the month range and both scopes', () => {
     const range = { from: '2026-10', to: '2026-11' }, id = '0190f5f0-0000-7000-8000-000000000001';
     expect(reportsContracts.coaching).toMatchObject({ method: 'get', path: '/api/reports/coaching',
