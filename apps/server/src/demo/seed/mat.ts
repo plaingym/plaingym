@@ -124,6 +124,8 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     // Members train by their class's track, not its programs, so they attend the same classes in every flavour.
     const trackOf = new Map(flavour.templates.map((item) => [item.name, item.track]));
     const past = sessions.filter((row) => trackOf.has(row.name) && row.status === 'scheduled' && Date.parse(row.startsAt) < now.getTime());
+    // A class in two programs counts toward the grades of both.
+    const twoPrograms = new Set(flavour.templates.filter((item) => (item.programs?.length ?? 0) > 1).map((item) => item.name));
     await inBatches(roster, async ({ name, profile, member }) => {
       // Each visit is recorded at its check-in time, so attendance rows and audits carry history dates.
       const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at });
@@ -136,7 +138,18 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
         const index = Math.floor((now.getTime() - Date.parse(row.startsAt)) / week);
         weeks.set(index, [...weeks.get(index) ?? [], row]);
       }
-      const visits = [...weeks.values()].flatMap((rows) => rows.sort((a, b) => hash(name + a.startsAt + a.name) - hash(name + b.startsAt + b.name)).slice(0, profile.perWeek));
+      // A member visits a class in two programs fewer times than a first grade asks for, another class taking its place,
+      // so the same members are ready for promotion on whatever date the gym is seeded.
+      let spare = (flavour.criteria?.[profile.track].classes ?? 0) - 1;
+      const visits = [...weeks.values()].flatMap((rows) => {
+        const picked: ClassSession[] = [];
+        for (const row of rows.sort((a, b) => hash(name + a.startsAt + a.name) - hash(name + b.startsAt + b.name))) {
+          if (picked.length === profile.perWeek) break;
+          if (twoPrograms.has(row.name) && spare-- <= 0) continue;
+          picked.push(row);
+        }
+        return picked;
+      });
       if (profile.openMat) visits.push(...past.filter((item) => open(item) && item.kind === 'open_mat'));
       for (const session of visits) {
         const seed = hash(name + session.startsAt + session.name);

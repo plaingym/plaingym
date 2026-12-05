@@ -405,7 +405,8 @@ the same in every flavour.
 A class belongs to its track's program unless its template names others (`programs`). Outside `bjj`, the adult
 beginners' class (**Fundamentals**, or **Foundations**) is in the pack's fundamentals program; in a flavour with ranks
 it is in the adult program too, so its visits count toward those grades. Sample members train by the class's track, and
-the one-click student, past the beginners' class, neither visits nor books it.
+the one-click student, past the beginners' class, neither visits nor books it. A class in two programs counts in both,
+so a sample member visits it fewer times than a first grade asks for, another class of the week taking its place.
 
 `judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks, with the
 pack's fundamentals program for the children, and the same members are ready for promotion as in `bjj`. Every flavour

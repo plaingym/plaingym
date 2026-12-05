@@ -33,6 +33,8 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
   const adultClasses = new Set(flavour.templates.filter((item) => item.track === 'adult' && item.kind === 'class').map((item) => item.name));
   expect(adultClasses.has(flavour.cancelledClass), flavour.cancelledClass).toBe(true);
   expect(adultClasses.has(flavour.student.waitlistClass), flavour.student.waitlistClass).toBe(true);
+  // The student books no class that names its own programs, so it can't be the one they wait for.
+  expect(flavour.templates.filter((item) => item.programs).map((item) => item.name)).not.toContain(flavour.student.waitlistClass);
   expect(flavour.templates.some((item) => item.kind === 'open_mat')).toBe(true);
   for (const cover of flavour.covers)
     expect(flavour.templates.some((item) => item.name === cover.name && item.coach === cover.coach), `${cover.name} by ${cover.coach}`).toBe(true);
