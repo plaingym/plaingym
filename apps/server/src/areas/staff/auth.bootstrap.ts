@@ -3,6 +3,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { displaySettings, forGym, householdUsers, members, staffProfiles } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { shellContracts, type ShellBootstrap } from '@plaingym/shared/contracts';
+import { createOwnLanguageReader, preferSavedLanguage, type OwnLanguage } from '../../core/language.js';
 import { route } from '../../core/registry.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { requestSession } from '../../infra/auth/middleware.js';
@@ -21,9 +22,11 @@ export function createAuthBootstrapRoutes(options: {
   scope?: typeof forGym;
   settings?: Pick<ReturnType<typeof createSettingsService>, 'get'>;
   login?: LoginMethods;
+  ownLanguage?: OwnLanguage;
 } = {}) {
   const scope = options.scope ?? forGym;
   const settings = options.settings ?? createSettingsService();
+  const ownLanguage = options.ownLanguage ?? createOwnLanguageReader(scope);
   const contract = shellContracts.bootstrap;
   return [route({
     method: contract.method, path: contract.path, permission: contract.permission,
@@ -31,10 +34,13 @@ export function createAuthBootstrapRoutes(options: {
   }, async (context) => {
     const { gym, principal, language } = context.get('context');
     const details = await settings.get(gym.gymId);
-    let session: ShellBootstrap['session'] = null, leaderboardEnabled: boolean | undefined;
+    let session: ShellBootstrap['session'] = null, leaderboardEnabled: boolean | undefined, shown = language;
     if (principal.kind === 'staff' || principal.kind === 'member') {
       const principalGym = principal.kind === 'staff' ? principal.gymId : principal.scope.gymId;
       if (principalGym !== gym.gymId) throw new AppError('forbidden', 'Authentication gym mismatch');
+      // The first read of a signed-in page, the admin's or the portal's: a language saved for the login wins over a
+      // switcher choice left in the browser, such as the sign-in page's.
+      shown = (await preferSavedLanguage(context, { ownLanguage }))?.language ?? language;
       // The auth service decides what the login may be called here: in `multi` mode its own name is another gym's to set.
       const loginName = requestSession(context.req.raw)?.userName;
       session = await scope(gym.gymId, async (tx) => {
@@ -62,10 +68,11 @@ export function createAuthBootstrapRoutes(options: {
     context.header('Vary', 'Cookie');
     return context.json({ data: { gym: { id: gym.gymId, name: details.name, timezone: gym.timezone, currency: details.currency, enabledModules: [...gym.enabledModules].sort(),
       ...(details.address.country ? { country: details.address.country } : {}), ...(leaderboardEnabled === undefined ? {} : { leaderboardEnabled }),
-      // The language middleware's answer for this request, and the gym's own language (the kiosk's) and country.
+      // The language of the page: the language middleware's answer for this request, or the saved one that replaced the
+      // browser's choice above. Beside it the gym's own language (the kiosk's) and country.
       ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}),
       // Only a gym that turned the switcher off says so; absent reads as on.
       ...(gym.languageSwitcher === false ? { languageSwitcher: false } : {}) },
-      ...(language ? { language } : {}), session, login } }, 200);
+      ...(shown ? { language: shown } : {}), session, login } }, 200);
   })];
 }

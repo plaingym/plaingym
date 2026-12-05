@@ -11,6 +11,7 @@
   "machineTranslated": "Os idiomas além do inglês são traduzidos automaticamente e podem ter erros. Qualquer pessoa pode corrigi-los:",
   "guide": "leia o guia de tradução",
   "currencyLocked": "A moeda não pode mudar depois que existem registros de cobrança, então nada foi salvo. Mantenha a moeda atual para salvar o resto.",
+  "unlisted": "O app não tem mais o idioma {language}. Escolha outro para salvar estas configurações.",
   "noCountry": "Nenhum país encontrado. Tente o nome em inglês ou o código de duas letras.",
   "typeCountry": "Digite o nome do seu país."
 }

@@ -22,10 +22,12 @@ language and billing currency, each changeable before saving), its language, the
 billing currency (it can't change once billing records exist) and **Let visitors
 and members choose their language** (on by default). A language or country change
 reloads the page in the new language and formats, unless a language of your own
-wins (a `?lang=` link's cookie, or one set on your staff profile). Languages other than English are
+wins (one set on your staff profile, or with none set there a language chosen in
+this browser). Languages other than English are
 machine translated; the panel links the translation guide (`locales/README.md`). A
 gym without a country (one from before languages, or one created without the
-wizard) keeps English formats, and its dashboard shows **Choose your country** to
+wizard) keeps English formats, can save the rest of the panel without choosing
+one, and its dashboard shows **Choose your country** to
 those who can change it until one is saved.
 
 `deploy/compose.yaml` has no `env_file`: the app container gets only the variables

@@ -10,6 +10,7 @@ import { AppError, errorResponse } from '@plaingym/shared';
 import { shellBootstrapResponseSchema } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
+import { createLanguageMiddleware } from '../../core/language.js';
 import { createAuthService } from '../../infra/auth/service.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { sessionMiddleware } from '../../infra/auth/middleware.js';
@@ -64,8 +65,8 @@ function counting(reads: unknown[]): typeof forGym {
     },
   })));
 }
-type Options = { tenancy: 'single' | 'multi'; principal?: (userId: string, gymId: string) => Principal; reads?: unknown[]; session?: boolean };
-function routeApp(f: Fixture, { tenancy, principal, reads = [], session = true }: Options) {
+type Options = { tenancy: 'single' | 'multi'; principal?: (userId: string, gymId: string) => Principal; reads?: unknown[]; session?: boolean; language?: boolean };
+function routeApp(f: Fixture, { tenancy, principal, reads = [], session = true, language = false }: Options) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.onError((error, context) => context.json(errorResponse(error, 'test'), error instanceof AppError ? error.status : 500));
   const gymOf = (url: string) => Object.entries(f.origins).find(([, origin]) => new URL(url).origin === origin)![0];
@@ -80,6 +81,7 @@ function routeApp(f: Fixture, { tenancy, principal, reads = [], session = true }
     context.set('context', { ...context.get('context'), principal: { kind: 'staff', gymId: gymOf(context.req.url), userId: f.user.id, roles: ['coach'] } });
     await next();
   });
+  if (language) app.use('*', createLanguageMiddleware());
   for (const route of createAuthBootstrapRoutes({ scope: counting(reads), login: () => ({ password: true, magicLink: false }) })) route.mount(app, authorize);
   return app;
 }
@@ -120,6 +122,39 @@ describe('bootstrap leaderboard switch', () => {
     expect((await bootstrapGym(app, f, f.gymId)).leaderboardEnabled).toBe(true);
     const anonymous = await app.request(f.origins[f.gymId] + '/api/auth/bootstrap');
     expect(shellBootstrapResponseSchema.parse(await anonymous.json()).data.gym).not.toHaveProperty('leaderboardEnabled');
+  });
+});
+
+describe('bootstrap language after sign-in', () => {
+  /** The bootstrap of a signed-in browser that also holds `cookies`: the page's language and the cookies it expires. */
+  async function read(app: ReturnType<typeof routeApp>, f: Fixture, cookies: string, query = '') {
+    const response = await app.request(f.origins[f.gymId] + '/api/auth/bootstrap' + query, { headers: { cookie: await f.signIn(f.gymId) + '; ' + cookies } });
+    expect(response.status).toBe(200);
+    return { language: shellBootstrapResponseSchema.parse(await response.json()).data.language,
+      expired: response.headers.getSetCookie().filter(cookie => /Max-Age=0/.test(cookie)).map(cookie => cookie.split('=')[0]) };
+  }
+
+  it('shows a staff login\'s saved language over another choice left by the sign-in page, and expires that choice', async () => {
+    const f = await fixture();
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'coach' });
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, language: 'pt-BR' });
+    const app = routeApp(f, { tenancy: 'single', language: true });
+    expect(await read(app, f, 'lang=en; lang_choice=en')).toEqual({ language: 'pt-BR', expired: ['lang', 'lang_choice'] });
+    // A page asked for with ?lang= keeps that language and its cookie.
+    expect(await read(app, f, 'lang=en', '?lang=en')).toEqual({ language: 'en', expired: [] });
+  });
+  it('shows a member login\'s saved language the same way', async () => {
+    const f = await fixture();
+    const household = await factory('households', f.gymId);
+    const member = await factory('members', f.gymId, { householdId: household.id, language: 'pt-BR' });
+    await factory('householdUsers', f.gymId, { userId: f.user.id, householdId: household.id, memberId: member.id, scope: 'member' });
+    const app = routeApp(f, { tenancy: 'single', language: true, principal: memberOf(f.gymId, household.id, member.id) });
+    expect(await read(app, f, 'lang=en')).toEqual({ language: 'pt-BR', expired: ['lang'] });
+  });
+  it('keeps the choice of a login with none saved', async () => {
+    const f = await fixture();
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'coach' });
+    expect(await read(routeApp(f, { tenancy: 'single', language: true }), f, 'lang=pt-BR; lang_choice=pt-BR')).toEqual({ language: 'pt-BR', expired: [] });
   });
 });
 

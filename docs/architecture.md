@@ -129,8 +129,15 @@ language, country and currency on the setup wizard's first screen (saved with th
 language in the portal and the payer each child's (`PUT /api/portal/members/{memberId}/language`, the leaderboard's
 manage rule), staff set any member's through the member update, and each staff user sets their own for the admin
 (`PUT /api/account/language`, on their staff profile). Saving one's own language expires the `lang` cookie, so the
-saved language applies from the next page; an adult member who signs in with none saved keeps the cookie's language as
-their own (`areas/portal/household.md`).
+saved language applies from the next page.
+
+**After sign-in**, a saved language wins over a choice left in the browser (`preferSavedLanguage`): the shell bootstrap
+(`GET /api/auth/bootstrap`, the first read of the admin and the portal) and the portal's context read expire the `lang`
+cookie of a login that has a listed language saved, and the bootstrap answers in that language; a request asking with
+`?lang=` keeps what it asked for. Someone with none saved keeps the browser's choice. A choice made with the sign-in
+page's switcher, which the page marks in a `lang_choice` cookie for an hour, becomes an adult member's own language at
+the portal's context read (`areas/portal/household.md`); a `?lang=` link alone saves nothing. A page shows the one
+language it loaded, so a password sign-in answered in another one loads its destination as a new page.
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else

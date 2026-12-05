@@ -19,8 +19,21 @@ export function useGymLanguage() {
 }
 
 /**
+ * A select's options for a language: each shipped pack in its own name, after the stored tag when no pack has it, named
+ * by that tag, so the select never shows another language in its place. That option has no `lang`: its text is the tag
+ * itself, and a stored tag need not name a language a browser knows.
+ */
+export function LanguageOptions({ stored }: { stored: string | null | undefined }) {
+  const unlisted = stored && !languagePacks.some(pack => pack.tag === stored) ? stored : undefined;
+  return <>
+    {unlisted && <option value={unlisted}>{unlisted}</option>}
+    {languagePacks.map(pack => <option key={pack.tag} value={pack.tag} lang={pack.tag}>{pack.name}</option>)}
+  </>;
+}
+
+/**
  * The language choices: the gym's default, naming its language (null, so the person follows the gym if it changes), then
- * each shipped pack in its own name. A visitor's switcher leaves the gym's default out: a visitor has nothing saved to clear.
+ * `LanguageOptions`. A visitor's switcher leaves the gym's default out: a visitor has nothing saved to clear.
  */
 export function LanguageSelect({ label, value, onChange, disabled = false, hint, gymDefault = true }: {
   label: string; value: string | null; onChange(language: string | null): void; disabled?: boolean; hint?: ReactNode; gymDefault?: boolean;
@@ -31,7 +44,7 @@ export function LanguageSelect({ label, value, onChange, disabled = false, hint,
     <Select id={id} value={value ?? ''} disabled={disabled} aria-describedby={hint ? hintId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       {gymDefault && <option value="">{text('gymDefault', { language: languageName(gymLanguage) })}</option>}
-      {languagePacks.map(pack => <option key={pack.tag} value={pack.tag} lang={pack.tag}>{pack.name}</option>)}
+      <LanguageOptions stored={value} />
     </Select>
     {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}
   </div>;
@@ -69,14 +82,46 @@ export function LanguageSaveStatus({ pending, failed }: { pending: boolean; fail
 }
 
 /**
- * A visitor's switcher (signed out, or a login with no member of its own): the page reloads in the chosen language, which
- * the server keeps in the browser's `lang` cookie. Hidden while the gym has the switcher off.
+ * Marks a choice made with the sign-in page's switcher, for an hour, beside the `lang` cookie the server keeps from
+ * `?lang=`: only a marked choice is saved as a member's own after sign-in (the server's `signInChoiceCookie`). The server
+ * reads the `__Host-` name on an HTTPS install and the plain one in development, so both are written; a browser on plain
+ * HTTP refuses the first.
  */
-export function VisitorLanguageChoice({ location }: { location?: PageLocation & Pick<Location, 'assign' | 'reload'> | undefined }) {
+function markSignInChoice(language: string) {
+  const mark = 'lang_choice=' + encodeURIComponent(language) + '; Path=/; Max-Age=3600; SameSite=Lax';
+  document.cookie = mark;
+  document.cookie = '__Host-' + mark + '; Secure';
+}
+
+/**
+ * A visitor's switcher (signed out, or a login with no member of its own): the page reloads in the chosen language, which
+ * the server keeps in the browser's `lang` cookie. `signIn` is the sign-in page's, whose choice is marked as one to keep
+ * after signing in. Hidden while the gym has the switcher off.
+ */
+export function VisitorLanguageChoice({ location, signIn = false }: {
+  location?: PageLocation & Pick<Location, 'assign' | 'reload'> | undefined; signIn?: boolean;
+}) {
   const { switcher } = useGymLanguage(), [leaving, setLeaving] = useState(false);
   if (!switcher) return null;
   return <LanguageSelect label={text('label')} value={pageLanguage()} gymDefault={false} disabled={leaving}
-    onChange={language => { if (!language || language === pageLanguage()) return; setLeaving(true); reloadInto(language, location); }} />;
+    onChange={language => {
+      if (!language || language === pageLanguage()) return;
+      setLeaving(true);
+      if (signIn) markSignInChoice(language);
+      reloadInto(language, location);
+    }} />;
+}
+
+/**
+ * After a sign-in that stayed in this page: a page shows the one language it loaded, so when the signed-in reads answer
+ * in another (`answered`, such as the login's saved language), `destination` is loaded as a page of its own, in place of
+ * this one. Returns whether it was.
+ */
+export function openInAnsweredLanguage(answered: string | undefined, destination: string,
+  location: Pick<Location, 'replace'> = window.location): boolean {
+  if (!answered || answered === pageLanguage()) return false;
+  location.replace(destination);
+  return true;
 }
 
 const defaultClient = createAccountClient();

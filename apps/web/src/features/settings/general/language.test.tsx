@@ -20,7 +20,10 @@ const upgraded: GymSettings = { id: id(1), name: 'Gym', slug: 'gym', timezone: '
   websiteEnabled: false, existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false,
   billingEnabled: false, bankDebitsEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, retryDays: [3, 7], dropInChargeTypeId: null,
   language: 'en', region: null, languageSwitcher: true, revision: 3, createdAt: '2026-10-26T12:00:00Z', updatedAt: '2026-10-26T12:00:00Z' };
-const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
+const reply = (status: number, data?: unknown, error?: unknown) => ({ response: { ok: status < 300, status }, data, error });
+/** A 409's body, as the server answers a refused currency change or a stale revision. */
+const conflictBody = (message: string) => ({ error: { code: 'conflict', message }, requestId: 'test' });
+const locked = conflictBody('Currency cannot change after billing records exist');
 let gym: GymSettings;
 async function panel(stored: GymSettings) {
   gym = stored;
@@ -78,12 +81,53 @@ describe('Settings → General → Language and region', () => {
   it('shows the refusal of a currency change once billing records exist, and keeps what was typed', async () => {
     const form = await panel({ ...upgraded, region: 'US' });
     // The server refuses the currency at the gym's current revision, so the reload finds the gym unchanged.
-    client.PATCH.mockResolvedValue(reply(409));
+    client.PATCH.mockResolvedValue(reply(409, undefined, locked));
     await pick(form, 'BR', 'Brazil (Brasil)');
     await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/currency can't change once billing records exist/);
     expect(reloadPage).not.toHaveBeenCalled();
     expect(form.getByLabelText('Billing currency')).toHaveProperty('value', 'BRL');
+  });
+  it('saves only the currency of a gym with no country, sending none', async () => {
+    const form = await panel(upgraded);
+    await userEvent.clear(form.getByLabelText('Billing currency')); await userEvent.type(form.getByLabelText('Billing currency'), 'cad');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Changes saved.')).toBeDefined();
+    expect(sent()).toEqual([['/api/settings/language', { revision: 3, language: 'en', region: null, currency: 'CAD', languageSwitcher: true }]]);
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it('holds back a country name typed without picking it, with and without a country to start from', async () => {
+    for (const region of [null, 'CA']) {
+      const form = await panel({ ...upgraded, region });
+      const search = form.getByRole('combobox', { name: 'Country' }) as HTMLInputElement;
+      await userEvent.clear(search); await userEvent.type(search, 'braz');
+      await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+      expect(search.validity.valid).toBe(false);
+      expect(sent()).toEqual([]);
+      cleanup();
+    }
+  });
+  it('shows a stored language no pack has, and saves only once another is chosen', async () => {
+    const form = await panel({ ...upgraded, region: 'US', language: 'xx-YY' });
+    const select = form.getByLabelText('Language') as HTMLSelectElement;
+    expect([select.value, select.selectedOptions[0]!.text]).toEqual(['xx-YY', 'xx-YY']);
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The app no longer has the language xx-YY. Choose another to save these settings.');
+    expect(sent()).toEqual([]);
+    expect(select.value).toBe('xx-YY');
+    await userEvent.selectOptions(select, 'en');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+    expect(sent()).toEqual([['/api/settings/language', { revision: 3, language: 'en', region: 'US', currency: 'USD', languageSwitcher: true }]]);
+  });
+  it('doesn\'t blame the currency for a stale save whose reload failed', async () => {
+    const form = await panel({ ...upgraded, region: 'US' });
+    client.GET.mockResolvedValue(reply(500));
+    client.PATCH.mockResolvedValue(reply(409, undefined, conflictBody('The record changed since it was read')));
+    await userEvent.clear(form.getByLabelText('Billing currency')); await userEvent.type(form.getByLabelText('Billing currency'), 'cad');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent).join(' ')).toMatch(/Something changed elsewhere/));
+    expect(document.body.textContent).not.toMatch(/currency can't change/);
   });
   it('says the settings changed elsewhere when the revision is stale', async () => {
     const form = await panel({ ...upgraded, region: 'US' });

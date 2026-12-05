@@ -685,12 +685,17 @@ the person's own.
 * **Restore safety.** Restore turns billing, member emails and member texts off and holds backup
   pruning until an owner explicitly confirms the old server is gone. The backup
   request action is for owners/admins; releasing pruning is owner-only and audited.
-* **Cookies.** Every cookie the app sets is HttpOnly, SameSite=Lax and host-only (no
-  `Domain`). In production, which serves only HTTPS, each name also carries the
+* **Cookies.** Every cookie the app sets is SameSite=Lax and host-only (no
+  `Domain`), and every cookie the server sets is HttpOnly. The one a page's script
+  writes is `lang_choice`: the language the sign-in page's switcher chose, for an
+  hour, beside the server's `lang` cookie. It holds only a language tag and
+  grants nothing; it lets that choice, and no other, be saved as a member's own.
+  In production, which serves only HTTPS, each name also carries the
   `__Host-` prefix: the session and other sign-in cookies are `__Host-better-auth.<name>`,
   the signed-link Checkout receipt `__Host-plaingym_link_checkout`, the pending join
-  `__Host-plaingym_join`, and the public private lesson page's booking `__Host-plaingym_privates`
-  and visitor `__Host-plaingym_privates_visitor`, all `Secure` at `Path=/`. Browsers accept a `__Host-` cookie
+  `__Host-plaingym_join`, the public private lesson page's booking `__Host-plaingym_privates`
+  and visitor `__Host-plaingym_privates_visitor`, and the language choice `__Host-lang` and
+  `__Host-lang_choice`, all `Secure` at `Path=/`. Browsers accept a `__Host-` cookie
   only from the host itself, so a page on another hostname under the same parent
   domain can't set one that this gym's site then receives (cookie tossing). In
   production no cookie is read under any other name, in either tenancy mode:

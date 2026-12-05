@@ -85,6 +85,9 @@ for (const width of [360, 1280]) {
     await info.attach('sign-in-language-en-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     await language.selectOption('pt-BR');
     await expect(page).toHaveURL(/\/login\?lang=pt-BR$/);
+    // The sign-in page's choice is marked as one to keep after signing in, under both names on an HTTPS install.
+    expect((await page.context().cookies()).filter(cookie => cookie.name.endsWith('lang_choice'))
+      .map(cookie => [cookie.name, cookie.value, cookie.secure]).sort()).toEqual([['__Host-lang_choice', 'pt-BR', true], ['lang_choice', 'pt-BR', false]]);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
     await expect(page.getByText('Entre na sua academia')).toBeVisible();
     await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('pt-BR');
@@ -95,6 +98,27 @@ for (const width of [360, 1280]) {
     await page.goto(gymOrigin + '/login');
     await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Language', { exact: true })).toHaveCount(0);
+  });
+
+  test(`a password sign-in answered in a saved language opens the admin in it at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    let signedIn = false;
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+      if (path === '/api/auth/sign-in/email') { signedIn = true; return route.fulfill({ json: {} }); }
+      if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: gym(), language: signedIn ? 'pt-BR' : 'en',
+        session: signedIn ? { userId, displayName: 'Owner', roles: ['owner'], member: false } : null, login: { password: true, magicLink: false } } } });
+      return route.fulfill(notFound);
+    });
+    await page.goto(gymOrigin + '/login');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await page.getByLabel('Email address').fill('owner@example.invalid');
+    await page.getByLabel('Password', { exact: true }).fill('a-password-123');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await info.attach('admin-after-sign-in-pt-BR-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
   });
 
   test(`a staff user chooses their own admin language at ${width}px`, async ({ page }, info) => {

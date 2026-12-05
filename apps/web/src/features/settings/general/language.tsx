@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { countries, languagePacks, listedLanguage } from '@plaingym/shared';
+import { countries, languagePacks } from '@plaingym/shared';
 import type { GymSettings } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../../app/context.js';
 import { CountrySearch } from '../../../components/country-search.js';
@@ -16,18 +16,23 @@ type PackTag = NonNullable<paths['/api/settings/language']['patch']['requestBody
 import { countryDefaults } from '../../../lib/countries.js';
 import { t } from '../../../lib/i18n.js';
 import { reloadPage } from '../../../lib/reload.js';
+import { LanguageOptions } from '../../account/language.js';
 import { SaveTimeoutError, useGymSettings } from '../gym-settings.js';
 
 const say = (key: string, values?: Record<string, string>) => t('settings/language:' + key, values);
 const common = (key: string) => t('settings/settings:' + key);
 /** The repository's guide to fixing and adding translations. */
 export const translationGuideUrl = 'https://github.com/plaingym/plaingym/blob/main/locales/README.md';
+/** The server's refusal of a currency change once billing records exist; every other conflict is about the revision. */
+const currencyRefusal = 'Currency cannot change after billing records exist';
+const refusedCurrency = (body: unknown) => (body as { error?: { message?: unknown } } | undefined)?.error?.message === currencyRefusal;
 
 /**
  * Settings → General → Language and region: the gym's country (which fills its language and currency, each changeable
  * before saving), its language, its billing currency (refused once billing records exist) and whether visitors and
  * members may choose their own language. All four save together at the gym's revision; a language or country change
- * reloads the page so it shows the new language and formats.
+ * reloads the page so it shows the new language and formats. A gym without a country can save the rest without choosing
+ * one. A stored language that no pack has stays shown, and the panel asks for another before it saves.
  */
 export function LanguageRegionForm() {
   const gym = useGymSettings();
@@ -44,7 +49,7 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
 }) {
   const cache = useQueryClient(), gym = useGymSettings(), id = useId();
   const [region, setRegion] = useState(settings.region ?? '');
-  const [language, setLanguage] = useState(listedLanguage(settings.language) ?? 'en');
+  const [language, setLanguage] = useState(settings.language ?? 'en');
   const [currency, setCurrency] = useState(settings.currency);
   const [proposedUsd, setProposedUsd] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,13 +61,16 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
   };
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!region) return;
+    // A gym that has a country keeps one; one without saves the rest as it is.
+    if (!region && settings.region) return;
+    // The server takes only a shipped pack's tag, and saving never swaps a stored language for another by itself.
+    if (!languagePacks.some((pack) => pack.tag === language)) { setMessage(say('unlisted', { language })); return; }
     const form = new FormData(event.currentTarget), wanted = currency.trim().toUpperCase();
     setBusy(true); setMessage('');
     try {
       const result = await gym.save((revision, signal) => api.PATCH('/api/settings/language', { signal, body: {
-        revision, language: language as PackTag, region, currency: wanted, languageSwitcher: form.has('languageSwitcher') } }));
-      if (result.status === 409 && !result.moved && !result.refused && wanted !== settings.currency) { setMessage(say('currencyLocked')); return; }
+        revision, language: language as PackTag, region: region || null, currency: wanted, languageSwitcher: form.has('languageSwitcher') } }));
+      if (result.status === 409 && !result.moved && refusedCurrency(result.error)) { setMessage(say('currencyLocked')); return; }
       if (result.status >= 300) { setMessage(common(result.status === 409 ? (result.moved ? 'conflict' : 'conflictKept') : 'error')); return; }
       // The page loads one language and its formats: a new language or country shows once it starts again.
       if (result.settings.language !== settings.language || result.settings.region !== settings.region) { reloadPage(); return; }
@@ -77,11 +85,11 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
     <p className="text-sm text-muted-foreground">{say('help')}</p>
     {message}
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
-      <div className="min-w-0 sm:col-span-2"><CountrySearch label={say('country')} value={region} onChange={choose} required disabled={busy} /></div>
+      <div className="min-w-0 sm:col-span-2"><CountrySearch label={say('country')} value={region} onChange={choose} required={!!settings.region} disabled={busy} /></div>
       <div className="grid min-w-0 gap-2">
         <Label htmlFor={id + '-language'}>{say('language')}</Label>
         <Select id={id + '-language'} value={language} onChange={(event) => setLanguage(event.target.value)}>
-          {languagePacks.map((pack) => <option key={pack.tag} value={pack.tag} lang={pack.tag}>{pack.name}</option>)}
+          <LanguageOptions stored={settings.language} />
         </Select>
       </div>
       <div className="grid min-w-0 gap-2">

@@ -133,34 +133,59 @@ describe('a member\'s own language in the portal', () => {
 });
 
 describe('a visitor\'s language at sign-in', () => {
-  const context = (server: ReturnType<typeof app>, cookie?: string) => server.request('/api/portal/context', { headers: cookie ? { cookie } : {} });
+  const context = (server: ReturnType<typeof app>, cookie?: string, query = '') =>
+    server.request('/api/portal/context' + query, { headers: cookie ? { cookie } : {} });
+  /** What the browser holds after the sign-in page's switcher: the choice and the mark beside it. */
+  const switched = (tag: string) => `lang=${tag}; lang_choice=${tag}`;
 
-  it('saves the switcher\'s choice as the member\'s own when they have none, once, and clears the cookie', async () => {
+  it('saves the sign-in switcher\'s choice as the member\'s own when they have none, once, and clears the cookie', async () => {
     const f = await portalFixture(factory), adult = app(f, adultPrincipal(f));
-    const first = await context(adult, 'lang=pt-BR');
+    const first = await context(adult, switched('pt-BR'));
     expect(first.status).toBe(200);
     expect(clearsCookie(first)).toBe(true);
     expect(await language(f.gymId, f.adult.id)).toBe('pt-BR');
     expect((await languageAudits(f.gymId, f.adult.id)).map(row => [row.actorUserId, row.after])).toEqual([[f.adultUser.id, { language: 'pt-BR', changeSource: 'sign_in' }]]);
-    // A saved language stays: a later visit with another choice doesn't overwrite it.
-    const later = await context(adult, 'lang=en');
-    expect(clearsCookie(later)).toBe(false);
+    // A saved language wins over a later choice left in the browser: it stays saved, and the choice is cleared.
+    const later = await context(adult, switched('en'));
+    expect(clearsCookie(later)).toBe(true);
     expect(await language(f.gymId, f.adult.id)).toBe('pt-BR');
     expect(await languageAudits(f.gymId, f.adult.id)).toHaveLength(1);
+  });
+
+  it('saves nothing for a plain ?lang= visit, and keeps its cookie', async () => {
+    const f = await portalFixture(factory), adult = app(f, adultPrincipal(f));
+    const visit = await context(adult, undefined, '?lang=pt-BR');
+    expect(visit.headers.get('set-cookie')).toMatch(/^lang=pt-BR;/);
+    for (const cookie of ['lang=pt-BR', 'lang=pt-BR; lang_choice=en']) {
+      const read = await context(adult, cookie);
+      expect(read.status).toBe(200);
+      expect(clearsCookie(read), cookie).toBe(false);
+    }
+    expect(await language(f.gymId, f.adult.id)).toBeNull();
+    expect(await languageAudits(f.gymId, f.adult.id)).toEqual([]);
+  });
+
+  it('clears another choice left in the browser at the first read, for a member with a saved language', async () => {
+    const f = await portalFixture(factory), adult = app(f, adultPrincipal(f));
+    await staff.updateMember({ gymId: f.gymId, actor: { kind: 'user', userId: f.staffUser.id } }, f.adult.id, { language: 'en', revision: f.adult.revision });
+    expect(clearsCookie(await context(adult, 'lang=pt-BR'))).toBe(true);
+    expect(await language(f.gymId, f.adult.id)).toBe('en');
+    // The page asked for with ?lang= keeps it.
+    expect(clearsCookie(await context(adult, 'lang=pt-BR', '?lang=pt-BR'))).toBe(false);
   });
 
   it('keeps nothing without a cookie, with one naming no shipped pack, or while the switcher is off', async () => {
     const f = await portalFixture(factory);
     expect((await context(app(f, adultPrincipal(f)))).status).toBe(200);
-    expect((await context(app(f, adultPrincipal(f)), 'lang=xx')).status).toBe(200);
-    expect((await context(app(f, adultPrincipal(f), { switcher: false }), 'lang=pt-BR')).status).toBe(200);
+    expect((await context(app(f, adultPrincipal(f)), switched('xx'))).status).toBe(200);
+    expect((await context(app(f, adultPrincipal(f), { switcher: false }), switched('pt-BR'))).status).toBe(200);
     expect(await language(f.gymId, f.adult.id)).toBeNull();
     expect(await languageAudits(f.gymId, f.adult.id)).toEqual([]);
   });
 
   it('saves only the signed-in login\'s own member', async () => {
     const f = await portalFixture(factory);
-    expect((await context(app(f, payerPrincipal(f)), 'lang=pt-BR')).status).toBe(200);
+    expect((await context(app(f, payerPrincipal(f)), switched('pt-BR'))).status).toBe(200);
     expect(await language(f.gymId, f.payer.id)).toBe('pt-BR');
     for (const person of [f.child, f.adult, f.outsider]) expect(await language(f.gymId, person.id)).toBeNull();
   });
@@ -169,10 +194,14 @@ describe('a visitor\'s language at sign-in', () => {
     const f = await portalFixture(factory), childUser = await factory('authUser', f.gymId);
     await factory('householdUsers', f.gymId, { householdId: f.household.id, userId: childUser.id, memberId: f.child.id, scope: 'member' });
     const childLogin = app(f, { kind: 'member', userId: childUser.id, scope: { gymId: f.gymId, householdId: f.household.id, memberId: f.child.id, role: 'member' } });
-    const read = await context(childLogin, 'lang=pt-BR');
+    const read = await context(childLogin, switched('pt-BR'));
     expect(read.status).toBe(200);
     expect(clearsCookie(read)).toBe(false);
     expect(await language(f.gymId, f.child.id)).toBeNull();
     expect(await languageAudits(f.gymId, f.child.id)).toEqual([]);
+    // The language the payer saved for the child still wins over the child's browser.
+    await staff.updateMember({ gymId: f.gymId, actor: { kind: 'user', userId: f.staffUser.id } }, f.child.id, { language: 'en', revision: f.child.revision });
+    expect(clearsCookie(await context(childLogin, switched('pt-BR')))).toBe(true);
+    expect(await language(f.gymId, f.child.id)).toBe('en');
   });
 });

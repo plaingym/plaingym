@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A request's language (the middleware, and `withPrincipalLanguage` for a principal resolved after it), a person's
+// A request's language (the middleware, and `withPrincipalLanguage` for a principal resolved after it), what becomes of
+// the switcher's choice once its visitor is signed in (`preferSavedLanguage`, `signInChoice`), a person's
 // locale for what is addressed to them (`personLocale`, run with `withLocale`), and translators built at module scope
 // that read the current language on each call. The current locale itself lives in `context-locale.ts`.
 import { eq } from 'drizzle-orm';
@@ -10,7 +11,7 @@ import {
   type LanguagePack, type LocaleCatalog, type Translator,
 } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
-import { readAppCookie, setAppCookie } from './cookies.js';
+import { deleteAppCookie, readAppCookie, setAppCookie } from './cookies.js';
 import type { GymContext, Principal, RequestEnvironment } from './context.js';
 import { currentLocale, withLocale, type Locale } from './context-locale.js';
 
@@ -53,6 +54,11 @@ export function createContextTranslator(english: LocaleCatalog = locales.en ?? {
 /** The cookie a visitor's switcher choice is kept in: a listed language tag, first-party, for a year, nothing personal. */
 export const languageCookie = 'lang';
 const cookieAge = 365 * 24 * 60 * 60;
+/**
+ * The mark the sign-in page's switcher leaves beside its choice, for an hour: the tag it chose. The page writes it itself
+ * (`features/account/language.tsx` in the web app), so a `?lang=` link, which only sets `lang`, never leaves one.
+ */
+export const signInChoiceCookie = 'lang_choice';
 
 /** The signed-in person's own language in this gym, or null to follow the gym's. */
 export type OwnLanguage = (gymId: string, principal: Principal) => Promise<string | null | undefined>;
@@ -93,6 +99,43 @@ function switcherChoice(context: Context<RequestEnvironment>, packs: readonly La
   if (gym.languageSwitcher === false || principal.kind === 'kiosk') return {};
   const asked = listedLanguage(context.req.query('lang'), packs);
   return { asked, chosen: asked ?? listedLanguage(readAppCookie(context, languageCookie), packs) };
+}
+
+/**
+ * The language the sign-in page's switcher chose, while the browser still holds that choice: the `lang` cookie's listed
+ * tag, when the mark beside it names the same one. Undefined for a choice made any other way, such as a `?lang=` link,
+ * and while the gym has the switcher off or on the kiosk. Only this choice is saved as a person's own after sign-in.
+ */
+export function signInChoice(context: Context<RequestEnvironment>, packs: readonly LanguagePack[] = languagePacks): string | undefined {
+  const { gym, principal } = context.get('context');
+  if (gym.languageSwitcher === false || principal.kind === 'kiosk') return undefined;
+  const kept = listedLanguage(readAppCookie(context, languageCookie), packs);
+  return kept && listedLanguage(readAppCookie(context, signInChoiceCookie), packs) === kept ? kept : undefined;
+}
+
+/** Expires the browser's switcher choice and the sign-in page's mark, so the saved or gym's language applies from now on. */
+export function forgetSwitcherChoice(context: Context<RequestEnvironment>): void {
+  deleteAppCookie(context, languageCookie);
+  if (readAppCookie(context, signInChoiceCookie) !== undefined) deleteAppCookie(context, signInChoiceCookie);
+}
+
+/**
+ * A language saved for a login wins over a switcher choice left in the browser, such as one made on the sign-in page: a
+ * signed-in person who has a listed one gets that choice expired, and their locale is returned for this answer. Call it
+ * from the reads a signed-in page starts with. Undefined, changing nothing, when the request asks with `?lang=` (that
+ * page keeps what it asked for), when the browser holds no choice or the gym has the switcher off, and for anyone with
+ * none saved, who keeps the browser's choice.
+ */
+export async function preferSavedLanguage(context: Context<RequestEnvironment>,
+  options: LanguageMiddlewareOptions = {}): Promise<Locale | undefined> {
+  const packs = options.packs ?? languagePacks;
+  const { asked, chosen } = switcherChoice(context, packs);
+  if (asked || !chosen) return undefined;
+  const { gym, principal } = context.get('context');
+  const saved = listedLanguage(await (options.ownLanguage ?? createOwnLanguageReader())(gym.gymId, principal), packs);
+  if (!saved) return undefined;
+  forgetSwitcherChoice(context);
+  return personLocale(saved, gym, packs);
 }
 
 /**

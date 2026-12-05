@@ -95,7 +95,9 @@ Each adult member also chooses their **Language** in the **Account** menu: the g
 default or any language the app ships, saved as their own, after which the portal
 reloads in it. A child's own login has no such choice: the payer decides it. The
 sign-in page has the same choice for visitors; it is kept in the browser, and an adult
-who signs in with no language saved keeps it as their own. On
+who signs in with no language saved keeps what they chose there as their own. A saved
+language wins over a choice left in the browser once its owner signs in, in the portal
+and the admin alike. On
 the **Household** page each adult sets their own language and the payer each
 child's. Staff set any member's on the member page, which shows it (or **Gym
 default**) to staff who can only view the member. A gym that turns the language

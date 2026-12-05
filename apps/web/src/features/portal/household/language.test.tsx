@@ -35,6 +35,19 @@ describe('the portal header\'s language switcher', () => {
     expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language: 'pt-BR', revision: 3 }, { memberId: own.id }]);
   });
 
+  it('shows a saved tag no pack has, in the menu and on the household page, and keeps it', async () => {
+    const own = member({ dateOfBirth: '1990-01-01', language: 'xx-YY' });
+    call.mockResolvedValue({ data: own, householdId: 'home' });
+    wrap(<><PortalLanguageChoice memberId={own.id} location={page()} />
+      <MemberLanguage member={own} scope={scope as unknown as PortalScope} self={false} pending={false} start={() => true} finish={vi.fn()} /></>);
+    for (const label of ['Language', 'Language for Kim Rivera']) {
+      const select = await screen.findByLabelText(label) as HTMLSelectElement;
+      expect([select.value, select.selectedOptions[0]!.text], label).toEqual(['xx-YY', 'xx-YY']);
+      fireEvent.change(select, { target: { value: 'xx-YY' } });
+    }
+    expect(call.mock.calls.filter(([contract]) => contract === portalContracts.changeMemberLanguage)).toEqual([]);
+  });
+
   it('shows nothing to a child\'s own login, whose language the payer decides', async () => {
     const own = member({ manageable: false });
     call.mockResolvedValue({ data: own, householdId: 'home' });

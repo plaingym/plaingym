@@ -92,6 +92,45 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
 // A Brazilian gym, from fixtures: Portuguese runs longer than English, so these are checked on a phone.
 const brazil = { ...gym, language: 'pt-BR', region: 'BR', currency: 'BRL', timezone: 'America/Sao_Paulo' };
 
+for (const width of [360, 1280]) test(`language and region with no country and a stored language no pack has at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 800 });
+  let stored = { ...settings, language: 'xx-YY', region: null as string | null };
+  const saves: unknown[] = [];
+  const others: Record<string, unknown> = { '/api/settings/integrations': integrations, '/api/website': publicSite, '/api/settings/integrations/google': google,
+    '/api/settings/go-live': { revision: 3, billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, items: [] } };
+  await page.route('**/api/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+    if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: { id: gym.id, name: gym.name, timezone: 'UTC', currency: 'USD',
+      enabledModules: ['website'], language: 'en' }, session, login: { password: true, magicLink: false } } } });
+    if (path === '/api/settings/language') {
+      const body = request.postDataJSON();
+      saves.push(body);
+      stored = { ...stored, ...body, revision: body.revision + 1 };
+      return route.fulfill({ json: { data: stored } });
+    }
+    if (path === '/api/settings') return route.fulfill({ json: { data: stored } });
+    if (Object.hasOwn(others, path)) return route.fulfill({ json: { data: others[path] } });
+    return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
+  });
+  await page.goto(gymOrigin + '/admin/settings');
+  const form = page.getByRole('form', { name: 'Language and region' });
+  const language = form.getByLabel('Language', { exact: true });
+  await expect(language).toHaveValue('xx-YY');
+  await expect(language.locator('option:checked')).toHaveText('xx-YY');
+  await form.getByLabel('Billing currency').fill('CAD');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect(form.getByRole('alert')).toHaveText('The app no longer has the language xx-YY. Choose another to save these settings.');
+  expect(saves).toEqual([]);
+  await accessibleThemes(page, info, 'language-region-unlisted-' + width);
+  // With a shipped language chosen, the currency saves without a country; the language change loads the page again.
+  await language.selectOption('en');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => saves).toEqual([{ revision: 3, language: 'en', region: null, currency: 'CAD', languageSwitcher: true }]);
+  await expect(language).toHaveValue('en');
+  await expect(form.getByLabel('Billing currency')).toHaveValue('CAD');
+});
+
 test('settings and an empty dashboard in Brazilian Portuguese at 360px in both themes', async ({ page }, info) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });

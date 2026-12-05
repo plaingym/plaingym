@@ -36,7 +36,8 @@ better word or a whole message is welcome as a pull request (below).
 ## How a message is chosen
 
 * A person's language: theirs if they set one, else the gym's, else English. On a page, a language chosen with the
-  switcher (`?lang=<tag>`, kept in the `lang` cookie) comes first while the gym allows it; the kiosk shows the gym's.
+  switcher (`?lang=<tag>`, kept in the `lang` cookie) comes first while the gym allows it, until a signed-in person
+  who has a language saved next loads the admin or the portal; the kiosk shows the gym's.
 * A message the language's file doesn't have shows its English text, never the raw key. No language falls back to
   another: Portugal, Angola and Mozambique read `pt-BR` until a `pt-PT` pack exists, and the gym's country sets their
   date, number and money formats.

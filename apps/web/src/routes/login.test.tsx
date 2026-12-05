@@ -114,6 +114,35 @@ describe('a sign-in that came back with an error', () => {
   });
 });
 
+describe('the language after a password sign-in', () => {
+  async function signIn(roles: ['owner'] | [], language: string) {
+    const replace = vi.fn(), shell = services();
+    vi.stubGlobal('location', { ...window.location, assign, replace, reload: vi.fn() });
+    const out = { ...anonymous, login: { password: true, magicLink: false } };
+    // Signed out, the page shows English; signed in, the server answers in `language`, such as the login's saved one.
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(out).mockResolvedValue({ ...out, language,
+      session: { userId: 'user', displayName: 'Test User', roles, member: roles.length === 0 } });
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/login'] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'owner@gym.test');
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    return { replace, router };
+  }
+  it.each([['/admin', ['owner']], ['/portal', []]] as const)('loads %s as a new page when the login is answered in another language', async (destination, roles) => {
+    const { replace, router } = await signIn([...roles] as ['owner'] | [], 'pt-BR');
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(destination));
+    // The page being left doesn't go on to the destination in its old language.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(router.state.location.pathname).toBe('/login');
+  });
+  it('goes straight on when the answer is in this page\'s language', async () => {
+    const { replace, router } = await signIn(['owner'], 'en');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin'));
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
 describe('an email-link request that fails', () => {
   async function ask(error: Error, login: ShellBootstrap['login'] = anonymous.login) {
     const shell = services();

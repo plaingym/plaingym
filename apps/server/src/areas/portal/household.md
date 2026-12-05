@@ -46,14 +46,20 @@ saved language rather than the switcher's earlier choice. Member reads report
 offers the login's own member's language when the login decides it, and reloads
 the portal in it (a child's own login gets no choice; a payer who isn't on the
 roster switches like a visitor, through `?lang=`); the household page offers each
-member the login decides for.
+member the login decides for. Both name a saved tag that no pack has by that tag,
+and keep it until another is chosen.
 
-`GET /api/portal/context`, which the portal reads first after a sign-in, keeps a
-visitor's choice: when the request carries a `lang` cookie naming a shipped pack,
-the gym has the switcher on, and the login's own member has no language saved and
-is one the login decides for (the same manage rule; never a child's own login), it
-saves that language as the member's (`changeSource: 'sign_in'`) and expires the
-cookie. A failure to save it is logged and never refuses the answer.
+`GET /api/portal/context`, which the portal reads first after a sign-in, settles
+the browser's choice while the gym has the switcher on. When the login's own member
+has a listed language saved, it wins: the `lang` cookie is expired, also for a
+child's own login (`preferSavedLanguage`, which the shell bootstrap applies too; a
+request asking with `?lang=` keeps it). With none saved, a choice made with the
+sign-in page's switcher (the `lang` cookie and the `lang_choice` mark naming the
+same shipped pack) becomes the member's own (`changeSource: 'sign_in'`) when the
+login decides for that member (the same manage rule; never a child's own login),
+and both cookies are expired. Any other `lang` cookie, such as a `?lang=` link's,
+stays in the browser and saves nothing. A failure is logged and never refuses the
+answer.
 
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route

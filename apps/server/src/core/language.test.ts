@@ -8,9 +8,10 @@ import { locales } from '@plaingym/shared/locales';
 import { FakeJobs } from '../infra/jobs/index.js';
 import { clock } from './clock.js';
 import type { GymContext, Principal, RequestEnvironment } from './context.js';
+import { configureCookies } from './cookies.js';
 import {
-  createContextTranslator, createLanguageMiddleware, currentFormattingLocale, currentLanguage, personLocale, withDefaultLocale, withLocale,
-  withPrincipalLanguage,
+  createContextTranslator, createLanguageMiddleware, currentFormattingLocale, currentLanguage, personLocale, preferSavedLanguage, signInChoice,
+  withDefaultLocale, withLocale, withPrincipalLanguage,
 } from './language.js';
 
 // Built at module scope, as the areas build theirs: it reads the language of whichever request or job calls it.
@@ -168,6 +169,74 @@ describe('a principal resolved after the middleware', () => {
     expect(closed.body.during[1]).toBe('en');
     expect(closed.cookies).toEqual([]);
     expect(reads).toEqual(['member']);
+  });
+});
+
+describe('the switcher\'s choice once its visitor is signed in', () => {
+  function signedIn(saved: string | null | undefined) {
+    const reads: string[] = [];
+    const server = new Hono<RequestEnvironment>();
+    server.use('*', async (context, next) => {
+      context.set('context', { requestId: 'request', clock, gym: gyms[context.req.header('x-gym') ?? 'brazil']!,
+        principal: principals[context.req.header('x-principal') ?? 'englishMember']! });
+      await next();
+    });
+    const ownLanguage = async (_gymId: string, principal: Principal) => { reads.push(principal.kind); return saved; };
+    server.use('*', createLanguageMiddleware({ ownLanguage }));
+    server.get('/read', async (context) => context.json({ preferred: await preferSavedLanguage(context, { ownLanguage }) ?? null }));
+    server.get('/choice', (context) => context.json({ choice: signInChoice(context) ?? null }));
+    const get = async (path: string, headers: Record<string, string>) => {
+      const response = await server.request(path, { headers });
+      return { body: await response.json() as { preferred?: unknown; choice?: unknown }, cookies: response.headers.getSetCookie() };
+    };
+    return { get, reads };
+  }
+  const expired = (cookies: string[]) => cookies.filter((cookie) => /Max-Age=0/.test(cookie)).map((cookie) => cookie.split('=')[0]);
+
+  it('lets a saved language win: the choice and the sign-in page\'s mark are expired', async () => {
+    const { get } = signedIn('en');
+    const answer = await get('/read', { cookie: 'lang=pt-BR; lang_choice=pt-BR' });
+    expect(answer.body.preferred).toEqual({ language: 'en', formattingLocale: 'en-BR' });
+    expect(expired(answer.cookies)).toEqual(['lang', 'lang_choice']);
+    // A choice equal to the saved one goes too, so a later change of the saved one shows.
+    expect(expired((await get('/read', { cookie: 'lang=en' })).cookies)).toEqual(['lang']);
+  });
+  it('keeps the choice of someone with none saved, or with one no pack has', async () => {
+    for (const saved of [null, undefined, 'xx-YY']) {
+      const answer = await signedIn(saved).get('/read', { cookie: 'lang=pt-BR; lang_choice=pt-BR' });
+      expect(answer.body.preferred, String(saved)).toBeNull();
+      expect(answer.cookies, String(saved)).toEqual([]);
+    }
+  });
+  it('leaves a page asked for with ?lang= its language, and reads nothing without a choice or with the switcher off', async () => {
+    const { get, reads } = signedIn('en');
+    const asked = await get('/read?lang=pt-BR', { cookie: 'lang=pt-BR' });
+    expect(asked.body.preferred).toBeNull();
+    expect(expired(asked.cookies)).toEqual([]);
+    expect((await get('/read', {})).cookies).toEqual([]);
+    expect((await get('/read', { 'x-gym': 'closed', cookie: 'lang=pt-BR' })).cookies).toEqual([]);
+    expect((await get('/read', { 'x-principal': 'kiosk', cookie: 'lang=pt-BR' })).cookies).toEqual([]);
+    // The middleware read the person's own for the requests without a choice; the preference itself read nothing.
+    expect(reads).toEqual(['member', 'member', 'kiosk']);
+  });
+  it('knows the sign-in page\'s choice only by the mark that names it', async () => {
+    const { get } = signedIn(null);
+    expect((await get('/choice', { cookie: 'lang=pt-BR; lang_choice=pt-BR' })).body.choice).toBe('pt-BR');
+    for (const cookie of ['lang=pt-BR', 'lang_choice=pt-BR', 'lang=pt-BR; lang_choice=en', 'lang=xx; lang_choice=xx'])
+      expect((await get('/choice', { cookie })).body.choice, cookie).toBeNull();
+    expect((await get('/choice', { 'x-gym': 'closed', cookie: 'lang=pt-BR; lang_choice=pt-BR' })).body.choice).toBeNull();
+  });
+  it('reads the mark under the same name rule as the choice on an HTTPS install', async () => {
+    configureCookies({ hostPrefix: true });
+    try {
+      const { get } = signedIn(null);
+      expect((await get('/choice', { cookie: '__Host-lang=pt-BR; __Host-lang_choice=pt-BR' })).body.choice).toBe('pt-BR');
+      expect((await get('/choice', { cookie: '__Host-lang=pt-BR; lang_choice=pt-BR' })).body.choice).toBeNull();
+      const won = await signedIn('en').get('/read', { cookie: '__Host-lang=pt-BR; __Host-lang_choice=pt-BR' });
+      expect(expired(won.cookies)).toEqual(['__Host-lang', '__Host-lang_choice']);
+    } finally {
+      configureCookies({ hostPrefix: false });
+    }
   });
 });
 

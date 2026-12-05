@@ -39,6 +39,11 @@ shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then sho
 anything its catalog lacks; a language change reloads the page (`reloadPage` in `src/lib/reload.ts`). `displayLocale()`
 is the page's formatting locale: `en` for an English gym with no country, as before. On `/setup`, the language the
 wizard's first screen chose wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet.
+The sign-in page's switcher (`VisitorLanguageChoice signIn`, `src/features/account/language.tsx`) marks its choice in a
+`lang_choice` cookie, so the server saves only that choice for a member with no language saved. A password sign-in
+stays in the page, so when the signed-in bootstrap answers in another language (the login's saved one),
+`openInAnsweredLanguage` loads the destination as a new page. A select of languages takes its options from
+`LanguageOptions`, which names a stored tag no pack has instead of showing another.
 
 **Display counts.** Format numeric counts with `src/lib/count.ts` before passing
 them to `t()` or rendering them. It uses the page's display locale, like dates (`src/lib/instant.ts`). Keep form

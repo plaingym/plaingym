@@ -22,7 +22,8 @@ export function CountrySearch({ label, value, onChange, required = false, disabl
     const shown = chosen && chosen.label === query && !found.some((entry) => entry.code === value) ? [chosen, ...found] : found;
     return shown.map((entry) => ({ id: entry.code, label: entry.label }));
   }, [query, language, value]);
-  return <Autocomplete label={label} value={value} query={query} options={options} required={required} disabled={disabled}
+  // A name typed without picking its country is no choice: it holds the form back even where the country is optional.
+  return <Autocomplete label={label} value={value} query={query} options={options} required={required || (!value && query.trim() !== '')} disabled={disabled}
     onQueryChange={setQuery} onChange={onChange}
     emptyLabel={query.trim() ? t('settings/language:noCountry') : t('settings/language:typeCountry')} />;
 }

@@ -15,7 +15,7 @@ import { bootstrapKey, useBootstrap, useShellServices } from '../app/context.js'
 import { sessionDestination } from '../app/services.js';
 import { useDemoDiscoveryStatus, useDemoMode } from '../features/demo/notice.js';
 import { DemoShowcaseSignIn, DemoSignInLink } from '../features/demo/sign-in-link.js';
-import { VisitorLanguageChoice } from '../features/account/language.js';
+import { openInAnsweredLanguage, VisitorLanguageChoice } from '../features/account/language.js';
 /** Messages for the error codes a sign-in returns with: Google's, and those of an email sign-in link (Better Auth's magic-link
  * verify codes). Any other code gets the generic message. */
 const returnedErrors: Record<string, string> = {
@@ -54,6 +54,8 @@ function LoginPage() {
   const [sent, setSent] = useState(false);
   // The browser is on its way to Google: the request has resolved, but the page hasn't left yet.
   const [leaving, setLeaving] = useState(false);
+  // Signed in, and on the way to a new page in the login's language.
+  const [reopening, setReopening] = useState(false);
   // A failed Google or email link sign-in returns here with an error code; only known codes pick their message.
   const returned = (Route.useSearch() as { error?: unknown }).error;
   // Own keys only: a code such as `constructor` names nothing here.
@@ -85,8 +87,11 @@ function LoginPage() {
       await queryClient.cancelQueries();
       queryClient.clear();
       const state = await queryClient.fetchQuery({ queryKey: bootstrapKey, queryFn: ({ signal }) => services.loadBootstrap(signal) });
-      if (!state.session || !sessionDestination(state.session)) throw new Error('No account access');
-      return sessionDestination(state.session);
+      const destination = state.session && sessionDestination(state.session);
+      if (!destination) throw new Error('No account access');
+      if (!openInAnsweredLanguage(state.language, destination)) return destination;
+      setReopening(true);
+      return null;
     },
     onSuccess: (destination, mode) => {
       if (mode === 'magic') setSent(true);
@@ -94,7 +99,7 @@ function LoginPage() {
     },
     onError: () => setPassword(''),
   });
-  if (bootstrap.isPending) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
+  if (bootstrap.isPending || reopening) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
   if (!bootstrap.data) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
   const destination = bootstrap.data.session && sessionDestination(bootstrap.data.session);
@@ -147,7 +152,7 @@ function LoginPage() {
         </form> : !googleOn && <Alert>{t('shell/shell:unavailable')}</Alert>}
       </>}
       {/* A visitor chooses the language here; a member who signs in with none saved keeps it as their own. */}
-      <VisitorLanguageChoice />
+      <VisitorLanguageChoice signIn />
     </Card>
   </main>;
 }

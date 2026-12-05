@@ -67,8 +67,8 @@ gym's. Staff member reads report it, the member page shows it (or **Gym default*
 staff who can only view the member, and staff with `members.manage` set it through the
 member update (`language`, a listed tag or `null`; not on create, where a new member
 follows the gym). The portal sets it through `changeMemberLanguage` after its manage
-check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps an adult visitor's
-switcher choice at the member's first portal read when none is saved. Each change
+check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps the choice an adult made
+with the sign-in page's switcher at the member's first portal read when none is saved. Each change
 writes `member.language_changed` with the old and new tag (`gym` for null) and
 `changeSource` (`staff`, `portal` or `sign_in`); an unchanged value writes none.
 `householdRecipient` (`household-recipient.ts`) reports the reader's `language` with
