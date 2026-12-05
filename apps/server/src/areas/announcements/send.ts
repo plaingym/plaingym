@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray } from 'drizzle-orm';
 import { announcementRecipients, announcementSmsRecipients, announcements, forGym, staffRoles, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, smsSegments, type Clock } from '@plaingym/shared';
+import { AppError, languagePacks, smsSegments, type Clock } from '@plaingym/shared';
 import { normalizePhone } from '@plaingym/shared/phone';
 import { localDate } from '@plaingym/shared/time';
 import { announcementDraftSchema, announcementsContracts, sendAnnouncementSchema, type AnnouncementDraft, type SendAnnouncement } from '@plaingym/shared/contracts';
@@ -15,7 +15,7 @@ import { renderAnnouncement } from '../../emails/announcements/send.js';
 import messages from '../../../../../locales/en/announcements/send.json' with { type: 'json' };
 import { readAudience, readSmsAudience } from './audience.js';
 import { announcementSmsJob, announcementSmsJobKey, createAnnouncementSmsDelivery, nextAnnouncementSmsTime, type AnnouncementSmsOptions } from './send.sms.js';
-import { checkedAnnouncementSms } from './sms-text.js';
+import { checkedAnnouncementSms, readerSmsBody } from './sms-text.js';
 import { createContextTranslator, withLocale } from '../../core/language.js';
 import { readReaderLocales } from '../members/reader-language.js';
 import { remainingSmsSlots, takeSmsSlot } from '../../infra/sms/daily-cap.js';
@@ -38,13 +38,20 @@ export interface AnnouncementsOptions {
 }
 const t = createContextTranslator({ 'announcements/send': messages });
 /**
+ * Refuses a text that is too long with the opt-out line of any shipped language, not only the recipients' current ones:
+ * delivery reads the reader's language again, which can have changed by the time a deferred text goes out.
+ */
+function checkTextLength(gymName: string, body: string) {
+  for (const { tag } of languagePacks) withLocale({ language: tag, formattingLocale: tag }, () => checkedAnnouncementSms(gymName, body));
+}
+/**
  * The most segments the text takes for any of these phones: each reads the opt-out line in its own language, which can
- * change the encoding. With no phone yet, the gym's language. Refuses a text that is too long for one of them.
+ * change the encoding. With no phone yet, the gym's language.
  */
 async function textSegments(tx: Transaction, gymId: string, groups: readonly { memberIds: string[] }[], gymName: string, body: string) {
   const locales = await readReaderLocales(tx, gymId, groups.length ? groups : [{}]);
   const byLanguage = new Map(locales.map(locale => [locale.language, locale]));
-  return Math.max(...[...byLanguage.values()].map(locale => withLocale(locale, () => smsSegments(checkedAnnouncementSms(gymName, body)).segments)));
+  return Math.max(...[...byLanguage.values()].map(locale => withLocale(locale, () => smsSegments(readerSmsBody(gymName, body)).segments)));
 }
 const refuse = (reason: 'disabled' | 'no_smtp' | 'no_origin'): never => {
   const key = { disabled: 'disabled', no_smtp: 'noSmtp', no_origin: 'noOrigin' }[reason];
@@ -97,6 +104,7 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
       const draft = announcementDraftSchema.parse(input);
       await available(gymId);
       const text = draft.sms ? { ...await textReady(gymId), body: draft.sms.body } : undefined;
+      if (text) checkTextLength(text.gymName, text.body);
       const now = clock.now();
       return scope(gymId, async tx => {
         const recipientCount = (await readAudience(tx, draft.audience)).recipients.length;
@@ -122,7 +130,9 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
       const phone = normalizePhone(draft.testTo, gym.country);
       if (!phone) throw new AppError('invalid_request', 'Enter a valid phone number', { testTo: ['invalid_phone'] });
       if (!resolved || resolved.gymId !== actor.gymId) throw new AppError('unavailable', 'Text provider is not configured');
-      const body = checkedAnnouncementSms(resolved.name, draft.sms.body);
+      // A test of a text that preview and send would refuse takes no cap slot.
+      checkTextLength(resolved.name, draft.sms.body);
+      const body = readerSmsBody(resolved.name, draft.sms.body);
       const allowed = await scope(actor.gymId, async tx => {
         if (!await takeSmsSlot(tx, actor.gymId, clock.now(), gym.timezone, gym.smsDailyCap)) return false;
         await writeAudit(tx, { gymId: actor.gymId, actorKind: 'user', actorUserId: actor.userId,
@@ -181,8 +191,8 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
           return previous;
         }
         const smsGroups = draft.sms ? await readSmsAudience(tx, draft.audience, gym.country, { snapshot: true }) : [];
-        // A text too long in one recipient's language rolls the whole announcement back.
-        if (text) await textSegments(tx, actor.gymId, smsGroups, text.gymName, text.body);
+        // A text too long in any language rolls the whole announcement back.
+        if (text) checkTextLength(text.gymName, text.body);
         const { recipients } = await readAudience(tx, draft.audience);
         for (let offset = 0; offset < recipients.length; offset += 100) await tx.insert(announcementRecipients)
           .values(recipients.slice(offset, offset + 100).map(recipient => ({ gymId: actor.gymId, announcementId: id,

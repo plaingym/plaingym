@@ -28,7 +28,7 @@ function useStopLines(enabled: boolean): ReadonlyMap<string, string> {
     if (!enabled) return;
     let current = true;
     for (const [language, load] of Object.entries(catalogLoaders)) {
-      // A catalog that fails to load only leaves that language's count out; the server still checks every recipient.
+      // A catalog that fails to load only leaves that language's count out; the server still checks every language.
       void load().then(catalog => {
         const line = catalog['announcements/send']?.smsStopLine;
         if (current && typeof line === 'string') setLines(previous => new Map(previous).set(language, line));

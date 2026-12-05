@@ -47,7 +47,7 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
   const inFlight = useRef(false), generation = useRef<string | null>(attempt?.generation ?? null);
   const uncertain = useRef(attempt?.uncertain ?? false);
   function draft() {
-    // The server checks the length in each recipient's language; this catches the gym's own before asking.
+    // The server checks the length in every language; this catches the gym's own before asking.
     if (smsEnabled && composed.main.characters > 480) { setError({ cause: null, fallback: 'smsTooLong' }); return; }
     const parsed = announcementDraftSchema.safeParse({ subject, body, ...(smsEnabled ? { sms: { body: smsBody } } : {}), audience: { statuses: selectedStatuses, programIds } });
     if (!parsed.success) { setError({ cause: null, fallback: 'invalid' }); return; }

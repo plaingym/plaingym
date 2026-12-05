@@ -7,8 +7,9 @@ import { announcementOptOuts, announcements, announcementSmsRecipients, gyms, me
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createMembersService } from '../members/members.js';
-import { announcementSmsBody, AppError, errorResponse, smsSegments, type StaffRole } from '@plaingym/shared';
+import { announcementSmsBody, announcementStopLine, AppError, errorResponse, smsSegments, type StaffRole } from '@plaingym/shared';
 import { announcementDraftSchema } from '@plaingym/shared/contracts';
+import { locales } from '@plaingym/shared/locales';
 import type { RequestEnvironment } from '../../core/context.js';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
@@ -123,7 +124,10 @@ it('never resends an unknown provider outcome', async () => {
   expect(await f.service.get(f.gymId, row.id)).toMatchObject({ smsFailed: 1 }); expect(f.sms.messages).toHaveLength(0);
 });
 it('includes the prefix and STOP line in the 480-character limit and generation replay', async () => {
-  const f = await fixture(); const overhead = announcementSmsBody('Cedar Gym', '').length;
+  const f = await fixture();
+  // The longest shipped opt-out line sets the limit, though every reader here gets the English one.
+  const overhead = Math.max(...Object.values(locales).map(catalog =>
+    `Cedar Gym: \n${catalog['announcements/send']?.smsStopLine ?? announcementStopLine}`.length));
   const exact = { ...draft, sms: { body: 'x'.repeat(480 - overhead) } };
   await expect(f.service.preview(f.gymId, exact)).resolves.toMatchObject({ smsSegments: 4 });
   await expect(f.service.preview(f.gymId, { ...exact, sms: { body: exact.sms.body + 'x' } })).rejects.toMatchObject({ code: 'invalid_request' });

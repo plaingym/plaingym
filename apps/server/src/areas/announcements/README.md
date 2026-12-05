@@ -24,8 +24,10 @@ and an inert unsubscribe line, and accepts no caller-supplied recipient.
 
 Drafts may also include `sms: { body }`. The server prefixes the gym name and
 appends the opt-out line in each recipient's language (`Reply STOP to opt out` in
-English; the word STOP stays in every language); each recipient's complete text must
-fit within 480 UTF-16 code units, else preview and confirmation return
+English; the word STOP stays in every language); the complete text must fit within
+480 UTF-16 code units with the opt-out line of every shipped language, not only the
+recipients' current ones, so a reader who switches language before a deferred text
+goes out still gets one within the limit. Else preview and confirmation return
 `invalid_request` with `error.details.reason: ['sms_too_long']` and nothing is
 queued. Preview includes `smsRecipientCount` and `smsSegments`, the most segments
 any of those recipients' texts takes (with none yet, the gym's language), using the
@@ -39,7 +41,8 @@ phone; notices consent and email unsubscribe preferences do not qualify or block
 them. One recipient group represents each phone, with consenting member IDs
 snapshotted at confirmation. Text consent, phone and audience are checked again
 at delivery. The text test uses the entered number directly, bypassing member
-consent and quiet hours, but consumes the gym's daily cap.
+consent and quiet hours, but consumes the gym's daily cap. It refuses a too-long
+text as preview does, before it takes a slot.
 
 `announcements.send-sms` is a separate batch job. Email sends immediately; texts
 send only from 08:00 inclusive to 21:00 exclusive in the current gym timezone.

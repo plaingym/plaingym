@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
-import { announcements, uuidv7 } from '@plaingym/db';
+import { announcements, members, smsDailyUsage, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { announcementSmsBody, announcementStopLine, smsSegments } from '@plaingym/shared';
@@ -35,7 +36,7 @@ async function fixture() {
   }
   const actor = { gymId, userId: user.id };
   const send = (input = draft) => service.send(actor, { ...input, confirm: true, sendGeneration: uuidv7() });
-  return { gymId, email, sms, service, member, send };
+  return { gymId, clock, email, sms, service, actor, member, send };
 }
 
 it('sends one announcement with each reader\'s own frame and opt-out line, keeping the gym\'s words', async () => {
@@ -82,4 +83,38 @@ it('counts the segments of the longest text any recipient gets, and refuses one 
   await expect(f.service.preview(f.gymId, long)).rejects.toMatchObject(refusal);
   await expect(f.send(long)).rejects.toMatchObject(refusal);
   expect(await db.forGym(f.gymId, tx => tx.$count(announcements))).toBe(0);
+});
+
+it('refuses a text that fits every recipient\'s language but not another shipped language\'s opt-out line', async () => {
+  const f = await fixture();
+  await f.member('Bob', 2);
+  const long = { ...draft, sms: { body: 'x'.repeat(480 - announcementSmsBody('Cedar Gym', '').length) } };
+  expect(announcementSmsBody('Cedar Gym', long.sms.body)).toHaveLength(480);
+  expect(portuguese.smsStopLine!.length).toBeGreaterThan(announcementStopLine.length);
+  const refusal = { status: 400, details: { reason: ['sms_too_long'] } };
+  await expect(f.service.preview(f.gymId, long)).rejects.toMatchObject(refusal);
+  await expect(f.send(long)).rejects.toMatchObject(refusal);
+  await expect(f.service.testSms(f.actor, { ...long, testTo: '+12025550109' })).rejects.toMatchObject(refusal);
+  expect(await db.forGym(f.gymId, tx => tx.$count(announcements))).toBe(0);
+  expect(await db.forGym(f.gymId, tx => tx.$count(smsDailyUsage))).toBe(0);
+  expect(f.sms.messages).toHaveLength(0);
+});
+
+it('keeps a deferred text within 480 characters when its reader switches language before it goes out', async () => {
+  const f = await fixture();
+  const bob = await f.member('Bob', 2);
+  // 22:00 in New York: texts wait until 08:00.
+  f.clock.set('2026-11-11T03:00:00Z');
+  const room = 480 - `Cedar Gym: \n${portuguese.smsStopLine}`.length;
+  const input = { ...draft, sms: { body: 'x'.repeat(room) } };
+  expect(await f.service.preview(f.gymId, input)).toMatchObject({ smsRecipientCount: 1 });
+  const row = await f.send(input);
+  await f.service.runSms({ announcementId: row.id }, f.gymId);
+  expect(f.sms.messages).toHaveLength(0);
+
+  await db.forGym(f.gymId, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, bob.id)));
+  f.clock.set('2026-11-11T13:00:00Z');
+  await f.service.runSms({ announcementId: row.id }, f.gymId);
+  expect(f.sms.messages.map(message => message.body)).toEqual([`Cedar Gym: ${input.sms.body}\n${portuguese.smsStopLine}`]);
+  expect(f.sms.messages[0]!.body).toHaveLength(480);
 });
