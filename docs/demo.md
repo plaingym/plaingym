@@ -119,14 +119,17 @@ Resource-detail URLs open the role's home because each seed has different resour
 The sample content comes in **flavours**, one per kind of gym: its content pack, programs, class
 schedule, ranks and promotion history, coaches' ranks and bios, website text, timers and display
 documents. Households, members, attendance patterns, billing and waivers are the same in every
-flavour. The default flavour is `bjj`, the jiu-jitsu academy described above. `muay-thai` (a Muay
-Thai gym) and `functional-fitness` (a strength and conditioning gym with a teen class in place of
-kids classes) are gyms without ranks. `DEMO_FLAVOURS`
-(comma-separated flavour ids, the default first; unset, `bjj` alone) picks the flavours a demo runs.
-Each keeps its own ready pool (`DEMO_POOL_SIZE` for the default, `DEMO_FLAVOUR_POOL_SIZE` for each
-other) and its own showcase, replaced on the same schedule: the default's at `showcase.<DEMO_DOMAIN>`,
-each other's at `showcase-<id>.<DEMO_DOMAIN>`. A visitor's copy is of the flavour they were looking at,
-and waits only behind copies of the same flavour. With several flavours:
+flavour. The default flavour is `bjj`, the jiu-jitsu academy described above. `judo` (a judo club)
+and `karate` (a karate dojo) use their packs' kyu and dan ranks. `muay-thai` (a Muay Thai gym) and
+`functional-fitness` (a strength and conditioning gym with a teen class in place of kids classes)
+are gyms without ranks.
+
+`DEMO_FLAVOURS` (comma-separated flavour ids, the default first; unset, `bjj` alone) picks the
+flavours a demo runs. Each keeps its own ready pool (`DEMO_POOL_SIZE` for the default,
+`DEMO_FLAVOUR_POOL_SIZE` for each other) and its own showcase, replaced on the same schedule: the
+default's at `showcase.<DEMO_DOMAIN>`, each other's at `showcase-<id>.<DEMO_DOMAIN>`. A visitor's
+copy is of the flavour they were looking at, and waits only behind copies of the same flavour. With
+several flavours:
 
 * The product page's **Try the demo** opens the default flavour's showcase, and a row of links under it
   opens each other flavour's (a flavour whose showcase is still starting shows a disabled button).
