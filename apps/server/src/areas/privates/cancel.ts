@@ -15,7 +15,8 @@ import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { logError } from '../../core/log.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
-import { isManualPayment, manualPaymentsOwed, privateRefundOwedAction } from '../billing/alerts/refund-owed.js';
+import { isManualPayment, manualPaymentsOwed, privateRefundOwedAction, refundOwedRoles } from '../billing/alerts/refund-owed.js';
+import { staffLanguagesIn } from '../billing/recipient-locale.js';
 import type { PaymentService } from '../billing/payments.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
@@ -231,7 +232,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const { timezone } = await readPrivateLessonRules(tx, gymId);
       await writeAudit(tx, { gymId, actorKind: 'system', action: privateRefundOwedAction, targetType: 'private_booking', targetId: bookingId,
         after: { invoiceId: command.invoiceId, amountCents: owed.amountCents, currency: owed.currency }, occurredAt: clock.now() });
-      await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId } satisfies AlertPayload, { gymId, timezone,
+      const languages = await staffLanguagesIn(tx, gymId, refundOwedRoles);
+      await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId, ...(languages ? { languages } : {}) } satisfies AlertPayload, { gymId, timezone,
         idempotencyKey: privateRefundOwedKey(bookingId), maxAttempts: refundOwedAlertMaxAttempts }, transaction);
     });
   }

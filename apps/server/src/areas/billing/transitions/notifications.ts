@@ -11,8 +11,9 @@ import { releaseUndisclosed } from '../../../infra/email/deliveries.js';
 import { renderReceipt } from '../../../emails/billing/transitions.js';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { formatMoney } from '../../../core/money.js';
-import { createContextTranslator, currentLanguage, withLocale, type Locale } from '../../../core/language.js';
-import { gymNoticeLocaleIn, householdLocaleIn } from '../recipient-locale.js';
+import { createContextTranslator, currentLanguage, personLocale, withLocale, type GymLocale, type Locale } from '../../../core/language.js';
+import { readGymLocale } from '../../../core/tenancy-locale.js';
+import { householdLocaleIn, type StaffRecipient } from '../recipient-locale.js';
 import { createSignedLinksIn, createSignedLinksService } from '../../links/service.js';
 import { householdRecipient } from '../../members/household-recipient.js';
 
@@ -85,7 +86,8 @@ export function createTransitionNotifications(options: {
   clock?: Clock;
   settings: GymSettingsAccessor;
   prepare(gymId: string): Promise<{ email: Email; origin: string; t?: Translator; gymName?: string }>;
-  staffRecipients(gymId: string): Promise<readonly string[]>;
+  /** Each staff recipient with their own language; a bare address reads the gym's. */
+  staffRecipients(gymId: string): Promise<readonly (string | StaffRecipient)[]>;
   sms?: Pick<TransitionNotifications, 'receipt' | 'dunning'>;
 }): TransitionNotifications {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -100,26 +102,35 @@ export function createTransitionNotifications(options: {
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
       || kind === 'refundMissing' || kind === 'refundFound' || kind === 'refundFoundFailed' || kind === 'creditsNotGranted' || kind === 'refundArrived'
       || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted';
-    const recipients = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
-    if (!recipients.length) {
+    const listed = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
+    // One message per address, in the language listed with its first appearance.
+    const recipients = new Map<string, string | null | undefined>();
+    for (const entry of listed) {
+      const { email, language } = typeof entry === 'string' ? { email: entry, language: undefined } : entry;
+      if (!recipients.has(email)) recipients.set(email, language);
+    }
+    if (!recipients.size) {
       if (staff) throw new Error('No staff recipient configured for billing staff notices');
       return;
     }
     const base = `billing.${subject.purpose}:${subject.id}:${notice.generation}`;
-    // Staff notices have one key per recipient, so a retry reaches only those the message provably did not reach. A member
-    // notice has one recipient and no address in its key: an erased member's address leaves nothing behind, and an address
-    // changed between retries gets no second notice.
+    // Staff notices have one key per recipient, whatever language it is in, so a retry reaches only those the message
+    // provably did not reach. A member notice has one recipient and no address in its key: an erased member's address
+    // leaves nothing behind, and an address changed between retries gets no second notice.
     const keyFor = (to: string) => staff ? `${base}:${recipientDigest(to)}` : base;
     // Cache the promise, including a failure, so one notice resolves SMTP at most once and settled notices need none.
     let preparation: Promise<Awaited<ReturnType<typeof options.prepare>>> | undefined;
     const prepare = () => preparation ??= options.prepare(gymId);
-    // Staff get one message in the gym's language; a household's notice follows the person at its billing address.
-    let reading: Promise<Locale> | undefined;
-    const locale = () => reading ??= scope(gymId, tx => staff ? gymNoticeLocaleIn(tx, gymId) : householdLocaleIn(tx, gymId, invoice.householdId));
+    // Each staff member reads their own language, else the gym's; a household's notice follows the person at its billing
+    // address. Read once per notice, and only when something is sent.
+    let gymReading: Promise<GymLocale> | undefined, householdReading: Promise<Locale> | undefined;
+    const locale = async (language: string | null | undefined): Promise<Locale> => staff
+      ? personLocale(language, await (gymReading ??= scope(gymId, tx => readGymLocale(tx, gymId))))
+      : householdReading ??= scope(gymId, tx => householdLocaleIn(tx, gymId, invoice.householdId));
     const context = { gymId, actor: { kind: 'system' as const } };
     const manualPayment = !notice.bankCode && (kind === 'action' || kind === 'failed') && !!cardChargeIssue(invoice.amountCents, invoice.currency);
     let failure: unknown;
-    for (const to of new Set(recipients)) {
+    for (const [to, language] of recipients) {
       try {
         if (!to || /[\r\n\0]/.test(to)) throw new Error('Invalid billing email recipient');
         if (!staff && !(await options.settings.get(gymId)).memberEmailsEnabled) return;
@@ -148,7 +159,7 @@ export function createTransitionNotifications(options: {
             'Billing email cleanup failed');
         }
         try {
-          const recipientLocale = await locale();
+          const recipientLocale = await locale(language);
           // Render before the attempt starts, so a render failure still releases the key as a definite non-send.
           const outgoing = await withLocale(recipientLocale, async (): Promise<EmailMessage> => {
             const payUrl = pending.created[0] ? new URL(`/l/${pending.created[0].token}`, origin).href : '';

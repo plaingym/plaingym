@@ -19,8 +19,9 @@ import type { CardExpirySms } from './sms.js';
 import { trustedBillingOrigin } from '../transitions/notifications.js';
 import { cardForCycle, smsCardKey } from './cards.query.js';
 import { privateRefundOwed, privateRefundOwedKey, refundOwedRoles } from './refund-owed.js';
-import { withLocale } from '../../../core/language.js';
-import { gymNoticeLocaleIn, householdLocaleIn } from '../recipient-locale.js';
+import { personLocale, withLocale, type Locale } from '../../../core/language.js';
+import { readGymLocale } from '../../../core/tenancy-locale.js';
+import { householdLocaleIn, staffLanguagesIn } from '../recipient-locale.js';
 export { needsCardExpiryAlert } from './cards.query.js';
 
 export const sendAlertJob = 'billing.alerts.send';
@@ -30,9 +31,14 @@ export const cardAlertMaxAttempts = 48;
 export const disputeAlertMaxAttempts = 18;
 export { terminalDisputeStatuses } from '@plaingym/shared/contracts';
 const cardPayload = z.object({ kind: z.literal('card_expiry'), paymentMethodId: idSchema, cycle: dateSchema });
-const disputePayload = z.object({ kind: z.literal('dispute'), invoiceId: idSchema, disputeId: z.string().min(1) });
+/** A staff alert's languages as they were when it was queued (`staffLanguagesIn`): the gym's, and each staff user's own
+ * that differs. Fixed with the job, so a retry groups the recipients as the first attempt did. Absent: all read the gym's. */
+const staffLanguages = z.object({ gym: z.string(), staff: z.record(z.string(), z.string()) }).optional();
+const disputePayload = z.object({ kind: z.literal('dispute'), invoiceId: idSchema, disputeId: z.string().min(1), languages: staffLanguages });
 /** A cancelled private lesson whose cash, check or other manual payment the gym owes back in person. */
-const refundOwedPayload = z.object({ kind: z.literal('private_refund_owed'), bookingId: idSchema });
+const refundOwedPayload = z.object({ kind: z.literal('private_refund_owed'), bookingId: idSchema, languages: staffLanguages });
+/** The staff roles a dispute alert goes to. */
+const disputeRoles = ['owner'] as const;
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
 export const alertPayloadSchema = z.discriminatedUnion('kind', [cardPayload, disputePayload, refundOwedPayload]);
 export const refundOwedAlertMaxAttempts = 18;
@@ -48,7 +54,7 @@ export interface BillingAlertsOptions {
   clock?: Clock;
   jobs: Jobs;
   settings: GymSettingsAccessor;
-  accounts: Pick<AccountService, 'staffEmails'>;
+  accounts: Pick<AccountService, 'staffLogins'>;
   /** Runtime supplies the gym SMTP transport or demo outbox and its trusted canonical origin. */
   prepare(gymId: string): Promise<{ email: Email; origin: string; gymName?: string; t?: Translator }>;
   sms?: CardExpirySms;
@@ -58,8 +64,27 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const links = createSignedLinksService({ scope, clock });
   const deliveries = createEmailDeliveries({ scope, clock });
-  /** A staff alert is one message to every recipient, in the gym's language. */
-  const staffLocale = (gymId: string) => scope(gymId, tx => gymNoticeLocaleIn(tx, gymId));
+  /**
+   * The staff addresses grouped by the language each reads: their own as the alert was queued, else the gym's. Each group
+   * is one message. The gym's language keeps the alert's plain key, which was the one message to every recipient before
+   * staff alerts followed each reader; another language has a key of its own.
+   */
+  async function staffGroups(gymId: string, key: string, logins: readonly { userId: string; email: string }[],
+    languages: z.infer<typeof staffLanguages>) {
+    const gymLocale = await scope(gymId, tx => readGymLocale(tx, gymId));
+    const gym = personLocale(languages?.gym, gymLocale).language, seen = new Set<string>();
+    const groups = new Map<string, { locale: Locale; key: string; to: string[] }>();
+    for (const login of logins) {
+      const to = recipient(login.email);
+      if (seen.has(to)) continue;
+      seen.add(to);
+      const locale = personLocale(languages?.staff[login.userId] ?? languages?.gym, gymLocale);
+      const group = groups.get(locale.language);
+      if (group) group.to.push(to);
+      else groups.set(locale.language, { locale, to: [to], key: locale.language === gym ? key : `${key}:${locale.language}` });
+    }
+    return [...groups.values()];
+  }
   async function ready(gymId: string) {
     try {
       const prepared = await options.prepare(gymId);
@@ -113,19 +138,21 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
   /** Mail and an owner address are checked before the permanent key is used, so a later scan can still recover. */
   async function disputeReady(gymId: string) {
     if (!await ready(gymId)) return false;
-    return (await options.accounts.staffEmails(gymId, ['owner'])).map(recipient).length > 0;
+    return (await options.accounts.staffLogins(gymId, disputeRoles)).map(login => recipient(login.email)).length > 0;
   }
-  const enqueueDispute = (gymId: string, timezone: string, invoiceId: string, disputeId: string) =>
-    options.jobs.enqueue(sendAlertJob, { kind: 'dispute', invoiceId, disputeId } satisfies AlertPayload,
+  const disputeLanguages = (gymId: string) => scope(gymId, tx => staffLanguagesIn(tx, gymId, disputeRoles));
+  const enqueueDispute = (gymId: string, timezone: string, invoiceId: string, disputeId: string, languages: z.infer<typeof staffLanguages>) =>
+    options.jobs.enqueue(sendAlertJob, { kind: 'dispute', invoiceId, disputeId, ...(languages ? { languages } : {}) } satisfies AlertPayload,
       { gymId, timezone, idempotencyKey: disputeKey(disputeId), maxAttempts: disputeAlertMaxAttempts });
   async function disputes(gymId: string) {
     const gym = await options.settings.get(gymId);
     if (!await disputeReady(gymId)) return;
+    const languages = await disputeLanguages(gymId);
     let cursor: string | undefined;
     for (;;) {
       // Include already resolved disputes: an owner must still learn about one resolved between polls.
       const rows = await scope(gymId, tx => unalertedDisputes(tx, gymId, cursor));
-      for (const row of rows) await enqueueDispute(gymId, gym.timezone, row.id, row.disputeId!);
+      for (const row of rows) await enqueueDispute(gymId, gym.timezone, row.id, row.disputeId!, languages);
       if (rows.length < 100) return;
       cursor = rows.at(-1)!.id;
     }
@@ -133,11 +160,12 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
   /** Called after a dispute is recorded (webhook or restore). The scan's key makes the two paths send one notice. */
   async function publishDispute(gymId: string, invoiceId: string, disputeId: string) {
     const gym = await options.settings.get(gymId);
-    if (await disputeReady(gymId)) await enqueueDispute(gymId, gym.timezone, invoiceId, disputeId);
+    if (await disputeReady(gymId)) await enqueueDispute(gymId, gym.timezone, invoiceId, disputeId, await disputeLanguages(gymId));
   }
+  const targetType = (kind: AlertPayload['kind']) => kind === 'card_expiry' ? 'payment_method' : 'invoice';
   const write = (tx: Transaction, gymId: string, kind: AlertPayload['kind'], targetId: string, after: Record<string, unknown>, outcome: string) =>
     writeAudit(tx, { gymId, actorKind: 'system', action: `billing.alert.${kind}.${outcome}`,
-      targetType: kind === 'card_expiry' ? 'payment_method' : 'invoice', targetId, after, occurredAt: clock.now() });
+      targetType: targetType(kind), targetId, after, occurredAt: clock.now() });
   async function audit(gymId: string, kind: AlertPayload['kind'], targetId: string, after: Record<string, unknown>, outcome = 'sent') {
     await scope(gymId, tx => write(tx, gymId, kind, targetId, after, outcome));
   }
@@ -148,7 +176,8 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       if (kind === 'card_expiry') await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.id, targetId)).for('update');
       else await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.id, targetId)).for('update');
       const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-        eq(auditEvents.gymId, gymId), eq(auditEvents.action, `billing.alert.${kind}.${outcome}`), eq(auditEvents.targetId, targetId)));
+        eq(auditEvents.gymId, gymId), eq(auditEvents.action, `billing.alert.${kind}.${outcome}`), eq(auditEvents.targetType, targetType(kind)),
+        eq(auditEvents.targetId, targetId)));
       const [field, value] = Object.entries(match)[0]!;
       if (!rows.some(row => (row.after as Record<string, unknown> | null)?.[field] === value)) await write(tx, gymId, kind, targetId, match, outcome);
     });
@@ -216,49 +245,56 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       // Read when it sends: a refund staff have recorded meanwhile leaves nothing owed, and nothing is sent.
       const owed = await scope(gymId, tx => privateRefundOwed(tx, work.bookingId));
       if (!owed || owed.amountCents <= 0 || !owed.currency) return;
-      const staff = [...new Set((await options.accounts.staffEmails(gymId, refundOwedRoles)).map(recipient))];
-      if (!staff.length) throw new Error('No staff email configured for refund alerts');
+      const groups = await staffGroups(gymId, privateRefundOwedKey(work.bookingId),
+        await options.accounts.staffLogins(gymId, refundOwedRoles), work.languages);
+      if (!groups.length) throw new Error('No staff email configured for refund alerts');
       const prepared = await options.prepare(gymId);
-      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ gymName: prepared.gymName, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
-        student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt, amountCents: owed.amountCents, currency: owed.currency,
-        url: new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href }, prepared.t));
-      await sendToStaff(gymId, privateRefundOwedKey(work.bookingId), work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, staff, message);
+      const url = new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href;
+      await sendToStaff(gymId, work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, groups,
+        () => renderBillingAlert({ gymName: prepared.gymName, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
+          student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt, amountCents: owed.amountCents, currency: owed.currency, url },
+        prepared.t));
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.
       const [invoice] = await scope(gymId, tx => tx.select().from(invoices)
         .where(and(eq(invoices.id, work.invoiceId), not(testModeDispute(tx, gymId)))));
       if (!invoice || invoice.disputeId !== work.disputeId) return;
-      const owners = [...new Set((await options.accounts.staffEmails(gymId, ['owner'])).map(recipient))];
-      if (!owners.length) throw new Error('No owner email configured for dispute alerts');
+      const groups = await staffGroups(gymId, disputeKey(work.disputeId), await options.accounts.staffLogins(gymId, disputeRoles), work.languages);
+      if (!groups.length) throw new Error('No owner email configured for dispute alerts');
       const prepared = await options.prepare(gymId);
-      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ gymName: prepared.gymName, kind: 'dispute',
-        timezone: gym.timezone, number: invoice.number ?? invoice.id, disputeId: work.disputeId, status: invoice.disputeStatus ?? 'unknown',
-        url: new URL('/admin/billing/invoices/' + invoice.id, trustedBillingOrigin(prepared.origin)).href }, prepared.t));
-      await sendToStaff(gymId, disputeKey(work.disputeId), work.kind, invoice.id, { disputeId: work.disputeId }, prepared.email, owners, message);
+      const url = new URL('/admin/billing/invoices/' + invoice.id, trustedBillingOrigin(prepared.origin)).href;
+      await sendToStaff(gymId, work.kind, invoice.id, { disputeId: work.disputeId }, prepared.email, groups,
+        () => renderBillingAlert({ gymName: prepared.gymName, kind: 'dispute', timezone: gym.timezone, number: invoice.number ?? invoice.id,
+          disputeId: work.disputeId, status: invoice.disputeStatus ?? 'unknown', url }, prepared.t));
     }
   }
   /**
-   * One SMTP message addresses every staff recipient; a partial acceptance is unknown and never resent. `identity` names
-   * the dispute or booking in the invoice's outcome audit.
+   * One SMTP message per language group addresses all of its recipients, under the group's own key; a partial acceptance
+   * is unknown and never resent. A group refused before acceptance is retried after the others go, and only it: the
+   * others' keys are settled. Once none is left to retry, the invoice gets one outcome audit, `uncertain` when a message
+   * may or may not have been accepted; `identity` names the dispute or booking in it.
    */
-  async function sendToStaff(gymId: string, key: string, kind: Exclude<AlertPayload['kind'], 'card_expiry'>, invoiceId: string,
-    identity: Record<string, string>, email: Email, to: string[], message: Awaited<ReturnType<typeof renderBillingAlert>>) {
-    let result;
-    try {
-      result = await deliveries.send(gymId, key, email, { to: to.join(', '), ...message });
-    } catch (error) {
-      if (deliveryAcceptance(error) === 'not_accepted') throw error;
-      // Possibly delivered: never resent. The uncertain audit stops the scan from finding it again.
-      await auditOnce(gymId, kind, invoiceId, identity, 'uncertain');
-      return;
+  async function sendToStaff(gymId: string, kind: Exclude<AlertPayload['kind'], 'card_expiry'>, invoiceId: string,
+    identity: Record<string, string>, email: Email, groups: readonly { locale: Locale; key: string; to: string[] }[],
+    render: () => ReturnType<typeof renderBillingAlert>) {
+    let failure: unknown, uncertain = false;
+    for (const group of groups) {
+      const message = await withLocale(group.locale, render);
+      let result;
+      try {
+        result = await deliveries.send(gymId, group.key, email, { to: group.to.join(', '), ...message });
+      } catch (error) {
+        // Possibly delivered: never resent. The uncertain audit stops the scan from finding it again.
+        if (deliveryAcceptance(error) === 'not_accepted') failure ??= error;
+        else uncertain = true;
+        continue;
+      }
+      // A skipped key was settled by an earlier attempt, whose audit a crash may have lost: the audit below repairs it.
+      if (result.status === 'skipped') uncertain ||= result.state !== 'accepted';
+      else if (result.status === 'suppressed') failure ??= new Error('Staff alert email was suppressed');
     }
-    if (result.status === 'skipped') {
-      // The recorded state outlived its audit (a crash in between): repair it so the scan stops.
-      await auditOnce(gymId, kind, invoiceId, identity, result.state === 'accepted' ? 'sent' : 'uncertain');
-      return;
-    }
-    if (result.status === 'suppressed') throw new Error('Staff alert email was suppressed');
-    await audit(gymId, kind, invoiceId, identity);
+    if (failure !== undefined) throw failure;
+    await auditOnce(gymId, kind, invoiceId, identity, uncertain ? 'uncertain' : 'sent');
   }
   return { cardExpiry, disputes, publishDispute, send, sendSms };
 }

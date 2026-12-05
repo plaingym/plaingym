@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The locale a billing notice renders in: a household's notices follow the person they reach, staff notices the gym.
-// Each is read inside the caller's `forGym` transaction and passed to `withLocale` around the rendering.
-import type { Transaction } from '@plaingym/db';
+// The locale a billing notice renders in: a household's notices follow the person they reach, staff notices each staff
+// reader's own language, else the gym's. Each is read inside the caller's `forGym` transaction and passed to
+// `withLocale` around the rendering.
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
+import type { StaffRole } from '@plaingym/shared';
 import { personLocale, type Locale } from '../../core/language.js';
 import { readGymLocale } from '../../core/tenancy-locale.js';
 import { householdLanguage } from '../members/household-recipient.js';
 
-/** A staff notice is one message to every staff recipient, so it is in the gym's language and formats. */
-export async function gymNoticeLocaleIn(tx: Transaction, gymId: string): Promise<Locale> {
-  return personLocale(null, await readGymLocale(tx, gymId));
+/** A staff recipient of a billing notice: their address, and their own saved language (absent or null: the gym's). */
+export interface StaffRecipient { email: string; language?: string | null }
+
+/**
+ * The languages a staff alert to these roles goes out in, read when it is queued so that every attempt groups its
+ * recipients alike: the gym's, and the saved language of each staff user (by user ID) that resolves to another one.
+ * Nothing when all of them read the gym's.
+ */
+export async function staffLanguagesIn(tx: Transaction, gymId: string, roles: readonly StaffRole[]):
+  Promise<{ gym: string; staff: Record<string, string> } | undefined> {
+  const gymLocale = await readGymLocale(tx, gymId), gym = personLocale(null, gymLocale).language;
+  const rows = await tx.select({ userId: staffProfiles.userId, language: staffProfiles.language }).from(staffProfiles)
+    .innerJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
+    .where(and(isNotNull(staffProfiles.language), inArray(staffRoles.role, [...roles])));
+  const staff = Object.fromEntries(rows.filter(row => personLocale(row.language, gymLocale).language !== gym)
+    .map(row => [row.userId, row.language!]));
+  return Object.keys(staff).length ? { gym, staff } : undefined;
 }
 
 /**

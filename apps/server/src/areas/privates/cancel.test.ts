@@ -99,7 +99,7 @@ describe('cancelling a private lesson', () => {
     // The billing alert reaches the staff who record payments, once, naming the lesson and the amount.
     const roles: unknown[] = [];
     const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings: createGymSettingsAccessor({ scope: db.forGym }),
-      accounts: { staffEmails: async (_gymId, wanted) => { roles.push(wanted); return ['desk@example.invalid']; } },
+      accounts: { staffLogins: async (_gymId, wanted) => { roles.push(wanted); return [{ userId: 'desk', email: 'desk@example.invalid' }]; } },
       prepare: async () => ({ email: f.email, origin: 'https://gym.example.com', gymName: 'Test Gym' }) });
     for (let attempt = 1; attempt <= 2; attempt++)
       await alerts.send(queued[0]!.payload, { jobId: queued[0]!.id, gymId: f.gymId, timezone: 'UTC', attempt, clock: f.clock });
@@ -124,7 +124,7 @@ describe('cancelling a private lesson', () => {
     await f.run(privateRefundJob);
     await f.payments.refund(f.context, payment!.id, { amountCents: 8000, currency: 'USD', reason: 'Handed back' });
     const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings: createGymSettingsAccessor({ scope: db.forGym }),
-      accounts: { staffEmails: async () => ['desk@example.invalid'] }, prepare: async () => ({ email: f.email, origin: 'https://gym.example.com' }) });
+      accounts: { staffLogins: async () => [{ userId: 'desk', email: 'desk@example.invalid' }] }, prepare: async () => ({ email: f.email, origin: 'https://gym.example.com' }) });
     const [queued] = f.jobs.jobs.filter(job => job.name === sendAlertJob);
     await alerts.send(queued!.payload, { jobId: queued!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
     expect(f.email.messages.filter(message => message.to === 'desk@example.invalid')).toEqual([]);

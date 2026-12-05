@@ -32,7 +32,7 @@ async function fixture() {
   const smsPrepare = vi.fn(async () => ({ origin }));
   function compose(production = false) {
     const queue = new PostgresJobs({ database: db, clock });
-    const alerts = createBillingAlerts({ scope, clock, jobs: queue, settings, prepare, accounts: { staffEmails: async () => [] },
+    const alerts = createBillingAlerts({ scope, clock, jobs: queue, settings, prepare, accounts: { staffLogins: async () => [] },
       sms: createCardExpirySms({ scope, clock, settings, prepare: smsPrepare, resolver: {
         async resolve(id) { return { gymId: id, name: 'Test Gym', sms }; }, async configured() { return true; },
         async status() { return { source: 'gym', unreadable: false }; },

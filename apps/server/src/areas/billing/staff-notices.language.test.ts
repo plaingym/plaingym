@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Billing notices and alerts to staff render in each staff reader's own language, else the gym's, with the gym's
+// country for formats. A replay or a retry sends nobody a second copy.
+import { describe, expect, it } from 'vitest';
+import { and, eq, like } from 'drizzle-orm';
+import { auditEvents, emailDeliveries, staffProfiles, uuidv7, type refunds } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import { TestClock } from '../../core/clock.js';
+import { authConfig } from '../../infra/auth/config.js';
+import { createAccountService } from '../../infra/auth/accounts.js';
+import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { createGymSettingsAccessor } from '../settings/settings.js';
+import { createBillingAlerts, sendAlertJob } from './alerts/index.js';
+import { createTransitionNotifications } from './transitions/notifications.js';
+import { snapshot } from './transitions/store.js';
+
+const db = useTestDatabase(), make = createFactories(db), scope = db.forGym, origin = 'https://gym.example.invalid';
+const accounts = createAccountService(authConfig({ AUTH_SECRET: 'staff-notice-language-test-secret-32-characters' }, false), () => db.system.db);
+const english = { language: 'en', region: null }, brazil = { language: 'pt-BR', region: 'BR' };
+
+async function fixture(gym: { language: string; region: string | null }) {
+  const gymId = uuidv7(), clock = new TestClock('2026-11-16T12:00:00Z');
+  await make('gyms', gymId, { name: 'Test Gym', timezone: 'UTC', memberEmailsEnabled: true, billingEnabled: true, ...gym });
+  const home = await make('households', gymId, { email: 'payer@example.invalid' });
+  const invoice = await make('invoices', gymId, { householdId: home.id, number: 7, status: 'paid', amountCents: 10000, currency: 'USD',
+    disputeId: 'dp_language', disputeStatus: 'open' });
+  const email = new FakeEmail(), settings = createGymSettingsAccessor({ scope });
+  // Login addresses are unique across gyms: each fixture's live under a domain of their own, shown as example.invalid.
+  const domain = `@${gymId}.example.invalid`;
+  /** An owner with this address and saved language (null: none saved). */
+  async function owner(address: string, language: string | null) {
+    const user = await make('authUser', gymId, { email: address.replace('@example.invalid', domain) });
+    await make('staffRoles', gymId, { userId: user.id, role: 'owner' });
+    await make('staffProfiles', gymId, { userId: user.id, displayName: address, language });
+  }
+  const sent = () => email.messages.map(message => ({ to: message.to.replaceAll(domain, '@example.invalid'), subject: message.subject,
+    text: message.text.replace(/\s/g, ' ') }));
+  const notifications = createTransitionNotifications({ scope, clock, settings,
+    staffRecipients: id => accounts.staffRecipients(id, ['owner', 'admin']), prepare: async () => ({ email, origin, gymName: 'Test Gym' }) });
+  const jobs = new FakeJobs(clock);
+  const alerts = createBillingAlerts({ scope, clock, jobs, settings, accounts, prepare: async () => ({ email, origin, gymName: 'Test Gym' }) });
+  const generation = uuidv7(), notice = () => ({ gymId, generation, invoice: snapshot(invoice) });
+  const subjects = () => Object.fromEntries(sent().map(message => [message.to, message.subject]));
+  const runAlert = async (attempt = 1) => {
+    const [queued] = jobs.jobs.filter(job => job.name === sendAlertJob);
+    await alerts.send(queued!.payload, { jobId: queued!.id, gymId, timezone: 'UTC', attempt, clock });
+  };
+  const keys = (prefix: string) => scope(gymId, tx => tx.select({ key: emailDeliveries.key, state: emailDeliveries.state }).from(emailDeliveries)
+    .where(like(emailDeliveries.key, `${prefix}%`)).orderBy(emailDeliveries.key));
+  const audits = (action: string) => scope(gymId, tx => tx.select().from(auditEvents).where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, action))));
+  return { gymId, invoice, email, owner, notifications, alerts, jobs, notice, sent, subjects, runAlert, keys, audits };
+}
+
+describe('staff transition notices', () => {
+  it('sends each staff member the notice once in their own language, and one with none in the gym\'s', async () => {
+    const f = await fixture(english);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('pt@example.invalid', 'pt-BR');
+    await f.owner('none@example.invalid', null);
+    await f.notifications.staffNotice(f.notice());
+    await f.notifications.staffNotice(f.notice());
+    expect(f.email.messages).toHaveLength(3);
+    expect(f.subjects()).toEqual({ 'en@example.invalid': 'Duplicate payment for invoice 7',
+      'pt@example.invalid': 'Pagamento em duplicidade na fatura 7', 'none@example.invalid': 'Duplicate payment for invoice 7' });
+  });
+  it('writes amounts in the reader\'s language with the gym\'s country', async () => {
+    const f = await fixture(brazil);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('none@example.invalid', null);
+    // The notice reads only the refund's ID and amount.
+    const refund = { id: uuidv7(), amountCents: 2500 } as typeof refunds.$inferSelect;
+    await f.notifications.staffNotice({ ...f.notice(), reason: 'refund_failed', refund });
+    const text = Object.fromEntries(f.sent().map(message => [message.to, message.text]));
+    expect(text['en@example.invalid']).toMatch(/^A refund of \$25\.00 for invoice 7 failed/);
+    expect(text['none@example.invalid']).toMatch(/^Um reembolso de US\$ 25,00 da fatura 7 falhou/);
+  });
+  it('retries only the reader whose message was refused, in their language', async () => {
+    const f = await fixture(english);
+    await f.owner('a-pt@example.invalid', 'pt-BR');
+    await f.owner('b-en@example.invalid', 'en');
+    f.email.respondNext(new DeliveryError('not_accepted', 'Refused'));
+    await expect(f.notifications.staffNotice(f.notice())).rejects.toThrow('Refused');
+    expect(f.subjects()).toEqual({ 'b-en@example.invalid': 'Duplicate payment for invoice 7' });
+    await f.notifications.staffNotice(f.notice());
+    expect(f.sent().map(message => [message.to, message.subject])).toEqual([['b-en@example.invalid', 'Duplicate payment for invoice 7'],
+      ['a-pt@example.invalid', 'Pagamento em duplicidade na fatura 7']]);
+  });
+});
+
+describe('staff billing alerts', () => {
+  it('sends one message per language, each once, the gym\'s under the alert\'s plain key', async () => {
+    const f = await fixture(english);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('pt@example.invalid', 'pt-BR');
+    await f.owner('none@example.invalid', null);
+    await f.alerts.publishDispute(f.gymId, f.invoice.id, 'dp_language');
+    await f.runAlert();
+    await f.runAlert(2);
+    expect(f.sent().map(({ to, subject }) => ({ to, subject }))).toEqual([{ to: 'en@example.invalid, none@example.invalid', subject: 'Payment dispute for invoice 7' },
+      { to: 'pt@example.invalid', subject: 'Contestação de pagamento da fatura 7' }]);
+    expect(await f.keys('billing.alert.dispute:')).toEqual([{ key: 'billing.alert.dispute:dp_language', state: 'accepted' },
+      { key: 'billing.alert.dispute:dp_language:pt-BR', state: 'accepted' }]);
+    expect(await f.audits('billing.alert.dispute.sent')).toHaveLength(1);
+  });
+  it('keeps one message under the plain key when no staff member reads another language', async () => {
+    const f = await fixture(brazil);
+    await f.owner('pt@example.invalid', 'pt-BR');
+    await f.owner('none@example.invalid', null);
+    await f.alerts.publishDispute(f.gymId, f.invoice.id, 'dp_language');
+    expect(f.jobs.jobs[0]!.payload).toEqual({ kind: 'dispute', invoiceId: f.invoice.id, disputeId: 'dp_language' });
+    await f.runAlert();
+    expect(f.sent().map(message => [message.to, message.subject])).toEqual([
+      ['none@example.invalid, pt@example.invalid', 'Contestação de pagamento da fatura 7']]);
+    expect(await f.keys('billing.alert.dispute:')).toEqual([{ key: 'billing.alert.dispute:dp_language', state: 'accepted' }]);
+  });
+  it('retries only the language whose message was refused, grouped as when it was queued', async () => {
+    const f = await fixture(english);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('pt@example.invalid', 'pt-BR');
+    await f.alerts.publishDispute(f.gymId, f.invoice.id, 'dp_language');
+    f.email.respondNext(new DeliveryError('not_accepted', 'Refused'));
+    await expect(f.runAlert()).rejects.toThrow('Refused');
+    expect(f.sent().map(message => message.to)).toEqual(['pt@example.invalid']);
+    expect(await f.audits('billing.alert.dispute.sent')).toHaveLength(0);
+    // A language saved after the alert was queued doesn't regroup it: the reader keeps the message they already have.
+    await scope(f.gymId, tx => tx.update(staffProfiles).set({ language: 'en' }).where(eq(staffProfiles.displayName, 'pt@example.invalid')));
+    await f.runAlert(2);
+    expect(f.sent().map(message => [message.to, message.subject])).toEqual([
+      ['pt@example.invalid', 'Contestação de pagamento da fatura 7'], ['en@example.invalid', 'Payment dispute for invoice 7']]);
+    expect(await f.audits('billing.alert.dispute.sent')).toHaveLength(1);
+  });
+});

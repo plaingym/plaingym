@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Billing notices render in the language of the person they reach (their own, else the gym's), with the gym's country
-// for formats; staff notices in the gym's language. Amounts stay in the invoice's currency.
+// for formats; a staff address listed without a language reads the gym's (each staff member's own language:
+// `staff-notices.language.test.ts`). Amounts stay in the invoice's currency.
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { members, uuidv7 } from '@plaingym/db';

@@ -53,7 +53,10 @@ work that asked for it: the effect, or the receipt job for a requested resend. S
 nothing more, each new failure or resend has its own key, and a member's address changed between retries
 gets no second notice. A member notice's key holds no address, so an erased member's address leaves
 nothing in delivery records (`infra/email/README.md`). A staff notice tries every recipient before it fails, so one refused address
-doesn't hold up the others, and its retry reaches only the staff it provably did not reach. A notice already accepted, or possibly
+doesn't hold up the others, and its retry reaches only the staff it provably did not reach. Each staff recipient reads the
+notice in their own language, else the gym's: `staffRecipients` lists each address with its saved staff language, and a
+bare address reads the gym's. The key doesn't name the language, so a reader whose language changes between retries gets
+no second copy. A notice already accepted, or possibly
 accepted, mints no links. A refused or suppressed dunning attempt revokes its links.
 A worker that finds the key in flight leaves the sending worker's links alone.
 A link that may have been delivered stays usable and is never sent again.

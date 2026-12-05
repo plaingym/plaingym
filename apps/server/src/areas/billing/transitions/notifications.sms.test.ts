@@ -357,7 +357,7 @@ it('queues and sends a card text without SMTP readiness or a deliverable househo
   await scope(f.gymId, tx => tx.update(households).set({ email: null }).where(eq(households.id, f.home.id)));
   const settings = { get: async (id: string) => ({ ...await f.options.settings.get(id), memberEmailsEnabled: false }) };
   const options = { ...f.options, settings };
-  const alerts = createBillingAlerts({ ...options, jobs: queue, accounts: { staffEmails: async () => [] },
+  const alerts = createBillingAlerts({ ...options, jobs: queue, accounts: { staffLogins: async () => [] },
     sms: createCardExpirySms(options), prepare });
   await alerts.cardExpiry(f.gymId);
   expect(queue.jobs).toHaveLength(1);

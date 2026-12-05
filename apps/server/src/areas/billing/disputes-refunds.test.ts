@@ -40,7 +40,7 @@ async function fixture() {
   const queue = new PostgresJobs({ database: db, clock, listGyms: async () => [{ gymId, timezone }] });
   const email = new FakeEmail(), mail = { ready: true, owners: async (): Promise<string[]> => ['owner@example.invalid'] };
   const alerts = createBillingAlerts({ scope: db.forGym, clock, jobs: queue, settings,
-    accounts: { staffEmails: () => mail.owners() },
+    accounts: { staffLogins: async () => (await mail.owners()).map(email => ({ userId: email, email })) },
     async prepare() {
       if (!mail.ready) throw new Error('SMTP is not configured');
       return { email, origin: 'https://gym.example.invalid' };

@@ -162,8 +162,8 @@ an email address or phone shared by members (billing notices, signed links, anno
 picks whose language that is (`addressLanguage`, `areas/members/household-recipient.ts`): the household's payer (a member
 a payer login is linked to) decides when at that address; otherwise a language is used only if every member there has
 it; else the gym's. A billing text first takes the language of the first of its members, in its own order, who has one.
-The exception is a billing notice or alert sent as one message to all of a gym's staff
-(duplicate payments, refunds, disputes, cash owed back), which is in the gym's language.
+A message to staff goes in each staff member's own language, else the gym's: one sent to several staff (a cover request,
+a dispute or cash owed back) is one message per language among them, each under its own delivery key.
 
 **Invoice lines the app writes itself** (the family discount, a sign-up fee, an upgrade credit) are stored in the gym's
 language when the invoice is created, whoever's request or job creates it (`invoiceText`,

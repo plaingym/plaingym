@@ -9,8 +9,8 @@ The scan queues email only with member emails on and mail ready, under its exist
 member SMS on, under `billing.alert.sms.card_expiry:<paymentMethodId>:<cycle>`.
 Each channel can be enabled later in the window without the other spending its key.
 SMS needs no SMTP or deliverable email; owner dispute alerts keep their existing behavior.
-Card-expiry emails and texts render in the household's language, and dispute and refund-owed alerts in the gym's
-(`../payments.README.md`, Languages).
+Card-expiry emails and texts render in the household's language, and dispute and refund-owed alerts in each staff
+recipient's own language, else the gym's (`../payments.README.md`, Languages).
 
 Text recipients come from `householdNoticePhones`, preferring the household's
 consented billing phone over consented members at its billing email. Three children
@@ -70,11 +70,11 @@ links expire seven days after the billing date; undelivered links are revoked.
 
 The third alert kind, `private_refund_owed` (`refund-owed.ts`), tells staff that a cancelled private lesson's cash,
 check or other manual payment is owed back: the private lesson refund (`areas/privates/cancel.ts`) refunds only card
-and bank-debit payments through the processor and queues this alert, payload `{ kind, bookingId }`, in the
+and bank-debit payments through the processor and queues this alert, payload `{ kind, bookingId, languages? }`, in the
 transaction that completes its refund command. Its send reloads the booking (still cancelled with its payment given
 back) and the amount still owed: each manual payment of the invoice less its refunds that weren't released, so a
-refund staff recorded meanwhile sends nothing. One message, outside the member-email switch, addresses the
-deduplicated staff who record payments (`owner`, `admin`, `front_desk`) with the student (or "a student" once erased),
+refund staff recorded meanwhile sends nothing. One message per language (below), outside the member-email switch,
+addresses the deduplicated staff who record payments (`owner`, `admin`, `front_desk`) with the student (or "a student" once erased),
 lesson type, time, amount and invoice number, linking to `/admin/billing/invoices/<invoiceId>`. It has 18 attempts,
 and its outcome audits (`billing.alert.private_refund_owed.sent` or `.uncertain`) target the invoice with the booking
 ID, under the same delivery rules as a dispute's. Whether or not it is delivered (a gym without email settings gets
@@ -117,9 +117,17 @@ between) gets the missing `.sent` audit on the next run. A dispute notice that m
 have been delivered is audited `billing.alert.dispute.uncertain` and never resent;
 the dispute scan treats that audit like `.sent`, so it stops finding the dispute.
 
-Dispute email goes to `accounts.staffEmails(gymId, ['owner'])`, independent of the
-member-email switch. A single message addresses the deduplicated owner list.
-Resolved disputes are still reported if resolved between scans.
+Dispute email goes to `accounts.staffLogins(gymId, ['owner'])`, independent of the
+member-email switch. Resolved disputes are still reported if resolved between scans.
+
+A dispute or refund-owed alert addresses its deduplicated staff list in one message per language: each recipient
+reads their own saved staff language, else the gym's. The languages are read when the alert is queued
+(`staffLanguagesIn` in `../recipient-locale.ts`) and kept in the payload as `languages: { gym, staff }` (staff user ID
+to language, only those that differ from the gym's; absent when none does), so every attempt groups the recipients
+alike. The gym's language keeps the alert's plain delivery key (`billing.alert.dispute:<disputeId>`,
+`billing.alert.private_refund_owed:<bookingId>`); another language adds `:<language>`. A group refused before
+acceptance is retried, alone, after the other groups go; the invoice's outcome audit is written once no group is left
+to retry, `.uncertain` when any message may or may not have been accepted.
 
 The runtime adds `createDisputeAlertProvider()` to `configureDashboard`'s additional providers.
 Its `billing.disputes` extension uses the existing count renderer and requires
