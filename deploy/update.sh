@@ -1074,9 +1074,20 @@ release_source() {
 signing_key_check() {
   [ -f "$signing_key" ] || fail 'Install the prerelease signing public key (prerelease-signing.pem) before updating to a nightly prerelease; see docs/update-reference.md#nightly-prereleases. Nothing was changed.'
 }
-# The release this updater came with, as messages name it: the one it updated itself to, or the running image's.
+# The release this updater came with: the one it updated itself to in this run, or the one its release stamped in
+# lib.sh (updater_version). Without a stamp (a checkout's lib.sh, or one from before releases stamped it), the version
+# of what it runs: with a schema recovery pending, the version the failed update started from, whose update.sh and
+# lib.sh are back in place (the running image may have been pruned since); otherwise the running image's label.
+# Prints nothing when none of these names one.
+updater_own_version() {
+  if [ -n "$self_label" ]; then printf '%s\n' "$self_label"
+  elif [ -n "${updater_version:-}" ]; then printf '%s\n' "$updater_version"
+  elif [ -f "$RECOVERY" ]; then cut -f2 "$RECOVERY" 2>/dev/null || true
+  else image_version "$current"; fi
+}
+# updater_own_version as messages name it.
 updater_name() {
-  if [ -n "$self_label" ]; then updater_from=$self_label; else updater_from=$(image_version "$current"); fi
+  updater_from=$(updater_own_version)
   if [ -n "$updater_from" ]; then shown_label "$updater_from"; else echo 'an image with no release version label'; fi
 }
 # TAG's release is newer than this updater understands (its version label, manifest format or host_format), and its
@@ -1086,7 +1097,7 @@ updater_name() {
 # updater), unavailable (the deploy archive couldn't be downloaded) or invalid (a line or file failed a check).
 self_update() { # TAG
   if [ -n "$self_label" ]; then self_problem=once; return 1; fi
-  loosely_newer "$1" "$(image_version "$current")" || { self_problem=older; return 1; }
+  loosely_newer "$1" "$(updater_own_version)" || { self_problem=older; return 1; }
   # The key that verified the manifest is the one its channel names: the prerelease key only for channel=prerelease.
   self_problem=invalid
   case "$signing_key:$(manifest_value "$work/manifest" channel)" in

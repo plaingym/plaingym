@@ -118,7 +118,11 @@ else (`rotate-key.sh` refuses to run until it has). A successful update keeps th
 with the previous image, so `--rollback` restores it.
 
 The updater updates itself at most once per run, and only from a release newer than the
-one it came with. Otherwise the update stops and changes nothing, naming the label or
+one it came with. A release's `lib.sh` records which release that is, so this works even
+when the running image has no release version label (one installed with `--unsigned`) or
+was removed. An updater from a source checkout, or from before releases recorded it, goes
+by the release a pending schema recovery started from, and otherwise by the running image's
+label. When it can't update itself, the update stops and changes nothing, naming the label or
 manifest and the updater's version, for example "This updater (from v1.2.3) doesn't
 understand the image's version label v1.4.0-beta.2, and it couldn't download the signed
 release manifest of v1.4.0-beta.2 …". A release version label (`vX.Y.Z`, with any `-` suffix)

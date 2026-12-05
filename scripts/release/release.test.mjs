@@ -484,3 +484,12 @@ test('a version that still ships code due for removal is refused before anything
     assert.equal(release({ ...options, version: '1.1.0' }).version, '1.1.0');
   } finally { f.close(); }
 });
+
+test("the checkout's lib.sh leaves the updater's own version for the release's deploy archive to stamp", () => {
+  // deploy-assets.sh fills in exactly this empty line; deploy/test/release.sh checks the stamped archive.
+  const library = readFileSync(join(root, 'deploy/lib.sh'), 'utf8').split('\n');
+  assert.deepEqual(library.filter((line) => /^\s*updater_version=/.test(line)), ['updater_version=']);
+  const assets = readFileSync(join(root, 'deploy/release/deploy-assets.sh'), 'utf8');
+  assert.match(assets, /\$0 == "updater_version=" \{ print "updater_version=" stamp; found\+\+; next \}/);
+  assert.match(assets, /END \{ exit found == 1 \? 0 : 1 \}/);
+});

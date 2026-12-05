@@ -479,6 +479,11 @@ host_apply() { # SOURCE TARGET_PIN PREVIOUS_IMAGE_ID [FILES UNITS]; empty ID ski
   fi
 }
 # --- Updating the updater (docs/update-reference.md, "How the updater updates itself") --------------------------------
+# The release this lib.sh and its update.sh came with. A release's deploy archive fills in its version
+# (release/deploy-assets.sh); in a checkout it stays empty, and update.sh (updater_own_version) falls back to the
+# version of what it runs.
+# shellcheck disable=SC2034
+updater_version=
 # The manifest formats and host_format this updater checks. A verified manifest with another one belongs to a release
 # that only its own update.sh and lib.sh can take (update.sh, self_update), as does a version label that is no release
 # or nightly prerelease this updater knows (valid_published_version).

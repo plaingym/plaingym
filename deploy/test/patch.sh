@@ -123,7 +123,8 @@ case "$*" in
     case "$3" in
       "$PREVIOUS_ID") echo v1.2.3 ;;
       *@sha256:*) if [ -n "${DISTINCT_IDS:-}" ]; then version_in "$3"; else echo "${TARGET_LABEL:-v1.2.5}"; fi ;;
-      *) echo "${CURRENT_LABEL:-v1.2.3}" ;;
+      # CURRENT_LABEL=none: the running image has no version label (installed with --unsigned, say).
+      *) if [ "${CURRENT_LABEL:-}" = none ]; then echo; else echo "${CURRENT_LABEL:-v1.2.3}"; fi ;;
     esac ;;
   'image inspect '*RepoDigests*) echo "${REPO_DIGEST:-ghcr.io/example/app@$DIGEST}"; echo 'ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000' ;;
   # An image is there until it is removed.
@@ -2071,6 +2072,66 @@ grep -q -- 'run ./update.sh --unsigned IMAGE' "$temporary/output"
 never 'releases/download/'
 updater_kept
 pinned ghcr.io/example/app:v1.2.3
+# An updater compares a release with its own version, which its release stamped in lib.sh (updater_version), not
+# with the running image's label. On an image with no version label (installed with --unsigned, say), it updates itself
+# from a newer signed release whose manifest format it doesn't understand, and that release's updater completes the
+# update. A release that isn't newer than the updater, the same or an older one, is refused by name and changes nothing.
+stamped_install() { # CASE VERSION
+  make_install "$1"
+  sed -i "s/^updater_version=\$/updater_version=$2/" "$case_dir/lib.sh"
+  grep -qx "updater_version=$2" "$case_dir/lib.sh"
+  cp "$case_dir/lib.sh" "$temporary/install-lib.sh"
+}
+stamped_kept() {
+  if ! cmp -s "$source_dir/update.sh" "$case_dir/update.sh" || ! cmp -s "$temporary/install-lib.sh" "$case_dir/lib.sh"; then
+    echo 'The old updater is not in place.' >&2; exit 1
+  fi
+  [ -z "$(find "$case_dir" -maxdepth 1 -name '.host-self-*' -print)" ] || { echo 'A self-update journal was left.' >&2; exit 1; }
+}
+stamped_install self-unlabelled v1.2.3
+self_release v1.2.5 3 3
+expect_status 0 CURRENT_LABEL=none "$target"
+pinned "$target"
+grep -q 'installed the update.sh and lib.sh of v1.2.5' "$temporary/output"
+[ "$(generations)" -eq 1 ]
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh" && cmp -s "$case_dir/lib.sh" "$FIXTURES/host/deploy/lib.sh"
+[ -z "$(find "$case_dir" -maxdepth 1 -name '.host-self-*' -print)" ]
+for refused in v1.2.3 v1.2.2; do
+  stamped_install "self-unlabelled-$refused" v1.2.3
+  self_release "$refused" 3 3
+  env_before=$(sha256sum "$case_dir/.env")
+  expect_status 1 CURRENT_LABEL=none "TARGET_LABEL=$refused" "ghcr.io/example/app:$refused@$digest"
+  grep -q "This updater (from v1.2.3) doesn't understand the format of the signed release manifest of $refused, and $refused isn't newer than this updater" "$temporary/output"
+  stamped_kept
+  [ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+  [ "$(generations)" -eq 0 ]
+  never ' stop app'
+  never 'plaingym-deploy-'
+done
+# Without the stamp (a checkout's lib.sh, or one from before releases stamped it) the updater knows only the running
+# image's label: on an unlabelled image it can't tell whether a release is newer, so it refuses and changes nothing.
+make_install self-unlabelled-unstamped
+self_release v1.2.5 3 3
+env_before=$(sha256sum "$case_dir/.env")
+expect_status 1 CURRENT_LABEL=none "$target"
+grep -q "This updater (from an image with no release version label) doesn't understand the format of the signed release manifest of v1.2.5, and v1.2.5 isn't newer than this updater" "$temporary/output"
+updater_kept
+[ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+never ' stop app'
+# With a schema recovery pending, an updater without the stamp is the release the failed update started from (the
+# recovery record's from_version), whose update.sh and lib.sh are back in place, even when the running image is gone or
+# unlabelled: it names that release, and refuses a release that isn't newer.
+make_install self-recovery-unstamped
+self_release v1.2.3 3 3
+printf '1|abc\tv1.2.3\tv1.2.4\tsha256:%s\tv1.2.0\t-\n' "$(printf 'b%.0s' $(seq 64))" > "$case_dir/.schema-recovery"
+recovery_before=$(sha256sum "$case_dir/.schema-recovery")
+env_before=$(sha256sum "$case_dir/.env")
+expect_status 1 CURRENT_LABEL=none TARGET_LABEL=v1.2.3 "ghcr.io/example/app:v1.2.3@$digest"
+grep -q "This updater (from v1.2.3) doesn't understand the format of the signed release manifest of v1.2.3, and v1.2.3 isn't newer than this updater" "$temporary/output"
+updater_kept
+[ "$env_before" = "$(sha256sum "$case_dir/.env")" ]
+[ "$recovery_before" = "$(sha256sum "$case_dir/.schema-recovery")" ]
+never ' stop app'
 # An update that fails after the updater updated itself leaves the old pair in place.
 make_install self-failed
 self_release v1.2.5 3 3

@@ -6,8 +6,9 @@
 #   deploy-assets.sh --revision COMMIT --version VERSION --repository OWNER/REPO --public-key PUBLIC.pem --out DIR
 #
 # DIR gets plaingym-deploy-VERSION.tar.gz, the deploy/ folder of COMMIT in this repository with PUBLIC.pem as its
-# release-signing.pem, and bootstrap.sh, COMMIT's deploy/bootstrap.sh with VERSION, OWNER/REPO and PUBLIC.pem filled
-# in. A release passes the committed key, so its archive is the tag's deploy/ folder as it is. The archive is built
+# release-signing.pem and VERSION stamped in lib.sh (updater_version), and bootstrap.sh, COMMIT's deploy/bootstrap.sh
+# with VERSION, OWNER/REPO and PUBLIC.pem filled in. A release passes the committed key, so its archive is the tag's
+# deploy/ folder with only that stamp added. The archive is built
 # from Git, never the working tree, with fixed owners, modes and times, so the same inputs give the same bytes.
 # DIR also gets the manifest lines publish.sh signs: host-digests.txt, the host files' SHA-256s, and
 # infrastructure-images.txt, the PostgreSQL and Caddy images COMMIT's compose.yaml pins.
@@ -52,6 +53,17 @@ run_git archive --format=tar -o "$stage/source.tar" "$revision" deploy
 tar -x -C "$stage" -f "$stage/source.tar"
 if [ ! -f "$stage/deploy/install.sh" ] || [ ! -f "$stage/deploy/bootstrap.sh" ]; then fail "$revision has no deploy/install.sh and deploy/bootstrap.sh."; fi
 openssl pkey -pubin -in "$public" -pubout -out "$stage/deploy/release-signing.pem"
+# The updater's own version (lib.sh, updater_version), which its self-update compares a release with: COMMIT's lib.sh
+# has the empty stamp line exactly once, and the archive's carries VERSION there, before any digest is taken.
+stamp="v${version#v}"
+awk -v stamp="$stamp" '
+  $0 == "updater_version=" { print "updater_version=" stamp; found++; next }
+  { print }
+  END { exit found == 1 ? 0 : 1 }' "$stage/deploy/lib.sh" > "$stage/lib.sh.stamped" || fail "$revision's lib.sh lacks its updater_version stamp line."
+# Written into the extracted file, which keeps the commit's mode.
+cat "$stage/lib.sh.stamped" > "$stage/deploy/lib.sh"
+rm -f "$stage/lib.sh.stamped"
+[ "$(sed -n 's/^updater_version=//p' "$stage/deploy/lib.sh")" = "$stamp" ] || fail "The archive's lib.sh is not stamped $stamp."
 mkdir -p "$out"
 # These are the exact archive bytes, including the public key supplied for this release (or a dry run).
 printf 'host_format=1\n' > "$out/host-digests.txt"

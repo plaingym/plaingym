@@ -194,6 +194,17 @@ git -C "$pins" -c user.name=Release -c user.email=release@example.org -c commit.
 if sh "$pins/deploy/release/deploy-assets.sh" --revision "$(git -C "$pins" rev-parse HEAD)" --version v1.2.3 --repository release-test/plaingym \
   --public-key "$temporary/public.pem" --out "$temporary/pins-assets" > "$temporary/output" 2>&1; then echo 'Built assets for postgres:19.' >&2; exit 1; fi
 grep -qF 'deploy/compose.yaml must pin postgres:18 and caddy:2.N.N-alpine by digest.' "$temporary/output"
+# A revision whose lib.sh lacks the empty updater_version line, or already fills it in with another version, gives no
+# assets: the release's updater would not know its own version.
+cp "$source_dir/compose.yaml" "$pins/deploy/compose.yaml"
+for stamp_case in missing other; do
+  if [ "$stamp_case" = missing ]; then sed -i '/^updater_version=$/d' "$pins/deploy/lib.sh"; else printf 'updater_version=v1.0.0\n' >> "$pins/deploy/lib.sh"; fi
+  if grep -qx 'updater_version=' "$pins/deploy/lib.sh"; then echo 'The scratch lib.sh still has its stamp line.' >&2; exit 1; fi
+  git -C "$pins" -c user.name=Release -c user.email=release@example.org -c commit.gpgsign=false commit -q -am "fix: stamp $stamp_case"
+  if sh "$pins/deploy/release/deploy-assets.sh" --revision "$(git -C "$pins" rev-parse HEAD)" --version v1.2.3 --repository release-test/plaingym \
+    --public-key "$temporary/public.pem" --out "$temporary/stamp-assets" > "$temporary/output" 2>&1; then echo "Built assets with a $stamp_case updater_version stamp." >&2; exit 1; fi
+  grep -qF "lib.sh lacks its updater_version stamp line." "$temporary/output"
+done
 
 # --- publish.sh: a dry release to a throwaway registry ---------------------------------------------------
 if ! docker info > /dev/null 2>&1; then echo 'SKIP: no Docker for the publish dry run.' >&2; echo 'PASS: check-tag.sh and the publish key choice.'; exit 0; fi
@@ -277,9 +288,16 @@ for file in $host_files; do
   field="host.$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
   [ "$(manifest_value "$manifest" "$field")" = "sha256:$(sha256sum "$temporary/archive/deploy/$file" | cut -d' ' -f1)" ]
 done
-for file in install.sh lib.sh update.sh bootstrap.sh compose.yaml demo/compose.yaml Caddyfile; do
+for file in install.sh update.sh bootstrap.sh compose.yaml demo/compose.yaml Caddyfile; do
   git -C "$source_dir/.." show "$revision:deploy/$file" | cmp -s - "$temporary/archive/deploy/$file" || { echo "The archive's $file is not the commit's." >&2; exit 1; }
 done
+# The archive's lib.sh is the commit's with the release's version as the updater's own (updater_version), once.
+git -C "$source_dir/.." show "$revision:deploy/lib.sh" | sed 's/^updater_version=$/updater_version=v1.2.3/' \
+  | cmp -s - "$temporary/archive/deploy/lib.sh" || { echo "The archive's lib.sh is not the commit's stamped with v1.2.3." >&2; exit 1; }
+[ "$(grep -c '^updater_version=' "$temporary/archive/deploy/lib.sh")" -eq 1 ]
+[ "$(sh -c '. "$1"; printf %s "$updater_version"' sh "$temporary/archive/deploy/lib.sh")" = v1.2.3 ]
+# The checkout's own lib.sh carries no version: only a release's archive says which release its updater is.
+[ "$(sh -c '. "$1"; printf %s "$updater_version"' sh "$source_dir/lib.sh")" = '' ]
 cmp -s "$temporary/public.pem" "$temporary/archive/deploy/release-signing.pem" || { echo 'The archive carries another public key.' >&2; exit 1; }
 if tar -tzvf "$archive" | grep -v ' 0/0 '; then echo 'The archive has entries not owned by root.' >&2; exit 1; fi
 sh "$source_dir/release/deploy-assets.sh" --revision "$revision" --version v1.2.3 --repository release-test/plaingym \
@@ -318,6 +336,7 @@ if manifest_verify "$source_dir/release-signing.pem" "$prerelease_manifest" "$pr
 # this test isn't root (an id fixture says so even under sudo), so the accepted one reaches only the root check.
 mkdir -p "$temporary/prerelease-files" "$temporary/not-root"
 tar -xzf "$temporary/prerelease/plaingym-deploy-v1.1.0-nightly.1.tar.gz" -C "$temporary/prerelease-files"
+grep -qx 'updater_version=v1.1.0-nightly.1' "$temporary/prerelease-files/deploy/lib.sh"
 printf '#!/bin/sh\necho 1000\n' > "$temporary/not-root/id"
 chmod 0700 "$temporary/not-root/id"
 nightly_image="$registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)"

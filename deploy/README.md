@@ -872,8 +872,15 @@ the restored script; `rotate-key.sh` refuses to run until then.
 
 It updates itself at most once per run (a run with `PLAINGYM_SELF_UPDATE` never does), and
 only to a release whose version sorts above the one the running updater came with (by
-`X.Y.Z`, then by `version_order` where it understands both; `loosely_newer`). Otherwise it
-stops with the label or manifest, its own version and the reason, and never suggests
+`X.Y.Z`, then by `version_order` where it understands both; `loosely_newer`). The updater
+knows that version from `lib.sh`: a release's deploy archive stamps its own version there
+(`updater_version`), so the comparison holds even when the running image has no release
+version label (installed with `--unsigned`) or was pruned. An updater without the stamp (a
+checkout's `lib.sh`, or one from before releases stamped it) uses, while a schema recovery
+is pending, the version the failed update started from (the second field of
+`.schema-recovery`), and otherwise the running image's label; with neither, it can't order a
+release and refuses (`updater_own_version` in `update.sh`). When it doesn't update itself,
+it stops with the label or manifest, its own version and the reason, and never suggests
 `--unsigned`; the nightly run passes such a release over as `manifest_invalid`
 (`manifest_unavailable` when its archive can't be downloaded).
 
@@ -1092,8 +1099,10 @@ four assets: `release-manifest.txt`, `release-manifest.txt.sig`,
 `plaingym-deploy-vX.Y.Z.tar.gz` and `bootstrap.sh`. Before any push,
 `release/deploy-assets.sh` builds the last two from the tagged commit: the archive
 is its `deploy/` folder, read from Git with sorted names, the commit's time, root
-ownership and plain modes, so rebuilding it from the tag gives the same bytes, and
-`bootstrap.sh` is its `bootstrap.sh` with the version, repository and public key
+ownership and plain modes, so rebuilding it from the tag gives the same bytes, with
+the version filled in as the updater's own in `lib.sh` (the empty `updater_version=`
+line, which the commit must hold exactly once; see [Updating the updater](#updating-the-updater)),
+and `bootstrap.sh` is its `bootstrap.sh` with the version, repository and public key
 filled in. The manifest lists the archive's SHA-256. The public key is
 `deploy/release-signing.pem`, and the installer copies it into the install
 directory. The first stable release is `v1.0.0`.
