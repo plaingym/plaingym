@@ -183,7 +183,9 @@ test('the showcase leaderboard shows every style through its switcher for this s
     // The page's own read every minute asks for the same style.
     await expect(page.locator('[data-refresh-url]')).toHaveAttribute('data-refresh-url', `${path}?style=${style}`);
   }
-  // A minute on, the page reads its board again in the chosen style.
+  // A minute on, the page reads its board again in the chosen style. Its script shows the pause button as it sets that
+  // timer: moving the clock any earlier would leave the timer a whole minute ahead.
+  await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
   const refreshed = page.waitForResponse((response) => response.url().endsWith(`${path}?style=pulse`) && response.request().resourceType() === 'fetch');
   await page.clock.runFor(61_000);
   expect((await refreshed).status()).toBe(200);

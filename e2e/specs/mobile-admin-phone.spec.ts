@@ -91,6 +91,9 @@ test('phone menu reaches Settings, hides the group headings and leaves the page 
   const nav = page.getByRole('navigation', { name: 'Gym navigation' });
   await expect(nav).toBeHidden();
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('hidden');
+  // The address changes and the menu closes before the page's code has loaded; the router scrolls to the top once it
+  // draws the page, so scroll only after that.
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
   await makeScrollable(page);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY), 'the page scrolls again once the menu closes').toBeGreaterThan(0);
