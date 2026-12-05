@@ -2,7 +2,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, attendances, forGym, importRuns, importChunks, exportRuns, memberTags, uuidv7 } from '@plaingym/db';
+import type { MiddlewareHandler } from 'hono';
+import { auditEvents, attendances, forGym, importRuns, importChunks, exportRuns, memberTags, staffProfiles, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, canStaff, errorResponse, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -10,9 +11,10 @@ import { exportDatasets, exportJobSchema, importJobSchema, importUploadSchema, i
 import { TestClock } from '../../core/clock.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry } from '../../core/registry.js';
+import { createLanguageMiddleware, withLocale } from '../../core/language.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
-import { createImportPipeline, IMPORT_CHUNK_SIZE } from './pipeline.js';
+import { createImportPipeline, IMPORT_CHUNK_SIZE, IMPORT_JOB } from './pipeline.js';
 import { createPipelineRoutes } from './pipeline.routes.js';
 import { createPipelineJobs } from './pipeline.jobs.js';
 import { createExportService } from './export.js';
@@ -54,14 +56,15 @@ async function upload(pipeline: ReturnType<typeof services>['pipeline'], count =
   return pipeline.upload({ ...actor, gymId }, file);
 }
 const plan = (uploadId: string): ImportPlanRequest => ({ uploadId, mapper: 'people', mapping: [{ sourceColumn: 'First Name', targetField: 'firstName' }], duplicatePolicy: 'error' });
-function server(role: StaffRole, gymId = gymA, principalGym = gymId) {
+function server(role: StaffRole, gymId = gymA, principalGym = gymId, registry = shared.registry, language?: MiddlewareHandler<RequestEnvironment>) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (c, next) => {
     c.set('context', { gym: { gymId, timezone: 'UTC', enabledModules: new Set() }, principal: { kind: 'staff', gymId: principalGym, userId, roles: [role] }, clock, requestId: 'imports-test' });
     await next();
   });
+  if (language) app.use('*', language);
   app.onError((error, c) => c.json(errorResponse(error, 'imports-test'), error instanceof AppError ? error.status : 500));
-  shared.registry.mount(app, (permission) => async (c, next) => {
+  registry.mount(app, (permission) => async (c, next) => {
     const context = c.get('context'), principal = context.principal;
     if (principal.kind !== 'staff' || principal.gymId !== context.gym.gymId) return c.notFound();
     if (permission.kind !== 'staff' || !canStaff(principal.roles, permission.capability)) return c.json({ error: 'forbidden' }, 403);
@@ -71,16 +74,71 @@ function server(role: StaffRole, gymId = gymA, principalGym = gymId) {
 }
 const post = (app: ReturnType<typeof server>, path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 describe('import pipeline using Postgres and immutable uploads', () => {
-  it('writes a run\'s row problems in the language of the staff member who started it', async () => {
-    const staff = (await factory('authUser', gymB)).id;
-    await factory('staffProfiles', gymB, { userId: staff, language: 'pt-BR' });
-    const { pipeline, jobs } = services(fixtureMapper({ async commit() { throw new Error('Refused'); } }));
-    const context = { gymId: gymB, actor: { kind: 'user', userId: staff } } as const;
-    const data = await upload(pipeline, 1, gymB);
-    const job = await pipeline.start(context, { ...plan(data.id), dryRun: false }, 'UTC');
+  const refusing = () => fixtureMapper({ async commit() { throw new Error('Refused'); } });
+  const chunkFailed = 'Não foi possível salvar este lote. Nenhuma linha do lote foi gravada.';
+  const problems = async (pipeline: ReturnType<typeof services>['pipeline'], gymId: string, id: string) =>
+    (await pipeline.errors(gymId, id, { limit: 10, offset: 0 })).data.map((issue) => issue.message);
+  async function portugueseStaff() {
+    const userId = (await factory('authUser', gymB)).id;
+    await factory('staffProfiles', gymB, { userId, language: 'pt-BR' });
+    return { gymId: gymB, actor: { kind: 'user', userId } } as const;
+  }
+  it('writes a run\'s row problems in the language chosen with the switcher when it was started', async () => {
+    const own = services(refusing()), data = await upload(own.pipeline, 1);
+    const app = server('owner', gymA, gymA, own.registry, createLanguageMiddleware({ ownLanguage: async () => null }));
+    const response = await app.request('/api/imports', { method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'lang=pt-BR' }, body: JSON.stringify({ ...plan(data.id), dryRun: false }) });
+    expect(response.status).toBe(200);
+    const job = importJobSchema.parse((await response.json() as { data: unknown }).data);
+    await own.jobs.runNext();
+    expect(await problems(own.pipeline, gymA, job.id)).toEqual([chunkFailed]);
+  });
+  it('keeps the language a run was started in when it is retried after the profile language changes', async () => {
+    const context = await portugueseStaff();
+    let attempts = 0;
+    // The first attempt writes one chunk's problem, then its worker dies preparing the second.
+    const mapper = fixtureMapper({ async commit() { throw new Error('Refused'); },
+      async prepare(_rows, _input, prepared) { if (++attempts === 2) throw new Error('worker stopped'); return prepared; } });
+    const { pipeline, jobs } = services(mapper);
+    const data = await upload(pipeline, IMPORT_CHUNK_SIZE + 1, gymB);
+    const job = await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' },
+      () => pipeline.start(context, { ...plan(data.id), dryRun: false }, 'UTC'));
     await jobs.runNext();
-    expect((await pipeline.errors(gymB, job.id, { limit: 10, offset: 0 })).data.map((issue) => issue.message))
-      .toEqual(['Não foi possível salvar este lote. Nenhuma linha do lote foi gravada.']);
+    expect(await pipeline.get(gymB, job.id)).toMatchObject({ status: 'running', processedRows: IMPORT_CHUNK_SIZE });
+    await database.forGym(gymB, (tx) => tx.update(staffProfiles).set({ language: 'en' })
+      .where(eq(staffProfiles.userId, context.actor.userId)));
+    clock.advance(1000);
+    await jobs.runNext();
+    expect(await pipeline.get(gymB, job.id)).toMatchObject({ status: 'failed', processedRows: IMPORT_CHUNK_SIZE + 1 });
+    // One problem per row of both chunks: the second attempt wrote the last one, after the profile changed to English.
+    const messages = (await pipeline.errors(gymB, job.id, { limit: 100, offset: IMPORT_CHUNK_SIZE })).data.map((issue) => issue.message);
+    expect(messages).toEqual([chunkFailed]);
+  });
+  it('runs a job queued without a locale in the saved language of the staff member who started it', async () => {
+    const context = await portugueseStaff();
+    const { pipeline, registry } = services(refusing());
+    const data = await upload(pipeline, 1, gymB);
+    const job = await withLocale({ language: 'en', formattingLocale: 'en' },
+      () => pipeline.start(context, { ...plan(data.id), dryRun: false }, 'UTC'));
+    const queued = new FakeJobs(clock);
+    registry.registerJobs(queued, new Set());
+    await queued.enqueue(IMPORT_JOB, { id: job.id }, { gymId: gymB, timezone: 'UTC' });
+    await queued.runNext();
+    expect(await problems(pipeline, gymB, job.id)).toEqual([chunkFailed]);
+  });
+  // A newer release's shape, a language this release doesn't ship, and a malformed formatting locale, read after a rollback.
+  it.each([['en'], [{ language: 'xx', formattingLocale: 'en' }], [{ language: 'en', formattingLocale: 'pt_BR' }]])(
+    'runs a job whose locale %j it cannot use in the saved language of the staff member who started it', async (locale) => {
+    const context = await portugueseStaff();
+    const { pipeline, registry } = services(refusing());
+    const data = await upload(pipeline, 1, gymB);
+    const job = await withLocale({ language: 'en', formattingLocale: 'en' },
+      () => pipeline.start(context, { ...plan(data.id), dryRun: false }, 'UTC'));
+    const queued = new FakeJobs(clock);
+    registry.registerJobs(queued, new Set());
+    await queued.enqueue(IMPORT_JOB, { id: job.id, locale }, { gymId: gymB, timezone: 'UTC' });
+    await queued.runNext();
+    expect(await problems(pipeline, gymB, job.id)).toEqual([chunkFailed]);
   });
   it('commits 5,000 rows in 100-row transactions, allowing a check-in between chunks', async () => {
     const member = await factory('members', gymA);

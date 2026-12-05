@@ -158,7 +158,9 @@ Before an owner exists, the refusals core raises ahead of those routes' handlers
 validation, restore hold) read in it too; off those routes the header changes nothing.
 
 **Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
-it. Whatever is addressed to a person (an email, a text, a document) renders inside
+it. An import run is the one exception: `start` keeps the locale its starter saw in the job's payload, and every attempt
+writes the run's report in it ([`areas/imports`](../apps/server/src/areas/imports/pipeline.md)). Whatever is addressed
+to a person (an email, a text, a document) renders inside
 `withLocale(personLocale(theirLanguage, gym), ...)`: their own language, else the gym's, else English. For a message to
 an email address or phone shared by members (billing notices, signed links, announcements, class notices), one rule
 picks whose language that is (`addressLanguage`, `areas/members/household-recipient.ts`): the household's payer (a member

@@ -22,9 +22,14 @@ domain data; dry runs write operational progress and safe issues to the run
 tables, without changing domain data or writing import audits.
 
 A run writes its rows' problems, and the name it gives a household whose file has
-none, in the language of the staff member who started it (their own, else the
-gym's); runs saved by an earlier release write them in English. The column names
-and values a file may use are the same in every language.
+none, in the language its starter saw when they started it (a switcher choice,
+else their own, else the gym's). `start` puts that locale in the job's payload,
+so every attempt uses it, whatever the profile says by then. A job queued
+without one, or with one this release can't use (a language it doesn't ship or
+a malformed formatting locale), uses the starter's saved language (their own,
+else the gym's) at each attempt; runs kept as files by an earlier release write
+English. The column names and values a file may use are the same in every
+language.
 
 A preview is stored once per upload, plan (mapper, columns, duplicate policy),
 timezone, import revision and a digest of the settings previews depend on

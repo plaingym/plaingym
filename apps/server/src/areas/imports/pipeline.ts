@@ -7,7 +7,7 @@ import { AppError, englishLanguage, type Clock } from '@plaingym/shared';
 import { importPlanRequestSchema, startImportRequestSchema, type ImportUpload, type ImportJob, type ImportIssue,
   type ImportPlanRequest, type ImportPreviewRow, type ImportPreviewState, type Pagination, type StartImportRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
-import { currentLanguage, withLocale } from '../../core/language.js';
+import { currentLanguage, currentLocale, withLocale, type Locale } from '../../core/language.js';
 import { readStaffLocale } from '../../core/tenancy-locale.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { Jobs } from '../../infra/jobs/index.js';
@@ -458,14 +458,17 @@ export function createImportPipeline(options: PipelineOptions) {
     if (!latest) throw new AppError('not_found', t('imports/pipeline:notFound'));
     return store.get<ImportJob>(gymId, latest.key);
   }
-  /** Row problems are stored as written, so a run writes them in the language of the staff member who started it. */
-  async function runStored(saved: Run, attempt: number): Promise<void> {
+  /**
+   * Row problems are stored as written, so every attempt writes them in `started`, the locale `start` kept with the job.
+   * A job queued without one reads the starter's saved language.
+   */
+  async function runStored(saved: Run, attempt: number, started?: Locale): Promise<void> {
     const { gymId, id, actor } = saved;
     if (saved.completedAt) return;
     const locale = await scope(gymId, async (tx) => {
       await tx.update(importRuns).set({ status: 'running', updatedAt: clock.now() })
         .where(and(runWhere(gymId, id), eq(importRuns.status, 'pending')));
-      return readStaffLocale(tx, gymId, actor.kind === 'user' ? actor.userId : null);
+      return started ?? readStaffLocale(tx, gymId, actor.kind === 'user' ? actor.userId : null);
     });
     await withLocale(locale, () => commitRun(saved, attempt));
   }
@@ -577,7 +580,10 @@ export function createImportPipeline(options: PipelineOptions) {
           ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}), action: 'imports.started', targetType: 'import', targetId: id,
           after: { totalRows: job.totalRows }, occurredAt: clock.now() });
       });
-      try { await options.jobs.enqueue(IMPORT_JOB, { id }, { gymId: context.gymId, timezone, idempotencyKey: id, maxAttempts: 5 }); }
+      // The run is written in the language its starter sees now, a switcher choice included.
+      const { language, formattingLocale } = currentLocale();
+      try { await options.jobs.enqueue(IMPORT_JOB, { id, locale: { language, formattingLocale } },
+        { gymId: context.gymId, timezone, idempotencyKey: id, maxAttempts: 5 }); }
       catch (error) {
         await scope(context.gymId, (tx) => tx.update(importRuns).set({ status: 'failed', completedAt: clock.now(), updatedAt: clock.now() })
           .where(runWhere(context.gymId, id)));
@@ -601,9 +607,9 @@ export function createImportPipeline(options: PipelineOptions) {
         issues.push(...await store.get<ImportIssue[]>(gymId, file.key));
       return { data: issues.slice(page.offset, page.offset + page.limit), pagination: { ...page, total: issues.length } };
     },
-    async run(gymId: string, id: string, attempt = 1): Promise<void> {
+    async run(gymId: string, id: string, attempt = 1, locale?: Locale): Promise<void> {
       const run = await findRun(gymId, id);
-      if (run) return runStored(run, attempt);
+      if (run) return runStored(run, attempt, locale);
       // Runs created by the previous release stay on its protocol while old workers may still write them.
       const saved = await store.get<StoredRun>(gymId, key(gymId, id, 'run.json'));
       if (await store.exists(gymId, stateKey(gymId, id, 99999999))) return;
