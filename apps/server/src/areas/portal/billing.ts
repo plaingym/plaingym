@@ -44,6 +44,11 @@ export interface PortalCheckoutStart { session: CheckoutSession; expiresAt: stri
 const receiptStatuses = new Set(['paid', 'partially_refunded', 'refunded']);
 /** Long enough to finish a Checkout; the session itself expires within 23 hours. */
 const checkoutLinkLifetimeMs = 24 * 60 * 60 * 1000;
+/** Whether `link` is older than `than`, in the order that decides which of two starts is newer: creation time, then ID. */
+function mintedBefore(link: { id: string; createdAt: string }, than: { id: string; createdAt: string }) {
+  const apart = Date.parse(link.createdAt) - Date.parse(than.createdAt);
+  return apart < 0 || (apart === 0 && link.id < than.id);
+}
 
 export function createPortalBillingService(options: PortalBillingOptions) {
   const households = options.households ?? createMemberHouseholdContext(), scope = options.householdScope ?? forHousehold;
@@ -80,12 +85,12 @@ export function createPortalBillingService(options: PortalBillingOptions) {
     try { started = await options.checkout().start(identity.gymId, created.link.id, false, flow, true); }
     catch (error) {
       let answer: unknown = error;
-      // A simultaneous start by this login revoked this start's link once its own Checkout opened: say so, not 404.
+      // A newer start by this login revoked this start's link once its own Checkout opened: say so, not 404.
       if (error instanceof AppError && error.code === 'not_found') {
         const own = await links.get(identity.gymId, created.link.id).catch(() => null);
         if (own?.revokedAt) {
           const others = await mine().catch(() => null);
-          if (others?.some(link => link.id !== created.link.id)) {
+          if (others?.some(link => mintedBefore(created.link, link))) {
             answer = new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
           }
         }
@@ -94,8 +99,9 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       throw answer;
     }
     // Only the newest attempt stays usable: earlier unused links from this login for the same purpose are revoked.
+    // A newer link is left alone, since its start may still be running; if that start opens its Checkout, it revokes this one.
     // A payment or card from an older Checkout is still recorded by the webhook; only its link page closes.
-    for (const link of await mine()) if (link.id !== created.link.id) await links.revoke(system, link.id).catch(() => undefined);
+    for (const link of await mine()) if (mintedBefore(link, created.link)) await links.revoke(system, link.id).catch(() => undefined);
     return { ...started, linkId: created.link.id, token: created.token };
   }
   return {

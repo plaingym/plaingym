@@ -24,10 +24,12 @@ Payers can start Stripe Checkout with
 `POST /api/portal/invoices/{invoiceId}/checkout` or
 `POST /api/portal/payment-methods/checkout`. Those actions require the open
 household header and the existing signed-link Checkout runtime configuration.
-Each start keeps only the login's newest link for that invoice, or for the card,
-usable; a start whose link a simultaneous start revoked answers 409 with reason
-`checkout_in_progress`, and the page asks the payer to try again. When both
-starts got the same Checkout from Stripe, that start leaves it open, so the
+Once its Checkout opens, a start revokes the login's older unused links for that
+invoice, or for the card, so only the newest start's link stays usable. It leaves
+a newer link alone (by creation time, then ID), since that start may still be
+running. A start whose link a newer simultaneous start revoked answers 409 with
+reason `checkout_in_progress`, and the page asks the payer to try again. When
+both starts got the same Checkout from Stripe, that start leaves it open, so the
 other tab's payment page still works. A start that took over an earlier
 Checkout and then finds that another tab's start stored its own also answers
 409 `checkout_in_progress`, and leaves that Checkout open. The card section

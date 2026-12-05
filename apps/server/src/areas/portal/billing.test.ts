@@ -290,6 +290,11 @@ describe('portal billing routes', () => {
       { householdId: f.household.id, purpose: 'pay_invoice', invoiceId: f.open.id, expiresAt: new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString() });
     await db.forGym(f.gymId, tx => tx.update(signedLinks).set({ usedAt: f.clock.now() }).where(eq(signedLinks.id, used.link.id)));
     expect((await send(revoking, 'POST', path)).status).toBe(404);
+    // Nor does an older unused link of this login: only a newer start revokes a link.
+    const older = await links.create({ gymId: f.gymId, actor: { kind: 'user', userId: f.payerUser.id } },
+      { householdId: f.household.id, purpose: 'pay_invoice', invoiceId: f.open.id, expiresAt: new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString() });
+    expect((await send(revoking, 'POST', path)).status).toBe(404);
+    expect((await db.forGym(f.gymId, tx => tx.select().from(signedLinks).where(eq(signedLinks.id, older.link.id))))[0]!.revokedAt).toBeNull();
   });
   /** More card links for the household than one page of its links holds, all sent by staff and newer than the portal's. */
   async function staffCardLinks(f: Fixture) {
@@ -374,6 +379,100 @@ describe('portal billing routes', () => {
     const { sessionId } = linkOf(f, won);
     expect(await f.invoice(f.open.id)).toMatchObject({ checkoutSessionId: sessionId });
     expect(await f.fake.readPaymentObject({ kind: 'checkout', id: sessionId })).toMatchObject({ value: { object: { status: 'open' } } });
+  });
+  /** The payer's links that are neither used nor revoked. */
+  const usableLinks = async (f: Fixture) => (await portalLinks(f)).filter(link => !link.revokedAt && !link.usedAt).map(link => link.id).sort();
+  /** The answer opens a Checkout that still works, through the only link of the login that does; returns its session. */
+  async function onlyWorkingPage(f: Fixture, response: Response, linkId: string) {
+    expect(response.status, await response.clone().text()).toBe(200);
+    const receipt = linkOf(f, response);
+    expect(receipt.linkId).toBe(linkId);
+    expect(await f.fake.readPaymentObject({ kind: 'checkout', id: receipt.sessionId })).toMatchObject({ value: { object: { status: 'open' } } });
+    expect(await usableLinks(f)).toEqual([linkId]);
+    return receipt.sessionId;
+  }
+  it.each([['an invoice', 'pay_invoice'], ['the card', 'update_card']] as const)('leaves a newer start for %s its link when the older start finishes while it still runs', async (_label, purpose) => {
+    const f = await fixture(), linkIds: string[] = [];
+    const opened = Promise.withResolvers<void>(), older = Promise.withResolvers<void>(), newer = Promise.withResolvers<void>();
+    const server = withCheckout(f, { start: async (...args) => {
+      const call = linkIds.push(args[1]);
+      if (call === 2) await newer.promise;
+      const started = await f.checkout.start(...args);
+      if (call === 1) { opened.resolve(); await older.promise; }
+      return started;
+    } });
+    const path = purpose === 'pay_invoice' ? `/api/portal/invoices/${f.open.id}/checkout` : '/api/portal/payment-methods/checkout';
+    const first = send(server, 'POST', path);
+    await opened.promise;
+    const second = send(server, 'POST', path);
+    await vi.waitFor(() => expect(linkIds).toHaveLength(2));
+    older.resolve();
+    expect((await first).status).toBe(200);
+    expect(await usableLinks(f)).toEqual([...linkIds].sort());
+    newer.resolve();
+    await onlyWorkingPage(f, await second, linkIds[1]!);
+  });
+  it('leaves one working page when the older start finishes after a newer start has expired its Checkout', async () => {
+    const f = await fixture(), linkIds: string[] = [], path = `/api/portal/invoices/${f.open.id}/checkout`;
+    const opened = Promise.withResolvers<void>(), older = Promise.withResolvers<void>();
+    const expired = Promise.withResolvers<void>(), newer = Promise.withResolvers<void>();
+    const server = withCheckout(f, { start: async (...args) => {
+      const call = linkIds.push(args[1]);
+      const started = await f.checkout.start(...args);
+      if (call === 1) { opened.resolve(); await older.promise; }
+      return started;
+    } });
+    const expire = f.fake.expireCheckout.bind(f.fake);
+    vi.spyOn(f.fake, 'expireCheckout').mockImplementationOnce(async id => {
+      const answer = await expire(id);
+      expired.resolve();
+      await newer.promise;
+      return answer;
+    });
+    const first = send(server, 'POST', path);
+    await opened.promise;
+    const second = send(server, 'POST', path);
+    await expired.promise;
+    older.resolve();
+    expect((await first).status).toBe(200);
+    newer.resolve();
+    const sessionId = await onlyWorkingPage(f, await second, linkIds[1]!);
+    expect(await f.invoice(f.open.id)).toMatchObject({ checkoutSessionId: sessionId });
+  });
+  it.each(['stores the replayed Checkout', 'replaces the Checkout it has expired'] as const)('ends with one working page when the older start reserves first and finishes before the newer one, replaying it, %s', async before => {
+    const f = await fixture(), linkIds: string[] = [], path = `/api/portal/invoices/${f.open.id}/checkout`;
+    const server = withCheckout(f, { start: async (...args) => { linkIds.push(args[1]); return f.checkout.start(...args); } });
+    const reserved = Promise.withResolvers<void>(), older = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>(), newer = Promise.withResolvers<void>();
+    const hold = async () => { held.resolve(); await newer.promise; };
+    const create = f.fake.createCheckout.bind(f.fake), expire = f.fake.expireCheckout.bind(f.fake);
+    const keys: string[] = [], sessions: string[] = [];
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const call = keys.push(request.idempotencyKey);
+      const session = await create(request);
+      sessions.push(session.id);
+      if (call === 1) { reserved.resolve(); await older.promise; }
+      if (call === 2 && before === 'stores the replayed Checkout') await hold();
+      return session;
+    });
+    if (before === 'replaces the Checkout it has expired') vi.spyOn(f.fake, 'expireCheckout').mockImplementationOnce(async id => {
+      const answer = await expire(id);
+      await hold();
+      return answer;
+    });
+    const first = send(server, 'POST', path);
+    await reserved.promise;
+    const second = send(server, 'POST', path);
+    await held.promise;
+    // The newer start replayed the older one's reservation: the same key, so the same session.
+    expect([keys[1], sessions[1]]).toEqual([keys[0], sessions[0]]);
+    older.resolve();
+    expect((await first).status).toBe(200);
+    expect(await usableLinks(f)).toEqual([...linkIds].sort());
+    newer.resolve();
+    const sessionId = await onlyWorkingPage(f, await second, linkIds[1]!);
+    expect(sessionId).not.toBe(sessions[0]);
+    expect(await f.invoice(f.open.id)).toMatchObject({ checkoutSessionId: sessionId });
   });
   it('reports receipts as unavailable when storage refuses them', async () => {
     const f = await fixture();
