@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A request's language (the middleware), a person's locale for what is addressed to them (`personLocale`, run with
-// `withLocale`), and translators built at module scope that read the current language on each call. The current
-// locale itself lives in `context-locale.ts`.
+// A request's language (the middleware, and `withPrincipalLanguage` for a principal resolved after it), a person's
+// locale for what is addressed to them (`personLocale`, run with `withLocale`), and translators built at module scope
+// that read the current language on each call. The current locale itself lives in `context-locale.ts`.
 import { eq } from 'drizzle-orm';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { forGym, members, staffProfiles } from '@plaingym/db';
 import {
   createTranslator, englishLanguage, formattingLocale, languagePacks, listedLanguage, resolveLanguage,
@@ -85,6 +85,30 @@ export interface LanguageMiddlewareOptions {
 }
 
 /**
+ * The visitor's switcher choice: a listed tag in `?lang=` (`asked`), and `chosen`, that tag or else the `lang` cookie's.
+ * Neither while the gym has the switcher off, or on the kiosk.
+ */
+function switcherChoice(context: Context<RequestEnvironment>, packs: readonly LanguagePack[]) {
+  const { gym, principal } = context.get('context');
+  if (gym.languageSwitcher === false || principal.kind === 'kiosk') return {};
+  const asked = listedLanguage(context.req.query('lang'), packs);
+  return { asked, chosen: asked ?? listedLanguage(readAppCookie(context, languageCookie), packs) };
+}
+
+/**
+ * Sets the request's language and formatting locale for the context's principal and runs `next` in them: the switcher's
+ * choice, else that person's own language, else the gym's.
+ */
+async function runInRequestLanguage<T>(context: Context<RequestEnvironment>, chosen: string | undefined,
+  ownLanguage: OwnLanguage, packs: readonly LanguagePack[], next: () => Promise<T>): Promise<T> {
+  const current = context.get('context');
+  const own = chosen ? undefined : await ownLanguage(current.gym.gymId, current.principal);
+  const locale = personLocale(chosen ?? own, current.gym, packs);
+  context.set('context', { ...current, language: locale.language, formattingLocale: locale.formattingLocale });
+  return withLocale(locale, next);
+}
+
+/**
  * Sets the request's language and formatting locale, after gym resolution and the session. The order: a listed tag in
  * `?lang=` (which also sets the `lang` cookie), the `lang` cookie, the signed-in person's own language, the gym's. An
  * unknown or unshipped tag is ignored; while the gym has the switcher off, and on the kiosk, `?lang=` and the cookie are
@@ -93,15 +117,22 @@ export interface LanguageMiddlewareOptions {
 export function createLanguageMiddleware(options: LanguageMiddlewareOptions = {}): MiddlewareHandler<RequestEnvironment> {
   const ownLanguage = options.ownLanguage ?? createOwnLanguageReader(), packs = options.packs ?? languagePacks;
   return async (context, next) => {
-    const current = context.get('context'), gym = current.gym as GymContext | undefined;
-    if (!gym) return next();
-    const switcher = gym.languageSwitcher !== false && current.principal.kind !== 'kiosk';
-    const chosen = switcher ? listedLanguage(context.req.query('lang'), packs) : undefined;
-    if (chosen) setAppCookie(context, languageCookie, chosen, { path: '/', sameSite: 'Lax', httpOnly: true, maxAge: cookieAge });
-    const kept = switcher && !chosen ? listedLanguage(readAppCookie(context, languageCookie), packs) : undefined;
-    const own = (chosen ?? kept) ? undefined : await ownLanguage(gym.gymId, current.principal);
-    const locale = personLocale(chosen ?? kept ?? own, gym, packs);
-    context.set('context', { ...current, language: locale.language, formattingLocale: locale.formattingLocale });
-    await withLocale(locale, next);
+    if (!(context.get('context').gym as GymContext | undefined)) return next();
+    const { asked, chosen } = switcherChoice(context, packs);
+    if (asked) setAppCookie(context, languageCookie, asked, { path: '/', sameSite: 'Lax', httpOnly: true, maxAge: cookieAge });
+    await runInRequestLanguage(context, chosen, ownLanguage, packs, next);
   };
+}
+
+/**
+ * Sets the request's language again and runs `next` in it, for a route that learns who the request is for only after
+ * the language middleware has run, such as from a signed link's bearer. Call it once the context holds that principal.
+ * The order and the switcher's rules are the middleware's, with `ownLanguage` read for the new principal; it sets no
+ * cookie, since the middleware has already kept a `?lang=` choice.
+ */
+export function withPrincipalLanguage<T>(context: Context<RequestEnvironment>, next: () => Promise<T>,
+  options: LanguageMiddlewareOptions = {}): Promise<T> {
+  const packs = options.packs ?? languagePacks;
+  return runInRequestLanguage(context, switcherChoice(context, packs).chosen,
+    options.ownLanguage ?? createOwnLanguageReader(), packs, next);
 }
