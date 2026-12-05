@@ -299,6 +299,9 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   to test success and insufficient funds. The success case also runs at 360 px.
   Teardown turns off the switch. Real Stripe, including bank verification,
   settlement and Canadian mandate emails, is checked by hand.
+* Suspended notice (`suspended-notice.spec.ts`): Alpha takes a long name and Portuguese, `gym-app gyms suspend`
+  suspends it, and its page navigations get the notice in `pt-BR` at 360 px and desktop, light and dark, with no
+  sideways scroll. Teardown resumes the gym and restores its language and name.
 * A cross-gym sweep (`isolation-{alpha-beta,beta-alpha}-{1,2,3}.spec.ts`, with public record-ID checks in `isolation.spec.ts`) of every non-public operation of the running OpenAPI document, in both
   directions. Operations are enumerated from the running document: a route added to the application is swept
   without widening a list. Each gym has private lessons on, set up through their routes: an instructor with a

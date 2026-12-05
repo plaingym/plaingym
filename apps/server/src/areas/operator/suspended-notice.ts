@@ -14,7 +14,7 @@ import { gymForHostname, normalizeHostname, tenancyMode, type TenancyMode } from
 const translator = createContextTranslator();
 
 /** The notice's only style, allowed by its hash: the page loads nothing else, as its gym's assets aren't served. */
-const style = 'body{margin:0;font-family:system-ui,sans-serif;line-height:1.5;color-scheme:light dark}'
+const style = ':root{color-scheme:light dark;background:Canvas;color:CanvasText}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}'
   + 'main{max-width:40rem;margin:0 auto;padding:2.5rem 1rem}h1{font-size:1.5rem;overflow-wrap:anywhere}'
   + 'a{display:inline-flex;min-height:2.75rem;align-items:center}';
 const styleHash = createHash('sha256').update(style).digest('base64');

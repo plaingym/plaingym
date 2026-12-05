@@ -202,6 +202,34 @@ describe('a suspended gym', () => {
     expect((await app.request(`https://${a.hostname}/api/auth/sign-in/magic-link`, signIn)).status).toBe(200);
   });
 
+  it("shows each gym's notice in its own language, and in a visitor's choice only while the gym has the switcher on", async () => {
+    const { a, b } = await createTwoGyms(database), app = gymApp();
+    await database.forSystem((tx) => tx.update(gyms).set({ language: 'pt-BR', languageSwitcher: false }).where(eq(gyms.id, a.id)));
+    await setStatus(a, 'suspended');
+    await setStatus(b, 'suspended');
+    const notice = async (gym: TestGym, query = '', cookie = '') => {
+      const response = await app.request(`https://${gym.hostname}/${query}`, { headers: { ...page, cookie } });
+      expect(response.status).toBe(503);
+      return response.text();
+    };
+
+    const portuguese = await notice(a);
+    expect(portuguese).toContain('<html lang="pt-BR">');
+    expect(portuguese).toContain('<title>Indisponível · Gym A</title>');
+    for (const text of ['Gym A está indisponível no momento', 'O site, o portal do aluno e o acesso estão pausados.',
+      'Fale diretamente com a academia para saber mais.', 'Código-fonte']) expect(portuguese).toContain(text);
+    const english = await notice(b);
+    expect(english).toContain('<html lang="en">');
+    expect(english).toContain('Gym B is unavailable right now');
+    expect(english).toContain('Source code');
+
+    expect(await notice(a, '?lang=en')).toContain('<html lang="pt-BR">');
+    expect(await notice(a, '', 'lang=en')).toContain('<html lang="pt-BR">');
+    await database.forSystem((tx) => tx.update(gyms).set({ languageSwitcher: true }).where(eq(gyms.id, a.id)));
+    expect(await notice(a, '?lang=en')).toContain('Gym A is unavailable right now');
+    expect(await notice(a, '', 'lang=en')).toContain('Gym A is unavailable right now');
+  });
+
   it('shows no notice for a deleting gym, an unknown hostname or a single-gym install', async () => {
     const { a } = await createTwoGyms(database), app = gymApp();
     await setStatus(a, 'deleting');
