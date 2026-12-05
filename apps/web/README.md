@@ -95,6 +95,8 @@ The section menu uses the same availability hooks, wraps on phones, and links to
 each section. Gym details comes first; go-live comes after the configuration sections.
 The page scrolls to and focuses a section named in the URL hash once that section
 renders, including links from the dashboard and sections whose availability loads later.
+The Language and region panel inside Gym details is a target of its own
+(`/admin/settings#language-and-region`), followed once the gym's settings are read.
 It follows layout changes while the other sections load, then yields on the first
 pointer, keyboard, wheel, or touch interaction so it does not interrupt editing.
 Gym details owns the one brand-color control. The Website section links there
@@ -105,7 +107,10 @@ on save and has no raw logo reference input.
 
 An empty gym's dashboard offers links to classes, plans, member entry or import,
 and the go-live checklist for staff allowed to manage go-live. It uses the existing
-readiness read and disappears when the roster has members, including inactive ones.
+readiness read, and these first steps disappear when the roster has members, including
+inactive ones. A gym without a country also offers **Choose your country** to those who
+can change settings, until one is saved; when that is the only item, the card is titled
+for it and links to the Language and region panel.
 Failure `Alert`s use `variant="error"`. Set `focusOnReveal` on submit errors to
 scroll into view and receive focus when the rendered message changes; without it, an
 error leaves focus alone, including background read failures inside forms. Neutral status messages leave focus alone.
