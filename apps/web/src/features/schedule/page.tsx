@@ -172,7 +172,7 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
               </div>
             </StackedItem>)}</StackedList>}
         </PageSection>
-        <PageSection title={text('tags')}>
+        <PageSection title={text('tags')} description={text('tagsPublicHelp')}>
           <form onSubmit={(event) => saveTag(event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="flex-1"><Field label={text('newTag')}><Input name="name" required/></Field></div><Button type="submit" disabled={busy}>{text('create')}</Button></form>
           {tags.length > 0 && <StackedList>{tags.map((tag) => <StackedItem key={tag.id + ':' + tag.revision}>

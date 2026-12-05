@@ -34,11 +34,9 @@ export const restoreSessionRequestSchema = z.strictObject({
 });
 export { classSessionStatusSchema } from './states.js';
 /**
- * A create or update names at least one program. A stored class may have none (open training whose visits count
- * toward no program's promotion criteria), so responses accept an empty list.
+ * Sunday is 0. Local wall time is interpreted in the gym timezone during materialization.
+ * A class may name no program (such as open training): its visits then count toward no program's promotion criteria.
  */
-const requiredProgramIdsSchema = relatedIdsSchema.refine((ids) => ids.length > 0, 'A class needs a program');
-/** Sunday is 0. Local wall time is interpreted in the gym timezone during materialization. */
 export const classTemplateFieldsSchema = z.strictObject({
   name: nameSchema,
   weekday: z.int32().min(0).max(6),
@@ -47,7 +45,7 @@ export const classTemplateFieldsSchema = z.strictObject({
   coachId: idSchema.nullable(),
   capacity: z.int32().positive().nullable(),
   notes: z.string().nullable(),
-  programIds: requiredProgramIdsSchema,
+  programIds: relatedIdsSchema,
   tagIds: relatedIdsSchema,
 });
 export const createClassTagRequestSchema = z.strictObject({ name: nameSchema });
@@ -68,7 +66,7 @@ export const createClassTemplateRequestSchema = classTemplateFieldsSchema.omit({
 /** Full replacement keeps weekday, local time, duration and mappings in one revision-guarded save. */
 export const updateClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ revision: revisionSchema });
 export const classTemplateSchema = classTemplateFieldsSchema.extend({
-  id: idSchema, createdAt: instantSchema, revision: revisionSchema, programIds: relatedIdsSchema,
+  id: idSchema, createdAt: instantSchema, revision: revisionSchema,
 });
 export const classTemplateResponseSchema = z.strictObject({ data: classTemplateSchema });
 /** Every template a create made, in the order of the requested weekdays. */
@@ -84,7 +82,7 @@ const sessionFieldsSchema = z.strictObject({
   coachId: idSchema.nullable(),
   capacity: z.int32().positive().nullable(),
   notes: z.string().nullable(),
-  programIds: requiredProgramIdsSchema,
+  programIds: relatedIdsSchema,
   tagIds: relatedIdsSchema,
 });
 const orderedTimes = (value: { startsAt: string; endsAt: string }) => Date.parse(value.endsAt) > Date.parse(value.startsAt);
@@ -99,7 +97,7 @@ export const classCoverRequestSchema = z.strictObject({
   id: idSchema, requestedBy: z.strictObject({ id: idSchema, name: z.string() }), note: z.string().nullable(), createdAt: instantSchema,
 });
 export const classSessionSchema = sessionFieldsSchema.extend({
-  id: idSchema, templateId: idSchema.nullable(), status: classSessionStatusSchema, programIds: relatedIdsSchema,
+  id: idSchema, templateId: idSchema.nullable(), status: classSessionStatusSchema,
   cancelBefore: instantSchema,
   /** The session's open cover request, or null; derived by the server for responses. */
   coverRequest: classCoverRequestSchema.nullable().optional(),

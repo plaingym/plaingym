@@ -14,6 +14,10 @@ the same name, time, duration, program and tag mappings, all in one transaction:
 The reply lists every created template in the order of the requested weekdays. Updating a template still takes its
 single `weekday`.
 
+A template or session may name no program (`programIds: []`, such as open training), on create and on update; an unknown
+or another gym's program is still a 404. A session materialized from a template with none has none either, and
+visits to a class with no program count toward no program's promotion criteria (see the attendance README).
+
 Materialization locks one template per short transaction. Each generated
 session stores its occurrence key (`occurrence_starts_at`): the start its
 template originally scheduled, which never changes afterwards. One-off sessions
@@ -217,6 +221,12 @@ cover** and **Cover this class**.
 `/admin/schedule?session=<id>` (the form the dashboard tile links) opens that class's week and
 dialog; a class that can't be read leaves this week with "That
 class wasn't found." Closing the dialog drops the link from the address.
+
+The weekly class editor, the one-off session form and a session's edit form save with no program
+ticked, and while none is they say that visits to the class then count toward no program's promotion
+criteria. A line under **Class tags** says tag names show on the public website while the website is
+on. In the calendar, the status, **Needs cover** and tag badges shrink and wrap inside their class
+card, so a long one never reaches into the next day's column.
 
 The area's route barrel loads `schedule.routes.ts`, and its job barrel loads
 `schedule.jobs.ts` and `cover.notices.ts`. Notification delivery uses the announcements area's

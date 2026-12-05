@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils.js';
 import { nameWrapClass, nameWrapMarker } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/table.js';
 import { calendarDate, shiftDate } from './calendar.js';
-import { sessionTimes, tagBadgeClass, text, type ScheduleOptions } from './session.js';
+import { sessionTimes, text, wrappingBadgeClass, type ScheduleOptions } from './session.js';
 import { WeekLayout } from './week-layout.js';
 
 export { dayLabel, useWideScreen } from './week-layout.js';
@@ -33,9 +33,9 @@ function SessionButton({ session, options, onOpen, tags = [], compact = false }:
     <span className={cn('font-medium tabular-nums', compact ? 'text-xs' : 'text-sm')}>{sessionTimes(session, options.timezone)}</span>
     <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-sm')}>{session.name}</span>
     {coach && !compact && <span className="text-sm text-muted-foreground">{coach}</span>}
-    <span className="flex flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'}>{text(session.status)}</Badge>
-      {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning">{text('needsCover')}</Badge>}
-      {sessionTagNames(session, tags).map((name) => <Badge key={name} tone="muted" className={tagBadgeClass}>{name}</Badge>)}</span>
+    <span className="flex max-w-full flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'} className={wrappingBadgeClass}>{text(session.status)}</Badge>
+      {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning" className={wrappingBadgeClass}>{text('needsCover')}</Badge>}
+      {sessionTagNames(session, tags).map((name) => <Badge key={name} tone="muted" className={wrappingBadgeClass}>{name}</Badge>)}</span>
   </button>;
 }
 function ScheduleLayout({ wide, ...props }: ViewProps & { wide: boolean }) {

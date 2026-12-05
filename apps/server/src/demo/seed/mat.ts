@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray } from 'drizzle-orm';
-import { classSessionPrograms, classSessions, classTemplatePrograms, forGym } from '@plaingym/db';
+import { forGym } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { ClassSession, Program } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -93,19 +92,11 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     const existing = (await schedule.listTemplates(gymId, page)).data;
     for (const item of flavour.templates) for (const weekday of item.weekdays) {
       if (existing.some((row) => row.name === item.name && row.weekday === weekday && row.localStartTime === item.time)) continue;
-      const names = classPrograms(flavour, item);
-      const created = await schedule.createTemplate(actor, { name: item.name, weekday, localStartTime: item.time, durationMinutes: item.minutes,
+      // The open training session names no program, so its visits count toward no program's grades.
+      await schedule.createTemplate(actor, { name: item.name, weekday, localStartTime: item.time, durationMinutes: item.minutes,
         coachId: (item.coach && coaches.get(item.coach)) || null, capacity: item.capacity, notes: null,
-        programIds: (names.length ? names : [flavour.programs[item.track]]).map((name) => programNamed(name).id),
+        programIds: classPrograms(flavour, item).map((name) => programNamed(name).id),
         tagIds: item.tags.flatMap((name) => tags.get(name) ?? []) });
-      // A class without a program (the open training session) can't be saved through the schedule, which asks for one,
-      // so its program links go right after: the template's, and those of the sessions the save materialized ahead.
-      // The history materialized below copies the template's empty list. Its visits then count toward no program's grades.
-      if (!names.length) await scope(gymId, async (tx) => {
-        await tx.delete(classTemplatePrograms).where(and(eq(classTemplatePrograms.gymId, gymId), eq(classTemplatePrograms.templateId, created.id)));
-        await tx.delete(classSessionPrograms).where(and(eq(classSessionPrograms.gymId, gymId), inArray(classSessionPrograms.sessionId,
-          tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.templateId, created.id)))));
-      });
     }
     // Materializing from a past clock generates the history through the same job code as future sessions.
     const start = now.getTime() - historyWeeks * week;

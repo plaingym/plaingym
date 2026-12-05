@@ -930,3 +930,87 @@ describe('template capacity edits on upcoming sessions', () => {
     expect(await f.sessions()).toEqual(before);
   });
 });
+describe('classes with no program', () => {
+  async function openGym() {
+    const gymId = uuidv7(); await factory('gyms', gymId, { timezone: 'America/New_York' });
+    const program = await factory('programs', gymId), app = server('owner', gymId);
+    const send = async (name: 'createTemplate' | 'updateTemplate' | 'createSession' | 'updateSession', body: unknown, id = '') => {
+      const contract = scheduleContracts[name];
+      return request(app, contract.method, contract.path.replace('{id}', id), body);
+    };
+    const stored = () => database.forGym(gymId, async tx => ({
+      templates: await tx.select().from(classTemplates).orderBy(asc(classTemplates.id)),
+      sessions: await tx.select().from(classSessions).orderBy(asc(classSessions.id)),
+      links: (await tx.select().from(classSessionPrograms)).map(row => `${row.sessionId}:${row.programId}`).sort(),
+    }));
+    const template = { ...fields(), coachId: null, programIds: [] as string[] };
+    const { weekday, ...rest } = template;
+    const create = { ...rest, weekdays: [weekday] };
+    const session = { ...sessionFields(), coachId: null, programIds: [] as string[] };
+    return { gymId, program, send, stored, template, create, session };
+  }
+  it('creates and updates a weekly class with no program, and its materialized sessions copy the empty list', async () => {
+    const f = await openGym();
+    const created = await f.send('createTemplate', f.create);
+    expect(created.status).toBe(200);
+    const [template] = scheduleContracts.createTemplate.response.parse(await created.json()).data;
+    expect(template!.programIds).toEqual([]);
+    expect((await f.stored()).sessions.filter(row => row.templateId === template!.id)).toHaveLength(8);
+    expect((await f.stored()).links).toEqual([]);
+
+    const updated = await f.send('updateTemplate', { ...f.template, notes: 'Bring water', revision: 1 }, template!.id);
+    expect(updated.status).toBe(200);
+    expect(scheduleContracts.updateTemplate.response.parse(await updated.json()).data).toMatchObject({ programIds: [], notes: 'Bring water', revision: 2 });
+  });
+  it('lets a weekly class drop its programs without changing the sessions it already made', async () => {
+    const f = await openGym();
+    const template = await service.createTemplate(context(f.gymId), { ...f.template, programIds: [f.program.id] });
+    const before = (await f.stored()).links;
+    expect(before).toHaveLength(8);
+    const updated = await f.send('updateTemplate', { ...f.template, revision: 1 }, template.id);
+    expect(updated.status).toBe(200);
+    expect(scheduleContracts.updateTemplate.response.parse(await updated.json()).data.programIds).toEqual([]);
+    expect((await f.stored()).links).toEqual(before);
+  });
+  it('creates a one-off session with no program, and removes a session\'s programs on update', async () => {
+    const f = await openGym();
+    const created = await f.send('createSession', f.session);
+    expect(created.status).toBe(200);
+    expect(scheduleContracts.createSession.response.parse(await created.json()).data.programIds).toEqual([]);
+
+    const linked = await service.createSession(context(f.gymId), { ...f.session, programIds: [f.program.id] });
+    const updated = await f.send('updateSession', { ...f.session, revision: linked.revision }, linked.id);
+    expect(updated.status).toBe(200);
+    expect(scheduleContracts.updateSession.response.parse(await updated.json()).data.programIds).toEqual([]);
+    expect((await f.stored()).links).toEqual([]);
+  });
+  it('saves a capacity-only edit of a class with no program and leaves it with none', async () => {
+    const f = await openGym();
+    const template = await service.createTemplate(context(f.gymId), f.template);
+    const weekly = await f.send('updateTemplate', { ...f.template, capacity: 12, revision: 1 }, template.id);
+    expect(weekly.status).toBe(200);
+    expect(scheduleContracts.updateTemplate.response.parse(await weekly.json()).data).toMatchObject({ capacity: 12, programIds: [] });
+    const generated = (await f.stored()).sessions.filter(row => row.templateId === template.id);
+    expect(generated).toHaveLength(8);
+    expect(generated.every(row => row.capacity === 12)).toBe(true);
+
+    const session = await service.createSession(context(f.gymId), f.session);
+    const single = await f.send('updateSession', { ...f.session, capacity: 7, revision: session.revision }, session.id);
+    expect(single.status).toBe(200);
+    expect(scheduleContracts.updateSession.response.parse(await single.json()).data).toMatchObject({ capacity: 7, programIds: [] });
+    expect((await f.stored()).links).toEqual([]);
+  });
+  it('still refuses an unknown or another gym\'s program, and changes nothing', async () => {
+    const f = await openGym();
+    const template = await service.createTemplate(context(f.gymId), f.template);
+    const session = await service.createSession(context(f.gymId), f.session);
+    const before = await f.stored();
+    for (const programIds of [[uuidv7()], [programB], [f.program.id, programB]]) {
+      for (const [name, body, id] of [
+        ['createTemplate', f.create, ''], ['updateTemplate', { ...f.template, revision: 1 }, template.id],
+        ['createSession', f.session, ''], ['updateSession', { ...f.session, revision: session.revision }, session.id],
+      ] as const) expect((await f.send(name, { ...body, programIds }, id)).status, name).toBe(404);
+    }
+    expect(await f.stored()).toEqual(before);
+  });
+});

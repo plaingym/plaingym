@@ -19,8 +19,8 @@ import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
 
 export const text = (key: string) => t('schedule/schedule:' + key);
-/** A tag badge shrinks and wraps like a name, so a long tag never widens a narrow week-view cell or the dialog. */
-export const tagBadgeClass = 'shrink ' + nameWrapClass;
+/** A badge that shrinks and wraps like a name: any badge of a narrow week-view card, and a long tag in the session dialog. */
+export const wrappingBadgeClass = 'shrink ' + nameWrapClass;
 export interface ScheduleOptions { timezone: string; programs: { id: string; name: string }[]; coaches: { id: string; name: string }[] }
 export function check(response: Response) {
   if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'error');
@@ -261,7 +261,7 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         <dd>{sessionTimes(session, options.timezone)} · {options.timezone}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('status')}</dt><dd className="flex flex-wrap gap-2 pt-1">
         <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge>
-        {tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => <Badge key={tag.id} tone="muted" className={tagBadgeClass}>{tag.name}</Badge>)}
+        {tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => <Badge key={tag.id} tone="muted" className={wrappingBadgeClass}>{tag.name}</Badge>)}
         {cover && <Badge tone="warning">{text('needsCover')}</Badge>}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd>{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('capacity')}</dt><dd>{session.capacity ?? text('unlimited')}</dd></div>
@@ -346,8 +346,6 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
     try {
       let startsAt: string;
       try { startsAt = calendarInstant(value('date') + 'T' + value('time'), zone); } catch { setNotice(text('invalidTime')); return; }
-      const programIds = form.getAll('programIds').map(String);
-      if (!programIds.length) { setNotice(text('programRequired')); return; }
       const endsAt = new Date(Date.parse(startsAt) + Number(value('durationMinutes')) * 60_000).toISOString();
       const moved = Date.parse(startsAt) !== Date.parse(session.startsAt);
       // Another session of the same weekly class may not start at exactly the same instant (409 from the server).
@@ -355,7 +353,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       if (moved && session.templateId && taken(startsAt)) { setNotice(text('occupied')); return; }
       const body = updateClassSessionRequestSchema.parse({ name: value('name'), startsAt, endsAt, coachId: value('coachId') || null,
         capacity: value('capacity') ? Number(value('capacity')) : null, notes: session.notes,
-        programIds, tagIds: form.getAll('tagIds').map(String), revision: session.revision });
+        programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String), revision: session.revision });
       const params = { path: { id: session.id } };
       const result = await api.PUT('/api/schedule/sessions/{id}', { params, body });
       if (result.response.status === 409) {
@@ -382,7 +380,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
         {options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
         <CoachHint id={coachHintId} coaches={options.coaches}/></div>
       <Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''}/></Field>
-      <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds}/>
+      <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds} emptyNote={text('noProgramNote')}/>
       <Checkboxes legend={text('tags')} name="tagIds" items={tags} checked={session.tagIds}/>
     </fieldset>
     <p className="text-sm text-muted-foreground">{zone} · {text('timeHelp')}</p>
@@ -392,9 +390,19 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
     </div>
   </form>;
 }
-export function Checkboxes({ legend, name, items, checked = [] }: { legend: string; name: string; items: readonly { id: string; name: string }[]; checked?: readonly string[] }) {
-  return <fieldset className="min-w-0 sm:col-span-2"><legend className="text-sm font-medium">{legend}</legend>
+export function Checkboxes({ legend, name, items, checked = [], emptyNote }: { legend: string; name: string;
+  items: readonly { id: string; name: string }[]; checked?: readonly string[];
+  /** Shown while a save would send none: what saving with none means. */
+  emptyNote?: string }) {
+  const [ticked, setTicked] = useState(() => items.some((item) => checked.includes(item.id))), noteId = useId();
+  // The list of boxes can be older than the class (a program added elsewhere since the page loaded): a save keeps those.
+  const unlisted = checked.filter((id) => !items.some((item) => item.id === id));
+  const note = ticked || unlisted.length ? undefined : emptyNote;
+  return <fieldset className="min-w-0 sm:col-span-2" aria-describedby={note ? noteId : undefined}
+    onChange={(event) => setTicked(!!event.currentTarget.querySelector('input:checked'))}><legend className="text-sm font-medium">{legend}</legend>
     {items.length ? <div className="grid sm:grid-cols-2">{items.map((item) => <CheckboxField key={item.id} name={name} value={item.id} defaultChecked={checked.includes(item.id)} label={item.name}/>)}</div>
       : <p className="py-2 text-sm text-muted-foreground">{text('none')}</p>}
+    {unlisted.map((id) => <input key={id} type="hidden" name={name} value={id}/>)}
+    {note && <p id={noteId} className="text-sm text-muted-foreground">{note}</p>}
   </fieldset>;
 }

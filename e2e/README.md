@@ -456,3 +456,9 @@ success notice replaces it. It retains layout screenshots.
 password change at 360 px and 1280 px. It checks that the button is at least 44 px
 tall, that a wrong current password shows its alert, and that a change shows its
 status and empties the fields. It retains layout screenshots.
+
+`schedule-week-view.spec.ts` uses API fixtures the same way on the admin schedule
+at 360 px and 1280 px in English and Brazilian Portuguese. It checks that a class
+card's badges stay inside the card, that the class tag editor says tag names show
+on the public website, and that a new weekly class says what saving with no
+program means only while none is ticked. It retains layout screenshots.

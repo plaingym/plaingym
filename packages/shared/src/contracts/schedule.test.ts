@@ -96,14 +96,23 @@ describe('weekly templates and materialized sessions', () => {
     expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, capacity: value }).success).toBe(false);
     expect(updateSessionCapacityRequestSchema.safeParse({ capacity: value, revision: 1 }).success).toBe(false);
   });
-  it('requires programs, unique mapping IDs, and positive capacity or null', () => {
-    for (const change of [{ programIds: [] }, { programIds: [id, id] }, { tagIds: [id, id] }, { coachId: 'coach-1' }]) {
+  it('requires unique mapping IDs and positive capacity or null', () => {
+    for (const change of [{ programIds: [id, id] }, { programIds: ['program-1'] }, { tagIds: [id, id] }, { coachId: 'coach-1' }]) {
       expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, ...change }).success).toBe(false);
       expect(createClassSessionRequestSchema.safeParse({ ...session, ...change }).success).toBe(false);
     }
     expect(createClassSessionRequestSchema.parse({ ...session, capacity: 1 }).capacity).toBe(1);
     expect(updateSessionCapacityRequestSchema.parse({ capacity: null, revision: 2 }).capacity).toBeNull();
-    expect(updateClassSessionRequestSchema.safeParse({ ...session, programIds: [], revision: 1 }).success).toBe(false);
+  });
+  it('creates and updates a template or session that names no program', () => {
+    for (const [schema, body] of [
+      [createClassTemplateRequestSchema, createTemplate], [updateClassTemplateRequestSchema, { ...template, revision: 1 }],
+      [createClassSessionRequestSchema, session], [updateClassSessionRequestSchema, { ...session, revision: 1 }],
+    ] as const) {
+      expect(schema.parse({ ...body, programIds: [] }).programIds).toEqual([]);
+      // The list itself is still required: a save always states the class's programs.
+      expect(schema.safeParse({ ...body, programIds: undefined }).success).toBe(false);
+    }
   });
   it('reads a stored class without a program, such as open training that counts toward none', () => {
     const stored = { ...session, programIds: [], id, templateId: null, createdAt, revision: 1, status: 'scheduled', cancelBefore: session.startsAt };

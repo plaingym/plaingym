@@ -556,6 +556,84 @@ describe('schedule calendar and session detail', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Choose at least one weekday.');
     expect(api.POST).not.toHaveBeenCalled();
   });
+  const noProgramLine = "With no program, visits to this class count toward no program's promotion criteria.";
+  const programBox = () => screen.getByRole('checkbox', { name: 'Program A' }) as HTMLInputElement;
+  const programGroup = () => screen.getByRole('group', { name: 'Programs' });
+  it.each([['weekly class', false, '/api/schedule/templates'], ['one-off session', true, '/api/schedule/sessions']] as const)(
+    'saves a new %s with no program, saying so only while none is chosen', async (_name, standalone, path) => {
+      vi.mocked(api.POST).mockResolvedValue({ response: new Response(), data: {} } as Awaited<ReturnType<typeof api.POST>>);
+      const onClose = vi.fn();
+      render(<ClassEditor options={options} tags={[]} standalone={standalone} onSaved={vi.fn(async () => {})} onClose={onClose}/>);
+      expect(screen.getByText(noProgramLine)).toBeDefined();
+      expect(document.getElementById(programGroup().getAttribute('aria-describedby')!)?.textContent).toBe(noProgramLine);
+      fireEvent.click(programBox());
+      expect(screen.queryByText(noProgramLine)).toBeNull();
+      expect(programGroup().getAttribute('aria-describedby')).toBeNull();
+      fireEvent.click(programBox());
+      expect(screen.getByText(noProgramLine)).toBeDefined();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Open training' } });
+      if (standalone) {
+        fireEvent.change(screen.getByLabelText('Starts at'), { target: { value: '2026-03-03T18:00' } });
+        fireEvent.change(screen.getByLabelText('Ends at'), { target: { value: '2026-03-03T19:00' } });
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(api.POST).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ name: 'Open training', programIds: [] }) }));
+    });
+  it.each([[[], []], [[programId], [programId]]])('saves a capacity-only edit of a weekly class with programs %j unchanged', async (stored, sent) => {
+    vi.mocked(api.PUT).mockResolvedValue({ response: new Response(), data: {} } as Awaited<ReturnType<typeof api.PUT>>);
+    const onClose = vi.fn();
+    const template: ClassTemplate = { id, name: 'Open training', weekday: 6, localStartTime: '11:00', durationMinutes: 90, coachId: null,
+      capacity: null, notes: null, programIds: stored, tagIds: [], revision: 2, createdAt: session.createdAt };
+    render(<ClassEditor template={template} options={options} tags={[]} onSaved={vi.fn(async () => {})} onClose={onClose}/>);
+    expect(screen.queryByText(noProgramLine) === null).toBe(stored.length > 0);
+    fireEvent.change(screen.getByLabelText('Capacity'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.PUT).toHaveBeenCalledWith('/api/schedule/templates/{id}', { params: { path: { id } },
+      body: { name: 'Open training', weekday: 6, localStartTime: '11:00', durationMinutes: 90, coachId: null, capacity: 12, notes: null,
+        programIds: sent, tagIds: [], revision: 2 } });
+  });
+  it('saves a session with no program, saying so only while none is chosen', async () => {
+    const open = { ...session, programIds: [] };
+    vi.mocked(api.PUT).mockResolvedValue({ response: new Response(), data: { data: { ...open, capacity: 12, revision: 5 } } } as Awaited<ReturnType<typeof api.PUT>>);
+    const onSaved = vi.fn();
+    render(<SessionForm session={open} options={options} tags={[]} siblings={[open]} onSaved={onSaved} onCancel={vi.fn()}/>);
+    expect(screen.getByText(noProgramLine)).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Capacity'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save session' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.PUT).toHaveBeenCalledWith('/api/schedule/sessions/{id}', expect.objectContaining({ body: expect.objectContaining({ capacity: 12, programIds: [] }) }));
+  });
+  it('shows no program line for a session with a program until the last one is unticked', async () => {
+    vi.mocked(api.PUT).mockResolvedValue({ response: new Response(), data: { data: { ...session, programIds: [], revision: 5 } } } as Awaited<ReturnType<typeof api.PUT>>);
+    const onSaved = vi.fn();
+    render(<SessionForm session={session} options={options} tags={[]} siblings={[session]} onSaved={onSaved} onCancel={vi.fn()}/>);
+    expect(screen.queryByText(noProgramLine)).toBeNull();
+    fireEvent.click(programBox());
+    expect(screen.getByText(noProgramLine)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Save session' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.PUT).toHaveBeenCalledWith('/api/schedule/sessions/{id}', expect.objectContaining({ body: expect.objectContaining({ programIds: [] }) }));
+  });
+  it('keeps a program the form has no box for, and doesn\'t say the class has none', async () => {
+    const unlisted = '00000000-0000-7000-8000-000000000009', stored = { ...session, programIds: [unlisted] };
+    vi.mocked(api.PUT).mockResolvedValue({ response: new Response(), data: { data: { ...stored, revision: 5 } } } as Awaited<ReturnType<typeof api.PUT>>);
+    const onSaved = vi.fn();
+    render(<SessionForm session={stored} options={options} tags={[]} siblings={[stored]} onSaved={onSaved} onCancel={vi.fn()}/>);
+    expect(screen.queryByText(noProgramLine)).toBeNull();
+    fireEvent.click(programBox());
+    fireEvent.click(programBox());
+    expect(screen.queryByText(noProgramLine)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save session' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.PUT).toHaveBeenCalledWith('/api/schedule/sessions/{id}', expect.objectContaining({ body: expect.objectContaining({ programIds: [unlisted] }) }));
+  });
+  it('says at the class tag editor that tag names show on the public website', async () => {
+    render(<SchedulePage/>);
+    const heading = await screen.findByRole('heading', { name: 'Class tags' });
+    expect(within(heading.closest('section')!).getByText('Tag names show on your public website while the website is on.')).toBeDefined();
+  });
   it('shows a refused save\'s message and closes nothing when no class was made', async () => {
     vi.mocked(api.POST).mockResolvedValue({ response: new Response(null, { status: 404 }),
       error: { error: { code: 'not_found', message: 'Not found' } } } as Awaited<ReturnType<typeof api.POST>>);
@@ -975,6 +1053,14 @@ describe('class cover', () => {
     expect(chip(/Waiting class/)).toContain('Needs cover');
     expect(chip(/Covered class/)).not.toContain('Needs cover');
     expect(chip(/Cancelled class/)).not.toContain('Needs cover');
+  });
+  it('lets the cover and status badges shrink and wrap inside a narrow week-view card', () => {
+    render(<WeekView week="2026-03-02" today="2026-03-02" options={options} onOpen={vi.fn()} sessions={[{ ...asked, name: 'Waiting class' }]}/>);
+    for (const label of ['Needs cover', 'Scheduled']) {
+      const classes = screen.getByText(label).classList;
+      for (const name of ['shrink', 'min-w-0', 'max-w-full', 'wrap-anywhere']) expect(classes.contains(name), `${label} ${name}`).toBe(true);
+      for (const name of ['shrink-0', 'wrap-normal', 'whitespace-nowrap']) expect(classes.contains(name), `${label} ${name}`).toBe(false);
+    }
   });
   describe('a link to one class', () => {
     const later: ClassSession = { ...asked, name: 'Later class', startsAt: '2026-03-24T22:00:00Z', endsAt: '2026-03-24T23:00:00Z', cancelBefore: '2026-03-24T21:00:00Z' };
