@@ -103,7 +103,7 @@ describe('attendance report with real PostgreSQL and RLS', () => {
     await visit(f, '2026-03-04T12:00:00Z', { sessionId: both.id, memberId: f.other.id });
     await visit(f, '2026-03-04T13:00:00Z', { sessionId: one.id });
     await visit(f, '2026-03-05T12:00:00Z', { sessionId: untagged.id });
-    await visit(f, '2026-03-06T12:00:00Z', { programId: null, kind: 'open_mat', memberId: f.other.id });
+    await visit(f, '2026-03-06T12:00:00Z', { programId: null, memberId: f.other.id });
     await visit(f, '2026-04-02T12:00:00Z', { sessionId: untagged.id, memberId: f.other.id });
     const report = attendanceReportResponseSchema.parse(await service.get(f, { from: '2026-02', to: '2026-04', granularity: 'month' }));
     expect(report.data.buckets.map(bucket => bucket.totals.checkIns)).toEqual([0, 5, 1]);
