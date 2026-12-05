@@ -150,6 +150,8 @@ import { configureMemberships } from '../areas/billing/memberships.routes.js';
 import { createPaymentService } from '../areas/billing/payments.js';
 import { configurePayments } from '../areas/billing/payments.routes.js';
 import { configurePackSales } from '../areas/billing/packs/sales.handlers.js';
+import { configureCreditLedger } from '../areas/billing/packs/ledger.handlers.js';
+import { createCreditLedgerService } from '../areas/billing/packs/ledger.service.js';
 import { createPackSalesService } from '../areas/billing/packs/sales.js';
 import { configurePaymentDelivery, createLapsedRefundJobs } from '../areas/billing/payments.jobs.js';
 import { createCustomerCardImportJobs } from '../areas/billing/customer-card-import.js';
@@ -451,11 +453,14 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // Join keeps its own membership service: the runtime's assignment callback would invoice sign-up fees separately.
   const join = configureJoin({ clock, waivers, checkout, uploadsFor: uploads.forGym, paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)),
     paymentsFor, invitations: portalInvitations, accounts, jobs: queue, ...(demo ? { testCardHint: demo.joinTestCardHint } : {}),
-    key: new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym public join v1', 32)) });
+    key: new Uint8Array(hkdfSync('sha256', key, new Uint8Array(0), 'plaingym public join v1', 32)),
+    promotionNotices: bookingDelivery });
   demo?.service.setJoinReadiness(join);
   const privatePackCredits = createPrivatePackCredits({ clock, settings });
   const billing = composeBillingWebhooks({ inbox, jobs: queue, recovery: queue, settings, paymentsFor, clock, prepare: gymMail, disputeAlerts: alerts,
-    sms: createTransitionSmsNotifications({ settings, resolver: smsResolver, prepare: smsPrepare, clock }),
+    // A paid invoice that activates a membership or grants credits queues the notices of the waitlist places it fills.
+    promotionNotices: bookingDelivery,
+    sms:createTransitionSmsNotifications({ settings, resolver: smsResolver, prepare: smsPrepare, clock }),
     async afterCheckoutRecorded(gymId, linkId, sessionId) {
       try { await checkout.complete(gymId, linkId, sessionId); }
       // Revoked/expired links refuse completion without retrying an already-recorded card or payment.
@@ -489,8 +494,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // The charge-run tile lists and dismisses the reports of the same runner the worker runs.
   configureChargeFailures(monitored);
   configureEffectFailures(billing.effects);
-  const memberships = createMembershipService({ clock, settings, onAssigned: runner.onAssigned });
+  const memberships = createMembershipService({ clock, settings, onAssigned: runner.onAssigned, promotionNotices: bookingDelivery });
   configureMemberships(memberships, { assigned: runner.collectAssigned });
+  // Staff credit adjustments, like member status changes below, can make a member bookable again.
+  configureCreditLedger(createCreditLedgerService({ clock, promotionNotices: bookingDelivery }));
   const detachCard = async (gymId: string, id: string, options?: DetachOptions) => (await requirePayments(gymId)).detachPaymentMethod(id, options);
   const payments = createPaymentService({ settings, clock, jobs: queue, recovery: queue, paymentsFor,
     transitions: billing.transitions, runner, detachCard });
@@ -501,6 +508,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // customer a household of the gym links again and audits each redaction. A held invoice's stored Checkout is
   // expired through the payment service.
   configureMembers({ pinSecret: gymKey, billingEmailSecret: config.secret, uploadsFor: uploads.forGym, clock, detachCard, jobs: queue,
+    promotionNotices: bookingDelivery,
     redactCustomer: guardRedaction(async (gymId, customerId) => (await requirePayments(gymId)).redactCustomer(customerId), { clock }),
     clearBillingEmail: async (gymId, customerId, options) => (await requirePayments(gymId)).clearCustomerEmail(customerId, options),
     releaseCheckout: (gymId, invoiceId, sessionId) => payments.releaseStoredCheckout({ gymId, actor: { kind: 'system' } }, invoiceId, sessionId) });
