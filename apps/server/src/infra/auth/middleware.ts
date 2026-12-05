@@ -12,6 +12,11 @@ const sessions = new WeakMap<Request, BoundSession>();
 /** The verified, gym-bound session of this request, for session-level preferences such as the chosen portal household. */
 export function requestSession(request: Request): BoundSession | undefined { return sessions.get(request); }
 
+/** Whether the session middleware answers this path itself, through the auth library, without calling `next()`. */
+export function isAuthPath(path: string): boolean {
+  return path !== shellContracts.bootstrap.path && (path === '/api/auth' || path.startsWith('/api/auth/'));
+}
+
 export function sessionMiddleware(options: {
   auth: AuthService;
   resolve(context: Context<RequestEnvironment>): ResolvedAuthGym;
@@ -25,9 +30,7 @@ export function sessionMiddleware(options: {
     if (!current?.gym) throw new AppError('not_found', 'Gym not found');
     const resolved = options.resolve(context);
     if (resolved.gymId !== current.gym.gymId) throw new AppError('forbidden', 'Authentication gym mismatch');
-    const authPath = context.req.path !== shellContracts.bootstrap.path
-      && (context.req.path === '/api/auth' || context.req.path.startsWith('/api/auth/'));
-    if (authPath) {
+    if (isAuthPath(context.req.path)) {
       const smtpConfigured = options.smtpConfigured ? await options.smtpConfigured(resolved.gymId) : resolved.smtpConfigured;
       return options.auth.bind({ ...resolved, ...(smtpConfigured === undefined ? {} : { smtpConfigured }) }).handler(context.req.raw);
     }

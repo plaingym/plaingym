@@ -144,7 +144,10 @@ sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the 
 the signed-in staff user's or member's own language, else the gym's. An unknown or unshipped tag is ignored; while the
 gym has the switcher off, and on the kiosk, `?lang=` and the cookie are ignored. A signed link's bearer is resolved
 only after this, so the signed-link `/api/links` routes then set the language again under the same rules, with the link's reader
-in place of the signed-in person ([`public/links`](../apps/server/src/public/links/README.md#language)). The sign-in
+in place of the signed-in person ([`public/links`](../apps/server/src/public/links/README.md#language)). The session
+middleware answers the auth library's paths (`/api/auth/*` but the bootstrap) itself, so the app sets their language
+before it, under the same rules for an anonymous visitor (the switcher's choice, else the gym's), and keeps no cookie of
+a `?lang=` there: the login switch page is written in it, while every sign-in mail still takes its reader's. The sign-in
 email change's confirmation page learns its link only when its script posts the token back to it, and answers that post
 under the same rules with the account the link names ([`areas/staff`](../apps/server/src/areas/staff/profiles.md#your-account)). The request
 context carries the result (`language`, `formattingLocale`), and `currentLanguage()` and `currentFormattingLocale()`

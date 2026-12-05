@@ -171,7 +171,8 @@ export function createLanguageMiddleware(options: LanguageMiddlewareOptions = {}
  * Sets the request's language again and runs `next` in it, for a route that learns who the request is for only after
  * the language middleware has run, such as from a signed link's bearer. Call it once the context holds that principal.
  * The order and the switcher's rules are the middleware's, with `ownLanguage` read for the new principal; it sets no
- * cookie, since the middleware has already kept a `?lang=` choice.
+ * cookie, since the middleware has already kept a `?lang=` choice. The app also runs it, for the anonymous principal,
+ * ahead of the session middleware on the auth paths that middleware answers itself (`core/app.ts`).
  */
 export function withPrincipalLanguage<T>(context: Context<RequestEnvironment>, next: () => Promise<T>,
   options: LanguageMiddlewareOptions = {}): Promise<T> {

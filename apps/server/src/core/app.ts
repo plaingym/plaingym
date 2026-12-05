@@ -5,7 +5,9 @@ import { AppError } from '@plaingym/shared';
 import { demoContracts, portalSignedLinkContracts, ranksContracts, setupContracts, timerContracts, timerScreenContracts } from '@plaingym/shared/contracts';
 import type { MiddlewareHandler } from 'hono';
 import { clock as systemClock, type Clock } from './clock.js';
-import type { RequestContext, RequestEnvironment } from './context.js';
+import type { GymContext, RequestContext, RequestEnvironment } from './context.js';
+import { withPrincipalLanguage } from './language.js';
+import { isAuthPath } from '../infra/auth/middleware.js';
 import { createServerRegistry, type PermissionMiddleware, type ServerContributions } from './registry.js';
 import { errorHandler, respondError } from './errors.js';
 import { csrf, type CanonicalOrigin } from './csrf.js';
@@ -27,7 +29,11 @@ export interface AppOptions {
   /** Tenant policy after flood protection, before sessions and tenant routes. */
   readonly demoGuard?: MiddlewareHandler<RequestEnvironment>;
   readonly session: MiddlewareHandler<RequestEnvironment>;
-  /** The request's language (`createLanguageMiddleware`), after the session, whose signed-in person it reads. */
+  /**
+   * The request's language (`createLanguageMiddleware`), after the session, whose signed-in person it reads. When set,
+   * the auth paths the session answers itself (`isAuthPath`) get theirs before the session, for an anonymous visitor
+   * (the switcher's choice, else the gym's, under the default packs) and keeping no cookie of a `?lang=`.
+   */
   readonly language?: MiddlewareHandler<RequestEnvironment>;
   readonly authorize: PermissionMiddleware;
   readonly contributions?: ServerContributions;
@@ -202,6 +208,11 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   for (const handler of mode === 'single' ? [floodLimit, stateLimit, listLimit, options.resolveGym]
     : [options.resolveGym, floodLimit, listLimit]) app.use('*', handler);
   if (options.demoGuard) app.use('*', options.demoGuard);
+  // The session middleware answers auth requests itself, so the language middleware after it never runs for them: their
+  // language is set here, before it, for the anonymous principal (the switcher's choice, else the gym's). No `?lang=`
+  // cookie is kept on these paths: a header set before the auth library's own response wouldn't reliably reach it.
+  if (options.language) app.use('*', (context, next) => isAuthPath(context.req.path)
+    && (context.get('context').gym as GymContext | undefined) ? withPrincipalLanguage(context, next) : next());
   app.use('*', options.session);
   if (options.language) app.use('*', options.language);
   app.use('*', csrf(options.origin));
