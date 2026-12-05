@@ -55,7 +55,7 @@ describe('portal progress', () => {
     expect(screen.getByText('Next: Second')).toBeDefined();
     expect(screen.getByRole('progressbar', { name: 'Classes since promotion Grappling' }).getAttribute('value')).toBe('1');
     expect(screen.getByText('Grappling · First, One stripe')).toBeDefined();
-    await screen.findByText('Open mat · Grappling');
+    await screen.findByText('Open training · Grappling');
     expect(screen.getByText('Visits: 2')).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Show more' }));
     await screen.findByText('Class · Grappling');
@@ -172,7 +172,7 @@ describe('portal progress', () => {
     render(<QueryClientProvider client={cache}><PortalProgressPage client={client as unknown as PortalClient} /></QueryClientProvider>);
     await user.selectOptions(await screen.findByLabelText('Progress for'), child);
     await screen.findByText('Current: First, One stripe');
-    await screen.findByText('Open mat · Grappling');
+    await screen.findByText('Open training · Grappling');
     return { cache, user };
   };
   const loadError = "We couldn't load progress. Please try again.";
@@ -186,7 +186,7 @@ describe('portal progress', () => {
     // The cache tells the page on a later timer.
     await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
     expect(screen.getByText('Current: First, One stripe')).toBeDefined();
-    expect(screen.getByText('Open mat · Grappling')).toBeDefined();
+    expect(screen.getByText('Open training · Grappling')).toBeDefined();
     expect(screen.queryByText(loadError)).toBeNull();
     expect(screen.getByRole('button', { name: 'Show more' })).toBeDefined();
   });
@@ -195,7 +195,7 @@ describe('portal progress', () => {
     client.attendance.mockRejectedValueOnce(new Error('Offline'));
     await user.click(screen.getByRole('button', { name: 'Show more' }));
     expect(await screen.findByText(loadError)).toBeDefined();
-    expect(screen.getByText('Open mat · Grappling')).toBeDefined();
+    expect(screen.getByText('Open training · Grappling')).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('Class · Grappling');
     expect(screen.queryByText(loadError)).toBeNull();

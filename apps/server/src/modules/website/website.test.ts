@@ -278,7 +278,7 @@ describe('the pages', () => {
     expect(programs).not.toContain('Retired program');
     const schedule = (await html('/schedule')).body;
     expect(schedule.indexOf('Monday')).toBeLessThan(schedule.indexOf('Sunday'));
-    expect(schedule).toContain('10:00 AM–11:30 AM'); expect(schedule).toContain('Open mat');
+    expect(schedule).toContain('10:00 AM–11:30 AM'); expect(schedule).toContain('Open training');
     expect(schedule).toContain('With Coach Public'); expect(schedule).not.toContain('Coach Hidden');
     expect(schedule).toContain('America/Vancouver');
   });

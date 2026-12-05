@@ -19,7 +19,7 @@ it: **Cancelar reserva** → "Cancelar reserva de {name}", **Presente** → "Mar
 | staff | equipe |
 | owner / admin / coach | proprietário / administrador / professor |
 | class (a scheduled class) | aula |
-| open mat | treino livre |
+| open training (a check-in without a class, and the schedule's type for such a session) | treino livre |
 | check-in / check in | check-in / fazer check-in |
 | kiosk | totem de check-in (short: totem) |
 | plan | plano |

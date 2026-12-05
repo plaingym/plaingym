@@ -59,7 +59,7 @@ it('scans, prompts for a class or open mat, then clears the person and code', as
   expect(qrCheckin).toHaveBeenCalledWith('device', code, undefined);
   expect(screen.getByText('Dana P.')).toBeDefined();
   vi.mocked(qrCheckin).mockResolvedValue({ status: 'checked_in', member });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open mat' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open training' })); });
   expect(qrCheckin).toHaveBeenLastCalledWith('device', code, null);
   expect(screen.getByText('Checked in')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
@@ -72,7 +72,7 @@ it('wraps a class name with no break opportunity inside its button and keeps the
     sessions: [{ id: '00000000-0000-7000-8000-000000000003', name: long, startsAt: '2026-10-22T18:00:00Z', endsAt: '2026-10-22T19:00:00Z' }] });
   render(<QrCheckin {...flow()}/>); await start(); await scan();
   expect(breaksAnywhere(screen.getByRole('button', { name: new RegExp(long) }))).toBe(true);
-  expect(breaksAnywhere(screen.getByRole('button', { name: 'Open mat' }))).toBe(false);
+  expect(breaksAnywhere(screen.getByRole('button', { name: 'Open training' }))).toBe(false);
 });
 it('shows only the neutral message for a revoked code or standing failure', async () => {
   vi.mocked(qrCheckin).mockResolvedValue({ status: 'see_front_desk' });
@@ -102,15 +102,15 @@ it.each([false, true])('offers a fresh scan after a request error (class selecti
   render(<QrCheckin {...flow()}/>); await start();
   if (selecting) await scan();
   vi.mocked(qrCheckin).mockRejectedValueOnce(new Error('offline'));
-  if (selecting) await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open mat' })); });
+  if (selecting) await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open training' })); });
   else await scan();
   expect(stop).toHaveBeenCalled();
   expect(screen.queryByText('Dana P.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Open mat' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
   expect(scanQrCamera).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Dana P.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Open mat' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
   vi.mocked(qrCheckin).mockResolvedValueOnce({ status: 'checked_in', member });
   await scan();
   expect(screen.getByText('Checked in')).toBeDefined();

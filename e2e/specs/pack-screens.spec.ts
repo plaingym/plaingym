@@ -71,8 +71,8 @@ for (const width of [360, 1280]) {
       await expect(page.getByText('The member needs an unexpired class credit or an active or trial membership.')).toBeVisible();
       await check(page, info, 'standing-' + width);
       await page.getByRole('tab', { name: 'Attendance', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Record open-mat visit' })).toBeEnabled();
-      await page.getByRole('button', { name: 'Record open-mat visit' }).click();
+      await expect(page.getByRole('button', { name: 'Record open training visit' })).toBeEnabled();
+      await page.getByRole('button', { name: 'Record open training visit' }).click();
       await expect(page.getByText('Checked in without spending a credit. This member needs more credits.')).toBeVisible();
       await check(page, info, 'open-mat-' + width);
     } finally { await context.close(); }

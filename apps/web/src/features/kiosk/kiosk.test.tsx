@@ -273,7 +273,7 @@ describe('kiosk check-in screen', () => {
     vi.mocked(qrCheckin).mockResolvedValue({ status: 'select_session', member: parent, sessions: [session] });
     render(<KioskApp/>);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' })); });
-    for (const target of [screen.getByRole('button', { name: 'Open mat' }), screen.getByRole('button', { name: 'Full screen' }), screen.getByRole('heading', { name: 'Check in' }), screen.getByRole('main')]) {
+    for (const target of [screen.getByRole('button', { name: 'Open training' }), screen.getByRole('button', { name: 'Full screen' }), screen.getByRole('heading', { name: 'Check in' }), screen.getByRole('main')]) {
       await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
       fireEvent[event](target);
       expect(screen.getByRole('button', { name: /Fundamentals/ })).toBeDefined();
@@ -351,7 +351,7 @@ describe('kiosk check-in screen', () => {
     expect(kioskApi.checkin).toHaveBeenCalledWith('device-token', { ...credentials, checkins: [{ memberId: parent.id }] });
     expect(screen.getByRole('button', { name: /Fundamentals/ })).toBeDefined();
     vi.mocked(kioskApi.checkin).mockResolvedValueOnce([{ status: 'checked_in', member: parent }]);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open mat' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open training' })); });
     expect(kioskApi.checkin).toHaveBeenLastCalledWith('device-token', { ...credentials, checkins: [{ memberId: parent.id, sessionId: null }] });
     expect(screen.getByText('Checked in')).toBeDefined();
     expect(playTone).toHaveBeenCalledWith('success');
@@ -362,7 +362,7 @@ describe('kiosk check-in screen', () => {
     render(<KioskApp/>);
     await submit();
     expect(breaksAnywhere(screen.getByRole('button', { name: new RegExp(long) }))).toBe(true);
-    expect(breaksAnywhere(screen.getByRole('button', { name: 'Open mat' }))).toBe(false);
+    expect(breaksAnywhere(screen.getByRole('button', { name: 'Open training' }))).toBe(false);
   });
 
   it('keeps the current household roster only in memory and clears it on Done', async () => {
@@ -390,7 +390,7 @@ describe('kiosk check-in screen', () => {
     render(<KioskApp/>);
     await submit();
     vi.mocked(kioskApi.checkin).mockRejectedValueOnce(new Error('connection lost after commit'));
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Open mat' })[0]!); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Open training' })[0]!); });
     expect(kioskApi.checkin).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('alert').textContent).toContain('Please see the front desk before trying again');
     expect(screen.getByRole('alert').dataset.variant).toBe('error');
@@ -490,10 +490,10 @@ describe('kiosk check-in screen', () => {
       .mockResolvedValueOnce({ status: 'checked_in', member: parent });
     render(<KioskApp/>);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' })); });
-    const openMat = screen.getByRole('button', { name: 'Open mat' });
+    const openMat = screen.getByRole('button', { name: 'Open training' });
     openMat.focus();
     await act(async () => { fireEvent.click(openMat); });
-    expect(screen.queryByRole('button', { name: 'Open mat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('region').querySelector('[data-kiosk-focus]'));
   });
   it('uses a compact title and name field on a short screen', () => {

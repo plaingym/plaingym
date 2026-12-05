@@ -112,10 +112,10 @@ for (const index of [0, 1] as const) {
       await kiosk.getByRole('button', { name: 'Find me', exact: true }).click();
       await expect(kiosk.getByRole('checkbox', { name: /Casey/ })).toBeVisible();
       await kiosk.getByRole('button', { name: 'Check in', exact: true }).click();
-      // A class booked for the family is checked in directly; otherwise the family picks the open mat.
-      const checked = kiosk.getByText(/Checked in|Already checked in/).first(), mat = kiosk.getByRole('button', { name: 'Open mat', exact: true }).first();
+      // A class booked for the family is checked in directly; otherwise the family picks open training.
+      const checked = kiosk.getByText(/Checked in|Already checked in/).first(), mat = kiosk.getByRole('button', { name: 'Open training', exact: true }).first();
       await expect(checked.or(mat)).toBeVisible();
-      if (await mat.isVisible()) for (const button of await kiosk.getByRole('button', { name: 'Open mat', exact: true }).all()) await button.click();
+      if (await mat.isVisible()) for (const button of await kiosk.getByRole('button', { name: 'Open training', exact: true }).all()) await button.click();
       await expect(checked).toBeVisible();
       await expectOnlyOwn(kiosk, own, other, 'the kiosk');
       // The kiosk starts over at the choice for the next family, with no name or PIN left behind.

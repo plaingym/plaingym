@@ -49,7 +49,7 @@ shows a **Weekly leaderboard** tile, and the settings show the page's address an
 exists. The page is `/display/<token>/leaderboard`.
 
 * **The week** runs from Monday 00:00 in the gym's timezone to now; the page shows its dates, Monday to Sunday.
-* **What counts:** each check-in at the kiosk or by a coach, for classes and open mat alike, counts once.
+* **What counts:** each check-in at the kiosk or by a coach, for classes and open training alike, counts once.
   Imported attendance history doesn't count.
 * **Who shows:** members who are active, on trial or frozen. Cancelled, prospect and visitor members never show,
   nor erased members or members hidden from the leaderboard (below).

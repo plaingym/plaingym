@@ -49,8 +49,8 @@ for (const { name: size, viewport } of viewports) {
     await accessibleThemes(page, info, size + '-keyboard-kiosk-members');
     await keyboardActivate(page, page.getByRole('button', { name: 'Check in', exact: true }));
     await expect(page.getByRole('heading', { name: 'Check-in results', exact: true })).toBeFocused();
-    // A first visit offers open mat; a later viewport can already be checked in.
-    const openMat = page.getByRole('button', { name: 'Open mat', exact: true });
+    // A first visit offers open training; a later viewport can already be checked in.
+    const openMat = page.getByRole('button', { name: 'Open training', exact: true });
     const choices = await openMat.count();
     for (let i = 0; i < choices; i++) await keyboardActivate(page, openMat.first());
     await expect(openMat).toHaveCount(0);

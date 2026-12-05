@@ -351,7 +351,7 @@ boundary inside a sandbox.
 The [mat seed guide](seed/mat.md) describes the sample households, schedule and
 promotion history; the [portal seed guide](seed/portal.md) describes the student's
 portal and the full demo walkthrough. Seeded households use kiosk PIN **2468**. On the kiosk, choose **Name and PIN**, then search by a **full
-member name**, for example **Marcus Rivera** or **Elena Petrova** (an open-mat check-in of either adds to
+member name**, for example **Marcus Rivera** or **Elena Petrova** (an open training check-in of either adds to
 their weekly leaderboard count), then enter that PIN. A broad search
 such as "family" or "Ma" can match several households; the kiosk refuses ambiguous
 matches. Staff can find other sample members' full names in the members page.
@@ -543,16 +543,16 @@ Runtime and shared composition use these exports:
   (`assets/demo/avatars/`, generated illustrations of no real person, uploaded through the photo service's checks)
   and turns on showing it on the leaderboard for all of them but Rosa Delgado; the Rivera household, the family the
   kiosk examples look up, has none, so a few places show initials. It
-  records this week's open-mat check-ins between Monday 00:00 and the time of the seed, on a Monday
+  records this week's open training check-ins between Monday 00:00 and the time of the seed, on a Monday
   earlier that day, so ten adults fill the board with one tie and every day so far has check-ins, whatever the day;
   those already seen more often that week take the higher places, but only the first of those who show initials takes
   a podium step. On a board filled from Tuesday to Sunday the student holds third place. The student's QR code checks
   in at the kiosk too, so their visits are dated before today. On a Monday the student gets none and isn't among the ten places: their progress
   page then opens on the class visits of earlier weeks, not on a week's worth of check-ins in one morning. Two of the
-  adults, **Marcus Rivera** and **Elena Petrova**, are free to check in at the kiosk: none of these open-mat
+  adults, **Marcus Rivera** and **Elena Petrova**, are free to check in at the kiosk: none of these open training
   check-ins of theirs is dated today (on a Monday they get none, and stay below the ten places). A gym counts one
-  open-mat visit per member a day, so a
-  visitor's open-mat check-in of either adds a visit to their count for the week. The check-ins are written directly,
+  open training visit per member a day, so a
+  visitor's open training check-in of either adds a visit to their count for the week. The check-ins are written directly,
   several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
   shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that
   week gets no more. A private copy still in use when a new week starts is left as it is.

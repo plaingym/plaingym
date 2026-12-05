@@ -866,21 +866,21 @@ describe('registered attendance panels', () => {
     expect(screen.getAllByText('1,200')).toHaveLength(5);
     expect(screen.getByText('Classes attended: 1,200')).toBeDefined();
     await user.selectOptions(screen.getByLabelText('Program'), programId);
-    await user.click(screen.getByRole('button', { name: 'Record open-mat visit' }));
-    await screen.findByText('Open-mat visit recorded.');
+    await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
+    await screen.findByText('Open training visit recorded.');
     expect(client.record).toHaveBeenCalledWith({ memberId, sessionId: null, programId });
     await waitFor(() => expect(client.totals).toHaveBeenCalledTimes(2));
   });
   it('can record unclassified open mat, and clears prior member/session state when extension IDs change', async () => {
     const user = userEvent.setup(), view = render(<MemberAttendancePanel memberId={memberId}/>);
     await screen.findByText('Total visits: 1,200');
-    await user.click(screen.getByRole('button', { name: 'Record open-mat visit' }));
-    await screen.findByText('Open-mat visit recorded.');
+    await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
+    await screen.findByText('Open training visit recorded.');
     expect(client.record).toHaveBeenCalledWith({ memberId, sessionId: null, programId: null });
     client.totals.mockReturnValue(new Promise(() => undefined));
     view.rerender(<MemberAttendancePanel memberId="another-member"/>);
     expect(screen.queryByText('Total visits: 1,200')).toBeNull();
-    expect(screen.queryByText('Open-mat visit recorded.')).toBeNull();
+    expect(screen.queryByText('Open training visit recorded.')).toBeNull();
   });
 });
 
@@ -902,7 +902,7 @@ it('also warns for an open-mat credit override in the member tab', async () => {
   client.record.mockResolvedValue({ id: 'visit', memberId, source: 'coach', needsCredits: true });
   const user = userEvent.setup(); render(<MemberAttendancePanel memberId={memberId}/>);
   await screen.findByRole('option', { name: 'Fundamentals' });
-  await user.click(screen.getByRole('button', { name: 'Record open-mat visit' }));
+  await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
   expect(await screen.findByText('Checked in without spending a credit. This member needs more credits.')).toBeDefined();
 });
 

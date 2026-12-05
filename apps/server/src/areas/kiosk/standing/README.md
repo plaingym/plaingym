@@ -79,7 +79,7 @@ tab says another check sends the member to the front desk.
 
 Sessions open for check-in one hour before starting and close at their end.
 A single booking is selected automatically; otherwise the member chooses among
-current sessions or open mat. Attendance goes through `createAttendanceService`
+current sessions or open training (no class). Attendance goes through `createAttendanceService`
 with `source: 'kiosk'` and the device audit actor. The attendance service
 deduplicates session check-ins under concurrency. Live session-less open-mat
 visits count once per member per gym-local day, including concurrent retries

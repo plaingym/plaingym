@@ -148,9 +148,9 @@ test('demo entry opens the showcase, private copy menu and kiosk work at every s
   }
   await page.setViewportSize(sizes[0]!);
   await page.getByRole('button', { name: 'Check in', exact: true }).click();
-  // Explicit open-mat selection makes this independent of the gym's current timetable.
-  await expect(page.getByRole('button', { name: 'Open mat', exact: true }).first()).toBeVisible();
-  for (const button of await page.getByRole('button', { name: 'Open mat', exact: true }).all()) await button.click();
+  // Explicit open training selection makes this independent of the gym's current timetable.
+  await expect(page.getByRole('button', { name: 'Open training', exact: true }).first()).toBeVisible();
+  for (const button of await page.getByRole('button', { name: 'Open training', exact: true }).all()) await button.click();
   await expect(page.getByText(/Checked in|Already checked in/, { exact: true }).first()).toBeVisible();
   for (const size of sizes) {
     await page.setViewportSize(size);

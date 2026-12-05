@@ -11,7 +11,7 @@ members cannot read, change or use codes.
 `createQrCheckin` authenticates the code for one member, evaluates the same
 inactive/waiver/billing standing providers as name/PIN check-in, and records
 through the attendance service. Every session selection authenticates the QR
-again. Explicit `null` means open mat; omitted session IDs select exactly one
+again. Explicit `null` means open training (no class); omitted session IDs select exactly one
 current booked class or prompt for a choice. Unknown or blocked codes return
 only `see_front_desk`. Successful identities contain first name, last initial
 and an optional short-lived photo link. No private standing details or amounts

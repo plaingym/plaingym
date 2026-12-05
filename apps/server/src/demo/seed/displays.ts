@@ -54,7 +54,7 @@ export const demoAvatars: ReadonlyMap<string, { readonly file: string; readonly 
 ].map(([name, file]) => [name!, { file: file!, onBoard: name !== 'Rosa Delgado' }]));
 
 /** The display's poster image, shown after the flavour's creed and rules sheet. */
-export const demoPoster = { title: 'Open mat poster' } as const;
+export const demoPoster = { title: 'Open training poster' } as const;
 
 /** Times of day check-ins are placed at, the busiest first. */
 const slots = ['18:05', '12:10', '07:15', '19:35', '09:05', '16:35', '10:40', '13:40', '06:10', '15:05', '20:50'] as const;

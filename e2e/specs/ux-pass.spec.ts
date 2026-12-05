@@ -171,10 +171,10 @@ async function walkKiosk(page: Page, capture: Capture, origin: string, member?: 
   if (!member) return;
   await capture.step(page, 'choose-class', async () => {
     await page.getByRole('button', { name: 'Check in', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Open mat', exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open training', exact: true }).first()).toBeVisible();
   });
   await capture.step(page, 'checked-in', async () => {
-    for (const button of await page.getByRole('button', { name: 'Open mat', exact: true }).all()) await button.click();
+    for (const button of await page.getByRole('button', { name: 'Open training', exact: true }).all()) await button.click();
     await expect(page.getByText(/Checked in|Already checked in/).first()).toBeVisible();
   });
   await page.getByRole('button', { name: 'Done', exact: true }).click().catch(() => undefined);

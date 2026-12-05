@@ -72,7 +72,8 @@ stages. A prospect or trial member without a lead gains a null-source lead.
 Each attendance stores a kind, `class` or `open_mat`, fixed when it is recorded: a
 session check-in copies the session's kind, and a kiosk or coach visit without a
 session is open mat. Imports without a session default to `class` and may pass
-`open_mat`. Later session edits never reclassify recorded attendance.
+`open_mat`. Later session edits never reclassify recorded attendance. The screens
+call both the `open_mat` kind and a visit without a class **Open training**.
 
 Open mat is a visit, not a class. Unscheduled live open-mat visits have no session
 and deduplicate within the gym-local day as described above. Imported visits can be retried safely using a

@@ -9556,7 +9556,7 @@ the leaderboard. General visitor uploads stay disabled in demo mode.
 ==============================================================================
 Fictional demo academy poster
 File: apps/server/src/assets/demo/display-poster.png
-SHA-256: 0d388c136b9efa6c1263197ba1112c0c139f6bc5bd99c434e2aa752b4958c56f
+SHA-256: c03953585531781f272633ae28dfee5e190138e7434f16a2d88719e2cc3fd047
 License: CC0-1.0
 Upstream: Original demo artwork; provenance in the notice
 Notice: apps/server/src/assets/demo/README.md
