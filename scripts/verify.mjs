@@ -38,6 +38,7 @@ const sourceScanningTests = [
   'apps/web/src/lib/api.sources.test.ts',
   'apps/web/src/lib/i18n.test.ts',
   'apps/web/src/lib/response.test.ts',
+  'apps/web/src/lib/spoken-names.test.ts',
   'apps/web/src/lib/theme.test.ts',
   'apps/web/src/routes/route-files.test.ts',
   'apps/server/src/infra/pdf/coverage.test.ts',

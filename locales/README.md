@@ -25,6 +25,11 @@ reads `languages.json` and fails when an English file has no complete counterpar
 language itself, so marking a pack maintained is what holds it to this. Unmaintained packs are not checked for
 completeness.
 
+**Spoken names.** Where a control shows words and has a longer spoken name (`aria-label`), the spoken one holds the
+visible words together and in order, capitals aside, so voice control finds it.
+[`apps/web/src/lib/spoken-names.test.ts`](../apps/web/src/lib/spoken-names.test.ts) reads the web app's source and
+checks this in every maintained pack.
+
 **Machine translation.** The Brazilian Portuguese was machine translated and hasn't been reviewed by a person. A
 better word or a whole message is welcome as a pull request (below).
 
