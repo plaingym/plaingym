@@ -63,7 +63,7 @@ const server = createServer(async (req, res) => {
     }
     if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true } });
     if (path.endsWith('/attendance')) {
-      const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: null, programId: n % 3 ? program : null, occurredAt: at(-(n + 1) * day), source: 'kiosk', kind: n % 4 ? 'class' : 'open_mat' }));
+      const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: n % 4 ? id(200 + n) : null, programId: n % 3 ? program : null, occurredAt: at(-(n + 1) * day), source: 'kiosk' }));
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 20);
       return send({ data: visits.slice(offset, offset + limit), pagination: { limit, offset, total: visits.length } });
     }

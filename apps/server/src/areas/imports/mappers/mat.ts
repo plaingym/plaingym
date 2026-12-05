@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { attendances, auditEvents, memberRanks, members, programs, ranks, RevisionConflictError, uuidv7, type Transaction } from '@plaingym/db';
-import { classKindSchema, idSchema, instantSchema, type ImportIssue, type ImportPlanRequest, type ImportTargetField } from '@plaingym/shared/contracts';
+import { idSchema, instantSchema, type ImportIssue, type ImportPlanRequest, type ImportTargetField } from '@plaingym/shared/contracts';
 import { isCalendarDate, zonedInstant } from '@plaingym/shared/time';
 import { t } from '../pipeline.messages.js';
 import { csvValue, DuplicateIndex, duplicateKey, type CsvRow } from '../pipeline.csv.js';
@@ -26,7 +26,7 @@ const committedSchema = z.discriminatedUnion('record', [
   z.object({ record: z.literal('promotion'), memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
     subRank: z.int().nonnegative(), promotedAt: instantSchema, memberRevision: z.int().positive(), programRevision: z.int().positive(), rankRevision: z.int().positive() }),
   z.object({ record: z.literal('attendance'), memberId: idSchema, programId: idSchema.nullable(), occurredAt: instantSchema,
-    kind: classKindSchema, sourceKey: z.string().min(1), memberRevision: z.int().positive(), programRevision: z.int().positive().nullable() }),
+    sourceKey: z.string().min(1), memberRevision: z.int().positive(), programRevision: z.int().positive().nullable() }),
 ]);
 const INSTANT = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
 
@@ -198,10 +198,12 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
     if (programMatches.length > 1) { fail(source, 'program', 'unknown_reference', 'ambiguousProgram'); continue; }
     const program = programMatches[0];
     if (kind === 'attendance') {
-      // An unknown "Open Mat" program only marks the visit's kind.
+      // An unknown "Open Mat" program only marks an open-mat visit, which imports without a program, so it counts
+      // toward no program's promotion criteria. The retry key still names the program the row gave.
       if (programName && !program && compact(programName) !== 'openmat') { fail(source, 'program', 'unknown_reference', 'unknownProgram'); continue; }
-      Object.assign(source.values, { record: 'attendance', programId: program?.id ?? null, programRevision: program?.revision ?? null,
-        kind: source.parsed.openMat ? 'open_mat' : 'class', sourceKey: attendanceKey(source.parsed, matched[0]!.id, program?.id ?? null) });
+      const attributed = source.parsed.openMat ? undefined : program;
+      Object.assign(source.values, { record: 'attendance', programId: attributed?.id ?? null, programRevision: attributed?.revision ?? null,
+        sourceKey: attendanceKey(source.parsed, matched[0]!.id, program?.id ?? null) });
       continue;
     }
     if (!program) { fail(source, 'program', 'unknown_reference', 'unknownProgram'); continue; }
@@ -303,7 +305,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
   const visits = records.flatMap((record) => record.record === 'attendance' ? [record] : []);
   const inserted = visits.length ? await tx.insert(attendances).values(visits.map((visit) => ({ id: uuidv7(now.getTime()), gymId,
     memberId: visit.memberId, programId: visit.programId, sessionId: null, occurredAt: new Date(visit.occurredAt), source: 'import',
-    sourceKey: visit.sourceKey, kind: visit.kind, createdAt: now })))
+    sourceKey: visit.sourceKey, createdAt: now })))
     .onConflictDoNothing({ target: [attendances.gymId, attendances.sourceKey] }).returning() : [];
   let promoted: (typeof memberRanks.$inferSelect)[] = [];
   if (promotions.length) {
@@ -332,11 +334,11 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
       memberId: item.memberId, programId: item.programId, rankId: item.rankId, rankSystemId: item.rankSystemId, subRank: item.subRank,
       promotedAt: new Date(item.promotedAt), promotedBy: null, notes: null }))).returning() : [];
   }
-  // IDs, times and kinds only: audit rows are append-only and must not copy names or emails.
+  // IDs and times only: audit rows are append-only and must not copy names or emails.
   const events = [
     ...inserted.map((row) => ({ ...actor, action: 'attendance.recorded', targetType: 'attendance', targetId: row.id,
       after: { importId: context.runId, memberId: row.memberId, programId: row.programId, occurredAt: row.occurredAt.toISOString(),
-        source: row.source, kind: row.kind } })),
+        source: row.source } })),
     ...promoted.map((row) => ({ ...actor, action: 'promotion.created', targetType: 'promotion', targetId: row.id,
       after: { importId: context.runId, memberId: row.memberId, programId: row.programId, rankId: row.rankId,
         rankSystemId: row.rankSystemId, subRank: row.subRank, promotedAt: row.promotedAt.toISOString() } })),

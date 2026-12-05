@@ -96,9 +96,9 @@ export interface PromotionProgramRead {
 
 /** The statement `countPromotionAttendance` runs, with the per-program fragments it is built from. */
 export function promotionAttendanceStatement(tx: Transaction, gymId: string, requests: readonly PromotionAttendanceRequest[],
-  until: string, openMatCountsAsClass: boolean): { programs: PromotionProgramRead[]; statement: SQL } {
+  until: string): { programs: PromotionProgramRead[]; statement: SQL } {
   const programs = programWindows(requests).map(({ programId, windows, since }): PromotionProgramRead => {
-    const filter = predicate(tx, gymId, { programId, since, until, excludeOpenMat: !openMatCountsAsClass });
+    const filter = predicate(tx, gymId, { programId, since, until });
     const candidates = candidateWindows(windows), choice = scanChoice(gymId, windows, filter);
     const wholeProgram = wholeProgramRead(programId, windows, filter);
     // Count inside each indexed candidate window so a large candidate join need not materialize visit rows.
@@ -121,13 +121,14 @@ export function promotionAttendanceStatement(tx: Transaction, gymId: string, req
   return { programs, statement };
 }
 
-/** One count per promotion window. Only member and lower-bound correlation belong to the batch;
- * the attendance predicate owns program links, open mat and the exclusive upper bound. */
+/** One count per promotion window. Only member and lower-bound correlation belong to the batch; the attendance
+ * predicate owns program attribution (a visit's own program or its session's program links) and the exclusive upper
+ * bound. */
 export async function countPromotionAttendance(scope: typeof forGym, gymId: string, requests: readonly PromotionAttendanceRequest[],
-  until: string, openMatCountsAsClass: boolean) {
+  until: string) {
   if (!requests.length) return new Map<string, number>();
   return scope(gymId, async tx => {
-    const read = promotionAttendanceStatement(tx, gymId, requests, until, openMatCountsAsClass).statement;
+    const read = promotionAttendanceStatement(tx, gymId, requests, until).statement;
     // eslint-disable-next-line database/system-tables -- Bound batch read through the caller's gym scope.
     const rows = await tx.execute<{ member_id: string; program_id: string; since: Date | string; total: number }>(read);
     return new Map(rows.map(row => [promotionAttendanceKey({ memberId: row.member_id, programId: row.program_id,

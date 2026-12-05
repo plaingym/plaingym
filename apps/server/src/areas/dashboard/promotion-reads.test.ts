@@ -18,9 +18,9 @@ import { createNotSeenRead } from './not-seen.js';
 const database = useTestDatabase(), factory = createFactories(database);
 const clock = new TestClock('2026-11-01T12:00:00Z');
 
-it.each([false, true])('matches paginated eligibility for next steps, linked programs, custom criteria and open mat = %s', async openMatCountsAsClass => {
+it('matches paginated eligibility for next steps, linked programs, custom criteria and visits without a program', async () => {
   const gymId = uuidv7(), foreignId = uuidv7();
-  await factory('gyms', gymId, { openMatCountsAsClass }); await factory('gyms', foreignId);
+  await factory('gyms', gymId); await factory('gyms', foreignId);
   const system = await factory('rankSystems', gymId);
   const programs = [await factory('programs', gymId, { name: 'A', rankSystemId: system.id }),
     await factory('programs', gymId, { name: 'B', rankSystemId: system.id })];
@@ -58,12 +58,13 @@ it.each([false, true])('matches paginated eligibility for next steps, linked pro
   for (const [index, member] of roster.entries()) {
     // The direct program AND session link must count only once. The other program uses its session link.
     await factory('attendances', gymId, { memberId: member.id, sessionId: session.id, programId: programs[0]!.id,
-      occurredAt: new Date('2026-10-01Z'), kind: 'class' });
-    for (const program of programs) await factory('attendances', gymId, { memberId: member.id, programId: program.id,
-      occurredAt: new Date('2026-10-15Z'), kind: index === 5 ? 'open_mat' : 'class' });
+      occurredAt: new Date('2026-10-01Z') });
+    // A visit without a class or a program counts toward no program.
+    for (const program of programs) await factory('attendances', gymId, { memberId: member.id, programId: index === 5 ? null : program.id,
+      occurredAt: new Date('2026-10-15Z') });
     // Upper bound is exclusive; neither this nor a future visit satisfies a missing class.
     for (const instant of ['2026-11-01T12:00:00Z', '2026-11-02Z']) await factory('attendances', gymId, {
-      memberId: member.id, programId: programs[0]!.id, occurredAt: new Date(instant), kind: 'class',
+      memberId: member.id, programId: programs[0]!.id, occurredAt: new Date(instant),
     });
   }
   const attendance = createAttendanceQueries({ scope: database.forGym, clock });
@@ -88,7 +89,7 @@ it.each([false, true])('matches paginated eligibility for next steps, linked pro
   }
   const result = await ranks.dashboardEligibility(gymId, modules);
   expect(result).toEqual([...expected.values()].sort((a, b) => a.lastName.localeCompare(b.lastName)));
-  expect(result.map(row => row.memberId)).toEqual([0, 1, 2, ...(openMatCountsAsClass ? [5] : [])].map(index => roster[index]!.id));
+  expect(result.map(row => row.memberId)).toEqual([0, 1, 2].map(index => roster[index]!.id));
   expect(result.find(row => row.memberId === roster[2]!.id)).toHaveProperty('rankId', second.id);
   expect(result.every(row => row.programId === programs[0]!.id)).toBe(true);
   expect(JSON.stringify(result)).not.toContain(foreign.id);
@@ -152,7 +153,7 @@ it('lists a ranked member for another program once and never for a later rank in
   await factory('members', gymId, { firstName: 'Unranked', lastName: 'Member', status: 'active', createdAt: new Date('2026-10-01Z') });
   await factory('memberRanks', gymId, { memberId: ranked.id, programId: programC.id, rankSystemId: systemC.id,
     rankId: whiteC.id, subRank: 0, promotedAt: new Date('2026-10-02Z') });
-  await factory('attendances', gymId, { memberId: ranked.id, programId: programB.id, occurredAt: new Date('2026-10-03Z'), kind: 'class' });
+  await factory('attendances', gymId, { memberId: ranked.id, programId: programB.id, occurredAt: new Date('2026-10-03Z') });
   const service = createRanksService({ scope: database.forGym, clock, criteria: createPromotionCriteria(createAttendanceQueries({ scope: database.forGym, clock })) });
   expect(await service.dashboardEligibility(gymId)).toEqual([{ memberId: ranked.id, firstName: 'Ranked', lastName: 'Member',
     programId: programB.id, rankId: beginnerB.id }]);
@@ -160,9 +161,9 @@ it('lists a ranked member for another program once and never for a later rank in
   expect((await service.eligibility(gymId, { programId: programA.id, rankId: whiteA.id, limit: 100, offset: 0 })).data).toHaveLength(2);
 });
 
-it.each([false, true])('scopes each promotion window to its own lower bound and agrees with evaluate (open mat = %s)', async openMatCountsAsClass => {
+it('scopes each promotion window to its own lower bound and agrees with evaluate', async () => {
   const gymId = uuidv7(), until = '2026-04-01T00:00:00Z';
-  await factory('gyms', gymId, { openMatCountsAsClass });
+  await factory('gyms', gymId);
   const system = await factory('rankSystems', gymId), rankCriteria = [{ providerId: 'classes-since-promotion', config: { target: 2 } }];
   const program = await factory('programs', gymId, { rankSystemId: system.id });
   const rank = await factory('ranks', gymId, { rankSystemId: system.id, criteria: rankCriteria });
@@ -172,14 +173,14 @@ it.each([false, true])('scopes each promotion window to its own lower bound and 
     factory('members', gymId, { firstName: name, status: 'active' })));
   for (const member of roster) {
     for (const occurredAt of ['2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z'])
-      await factory('attendances', gymId, { memberId: member.id, programId: program.id, occurredAt: new Date(occurredAt), kind: 'class' });
+      await factory('attendances', gymId, { memberId: member.id, programId: program.id, occurredAt: new Date(occurredAt) });
     await factory('attendances', gymId, { memberId: member.id, sessionId: session.id, programId: null,
-      occurredAt: new Date('2026-03-01T00:00:00Z'), kind: 'class' });
-    // Open mat counts only when the gym says so, and the visit at until is excluded.
+      occurredAt: new Date('2026-03-01T00:00:00Z') });
+    // A visit without a class or a program counts toward no program, and the visit at until is excluded.
+    await factory('attendances', gymId, { memberId: member.id, programId: null,
+      occurredAt: new Date('2026-02-15T00:00:00Z') });
     await factory('attendances', gymId, { memberId: member.id, programId: program.id,
-      occurredAt: new Date('2026-02-15T00:00:00Z'), kind: 'open_mat' });
-    await factory('attendances', gymId, { memberId: member.id, programId: program.id,
-      occurredAt: new Date(until), kind: 'class' });
+      occurredAt: new Date(until) });
   }
   const windows: Record<string, string | null> = { before: '2025-12-01T00:00:00Z', first: '2026-01-01T00:00:00Z',
     inside: '2026-02-20T00:00:00Z', after: '2026-03-15T00:00:00Z', none: null };
@@ -188,9 +189,9 @@ it.each([false, true])('scopes each promotion window to its own lower bound and 
   const contexts = roster.map(member => ({ attendanceScope: { kind: 'gym' as const, gymId }, gymId, memberId: member.id,
     programId: program.id, rankId: rank.id, promotedAt: windows[member.firstName]!, dateOfBirth: null, timezone: 'UTC',
     clock: new TestClock(until) }));
-  const reads = { scope: database.forGym, gymId, until, openMatCountsAsClass };
+  const reads = { scope: database.forGym, gymId, until };
   const batch = await criteria.prepareBatch(contexts.map(context => ({ context, rank: { criteria: rankCriteria } })), new Set(), reads);
-  const expected = openMatCountsAsClass ? [4, 4, 1, 0, 4] : [3, 3, 1, 0, 3];
+  const expected = [3, 3, 1, 0, 3];
   for (const [index, context] of contexts.entries()) {
     const single = await criteria.evaluate(context, rankCriteria, new Set());
     expect(await batch.evaluate(context, rankCriteria, new Set())).toEqual(single);
@@ -200,8 +201,8 @@ it.each([false, true])('scopes each promotion window to its own lower bound and 
   const duplicate = await countPromotionAttendance(database.forGym, gymId, [
     { memberId: roster[0]!.id, programId: program.id, since: '2025-12-01T00:00:00Z' },
     { memberId: roster[0]!.id, programId: program.id, since: '2026-02-20T00:00:00Z' },
-  ], until, openMatCountsAsClass);
-  expect([...duplicate.values()].sort((a, b) => a - b)).toEqual([1, openMatCountsAsClass ? 4 : 3]);
+  ], until);
+  expect([...duplicate.values()].sort((a, b) => a - b)).toEqual([1, 3]);
 });
 
 
@@ -219,18 +220,18 @@ it.each([
   for (const [index, candidate] of candidates.entries()) {
     // Candidate n has n + 2 visits after its window opens, and one before it that must not count.
     for (const occurredAt of ['2026-01-01T00:00:00Z', ...Array.from({ length: index + 2 }, (_, day) => `2026-02-0${day + 1}T00:00:00Z`)])
-      await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt), kind: 'class' });
+      await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt) });
   }
   await database.forGym(gymId, tx => tx.insert(attendances).values(Array.from({ length: 2_000 }, (_, index) => ({
-    gymId, memberId: outside.id, programId: program.id, kind: 'class', source: 'import',
+    gymId, memberId: outside.id, programId: program.id, source: 'import',
     occurredAt: new Date(Date.parse('2026-02-10T00:00:00Z') + index * 60_000),
   }))));
   const requests = candidates.map(candidate => ({ memberId: candidate.id, programId: program.id, since }));
   const choices = await database.forGym(gymId, tx =>
     // eslint-disable-next-line database/system-tables -- Inspect the same plan choice the attendance statement uses.
-    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until, false)));
+    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until)));
   expect(choices.map(row => row.scan_program)).toEqual([scanProgram]);
-  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until, false);
+  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until);
   expect(requests.map(request => counts.get(promotionAttendanceKey(request)))).toEqual(candidates.map((_, index) => index + 2));
 });
 
@@ -246,15 +247,16 @@ it('chooses a read per program from distinct visitors inside that program window
 
   for (const member of candidates) {
     for (const program of [busy, quiet]) {
-      await factory('attendances', gymId, { memberId: member.id, programId: program.id, occurredAt: new Date(since), kind: 'class' });
+      await factory('attendances', gymId, { memberId: member.id, programId: program.id, occurredAt: new Date(since) });
     }
   }
-  await factory('attendances', gymId, { memberId: former.id, programId: busy.id, occurredAt: new Date(since), kind: 'class' });
+  await factory('attendances', gymId, { memberId: former.id, programId: busy.id, occurredAt: new Date(since) });
   await factory('attendances', gymId, { memberId: frozen.id, programId: null, sessionId: session.id,
-    occurredAt: new Date(since), kind: 'class' });
-  await factory('attendances', gymId, { memberId: former.id, programId: quiet.id, occurredAt: new Date(since), kind: 'class' });
-  for (const [when, kind] of [['2026-01-31T23:59:59Z', 'class'], [until, 'class'], [since, 'open_mat']] as const) {
-    await factory('attendances', gymId, { memberId: frozen.id, programId: quiet.id, occurredAt: new Date(when), kind });
+    occurredAt: new Date(since) });
+  await factory('attendances', gymId, { memberId: former.id, programId: quiet.id, occurredAt: new Date(since) });
+  // Outside the quiet window: before it, at its exclusive end, or a visit without a program.
+  for (const [when, programId] of [['2026-01-31T23:59:59Z', quiet.id], [until, quiet.id], [since, null]] as const) {
+    await factory('attendances', gymId, { memberId: frozen.id, programId, occurredAt: new Date(when) });
   }
 
   const windows = [busy, quiet].flatMap(program => candidates.map(member => ({ memberId: member.id, programId: program.id, since })));
@@ -262,9 +264,9 @@ it('chooses a read per program from distinct visitors inside that program window
   windows.push({ memberId: candidates[0]!.id, programId: quiet.id, since: '2026-03-01T00:00:00Z' });
   const choices = await database.forGym(gymId, tx =>
     // eslint-disable-next-line database/system-tables -- Inspect the same plan choice the attendance statement uses.
-    tx.execute<{ program_id: string; scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, windows, until, false)));
+    tx.execute<{ program_id: string; scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, windows, until)));
   expect(new Map(choices.map(row => [row.program_id, row.scan_program]))).toEqual(new Map([[busy.id, false], [quiet.id, true]]));
-  const counts = await countPromotionAttendance(database.forGym, gymId, windows, until, false);
+  const counts = await countPromotionAttendance(database.forGym, gymId, windows, until);
   expect(counts.size).toBe(windows.length);
   for (const window of windows) expect(counts.get(promotionAttendanceKey(window))).toBe(Number(window.since === since));
 });
@@ -278,13 +280,13 @@ it('skips the visitor probe when the gym is far larger than its allowed visitors
   const roster = await Promise.all(Array.from({ length: 10 }, () => factory('members', gymId, { status: 'active' })));
   const candidate = roster[0]!;
   for (const occurredAt of ['2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-08T00:00:00Z', '2026-02-15T00:00:00Z'])
-    await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt), kind: 'class' });
+    await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt) });
   const requests = [{ memberId: candidate.id, programId: program.id, since }];
   const choices = await database.forGym(gymId, tx =>
     // eslint-disable-next-line database/system-tables -- Inspect the same plan choice the attendance statement uses.
-    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until, false)));
+    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until)));
   expect(choices.map(row => row.scan_program)).toEqual([false]);
-  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until, false);
+  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until);
   expect(counts.get(promotionAttendanceKey(requests[0]!))).toBe(3);
 });
 
@@ -298,12 +300,12 @@ it.each([{ memberCount: 4, scan: true }, { memberCount: 5, scan: false }])(
     const roster = await Promise.all(Array.from({ length: memberCount }, () => factory('members', gymId, { status: 'active' })));
     const candidate = roster[0]!;
     for (const occurredAt of ['2026-02-01T00:00:00Z', '2026-02-08T00:00:00Z'])
-      await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt), kind: 'class' });
+      await factory('attendances', gymId, { memberId: candidate.id, programId: program.id, occurredAt: new Date(occurredAt) });
     const requests = [{ memberId: candidate.id, programId: program.id, since }];
     const choices = await database.forGym(gymId, tx =>
       // eslint-disable-next-line database/system-tables -- Inspect the same plan choice the attendance statement uses.
-      tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until, false)));
+      tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until)));
     expect(choices.map(row => row.scan_program)).toEqual([scan]);
-    const counts = await countPromotionAttendance(database.forGym, gymId, requests, until, false);
+    const counts = await countPromotionAttendance(database.forGym, gymId, requests, until);
     expect(counts.get(promotionAttendanceKey(requests[0]!))).toBe(2);
   });

@@ -6,7 +6,7 @@ import type { DemoClassTemplate, DemoFlavour, DemoPromotion } from './types.js';
 /** A karate dojo, on the kyu and dan ranks of the karate pack. */
 const template = (name: string, weekdays: readonly number[], time: string, minutes: number, track: DemoClassTemplate['track'],
   tags: readonly string[], coach: DemoClassTemplate['coach'], extra: Partial<DemoClassTemplate> = {}): DemoClassTemplate =>
-  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
+  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 const templates: readonly DemoClassTemplate[] = [
   template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Kihon'], 'Jordan Lee',
@@ -16,7 +16,7 @@ const templates: readonly DemoClassTemplate[] = [
   template('Competition Kumite', [2, 4], '19:30', 60, 'adult', ['Kumite'], 'Sam Okafor'),
   template('Kids Karate', [2, 4], '17:00', 45, 'kids', ['Kihon'], 'Priya Nair', { capacity: 20 }),
   template('Kids Karate', [6], '09:00', 45, 'kids', ['Kata'], 'Priya Nair', { capacity: 20 }),
-  template('Open Mat', [6], '10:30', 120, 'adult', ['Kumite'], null, { kind: 'open_mat' }),
+  template('Open Mat', [6], '10:30', 120, 'adult', ['Kumite'], null, { programs: [] }),
 ];
 
 const kyu9 = '9 kyu (white belt)', kyu8 = '8 kyu (yellow belt)', kyu7 = '7 kyu (orange belt)', kyu6 = '6 kyu (green belt)',

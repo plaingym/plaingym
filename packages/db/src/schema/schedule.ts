@@ -76,7 +76,7 @@ export const attendances = pgTable('attendances', {
   ...base(), memberId: uuid('member_id').notNull(), sessionId: uuid('session_id'),
   programId: uuid('program_id'), occurredAt: instant('occurred_at').notNull(), source: text('source').notNull(),
   sourceKey: text('source_key'),
-  // Copied from the session when recorded (session-less visits are open mat), so later edits never reclassify it.
+  // No longer read or written (new rows take the default); programs decide what a visit counts toward.
   kind: text('kind').notNull().default('class'),
 }, (t) => [...scoped('attendances', t), ref('attendances_member_fk', t.gymId, t.memberId, members),
   ref('attendances_session_fk', t.gymId, t.sessionId, classSessions), ref('attendances_program_fk', t.gymId, t.programId, programs),

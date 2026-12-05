@@ -55,18 +55,18 @@ describe('name wrapping', () => {
   });
 
   it('SessionButton and kiosk member checkbox use the shared marker and wrap-anywhere class', async () => {
-    const longClass = 'Session'.padEnd(56, 'x');
+    const longClass = 'Session'.padEnd(56, 'x'), longTag = 'Tag'.padEnd(56, 'x');
     render(<AgendaView
+      tags={[{ id: '01900000-0000-7000-8000-000000000003', name: longTag, createdAt: '2026-11-23T00:00:00Z', revision: 1 }]}
       week="2026-11-23"
       today="2026-11-23"
       sessions={[{
         id: '01900000-0000-7000-8000-000000000001',
         templateId: null,
         programIds: [],
-        tagIds: [],
+        tagIds: ['01900000-0000-7000-8000-000000000003'],
         coachId: null,
         name: longClass,
-        kind: 'class',
         status: 'scheduled',
         startsAt: '2026-11-23T18:00:00Z',
         endsAt: '2026-11-23T19:00:00Z',
@@ -82,6 +82,10 @@ describe('name wrapping', () => {
     const sessionBtn = screen.getByRole('button', { name: new RegExp(longClass) });
     expect(sessionBtn.getAttribute('data-name-wrap')).toBe('');
     expect(sessionBtn.classList.contains('wrap-anywhere')).toBe(true);
+    // A long tag badge shrinks and breaks anywhere instead of widening the cell.
+    const tagBadge = screen.getByText(longTag);
+    expect(tagBadge.classList.contains('shrink-0')).toBe(false);
+    expect(breaksAnywhere(tagBadge)).toBe(true);
 
     vi.mocked(readToken).mockReturnValue('device-token');
     vi.mocked(kioskApi.lookup).mockResolvedValue({

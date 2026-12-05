@@ -18,8 +18,8 @@ function viewerOf(context: ReportContext): CoachingViewer {
 }
 
 /**
- * Classes each coach taught per gym-local month: scheduled sessions of kind `class` that started before the request's
- * clock, counted for the session's current coach. A cover is one of those whose cover request that coach took.
+ * Classes each coach taught per gym-local month: scheduled sessions (open training included) that started before the
+ * request's clock, counted for the session's current coach; a session without a coach counts for no one. A cover is one of those whose cover request that coach took.
  */
 export function createCoachingReportService({ scope = forGym }: { scope?: typeof forGym } = {}) {
   return {

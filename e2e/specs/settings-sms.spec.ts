@@ -7,7 +7,7 @@ const gym = { id: '00000000-0000-7000-8000-000000000001', name: 'SMS settings gy
 const session = { userId: '00000000-0000-7000-8000-000000000002', displayName: 'Owner', roles: ['owner'], member: false };
 const login = { password: true, magicLink: false };
 const settings = { ...gym, slug: 'sms-settings', address: {}, branding: {}, websiteEnabled: false, existingSiteUrl: null,
-  bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false, billingEnabled: false, memberEmailsEnabled: false,
+  bookingWindowDays: 14, cancellationCutoffMinutes: 60, billingEnabled: false, memberEmailsEnabled: false,
   memberSmsEnabled: false, smsDailyCap: 1000, bankDebitsEnabled: false,
   retryDays: [3, 7], dropInChargeTypeId: null, revision: 3, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z' };
 const sms = { configured: false, provider: 'twilio', unreadable: false, accountSid: null as string | null,

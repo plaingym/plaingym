@@ -16,8 +16,6 @@ export interface GymSettings {
   readonly websiteEnabled: boolean;
   readonly bookingWindowDays: number;
   readonly cancellationCutoffMinutes: number;
-  /** Open-mat visits count toward classes attended only when enabled. */
-  readonly openMatCountsAsClass: boolean;
   /** Private lessons are on: the `privates` module's routes, jobs and navigation exist only while this is set. */
   readonly privateLessonsEnabled: boolean;
   readonly revision: Revision;
@@ -34,12 +32,12 @@ export class FakeGymSettingsAccessor implements GymSettingsAccessor {
     for (const value of [settings.bookingWindowDays, settings.cancellationCutoffMinutes])
       if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid booking rule');
     const { gymId, timezone, currency, billingEnabled, memberEmailsEnabled, websiteEnabled,
-      bookingWindowDays, cancellationCutoffMinutes, openMatCountsAsClass, revision,
+      bookingWindowDays, cancellationCutoffMinutes, revision,
       memberSmsEnabled = false, smsDailyCap = 1000, country = null, privateLessonsEnabled = false } = settings;
     if (!Number.isSafeInteger(smsDailyCap) || smsDailyCap < 1) throw new Error('Invalid SMS daily cap');
     this.#settings.set(gymId, { gymId, timezone, currency, billingEnabled, memberEmailsEnabled,
       memberSmsEnabled, smsDailyCap, country,
-      websiteEnabled, bookingWindowDays, cancellationCutoffMinutes, openMatCountsAsClass, privateLessonsEnabled, revision });
+      websiteEnabled, bookingWindowDays, cancellationCutoffMinutes, privateLessonsEnabled, revision });
   }
   async get(gymId: Id): Promise<GymSettings> {
     const value = this.#settings.get(gymId) ?? notFound();

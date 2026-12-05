@@ -37,7 +37,7 @@ for (const width of [360, 1280]) {
       if (path === '/api/portal/payment-methods') return answer([{ id: id(11), type: 'card', bankName: null, brand: 'visa', last4: '1200', expiryMonth: 4, expiryYear: 2029, isDefault: true }]);
       if (path.endsWith('/progress')) return answer({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: false });
       if (path.endsWith('/attendance')) return answer([{ id: id(12), memberId, sessionId, sessionName: 'Evening fundamentals', programId: null,
-        occurredAt: startsAt, source: 'kiosk', kind: 'class' }], { limit: 20, offset: 0, total: 6800 });
+        occurredAt: startsAt, source: 'kiosk' }], { limit: 20, offset: 0, total: 6800 });
       return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
     });
     for (const path of ['', '/schedule', '/billing', '/progress']) {

@@ -171,9 +171,9 @@ requires `reports.read` (owners, admins and coaches) and sends
 `Cache-Control: no-store`. The range has the same 24-month rules and monthly
 buckets as the other reports; there is no week granularity.
 
-A class counts when its session is `scheduled` (not cancelled), its kind is
-`class` (open mats are left out), it has a coach, and it started in the month
-before the request clock. It counts for the session's coach at the time of the
+A class counts when its session is `scheduled` (not cancelled), it has a coach,
+and it started in the month before the request clock: any coached session counts,
+open training included. It counts for the session's coach at the time of the
 read, so swapping a past class's coach moves its count. A cover is a counted
 class with a `covered` cover request whose `covered_by` is that coach: one the
 coach took, or one a manager's coach swap resolved while the request was open.

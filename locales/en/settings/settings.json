@@ -21,8 +21,6 @@
   "booking": "Class and booking rules",
   "bookingWindow": "Booking window (days)",
   "cancellationCutoff": "Cancellation cutoff (minutes)",
-  "openMatCountsAsClass": "Count open training as classes attended",
-  "openMatHelp": "When off, open training visits are recorded but do not count toward classes attended or promotion requirements.",
   "save": "Save changes",
   "saved": "Changes saved.",
   "loading": "Loading settings…",

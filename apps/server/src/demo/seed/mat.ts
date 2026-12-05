@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forGym } from '@plaingym/db';
+import { and, eq, inArray } from 'drizzle-orm';
+import { classSessionPrograms, classSessions, classTemplatePrograms, forGym } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { ClassSession, Program } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -92,9 +93,19 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     const existing = (await schedule.listTemplates(gymId, page)).data;
     for (const item of flavour.templates) for (const weekday of item.weekdays) {
       if (existing.some((row) => row.name === item.name && row.weekday === weekday && row.localStartTime === item.time)) continue;
-      await schedule.createTemplate(actor, { name: item.name, weekday, localStartTime: item.time, durationMinutes: item.minutes,
-        coachId: (item.coach && coaches.get(item.coach)) || null, capacity: item.capacity, notes: null, kind: item.kind,
-        programIds: classPrograms(flavour, item).map((name) => programNamed(name).id), tagIds: item.tags.flatMap((name) => tags.get(name) ?? []) });
+      const names = classPrograms(flavour, item);
+      const created = await schedule.createTemplate(actor, { name: item.name, weekday, localStartTime: item.time, durationMinutes: item.minutes,
+        coachId: (item.coach && coaches.get(item.coach)) || null, capacity: item.capacity, notes: null,
+        programIds: (names.length ? names : [flavour.programs[item.track]]).map((name) => programNamed(name).id),
+        tagIds: item.tags.flatMap((name) => tags.get(name) ?? []) });
+      // A class without a program (the open training session) can't be saved through the schedule, which asks for one,
+      // so its program links go right after: the template's, and those of the sessions the save materialized ahead.
+      // The history materialized below copies the template's empty list. Its visits then count toward no program's grades.
+      if (!names.length) await scope(gymId, async (tx) => {
+        await tx.delete(classTemplatePrograms).where(and(eq(classTemplatePrograms.gymId, gymId), eq(classTemplatePrograms.templateId, created.id)));
+        await tx.delete(classSessionPrograms).where(and(eq(classSessionPrograms.gymId, gymId), inArray(classSessionPrograms.sessionId,
+          tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.templateId, created.id)))));
+      });
     }
     // Materializing from a past clock generates the history through the same job code as future sessions.
     const start = now.getTime() - historyWeeks * week;
@@ -126,6 +137,8 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     const past = sessions.filter((row) => trackOf.has(row.name) && row.status === 'scheduled' && Date.parse(row.startsAt) < now.getTime());
     // A class in two programs counts toward the grades of both.
     const twoPrograms = new Set(flavour.templates.filter((item) => (item.programs?.length ?? 0) > 1).map((item) => item.name));
+    // Open training belongs to no program; only the members who come to it visit it.
+    const openTraining = new Set(flavour.templates.filter((item) => !classPrograms(flavour, item).length).map((item) => item.name));
     await inBatches(roster, async ({ name, profile, member }) => {
       // Each visit is recorded at its check-in time, so attendance rows and audits carry history dates.
       const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at });
@@ -134,7 +147,7 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
       const from = Date.parse(member.createdAt), until = now.getTime() - (profile.lastSeenDaysAgo ?? 0) * day;
       const open = (row: ClassSession) => Date.parse(row.startsAt) >= from && Date.parse(row.startsAt) <= until && trackOf.get(row.name) === profile.track;
       const weeks = new Map<number, ClassSession[]>();
-      for (const row of past.filter((item) => open(item) && item.kind === 'class')) {
+      for (const row of past.filter((item) => open(item) && !openTraining.has(item.name))) {
         const index = Math.floor((now.getTime() - Date.parse(row.startsAt)) / week);
         weeks.set(index, [...weeks.get(index) ?? [], row]);
       }
@@ -150,7 +163,7 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
         }
         return picked;
       });
-      if (profile.openMat) visits.push(...past.filter((item) => open(item) && item.kind === 'open_mat'));
+      if (profile.openMat) visits.push(...past.filter((item) => open(item) && openTraining.has(item.name)));
       for (const session of visits) {
         const seed = hash(name + session.startsAt + session.name);
         at.set(Date.parse(session.startsAt) - (seed % 600_000));

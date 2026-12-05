@@ -232,7 +232,7 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
   const added = targets.flatMap((entry, phase) =>
     checkInTimes(entry.from, entry.until, entry.target - entry.earlier, timezone, phase).map((occurredAt, index) => ({
       id: uuidv7(occurredAt.getTime()), gymId, createdAt: now, memberId: entry.row.id, sessionId: null, programId: null,
-      occurredAt, source: index % 4 === 3 ? 'coach' : 'kiosk', sourceKey: null, kind: 'open_mat',
+      occurredAt, source: index % 4 === 3 ? 'coach' : 'kiosk', sourceKey: null,
     })));
   if (added.length) await tx.insert(attendances).values(added);
   return added.length;

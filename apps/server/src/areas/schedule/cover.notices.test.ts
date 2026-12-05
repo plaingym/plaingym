@@ -288,7 +288,7 @@ describe('the cover email', () => {
   it('goes to the coach who asked when a full update gives their class another coach, and drops the request email it overtook', async () => {
     const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
     await service.updateSession(as('owner'), row.id, { name: row.name, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(),
-      coachId: people.coachB.profileId, capacity: null, notes: null, kind: 'class', programIds: [program], tagIds: [], revision: asked.revision });
+      coachId: people.coachB.profileId, capacity: null, notes: null, programIds: [program], tagIds: [], revision: asked.revision });
     await drain();
     // The request was covered before its own email went, so only the cover email is sent.
     expect(email.messages.map(message => message.to)).toEqual(['coach.a@example.test']);
@@ -320,7 +320,7 @@ describe('the cover email', () => {
     await drain();
     const before = coverJobs().length;
     const updated = await service.updateSession(as('owner'), row.id, { name: row.name, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(),
-      coachId: people.coachB.profileId, capacity: null, notes: null, kind: 'class', programIds: [program], tagIds: [], revision: swapped.revision });
+      coachId: people.coachB.profileId, capacity: null, notes: null, programIds: [program], tagIds: [], revision: swapped.revision });
     expect(coverJobs().slice(before)).toEqual([expect.objectContaining({ payload: { requestId: coverRequest!.id, kind: 'covered' },
       options: expect.objectContaining({ idempotencyKey: `schedule.cover.covered:${coverRequest!.id}:swapped:${updated.revision}` }) })]);
     await drain();

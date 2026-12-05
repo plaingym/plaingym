@@ -77,7 +77,7 @@ describe('booking and waitlist contracts', () => {
     for (const name of ['cancelSelf', 'cancelHouseholdMember'] as const) expect('body' in bookingsContracts[name]).toBe(false);
   });
   it('ties checked-in roster entries to the same member and session as the booking', () => {
-    const attendance = { id: otherId, memberId: id, sessionId: id, programId: null, occurredAt: createdAt, createdAt, source: 'coach', kind: 'class' };
+    const attendance = { id: otherId, memberId: id, sessionId: id, programId: null, occurredAt: createdAt, createdAt, source: 'coach' };
     expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking, attendance }).attendance?.id).toBe(otherId);
     expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking, attendance: null }).attendance).toBeNull();
     expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking: null, attendance }).booking).toBeNull();

@@ -29,7 +29,7 @@ async function ranked(f: PortalFixture) {
   await promote(f.child.id, first.id, 1, '2026-10-01T00:00:00Z', program.id, 'Private coach note');
   await promote(f.child.id, first.id, 0, '2026-08-01T00:00:00Z', retired.id);
   await promote(f.parent.id, third.id, 0, '2026-06-01T00:00:00Z');
-  const attend = (memberId: string, occurredAt: string, kind = 'class') => factory('attendances', f.gymId, { memberId, programId: program.id, occurredAt: new Date(occurredAt), kind });
+  const attend = (memberId: string, occurredAt: string) => factory('attendances', f.gymId, { memberId, programId: program.id, occurredAt: new Date(occurredAt) });
   await attend(f.child.id, '2026-09-15T18:00:00Z'); await attend(f.child.id, '2026-10-15T18:00:00Z'); await attend(f.parent.id, '2026-10-16T18:00:00Z');
   return { system, program, retired, first, second, third, coach };
 }
@@ -124,10 +124,10 @@ describe('portal progress', () => {
     const system = await factory('rankSystems', f.gymId), program = await factory('programs', f.gymId, { name: 'Striking', rankSystemId: system.id });
     const first = await factory('ranks', f.gymId, { rankSystemId: system.id, name: 'Beginner', position: 0,
       criteria: [{ providerId: 'classes-since-promotion', config: { target: 2 } }] });
-    // Before joining, an open-mat visit and a class after now count for nothing; two classes since joining meet the target.
-    for (const [occurredAt, kind] of [['2025-12-31T18:00:00Z', 'class'], ['2026-03-01T18:00:00Z', 'open_mat'], ['2026-03-02T18:00:00Z', 'class'],
-      ['2026-03-03T18:00:00Z', 'class'], ['2026-11-01T18:00:00Z', 'class']] as const)
-      await factory('attendances', f.gymId, { memberId: f.child.id, programId: program.id, occurredAt: new Date(occurredAt), kind });
+    // Before joining, a visit without a program and a class after now count for nothing; two classes since joining meet the target.
+    for (const [occurredAt, programId] of [['2025-12-31T18:00:00Z', program.id], ['2026-03-01T18:00:00Z', null], ['2026-03-02T18:00:00Z', program.id],
+      ['2026-03-03T18:00:00Z', program.id], ['2026-11-01T18:00:00Z', program.id]] as const)
+      await factory('attendances', f.gymId, { memberId: f.child.id, programId, occurredAt: new Date(occurredAt) });
     const { data } = await progress(f, f.principal('payer'), f.child.id);
     expect(data.programs).toEqual([{ id: program.id, name: 'Striking', current: null, next: { rankId: first.id, subRank: 0 } }]);
     expect(data.criteria).toEqual([{ programId: program.id, rankId: first.id, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes',
@@ -163,8 +163,9 @@ describe('portal progress', () => {
   it("lists a child's attendance newest first, filtered, without other members' visits", async () => {
     const f = await portalFixture(factory), r = await ranked(f), server = services.app(f.gymId, f.principal('payer'));
     const all = portalContracts.attendance.response.parse(await (await server.request(attendancePath(f.child.id))).json());
-    expect(all.data.map(row => [row.memberId, row.occurredAt, row.kind, row.programId])).toEqual([
-      [f.child.id, '2026-10-15T18:00:00.000Z', 'class', r.program.id], [f.child.id, '2026-09-15T18:00:00.000Z', 'class', r.program.id]]);
+    expect(all.data.map(row => [row.memberId, row.occurredAt, row.programId])).toEqual([
+      [f.child.id, '2026-10-15T18:00:00.000Z', r.program.id], [f.child.id, '2026-09-15T18:00:00.000Z', r.program.id]]);
+    for (const row of all.data) expect(row).not.toHaveProperty('kind');
     const recent = portalContracts.attendance.response.parse(await (await server.request(attendancePath(f.child.id, '?since=2026-10-01T00:00:00Z&limit=1'))).json());
     expect(recent.pagination).toEqual({ limit: 1, offset: 0, total: 1 });
   });

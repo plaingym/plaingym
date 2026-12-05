@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import { memberStatusSchema, classSessionStatusSchema, membershipStatusSchema, billingIntervalSchema,
-  attendanceSourceSchema, classKindSchema, invoiceKindSchema, invoiceStatusSchema } from './states.js';
+  attendanceSourceSchema, invoiceKindSchema, invoiceStatusSchema } from './states.js';
 import type { EndpointContract } from './definition.js';
 import { languageSchema, storedLanguageSchema } from './language.js';
 import { householdParamsSchema, householdUserParamsSchema, householdUserSchema, memberSmsSchema, householdSmsSchema, changeSmsConsentRequestSchema, changeHouseholdSmsConsentRequestSchema, uploadMemberPhotoRequestSchema } from './members.js';
@@ -108,7 +108,7 @@ export const portalClassCreditsResponseSchema = z.strictObject({ data: z.array(p
 export const portalAttendanceSchema = z.strictObject({
   id: idSchema, memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
   sessionName: z.string().min(1).nullable().optional(),
-  occurredAt: instantSchema, source: attendanceSourceSchema, kind: classKindSchema,
+  occurredAt: instantSchema, source: attendanceSourceSchema,
 });
 export const portalAttendanceQuerySchema = paginationSchema.extend({
   programId: idSchema.optional(), tagId: idSchema.optional(), since: instantSchema.optional(),

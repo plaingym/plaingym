@@ -146,7 +146,7 @@ function calls(input: SitePageInput, extra = false) {
 const section = (title: string, ...children: (Node | null)[]) => h('section', { class: 'space-y-4' }, h('h2', { class: heading }, title), ...children);
 const empty = (message: string) => h('p', { class: card }, message);
 
-type Line = Pick<SiteClass, 'name' | 'localStartTime' | 'durationMinutes' | 'kind' | 'coach' | 'programIds'>;
+type Line = Pick<SiteClass, 'name' | 'localStartTime' | 'durationMinutes' | 'tags' | 'coach' | 'programIds'>;
 /** A date as a heading, such as "Wednesday, Nov 4"; `date` is a calendar date, so the zone is fixed. */
 const dateHeading = (date: string) =>
   new Intl.DateTimeFormat(currentFormattingLocale(),{ weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(Date.parse(date + 'T00:00:00Z'));
@@ -158,7 +158,7 @@ function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<s
     h('p', { class: 'font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day), time }) : time),
     h('p', { class: change === 'cancelled' ? 'break-words line-through' : 'break-words' }, item.name,
       change ? h('span', { class: 'ml-2 rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
-      item.kind === 'open_mat' ? h('span', { class: 'ml-2 rounded bg-muted px-2 py-0.5 text-sm' }, text('openMat')) : null),
+      ...item.tags.map((tag) => h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm' }, tag))),
     item.coach ? h('p', { class: 'break-words text-muted-foreground' }, text('coach', { name: item.coach })) : null,
     names.length ? h('p', { class: 'break-words text-sm text-muted-foreground' }, names.join(' · ')) : null);
 }

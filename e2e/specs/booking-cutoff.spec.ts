@@ -6,7 +6,7 @@ const id = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')
 const sessionId = id(1), memberId = id(2), householdId = id(3);
 const cutoff = '2026-11-11T12:01:00Z';
 const session = { id: sessionId, name: 'Midday practice', startsAt: '2026-11-11T13:01:00Z', endsAt: '2026-11-11T14:01:00Z',
-  cancelBefore: cutoff, templateId: null, coachId: null, status: 'scheduled', capacity: 1, notes: null, kind: 'class',
+  cancelBefore: cutoff, templateId: null, coachId: null, status: 'scheduled', capacity: 1, notes: null,
   programIds: [sessionId], tagIds: [], revision: 1, createdAt: '2026-11-01T00:00:00Z' };
 const member = { id: memberId, householdId, firstName: 'River', lastName: 'Lee', status: 'active', email: null, phone: null,
   sms: { phoneValid: false, phoneE164: null, notices: null, announcements: null },

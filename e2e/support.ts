@@ -279,7 +279,7 @@ export async function createClass(owner: Client, name: string, options: ClassSta
   const selectedProgram = programId ?? (await owner.json<{ data: Program[] }>('/api/programs?limit=100')).data[0]!.id;
   const startsAt = classStart(Date.now(), await gymTimezone(owner), { ...timing, leadMinutes, durationMinutes });
   return (await owner.json<{ data: ClassSession }>('/api/schedule/sessions', 'POST', { name, startsAt: new Date(startsAt).toISOString(),
-    endsAt: new Date(startsAt + durationMinutes * 60_000).toISOString(), coachId: null, capacity, notes: null, kind: 'class', programIds: [selectedProgram], tagIds: [] })).data;
+    endsAt: new Date(startsAt + durationMinutes * 60_000).toISOString(), coachId: null, capacity, notes: null, programIds: [selectedProgram], tagIds: [] })).data;
 }
 
 /** A near-future class may fall in the next Monday-based calendar week. */

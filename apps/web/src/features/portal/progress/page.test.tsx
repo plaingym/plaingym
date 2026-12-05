@@ -23,7 +23,8 @@ const nothing = (hasRankedPrograms: boolean) => ({ history: [], programs: [], ra
 const awaiting = 'Attendance history. Rank progress will show here after training in a program that has ranks.';
 const visitsHelp = 'Visits show here after a check-in.';
 const rankHelp = 'Visits show here after a check-in, along with rank progress in any program that has ranks.';
-const visit = (n: number) => ({ id: 'v' + n, memberId: child, sessionId: null, programId: program, occurredAt: `2026-10-${10 + n}T18:00:00.000Z`, source: 'kiosk', kind: n === 1 ? 'open_mat' : 'class' });
+/** The first visit has no class (open training); the others are classes. */
+const visit = (n: number) => ({ id: 'v' + n, memberId: child, sessionId: n === 1 ? null : 's' + n, programId: program, occurredAt: `2026-10-${10 + n}T18:00:00.000Z`, source: 'kiosk' });
 const client = { context: vi.fn(), members: vi.fn(), progress: vi.fn(), attendance: vi.fn() };
 beforeEach(() => {
   for (const mock of Object.values(client)) mock.mockReset();

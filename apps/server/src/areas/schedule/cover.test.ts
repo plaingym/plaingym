@@ -188,7 +188,7 @@ describe('swaps, full updates and cancellations', () => {
 
     const updated = await session(), asked = await service.requestCover(as('coachA'), updated.id, {});
     const fields = { name: 'Evening class', startsAt: tomorrow.startsAt.toISOString(), endsAt: tomorrow.endsAt.toISOString(), capacity: null,
-      notes: null, kind: 'class' as const, programIds: [program], tagIds: [] };
+      notes: null, programIds: [program], tagIds: [] };
     const same = await service.updateSession(as('owner'), updated.id, { ...fields, coachId: profile('coachA'), notes: 'Bring pads', revision: 1 });
     expect(same.coverRequest).toMatchObject({ id: asked.coverRequest!.id });
     const moved = await service.updateSession(as('owner'), updated.id, { ...fields, coachId: profile('coachC'), revision: 2 });

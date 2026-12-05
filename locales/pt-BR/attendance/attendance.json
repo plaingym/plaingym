@@ -32,7 +32,6 @@
   "previous": "Página anterior",
   "next": "Próxima página",
   "total": "Visitas: {count}",
-  "classes": "Aulas frequentadas: {count}",
   "openMatTotal": "Visitas a treino livre: {count}",
   "byProgram": "Visitas por programa",
   "byTag": "Visitas por etiqueta de aula",
@@ -42,7 +41,7 @@
   "unknownProgram": "Programa indisponível",
   "unknownTag": "Etiqueta indisponível",
   "openMat": "Check-in de treino livre",
-  "openMatHelp": "Registre uma visita sem aula no horário. Novos check-ins no mesmo dia, no fuso da academia, devolvem a visita existente. O treino livre só conta como aula frequentada se a configuração da academia estiver ativada.",
+  "openMatHelp": "Registre uma visita sem aula no horário. Novos check-ins no mesmo dia, no fuso da academia, devolvem a visita existente. O treino livre só conta para os requisitos de graduação de um programa quando você escolhe esse programa.",
   "noProgram": "Sem programa",
   "recordOpenMat": "Registrar visita a treino livre",
   "recorded": "Visita a treino livre registrada.",
@@ -50,6 +49,5 @@
   "checkedCount_other": "{number} com check-in",
   "none": "Nenhum ainda.",
   "totalLabel": "Visitas",
-  "classesLabel": "Aulas",
   "openMatTotalLabel": "Treino livre"
 }

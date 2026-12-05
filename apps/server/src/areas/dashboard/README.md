@@ -45,8 +45,8 @@ details use the same visit rule in one read for the displayed member IDs.
 
 The batch eligibility path reads active programs, their ranks, the active roster,
 and each member's latest promotion in four sequential queries. A grouped query
-counts classes since each candidate's promotion (or creation), including linked
-session programs and the gym's open-mat setting. The batch uses each program's
+counts classes since each candidate's promotion (or creation): visits attributed to
+the program directly or through their session's program links. The batch uses each program's
 candidate share of distinct visitors in each program's earliest candidate window
 to choose its attendance read, and skips that probe for a gym with more than
 four members per allowed visitor. The probe and count share one scoped statement.

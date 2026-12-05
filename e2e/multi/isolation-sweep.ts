@@ -318,10 +318,10 @@ export async function isolationSweep(direction: 'alpha-beta' | 'beta-alpha', par
     const { from: gym, own } = sweep;
     const session = (await gym.owner.json<{ data: { revision: number; startsAt: string; endsAt: string; name: string } }>('/api/schedule/sessions/' + gym.sessionId)).data;
     await gym.owner.json('/api/schedule/sessions/' + gym.sessionId, 'PUT', { name: session.name, startsAt: session.startsAt, endsAt: session.endsAt, coachId: null,
-      capacity: 10, notes: null, kind: 'class', programIds: [gym.program.id], tagIds: [gym.classTagId], revision: session.revision });
+      capacity: 10, notes: null, programIds: [gym.program.id], tagIds: [gym.classTagId], revision: session.revision });
     const template = (await gym.owner.json<{ data: { revision: number; name: string } }>('/api/schedule/templates/' + gym.scheduleTemplateId)).data;
     await gym.owner.json('/api/schedule/templates/' + gym.scheduleTemplateId, 'PUT', { name: template.name, weekday: 3, localStartTime: '12:00', durationMinutes: 60,
-      coachId: null, capacity: 10, notes: null, kind: 'class', programIds: [gym.program.id], tagIds: [gym.classTagId], revision: template.revision });
+      coachId: null, capacity: 10, notes: null, programIds: [gym.program.id], tagIds: [gym.classTagId], revision: template.revision });
     expect((await gym.owner.request(`/api/members/${gym.student.id}/tags`, 'POST', { tagId: gym.tagId })).status).toBeLessThan(300);
     // The withdrawal is the shape the sweep sends the other gym's request in; asking again leaves the class an open request for the next slice.
     const cover = '/api/schedule/sessions/' + own.ids.coverSessionId;

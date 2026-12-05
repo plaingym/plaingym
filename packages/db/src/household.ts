@@ -47,9 +47,6 @@ export interface AttendanceRowFilter {
   memberId?: string | undefined; programId?: string | undefined; tagId?: string | undefined;
   /** Inclusive lower bound, exclusive upper bound. */
   since?: Date | undefined; until?: Date | undefined;
-  kind?: string | undefined;
-  /** Leaves out open-mat visits. */
-  classesOnly?: boolean | undefined;
 }
 export type HouseholdAttendanceFilter = AttendanceRowFilter;
 /**
@@ -61,8 +58,6 @@ export function attendanceFilterPredicate(tx: Transaction, gymId: string, filter
   return and(
     eq(attendances.gymId, gymId),
     filter.memberId ? eq(attendances.memberId, filter.memberId) : undefined,
-    filter.kind ? eq(attendances.kind, filter.kind) : undefined,
-    filter.classesOnly ? eq(attendances.kind, 'class') : undefined,
     filter.since ? gte(attendances.occurredAt, filter.since) : undefined,
     filter.until ? lt(attendances.occurredAt, filter.until) : undefined,
     filter.programId ? or(eq(attendances.programId, filter.programId), inArray(attendances.sessionId,
@@ -351,7 +346,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       requireAccess(grant.memberActivity);
       const where = attendancePredicate(filter);
       const rows = await tx.select({ id: attendances.id, memberId: attendances.memberId, sessionId: attendances.sessionId,
-        programId: attendances.programId, sessionName: classSessions.name, occurredAt: attendances.occurredAt, source: attendances.source, kind: attendances.kind })
+        programId: attendances.programId, sessionName: classSessions.name, occurredAt: attendances.occurredAt, source: attendances.source })
         .from(attendances).leftJoin(classSessions, and(eq(classSessions.gymId, grant.gymId), eq(classSessions.id, attendances.sessionId)))
         .where(where).orderBy(desc(attendances.occurredAt), asc(attendances.id)).limit(page.limit).offset(page.offset);
       return { rows, total: await countRows(tx, attendances, where) };

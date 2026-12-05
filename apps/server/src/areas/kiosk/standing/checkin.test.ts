@@ -252,7 +252,7 @@ describe('kiosk name and PIN check-in', () => {
     const rows = await visits(gymA, home.parent.id);
     expect(rows).toHaveLength(1);
     expect(await visits(gymA, home.child.id)).toHaveLength(1);
-    expect(rows.every((row) => row.source === 'kiosk' && row.kind === 'open_mat' && row.sessionId === null)).toBe(true);
+    expect(rows.every((row) => row.source === 'kiosk' && row.programId === null && row.sessionId === null)).toBe(true);
     const audits = await database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, rows[0]!.id)));
     expect(audits[0]).toMatchObject({ actorKind: 'device', actorDeviceId: deviceA, actorUserId: null });
   });

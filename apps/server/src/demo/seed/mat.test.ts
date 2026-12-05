@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { attendances, classSessions, classTemplates, households, memberRanks, members, staffProfiles, staffRoles, uuidv7 } from '@plaingym/db';
+import { attendances, classSessionPrograms, classSessions, classTemplates, households, memberRanks, members, staffProfiles, staffRoles, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { verifyHouseholdPin } from '../../areas/members/pin.js';
@@ -36,14 +36,20 @@ describe('demo mat seed', { timeout: 60_000 }, () => {
     expect(rows.profiles.find((row) => row.displayName === 'Ana Ribeiro')?.userId).toBe(owner.userId);
     expect(rows.profiles.find((row) => row.displayName === 'Jordan Lee')?.userId).toBe(coach.userId);
     expect(rows.templates).toHaveLength(demoTemplates.reduce((total, item) => total + item.weekdays.length, 0));
-    expect(rows.templates.every((row) => row.kind === 'open_mat' || row.coachId !== null)).toBe(true);
+    // Only the open training session, which belongs to no program, has no coach.
+    const openTraining = new Set(demoTemplates.filter((item) => item.programs?.length === 0).map((item) => item.name));
+    expect(rows.templates.every((row) => openTraining.has(row.name) || row.coachId !== null)).toBe(true);
+    const programless = await db.forGym(sandbox.gymId, async (tx) => (await tx.select().from(classSessionPrograms))
+      .filter((link) => rows.sessions.find((row) => row.id === link.sessionId && openTraining.has(row.name))));
+    expect(programless).toEqual([]);
     // A populated calendar: the history weeks behind and the 8-week horizon ahead (created with each template),
     // with one upcoming cancellation.
     expect(rows.sessions.filter((row) => row.startsAt.getTime() < now).length).toBe(historyWeeks * rows.templates.length);
     expect(rows.sessions.filter((row) => row.startsAt.getTime() >= now).length).toBe(8 * rows.templates.length);
     expect(rows.sessions.filter((row) => row.status === 'cancelled')).toHaveLength(1);
     expect(rows.visits.filter((row) => row.occurredAt.getTime() > now - 2 * day).length).toBeGreaterThan(0);
-    expect(rows.visits.some((row) => row.kind === 'open_mat')).toBe(true);
+    const openSessions = new Set(rows.sessions.filter((row) => openTraining.has(row.name)).map((row) => row.id));
+    expect(rows.visits.some((row) => row.sessionId !== null && openSessions.has(row.sessionId))).toBe(true);
     expect(new Set(rows.visits.map((row) => row.source))).toEqual(new Set(['kiosk', 'coach']));
     expect(rows.promotions.length).toBeGreaterThan(30);
 

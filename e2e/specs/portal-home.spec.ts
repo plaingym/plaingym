@@ -34,7 +34,7 @@ for (const width of [360, 1280]) {
         criteria: [{ programId, rankId: nextRank, criterionId: 'classes', labelKey: 'ranks/ranks:classes', current: 4, required: 10, eligible: false }],
       });
       if (path.endsWith('/attendance')) return answer([{ id: id(10), memberId, sessionId, sessionName: 'Evening fundamentals', programId,
-        occurredAt: new Date().toISOString(), source: 'kiosk', kind: 'class' }], { limit: 20, offset: 0, total: 1 });
+        occurredAt: new Date().toISOString(), source: 'kiosk' }], { limit: 20, offset: 0, total: 1 });
       return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
     });
     await page.goto(gymOrigin + '/portal');

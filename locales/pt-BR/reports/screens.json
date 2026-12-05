@@ -83,6 +83,6 @@
   "coachingOwnChart": "Aulas que você ministrou por mês",
   "coachingTable": "Dados das aulas ministradas",
   "coachingOwnTable": "Seus dados de aulas ministradas",
-  "coachingHelp": "Uma aula conta depois de começar, a menos que tenha sido cancelada; treinos livres ficam de fora. Cada aula conta para o professor atual. Substituições são aulas que o professor assumiu enquanto o pedido de substituição de outro professor estava aberto.",
+  "coachingHelp": "Uma aula conta depois de começar, a menos que tenha sido cancelada; o treino livre também conta quando tem professor. Cada aula conta para o professor atual. Substituições são aulas que o professor assumiu enquanto o pedido de substituição de outro professor estava aberto.",
   "noStaffProfile": "Seu login não tem perfil de equipe, então não há aulas para contar. Peça a um proprietário para criar um em Equipe."
 }

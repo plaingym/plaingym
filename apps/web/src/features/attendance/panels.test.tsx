@@ -49,7 +49,7 @@ beforeEach(() => {
     rows = rows.filter(entry => entry.booking || entry.attendance);
     return { id, memberId: row.memberId, source: 'coach' };
   });
-  client.totals.mockResolvedValue({ memberId, total: 1200, classes: 1200, openMat: 1200, byProgram: [{ programId, count: 1200 }], byTag: [{ tagId, count: 1200 }] });
+  client.totals.mockResolvedValue({ memberId, total: 1200, openMat: 1200, byProgram: [{ programId, count: 1200 }], byTag: [{ tagId, count: 1200 }] });
   client.labels.mockResolvedValue({ programs: [{ id: programId, name: 'Fundamentals', active: true }], tags: [{ id: tagId, name: 'Practice' }] });
   client.visitExists.mockImplementation(async (id: string) => rows.some(entry => entry.attendance?.id === id));
 });
@@ -863,8 +863,10 @@ describe('registered attendance panels', () => {
     await screen.findByText('Total visits: 1,200');
     expect(screen.getByRole('rowheader', { name: 'Fundamentals' })).toBeDefined();
     expect(screen.getByRole('rowheader', { name: 'Practice' })).toBeDefined();
-    expect(screen.getAllByText('1,200')).toHaveLength(5);
-    expect(screen.getByText('Classes attended: 1,200')).toBeDefined();
+    // Total, open training, one program and one tag; no separate classes count.
+    expect(screen.getAllByText('1,200')).toHaveLength(4);
+    expect(screen.getByText('Open training visits: 1,200')).toBeDefined();
+    expect(screen.queryByText(/Classes attended/)).toBeNull();
     await user.selectOptions(screen.getByLabelText('Program'), programId);
     await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
     await screen.findByText('Open training visit recorded.');

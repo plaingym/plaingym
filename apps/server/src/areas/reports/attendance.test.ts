@@ -48,7 +48,7 @@ describe('attendance report with real PostgreSQL and RLS', () => {
       '2026-03-02T04:59:59.999Z', '2026-03-02T05:00:00Z', '2026-03-08T06:59:59.999Z', '2026-03-08T07:00:00Z',
       '2026-04-01T03:59:59.999Z', '2026-04-01T04:00:00Z']) await visit(f, instant);
     await visit(f, '2026-03-03T12:00:00Z', { programId: f.archived.id, source: 'import', sourceKey: 'import-visit' });
-    await visit(f, '2026-03-04T12:00:00Z', { programId: null, kind: 'open_mat' });
+    await visit(f, '2026-03-04T12:00:00Z', { programId: null });
     await visit(f, '2026-03-04T13:00:00Z', { memberId: f.other.id });
     const session = await factory('classSessions', f.gymId);
     await factory('classSessionPrograms', f.gymId, { sessionId: session.id, programId: f.program.id });

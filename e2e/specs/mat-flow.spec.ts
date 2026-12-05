@@ -147,7 +147,7 @@ for (const width of [360, 1280]) {
     const name = `Sunday class at ${width}px`;
     await owner.json('/api/schedule/sessions', 'POST', { name, startsAt: began.toISOString(),
       endsAt: '2026-11-16T00:57:00Z', programIds: [install.program.id], tagIds: [], capacity: 5,
-      coachId: null, notes: null, kind: 'class' });
+      coachId: null, notes: null });
     await owner.browser(page.context());
     await page.goto(gymOrigin + '/admin/schedule');
     await expect(page.getByLabel('Week of', { exact: true })).toHaveValue('2026-11-16');

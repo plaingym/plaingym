@@ -127,9 +127,10 @@ describe('mat CSV mapper with PostgreSQL', () => {
     ]));
     const visits = await database.forGym(gymA, (tx) => tx.select().from(attendances).where(eq(attendances.memberId, member.id)).orderBy(attendances.occurredAt));
     expect(visits).toHaveLength(3);
-    expect(visits[0]).toMatchObject({ source: 'import', sessionId: null, kind: 'class', occurredAt: new Date('2024-03-02T02:30Z') });
-    expect(visits[1]).toMatchObject({ kind: 'open_mat', programId: programA.id });
-    expect(visits[2]).toMatchObject({ kind: 'open_mat', programId: null });
+    expect(visits[0]).toMatchObject({ source: 'import', sessionId: null, programId: programA.id, occurredAt: new Date('2024-03-02T02:30Z') });
+    // An open-mat row imports without a program, even when it names one, so it counts toward no program's grades.
+    expect(visits[1]).toMatchObject({ programId: null, occurredAt: new Date('2024-03-02T18:30Z') });
+    expect(visits[2]).toMatchObject({ programId: null });
     const audits = await database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, member.id)));
     expect(audits).toHaveLength(0);
     const domainAudits = await database.forGym(gymA, (tx) => tx.select().from(auditEvents)

@@ -50,7 +50,7 @@ async function household(size: number) {
       cancelledAt: i % 7 !== 6 && i % 5 === 4 ? new Date(base) : null, bookedBy: payerUser.id, bookedByKind: 'member',
       createdAt: new Date(base + Math.floor(i / 3) * minute) })));
     await tx.insert(attendances).values(sessions.map((row, i) => ({ id: uuidv7(), gymId, memberId: owner(i), sessionId: i % 2 ? row.id : null,
-      programId: i % 11 === 0 ? program : null, occurredAt: new Date(base + Math.floor(i / 3) * minute), source: 'coach', kind: i % 6 === 5 ? 'open_mat' : 'class' })));
+      programId: i % 11 === 0 ? program : null, occurredAt: new Date(base + Math.floor(i / 3) * minute), source: 'coach' })));
     await tx.insert(invoices).values(Array.from({ length: size / 2 }, (_, i) => {
       const status = ['open', 'paid', 'past_due', 'draft', 'void'][i % 5]!;
       return { id: uuidv7(), gymId, householdId: home.id, kind: 'one_off', status, number: status === 'draft' ? null : ++numbers,
@@ -139,11 +139,11 @@ const invoicesOracle = (status: string | undefined, query: typeof page) => async
   idsOf(paged((await all.invoices(f)).filter(row => row.status !== 'draft' && (!status || row.status === status))
     .sort((a, b) => b.dueOn.localeCompare(a.dueOn) || (b.number ?? 0) - (a.number ?? 0) || b.id.localeCompare(a.id)), query));
 /** The old household branch: every row of the household, then the session links, then the filters in memory. */
-const attendanceRows = async (f: Fixture, filter: { programId?: string; tagId?: string; since?: string; classesOnly?: boolean }) => {
+const attendanceRows = async (f: Fixture, filter: { programId?: string; tagId?: string; since?: string }) => {
   const rows = await all.attendance(f);
   const links = await db.forGym(gymId, async tx => ({ programs: await tx.select().from(classSessionPrograms), tags: await tx.select().from(classSessionTags) }));
   return rows.filter(row => row.memberId === f.child.id
-    && (!filter.since || row.occurredAt.getTime() >= Date.parse(filter.since)) && (!filter.classesOnly || row.kind === 'class')
+    && (!filter.since || row.occurredAt.getTime() >= Date.parse(filter.since))
     && (!filter.programId || row.programId === filter.programId || links.programs.some(link => link.sessionId === row.sessionId && link.programId === filter.programId))
     && (!filter.tagId || links.tags.some(link => link.sessionId === row.sessionId && link.tagId === filter.tagId)))
     .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || a.id.localeCompare(b.id));
@@ -204,8 +204,8 @@ const reads: Record<string, Oracle> = {
     old: async f => idsOf(paged(await attendanceRows(f, { since: '2026-01-01T02:00:00.000Z' }), page)) },
   'rank attendance count': {
     new: (s, f) => s.attendance.countSince({ kind: 'household', identity: f.identity },
-      { memberId: f.child.id, programId: program, classesOnly: true, since: '2026-01-01T00:00:00.000Z' }),
-    old: async f => (await attendanceRows(f, { programId: program, classesOnly: true, since: '2026-01-01T00:00:00.000Z' })).length },
+      { memberId: f.child.id, programId: program, since: '2026-01-01T00:00:00.000Z' }),
+    old: async f => (await attendanceRows(f, { programId: program, since: '2026-01-01T00:00:00.000Z' })).length },
 };
 
 describe('bounded portal reads', () => {
@@ -214,20 +214,11 @@ describe('bounded portal reads', () => {
     for (const f of [large, small]) expect(await read.new(services(db.forHousehold), f)).toEqual(await read.old(f));
   });
 
-  it('counts open mat as classes only when the gym does', async () => {
-    const f = large, stored = createGymSettingsAccessor({ scope: db.forGym });
-    const count = (openMatCountsAsClass: boolean) => createAttendanceQueries({ scope: db.forGym, householdScope: db.forHousehold, clock,
-      settings: { ...stored, get: async id => ({ ...await stored.get(id), openMatCountsAsClass }) } })
-      .countSince({ kind: 'household', identity: f.identity }, { memberId: f.child.id, classesOnly: true, since: '2026-01-01T00:00:00.000Z' });
-    expect(await count(false)).toBe((await attendanceRows(f, { classesOnly: true })).length);
-    expect(await count(true)).toBe((await attendanceRows(f, {})).length);
-  });
-
   it('counts the same attendance in household and gym scope, filter by filter', async () => {
     const queries = services(db.forHousehold).attendance, since = '2026-01-01T00:00:00.000Z';
-    const filters: { programId?: string; tagId?: string; classesOnly?: boolean; since?: string; until?: string }[] = [{}, { programId: program },
-      { programId: ranked }, { tagId: tag }, { classesOnly: true }, { since: '2026-01-01T02:00:00.000Z' },
-      { programId: program, tagId: tag, classesOnly: true, until: '2026-01-02T00:00:00.000Z' }];
+    const filters: { programId?: string; tagId?: string; since?: string; until?: string }[] = [{}, { programId: program },
+      { programId: ranked }, { tagId: tag }, { since: '2026-01-01T02:00:00.000Z' },
+      { programId: program, tagId: tag, until: '2026-01-02T00:00:00.000Z' }];
     for (const f of [large, small]) for (const filter of filters) {
       const query = { memberId: f.child.id, since, ...filter };
       const household = await queries.countSince({ kind: 'household', identity: f.identity }, query);

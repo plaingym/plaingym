@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
-import { classKindSchema, classSessionStatusSchema } from './states.js';
+import { classSessionStatusSchema } from './states.js';
 import { idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema } from './common.js';
 import type { RoutePermission } from '../permissions.js';
 
@@ -32,7 +32,12 @@ export const restoreSessionRequestSchema = z.strictObject({
     'Choose each channel at most once. Requires notify to be true. Omitting channels with notify set to true sends both email and SMS.',
   ),
 });
-export { classKindSchema, classSessionStatusSchema } from './states.js';
+export { classSessionStatusSchema } from './states.js';
+/**
+ * A create or update names at least one program. A stored class may have none (open training whose visits count
+ * toward no program's promotion criteria), so responses accept an empty list.
+ */
+const requiredProgramIdsSchema = relatedIdsSchema.refine((ids) => ids.length > 0, 'A class needs a program');
 /** Sunday is 0. Local wall time is interpreted in the gym timezone during materialization. */
 export const classTemplateFieldsSchema = z.strictObject({
   name: nameSchema,
@@ -42,8 +47,7 @@ export const classTemplateFieldsSchema = z.strictObject({
   coachId: idSchema.nullable(),
   capacity: z.int32().positive().nullable(),
   notes: z.string().nullable(),
-  kind: classKindSchema,
-  programIds: relatedIdsSchema.refine((ids) => ids.length > 0, 'A class needs a program'),
+  programIds: requiredProgramIdsSchema,
   tagIds: relatedIdsSchema,
 });
 export const createClassTagRequestSchema = z.strictObject({ name: nameSchema });
@@ -55,17 +59,16 @@ export const classTagResponseSchema = z.strictObject({ data: classTagSchema });
 export const classTagListResponseSchema = listResponseSchema(classTagSchema);
 export const classTagListQuerySchema = paginationSchema.extend({ search: z.string().trim().min(1).optional() });
 /**
- * Kind defaults to a class on create; full-replacement updates must send it. A create names one or more weekdays
- * (each at most once) and makes one template per day with the same name, time, duration and mappings.
+ * A create names one or more weekdays (each at most once) and makes one template per day with the same name, time,
+ * duration and mappings.
  */
 export const createClassTemplateRequestSchema = classTemplateFieldsSchema.omit({ weekday: true }).extend({
-  kind: classKindSchema.default('class'),
   weekdays: z.array(classTemplateFieldsSchema.shape.weekday).min(1).refine((days) => new Set(days).size === days.length, 'Choose each weekday at most once'),
 });
 /** Full replacement keeps weekday, local time, duration and mappings in one revision-guarded save. */
 export const updateClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ revision: revisionSchema });
 export const classTemplateSchema = classTemplateFieldsSchema.extend({
-  id: idSchema, createdAt: instantSchema, revision: revisionSchema,
+  id: idSchema, createdAt: instantSchema, revision: revisionSchema, programIds: relatedIdsSchema,
 });
 export const classTemplateResponseSchema = z.strictObject({ data: classTemplateSchema });
 /** Every template a create made, in the order of the requested weekdays. */
@@ -81,12 +84,11 @@ const sessionFieldsSchema = z.strictObject({
   coachId: idSchema.nullable(),
   capacity: z.int32().positive().nullable(),
   notes: z.string().nullable(),
-  kind: classKindSchema,
-  programIds: relatedIdsSchema.refine((ids) => ids.length > 0, 'A class needs a program'),
+  programIds: requiredProgramIdsSchema,
   tagIds: relatedIdsSchema,
 });
 const orderedTimes = (value: { startsAt: string; endsAt: string }) => Date.parse(value.endsAt) > Date.parse(value.startsAt);
-export const createClassSessionRequestSchema = sessionFieldsSchema.extend({ kind: classKindSchema.default('class') }).refine(orderedTimes, {
+export const createClassSessionRequestSchema = sessionFieldsSchema.refine(orderedTimes, {
   path: ['endsAt'], message: 'Session must end after it starts',
 });
 export const updateClassSessionRequestSchema = sessionFieldsSchema.extend({ revision: revisionSchema }).refine(orderedTimes, {
@@ -97,7 +99,7 @@ export const classCoverRequestSchema = z.strictObject({
   id: idSchema, requestedBy: z.strictObject({ id: idSchema, name: z.string() }), note: z.string().nullable(), createdAt: instantSchema,
 });
 export const classSessionSchema = sessionFieldsSchema.extend({
-  id: idSchema, templateId: idSchema.nullable(), status: classSessionStatusSchema,
+  id: idSchema, templateId: idSchema.nullable(), status: classSessionStatusSchema, programIds: relatedIdsSchema,
   cancelBefore: instantSchema,
   /** The session's open cover request, or null; derived by the server for responses. */
   coverRequest: classCoverRequestSchema.nullable().optional(),
@@ -157,7 +159,6 @@ export type ClassTemplate = z.infer<typeof classTemplateSchema>;
 export type CreateClassTemplateRequest = z.infer<typeof createClassTemplateRequestSchema>;
 export type UpdateClassTemplateRequest = z.infer<typeof updateClassTemplateRequestSchema>;
 export type ClassTemplateListQuery = z.infer<typeof classTemplateListQuerySchema>;
-export type ClassKind = z.infer<typeof classKindSchema>;
 export type ClassSession = z.infer<typeof classSessionSchema>;
 export type ClassCoverRequest = z.infer<typeof classCoverRequestSchema>;
 export type RequestCoverRequest = z.infer<typeof requestCoverRequestSchema>;

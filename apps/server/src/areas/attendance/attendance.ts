@@ -7,9 +7,9 @@ import {
 } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import {
-  attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema, classKindSchema,
+  attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema,
   idSchema, instantSchema, paginationSchema, recordAttendanceRequestSchema,
-  type Attendance, type AttendanceListQuery, type AttendanceSource, type AttendanceTotals, type ClassKind,
+  type Attendance, type AttendanceListQuery, type AttendanceSource, type AttendanceTotals,
   type AttendanceTotalsQuery, type Pagination, type RecordAttendanceRequest,
 } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
@@ -29,30 +29,26 @@ const maxFutureMs = 5 * 60_000;
 
 type Row = typeof attendances.$inferSelect;
 type Filter = { readonly [K in keyof AttendanceFilter]?: AttendanceFilter[K] | undefined }
-  & { sessionId?: string | undefined; source?: AttendanceSource | undefined; kind?: ClassKind | undefined;
-    /** Resolved from `classesOnly` and the gym's open-mat setting. */
-    excludeOpenMat?: boolean | undefined };
+  & { sessionId?: string | undefined; source?: AttendanceSource | undefined };
 export interface AttendanceMutation {
   readonly gymId: string;
   readonly actor: { kind: 'user'; userId: string } | { kind: 'system' } | { kind: 'device'; deviceId: string };
 }
-/** Trusted callers assign the source; coach HTTP requests cannot impersonate a kiosk or import.
- * Only imports without a session may set the kind; it defaults to a class. */
-export interface AttendanceOrigin { source: AttendanceSource; sourceKey?: string; kind?: ClassKind; }
+/** Trusted callers assign the source; coach HTTP requests cannot impersonate a kiosk or import. */
+export interface AttendanceOrigin { source: AttendanceSource; sourceKey?: string; }
 export interface AttendanceOptions {
   scope?: typeof forGym; householdScope?: typeof forHousehold; clock?: Clock; settings?: GymSettingsAccessor;
 }
 function missing(): never { throw new AppError('not_found', 'Resource not found'); }
 const present = (row: Row): Attendance => attendanceSchema.parse({
   id: row.id, memberId: row.memberId, sessionId: row.sessionId, programId: row.programId,
-  occurredAt: row.occurredAt.toISOString(), source: row.source, kind: row.kind, createdAt: row.createdAt.toISOString(),
+  occurredAt: row.occurredAt.toISOString(), source: row.source, createdAt: row.createdAt.toISOString(),
 });
 
 function validateFilter(filter: Filter) {
   for (const id of [filter.memberId, filter.programId, filter.tagId, filter.sessionId])
     if (id !== undefined) idSchema.parse(id);
   if (filter.source !== undefined) attendanceSourceSchema.parse(filter.source);
-  if (filter.kind !== undefined) classKindSchema.parse(filter.kind);
   if (filter.since !== undefined) instantSchema.parse(filter.since);
   if (filter.until !== undefined) instantSchema.parse(filter.until);
   if (filter.since && filter.until && Date.parse(filter.until) < Date.parse(filter.since))
@@ -60,7 +56,7 @@ function validateFilter(filter: Filter) {
 }
 /** The filters gym and household reads share, so a household's totals match the gym's for the same members. */
 function rowFilter(filter: Filter): AttendanceRowFilter {
-  return { memberId: filter.memberId, programId: filter.programId, tagId: filter.tagId, kind: filter.kind, classesOnly: filter.excludeOpenMat,
+  return { memberId: filter.memberId, programId: filter.programId, tagId: filter.tagId,
     since: filter.since ? new Date(filter.since) : undefined, until: filter.until ? new Date(filter.until) : undefined };
 }
 export function predicate(tx: Transaction, gymId: string, filter: Filter) {
@@ -96,10 +92,6 @@ async function sessionLinks(tx: Transaction, gymId: string, rows: readonly Row[]
 export function createAttendanceService(options: AttendanceOptions = {}) {
   const scope = memberWriteScope(options.scope ?? forGym), householdScope = options.householdScope ?? forHousehold;
   const clock = options.clock ?? defaultClock, settings = options.settings ?? createGymSettingsAccessor({ scope });
-  async function countsOpenMat(gymId: string) { return (await settings.get(gymId)).openMatCountsAsClass; }
-  async function resolve(gymId: string, filter: Filter): Promise<Filter> {
-    return filter.classesOnly ? { ...filter, excludeOpenMat: !(await countsOpenMat(gymId)) } : filter;
-  }
   async function listInGym(gymId: string, filter: Filter, page: Pagination, requireResources: boolean) {
     validateFilter(filter);
     const { limit, offset } = paginationSchema.parse({ limit: page.limit, offset: page.offset });
@@ -125,8 +117,7 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
     });
   }
   const queries: AttendanceQueries = {
-    async countSince(context, input) {
-      const filter = await resolve(context.kind === 'gym' ? context.gymId : context.identity.gymId, input);
+    async countSince(context, filter) {
       if (context.kind === 'household') return householdRead(context.identity, filter, (queries, activity) => queries.attendanceCount(activity));
       validateFilter(filter);
       return scope(context.gymId, async (tx) => {
@@ -134,19 +125,17 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
         return total!.value;
       });
     },
-    async history(context, input, page) {
-      const filter = await resolve(context.kind === 'gym' ? context.gymId : context.identity.gymId, input);
+    async history(context, filter, page) {
       if (context.kind === 'gym') {
         const result = await listInGym(context.gymId, filter, page, false);
-        return { ...result, data: result.data.map(({ id, memberId, sessionId, programId, occurredAt, source, kind }) => ({
-          id, memberId, sessionId, programId, occurredAt, source, kind,
+        return { ...result, data: result.data.map(({ id, memberId, sessionId, programId, occurredAt, source }) => ({
+          id, memberId, sessionId, programId, occurredAt, source,
         })) };
       }
       const { limit, offset } = paginationSchema.parse({ limit: page.limit, offset: page.offset });
       const { rows, total } = await householdRead(context.identity, filter, (queries, activity) => queries.attendancePage(activity, { limit, offset }));
-      return { data: rows.map(({ id, memberId, sessionId, sessionName, programId, occurredAt, source, kind }) => ({
+      return { data: rows.map(({ id, memberId, sessionId, sessionName, programId, occurredAt, source }) => ({
         id, memberId, sessionId, sessionName, programId, occurredAt: occurredAt.toISOString(), source: attendanceSourceSchema.parse(source),
-        kind: classKindSchema.parse(kind),
       })), pagination: { limit, offset, total } };
     },
   };
@@ -159,15 +148,10 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
       attendanceSourceSchema.parse(origin.source);
       if (origin.sourceKey !== undefined && (origin.source !== 'import' || !origin.sourceKey.trim()))
         throw new AppError('invalid_request', 'Only imports accept a nonempty source key');
-      if (origin.kind !== undefined && (origin.source !== 'import' || value.sessionId))
-        throw new AppError('invalid_request', 'Only imports without a session accept a kind');
-      if (origin.kind !== undefined) classKindSchema.parse(origin.kind);
-      // The session decides the kind; a live visit without a session is open mat.
-      let kind: ClassKind = origin.kind ?? (origin.source === 'import' ? 'class' : 'open_mat');
-      // A live open-mat visit counts once per member per gym-local day, so a second tap or a retry after a lost response
-      // returns the first visit instead of recording (and charging a credit for) another.
-      const openMat = !value.sessionId && origin.source !== 'import';
-      const timezone = openMat ? (await settings.get(context.gymId)).timezone : undefined;
+      // A live visit without a class counts once per member per gym-local day, so a second tap or a retry after a lost
+      // response returns the first visit instead of recording (and charging a credit for) another.
+      const withoutClass = !value.sessionId && origin.source !== 'import';
+      const timezone = withoutClass ? (await settings.get(context.gymId)).timezone : undefined;
       return scope(context.gymId, async (tx) => {
         const gymId = context.gymId, now = clock.now();
         const replay = async (row: typeof attendances.$inferSelect) => {
@@ -187,7 +171,7 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           // The member lock above serializes check-ins for this member, so the check and the insert can't race.
           const day = localDate(value.occurredAt ? new Date(value.occurredAt) : now, timezone);
           const [existing] = await tx.select().from(attendances).where(and(eq(attendances.gymId, gymId),
-            eq(attendances.memberId, value.memberId), isNull(attendances.sessionId), eq(attendances.kind, 'open_mat'),
+            eq(attendances.memberId, value.memberId), isNull(attendances.sessionId),
             inArray(attendances.source, ['kiosk', 'coach']),
             gte(attendances.occurredAt, localMidnight(day, timezone)),
             lt(attendances.occurredAt, localMidnight(addDays(day, 1), timezone)))).limit(1);
@@ -208,12 +192,11 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           // Staff checking a member into a class can't record a Cancelled member; the member lock above orders this
           // against a status change. A retry of a visit recorded earlier still replays it.
           if (origin.source === 'coach' && member.status === 'cancelled') throw new AppError('conflict', 'Member is cancelled');
-          kind = classKindSchema.parse(session.kind);
         }
         const [inserted] = await tx.insert(attendances).values({
           id: uuidv7(now.getTime()), gymId, memberId: value.memberId, sessionId: value.sessionId,
           programId: value.programId, occurredAt: value.occurredAt ? new Date(value.occurredAt) : now,
-          source: origin.source, sourceKey: origin.sourceKey ?? null, kind, createdAt: now,
+          source: origin.source, sourceKey: origin.sourceKey ?? null, createdAt: now,
         }).onConflictDoNothing().returning();
         if (!inserted) {
           if (!value.sessionId && !origin.sourceKey) throw new AppError('conflict', 'Attendance already exists');
@@ -272,7 +255,7 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
       return listInGym(gymId, value, value, true);
     },
     async totals(gymId: string, input: AttendanceTotalsQuery): Promise<AttendanceTotals> {
-      const filter = attendanceTotalsQuerySchema.parse(input), openMatIsClass = await countsOpenMat(gymId);
+      const filter = attendanceTotalsQuerySchema.parse(input);
       return scope(gymId, async (tx) => {
         await requireReferences(tx, gymId, filter);
         const rows = await tx.select().from(attendances).where(predicate(tx, gymId, filter));
@@ -285,8 +268,9 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           for (const id of programIds) byProgram.set(id, (byProgram.get(id) ?? 0) + 1);
           for (const id of session?.tags ?? []) byTag.set(id, (byTag.get(id) ?? 0) + 1);
         }
-        const openMat = rows.filter((row) => row.kind === 'open_mat').length;
-        return { memberId: filter.memberId, total: rows.length, classes: openMatIsClass ? rows.length : rows.length - openMat, openMat,
+        // Visits without a class session; every visit still counts toward its programs and tags.
+        const openMat = rows.filter((row) => row.sessionId === null).length;
+        return { memberId: filter.memberId, total: rows.length, openMat,
           byProgram: [...byProgram].sort(([a], [b]) => a.localeCompare(b)).map(([programId, count]) => ({ programId, count })),
           byTag: [...byTag].sort(([a], [b]) => a.localeCompare(b)).map(([tagId, count]) => ({ tagId, count })) };
       });

@@ -56,7 +56,7 @@ describe('settings service and routes', () => {
     expect(gymSettingsResponseSchema.parse(await response.json()).data.bankDebitsEnabled).toBe(false);
     expect(JSON.stringify(a)).not.toMatch(/smtp|password|privateConfig|secret/);
     const accessor = createGymSettingsAccessor({ scope: database.forGym });
-    expect(Object.keys(await accessor.get(gymA)).sort()).toEqual(['gymId', 'timezone', 'currency', 'billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled', 'smsDailyCap', 'country', 'websiteEnabled', 'bookingWindowDays', 'cancellationCutoffMinutes', 'openMatCountsAsClass', 'privateLessonsEnabled', 'revision'].sort());
+    expect(Object.keys(await accessor.get(gymA)).sort()).toEqual(['gymId', 'timezone', 'currency', 'billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled', 'smsDailyCap', 'country', 'websiteEnabled', 'bookingWindowDays', 'cancellationCutoffMinutes', 'privateLessonsEnabled', 'revision'].sort());
     await expect(service.get(uuidv7())).rejects.toMatchObject({ code: 'not_found' });
   });
   it.each(staffRoles)('checks all settings endpoints for %s before validation', async (role) => {

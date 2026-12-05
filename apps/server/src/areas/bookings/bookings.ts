@@ -199,7 +199,7 @@ export function createBookingService(options: BookingOptions = {}) {
         const data = rows.flatMap(({ memberId, queueRank, firstName, lastName, booking, attendance }) => memberId === null ? [] : [{
           displayName: `${firstName} ${lastName}`, booking: booking ? bookingRecord(booking, queueRank) : null,
           attendance: attendance ? attendanceSchema.parse({ id: attendance.id, memberId, sessionId, programId: attendance.programId,
-            source: attendance.source, kind: attendance.kind, occurredAt: attendance.occurredAt.toISOString(), createdAt: attendance.createdAt.toISOString() }) : null,
+            source: attendance.source, occurredAt: attendance.occurredAt.toISOString(), createdAt: attendance.createdAt.toISOString() }) : null,
         }]);
         return { data, pagination: { ...page, total }, counts: { booked, waitlisted, checkedIn } };
       });

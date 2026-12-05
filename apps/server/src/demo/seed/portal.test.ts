@@ -46,10 +46,10 @@ it('gives the sandbox student bookings, a waitlist place, rank progress, paid in
 
   // Rank progress: every visit counts toward the next stripe (the portal's criteria are checked through the runtime).
   expect(rows.promotions).toHaveLength(studentPromotions.length);
-  // The displays seed adds the student's open-mat visits of this week's leaderboard, which aren't classes.
+  // The displays seed adds the student's visits without a class for this week's leaderboard, in no program.
   const classes = rows.visits.filter(row => row.sessionId !== null);
   expect(classes).toHaveLength(4 * studentClassesPerWeek);
-  expect(rows.visits.filter(row => row.sessionId === null).every(row => row.kind === 'open_mat')).toBe(true);
+  expect(rows.visits.filter(row => row.sessionId === null).every(row => row.programId === null)).toBe(true);
   const latest = Math.max(...rows.promotions.map(row => row.promotedAt.getTime()));
   expect(classes.every(row => row.occurredAt.getTime() > latest && row.source === 'kiosk')).toBe(true);
 

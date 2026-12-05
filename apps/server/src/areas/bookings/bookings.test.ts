@@ -351,7 +351,7 @@ describe('booking transactions', () => {
     const change = async (capacity: number | null, revision: number) => kind === 'patch'
       ? schedule.changeSession(f.actor, f.session.id, 'capacity', { capacity, revision })
       : schedule.updateSession(f.actor, f.session.id, { name: f.session.name, startsAt: f.session.startsAt.toISOString(), endsAt: f.session.endsAt.toISOString(),
-        capacity, revision, coachId: null, notes: null, kind: 'class', programIds: [program.id], tagIds: [] });
+        capacity, revision, coachId: null, notes: null, programIds: [program.id], tagIds: [] });
     await expect(change(1, 1)).rejects.toMatchObject({ code: 'conflict' });
     expect(await schedule.getSession(f.gymId, f.session.id)).toMatchObject({ capacity: 2, revision: 1 });
     expect((await change(3, 1)).capacity).toBe(3);

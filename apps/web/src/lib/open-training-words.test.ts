@@ -8,8 +8,6 @@ const words = [
   ['kiosk/kiosk:openMat', 'Open training', 'Treino livre'],
   ['kiosk/qr:openMat', 'Open training', 'Treino livre'],
   ['portal/progress:openMat', 'Open training', 'Treino livre'],
-  ['schedule/schedule:open_mat', 'Open training', 'Treino livre'],
-  ['website/site:openMat', 'Open training', 'Treino livre'],
   ['attendance/attendance:openMatTotalLabel', 'Open training', 'Treino livre'],
   ['attendance/attendance:openMat', 'Open training check-in', 'Check-in de treino livre'],
   ['attendance/attendance:recordOpenMat', 'Record open training visit', 'Registrar visita a treino livre'],
@@ -18,9 +16,7 @@ const words = [
 const sentences = [
   ['attendance/attendance:openMatHelp', 'Open training counts toward', 'O treino livre só conta'],
   ['dashboard/dashboard:description.not_seen', 'Open training counts as a visit.', 'O treino livre conta como visita.'],
-  ['settings/settings:openMatCountsAsClass', 'Count open training as classes', 'Contar treino livre como aula'],
-  ['settings/settings:openMatHelp', 'open training visits are recorded', 'presenças em treino livre'],
-  ['reports/screens:coachingHelp', 'open training sessions are left out', 'treinos livres ficam de fora'],
+  ['reports/screens:coachingHelp', 'open training counts too', 'o treino livre também conta'],
 ] as const;
 
 describe('the words for a check-in without a class', () => {

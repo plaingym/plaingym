@@ -393,7 +393,7 @@ for (const width of [360, 1280]) test('coach undoes a credit check-in from the s
   const began = Date.now() - 5 * 60_000;
   const session = (await owner.json<{ data: { id: string } }>('/api/schedule/sessions', 'POST', {
     name, startsAt: new Date(began).toISOString(), endsAt: new Date(began + 60 * 60_000).toISOString(),
-    coachId: null, capacity: null, notes: null, kind: 'class', programIds: [install.program.id], tagIds: [],
+    coachId: null, capacity: null, notes: null, programIds: [install.program.id], tagIds: [],
   })).data;
   const visit = (await coach.json<{ data: { id: string } }>('/api/attendance', 'POST',
     { memberId: member.id, sessionId: session.id, programId: null })).data;

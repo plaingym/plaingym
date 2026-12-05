@@ -21,8 +21,6 @@
   "booking": "Regras de aulas e reservas",
   "bookingWindow": "Antecedência para reservas (dias)",
   "cancellationCutoff": "Prazo de cancelamento (minutos)",
-  "openMatCountsAsClass": "Contar treino livre como aula frequentada",
-  "openMatHelp": "Quando desligado, as presenças em treino livre são registradas, mas não contam para as aulas frequentadas nem para os requisitos de graduação.",
   "save": "Salvar alterações",
   "saved": "Alterações salvas.",
   "loading": "Carregando configurações…",

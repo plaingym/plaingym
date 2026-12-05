@@ -35,8 +35,8 @@ async function fixture() {
   const absent = await factory('members', gymId, { firstName: 'Absent', status: 'active', createdAt: new Date('2026-09-01Z') });
   const visitor = await factory('members', gymId, { firstName: 'Open mat visitor', status: 'active', createdAt: new Date('2026-09-01Z') });
   await factory('members', gymId, { firstName: 'Inactive', status: 'cancelled' });
-  await factory('attendances', gymId, { memberId: visitor.id, kind: 'open_mat', occurredAt: new Date('2026-10-21T12:00:00Z') });
-  await factory('attendances', gymId, { memberId: visitor.id, programId: program.id, kind: 'class', source: 'import',
+  await factory('attendances', gymId, { memberId: visitor.id, occurredAt: new Date('2026-10-21T12:00:00Z') });
+  await factory('attendances', gymId, { memberId: visitor.id, programId: program.id, source: 'import',
     sourceKey: 'dashboard-history', occurredAt: new Date('2026-10-01T12:00:00Z') });
   return { gymId, user, absent, visitor, program, rank };
 }

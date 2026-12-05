@@ -390,7 +390,7 @@ function MemberAttendance({ memberId }: { memberId: string }) {
     {loading && <LoadingState label={text('loading')}/>}
     <div className="grid items-start gap-6 lg:grid-cols-2">
       {totals && <div className="min-w-0 space-y-4">
-        <ul className="grid grid-cols-3 gap-2 text-center">{([['total', totals.total], ['classes', totals.classes], ['openMatTotal', totals.openMat]] as const).map(([key, count]) =>
+        <ul className="grid grid-cols-2 gap-2 text-center">{([['total', totals.total], ['openMatTotal', totals.openMat]] as const).map(([key, count]) =>
           <li key={key} className="rounded-xl border border-border p-3"><span className="sr-only">{text(key, { count: formatCount(count) })}</span>
             <span aria-hidden="true" className="block text-2xl font-semibold tabular-nums">{formatCount(count)}</span>
             <span aria-hidden="true" className="block text-xs text-muted-foreground">{text(key + 'Label')}</span></li>)}</ul>

@@ -25,8 +25,7 @@ it('matches the retired grouped query at visit and creation boundaries, caps det
     const dates = [[], ['2026-10-18T12:00:00Z'], ['2026-10-18T12:00:00.001Z'],
       ['2026-10-18T11:59:59.999Z'], ['2026-11-02T12:00:00Z'], ['2026-11-01T12:00:00Z'],
       ['2026-10-01T12:00:00Z', '2026-10-31T12:00:00Z'], [], [], ['2026-10-01T00:00:00Z']][index % 10]!;
-    return dates.map(date => ({ gymId, memberId: member.id, kind: index % 2 ? 'class' as const : 'open_mat' as const,
-      source: 'coach' as const, occurredAt: new Date(date) }));
+    return dates.map(date => ({ gymId, memberId: member.id, source: 'coach' as const, occurredAt: new Date(date) }));
   });
   await database.forGym(gymId, tx => tx.insert(attendances).values(boundaryVisits));
   // Years of older history must not change the last-visit rule or multiply the lateral result.

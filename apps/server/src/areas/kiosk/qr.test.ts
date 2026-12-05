@@ -115,7 +115,8 @@ describe('QR check-in and revocable member codes', () => {
     const tampered = request(issued.code!); tampered.body = JSON.stringify({ code: issued.code, memberId: sibling.id, sessionId: null });
     expect((await app().request('/api/kiosk/checkin/qr', tampered)).status).toBe(400);
     const [visit] = await visits(member.id);
-    expect(visit).toMatchObject({ source: 'kiosk', kind: 'open_mat' });
+    // A visit without a class has no program, so it counts toward no program's grades.
+    expect(visit).toMatchObject({ source: 'kiosk', sessionId: null, programId: null });
     const [event] = await db.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, visit!.id)));
     expect(event).toMatchObject({ actorKind: 'device', actorDeviceId: deviceId });
   });

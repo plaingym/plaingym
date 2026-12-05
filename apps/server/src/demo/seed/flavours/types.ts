@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ClassKind, CreateRoundTimerRequest } from '@plaingym/shared/contracts';
+import type { CreateRoundTimerRequest } from '@plaingym/shared/contracts';
 import type { DemoCoach } from '../members.js';
 
 /** The adult classes and the kids (or teen) classes; every sample member trains in one of the two. */
@@ -14,10 +14,11 @@ export interface DemoClassTemplate {
   readonly time: string; readonly minutes: number; readonly track: DemoTrack;
   /** Class tags of the flavour's content pack. */
   readonly tags: readonly string[];
-  readonly coach: DemoCoach | null; readonly capacity: number | null; readonly kind: ClassKind;
+  readonly coach: DemoCoach | null; readonly capacity: number | null;
   /**
    * The pack programs the class belongs to, where its track's program alone doesn't fit: a beginners' class in the
    * pack's fundamentals program (and, with ranks, in the adult program too, so its visits count toward those grades).
+   * None for the open training session, so its visits count toward no program's grades.
    */
   readonly programs?: readonly string[];
 }

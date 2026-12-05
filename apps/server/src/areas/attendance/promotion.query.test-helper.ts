@@ -27,8 +27,8 @@ function exactProbeChoice(gymId: string, windows: readonly PromotionAttendanceRe
 
 /** `(program_id, scan_program)` from the uncapped probe, for the load fixture's baseline plan check. */
 export function promotionAttendanceExactProbeChoices(tx: Transaction, gymId: string, requests: readonly PromotionAttendanceRequest[],
-  until: string, openMatCountsAsClass: boolean): SQL {
-  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until, openMatCountsAsClass);
+  until: string): SQL {
+  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until);
   return sql.join(programs.map(({ programId, filter }) =>
     sql`select ${programId}::uuid as program_id, scan_program from (${exactProbeChoice(gymId,
       requests.filter(request => request.programId === programId), filter)}) as choice`), sql` union all `);
@@ -36,8 +36,8 @@ export function promotionAttendanceExactProbeChoices(tx: Transaction, gymId: str
 
 /** `(program_id, scan_program)`: the per-program read the statement picks. */
 export function promotionAttendanceScanChoices(tx: Transaction, gymId: string, requests: readonly PromotionAttendanceRequest[],
-  until: string, openMatCountsAsClass: boolean): SQL {
-  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until, openMatCountsAsClass);
+  until: string): SQL {
+  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until);
   return sql.join(programs.map(({ programId, choice }) =>
     sql`select ${programId}::uuid as program_id, scan_program from (${choice}) as choice`), sql` union all `);
 }
@@ -50,8 +50,8 @@ export function promotionAttendanceScanChoices(tx: Transaction, gymId: string, r
  * `candidateRead`.
  */
 export function promotionAttendanceForcedRead(tx: Transaction, gymId: string, requests: readonly PromotionAttendanceRequest[],
-  until: string, openMatCountsAsClass: boolean, plan: 'exact_probe' | 'whole_program' | 'candidate_join'): SQL {
-  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until, openMatCountsAsClass);
+  until: string, plan: 'exact_probe' | 'whole_program' | 'candidate_join'): SQL {
+  const { programs } = promotionAttendanceStatement(tx, gymId, requests, until);
   const reads = programs.map(({ programId, candidates, filter, wholeProgram, candidateRead }) => {
     if (plan === 'exact_probe') {
       const choice = exactProbeChoice(gymId, requests.filter(request => request.programId === programId), filter);

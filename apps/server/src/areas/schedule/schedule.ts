@@ -33,7 +33,7 @@ async function templateView(tx: Transaction, row: TemplateRow): Promise<ClassTem
   const programIds = (await tx.select({ id: classTemplatePrograms.programId }).from(classTemplatePrograms).where(eq(classTemplatePrograms.templateId, row.id)).orderBy(asc(classTemplatePrograms.programId))).map((value) => value.id);
   const tagIds = (await tx.select({ id: classTemplateTags.tagId }).from(classTemplateTags).where(eq(classTemplateTags.templateId, row.id)).orderBy(asc(classTemplateTags.tagId))).map((value) => value.id);
   return classTemplateSchema.parse({ id: row.id, name: row.name, weekday: row.weekday, localStartTime: row.localStartTime,
-    durationMinutes: row.durationMinutes, coachId: row.coachId, capacity: row.capacity, notes: row.notes, kind: row.kind,
+    durationMinutes: row.durationMinutes, coachId: row.coachId, capacity: row.capacity, notes: row.notes,
     revision: row.revision, createdAt: row.createdAt.toISOString(), programIds, tagIds });
 }
 // Project stored fields without modifying the response schema's session-wide refinements.
@@ -44,7 +44,7 @@ async function sessionSnapshot(tx: Transaction, row: SessionRow): Promise<Sessio
   const programIds = (await tx.select({ id: classSessionPrograms.programId }).from(classSessionPrograms).where(eq(classSessionPrograms.sessionId, row.id)).orderBy(asc(classSessionPrograms.programId))).map((value) => value.id);
   const tagIds = (await tx.select({ id: classSessionTags.tagId }).from(classSessionTags).where(eq(classSessionTags.sessionId, row.id)).orderBy(asc(classSessionTags.tagId))).map((value) => value.id);
   return sessionSnapshotSchema.parse({ id: row.id, name: row.name, templateId: row.templateId, status: row.status,
-    coachId: row.coachId, capacity: row.capacity, notes: row.notes, kind: row.kind, revision: row.revision,
+    coachId: row.coachId, capacity: row.capacity, notes: row.notes, revision: row.revision,
     createdAt: row.createdAt.toISOString(), startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), programIds, tagIds });
 }
 function sessionResponse(snapshot: SessionSnapshot, rules: Awaited<ReturnType<typeof readBookingRules>>, coverRequest: ClassCoverRequest | null): ClassSession {
@@ -54,8 +54,8 @@ function sessionResponse(snapshot: SessionSnapshot, rules: Awaited<ReturnType<ty
 async function sessionView(tx: Transaction, row: SessionRow, rules: Awaited<ReturnType<typeof readBookingRules>>, now: Date): Promise<ClassSession> {
   return sessionResponse(await sessionSnapshot(tx, row), rules, await openCoverRequest(tx, row.id, now));
 }
-/** A create for one weekday: the bulk request with a single `weekday` in place of `weekdays`, and `kind` optional. */
-export type SingleTemplateInput = Omit<CreateClassTemplateRequest, 'weekdays' | 'kind'> & { weekday: number; kind?: CreateClassTemplateRequest['kind'] };
+/** A create for one weekday: the bulk request with a single `weekday` in place of `weekdays`. */
+export type SingleTemplateInput = Omit<CreateClassTemplateRequest, 'weekdays'> & { weekday: number };
 async function relationships(tx: Transaction, input: { programIds: string[]; tagIds: string[]; coachId: string | null }) {
   // Resolve IDs before writing so forged references receive the same 404 as an absent resource.
   const found = await tx.select({ id: programs.id }).from(programs).where(inArray(programs.id, input.programIds));
@@ -173,7 +173,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
       // Template edits affect unmaterialized dates; existing sessions retain overrides.
       if (dates.has(localDate(startsAt, timezone))) continue;
       // Skip on either unique key: a retry, or a session of this template already moved to this exact start.
-      const [session] = await tx.insert(classSessions).values({ gymId, templateId: id, name: template.name, startsAt, occurrenceStartsAt: startsAt, endsAt: new Date(startsAt.getTime() + template.durationMinutes * 60_000), coachId: template.coachId, capacity: template.capacity, notes: template.notes, kind: template.kind, createdAt: now })
+      const [session] = await tx.insert(classSessions).values({ gymId, templateId: id, name: template.name, startsAt, occurrenceStartsAt: startsAt, endsAt: new Date(startsAt.getTime() + template.durationMinutes * 60_000), coachId: template.coachId, capacity: template.capacity, notes: template.notes, createdAt: now })
         .onConflictDoNothing().returning();
       if (!session) continue;
       await mappings(tx, 'session', gymId, session.id, template, now);
@@ -259,7 +259,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     /** A single class on one weekday (seeding and callers that make one template at a time). */
     async createTemplate(context: MutationContext, input: SingleTemplateInput): Promise<ClassTemplate> {
       const { weekday, ...rest } = input;
-      return (await service.createTemplates(context, { kind: 'class', ...rest, weekdays: [weekday] }))[0]!;
+      return (await service.createTemplates(context, { ...rest, weekdays: [weekday] }))[0]!;
     },
     async updateTemplate(context: MutationContext, id: string, input: UpdateClassTemplateRequest) {
       const value = updateClassTemplateRequestSchema.parse(input), { revision, programIds, tagIds, ...fields } = value;

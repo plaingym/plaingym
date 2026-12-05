@@ -42,7 +42,6 @@
   "bookInPortal": "Os alunos reservam aulas no portal do aluno.",
   "timeRange": "{start}–{end}",
   "dayTime": "{day}, {time}",
-  "openMat": "Treino livre",
   "coach": "Com {name}",
   "plansIntro": "Escolha como você quer treinar. Matricule-se online ou faça antes uma aula experimental.",
   "noPlans": "Pergunte-nos sobre os planos.",

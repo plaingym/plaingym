@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
-import { attendanceSourceSchema, classKindSchema } from './states.js';
+import { attendanceSourceSchema } from './states.js';
 import { idSchema, instantSchema, listResponseSchema, paginationSchema } from './common.js';
 import type { RoutePermission } from '../permissions.js';
 
@@ -9,21 +9,21 @@ const manageAttendance = { kind: 'staff', capability: 'attendance.manage' } as c
 export { attendanceSourceSchema } from './states.js';
 export const attendanceSchema = z.strictObject({
   id: idSchema, memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
-  occurredAt: instantSchema, source: attendanceSourceSchema, kind: classKindSchema, createdAt: instantSchema,
+  occurredAt: instantSchema, source: attendanceSourceSchema, createdAt: instantSchema,
 });
 export const attendanceResponseSchema = z.strictObject({ data: attendanceSchema });
 /** A staff override may record a visit even when the member needs more credits. */
 export const recordAttendanceResponseSchema = z.strictObject({ data: attendanceSchema.extend({ needsCredits: z.boolean().optional() }) });
 export const attendanceListResponseSchema = listResponseSchema(attendanceSchema);
-/** Source and import deduplication keys are assigned by the service, never by the coach form. The kind comes
- * from the session; a visit without a session is open mat. */
+/** Source and import deduplication keys are assigned by the service, never by the coach form. A visit without a
+ * session counts toward a program's promotion criteria only through the program staff picked for it. */
 export const recordAttendanceRequestSchema = z.strictObject({
   memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
   occurredAt: instantSchema.optional(),
 });
 export const attendanceListQuerySchema = paginationSchema.extend({
   memberId: idSchema.optional(), sessionId: idSchema.optional(), programId: idSchema.optional(),
-  tagId: idSchema.optional(), source: attendanceSourceSchema.optional(), kind: classKindSchema.optional(),
+  tagId: idSchema.optional(), source: attendanceSourceSchema.optional(),
   since: instantSchema.optional(), until: instantSchema.optional(),
 }).refine((value) => !value.since || !value.until || Date.parse(value.until) > Date.parse(value.since), {
   path: ['until'], message: 'Range must end after it starts',
@@ -34,9 +34,12 @@ export const attendanceTotalsQuerySchema = z.strictObject({
 }).refine((value) => !value.since || !value.until || Date.parse(value.until) > Date.parse(value.since), {
   path: ['until'], message: 'Range must end after it starts',
 });
-/** `total` counts every visit; `classes` follows the gym's open-mat setting; per-program and per-tag counts include open mat. */
+/**
+ * `total` counts every visit and `openMat` the visits without a class session. A visit counts toward each program it
+ * is attributed to (its own program, or its session's programs) and each of its session's tags.
+ */
 export const attendanceTotalsSchema = z.strictObject({
-  memberId: idSchema, total: z.int().nonnegative(), classes: z.int().nonnegative(), openMat: z.int().nonnegative(),
+  memberId: idSchema, total: z.int().nonnegative(), openMat: z.int().nonnegative(),
   byProgram: z.array(z.strictObject({ programId: idSchema, count: z.int().nonnegative() })),
   byTag: z.array(z.strictObject({ tagId: idSchema, count: z.int().nonnegative() })),
 });

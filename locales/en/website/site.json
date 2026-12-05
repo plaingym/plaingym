@@ -42,7 +42,6 @@
   "bookInPortal": "Members book classes in the member portal.",
   "timeRange": "{start}–{end}",
   "dayTime": "{day}, {time}",
-  "openMat": "Open training",
   "coach": "With {name}",
   "plansIntro": "Choose how you would like to train. Join online, or try a class first.",
   "noPlans": "Ask us about memberships.",

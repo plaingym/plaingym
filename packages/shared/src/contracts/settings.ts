@@ -49,10 +49,8 @@ export const gymAddressInputSchema = gymAddressSchema.extend({
 export const gymBrandingSchema = z.strictObject({
   logoKey: z.string().min(1).nullable().optional(), primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
 });
-/** Open mat counts toward classes attended (rank criteria and class totals) only when enabled. */
 export const bookingRulesSchema = z.strictObject({
   bookingWindowDays: z.int32().nonnegative(), cancellationCutoffMinutes: z.int32().nonnegative(),
-  openMatCountsAsClass: z.boolean(),
 });
 /** Retry days are counted from the first failure; an empty list disables automatic retries. */
 export const billingRulesSchema = z.strictObject({

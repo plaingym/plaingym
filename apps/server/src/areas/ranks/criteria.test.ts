@@ -19,7 +19,7 @@ describe('promotion criterion providers', () => {
     registry.register({ id: 'custom-batch', moduleId: 'custom', labelKey: 'custom:batch', configSchema: new FakePromotionCriterionProvider('config', 'config').configSchema,
       evaluate: async () => { throw new Error('Batch hook was lost'); }, prepareBatch });
     const candidates = [{ context, rank: { criteria: [criterion('custom-batch', 2), criterion('time-at-rank', 21)] } }];
-    const reads = { scope: forGym, gymId, until: context.clock.now().toISOString(), openMatCountsAsClass: false };
+    const reads = { scope: forGym, gymId, until: context.clock.now().toISOString() };
     await expect(registry.prepareBatch(candidates, new Set(), reads)).rejects.toMatchObject({ code: 'conflict' });
     expect(prepareBatch).not.toHaveBeenCalled();
     const batch = await registry.prepareBatch(candidates, new Set(['custom']), reads);
@@ -34,7 +34,7 @@ describe('promotion criterion providers', () => {
     registry.register({ id: 'custom-batch', moduleId: 'custom', labelKey: 'custom:batch',
       configSchema: new FakePromotionCriterionProvider('config', 'config').configSchema,
       evaluate: async () => ({ current: 0, target: 1, met: false }), prepareBatch });
-    const reads = { scope: forGym, gymId, until: context.clock.now().toISOString(), openMatCountsAsClass: false };
+    const reads = { scope: forGym, gymId, until: context.clock.now().toISOString() };
     const candidate = (changed: CriterionContext) => [{ context: changed, rank: { criteria: [criterion('custom-batch', 1)] } }];
     const household: CriterionContext = { ...context, attendanceScope: { kind: 'household',
       identity: { gymId, householdId: uuidv7(), userId: uuidv7() } } };
@@ -54,11 +54,22 @@ describe('promotion criterion providers', () => {
       ['2026-10-21T12:00:00Z', uuidv7(), memberId, programId],
       ['2026-10-21T12:00:00Z', gymId, uuidv7(), programId],
       ['2026-10-21T12:00:00Z', gymId, memberId, uuidv7()],
+      // A visit without a class or program counts toward no program.
+      ['2026-10-21T12:00:00Z', gymId, memberId, null],
     ].map(([occurredAt, owner, person, program]) => ({ gymId: owner!,
-      entry: { id: uuidv7(), occurredAt: occurredAt!, memberId: person!, programId: program!, sessionId: null, source: 'import', kind: 'class' },
+      entry: { id: uuidv7(), occurredAt: occurredAt!, memberId: person!, programId: program ?? null, sessionId: null, source: 'kiosk' as const },
       sessionProgramIds: [], sessionTagIds: [] })));
     const [result] = await createPromotionCriteria(attendance).evaluate(context, [criterion('classes-since-promotion', 3)], new Set());
     expect(result).toMatchObject({ current: 2, target: 3, met: false });
+  });
+  it('counts a session visit toward each program its session links, and no other', async () => {
+    const [linked, other] = [uuidv7(), uuidv7()];
+    const attendance = new FakeAttendanceQueries([{ gymId, sessionProgramIds: [programId, linked], sessionTagIds: [],
+      entry: { id: uuidv7(), occurredAt: '2026-10-21T12:00:00Z', memberId, programId: null, sessionId: uuidv7(), source: 'coach' } }]);
+    const registry = createPromotionCriteria(attendance);
+    const counted = async (program: string) =>
+      (await registry.evaluate({ ...context, programId: program }, [criterion('classes-since-promotion', 1)], new Set()))[0]!.current;
+    expect(await Promise.all([programId, linked, other].map(counted))).toEqual([1, 1, 0]);
   });
   it('uses full elapsed days and completed birthdays, including unknown dates', async () => {
     const registry = createPromotionCriteria(new FakeAttendanceQueries());

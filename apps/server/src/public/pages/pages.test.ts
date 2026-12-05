@@ -177,7 +177,7 @@ describe('core public pages through the production registrations', () => {
   it('keeps abandoned admissions staff checked in or tagged instead of failing on their references', async () => {
     const f = await fixture(), checkedIn = await f.admit(), tagged = await f.admit();
     const checkedInId = checkedIn.waivers[0]!.signatureImageKey.split('/')[2]!, taggedId = tagged.waivers[0]!.signatureImageKey.split('/')[2]!;
-    await factory('attendances', f.gymId, { memberId: checkedInId, kind: 'open_mat' });
+    await factory('attendances', f.gymId, { memberId: checkedInId });
     const tag = await factory('memberTags', f.gymId);
     await factory('memberTagLinks', f.gymId, { memberId: taggedId, tagId: tag.id });
     f.clock.advance(dropInAdmissionWindowMs);

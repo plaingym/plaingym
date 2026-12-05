@@ -23,6 +23,8 @@ send no email and write no upload, so they are safe in demo mode and as the deve
   first owner (or admin) and coach accounts, which demo mode creates; staff management requires
   an owner or admin, so a gym without one gets no profiles and unassigned classes.
 * **Schedule:** a weekly timetable of adult classes, kids classes, and a Saturday open mat.
+  The open mat keeps its flavour's tag (such as **Open Mat** or **Randori**) and has no
+  program, so its visits count toward no program's promotion criteria.
   Materializing from four weeks ago creates four weeks of history and four weeks ahead through
   the job's own code; the nightly job extends the rest. One upcoming class is cancelled.
 * **Promotion criteria:** ranks that still have none get classes-since-promotion and

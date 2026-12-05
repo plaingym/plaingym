@@ -6,7 +6,7 @@ import type { DemoClassTemplate, DemoCover, DemoFlavour, DemoPromotion } from '.
 /** A Brazilian jiu-jitsu academy: the default flavour. */
 const template = (name: string, weekdays: readonly number[], time: string, minutes: number, track: DemoClassTemplate['track'],
   tags: readonly string[], coach: DemoClassTemplate['coach'], extra: Partial<DemoClassTemplate> = {}): DemoClassTemplate =>
-  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
+  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 export const demoTemplates: readonly DemoClassTemplate[] = [
   template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Gi'], 'Jordan Lee', { capacity: 24 }),
@@ -15,7 +15,7 @@ export const demoTemplates: readonly DemoClassTemplate[] = [
   template('Competition Training', [2, 4], '19:30', 60, 'adult', ['Competition Training', 'No-Gi'], 'Sam Okafor'),
   template('Kids BJJ', [2, 4], '17:00', 45, 'kids', ['Gi'], 'Priya Nair', { capacity: 20 }),
   template('Kids BJJ', [6], '09:00', 45, 'kids', ['Gi'], 'Priya Nair', { capacity: 20 }),
-  template('Open Mat', [6], '10:30', 120, 'adult', ['Open Mat'], null, { kind: 'open_mat' }),
+  template('Open Mat', [6], '10:30', 120, 'adult', ['Open Mat'], null, { programs: [] }),
 ];
 /** Promotion-ready with the criteria below: Marcus, Sofia, Tom, Ava, and Leo. */
 const promotions: Readonly<Record<string, readonly DemoPromotion[]>> = {

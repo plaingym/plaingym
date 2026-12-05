@@ -6,7 +6,7 @@ import type { DemoClassTemplate, DemoFlavour, DemoPromotion } from './types.js';
 /** A judo club, on the kyu and dan ranks of the judo pack. */
 const template = (name: string, weekdays: readonly number[], time: string, minutes: number, track: DemoClassTemplate['track'],
   tags: readonly string[], coach: DemoClassTemplate['coach'], extra: Partial<DemoClassTemplate> = {}): DemoClassTemplate =>
-  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
+  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 const templates: readonly DemoClassTemplate[] = [
   template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Tachi-waza', 'Kata'], 'Jordan Lee',
@@ -16,7 +16,7 @@ const templates: readonly DemoClassTemplate[] = [
   template('Competition Randori', [2, 4], '19:30', 60, 'adult', ['Randori'], 'Sam Okafor'),
   template('Kids Judo', [2, 4], '17:00', 45, 'kids', ['Tachi-waza'], 'Priya Nair', { capacity: 20 }),
   template('Kids Judo', [6], '09:00', 45, 'kids', ['Ne-waza'], 'Priya Nair', { capacity: 20 }),
-  template('Open Mat', [6], '10:30', 120, 'adult', ['Randori'], null, { kind: 'open_mat' }),
+  template('Open Mat', [6], '10:30', 120, 'adult', ['Randori'], null, { programs: [] }),
 ];
 
 /** The plus grades are the pack's sub-ranks of the kyu below them. */

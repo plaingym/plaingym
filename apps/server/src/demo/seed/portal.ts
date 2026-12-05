@@ -138,7 +138,7 @@ function studentParts(options: PortalSeedOptions) {
     // The student is past the beginners' classes (the ones a flavour places in programs of their own): a visit to one
     // would put its program on their progress page too, offering them a first rank there.
     const beginners = new Set(flavour.templates.filter(item => item.programs).map(item => item.name));
-    const classes = sessions.filter(row => row.status === 'scheduled' && row.kind === 'class' && row.programIds.includes(program.id)
+    const classes = sessions.filter(row => row.status === 'scheduled' && row.programIds.includes(program.id)
       && !beginners.has(row.name));
     await progress(scope, ranks, now, gymId, student.member.id,
       flavour.ranks ? { id: program.id, rankSystemId: program.rankSystemId!, promotions: flavour.student.promotions } : null,

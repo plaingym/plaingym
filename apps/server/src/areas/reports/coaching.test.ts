@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
-import { classCoverRequests, classSessions, uuidv7 } from '@plaingym/db';
+import { classCoverRequests, classSessionPrograms, classSessions, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, errorResponse, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -74,7 +74,7 @@ const counts = (answer: Awaited<ReturnType<typeof service.get>>) => answer.data.
 async function october(f: Fixture) {
   await f.session(f.a, '2026-10-05'); await f.session(f.a, '2026-10-12');
   const taken = await f.session(f.b, '2026-10-19');
-  await f.session(f.a, '2026-10-20', { status: 'cancelled' }); await f.session(f.a, '2026-10-21', { kind: 'open_mat' });
+  await f.session(f.a, '2026-10-20', { status: 'cancelled' }); await f.session(f.a, '2026-10-21', { coachId: null });
   await f.session(f.b, '2026-10-06'); await f.session(f.b, '2026-10-13');
   await f.session(f.a, '2026-11-20');
   const actor = (viewer: Person) => ({ gymId: f.gymId, actor: { kind: 'user' as const, userId: viewer.userId } });
@@ -97,6 +97,14 @@ describe('coaching report with real PostgreSQL and RLS', () => {
       { month: '2026-11', totals: { taught: 0, covered: 0 }, coaches: { [f.a.profileId]: [0, 0], [f.b.profileId]: [0, 0] } },
     ]);
     expect(answer.data.buckets[1]).toMatchObject({ inProgress: true, startsAt: '2026-11-01T04:00:00.000Z' });
+  });
+  it('counts a coached open training session with no program, and nothing for a session without a coach', async () => {
+    const f = await fixture();
+    const open = await f.session(f.a, '2026-10-10', { name: 'Open training' });
+    await database.forGym(f.gymId, tx => tx.delete(classSessionPrograms).where(eq(classSessionPrograms.sessionId, open.id)));
+    await f.session(f.b, '2026-10-11', { coachId: null });
+    expect(counts(await service.get(as(f, f.owner), range))[0]).toEqual({ month: '2026-10', totals: { taught: 1, covered: 0 },
+      coaches: { [f.a.profileId]: [1, 0] } });
   });
   it('counts a class at 23:30 on the last local day of October in October, though it is November in UTC', async () => {
     const f = await fixture(), late = await f.session(f.a, '2026-10-31', {}, '23:30');

@@ -32,11 +32,11 @@ async function explainPromotion(tx: Transaction, size: number, candidateShare: n
   const useRosterScan = former === 0 && candidateShare >= 75;
   const variants = [
     { name: former ? 'candidate_join' : 'roster_switch', read: () =>
-      promotionAttendanceForcedRead(tx, gymId, requests, until, false, useRosterScan ? 'whole_program' : 'candidate_join'),
+      promotionAttendanceForcedRead(tx, gymId, requests, until, useRosterScan ? 'whole_program' : 'candidate_join'),
     samples: [] as { totalMs: number; executionMs: number }[] },
-    { name: 'exact_probe', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, false, 'exact_probe'),
+    { name: 'exact_probe', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, 'exact_probe'),
       samples: [] as { totalMs: number; executionMs: number }[] },
-    { name: 'visitor_switch', read: () => promotionAttendanceStatement(tx, gymId, requests, until, false).statement,
+    { name: 'visitor_switch', read: () => promotionAttendanceStatement(tx, gymId, requests, until).statement,
       samples: [] as { totalMs: number; executionMs: number }[] },
   ];
   // Warm both plans, then alternate their order. Wall time includes the visitor probe.
@@ -95,7 +95,7 @@ it.each([
     currency: 'USD', interval: 'monthly', startsOn: '2023-01-01', nextDueOn: '2026-11-01' }))));
   const visitors = [...roster, ...pastRoster];
   for (let week = 0; week < 156; week++) await database.forGym(gymId, tx => tx.insert(attendances).values(visitors.map(member => ({
-    gymId, memberId: member.id, programId: program.id, kind: 'class', source: 'import',
+    gymId, memberId: member.id, programId: program.id, source: 'import',
     occurredAt: new Date(Date.parse('2023-10-01Z') + week * 7 * 86400000),
   }))));
   const maintenance = openConnection(database.maintenanceUrl, 1);
@@ -147,11 +147,11 @@ type PlanTiming = { medianTotalMs: number; medianExecutionMs: number };
 async function explainProbeCap(tx: Transaction, size: number, programVisitors: number, candidateCount: number,
   gymId: string, requests: readonly PromotionAttendanceRequest[]) {
   const variants = [
-    { name: 'statement', read: () => promotionAttendanceStatement(tx, gymId, requests, until, false).statement,
+    { name: 'statement', read: () => promotionAttendanceStatement(tx, gymId, requests, until).statement,
       samples: [] as { totalMs: number; executionMs: number }[] },
-    { name: 'exact_probe', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, false, 'exact_probe'),
+    { name: 'exact_probe', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, 'exact_probe'),
       samples: [] as { totalMs: number; executionMs: number }[] },
-    { name: 'candidate_join', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, false, 'candidate_join'),
+    { name: 'candidate_join', read: () => promotionAttendanceForcedRead(tx, gymId, requests, until, 'candidate_join'),
       samples: [] as { totalMs: number; executionMs: number }[] },
   ];
   // Warm all plans, then alternate their order. Wall time includes the visitor probe.
@@ -208,11 +208,11 @@ it.each([
   const visitingIds = new Set(visiting.map(member => member.id));
   const others = roster.filter(member => !visitingIds.has(member.id));
   for (let week = 0; week < 156; week++) await database.forGym(gymId, tx => tx.insert(attendances).values(visiting.map(member => ({
-    gymId, memberId: member.id, programId: program.id, kind: 'class', source: 'import',
+    gymId, memberId: member.id, programId: program.id, source: 'import',
     occurredAt: new Date(Date.parse('2023-10-01Z') + week * 7 * 86400000),
   }))));
   for (let week = 0; week < 52; week++) await database.forGym(gymId, tx => tx.insert(attendances).values(others.map(member => ({
-    gymId, memberId: member.id, programId: otherProgram.id, kind: 'class', source: 'import',
+    gymId, memberId: member.id, programId: otherProgram.id, source: 'import',
     occurredAt: new Date(Date.parse('2025-11-02Z') + week * 7 * 86400000),
   }))));
   const maintenance = openConnection(database.maintenanceUrl, 1);
@@ -220,9 +220,9 @@ it.each([
   const requests = candidates.map(member => ({ memberId: member.id, programId: program.id, since: joinedOn.toISOString() }));
   const choices = await database.forGym(gymId, tx =>
     // eslint-disable-next-line database/system-tables -- Inspect the same plan choice the attendance statement uses.
-    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until, false)));
+    tx.execute<{ scan_program: boolean }>(promotionAttendanceScanChoices(tx, gymId, requests, until)));
   expect(choices.map(row => row.scan_program)).toEqual([false]);
-  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until, false);
+  const counts = await countPromotionAttendance(database.forGym, gymId, requests, until);
   expect(requests.map(request => counts.get(promotionAttendanceKey(request)))).toEqual(candidates.map(() => 156));
   const medians = await database.forGym(gymId, async tx => {
     const explain = async (query: SQL) => {
@@ -231,8 +231,8 @@ it.each([
       return rows.map(row => row['QUERY PLAN']);
     };
     if (programVisitors === 20) {
-      const cappedLoops = maxAttendanceLoops(await explain(promotionAttendanceScanChoices(tx, gymId, requests, until, false)));
-      const baselineLoops = maxAttendanceLoops(await explain(promotionAttendanceExactProbeChoices(tx, gymId, requests, until, false)));
+      const cappedLoops = maxAttendanceLoops(await explain(promotionAttendanceScanChoices(tx, gymId, requests, until)));
+      const baselineLoops = maxAttendanceLoops(await explain(promotionAttendanceExactProbeChoices(tx, gymId, requests, until)));
       console.info(JSON.stringify({ members: size, programVisitors, candidates: candidateCount, cappedLoops, baselineLoops }));
       expect(cappedLoops).toBeLessThanOrEqual(52);
       expect(baselineLoops).toBeGreaterThan(4_000);

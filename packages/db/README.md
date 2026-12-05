@@ -24,6 +24,8 @@ existing ranks keep null. Its journal entry and snapshot are numbered 0002.
 Migration `0003_open_mat.sql` adds `kind` (`class` or `open_mat`, default `class`)
 to class templates, class sessions and attendance, and `gyms.open_mat_counts_as_class`
 (default false). It marks existing session-less kiosk and coach visits as open mat.
+The app no longer reads or writes these columns; their defaults fill new rows, and a
+later release drops them.
 Migration `0004_occurrence_keys.sql` adds nullable `class_sessions.occurrence_starts_at`
 (the start a template originally scheduled) with a unique `(gym_id, template_id,
 occurrence_starts_at)` constraint, and backfills it from `starts_at` for existing

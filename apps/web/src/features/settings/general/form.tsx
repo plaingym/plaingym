@@ -90,8 +90,7 @@ export function GeneralSettingsForm() {
             websiteEnabled: form.has('websiteEnabled'), existingSiteUrl: value('existingSiteUrl') || null } });
         }
         return api.PATCH('/api/settings/booking', { signal, body: {
-          revision, bookingWindowDays: Number(value('bookingWindowDays')), cancellationCutoffMinutes: Number(value('cancellationCutoffMinutes')),
-          openMatCountsAsClass: form.has('openMatCountsAsClass') } });
+          revision, bookingWindowDays: Number(value('bookingWindowDays')), cancellationCutoffMinutes: Number(value('cancellationCutoffMinutes')) } });
       };
       const result = await gym.save(send);
       if (result.status === 400 && kind === 'general') {
@@ -137,8 +136,6 @@ export function GeneralSettingsForm() {
       <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
         <Field label={text('bookingWindow')}><Input type="number" min="0" step="1" required name="bookingWindowDays" defaultValue={settings.bookingWindowDays}/></Field>
         <Field label={text('cancellationCutoff')}><Input type="number" min="0" step="1" required name="cancellationCutoffMinutes" defaultValue={settings.cancellationCutoffMinutes}/></Field>
-        <div className="sm:col-span-2"><CheckboxField name="openMatCountsAsClass" defaultChecked={settings.openMatCountsAsClass} label={text('openMatCountsAsClass')}/>
-          <p className="text-sm text-muted-foreground">{text('openMatHelp')}</p></div>
         <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto" disabled={gym.failed}>{text('save')}</Button></div>
       </fieldset>
     </form>

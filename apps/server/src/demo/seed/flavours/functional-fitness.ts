@@ -9,7 +9,7 @@ import type { DemoClassTemplate, DemoFlavour } from './types.js';
  */
 const template = (name: string, weekdays: readonly number[], time: string, minutes: number, track: DemoClassTemplate['track'],
   tags: readonly string[], coach: DemoClassTemplate['coach'], extra: Partial<DemoClassTemplate> = {}): DemoClassTemplate =>
-  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, kind: 'class', ...extra });
+  ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three teen classes, and a Saturday open gym each week. */
 const templates: readonly DemoClassTemplate[] = [
   template('Foundations', [1, 3, 5], '06:30', 60, 'adult', ['Strength', 'Mobility'], 'Jordan Lee',
@@ -19,7 +19,7 @@ const templates: readonly DemoClassTemplate[] = [
   template('Weightlifting', [2, 4], '19:30', 60, 'adult', ['Weightlifting'], 'Sam Okafor'),
   template('Teen Strength', [2, 4], '17:00', 45, 'kids', ['Strength'], 'Priya Nair', { capacity: 20 }),
   template('Teen Strength', [6], '09:00', 45, 'kids', ['Strength'], 'Priya Nair', { capacity: 20 }),
-  template('Open Gym', [6], '10:30', 120, 'adult', ['Open Gym'], null, { kind: 'open_mat' }),
+  template('Open Gym', [6], '10:30', 120, 'adult', ['Open Gym'], null, { programs: [] }),
 ];
 
 export const flavour: DemoFlavour = {

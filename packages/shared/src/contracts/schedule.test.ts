@@ -53,7 +53,7 @@ describe('weekly templates and materialized sessions', () => {
       { memberIds: [id] }, { gymId: otherId }, { status: 'scheduled' }])
       expect(schema.safeParse({ revision: 1, ...extra }).success).toBe(false);
     for (const revision of [undefined, 0, 1.5, '1']) expect(schema.safeParse({ revision }).success).toBe(false);
-    const validSession = { ...session, id, templateId: null, createdAt, revision: 2, status: 'scheduled' as const, kind: 'class' as const, cancelBefore: '2026-11-01T00:00:00Z' };
+    const validSession = { ...session, id, templateId: null, createdAt, revision: 2, status: 'scheduled' as const, cancelBefore: '2026-11-01T00:00:00Z' };
     expect(contract.response).toBe(restoreSessionResponseSchema);
     expect(restoreSessionResponseSchema.parse({ data: validSession })).toEqual({ data: validSession });
     expect(restoreSessionResponseSchema.parse({ data: validSession, restoredBookings: 0 })).toEqual({ data: validSession, restoredBookings: 0 });
@@ -62,10 +62,11 @@ describe('weekly templates and materialized sessions', () => {
       expect(restoreSessionResponseSchema.safeParse({ data: validSession, ...bad }).success).toBe(false);
   });
   it('preserves local wall time and accepts the repeated DST hour as a positive duration', () => {
-    // Kind defaults to a class on create.
-    expect(createClassTemplateRequestSchema.parse(createTemplate)).toEqual({ ...createTemplate, kind: 'class' });
-    expect(createClassSessionRequestSchema.parse({ ...session, kind: 'open_mat' })).toEqual({ ...session, kind: 'open_mat' });
-    expect(createClassSessionRequestSchema.safeParse({ ...session, kind: 'seminar' }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.parse(createTemplate)).toEqual(createTemplate);
+    expect(createClassSessionRequestSchema.parse(session)).toEqual(session);
+    // Sessions and templates no longer carry a class kind.
+    expect(createClassSessionRequestSchema.safeParse({ ...session, kind: 'class' }).success).toBe(false);
+    expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, kind: 'open_mat' }).success).toBe(false);
     expect(createClassTemplateRequestSchema.parse({ ...createTemplate, weekdays: [6], localStartTime: '23:59' }).weekdays).toEqual([6]);
   });
   it('accepts one or several weekdays, and refuses none, a repeat or the old single weekday', () => {
@@ -75,13 +76,13 @@ describe('weekly templates and materialized sessions', () => {
     expect(createClassTemplateRequestSchema.safeParse(templateFields).success).toBe(false);
     expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, weekday: 1 }).success).toBe(false);
     // The reply lists every template made, at least one.
-    const created = { ...template, id, createdAt, revision: 1, kind: 'class' as const };
+    const created = { ...template, id, createdAt, revision: 1 };
     expect(scheduleContracts.createTemplate.response.parse({ data: [created, { ...created, id: otherId, weekday: 2 }] }).data).toHaveLength(2);
     expect(scheduleContracts.createTemplate.response.safeParse({ data: [] }).success).toBe(false);
     expect(scheduleContracts.createTemplate.response.safeParse({ data: created }).success).toBe(false);
     // An edit still carries a single weekday.
-    expect(updateClassTemplateRequestSchema.safeParse({ ...template, kind: 'class', revision: 1 }).success).toBe(true);
-    expect(updateClassTemplateRequestSchema.safeParse({ ...createTemplate, kind: 'class', revision: 1 }).success).toBe(false);
+    expect(updateClassTemplateRequestSchema.safeParse({ ...template, revision: 1 }).success).toBe(true);
+    expect(updateClassTemplateRequestSchema.safeParse({ ...createTemplate, revision: 1 }).success).toBe(false);
   });
   it.each(['24:00', '12:60', '1:30', '01:30:00', '01:30Z', ' 01:30'])('rejects invalid local time %s', (localStartTime) => {
     expect(createClassTemplateRequestSchema.safeParse({ ...createTemplate, localStartTime }).success).toBe(false);
@@ -102,6 +103,12 @@ describe('weekly templates and materialized sessions', () => {
     }
     expect(createClassSessionRequestSchema.parse({ ...session, capacity: 1 }).capacity).toBe(1);
     expect(updateSessionCapacityRequestSchema.parse({ capacity: null, revision: 2 }).capacity).toBeNull();
+    expect(updateClassSessionRequestSchema.safeParse({ ...session, programIds: [], revision: 1 }).success).toBe(false);
+  });
+  it('reads a stored class without a program, such as open training that counts toward none', () => {
+    const stored = { ...session, programIds: [], id, templateId: null, createdAt, revision: 1, status: 'scheduled', cancelBefore: session.startsAt };
+    expect(classSessionSchema.parse(stored).programIds).toEqual([]);
+    expect(classSessionSchema.safeParse({ ...stored, programIds: [id, id] }).success).toBe(false);
   });
   it('compares session instants rather than their wall-time strings', () => {
     for (const endsAt of [session.startsAt, '2026-11-01T01:45:00-06:00']) {
@@ -113,14 +120,12 @@ describe('weekly templates and materialized sessions', () => {
   it('accepts full replacement edits only with the revision read by the client', () => {
     for (const [schema, body] of [
       [updateClassTagRequestSchema, { name: 'Open training' }],
-      [updateClassTemplateRequestSchema, { ...template, kind: 'open_mat' }], [updateClassSessionRequestSchema, { ...session, kind: 'class' }],
+      [updateClassTemplateRequestSchema, template], [updateClassSessionRequestSchema, session],
     ] as const) {
       expect(schema.safeParse(body).success).toBe(false);
       for (const revision of [0, -1, 1.5, '1']) expect(schema.safeParse({ ...body, revision }).success).toBe(false);
       expect(schema.safeParse({ ...body, revision: 2 }).success).toBe(true);
     }
-    // A full replacement must restate the kind instead of silently resetting it.
-    expect(updateClassTemplateRequestSchema.safeParse({ ...template, revision: 2 }).success).toBe(false);
     expect(scheduleRevisionRequestSchema.safeParse({}).success).toBe(false);
   });
   it('rejects missing revisions on every schedule mutation that edits or deletes a record', () => {
@@ -139,11 +144,11 @@ describe('weekly templates and materialized sessions', () => {
   });
   it('requires the server-derived cutoff on read responses and rejects it on writes', () => {
     const cancelBefore = '2026-11-01T00:00:00Z';
-    const read = { ...session, id, templateId: null, createdAt, revision: 1, status: 'scheduled', kind: 'class' };
+    const read = { ...session, id, templateId: null, createdAt, revision: 1, status: 'scheduled' };
     expect(classSessionSchema.safeParse(read).success).toBe(false);
     expect(classSessionSchema.parse({ ...read, cancelBefore }).cancelBefore).toBe(cancelBefore);
     expect(createClassSessionRequestSchema.safeParse({ ...session, cancelBefore }).success).toBe(false);
-    expect(updateClassSessionRequestSchema.safeParse({ ...session, kind: 'class', revision: 1, cancelBefore }).success).toBe(false);
+    expect(updateClassSessionRequestSchema.safeParse({ ...session, revision: 1, cancelBefore }).success).toBe(false);
   });
   it('extends strict offset pagination with real schedule filters and a forward interval', () => {
     const query = { from: session.startsAt, until: session.endsAt, programId: id, tagId: otherId };
@@ -157,10 +162,11 @@ describe('weekly templates and materialized sessions', () => {
     type TemplateRow = typeof classTemplates.$inferSelect;
     type SessionRow = typeof classSessions.$inferSelect;
     type TagRow = typeof classTags.$inferSelect;
+    // `kind` stays in both tables, unread, until a later release drops it.
     expectTypeOf<Omit<ClassTemplate, 'programIds' | 'tagIds' | 'createdAt'>>()
-      .toExtend<Omit<TemplateRow, 'gymId' | 'createdAt'>>();
+      .toExtend<Omit<TemplateRow, 'gymId' | 'createdAt' | 'kind'>>();
     expectTypeOf<Omit<ClassSession, 'programIds' | 'tagIds' | 'createdAt' | 'startsAt' | 'endsAt'>>()
-      .toExtend<Omit<SessionRow, 'gymId' | 'createdAt' | 'startsAt' | 'endsAt' | 'occurrenceStartsAt' | 'restoreCount'>>();
+      .toExtend<Omit<SessionRow, 'gymId' | 'createdAt' | 'startsAt' | 'endsAt' | 'occurrenceStartsAt' | 'restoreCount' | 'kind'>>();
     expectTypeOf<Omit<ClassTag, 'createdAt'>>().toExtend<Omit<TagRow, 'gymId' | 'createdAt'>>();
   });
   it('lets all staff read schedules and edit notes; only scheduling roles change sessions', () => {

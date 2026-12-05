@@ -23,7 +23,7 @@ const id = '00000000-0000-7000-8000-000000000001', programId = '00000000-0000-70
 const options = { timezone: 'America/New_York', programs: [{ id: programId, name: 'Program A' }], coaches: [] };
 const session: ClassSession = { id, name: 'Evening class', startsAt: '2026-03-02T23:00:00Z', endsAt: '2026-03-03T00:00:00Z',
   cancelBefore: '2026-03-02T22:00:00Z',
-  templateId: null, coachId: null, status: 'scheduled', capacity: null, notes: '<script>Keep plain</script>', kind: 'class', programIds: [programId], tagIds: [], revision: 4, createdAt: '2026-03-01T00:00:00Z' };
+  templateId: null, coachId: null, status: 'scheduled', capacity: null, notes: '<script>Keep plain</script>', programIds: [programId], tagIds: [], revision: 4, createdAt: '2026-03-01T00:00:00Z' };
 const textHint = "Texts go to each member's own phone when they agreed to notices texts, otherwise to their household's billing phone when it agreed to them, and only while Member texts is on in Settings → Go-live.";
 function bootstrap(roles: StaffRole[] = ['owner'], gymId = id, staffProfileId: string | null = null) {
   const data: ShellBootstrap = { gym: { id: gymId, name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: id, staffProfileId, displayName: 'Test User', roles, member: !roles.length }, login: { password: true, magicLink: false } };
@@ -528,9 +528,10 @@ describe('schedule calendar and session detail', () => {
     render(<SchedulePage/>); fireEvent.click(await screen.findByRole('button', { name: 'New weekly class' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Morning class' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Program A' }));
-    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'open_mat' } });
+    // The editor offers no class type: tags label a class.
+    expect(screen.queryByLabelText('Type')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.POST).toHaveBeenCalledWith('/api/schedule/templates', { body: { name: 'Morning class', weekdays: [1], localStartTime: '18:00', durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'open_mat', programIds: [programId], tagIds: [] } }));
+    await waitFor(() => expect(api.POST).toHaveBeenCalledWith('/api/schedule/templates', { body: { name: 'Morning class', weekdays: [1], localStartTime: '18:00', durationMinutes: 60, coachId: null, capacity: null, notes: null, programIds: [programId], tagIds: [] } }));
   });
   it('creates one class on several weekdays in a single request', async () => {
     vi.mocked(api.POST).mockResolvedValue({ response: new Response(), data: {} } as Awaited<ReturnType<typeof api.POST>>);
@@ -572,7 +573,7 @@ describe('schedule calendar and session detail', () => {
     const load = vi.mocked(api.GET).getMockImplementation()!;
     vi.mocked(api.GET).mockImplementation((...args) => args[0] === '/api/schedule/templates'
       ? Promise.resolve({ response: new Response(), data: { data: [{ id, name: 'Weekly evening class', weekday: 1, localStartTime: '18:00',
-        durationMinutes: 60, coachId: null, capacity: null, notes: null, kind: 'class', programIds: [programId], tagIds: [], revision: 1,
+        durationMinutes: 60, coachId: null, capacity: null, notes: null, programIds: [programId], tagIds: [], revision: 1,
         createdAt: session.createdAt }], pagination: { offset: 0, limit: 100, total: 1 } } } as Awaited<ReturnType<typeof api.GET>>)
       : load(...args));
     render(<SchedulePage/>);
@@ -602,7 +603,7 @@ describe('schedule calendar and session detail', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ revision: 5 })));
     expect(api.PUT).toHaveBeenCalledWith('/api/schedule/sessions/{id}', { params: { path: { id } }, body: {
       name: 'Evening class', startsAt: '2026-03-03T00:00:00.000Z', endsAt: '2026-03-03T01:00:00.000Z', coachId: null, capacity: null,
-      notes: session.notes, kind: 'class', programIds: [programId], tagIds: [], revision: 4 } });
+      notes: session.notes, programIds: [programId], tagIds: [], revision: 4 } });
   });
   it('refuses a move onto another loaded occurrence of the same weekly class before saving', async () => {
     const generated = { ...session, templateId: id };
@@ -660,10 +661,18 @@ describe('schedule calendar and session detail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit or move session' }));
     expect(screen.getByRole('form', { name: 'Edit or move session' })).toBeDefined();
   });
+  it('labels a session with its tags where a class type used to show', () => {
+    const tag = (n: number, name: string) => ({ id: '00000000-0000-7000-8000-00000000010' + n, name, createdAt: session.createdAt, revision: 1 });
+    const tags = [tag(1, 'Open training'), tag(2, 'Gi')];
+    render(<AgendaView week="2026-03-02" today="2026-03-02" sessions={[{ ...session, tagIds: [tags[0]!.id] }]} options={options} tags={tags} onOpen={vi.fn()}/>);
+    const button = screen.getByRole('button', { name: /Evening class/ });
+    expect(button.textContent).toContain('Open training');
+    expect(button.textContent).not.toContain('Gi');
+  });
 });
 describe('weekly class capacity and the coach hint', () => {
   const template: ClassTemplate = { id, name: 'Evening class', weekday: 1, localStartTime: '18:00', durationMinutes: 60, coachId: null, capacity: null,
-    notes: null, kind: 'class', revision: 3, createdAt: '2026-03-01T00:00:00Z', programIds: [programId], tagIds: [] };
+    notes: null, revision: 3, createdAt: '2026-03-01T00:00:00Z', programIds: [programId], tagIds: [] };
   const capacityHelp = 'Changing it also updates upcoming sessions of this class that still have its old capacity. Sessions with their own capacity keep it. A cancelled date with more members booked than a lowered capacity keeps its own capacity.';
   const coachesHelpPending = 'Coaches come from staff profiles.';
   const coachesHelp = 'Coaches come from staff profiles. Add one in Staff → Staff profiles, and link it to a login to coach from your own account.';

@@ -37,15 +37,15 @@ beforeAll(async () => {
 });
 function fields(gymId = gymA): Required<SingleTemplateInput> {
   return { name: 'Evening class', weekday: 0, localStartTime: '18:00', durationMinutes: 60, coachId: gymId === gymA ? coachA : coachB,
-    capacity: null, notes: null, kind: 'class', programIds: [gymId === gymA ? programA : programB], tagIds: [] };
+    capacity: null, notes: null, programIds: [gymId === gymA ? programA : programB], tagIds: [] };
 }
 /** The same class as a create request, which names its days in a `weekdays` list. */
 function createBody(gymId = gymA, weekdays?: number[]): CreateClassTemplateRequest {
   const { weekday, ...rest } = fields(gymId); return { ...rest, weekdays: weekdays ?? [weekday] };
 }
 function sessionFields(gymId = gymA) {
-  const { name, coachId, capacity, notes, kind, programIds, tagIds } = fields(gymId);
-  return { name, coachId, capacity, notes, kind, programIds, tagIds, startsAt: '2026-03-02T18:00:00Z', endsAt: '2026-03-02T19:00:00Z' };
+  const { name, coachId, capacity, notes, programIds, tagIds } = fields(gymId);
+  return { name, coachId, capacity, notes, programIds, tagIds, startsAt: '2026-03-02T18:00:00Z', endsAt: '2026-03-02T19:00:00Z' };
 }
 describe('stored schedule snapshots and response cutoffs', () => {
   it('reads booking rules once for a multi-session list', async () => {
@@ -221,20 +221,17 @@ describe('schedule routes and tenant isolation', () => {
     expect(await responses.find((response) => response.status === 409)!.json()).toMatchObject({ error: { code: 'conflict' } });
     await expect(service.changeSession(context(), session.id, 'notes', { revision: 1, notes: 'stale' })).rejects.toBeInstanceOf(RevisionConflictError);
   });
-  it('materializes open-mat templates as open-mat sessions and defaults new records to classes', async () => {
+  it('labels open training with a tag: templates and sessions carry no type of their own', async () => {
     const gymId = uuidv7(); await factory('gyms', gymId);
-    const program = await factory('programs', gymId);
-    const base = { ...fields(), coachId: null, programIds: [program.id] };
-    const withoutKind: Partial<SingleTemplateInput> = { ...base }; delete withoutKind.kind;
-    expect((await service.createTemplate(context(gymId), withoutKind as SingleTemplateInput)).kind).toBe('class');
-    const template = await service.createTemplate(context(gymId), { ...base, kind: 'open_mat', weekday: 3 });
+    const program = await factory('programs', gymId), tag = await factory('classTags', gymId, { name: 'Open training' });
+    const template = await service.createTemplate(context(gymId), { ...fields(), coachId: null, programIds: [program.id], tagIds: [tag.id], weekday: 3 });
+    expect(template).not.toHaveProperty('kind');
     await service.materialize(gymId, 'America/New_York');
     const sessions = await database.forGym(gymId, (tx) => tx.select().from(classSessions).where(eq(classSessions.templateId, template.id)));
     expect(sessions.length).toBeGreaterThan(0);
-    expect(sessions.every((session) => session.kind === 'open_mat')).toBe(true);
-    const updated = await service.updateTemplate(context(gymId), template.id, { ...base, kind: 'class', weekday: 3, revision: template.revision });
-    expect(updated.kind).toBe('class');
-    expect((await service.getSession(gymId, sessions[0]!.id)).kind).toBe('open_mat');
+    const session = await service.getSession(gymId, sessions[0]!.id);
+    expect(session).toMatchObject({ tagIds: [tag.id], programIds: [program.id] });
+    expect(session).not.toHaveProperty('kind');
   });
   it('creates one template per requested weekday in one request, each with the same fields and mappings', async () => {
     const gymId = uuidv7(); await factory('gyms', gymId, { timezone: 'America/New_York' });

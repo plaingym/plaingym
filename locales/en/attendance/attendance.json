@@ -32,7 +32,6 @@
   "previous": "Previous page",
   "next": "Next page",
   "total": "Total visits: {count}",
-  "classes": "Classes attended: {count}",
   "openMatTotal": "Open training visits: {count}",
   "byProgram": "Visits by program",
   "byTag": "Visits by class tag",
@@ -42,7 +41,7 @@
   "unknownProgram": "Unavailable program",
   "unknownTag": "Unavailable tag",
   "openMat": "Open training check-in",
-  "openMatHelp": "Record a visit without a scheduled class. Repeat check-ins on the same gym-local day return the existing visit. Open training counts toward classes attended only if the gym setting is on.",
+  "openMatHelp": "Record a visit without a scheduled class. Repeat check-ins on the same gym-local day return the existing visit. Open training counts toward a program's promotion requirements only when you choose that program.",
   "noProgram": "No program",
   "recordOpenMat": "Record open training visit",
   "recorded": "Open training visit recorded.",
@@ -50,6 +49,5 @@
   "checkedCount_other": "{number} checked in",
   "none": "None yet.",
   "totalLabel": "Visits",
-  "classesLabel": "Classes",
   "openMatTotalLabel": "Open training"
 }

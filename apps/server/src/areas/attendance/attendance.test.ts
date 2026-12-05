@@ -15,7 +15,7 @@ import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createAttendanceService } from './attendance.js';
 import { createAttendanceRoutes } from './attendance.routes.js';
-import { createSettingsService } from '../settings/settings.js';
+import { countPromotionAttendance, promotionAttendanceKey } from './promotion.query.js';
 import { usableLots } from '../billing/packs/ledger.js';
 import { createKioskCheckinHelpers } from '../kiosk/checkin.js';
 import { createBookingService } from '../bookings/bookings.js';
@@ -115,7 +115,8 @@ describe('attendance credits and undo with PostgreSQL', () => {
     await service.record(f.context, f.input, { source: 'import', sourceKey: 'pack-import' });
     expect(await balance(f)).toBe(2);
     const row = await service.record(f.context, { ...f.input, sessionId: null }, { source: 'kiosk' });
-    expect(row.kind).toBe('open_mat');
+    expect(row).toMatchObject({ sessionId: null, programId: f.program.id });
+    expect(row).not.toHaveProperty('kind');
     expect((await ledger(f.gymId)).filter(row => row.kind === 'use')).toMatchObject([{ attendanceId: row.id, lotId: first.id }]);
   });
   it('records staff check-ins without credits and explicitly audits no spend; kiosk pack holders are refused', async () => {
@@ -323,38 +324,40 @@ describe('attendance service with PostgreSQL', () => {
     expect(audits.filter(row => row.action === 'attendance.recorded')).toHaveLength(2);
     expect(audits.filter(row => row.action === 'lead.stage_changed')).toHaveLength(1);
   });
-  it('records open mat as visits that count as classes only when the gym opts in', async () => {
-    const f = await fixture();
-    const openMat = await factory('classSessions', f.gymId, { kind: 'open_mat' });
-    const visit = { ...f.input, occurredAt: since };
-    const recorded = [
-      await service.record(f.context, visit),
-      await service.record(f.context, { ...visit, sessionId: null }),
-      await service.record(f.context, { ...visit, sessionId: openMat.id }),
-      await service.record(f.context, { ...visit, sessionId: null }, { source: 'import', sourceKey: 'legacy:1' }),
-      await service.record(f.context, { ...visit, sessionId: null }, { source: 'import', sourceKey: 'legacy:2', kind: 'open_mat' }),
-    ];
-    expect(recorded.map((row) => row.kind)).toEqual(['class', 'open_mat', 'open_mat', 'class', 'open_mat']);
-    await expect(service.record(f.context, visit, { source: 'coach', kind: 'class' })).rejects.toMatchObject({ code: 'invalid_request' });
-    await expect(service.record(f.context, visit, { source: 'import', sourceKey: 'legacy:3', kind: 'class' })).rejects.toMatchObject({ code: 'invalid_request' });
+  it('counts a visit toward the programs it is attributed to, whatever the session', async () => {
+    const f = await fixture(), memberId = f.member.id;
+    const unlinked = await factory('programs', f.gymId);
+    // A session with no program, tagged only.
+    const bare = await factory('classSessions', f.gymId), bareTag = await factory('classTags', f.gymId);
+    await factory('classSessionTags', f.gymId, { sessionId: bare.id, tagId: bareTag.id });
+    const day = (n: number) => `2026-10-2${n}T10:00:00.000Z`;
+    const linked = await service.record(f.context, { memberId, sessionId: f.session.id, programId: null, occurredAt: day(0) });
+    // Staff picked a program for a visit without a class; the kiosk's visit without a class has none.
+    const picked = await service.record(f.context, { memberId, sessionId: null, programId: unlinked.id, occurredAt: day(0) });
+    const kiosk = await service.record(f.context, { memberId, sessionId: null, programId: null, occurredAt: day(1) }, { source: 'kiosk' });
+    const tagged = await service.record(f.context, { memberId, sessionId: bare.id, programId: null, occurredAt: day(1) });
+    for (const row of [linked, picked, kiosk, tagged]) expect(row).not.toHaveProperty('kind');
     const payer = await factory('authUser', f.gymId);
     await factory('householdUsers', f.gymId, { householdId: f.member.householdId, userId: payer.id, scope: 'payer' });
     const scopes = [{ kind: 'gym' as const, gymId: f.gymId },
       { kind: 'household' as const, identity: { gymId: f.gymId, householdId: f.member.householdId, userId: payer.id } }];
-    const counts = async (classesOnly: boolean) => Promise.all(scopes.map((scope) =>
-      service.queries.countSince(scope, { memberId: f.member.id, since, classesOnly })));
-    expect(await counts(false)).toEqual([5, 5]);
-    expect(await counts(true)).toEqual([2, 2]);
-    expect((await service.queries.history(scopes[1]!, { classesOnly: true }, page)).data.map((row) => row.kind)).toEqual(['class', 'class']);
-    expect(await service.totals(f.gymId, { memberId: f.member.id })).toMatchObject({ total: 5, classes: 2, openMat: 3 });
-    expect((await service.list(f.gymId, { ...page, kind: 'open_mat' })).pagination.total).toBe(3);
-    const settings = createSettingsService({ scope: database.forGym, clock });
-    await settings.update(f.context, 'booking', { revision: (await settings.get(f.gymId)).revision, openMatCountsAsClass: true });
-    expect(await counts(true)).toEqual([5, 5]);
-    expect(await service.totals(f.gymId, { memberId: f.member.id })).toMatchObject({ total: 5, classes: 5, openMat: 3 });
-    // A later change to the session never reclassifies recorded attendance.
-    await database.forGym(f.gymId, (tx) => tx.update(classSessions).set({ kind: 'class' }).where(eq(classSessions.id, openMat.id)));
-    expect((await service.list(f.gymId, { ...page, kind: 'open_mat' })).pagination.total).toBe(3);
+    const counted = async (filter: { programId?: string; tagId?: string }) => Promise.all(scopes.map(async (scope) =>
+      (await service.queries.history(scope, { memberId, since, ...filter }, page)).data.map((row) => row.id).sort()));
+    // A session visit counts toward each program its session links, and no other.
+    for (const program of [f.program, f.otherProgram]) expect(await counted({ programId: program.id })).toEqual([[linked.id], [linked.id]]);
+    expect(await counted({ programId: unlinked.id })).toEqual([[picked.id], [picked.id]]);
+    // A visit to a session with no program adds to the totals and its tags only.
+    expect(await counted({ tagId: bareTag.id })).toEqual([[tagged.id], [tagged.id]]);
+    expect(await counted({ tagId: f.tag.id })).toEqual([[linked.id], [linked.id]]);
+    for (const scope of scopes) expect(await service.queries.countSince(scope, { memberId, since })).toBe(4);
+    // The promotion criterion's batch read counts the same way.
+    const windows = [f.program, f.otherProgram, unlinked].map((program) => ({ memberId, programId: program.id, since }));
+    const batch = await countPromotionAttendance(database.forGym, f.gymId, windows, clock.now().toISOString());
+    expect(windows.map((window) => batch.get(promotionAttendanceKey(window)))).toEqual([1, 1, 1]);
+    const totals = await service.totals(f.gymId, { memberId });
+    expect(totals).toEqual({ memberId, total: 4, openMat: 2,
+      byProgram: [f.program.id, f.otherProgram.id, unlinked.id].sort().map((programId) => ({ programId, count: 1 })),
+      byTag: [f.tag.id, f.otherTag.id, bareTag.id].sort().map((tagId) => ({ tagId, count: 1 })) });
   });
   it('rejects fresh check-ins to cancelled sessions, but still returns an existing check-in', async () => {
     const f = await fixture();

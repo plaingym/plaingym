@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, gte, inArray, lt, or } from 'drizzle-orm';
-import { forGym, uuidv7, RevisionConflictError, classSessionPrograms, classSessions, classTemplatePrograms, classTemplates,
-  planTaxRates, plans, programs, staffProfiles, taxRates, type Transaction } from '@plaingym/db';
+import { forGym, uuidv7, RevisionConflictError, classSessionPrograms, classSessionTags, classSessions, classTags, classTemplatePrograms,
+  classTemplateTags, classTemplates, planTaxRates, plans, programs, staffProfiles, taxRates, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import type { GymAddress, GymBranding } from '@plaingym/shared/contracts';
 import { addDays, localDate, startOfWeek, weekday, localMidnight } from '@plaingym/shared/time';
@@ -26,7 +26,9 @@ export interface WebsiteOptions {
 }
 export interface SiteClass {
   readonly id: string; readonly name: string; readonly weekday: number; readonly localStartTime: string;
-  readonly durationMinutes: number; readonly kind: 'class' | 'open_mat'; readonly coach: string | null; readonly programIds: readonly string[];
+  readonly durationMinutes: number; readonly coach: string | null; readonly programIds: readonly string[];
+  /** The class's tag names, in name order. */
+  readonly tags: readonly string[];
 }
 export interface SitePlan {
   readonly id: string; readonly name: string; readonly amountCents: number; readonly currency: string; readonly interval: 'monthly' | 'annual';
@@ -39,7 +41,7 @@ export interface SiteCoach { readonly id: string; readonly displayName: string; 
  */
 export interface SiteSession {
   readonly id: string; readonly name: string; readonly date: string; readonly localStartTime: string; readonly durationMinutes: number;
-  readonly kind: 'class' | 'open_mat'; readonly coach: string | null; readonly programIds: readonly string[];
+  readonly coach: string | null; readonly programIds: readonly string[]; readonly tags: readonly string[];
   readonly change: 'cancelled' | 'one_off' | 'moved';
 }
 /** Everything a website page shows: public gym data only, read in one short transaction. */
@@ -86,16 +88,21 @@ async function readPlans(tx: Transaction, currency: string): Promise<SitePlan[]>
 }
 async function readClasses(tx: Transaction, active: ReadonlySet<string>): Promise<SiteClass[]> {
   const rows = await tx.select({ id: classTemplates.id, name: classTemplates.name, weekday: classTemplates.weekday,
-    localStartTime: classTemplates.localStartTime, durationMinutes: classTemplates.durationMinutes, kind: classTemplates.kind,
+    localStartTime: classTemplates.localStartTime, durationMinutes: classTemplates.durationMinutes,
     coach: staffProfiles.displayName, coachPublic: staffProfiles.isPublic })
     .from(classTemplates).leftJoin(staffProfiles, eq(staffProfiles.id, classTemplates.coachId));
+  const ids = rows.map((row) => row.id);
   const links = rows.length ? await tx.select({ templateId: classTemplatePrograms.templateId, programId: classTemplatePrograms.programId })
-    .from(classTemplatePrograms).where(inArray(classTemplatePrograms.templateId, rows.map((row) => row.id))) : [];
+    .from(classTemplatePrograms).where(inArray(classTemplatePrograms.templateId, ids)) : [];
+  const tagged = rows.length ? await tx.select({ templateId: classTemplateTags.templateId, name: classTags.name })
+    .from(classTemplateTags).innerJoin(classTags, eq(classTags.id, classTemplateTags.tagId))
+    .where(inArray(classTemplateTags.templateId, ids)).orderBy(asc(classTags.name), asc(classTags.id)) : [];
   return rows.map((row) => ({ id: row.id, name: row.name, weekday: row.weekday, localStartTime: row.localStartTime,
-    durationMinutes: row.durationMinutes, kind: row.kind === 'open_mat' ? 'open_mat' as const : 'class' as const,
+    durationMinutes: row.durationMinutes,
     // Only a coach whose profile is public is named on the website.
     coach: row.coachPublic ? row.coach : null,
-    programIds: links.filter((link) => link.templateId === row.id && active.has(link.programId)).map((link) => link.programId) }))
+    programIds: links.filter((link) => link.templateId === row.id && active.has(link.programId)).map((link) => link.programId),
+    tags: tagged.filter((tag) => tag.templateId === row.id).map((tag) => tag.name) }))
     .sort((a, b) => weekOrder(a.weekday) - weekOrder(b.weekday) || a.localStartTime.localeCompare(b.localStartTime) || a.name.localeCompare(b.name));
 }
 
@@ -112,7 +119,7 @@ async function readSessions(tx: Transaction, now: Date, timezone: string, active
   const today = localDate(now, timezone), monday = startOfWeek(today);
   const from = localMidnight(monday, timezone), to = localMidnight(addDays(monday, 7), timezone);
   const rows = await tx.select({ id: classSessions.id, name: classSessions.name, startsAt: classSessions.startsAt, endsAt: classSessions.endsAt,
-    kind: classSessions.kind, status: classSessions.status, templateWeekday: classTemplates.weekday, templateStartTime: classTemplates.localStartTime,
+    status: classSessions.status, templateWeekday: classTemplates.weekday, templateStartTime: classTemplates.localStartTime,
     coach: staffProfiles.displayName, coachPublic: staffProfiles.isPublic })
     .from(classSessions).leftJoin(staffProfiles, eq(staffProfiles.id, classSessions.coachId))
     .leftJoin(classTemplates, eq(classTemplates.id, classSessions.templateId))
@@ -125,12 +132,17 @@ async function readSessions(tx: Transaction, now: Date, timezone: string, active
       : row.templateWeekday !== weekday(date) || row.templateStartTime !== localStartTime ? 'moved' as const : null;
     return change ? [{ row, date, localStartTime, change }] : [];
   });
+  const ids = changed.map(({ row }) => row.id);
   const links = changed.length ? await tx.select({ sessionId: classSessionPrograms.sessionId, programId: classSessionPrograms.programId })
-    .from(classSessionPrograms).where(inArray(classSessionPrograms.sessionId, changed.map(({ row }) => row.id))) : [];
+    .from(classSessionPrograms).where(inArray(classSessionPrograms.sessionId, ids)) : [];
+  const tagged = changed.length ? await tx.select({ sessionId: classSessionTags.sessionId, name: classTags.name })
+    .from(classSessionTags).innerJoin(classTags, eq(classTags.id, classSessionTags.tagId))
+    .where(inArray(classSessionTags.sessionId, ids)).orderBy(asc(classTags.name), asc(classTags.id)) : [];
   return changed.map(({ row, date, localStartTime, change }) => ({ id: row.id, name: row.name, date, localStartTime,
-    durationMinutes: Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / 60_000), kind: row.kind === 'open_mat' ? 'open_mat' as const : 'class' as const,
+    durationMinutes: Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / 60_000),
     coach: row.coachPublic ? row.coach : null,
-    programIds: links.filter((link) => link.sessionId === row.id && active.has(link.programId)).map((link) => link.programId), change }));
+    programIds: links.filter((link) => link.sessionId === row.id && active.has(link.programId)).map((link) => link.programId),
+    tags: tagged.filter((tag) => tag.sessionId === row.id).map((tag) => tag.name), change }));
 }
 
 export function createWebsiteService(options: WebsiteOptions = {}) {

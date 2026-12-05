@@ -143,8 +143,7 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
           return [{ member, rank, context }];
         });
       });
-      const batch = await criteria.prepareBatch(candidates, enabledModules, { scope, gymId,
-        until: now.toISOString(), openMatCountsAsClass: gym.openMatCountsAsClass });
+      const batch = await criteria.prepareBatch(candidates, enabledModules, { scope, gymId, until: now.toISOString() });
       const ready = new Map<string, { memberId: string; firstName: string; lastName: string; programId: string; rankId: string }>();
       for (const { member, rank, context } of candidates) {
         const evaluated = await batch.evaluate(context, rank.criteria, enabledModules);
@@ -285,7 +284,7 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     },
     async eligibility(gymId: string, input: unknown, enabledModules: ReadonlySet<string> = new Set()) {
       const query = eligibilityListQuerySchema.parse(input), now = clock.now();
-      const { timezone, openMatCountsAsClass } = await settings.get(gymId);
+      const { timezone } = await settings.get(gymId);
       const snapshot = await scope(gymId, async (tx) => {
         const { program, rank } = await references(tx, query.programId, query.rankId);
         const roster = await tx.select({ id: members.id, createdAt: members.createdAt, dateOfBirth: members.dateOfBirth })
@@ -315,7 +314,7 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       const selected = query.readyOnly ? candidates : candidates.slice(query.offset, query.offset + query.limit);
       const batch = query.readyOnly && candidates.length ? await criteria.prepareBatch(candidates.map(candidate => ({
         context: candidate.context, rank: { criteria: snapshot.rank.criteria },
-      })), enabledModules, { scope, gymId, until: now.toISOString(), openMatCountsAsClass }) : null;
+      })), enabledModules, { scope, gymId, until: now.toISOString() }) : null;
       for (const { member, subRank, context } of selected) {
         const evaluated = batch ? await batch.evaluate(context, snapshot.rank.criteria, enabledModules)
           : await criteria.evaluate(context, snapshot.rank.criteria, enabledModules);

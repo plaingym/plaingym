@@ -69,18 +69,19 @@ and audits the caller's actor. A backdated visit earlier than the stored trial
 time moves it back and audits the correction. Won and lost leads keep their
 stages. A prospect or trial member without a lead gains a null-source lead.
 
-Each attendance stores a kind, `class` or `open_mat`, fixed when it is recorded: a
-session check-in copies the session's kind, and a kiosk or coach visit without a
-session is open mat. Imports without a session default to `class` and may pass
-`open_mat`. Later session edits never reclassify recorded attendance. The screens
-call both the `open_mat` kind and a visit without a class **Open training**.
+A visit has no type of its own. A kiosk, QR or coach visit without a class is
+**Open training**: it has no session, and deduplicates within the gym-local day
+as described above. Imported visits can be retried safely using a source key; an
+imported open-mat row is stored without a program. The totals are `total` (every
+visit), `openMat` (visits without a session), and the per-program and per-tag
+counts.
 
-Open mat is a visit, not a class. Unscheduled live open-mat visits have no session
-and deduplicate within the gym-local day as described above. Imported visits can be retried safely using a
-source key. The `classesOnly` filter (used by the classes-since-promotion criterion)
-and the `classes` total leave open mat out unless the gym's
-`openMatCountsAsClass` setting is on (it is off by default). `total` and the
-per-program and per-tag counts include every visit.
+A visit is attributed to a program through its own program or its session's
+program links, and counts toward that program's promotion criteria
+(classes since promotion) whatever the session is. A visit attributed to no
+program, such as open training without a chosen program, counts toward none.
+The `kind` columns and `gyms.open_mat_counts_as_class` stay in the schema but are
+no longer read or written.
 
 Program filters include the attendance's direct program and the materialized session's
 program links. Tags come only from materialized session links. A visit counts once in

@@ -276,7 +276,7 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
       reminderSchedule: [], recipients: [{ householdId }] })).data.campaign;
     const link = (await write<{ data: { link: RecordId } }>(owner, 'links', '/api/links', 'POST', { purpose: 'onboarding', householdId, expiresAt })).data.link;
     const scheduleTemplate = (await write<{ data: RecordId[] }>(owner, 'schedule-templates', '/api/schedule/templates', 'POST', { name: gym.name + ' weekly', weekdays: [3], localStartTime: '12:00',
-      durationMinutes: 60, coachId: null, capacity: 10, notes: null, kind: 'class', programIds: [ranks.program.id], tagIds: [] })).data[0]!;
+      durationMinutes: 60, coachId: null, capacity: 10, notes: null, programIds: [ranks.program.id], tagIds: [] })).data[0]!;
     const classTag = (await write<{ data: RecordId }>(owner, 'schedule-tags', '/api/schedule/tags', 'POST', { name: gym.name + ' gi' })).data;
     const exported = (await write<{ data: RecordId }>(owner, 'exports', '/api/exports', 'POST', { format: 'csv' })).data;
     const csv = Buffer.from(`First,Last\r\nPlaced,${gym.slug[0]!.toUpperCase() + gym.slug.slice(1)}Import\r\n`);

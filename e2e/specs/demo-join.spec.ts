@@ -232,7 +232,7 @@ test('a joined visitor books, is promoted from the waitlist, checks in by QR cod
     const minute = 60_000, start = Math.ceil(Date.now() / (5 * minute)) * 5 * minute + 30 * minute;
     const create = async (name: string, startsAt: number, capacity: number) => (await owner.json<{ data: Session }>('/api/schedule/sessions', 'POST', {
       name, startsAt: new Date(startsAt).toISOString(), endsAt: new Date(startsAt + 60 * minute).toISOString(), coachId: null, capacity,
-      notes: null, kind: 'class', programIds: [program.id], tagIds: [] })).data;
+      notes: null, programIds: [program.id], tagIds: [] })).data;
     const tag = randomBytes(2).toString('hex'), soon = await create(`Join check-in ${tag}`, start, 10);
     if (midnight.zone) {
       expect(localDate(start, midnight.zone), 'The class starting soon crosses the gym’s local midnight').not.toBe(localDate(Date.now(), midnight.zone));

@@ -29,7 +29,7 @@ export function coachingAggregate(tx: Transaction, gymId: string, buckets: reado
         exists (select 1 from ${classCoverRequests} r where r.gym_id = ${gymId}::uuid and r.session_id = s.id
           and r.status = 'covered' and r.covered_by = s.coach_id) as covered
       from ${classSessions} s
-      where s.gym_id = ${gymId}::uuid and s.status = 'scheduled' and s.kind = 'class' and s.coach_id is not null
+      where s.gym_id = ${gymId}::uuid and s.status = 'scheduled' and s.coach_id is not null
         and s.starts_at >= ${starts[0]!}::timestamptz
         and s.starts_at < ${sqlInstant(new Date(buckets.at(-1)!.endsAt))}::timestamptz
         and s.starts_at < ${sqlInstant(now)}::timestamptz

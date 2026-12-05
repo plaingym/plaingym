@@ -63,14 +63,15 @@ export async function expectRanklessSandbox(db: TestDatabase, flavour: DemoFlavo
   for (const row of rows.profiles) expect({ rank: row.rank, bio: row.bio }).toEqual(flavour.staff[row.displayName as keyof DemoFlavour['staff']]);
   expect(rows.profiles).toHaveLength(Object.keys(flavour.staff).length);
 
-  // Every class of the weekly schedule is there, in its track's program; the beginners' class in the fundamentals one.
+  // Every class of the weekly schedule is there, in its track's program; the beginners' class in the fundamentals one,
+  // and the open training session in none.
   expect(rows.templates).toHaveLength(flavour.templates.reduce((total, item) => total + item.weekdays.length, 0));
   expect(rows.templates.filter((row) => row.name === beginners.name)).toHaveLength(3);
   const programName = new Map(rows.programs.map((row) => [row.id, row.name]));
   for (const row of rows.templates) {
     const item = flavour.templates.find((template) => template.name === row.name)!;
     expect(rows.templatePrograms.filter((link) => link.templateId === row.id).map((link) => programName.get(link.programId)), row.name)
-      .toEqual([row.name === beginners.name ? beginners.program : flavour.programs[item.track]]);
+      .toEqual(item.programs?.length === 0 ? [] : [row.name === beginners.name ? beginners.program : flavour.programs[item.track]]);
   }
   await expectBeginnersAttendance(db, gymId, beginners.name);
   expect(rows.sessions.filter((row) => row.status === 'cancelled').map((row) => row.name)).toEqual([flavour.cancelledClass]);

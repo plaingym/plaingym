@@ -9,7 +9,7 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { createRegistries } from '../../lib/registries.js';
 import { SessionCountsProvider, type SessionCounts } from '../../lib/session-summary.js';
-import { Button } from '../../components/ui/button.js';
+import { Button, nameWrapClass } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
@@ -19,6 +19,8 @@ import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
 
 export const text = (key: string) => t('schedule/schedule:' + key);
+/** A tag badge shrinks and wraps like a name, so a long tag never widens a narrow week-view cell or the dialog. */
+export const tagBadgeClass = 'shrink ' + nameWrapClass;
 export interface ScheduleOptions { timezone: string; programs: { id: string; name: string }[]; coaches: { id: string; name: string }[] }
 export function check(response: Response) {
   if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'error');
@@ -258,7 +260,8 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       <div><dt className="text-sm text-muted-foreground">{text('when')}</dt><dd className="font-medium">{when}</dd>
         <dd>{sessionTimes(session, options.timezone)} · {options.timezone}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('status')}</dt><dd className="flex flex-wrap gap-2 pt-1">
-        <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge><Badge tone="muted">{text(session.kind)}</Badge>
+        <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge>
+        {tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => <Badge key={tag.id} tone="muted" className={tagBadgeClass}>{tag.name}</Badge>)}
         {cover && <Badge tone="warning">{text('needsCover')}</Badge>}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd>{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('capacity')}</dt><dd>{session.capacity ?? text('unlimited')}</dd></div>
@@ -351,7 +354,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       const taken = (instant: string) => siblings.some((other) => other.id !== session.id && other.templateId === session.templateId && Date.parse(other.startsAt) === Date.parse(instant));
       if (moved && session.templateId && taken(startsAt)) { setNotice(text('occupied')); return; }
       const body = updateClassSessionRequestSchema.parse({ name: value('name'), startsAt, endsAt, coachId: value('coachId') || null,
-        capacity: value('capacity') ? Number(value('capacity')) : null, notes: session.notes, kind: value('kind') || 'class',
+        capacity: value('capacity') ? Number(value('capacity')) : null, notes: session.notes,
         programIds, tagIds: form.getAll('tagIds').map(String), revision: session.revision });
       const params = { path: { id: session.id } };
       const result = await api.PUT('/api/schedule/sessions/{id}', { params, body });
@@ -379,7 +382,6 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
         {options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
         <CoachHint id={coachHintId} coaches={options.coaches}/></div>
       <Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''}/></Field>
-      <Field label={text('kind')}><Select name="kind" defaultValue={session.kind}><option value="class">{text('class')}</option><option value="open_mat">{text('open_mat')}</option></Select></Field>
       <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds}/>
       <Checkboxes legend={text('tags')} name="tagIds" items={tags} checked={session.tagIds}/>
     </fieldset>

@@ -59,7 +59,9 @@ beforeAll(async () => {
   await factory('programs', gymA, { name: 'Retired program', active: false });
   const monday = await factory('classTemplates', gymA, { name: 'Morning basics', weekday: 1, localStartTime: '06:30', durationMinutes: 60, coachId: coach.id });
   await factory('classTemplatePrograms', gymA, { templateId: monday.id, programId: fundamentals.id });
-  await factory('classTemplates', gymA, { name: 'Sunday open mat', weekday: 0, localStartTime: '10:00', durationMinutes: 90, kind: 'open_mat', coachId: hidden.id });
+  const sunday = await factory('classTemplates', gymA, { name: 'Sunday open mat', weekday: 0, localStartTime: '10:00', durationMinutes: 90, coachId: hidden.id });
+  const openTag = await factory('classTags', gymA, { name: 'Open training' }), giTag = await factory('classTags', gymA, { name: 'Gi' });
+  for (const tag of [openTag, giTag]) await factory('classTemplateTags', gymA, { templateId: sunday.id, tagId: tag.id });
   const taxed = await factory('plans', gymA, { name: 'Unlimited', amountCents: 12_000, interval: 'monthly', signupFeeCents: 5000 });
   const tax = await factory('taxRates', gymA, { name: 'Sales tax', rateMillionths: 50_000 });
   await factory('planTaxRates', gymA, { planId: taxed.id, taxRateId: tax.id });
@@ -278,7 +280,10 @@ describe('the pages', () => {
     expect(programs).not.toContain('Retired program');
     const schedule = (await html('/schedule')).body;
     expect(schedule.indexOf('Monday')).toBeLessThan(schedule.indexOf('Sunday'));
-    expect(schedule).toContain('10:00 AM–11:30 AM'); expect(schedule).toContain('Open training');
+    expect(schedule).toContain('10:00 AM–11:30 AM');
+    // A class shows its tags, in name order, where it once showed a type label.
+    expect(schedule).toMatch(/Sunday open mat<span[^>]*>Gi<\/span><span[^>]*>Open training<\/span>/);
+    expect(schedule).not.toMatch(/Morning basics<span/);
     expect(schedule).toContain('With Coach Public'); expect(schedule).not.toContain('Coach Hidden');
     expect(schedule).toContain('America/Vancouver');
   });
@@ -736,7 +741,7 @@ describe('follow-ups', () => {
       const template = await factory('classTemplates', gymA, { name: 'Evening kids', weekday: 4, localStartTime: '18:00', durationMinutes: 60 });
       const cancelled = at('2026-11-05', '18:00');
       await factory('classSessions', gymA, { name: 'Evening kids', templateId: template.id, status: 'cancelled', occurrenceStartsAt: cancelled.startsAt, ...cancelled });
-      await factory('classSessions', gymA, { name: 'Guest seminar', templateId: null, occurrenceStartsAt: null, coachId: ids.coach, kind: 'open_mat', ...at('2026-11-07', '10:00', 120) });
+      await factory('classSessions', gymA, { name: 'Guest seminar', templateId: null, occurrenceStartsAt: null, coachId: ids.coach, ...at('2026-11-07', '10:00', 120) });
       await factory('classSessions', gymA, { name: 'Moved basics', templateId: template.id, occurrenceStartsAt: local('2026-11-04', '18:00'), ...at('2026-11-04', '19:30') });
       const regular = await factory('classTemplates', gymA, { name: 'Wednesday basics', weekday: 3, localStartTime: '09:30', durationMinutes: 60 });
       const onTime = at('2026-11-04', '09:30');

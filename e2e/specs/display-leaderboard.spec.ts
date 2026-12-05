@@ -53,7 +53,7 @@ async function fillBoard(owner: Client, program: Program) {
       const startsAt = ahead + index * day;
       classes.push((await planner.json<{ data: RecordId }>('/api/schedule/sessions', 'POST', { name: `Wallboard class ${index + 1}`,
         startsAt: new Date(startsAt).toISOString(), endsAt: new Date(startsAt + 3_600_000).toISOString(), coachId: null, capacity: 20,
-        notes: null, kind: 'class', programIds: [program.id], tagIds: [] })).data);
+        notes: null, programIds: [program.id], tagIds: [] })).data);
     }
     // One member after another within a member; the members side by side. A failure waits for the others, so `undo` sees every visit.
     const filled = await Promise.allSettled(names.map(async (firstName, place) => {

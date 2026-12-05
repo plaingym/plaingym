@@ -20,8 +20,7 @@ template originally scheduled, which never changes afterwards. One-off sessions
 have none; sessions detached by deleting their template keep theirs. The unique `(gym_id, template_id, occurrence_starts_at)` constraint
 protects retries, and an occurrence's local date counts as generated whatever
 its session's current start, so existing local dates are preserved when a
-template's start time changes. Program and tag mappings and the kind (`class` or
-`open_mat`) are copied to sessions;
+template's start time changes. Program and tag mappings are copied to sessions;
 subsequent template edits affect only dates that have not been materialized,
 except a capacity change, which also updates the template's upcoming scheduled
 and cancelled sessions that still have its previous capacity (one

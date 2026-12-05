@@ -4,7 +4,7 @@ import { onApiError } from '../../lib/api.js';
 import { attendanceClient } from './client.js';
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const entry = (n: number) => ({ id: id(n), memberId: id(1), sessionId: id(2), programId: null,
-  source: 'coach', kind: 'class', occurredAt: '2026-10-22T12:00:00Z', createdAt: '2026-10-22T12:00:00Z' });
+  source: 'coach', occurredAt: '2026-10-22T12:00:00Z', createdAt: '2026-10-22T12:00:00Z' });
 afterEach(() => vi.unstubAllGlobals());
 describe('attendance HTTP client', () => {
   it('validates the undo ID, posts with the session, and validates the deleted attendance', async () => {

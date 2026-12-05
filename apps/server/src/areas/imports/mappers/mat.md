@@ -8,9 +8,10 @@ Each CSV row is one record:
   `subRank`). `subRank` is a count of sub-ranks reached (`0` = none) or the name or
   ID of one of the rank's sub-ranks.
 * **Attendance:** `occurredAt`, with an optional `program`. A visit is open mat when
-  `program` or one of its `classTags` reads "open mat" (in any case or spacing);
-  otherwise it is a class. Other class tags are ignored: session-less attendance has
-  no tags. An unknown "Open Mat" program only sets the kind.
+  `program` or one of its `classTags` reads "open mat" (in any case or spacing); it
+  is then imported without a program, so it counts toward no program's promotion
+  criteria. Other class tags are ignored: session-less attendance has no tags. An
+  unknown "Open Mat" program needs no matching program.
 
 A row with both a rank and an attendance date, or with neither, is an error.
 

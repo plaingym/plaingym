@@ -15,7 +15,6 @@ const projection = {
   id: gyms.id, name: gyms.name, slug: gyms.slug, timezone: gyms.timezone, address: gyms.address, branding: gyms.branding,
   websiteEnabled: gyms.websiteEnabled, existingSiteUrl: gyms.existingSiteUrl, currency: gyms.currency,
   bookingWindowDays: gyms.bookingWindowDays, cancellationCutoffMinutes: gyms.cancellationCutoffMinutes,
-  openMatCountsAsClass: gyms.openMatCountsAsClass,
   billingEnabled: gyms.billingEnabled, memberEmailsEnabled: gyms.memberEmailsEnabled, memberSmsEnabled: gyms.memberSmsEnabled, smsDailyCap: gyms.smsDailyCap,
   bankDebitsEnabled: gyms.bankDebitsEnabled,
   retryDays: gyms.retryDays, dropInChargeTypeId: gyms.dropInChargeTypeId,
@@ -145,7 +144,7 @@ export function createGymSettingsAccessor(options: Parameters<typeof createSetti
       memberSmsEnabled: value.memberSmsEnabled, smsDailyCap: value.smsDailyCap, country: value.address.country ?? null,
       billingEnabled: value.billingEnabled, memberEmailsEnabled: value.memberEmailsEnabled, websiteEnabled: value.websiteEnabled,
       bookingWindowDays: value.bookingWindowDays, cancellationCutoffMinutes: value.cancellationCutoffMinutes,
-      openMatCountsAsClass: value.openMatCountsAsClass, privateLessonsEnabled, revision: value.revision };
+      privateLessonsEnabled, revision: value.revision };
   } };
 }
 export const gymSettingsAccessor = createGymSettingsAccessor();

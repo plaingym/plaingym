@@ -29,6 +29,10 @@ including its name, position, color, sub-ranks and criterion targets.
 Eligibility uses active, non-anonymized members. Attendance and elapsed time start
 at the most recent promotion in the selected program, or the member's creation
 time before their first promotion. Each sub-rank promotion resets those counters.
+`classes-since-promotion` counts the visits attributed to the program: through the
+visit's own program or its session's program links. Open training without a
+program counts toward none; a gym that wants it counted links its open training
+session to the program.
 Staff may record a coach's promotion decision independently of eligibility targets.
 History records both the rank and program's shared rank system.
 

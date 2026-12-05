@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ClassSession } from '@plaingym/shared/contracts';
+import type { ClassSession, ClassTag } from '@plaingym/shared/contracts';
 import { cn } from '../../lib/utils.js';
 import { nameWrapClass, nameWrapMarker } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/table.js';
 import { calendarDate, shiftDate } from './calendar.js';
-import { sessionTimes, text, type ScheduleOptions } from './session.js';
+import { sessionTimes, tagBadgeClass, text, type ScheduleOptions } from './session.js';
 import { WeekLayout } from './week-layout.js';
 
 export { dayLabel, useWideScreen } from './week-layout.js';
 
-interface ViewProps { week: string; today: string; sessions: readonly ClassSession[]; options: ScheduleOptions; onOpen: (session: ClassSession) => void }
+interface ViewProps {
+  week: string; today: string; sessions: readonly ClassSession[]; options: ScheduleOptions; onOpen: (session: ClassSession) => void;
+  /** The gym's class tags; a session shows its own as badges. */
+  tags?: readonly ClassTag[];
+}
+/** The names of a session's tags, in the order of the gym's tag list. */
+export function sessionTagNames(session: Pick<ClassSession, 'tagIds'>, tags: readonly ClassTag[]): string[] {
+  return tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => tag.name);
+}
 function days({ week, sessions, options }: ViewProps) {
   return Array.from({ length: 7 }, (_, day) => shiftDate(week, day)).map((date) => ({ date,
     items: sessions.filter((session) => calendarDate(new Date(session.startsAt), options.timezone) === date)
       .sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt)) }));
 }
-function SessionButton({ session, options, onOpen, compact = false }: { session: ClassSession; options: ScheduleOptions; onOpen: (session: ClassSession) => void; compact?: boolean }) {
+function SessionButton({ session, options, onOpen, tags = [], compact = false }: { session: ClassSession; options: ScheduleOptions;
+  onOpen: (session: ClassSession) => void; tags?: readonly ClassTag[] | undefined; compact?: boolean }) {
   const coach = options.coaches.find((entry) => entry.id === session.coachId)?.name;
   const cancelled = session.status === 'cancelled';
   return <button type="button" {...nameWrapMarker} onClick={() => onOpen(session)}
@@ -26,13 +35,13 @@ function SessionButton({ session, options, onOpen, compact = false }: { session:
     {coach && !compact && <span className="text-sm text-muted-foreground">{coach}</span>}
     <span className="flex flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'}>{text(session.status)}</Badge>
       {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning">{text('needsCover')}</Badge>}
-      {session.kind === 'open_mat' && <Badge tone="muted">{text('open_mat')}</Badge>}</span>
+      {sessionTagNames(session, tags).map((name) => <Badge key={name} tone="muted" className={tagBadgeClass}>{name}</Badge>)}</span>
   </button>;
 }
 function ScheduleLayout({ wide, ...props }: ViewProps & { wide: boolean }) {
   return <WeekLayout days={days(props)} today={props.today} wide={wide}
     itemKey={session => session.id}
-    renderItem={(session, compact) => <SessionButton session={session} options={props.options} onOpen={props.onOpen} compact={compact} />}
+    renderItem={(session, compact) => <SessionButton session={session} options={props.options} onOpen={props.onOpen} tags={props.tags} compact={compact} />}
     agendaLabel={text('agenda')} todayLabel={text('today')} emptyDayLabel={wide ? undefined : text('noSessionsDay')} />;
 }
 /** The phone layout: one list of the week, day by day. */

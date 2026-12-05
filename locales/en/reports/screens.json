@@ -83,6 +83,6 @@
   "coachingOwnChart": "Classes you taught per month",
   "coachingTable": "Coaching data",
   "coachingOwnTable": "Your coaching data",
-  "coachingHelp": "A class counts once it has started, unless it was cancelled; open training sessions are left out. Each class counts for its current coach. Covers are classes the coach took over while another coach's cover request was open.",
+  "coachingHelp": "A class counts once it has started, unless it was cancelled; open training counts too when it has a coach. Each class counts for its current coach. Covers are classes the coach took over while another coach's cover request was open.",
   "noStaffProfile": "Your login has no staff profile, so there are no classes to count. Ask an owner to add one in Staff."
 }

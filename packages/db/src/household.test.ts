@@ -121,7 +121,6 @@ it('keeps every bounded read inside the grant, whatever IDs the caller names', a
     expect(await queries.booking(own.booking, member.id)).toEqual([]);
     expect((await queries.attendancePage({}, page)).total).toBe(2);
     expect(await queries.attendanceCount({})).toBe(2);
-    expect(await queries.attendanceCount({ kind: 'open_mat' })).toBe(0);
     const [promotion] = await queries.rankHistory(child.id);
     expect(promotion).toBeDefined();
     expect(promotion).not.toHaveProperty('notes');

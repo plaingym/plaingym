@@ -22,7 +22,7 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
     event.preventDefault(); const form = new FormData(event.currentTarget);
     const value = (key: string) => String(form.get(key) ?? '');
     const common = { name: value('name'), coachId: value('coachId') || null, capacity: value('capacity') ? Number(value('capacity')) : null,
-      notes: value('notes') || null, kind: value('kind') || 'class', programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String) };
+      notes: value('notes') || null, programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String) };
     const weekdays = form.getAll('weekdays').map(Number);
     if (!common.programIds.length) { setNotice(text('programRequired')); return; }
     if (!standalone && !template && !weekdays.length) { setNotice(text('weekdayRequired')); return; }
@@ -77,7 +77,6 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
         <div className="grid min-w-0 gap-2"><Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={template?.capacity ?? ''}
           aria-describedby={editingWeekly ? capacityHelpId : undefined}/></Field>
           {editingWeekly && <p id={capacityHelpId} className="text-sm text-muted-foreground">{text('templateCapacityHelp')}</p>}</div>
-        <Field label={text('kind')}><Select name="kind" defaultValue={template?.kind ?? 'class'}><option value="class">{text('class')}</option><option value="open_mat">{text('open_mat')}</option></Select></Field>
         <Checkboxes legend={text('programs')} name="programIds" items={options.programs} {...(template ? { checked: template.programIds } : {})}/>
         <Checkboxes legend={text('tags')} name="tagIds" items={tags} {...(template ? { checked: template.tagIds } : {})}/>
         <div className="sm:col-span-2"><Field label={text('notes')}><Textarea name="notes" defaultValue={template?.notes ?? ''}/></Field></div>

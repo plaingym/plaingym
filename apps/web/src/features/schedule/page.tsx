@@ -140,8 +140,8 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
           ? <EmptyState title={text(filtered ? 'emptyFiltered' : 'empty')} description={text(manage && !filtered ? 'emptyHelp' : 'emptyOtherWeek')}
             action={filtered ? <Button variant="outline" onClick={() => { setProgramId(''); setTagId(''); setCoachId(''); }}>{text('clearFilters')}</Button>
               : manage ? <Button onClick={() => setEditor('new')}>{text('newTemplate')}</Button> : undefined}/>
-          : view === 'week' ? <WeekView week={week} today={today} sessions={sessions} options={options} onOpen={setSelected}/>
-          : <AgendaView week={week} today={today} sessions={sessions} options={options} onOpen={setSelected}/>}
+          : view === 'week' ? <WeekView week={week} today={today} sessions={sessions} options={options} tags={tags} onOpen={setSelected}/>
+          : <AgendaView week={week} today={today} sessions={sessions} options={options} tags={tags} onOpen={setSelected}/>}
       </PageSection>
       {selected && <Dialog title={selected.name} description={dayLabel(calendarDate(new Date(selected.startsAt), options.timezone))} closeLabel={text('closeDialog')} size="wide" onClose={() => { dropSessionLink(); setSelected(undefined); }}>
         <SessionDetail key={selected.id} session={selected} options={options} roles={roles} enabledModules={enabledModules} tags={tags} siblings={sessions}

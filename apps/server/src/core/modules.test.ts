@@ -42,7 +42,7 @@ it('answers a private lessons route only while the gym has private lessons on', 
 it('reads each job gym settings at execution time, including after a module toggle', async () => {
   const gymA = uuidv7(), gymB = uuidv7(), ran: string[] = [];
   const base = { timezone: 'UTC', currency: 'USD', revision: 1, billingEnabled: false, memberEmailsEnabled: false,
-    websiteEnabled: false, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false };
+    websiteEnabled: false, bookingWindowDays: 14, cancellationCutoffMinutes: 60 };
   const settings = new FakeGymSettingsAccessor([{ ...base, gymId: gymA, websiteEnabled: true }, { ...base, gymId: gymB }]);
   const worker = new FakeJobs(clock);
   const registry = createServerRegistry({ modules: [{ ...websiteModule, jobs: [{ id: 'website.refresh',
