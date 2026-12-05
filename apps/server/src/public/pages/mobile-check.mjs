@@ -56,9 +56,15 @@ try {
     await page.goto(base + '/trial'); await check(page, width + '-trial');
     expect(await page.locator('button[type=submit]').evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(154, 154, 0)');
     await fill(page); await page.locator('button[type=submit]').click(); await page.waitForURL('**/trial/received'); await check(page, width + '-trial-received');
-    await page.goto(base + '/drop-in'); await fill(page); await page.locator('[name=waiver-0-name]').fill('New Visitor'); await page.locator('[name=waiver-0-consent]').check();
-    await page.locator('button[type=submit]').click(); await expect(page.locator('#feedback')).toContainText('draw or choose');
-    const canvas = page.locator('canvas'), bounds = await canvas.boundingBox();
+    await page.goto(base + '/trial'); await page.locator('button[type=submit]').click(); await expect(page.locator('#feedback')).toContainText('Check these fields');
+    await expect(page.locator('[name=firstName]')).toBeFocused(); await check(page, width + '-trial-errors');
+    await page.goto(base + '/drop-in'); await fill(page); await page.locator('[name=email]').fill('not-an-address');
+    await page.locator('[name=waiver-0-name]').fill('New Visitor'); await page.locator('[name=waiver-0-consent]').check();
+    await page.locator('button[type=submit]').click(); await expect(page.locator('#feedback')).toContainText('Check these fields');
+    await expect(page.locator('[name=email]')).toBeFocused(); await expect(page.locator('#email-error')).toContainText('email address');
+    await expect(page.locator('#waiver-0-image-error')).toContainText('Draw your signature'); await check(page, width + '-drop-in-errors');
+    await page.locator('[name=email]').fill('new@example.invalid');
+    const canvas = page.locator('canvas'); await canvas.scrollIntoViewIfNeeded(); const bounds = await canvas.boundingBox();
     await page.mouse.move(bounds.x + 25, bounds.y + 35); await page.mouse.down(); await page.mouse.move(bounds.x + bounds.width - 25, bounds.y + 90, { steps: 12 }); await page.mouse.up();
     await check(page, width + '-drop-in');
     await page.locator('button[type=submit]').click(); await page.waitForURL('**/drop-in/received'); await check(page, width + '-drop-in-received');

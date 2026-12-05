@@ -893,7 +893,7 @@ describe('public join pages through the production registrations', () => {
     const f = await fixture(), page = await f.get(`/join?plan=${f.plan.id}&members=1`), html = await page.text();
     expect(page.status).toBe(200);
     expect(html).toContain('data-join-form');
-    expect(html).toContain('>Country code<');
+    expect(html).toContain('>Country code (optional)<');
     expect(html).toContain('>Choose a country<');
     expect(html).not.toMatch(/\b(shell|public|waivers)\/[a-z-]+:[A-Za-z]/);
     const form = nativeForm(f, f.plan.id, 'labels@example.invalid'); form.set('contactName', 'x'.repeat(201));
@@ -901,7 +901,7 @@ describe('public join pages through the production registrations', () => {
     const redisplay = await refused.text();
     expect(refused.status).toBe(400);
     expect(redisplay).toContain('data-join-form');
-    expect(redisplay).toContain('>Country code<');
+    expect(redisplay).toContain('>Country code (optional)<');
     expect(redisplay).not.toMatch(/\b(shell|public|waivers)\/[a-z-]+:[A-Za-z]/);
   });
   it('keeps native join drafts and identifies missing signatures and consent without saving a household', async () => {
@@ -933,7 +933,7 @@ describe('public join pages through the production registrations', () => {
     ['missing signer', 'waiver-0-0-name', '', 'Check Person 1: Signer full name.'],
     ['long signer', 'waiver-0-0-name', 'x'.repeat(201), 'Check Person 1: Signer full name.'],
     ['long contact', 'contactName', 'x'.repeat(201), 'Check Contact or parent/guardian name.'],
-    ['long phone', 'phone', 'x'.repeat(101), 'Check Phone (optional).'],
+    ['long phone', 'phone', 'x'.repeat(101), 'Check Phone.'],
     ['long first name', 'member-0-firstName', 'x'.repeat(201), 'Check Person 1: First name.'],
     ['long last name', 'member-0-lastName', 'x'.repeat(201), 'Check Person 1: Last name.'],
     ['long guardian relationship', 'waiver-0-0-relationship', 'x'.repeat(101), 'Relationship to participant'],
@@ -1408,6 +1408,20 @@ describe('public join pages through the production registrations', () => {
     expect(state.members.find(m => m.id === f.existing.id)).toMatchObject({ status: 'active', revision: 1 });
     expect(await f.joined()).toHaveLength(3);
     expect(JSON.stringify(state.audits.filter(a => a.action.startsWith('public.join')))).not.toContain('@example.invalid');
+  });
+
+  it('names the fields a refused join admission got wrong, from its schema and from its service alike', async () => {
+    const f = await fixture(), before = (await f.rows()).homes.length;
+    const signatures = f.templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64, signer: { kind: 'self', name: 'Visitor' } }));
+    const fields = async (email: string, member = adult()) => {
+      const reply = await f.post('/join/signatures', { planId: f.plan.id, contact: { name: 'Pat Payer', email }, honeypot: '', members: [{ member, signatures }] });
+      expect(reply.status).toBe(400);
+      return (await reply.json() as { error: { details?: { fields: string[] } } }).error.details?.fields;
+    };
+    expect(await fields('pat@example')).toEqual(['contact.email']);
+    // The service's own: a child may not sign for themselves, so each signer is named.
+    expect(await fields('pat@example.invalid', { ...adult(), dateOfBirth: '2020-01-02' })).toEqual(signatures.map((_signature, j) => `members.0.signatures.${j}.signer`));
+    expect((await f.rows()).homes).toHaveLength(before);
   });
 
   it('rejects bots, unavailable billing and stale documents before creating any household or Checkout session', async () => {

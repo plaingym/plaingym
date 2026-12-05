@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { phoneScript, refusalScript } from './browser.js';
+import { fieldScript, phoneScript, refusalScript } from './browser.js';
 import { joinPollIntervalMs, joinPollLimit } from './join.browser.js';
 import { timeClasses } from './privates.page.js';
 
@@ -63,7 +63,9 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
       }));
     } catch { if (current === loading) say(times, 'timesFailed'); }
   }
-  lessonType.addEventListener('change', loadTimes); date.addEventListener('change', loadTimes);
+  // Other times are other choices, so a mark on the old ones goes with them.
+  const reload = () => { unmark('slot'); loadTimes(); };
+  lessonType.addEventListener('change', reload); date.addEventListener('change', reload);
   loadTimes();
 
   const images = new Map();
@@ -92,6 +94,7 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
   let cached, request;
   ${refusalScript}
   ${phoneScript}
+  ${fieldScript}
   const reasons = { time_taken: 'timeTaken', time_unavailable: 'timeUnavailable', members_only: 'membersOnly', waivers_required: 'waiversRequired',
     payment_mode: 'paymentMode', checkout_unavailable: 'checkoutUnavailable' };
   async function post(path, body) {
@@ -101,11 +104,11 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
       const reason = (await response.clone().json().catch(() => null))?.error?.details?.reason?.[0];
       if (reasons[reason]) throw new Error(reasons[reason]);
     }
-    throw new Error(await refusal(response));
+    throw await refused(await refusal(response), response);
   }
   form.addEventListener('submit', async event => {
-    event.preventDefault(); if (!form.reportValidity()) return;
-    if (submit.disabled) return;
+    event.preventDefault();
+    if (submit.disabled || !checkFields()) return;
     submit.disabled = true; feedback.textContent = message('busy');
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
@@ -126,9 +129,6 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
         const signers = waiverFields.map((_waiver, i) => value('waiver-' + i + '-kind') === 'guardian'
           ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
           : { kind: 'self', name: value('waiver-' + i + '-name') });
-        // A blank name or guardian relationship would be refused by the contract with the generic message: name the
-        // signer fields instead, before anything is posted.
-        if (signers.some(signer => !signer.name.trim() || (signer.kind === 'guardian' && !signer.relationship.trim()))) throw new Error('signerRefused');
         // The signers go with the admission so a refused one leaves nothing behind; the key leaves them out, so
         // correcting only a signer reuses the admission already made.
         const admission = { ...common, honeypot: value('website'), signatures }, key = JSON.stringify(admission);
@@ -141,8 +141,7 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
       const result = (await post('/api/public/privates/bookings', { requestId: request.id, ...booking })).data;
       window.location.assign(result.checkoutUrl || '/privates/return');
     } catch (error) {
-      const key = error instanceof Error ? error.message : 'failed';
-      feedback.textContent = message(key) || message('failed');
+      const key = showFailure(error);
       if (key === 'conflict') cached = undefined;
       // A Checkout that couldn't start released the hold, so a retry is a new booking, not a replay of the released one.
       if (key === 'checkoutUnavailable') request = undefined;

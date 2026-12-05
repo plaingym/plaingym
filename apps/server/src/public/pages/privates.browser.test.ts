@@ -105,21 +105,6 @@ describe('the private lesson booking script', () => {
     expect(page.feedback.textContent).toBe('signerRefused');
   });
 
-  it.each([
-    ['an empty guardian relationship', 'waiver-1-relationship', '', 'Mother'],
-    ['a signer name of only spaces', 'waiver-1-name', ' ', 'Parent'],
-  ])('names the signer fields for %s, and books once it is filled in', async (_case, field, blank, corrected) => {
-    const values: Record<string, string> = { ...visitor, [field]: blank };
-    const page = load(values, path => ({ status: 200, body: path === '/drop-in/signatures' ? images : booked }));
-    await page.submit();
-    expect(page.feedback.textContent).toBe('signerRefused');
-    expect(page.posts).toEqual([]);
-    values[field] = corrected;
-    await page.submit();
-    expect(page.posts.map(post => post.path)).toEqual(['/drop-in/signatures', '/api/public/privates/bookings']);
-    expect(waiverSigners(page.posts[1]!)).toEqual(signers);
-  });
-
   it('names the guardian rule when the booking refuses a signer, and keeps the admission it has', async () => {
     const page = load(visitor, path => path === '/drop-in/signatures' ? { status: 200, body: images }
       : { status: 400, body: { error: { code: 'invalid_request', message: 'A guardian must sign for this member' } } });

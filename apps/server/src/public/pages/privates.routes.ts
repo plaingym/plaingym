@@ -18,6 +18,7 @@ import {
 } from './privates.js';
 import { privatesPage, privatesStatusPage, type PrivatesStatusState } from './privates.page.js';
 import { privatesBrowserScript } from './privates.browser.js';
+import { namesRefusedFields } from './refused-fields.js';
 import { createContextTranslator } from '../../core/language.js';
 import { languageChoices, visitorLanguage } from '../language.page.js';
 
@@ -70,9 +71,11 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
   async function page(ctx: Context<RequestEnvironment>, state: PrivatesStatusState, view?: PublicPrivateView | null, status: 200 | 404 | 409 = 200,
     extra: { outcome?: Parameters<typeof privatesStatusPage>[0]['outcome']; action?: string } = {}) {
     const gym = await options().service.branding(gymOf(ctx));
-    // The release step's answer can't be opened again by its address: its language links go to the page that can.
+    // The release step's answer can't be opened again by its address: its language links go to the page that can. No
+    // address shows a cancellation's outcome again, so that answer has no switcher.
     const shownAt = ctx.req.method === 'POST' && ctx.req.path === '/privates/release' ? '/privates/released' : undefined;
-    return ctx.html(privatesStatusPage({ gym, t: t(), languages: languageChoices(ctx, shownAt), state, view: view ?? undefined, ...extra }), status);
+    const languages = state === 'cancelDone' ? undefined : languageChoices(ctx, shownAt);
+    return ctx.html(privatesStatusPage({ gym, t: t(), languages, state, view: view ?? undefined, ...extra }), status);
   }
   /** The visitor's own booking as its return page shows it. */
   const stateOf = (view: PublicPrivateView | null): PrivatesStatusState => !view ? 'missing'
@@ -96,7 +99,7 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
     protect(route({ ...contracts.openTimes, middleware: [reads], request: { query: contracts.openTimes.query },
       responses: json(contracts.openTimes.response) }, async ctx =>
       ctx.json(contracts.openTimes.response.parse({ data: await options().service.openTimes(gymOf(ctx), ctx.req.valid('query')) }), 200))),
-    protect(route({ ...contracts.book, middleware: [budget, bounded],
+    protect(route({ ...contracts.book, middleware: [budget, bounded, namesRefusedFields(contracts.book.body)],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.book.body } } } },
       responses: { ...json(contracts.book.response, 201), ...json(contracts.book.response) } }, async ctx => {
       const context = ctx.get('context'), gymId = gymOf(ctx), visitors = options().visitors;

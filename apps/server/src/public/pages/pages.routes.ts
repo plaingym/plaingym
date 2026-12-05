@@ -16,6 +16,7 @@ import { readSharedStylesheet } from '../links/assets.js';
 import { checkSigners, createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
 import { intakePage, privatesOn, publicPageDirectives, themeCss } from './page.js';
 import { publicBrowserScript } from './browser.js';
+import { namesRefusedFields } from './refused-fields.js';
 import { configureDropInCleanup } from './pages.jobs.js';
 import { createContextTranslator } from '../../core/language.js';
 import { languageChoices, visitorLanguage } from '../language.page.js';
@@ -67,14 +68,14 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     route({ ...contracts.config, responses: json(contracts.config.response) }, async ctx => ctx.json(await options().service.config(ctx.get('context').gym.gymId), 200)),
     route({ ...contracts.waivers, request: { query: paginationSchema }, responses: json(contracts.waivers.response) }, async ctx =>
       ctx.json(await options().service.templates(ctx.get('context').gym.gymId, ctx.req.valid('query')), 200)),
-    route({ ...contracts.trial, middleware: [budget, bounded], request: { body: { required: true, content: { 'application/json': { schema: contracts.trial.body } } } }, responses: json(contracts.trial.response) }, async ctx => {
+    route({ ...contracts.trial, middleware: [budget, bounded, namesRefusedFields(contracts.trial.body)], request: { body: { required: true, content: { 'application/json': { schema: contracts.trial.body } } } }, responses: json(contracts.trial.response) }, async ctx => {
       const context = ctx.get('context');
       return ctx.json(await intake(ctx, () => options().service.trial(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.requestId, visitorLanguage(ctx))), 200);
     }),
-    route({ ...contracts.dropIn, middleware: [budget, bounded], request: { body: { required: true, content: { 'application/json': { schema: contracts.dropIn.body } } } }, responses: json(contracts.dropIn.response) }, async ctx => {
+    route({ ...contracts.dropIn, middleware: [budget, bounded, namesRefusedFields(contracts.dropIn.body)], request: { body: { required: true, content: { 'application/json': { schema: contracts.dropIn.body } } } }, responses: json(contracts.dropIn.response) }, async ctx => {
       const context = ctx.get('context'); return ctx.json(await options().service.dropIn(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.clientIp ?? 'unknown', context.requestId), 200);
     }),
-    route({ ...contracts.dropInAdmission, middleware: [admissionBudget, bounded],
+    route({ ...contracts.dropInAdmission, middleware: [admissionBudget, bounded, namesRefusedFields(contracts.dropInAdmission.body)],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.dropInAdmission.body } } } },
       responses: json(contracts.dropInAdmission.response) }, async ctx => {
       const context = ctx.get('context'); return ctx.json(await intake(ctx, () => options().service.admit(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, visitorLanguage(ctx))), 200);

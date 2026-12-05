@@ -333,6 +333,28 @@ describe('core public pages through the production registrations', () => {
     const ordinary = { ...named, contact: { ...named.contact, name: 'Ana O\'Neil-Lefèvre' }, member: { ...named.member, firstName: 'Ana Sofía', lastName: 'O\'Neil-Lefèvre' } };
     expect((await f.post('/api/public/trial', ordinary)).status).toBe(200);
   });
+  it('names the fields of a refused post in details.fields, never the hidden one, and keeps its message', async () => {
+    const f = await fixture(), admitted = await f.admit(), before = (await f.rows()).members.length;
+    const refused = async (path: string, input: unknown) => {
+      const reply = await f.post(path, input);
+      expect(reply.status).toBe(400);
+      return (await reply.json() as { error: { code: string; message: string; details?: { fields: string[] } } }).error;
+    };
+    const input = body('fields@example.invalid');
+    const typed = await refused('/api/public/trial', { ...input, contact: { ...input.contact, email: 'visitor@example' }, member: { ...input.member, firstName: ' ' } });
+    expect(typed).toMatchObject({ code: 'invalid_request', message: 'The request is invalid.' });
+    expect([...typed.details!.fields].sort()).toEqual(['contact.email', 'member.firstName']);
+    expect((await refused('/api/public/trial', { ...input, member: { ...input.member, dateOfBirth: '2099-01-01' } })).details).toEqual({ fields: ['member.dateOfBirth'] });
+    expect((await refused('/api/public/trial', { ...input, honeypot: 'filled' })).details).toBeUndefined();
+    const self = { kind: 'self', name: 'New Visitor' };
+    const minor = { ...f.admission({ ...input, member: { ...input.member, dateOfBirth: '2020-01-02' } }), signers: [self, self] };
+    expect((await refused('/drop-in/signatures', minor)).details).toEqual({ fields: ['signers.0', 'signers.1'] });
+    const named = await refused('/drop-in/signatures', { ...f.admission(input), signers: [{ ...self, name: 'New\tVisitor' }, self] });
+    expect(named).toMatchObject({ message: 'Invalid signer', details: { fields: ['signers.0.name'] } });
+    const waivers = admitted.waivers.map((waiver, i) => i ? { ...waiver, signer: { kind: 'self', name: 'a'.repeat(201) } } : waiver);
+    expect((await refused('/api/public/drop-in', { ...admitted, waivers })).details).toEqual({ fields: ['waivers.1.signer.name'] });
+    expect((await f.rows()).members).toHaveLength(before);
+  });
   it('refuses a drop-in waiver signer with a control character or an overlong name or relationship, signing nothing', async () => {
     const f = await fixture(), admitted = await f.admit();
     const memberId = admitted.waivers[0]!.signatureImageKey.split('/')[2]!;
@@ -730,7 +752,7 @@ describe('the intake pages in another language', () => {
     expect(response.status).toBe(200);
     expect(html).toContain('<html lang="pt-BR"');
     expect(html).toContain(path === '/trial' ? portuguesePages.trial : portuguesePages['drop-in']);
-    expect(html).toContain('>Código do país<');
+    expect(html).toContain('>Código do país (opcional)<');
     expect(html).toContain('North &lt;Gym&gt;');
     expect(html).not.toMatch(/\b(shell|public|waivers)\/[a-z-]+:[A-Za-z]/);
     if (path === '/drop-in') expect(html).toContain('Participation');
@@ -789,7 +811,7 @@ describe('phone country choice on the intake pages', () => {
   it.each(['/trial', '/drop-in'])('labels the country choice in words on %s, with or without a gym country', async path => {
     for (const country of ['CA', undefined]) {
       const f = await fixture(false, country), html = await (await f.server.request(origin + path)).text();
-      expect(html).toContain('>Country code<');
+      expect(html).toContain('>Country code (optional)<');
       expect(html).toContain('>Choose a country<');
       expect(html).not.toMatch(/\b(shell|public|waivers)\/[a-z-]+:[A-Za-z]/);
       if (!country) expect(/<option value=""[^>]*>/.exec(html)?.[0]).toContain('selected');

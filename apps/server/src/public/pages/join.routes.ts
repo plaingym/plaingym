@@ -17,6 +17,7 @@ import { createJoinService, joinBodyBytes, type JoinOptions,
 import { joinContinuations, joinCookie, joinCookieLifetimeMs, type JoinContinuations } from './join.continuation.js';
 import { joinFormPage, joinPlansPage, joinStatusPage, type JoinPageState } from './join.page.js';
 import { joinBrowserScript } from './join.browser.js';
+import { namesRefusedFields } from './refused-fields.js';
 import { codeRefused, JoinFormError, joinRefusalProblems, readJoinForm } from './join.form.js';
 import { configureJoinCleanup, configureJoinSignIn } from './join.jobs.js';
 import { createContextTranslator } from '../../core/language.js';
@@ -99,13 +100,13 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
   const result: RouteRegistration[] = [
     route({ ...contracts.plans, request: { query: paginationSchema }, responses: json(contracts.plans.response) }, async ctx =>
       ctx.json(await options().service.plans(gymOf(ctx), ctx.req.valid('query')), 200)),
-    route({ ...contracts.joinAdmission, middleware: [admissions, bounded],
+    route({ ...contracts.joinAdmission, middleware: [admissions, bounded, namesRefusedFields(contracts.joinAdmission.body)],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.joinAdmission.body } } } }, responses: json(contracts.joinAdmission.response) }, async ctx => {
       try { return ctx.json(await options().service.admit(gymOf(ctx), ctx.req.valid('json'), ctx.get('context').gym.timezone, undefined, visitorLanguage(ctx)), 200); }
       catch (error) { throw refusal(error, ctx)?.error ?? error; }
     }),
     // The same response for every address; only the cookie, naming this new household's pending join, continues it.
-    route({ ...contracts.join, middleware: [submissions, bounded], request: { body: { required: true, content: { 'application/json': { schema: contracts.join.body } } } },
+    route({ ...contracts.join, middleware: [submissions, bounded, namesRefusedFields(contracts.join.body)], request: { body: { required: true, content: { 'application/json': { schema: contracts.join.body } } } },
       responses: json(contracts.join.response) }, async ctx => {
       const context = ctx.get('context');
       remember(ctx, (await options().service.join(context.gym.gymId, ctx.req.valid('json'), context.gym.timezone, context.clientIp ?? 'unknown')).linkId);

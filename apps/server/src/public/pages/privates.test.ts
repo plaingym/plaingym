@@ -612,6 +612,28 @@ describe('the signed cancel link', () => {
     expect(await again.text()).toContain('This lesson was cancelled');
   });
 
+  it('offers no language switcher on the cancel answer, whose outcome no address shows again', async () => {
+    const f = await publicFixture({ paymentMode: 'gym', spoken: { language: 'en', region: 'US' } });
+    const { token } = await confirmed(f);
+    expect(await (await f.call('/privates/cancel/' + token)).text()).toContain('?lang=pt-BR');
+    const done = await (await f.call('/privates/cancel/' + token, { method: 'POST' })).text();
+    expect(done).toContain('You no longer owe anything for it.');
+    expect(done).not.toContain('?lang=');
+  });
+
+  it('names the fields of a refused booking, never the hidden one, and books nothing', async () => {
+    const f = await publicFixture({ paymentMode: 'gym' });
+    const refused = async (extra: Record<string, unknown>) => {
+      const reply = await f.book(f.request({ pay: 'gym', ...extra }));
+      expect(reply.status).toBe(400);
+      return (await reply.json() as { error: { details?: unknown } }).error.details;
+    };
+    expect(await refused({ contact: { ...f.contact, email: 'alex@example' } })).toEqual({ fields: ['contact.email'] });
+    expect(await refused({ member: { ...f.student, dateOfBirth: '2099-01-01' } })).toEqual({ fields: ['member.dateOfBirth'] });
+    expect(await refused({ website: 'bot' })).toBeUndefined();
+    expect((await f.read()).bookings).toEqual([]);
+  });
+
   it('says a lesson paid at the gym in cash comes back, never that it is refunded in full', async () => {
     const f = await publicFixture({ paymentMode: 'gym' });
     const { row, token } = await confirmed(f);

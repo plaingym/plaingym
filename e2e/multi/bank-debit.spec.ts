@@ -35,16 +35,16 @@ async function openBankCheckout(page: Page, alpha: Context, last: string, email:
   const plan = alpha.name + ' monthly';
   await expect(page.getByRole('heading', { name: plan, exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Choose ' + plan, exact: true }).click();
-  await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill(full);
-  await page.getByLabel('Email', { exact: true }).fill(email);
-  await page.getByLabel('First name', { exact: true }).fill('Riley');
-  await page.getByLabel('Last name', { exact: true }).fill(last);
-  await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
+  await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill(full);
+  await page.getByLabel('Email (required)', { exact: true }).fill(email);
+  await page.getByLabel('First name (required)', { exact: true }).fill('Riley');
+  await page.getByLabel('Last name (required)', { exact: true }).fill(last);
+  await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
 
   const waiver = page.locator('fieldset[data-waiver]:visible');
   await expect(waiver).toHaveCount(1);
-  await waiver.getByRole('combobox', { name: 'Who is signing?', exact: true }).selectOption({ label: 'I am this adult participant' });
-  await waiver.getByLabel('Signer full name', { exact: true }).fill(full);
+  await waiver.getByRole('combobox', { name: 'Who is signing? (required)', exact: true }).selectOption({ label: 'I am this adult participant' });
+  await waiver.getByLabel('Signer full name (required)', { exact: true }).fill(full);
   const canvas = waiver.locator('canvas');
   await canvas.scrollIntoViewIfNeeded();
   const box = (await canvas.boundingBox())!;
@@ -52,7 +52,7 @@ async function openBankCheckout(page: Page, alpha: Context, last: string, email:
   await page.mouse.down();
   for (const step of [0.3, 0.45, 0.6, 0.75, 0.85]) await page.mouse.move(box.x + box.width * step, box.y + box.height * (step % 0.3 + 0.3), { steps: 4 });
   await page.mouse.up();
-  await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
+  await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
 
   await page.getByRole('button', { name: 'Continue to payment', exact: true }).click();
   await page.waitForURL(url => url.origin === stripeOrigin, { timeout: 15_000 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { joinBodyBytes } from './join.service.js';
-import { phoneScript, refusalScript } from './browser.js';
+import { fieldScript, phoneScript, refusalScript } from './browser.js';
 
 export const joinPollIntervalMs = 2000;
 export const joinPollLimit = 45;
@@ -42,6 +42,8 @@ export const joinBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0
       if (!target || target.typed || target.initial !== '' || target.element.value !== target.written) return;
       target.element.value = value;
       target.written = value;
+      // Filling a field answers its mark, which otherwise only an edit of the field removes.
+      if (value) unmark(target.element.name);
     };
     const firstName = targets.find(target => target.element.name === 'member-0-firstName');
     const lastName = targets.find(target => target.element.name === 'member-0-lastName');
@@ -76,14 +78,15 @@ export const joinBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0
   });
   ${refusalScript}
   ${phoneScript}
+  ${fieldScript}
   async function post(path, body) {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!response.ok) {
       // Every refused promo code gets the same answer; the visitor can clear the code and continue without it.
       const reason = response.status === 400 ? (await response.clone().json().catch(() => null))?.error?.details?.reason : null;
-      if (Array.isArray(reason) && reason.includes('sms_phone_required')) throw new Error('smsPhoneRequired');
-      if (Array.isArray(reason) && reason.includes('code_refused')) throw new Error('codeRefused');
-      throw new Error(response.status === 503 ? 'unavailable' : await refusal(response));
+      if (Array.isArray(reason) && reason.includes('sms_phone_required')) throw await refused('smsPhoneRequired', response);
+      if (Array.isArray(reason) && reason.includes('code_refused')) throw await refused('codeRefused', response);
+      throw await refused(response.status === 503 ? 'unavailable' : await refusal(response), response);
     }
     return response.json();
   }
@@ -91,20 +94,14 @@ export const joinBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0
   // refused code reuses it too, so the join continues without the code; a new code needs a new admission to check it.
   let cached;
   form.addEventListener('submit', async event => {
-    event.preventDefault(); if (!form.reportValidity()) return;
+    event.preventDefault();
     const submit = form.querySelector('button[type=submit]');
-    if (submit.disabled) return;
+    if (submit.disabled || !checkFields()) return;
     submit.disabled = true; feedback.textContent = message('busy');
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
       const phone = formPhone(form, fields);
       const contact = { name: value('contactName'), email: value('email'), ...(phone ? { phone } : {}) };
-      // A blank name or guardian relationship would be refused by the contract with the generic message: name the signer fields instead, before anything is read or posted.
-      const blankSigner = [...form.querySelectorAll('[data-member]')].some((fieldset, i) => [...fieldset.querySelectorAll('[data-waiver]')].some((_waiver, j) => {
-        const prefix = 'waiver-' + i + '-' + j;
-        return !value(prefix + '-name').trim() || (value(prefix + '-kind') === 'guardian' && !value(prefix + '-relationship').trim());
-      }));
-      if (blankSigner) throw new Error('signerRefused');
       const members = await Promise.all([...form.querySelectorAll('[data-member]')].map(async (fieldset, i) => ({
         member: { firstName: value('member-' + i + '-firstName'), lastName: value('member-' + i + '-lastName'), dateOfBirth: value('member-' + i + '-dateOfBirth') },
         signatures: await Promise.all([...fieldset.querySelectorAll('[data-waiver]')].map(async (waiver, j) => {
@@ -134,8 +131,7 @@ export const joinBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3.0
       // review step shows the discounted first invoice first.
       window.location.assign(code ? '/join/review' : '/join/checkout');
     } catch (error) {
-      feedback.textContent = message(error instanceof Error ? error.message : 'failed') || message('failed');
-      if (error instanceof Error && error.message === 'conflict') cached = undefined;
+      if (showFailure(error) === 'conflict') cached = undefined;
     } finally { submit.disabled = false; }
   });
 })();`;

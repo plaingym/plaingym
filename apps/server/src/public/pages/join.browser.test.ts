@@ -159,7 +159,7 @@ describe('join and drop-in refusals', () => {
     expect(await refusal(Response.json({ error: { code: 'internal' } }, { status: 500 }))).toBe('failed');
   });
   it('shows the code message for a refused promo code, reuses the admission without it, and reviews a join with a code', () => {
-    expect(joinBrowserScript).toContain("reason.includes('code_refused')) throw new Error('codeRefused')");
+    expect(joinBrowserScript).toContain("reason.includes('code_refused')) throw await refused('codeRefused', response)");
     expect(joinBrowserScript).toContain('(code && cached.code !== code)');
     expect(joinBrowserScript).toContain("window.location.assign(code ? '/join/review' : '/join/checkout')");
   });

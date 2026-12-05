@@ -145,19 +145,19 @@ for (const index of [0, 1] as const) {
     await expectOnlyOwn(page, own, other, 'the join page');
     await page.getByRole('link', { name: /^Choose / }).first().click();
     await expect(page.getByRole('heading', { name: /^Join: / })).toBeVisible();
-    await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill(full);
-    await page.getByLabel('Email', { exact: true }).fill(email);
-    await page.getByLabel('First name', { exact: true }).fill('Riley');
-    await page.getByLabel('Last name', { exact: true }).fill(last);
-    await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
+    await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill(full);
+    await page.getByLabel('Email (required)', { exact: true }).fill(email);
+    await page.getByLabel('First name (required)', { exact: true }).fill('Riley');
+    await page.getByLabel('Last name (required)', { exact: true }).fill(last);
+    await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
     const waivers = page.locator('fieldset[data-waiver]:visible');
     expect(await waivers.count()).toBe(1);
     await expect(waivers.first()).toContainText(own.name);
     for (const waiver of await waivers.all()) {
-      await waiver.getByRole('combobox', { name: 'Who is signing?', exact: true }).selectOption({ label: 'I am this adult participant' });
-      await waiver.getByLabel('Signer full name', { exact: true }).fill(full);
+      await waiver.getByRole('combobox', { name: 'Who is signing? (required)', exact: true }).selectOption({ label: 'I am this adult participant' });
+      await waiver.getByLabel('Signer full name (required)', { exact: true }).fill(full);
       await sign(waiver.locator('canvas'), page);
-      await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
+      await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
     }
     await page.getByRole('button', { name: 'Continue to payment', exact: true }).click();
     // The gym's own Checkout, on the fake Stripe's hosted page: the visitor pays with the test card there.

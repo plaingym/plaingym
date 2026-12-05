@@ -399,7 +399,8 @@ test('a visitor switches an English gym\'s website to Portuguese and joins in it
     await screen(page, info, 'visitor-join-plans', { wording: false });
     await page.getByRole('link', { name: new RegExp('^' + escaped(pt('public/join:choose', { plan: '' }))) }).first().click();
     const lastName = 'Visitante' + randomBytes(3).toString('hex'), fullName = 'Rita ' + lastName;
-    const label = (key: string) => page.getByLabel(pt('public/join:' + key), { exact: true });
+    const required = (key: string) => pt('public/pages:requiredLabel', { label: pt('public/join:' + key) });
+    const label = (key: string) => page.getByLabel(required(key), { exact: true });
     await label('contactName').fill(fullName);
     await label('email').fill(`join-${randomBytes(6).toString('hex')}@example.invalid`);
     await label('firstName').fill('Rita');
@@ -411,10 +412,10 @@ test('a visitor switches an English gym\'s website to Portuguese and joins in it
     expect(documents).toBeGreaterThan(0);
     for (let index = 0; index < documents; index++) {
       const waiver = waivers.nth(index);
-      await waiver.getByRole('combobox', { name: pt('public/join:signerKind'), exact: true }).selectOption('self');
-      await waiver.getByLabel(pt('public/join:signerName'), { exact: true }).fill(fullName);
+      await waiver.getByRole('combobox', { name: required('signerKind'), exact: true }).selectOption('self');
+      await waiver.getByLabel(required('signerName'), { exact: true }).fill(fullName);
       await sign(page, index);
-      await waiver.getByLabel(pt('public/join:consent'), { exact: true }).check();
+      await waiver.getByLabel(required('consent'), { exact: true }).check();
     }
     await screen(page, info, 'visitor-join-form', { wording: false });
     await page.getByRole('button', { name: pt('public/join:submit'), exact: true }).click();

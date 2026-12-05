@@ -370,7 +370,8 @@ The page lists the lesson types with every instructor's price. The booker picks 
 of that day's open times (inside the minimum notice and the booking window); each time lists every instructor who is
 free then, by name and price. They enter their name, email and phone (optional) and the student's name and date of
 birth: their own, or for a child, the child's. When the gym asks for waivers at booking, they review and sign each of
-the gym's current waivers on the page, as on `/drop-in`, before booking. A time someone else took a moment earlier is
+the gym's current waivers on the page, as on `/drop-in`, before booking. Every field is marked required or optional, and
+a missing or wrong one gets its own message under it. A time someone else took a moment earlier is
 refused with "That time was just taken. Pick another."
 
 * With no lesson type that has an instructor with availability (or with waivers asked for and none to sign), the page

@@ -9,7 +9,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from '../../core/app.ts';
 import { createPublicRoutes } from './pages.routes.ts';
 import { createPublicPrivatesRoutes } from './privates.routes.ts';
-import { privatesContinuations } from './privates.ts';
+import { privatesContinuations, privatesVisitors } from './privates.ts';
 import { authorize } from '../../areas/staff/auth.permissions.ts';
 import { buildLinkStyles } from '../links/styles.build.mjs';
 
@@ -57,7 +57,8 @@ const service = {
   async cancel(_gym, token) { if (token !== 'good-token') return null; status = 'cancelled'; return { booking, outcome: 'voided' }; },
 };
 const app = createApp({ skipSetup: true, authorize, contributions: { routes: [...createPublicRoutes({ service: pages, stylesheet: async () => css }),
-  ...createPublicPrivatesRoutes({ service, continuations: privatesContinuations(new Uint8Array(32).fill(5)) })] },
+  ...createPublicPrivatesRoutes({ service, continuations: privatesContinuations(new Uint8Array(32).fill(5)),
+    visitors: privatesVisitors(new Uint8Array(32).fill(5)) })] },
   resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId, timezone: 'America/Vancouver', enabledModules: new Set(['privates']) } }); await next(); },
   session: async (_c, next) => { await next(); } });
 const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
@@ -88,8 +89,9 @@ try {
       await page.locator('label', { hasText: 'Samantha Longername-Instructor' }).first().click();
       await page.locator('[name=waiver-0-name]').fill('Alex Contact'); await page.locator('[name=waiver-0-kind]').selectOption('guardian');
       await page.locator('[name=waiver-0-relationship]').fill('Parent'); await page.locator('[name=waiver-0-consent]').check();
-      await page.locator('button[type=submit]').click(); await expect(page.locator('#feedback')).toContainText('draw or choose');
-      const canvas = page.locator('canvas'), bounds = await canvas.boundingBox();
+      await page.locator('button[type=submit]').click(); await expect(page.locator('#feedback')).toContainText('Check these fields');
+      await expect(page.locator('#waiver-0-image-error')).toContainText('Draw your signature'); await check(page, shot('errors'));
+      const canvas = page.locator('canvas'); await canvas.scrollIntoViewIfNeeded(); const bounds = await canvas.boundingBox();
       await page.mouse.move(bounds.x + 25, bounds.y + 35); await page.mouse.down(); await page.mouse.move(bounds.x + bounds.width - 25, bounds.y + 90, { steps: 12 }); await page.mouse.up();
       await page.locator('label', { hasText: 'Pay at the gym' }).click();
       await page.locator('button[type=submit]').click(); await page.waitForURL('**/privates/return');

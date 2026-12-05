@@ -80,19 +80,19 @@ async function join(page: Page, info: TestInfo, origin: string, visitor: Visitor
   await bothWidths(page, info, 'join-plans');
   await page.getByRole('link', { name: /^Choose / }).first().click();
   await expect(page.getByRole('heading', { name: /^Join: / })).toBeVisible();
-  await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill(visitor.fullName);
-  await page.getByLabel('Email', { exact: true }).fill(visitor.email);
-  await page.getByLabel('First name', { exact: true }).fill(visitor.firstName);
-  await page.getByLabel('Last name', { exact: true }).fill(visitor.lastName);
-  await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
+  await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill(visitor.fullName);
+  await page.getByLabel('Email (required)', { exact: true }).fill(visitor.email);
+  await page.getByLabel('First name (required)', { exact: true }).fill(visitor.firstName);
+  await page.getByLabel('Last name (required)', { exact: true }).fill(visitor.lastName);
+  await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
   // Only the visible documents belong to the chosen household size.
   const waivers = page.locator('fieldset[data-waiver]:visible');
   expect(await waivers.count()).toBeGreaterThan(0);
   for (const waiver of await waivers.all()) {
-    await waiver.getByRole('combobox', { name: 'Who is signing?', exact: true }).selectOption({ label: 'I am this adult participant' });
-    await waiver.getByLabel('Signer full name', { exact: true }).fill(visitor.fullName);
+    await waiver.getByRole('combobox', { name: 'Who is signing? (required)', exact: true }).selectOption({ label: 'I am this adult participant' });
+    await waiver.getByLabel('Signer full name (required)', { exact: true }).fill(visitor.fullName);
     await sign(waiver.locator('canvas'), page);
-    await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
+    await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
   }
   await bothWidths(page, info, 'join-form');
   // With scripts, the saved form continues straight to Checkout.
@@ -116,23 +116,23 @@ test('a refused native join keeps typed details and names missing signature file
       const page = await context.newPage(), visitor = newVisitor();
       await page.goto(sandbox.origin + '/join');
       await page.getByRole('link', { name: /^Choose / }).first().click();
-      await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill(visitor.fullName);
-      await page.getByLabel('Email', { exact: true }).fill(visitor.email);
-      await page.getByLabel('First name', { exact: true }).fill(visitor.firstName);
-      await page.getByLabel('Last name', { exact: true }).fill(visitor.lastName);
-      await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
+      await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill(visitor.fullName);
+      await page.getByLabel('Email (required)', { exact: true }).fill(visitor.email);
+      await page.getByLabel('First name (required)', { exact: true }).fill(visitor.firstName);
+      await page.getByLabel('Last name (required)', { exact: true }).fill(visitor.lastName);
+      await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
       for (const waiver of await page.locator('fieldset[data-waiver]').all()) {
-        await waiver.getByLabel('Signer full name', { exact: true }).fill(visitor.fullName);
-        await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
+        await waiver.getByLabel('Signer full name (required)', { exact: true }).fill(visitor.fullName);
+        await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
         await expect(waiver.getByRole('button', { name: 'Clear signature' })).not.toHaveClass(/bg-primary/);
       }
       await page.getByRole('button', { name: 'Continue to payment', exact: true }).click();
       await expect(page.getByRole('alert')).toContainText('choose a PNG signature image');
       await expect(page.getByRole('alert')).toBeFocused();
-      await expect(page.getByLabel('Email', { exact: true })).toHaveValue(visitor.email);
-      await expect(page.getByLabel('First name', { exact: true })).toHaveValue(visitor.firstName);
-      await expect(page.getByLabel('Last name', { exact: true })).toHaveValue(visitor.lastName);
-      await expect(page.getByLabel('Date of birth', { exact: true })).toHaveValue('1994-05-06');
+      await expect(page.getByLabel('Email (required)', { exact: true })).toHaveValue(visitor.email);
+      await expect(page.getByLabel('First name (required)', { exact: true })).toHaveValue(visitor.firstName);
+      await expect(page.getByLabel('Last name (required)', { exact: true })).toHaveValue(visitor.lastName);
+      await expect(page.getByLabel('Date of birth (required)', { exact: true })).toHaveValue('1994-05-06');
       // Axe injects a script; this context must keep scripts disabled to exercise the native form.
       expect(await horizontalOverflow(page), 'native join refusal fits at ' + viewport.width).toBeUndefined();
       await info.attach('native-join-refusal-' + viewport.width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });

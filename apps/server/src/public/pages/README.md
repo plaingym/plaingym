@@ -111,16 +111,42 @@ also refuses a `self` signer for a visitor under 18 by the gym's local date
 (the admission requires a birthday) with the guardian error, "A guardian must sign for this
 member", before it records or reserves anything. The browser drop-in and private
 lesson forms show a message naming the signer fields for either refusal (and for
-the same refusals from the signing step), instead of the generic failure.
-Both scripts also refuse a signer whose name, or a guardian's relationship, is
-empty or only spaces before posting anything, with the same message naming the
-signer fields. The join page's script does the same before it reads the
-signatures. `signers` is optional: an admission without it (a drop-in or private
+the same refusals from the signing step), instead of the generic failure, and
+mark the signer fields the refusal names (below). `signers` is optional: an admission without it (a drop-in or private
 lesson page loaded before the field existed) is admitted as before, and its
 signers are checked when it is used. The staff notice collapses any run of
 whitespace in a stored value to one space, so each value stays on its own line.
 Staff reads show a stored household address that doesn't parse as empty rather
 than failing the list.
+
+## Fields of the sign-up forms
+
+The join, trial, drop-in and private lesson forms mark every field in its label as
+required or optional, in the server's HTML (`requiredLabel` and `optionalLabel` in
+`page.ts`). A guardian's relationship says it is required for guardians, and a
+signature image file that it is required if the signature isn't drawn.
+
+Their scripts share `fieldScript` (`browser.ts`). It replaces the browser's own
+bubbles, which still apply without the script, and before posting anything checks
+the required fields (text of only spaces counts as empty), the email address by
+the server's own rule, dates, a chosen time, each signature, consent and a
+guardian's relationship. Each wrong field gets a message under it, `aria-invalid`
+and `aria-describedby`; the first takes focus, what was typed stays, and the
+summary above the submit button names the marked fields. Editing a field removes
+its mark, as do filling it from the contact name on the join page and choosing
+another date or lesson type for a mark on the times.
+
+A 400 to one of these posts names the fields it refuses in `details.fields`, as
+paths of the request body (`contact.email`, `member.dateOfBirth`,
+`members.0.signatures.1.signer.name`; a path ending in `signer` or `signers.N` is
+a child who needs a guardian to sign). The join service names its own, and
+`namesRefusedFields` (`refused-fields.ts`) adds them to a refusal without details:
+from the route's schema, or else from the applicant and signer bounds. It reads
+only what was sent, never names the hidden honeypot field, and leaves the status
+and message as they are. The scripts mark those fields, and the phone or discount
+code that `sms_phone_required` or `code_refused` is about. The summary keeps a
+refusal's own message where it has one, names the marked fields otherwise, and is
+the generic one only when no field is named.
 
 Drop-ins first review every current template. `POST /drop-in/signatures` validates
 the applicant, honeypot, template versions and bounded PNGs before creating a
@@ -252,7 +278,9 @@ switcher choice, else a signed-in person's own language, else the gym's, with
 gym's country. While the gym's language switcher is on, each page's footer lists
 the shipped languages as plain `?lang=` links, with no script
 (`public/language.page.ts`); a page answered to a form post links to the address
-that shows it again. What the gym typed (its name, plans, classes, waivers) is
+that shows it again, and has no switcher where no address does (a join that failed
+after its admission, and a private lesson's cancel answer, whose outcome only that
+answer shows). What the gym typed (its name, plans, classes, waivers) is
 shown as typed. A visitor who chose a language with the switcher has it saved on
 the member and lead that a join, trial, drop-in or private lesson booking creates;
 otherwise those follow the gym. The sign-in link a join sends and each staff

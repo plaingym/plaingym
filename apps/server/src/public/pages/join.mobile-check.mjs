@@ -50,7 +50,7 @@ const service = {
     { description: 'Adult unlimited monthly', amountCents: 15_000 }, { description: 'Spring promotion for new members', amountCents: -3_000 },
     { description: 'Spring promotion for new members', amountCents: -3_000 }, { description: 'Sign-up fee: Adult unlimited monthly', amountCents: 5_000 },
     { description: 'GST', amountCents: 1_600 }] }; },
-  async resend() { calls.push({ kind: 'resend' }); },
+  async resend() { calls.push({ kind: 'resend' }); return { status: 'active', householdId: '01900000-0000-7000-8000-000000000020' }; },
 };
 const publicService = { async config() { return { data: { gym, dropInFee: null } }; } };
 const app = createApp({ skipSetup: true, authorize, rateLimit: { limit: 10_000 }, contributions: { routes: [...createJoinRoutes({ service, continuations: joinContinuations(new Uint8Array(32).fill(5)) }),
@@ -72,6 +72,8 @@ const check = async (page, name, axe = true) => {
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator('body')).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(12, 21, 20)' : 'rgb(255, 255, 255)');
+      // Buttons fade between the two schemes; measure their colours once they have arrived.
+      if (axe) await page.waitForFunction(() => !document.getAnimations().some(animation => 'transitionProperty' in animation));
       if (axe) expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
       await page.screenshot({ path: new URL(name + '-' + colorScheme + '.png', output).pathname.replace(/^\/([A-Za-z]:)/, '$1'), fullPage: true });
     }
@@ -108,7 +110,10 @@ try {
     await page.locator('#members').selectOption('2'); await page.locator('button', { hasText: 'Update' }).click(); await page.waitForURL('**members=2');
     await check(page, width + '-form');
     await fill(page, false); await page.locator('[name="waiver-0-0-image"]').setInputFiles([]);
-    await page.locator('button[type=submit]', { hasText: 'Continue to payment' }).click(); await expect(page.locator('#feedback')).toContainText('draw or choose');
+    await page.locator('[name=email]').fill('not-an-address');
+    await page.locator('button[type=submit]', { hasText: 'Continue to payment' }).click(); await expect(page.locator('#feedback')).toContainText('Check these fields');
+    await expect(page.locator('[name=email]')).toBeFocused(); await expect(page.locator('[id="email-error"]')).toContainText('email address');
+    await expect(page.locator('[id="waiver-0-0-image-error"]')).toContainText('Draw your signature'); await check(page, width + '-form-errors');
     await fill(page, true); await check(page, width + '-form-signed');
     await page.locator('button[type=submit]', { hasText: 'Continue to payment' }).click(); await page.waitForURL('**/join/return');
     await check(page, width + '-confirming');

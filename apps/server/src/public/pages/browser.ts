@@ -29,6 +29,129 @@ export const refusalScript = publicCopyScript + String.raw`
     return Array.isArray(reason) && reason.includes('busy') ? 'retry' : 'limited';
   }`;
 /**
+ * Field messages for the join, drop-in, trial and private lesson scripts, which declare `form`, `feedback`, `message`
+ * and `images` (each signature pad's drawn image). It turns off the browser's own bubbles, which stand while the script
+ * doesn't run; `checkFields` marks every field the browser can tell is wrong, and a refused post that names fields in
+ * `details` marks those. A marked field keeps what was typed, gets `aria-invalid` and a message named by its
+ * `aria-describedby`, and the first takes focus; editing it clears its mark.
+ */
+export const fieldScript = String.raw`
+  form.noValidate = true;
+  const controls = () => [...form.querySelectorAll('input, select, textarea')];
+  const named = name => controls().filter(element => element.name === name && element.type !== 'hidden');
+  // The server's own email rule (a test holds the two together): stricter than the browser's, which accepts name@host.
+  const emailRule = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+  // A relationship is asked for only while its signer is a parent or guardian.
+  const neededByGuardian = element => {
+    const found = /^(waiver-[\d-]+)-relationship$/.exec(element.name);
+    return !!found && named(found[1] + '-kind')[0]?.value === 'guardian';
+  };
+  function problemOf(element) {
+    if (element.disabled || ['hidden', 'submit', 'button'].includes(element.type) || element.closest('[hidden]')) return null;
+    if (element.type === 'checkbox') return element.required && !element.checked ? 'fieldConsent' : null;
+    if (element.type === 'radio') return element.required && !named(element.name).some(choice => choice.checked) ? 'chooseTime' : null;
+    if (element.type === 'file') {
+      const file = element.files?.[0];
+      if (file) return file.type !== 'image/png' || file.size > 256 * 1024 ? 'fieldImage' : null;
+      return images.get(element.closest('[data-waiver]')?.querySelector('canvas'))?.() ? null : 'fieldSignature';
+    }
+    if (element.validity?.badInput) return element.type === 'date' ? 'fieldDate' : 'fieldInvalid';
+    if (!element.value.trim()) return element.required || neededByGuardian(element) ? 'fieldRequired' : null;
+    if (element.type === 'email' && !emailRule.test(element.value)) return 'fieldEmail';
+    if (element.validity && !element.validity.valid) return element.validity.rangeUnderflow || element.validity.rangeOverflow ? 'fieldRange' : 'fieldInvalid';
+    return null;
+  }
+  const marks = new Map();
+  function unmark(name) {
+    const mark = marks.get(name);
+    if (!mark) return;
+    mark.note.remove();
+    for (const [element, described] of mark.fields) {
+      element.removeAttribute('aria-invalid');
+      if (described === null) element.removeAttribute('aria-describedby');
+      else element.setAttribute('aria-describedby', described);
+    }
+    marks.delete(name);
+  }
+  function mark(name, key) {
+    const fields = named(name), note = document.createElement('p');
+    note.id = name + '-error'; note.className = form.getAttribute('data-error-class') || ''; note.textContent = message(key);
+    // Under the field and its label; under the whole group for a choice of times.
+    if (fields[0].type === 'radio') fields[0].closest('fieldset').append(note);
+    else (fields[0].closest('label') || fields[0]).after(note);
+    marks.set(name, { note, fields: fields.map(element => {
+      const described = element.getAttribute('aria-describedby');
+      element.setAttribute('aria-invalid', 'true');
+      element.setAttribute('aria-describedby', described ? described + ' ' + note.id : note.id);
+      return [element, described];
+    }) });
+  }
+  // Marks the named fields in the form's order and moves to the first. The summary is the message of 'summary', or else
+  // names the marked fields. False when none of them is on this form.
+  function markFields(problems, summary) {
+    for (const name of [...marks.keys()]) unmark(name);
+    const names = [...new Set(controls().map(element => element.name))].filter(name => problems.has(name) && named(name).length);
+    if (!names.length) return false;
+    for (const name of names) mark(name, problems.get(name));
+    const labels = names.map(name => named(name)[0]).map(element => element.dataset.label || element.closest('fieldset')?.dataset.label);
+    feedback.textContent = (summary && message(summary)) || message('fixFields') + ' ' + [...new Set(labels.filter(Boolean))].join(', ');
+    named(names[0])[0].focus();
+    return true;
+  }
+  function checkFields() {
+    const problems = new Map();
+    for (const element of controls()) {
+      const key = problemOf(element);
+      if (key && !problems.has(element.name)) problems.set(element.name, key);
+    }
+    return !markFields(problems);
+  }
+  // The form field a refusal's details name, from its path in the request body.
+  function fieldName(path) {
+    if (path === 'contact.name') return 'contactName';
+    if (path === 'contact.email' || path === 'contact.phone') return path.slice(8);
+    if (path === 'code') return path;
+    const person = /^(?:members\.(\d+)\.)?member\.(firstName|lastName|dateOfBirth)$/.exec(path);
+    if (person) return (person[1] === undefined ? '' : 'member-' + person[1] + '-') + person[2];
+    const signer = /^(?:members\.(\d+)\.)?(?:signers\.(\d+)|(?:signatures|waivers)\.(\d+)\.signer)(?:\.(name|relationship))?$/.exec(path);
+    return signer ? 'waiver-' + (signer[1] === undefined ? '' : signer[1] + '-') + (signer[2] ?? signer[3]) + '-' + (signer[4] || 'kind') : '';
+  }
+  // The problems a 400's details name on this form, by field name. A signer named as a whole needs a parent or guardian.
+  async function refusedFields(response) {
+    const problems = new Map();
+    if (response.status !== 400) return problems;
+    const details = (await response.clone().json().catch(() => null))?.error?.details;
+    for (const path of details?.fields ?? []) {
+      const name = fieldName(String(path)), element = name && named(name)[0];
+      if (!element) continue;
+      problems.set(name, name.endsWith('-kind') ? 'fieldGuardian' : problemOf(element)
+        || (element.type === 'email' ? 'fieldEmail' : element.name.endsWith('dateOfBirth') ? 'fieldBirthDate' : 'fieldInvalid'));
+    }
+    const reason = details?.reason ?? [];
+    if (reason.includes('sms_phone_required') && named('phone').length) problems.set('phone', 'smsPhoneRequired');
+    if (reason.includes('code_refused') && named('code').length) problems.set('code', 'codeRefused');
+    return problems;
+  }
+  const refused = async (key, response) => Object.assign(new Error(key), { fields: await refusedFields(response) });
+  // Shows a failed submission: the fields it names, and the summary; a generic failure that names fields lists them.
+  function showFailure(error) {
+    const key = error instanceof Error ? error.message : 'failed';
+    if (!(error?.fields && markFields(error.fields, key === 'failed' ? undefined : key))) feedback.textContent = message(key) || message('failed');
+    return key;
+  }
+  function edited(event) {
+    const name = event.target?.name;
+    if (!name) return;
+    unmark(name);
+    if (name.endsWith('-kind')) unmark(name.slice(0, -4) + 'relationship');
+  }
+  form.addEventListener('input', edited); form.addEventListener('change', edited);
+  // Drawing a signature answers the mark on the same document's signature file.
+  form.addEventListener('pointerdown', event => {
+    const file = event.target?.tagName === 'CANVAS' ? event.target.closest('[data-waiver]')?.querySelector('input[type=file]') : null;
+    if (file) unmark(file.name);
+  });`;
+/**
  * The browser twin of `joinPhone` (`@plaingym/shared/phone-countries`): `+<calling code> <number>` unless the number starts
  * with +, no country is chosen, or the number starts with one of the chosen country's international prefixes, which is
  * replaced with + (or kept as typed when `data-keep-prefix` is `true`).
@@ -98,15 +221,16 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
   let cached;
   ${refusalScript}
   ${phoneScript}
+  ${fieldScript}
   async function post(path, body) {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!response.ok) throw new Error(await refusal(response));
+    if (!response.ok) throw await refused(await refusal(response), response);
     return response.json();
   }
   form.addEventListener('submit', async event => {
-    event.preventDefault(); if (!form.reportValidity()) return;
+    event.preventDefault();
     const submit = form.querySelector('button[type=submit]');
-    if (submit.disabled) return;
+    if (submit.disabled || !checkFields()) return;
     submit.disabled = true; feedback.textContent = message('busy');
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
@@ -125,9 +249,6 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
         const signers = waivers.map((_waiver, i) => value('waiver-' + i + '-kind') === 'guardian'
           ? { kind: 'guardian', name: value('waiver-' + i + '-name'), relationship: value('waiver-' + i + '-relationship') }
           : { kind: 'self', name: value('waiver-' + i + '-name') });
-        // A blank name or guardian relationship would be refused by the contract with the generic message: name the
-        // signer fields instead, before anything is posted.
-        if (signers.some(signer => !signer.name.trim() || (signer.kind === 'guardian' && !signer.relationship.trim()))) throw new Error('signerRefused');
         // The signers go with the admission so a refused one leaves nothing behind; the key leaves them out, so
         // correcting only a signer reuses the admission already made.
         const key = JSON.stringify({ ...common, signatures });
@@ -137,8 +258,7 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
       }
       window.location.assign('/' + form.dataset.publicForm + '/received');
     } catch (error) {
-      feedback.textContent = message(error instanceof Error ? error.message : 'failed') || message('failed');
-      if (error instanceof Error && error.message === 'conflict') cached = undefined;
+      if (showFailure(error) === 'conflict') cached = undefined;
     } finally { submit.disabled = false; }
   });
 })();`;
