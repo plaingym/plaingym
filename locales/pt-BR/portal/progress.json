@@ -3,6 +3,7 @@
   "title": "Progresso",
   "description": "Graduações, progresso até a próxima graduação e histórico de presença.",
   "attendanceDescription": "Histórico de presença.",
+  "awaitingRankDescription": "Histórico de presença. O progresso de graduação aparecerá aqui depois de um treino em um programa que tenha graduações.",
   "member": "Progresso de",
   "loading": "Carregando o progresso…",
   "error": "Não foi possível carregar o progresso. Tente de novo.",
@@ -21,6 +22,7 @@
   "attendanceTotal": "Visitas: {count}",
   "noAttendance": "Ainda não há presenças registradas",
   "noAttendanceHelp": "As visitas aparecem aqui depois de um check-in, junto com o progresso de graduação nos programas que têm graduações.",
+  "noAttendanceHelpVisits": "As visitas aparecem aqui depois de um check-in.",
   "class": "Aula",
   "openMat": "Treino livre",
   "more": "Mostrar mais"

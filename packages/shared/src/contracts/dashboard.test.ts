@@ -12,9 +12,10 @@ const moneyWidget = { id: 'mrr', titleKey: 'dashboard.mrr', status: 'ready', mon
 
 describe('dashboard contracts', () => {
   it('keeps billing widgets off the general staff dashboard', () => {
-    expect(matDashboardResponseSchema.parse({ data: { generatedAt, widgets: [matWidget] } }).data.widgets).toHaveLength(1);
-    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, widgets: [moneyWidget] } }).success).toBe(false);
-    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, widgets: [{ ...matWidget, money: moneyWidget.money }] } }).success).toBe(false);
+    expect(matDashboardResponseSchema.parse({ data: { generatedAt, hasRankedPrograms: true, widgets: [matWidget] } }).data.widgets).toHaveLength(1);
+    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, hasRankedPrograms: true, widgets: [moneyWidget] } }).success).toBe(false);
+    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, hasRankedPrograms: true, widgets: [{ ...matWidget, money: moneyWidget.money }] } }).success).toBe(false);
+    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, widgets: [matWidget] } }).success).toBe(false);
   });
   it('requires integer cents and one explicit gym currency across billing widgets', () => {
     const response = { data: { generatedAt, currency: 'CAD', widgets: [moneyWidget] } };
@@ -49,13 +50,13 @@ describe('dashboard contracts', () => {
     const upcoming = { id: 'upcoming_charges', titleKey: 'dashboard.upcoming', status: 'ready',
       money: { amountCents: 100, currency: 'CAD' }, invoiceCount: 1, from: '2026-11-01', through: '2026-10-21' };
     expect(billingDashboardResponseSchema.safeParse({ data: { generatedAt, currency: 'CAD', widgets: [upcoming] } }).success).toBe(false);
-    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, widgets: [matWidget, matWidget] } }).success).toBe(false);
+    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, hasRankedPrograms: true, widgets: [matWidget, matWidget] } }).success).toBe(false);
   });
   it('supports registered count widgets without allowing an extension to impersonate a built-in', () => {
     const extension = { id: 'example.custom-count', kind: 'count', titleKey: 'example.count', status: 'ready', count: 10 };
     expect(extensionDashboardWidgetSchema.parse(extension)).toEqual(extension);
     expect(extensionDashboardWidgetSchema.safeParse({ ...extension, id: 'mrr' }).success).toBe(false);
-    expect(matDashboardResponseSchema.parse({ data: { generatedAt, widgets: [extension] } }).data.widgets[0]?.id).toBe(extension.id);
+    expect(matDashboardResponseSchema.parse({ data: { generatedAt, hasRankedPrograms: false, widgets: [extension] } }).data.widgets[0]?.id).toBe(extension.id);
   });
   it('lets an extension widget list at most twenty admin links, and nothing else', () => {
     const extension = { id: 'example.custom-count', kind: 'count', titleKey: 'example.count', status: 'ready', count: 30 };

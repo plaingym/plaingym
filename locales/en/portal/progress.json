@@ -3,6 +3,7 @@
   "title": "Progress",
   "description": "Ranks, progress toward the next rank and attendance history.",
   "attendanceDescription": "Attendance history.",
+  "awaitingRankDescription": "Attendance history. Rank progress will show here after training in a program that has ranks.",
   "member": "Progress for",
   "loading": "Loading progress…",
   "error": "We couldn't load progress. Please try again.",
@@ -21,6 +22,7 @@
   "attendanceTotal": "Visits: {count}",
   "noAttendance": "No attendance recorded yet",
   "noAttendanceHelp": "Visits show here after a check-in, along with rank progress in any program that has ranks.",
+  "noAttendanceHelpVisits": "Visits show here after a check-in.",
   "class": "Class",
   "openMat": "Open mat",
   "more": "Show more"

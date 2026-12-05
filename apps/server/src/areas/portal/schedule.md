@@ -63,6 +63,10 @@ attended are not listed.
 The reference `programs` and `ranks` carry only names, colors and sub-rank names
 the gym stored. Promotion notes, the promoting coach and criterion configuration
 are never returned.
+`hasRankedPrograms` says whether the gym has any active program with a rank system,
+whatever this member has done. The progress page words itself by it: a member with
+no ranked program or promotion reads that rank progress will show after training in
+a ranked program, and in a gym without one nothing mentions ranks.
 
 `GET /api/portal/members/{memberId}/attendance` pages the member's visits,
 newest first, through the shared attendance queries in household scope.

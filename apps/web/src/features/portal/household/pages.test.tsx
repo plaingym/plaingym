@@ -140,7 +140,7 @@ it.each(['schedule', 'checkin', 'progress'] as const)('shows loading, not a fail
     if (path === '/api/portal/schedule/members') return moved ? Response.json({ data: [], householdId: id(99) }) : { data: [{ id: ids.payer, name: 'Pat' }] };
     if (path.startsWith('/api/portal/schedule?') || path.includes('/attendance?')) return page([]);
     if (path.endsWith('/checkin-code')) return { data: { memberId: ids.payer, code: 'pgci1_' + 'a'.repeat(43), version: 1, revision: 1 } };
-    if (path.endsWith('/progress')) return { data: { history: [], programs: [], ranks: [], criteria: [] } };
+    if (path.endsWith('/progress')) return { data: { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: false } };
     return undefined;
   }, { context: payer, householdLists: () => new Promise(resolve => { release = resolve; }) });
   const heading = await screen.findByRole('heading', { level: 1 });

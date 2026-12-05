@@ -30,7 +30,7 @@ const schedule = () => sessions.map(session => ({ id: session.id, name: session.
   coachId: null, capacity: session.capacity, status: 'scheduled', revision: 1, bookingOpensAt: at(-7 * day), cancelBefore: at(session.cancelBefore),
   placesLeft: session.places, bookings: [...bookings.values()].filter(row => row.sessionId === session.id && members().some(member => member.id === row.memberId)).map(view) }));
 let code: string | null = null, revision = 3;
-const progress = { history: [{ id: id(30), memberId: child, programId: program, rankId: first, rankSystemId: id(9), subRank: 1, promotedAt: at(-30 * day) }],
+const progress = { hasRankedPrograms: true, history: [{ id: id(30), memberId: child, programId: program, rankId: first, rankSystemId: id(9), subRank: 1, promotedAt: at(-30 * day) }],
   programs: [{ id: program, name: 'Fundamentals program', current: { rankId: first, subRank: 1 }, next: { rankId: second, subRank: 0 } }],
   ranks: [{ id: first, name: 'First rank', color: '#f5f5f5', subRanks: [{ id: 'one', name: 'One stripe' }] }, { id: second, name: 'Second rank', color: '#1d4ed8', subRanks: [] }],
   criteria: [{ programId: program, rankId: second, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes', current: 14, required: 30, eligible: false },
@@ -61,7 +61,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST') { await json(req); revision++; code = 'pgci1_' + String(revision).repeat(43).slice(0, 43); }
       return send({ data: { memberId: url.pathname.split('/')[4], code, version: revision, revision } });
     }
-    if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [] } });
+    if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true } });
     if (path.endsWith('/attendance')) {
       const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: null, programId: n % 3 ? program : null, occurredAt: at(-(n + 1) * day), source: 'kiosk', kind: n % 4 ? 'class' : 'open_mat' }));
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 20);

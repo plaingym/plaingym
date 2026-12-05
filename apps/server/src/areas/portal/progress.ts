@@ -34,8 +34,10 @@ export function createPortalProgressService(options: PortalProgressOptions) {
       if (!member) notFound();
       const progress = await ranks.memberProgress(identity.gymId, { memberId, dateOfBirth: member.dateOfBirth, createdAt: member.createdAt,
         history, attendedProgramIds, attendanceScope: { kind: 'household', identity } }, enabledModules);
-      // The ranks service returns the history in the order that chose each program's current rank.
-      return portalMemberProgressResponseSchema.parse({ data: { ...progress,
+      // The gym's own program configuration, so a client can tell a gym without ranks from a member with none yet.
+      const hasRankedPrograms = await ranks.hasRankedPrograms(identity.gymId);
+      return portalMemberProgressResponseSchema.parse({ data: { ...progress, hasRankedPrograms,
+        // The ranks service returns the history in the order that chose each program's current rank.
         history: progress.history.map(row => portalRankHistorySchema.parse({
           id: row.id, memberId: row.memberId, programId: row.programId, rankId: row.rankId, rankSystemId: row.rankSystemId,
           subRank: row.subRank, promotedAt: row.promotedAt.toISOString() })) } }).data;

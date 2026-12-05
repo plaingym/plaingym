@@ -10,7 +10,7 @@ import type { createNotSeenRead } from './not-seen.js';
 export interface MatWidgetServices {
   readonly notSeen: ReturnType<typeof createNotSeenRead>;
   readonly members: Pick<ReturnType<typeof createMembersService>, 'listMembers'>;
-  readonly ranks: Pick<ReturnType<typeof createRanksService>, 'dashboardEligibility'>;
+  readonly ranks: Pick<ReturnType<typeof createRanksService>, 'dashboardEligibility' | 'hasRankedPrograms'>;
 }
 const titleKey = (id: MatDashboardWidget['id']) => 'dashboard/dashboard:widget.' + id;
 function provider(id: MatDashboardWidget['id'], order: number,

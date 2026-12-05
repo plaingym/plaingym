@@ -37,8 +37,9 @@ export const extensionDashboardWidgetSchema = z.strictObject({
 export const dashboardWidgetSchema = z.union([
   matDashboardWidgetSchema, billingDashboardWidgetSchema, extensionDashboardWidgetSchema,
 ]);
+/** hasRankedPrograms says whether the gym has any active program with a rank system. */
 export const matDashboardResponseSchema = z.strictObject({ data: z.strictObject({
-  generatedAt: instantSchema, widgets: z.array(z.union([matDashboardWidgetSchema, extensionDashboardWidgetSchema]))
+  generatedAt: instantSchema, hasRankedPrograms: z.boolean(), widgets: z.array(z.union([matDashboardWidgetSchema, extensionDashboardWidgetSchema]))
     .refine((widgets) => new Set(widgets.map((widget) => widget.id)).size === widgets.length, 'Duplicate widget'),
 }) });
 /**

@@ -92,7 +92,7 @@ describe('portal progress', () => {
     expect(child.programs[2]).toEqual({ id: unranked.id, name: 'Aikido', current: null, next: { rankId: first.id, subRank: 0 } });
     expect(child.ranks).toContainEqual({ id: first.id, name: 'Beginner', color: '#00ff00', subRanks: [] });
     // Without any rank or attendance, nothing shows.
-    expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ history: [], programs: [], ranks: [], criteria: [] });
+    expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true });
     // One class through a session's program shows that program with its first rank.
     const grappling = await factory('classSessions', f.gymId);
     await factory('classSessionPrograms', f.gymId, { sessionId: grappling.id, programId: r.program.id });
@@ -102,6 +102,22 @@ describe('portal progress', () => {
     expect(grown.ranks.map(rank => rank.id)).toEqual([r.first.id]);
     expect(grown.history).toEqual([]);
     expect(grown.criteria).toEqual([]);
+  });
+  it('says whether the gym itself has an active program with a rank system, with or without visits', async () => {
+    const f = await portalFixture(factory), foreign = await portalFixture(factory);
+    // Another gym's ranked programs must not count.
+    await ranked(foreign);
+    const system = await factory('rankSystems', f.gymId);
+    const plain = await factory('programs', f.gymId, { name: 'Open gym' });
+    const inactive = await factory('programs', f.gymId, { name: 'Inactive', rankSystemId: system.id, active: false });
+    for (const program of [plain, inactive])
+      await factory('attendances', f.gymId, { memberId: f.child.id, programId: program.id, occurredAt: new Date('2026-03-01T18:00:00Z') });
+    const both = async () => [(await progress(f, f.principal('payer'), f.child.id)).data, (await progress(f, f.principal('adult'), f.grown.id)).data];
+    const nothing = { history: [], programs: [], ranks: [], criteria: [] };
+    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false }, { ...nothing, hasRankedPrograms: false }]);
+    // An active ranked program that neither member attends: the gym has ranks, they have no progress yet.
+    await factory('programs', f.gymId, { name: 'Ranked', rankSystemId: system.id });
+    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: true }, { ...nothing, hasRankedPrograms: true }]);
   });
   it("evaluates a first rank's criteria from when the member joined, as the staff eligibility screen does", async () => {
     const f = await portalFixture(factory);

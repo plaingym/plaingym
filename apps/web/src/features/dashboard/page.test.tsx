@@ -35,13 +35,13 @@ function start() {
 }
 beforeEach(() => {
   bootstrap();
-  vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
+  vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe('dashboard page', () => {
   it('uses the bootstrap timezone for last visits as well as the header', async () => {
     bootstrap(['owner'], 'gym-a', 'America/Los_Angeles');
-    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, widgets: [
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets: [
       { id: 'not_seen', titleKey: 'dashboard/dashboard:widget.not_seen', status: 'ready', days: 14, count: 1,
         members: [{ memberId, firstName: 'Alex', lastName: 'River', lastSeenAt: '2026-11-02T00:30:00Z' }] },
     ] } } } as Awaited<ReturnType<typeof api.GET>>);
@@ -61,6 +61,14 @@ describe('dashboard page', () => {
     await waitFor(() => expect(api.GET).toHaveBeenCalledTimes(2));
     expect(registration.adminNav?.[0]?.enabled).toBe(true);
   });
+  it('leaves the promotion widget out in a gym without a ranked program', async () => {
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: false, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    await screen.findByRole('heading', { name: 'Active members' });
+    expect(screen.getByRole('heading', { name: 'Not seen in 14+ days' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Promotion ready' })).toBeNull();
+    expect(screen.queryByText('No members are ready for promotion yet.')).toBeNull();
+  });
   it('hides promotion data from front desk even if a stale response contains it', async () => {
     bootstrap(['front_desk']); start();
     await screen.findByRole('heading', { name: 'Active members' });
@@ -69,7 +77,7 @@ describe('dashboard page', () => {
   it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows %s the classes needing cover only with schedule management', async role => {
     bootstrap([role]);
     const classHref = '/admin/schedule?session=' + memberId;
-    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, widgets: [widgets[0]!,
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets: [widgets[0]!,
       { id: 'schedule.cover-requests', titleKey: 'schedule/schedule:coverTile.title', status: 'ready', kind: 'count', count: 21,
         items: [{ label: 'Fundamentals · 2026-12-03 18:00', href: classHref }] },
     ] } } } as Awaited<ReturnType<typeof api.GET>>);

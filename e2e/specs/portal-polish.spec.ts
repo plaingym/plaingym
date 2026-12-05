@@ -42,7 +42,7 @@ for (const width of [360, 1280]) {
       if (path === '/api/portal/members') return list([{ id: memberId, firstName: 'Pat', lastName: 'Rivera', email: null, phone: null,
         sms: { phoneValid: false, phoneE164: null, notices: null, announcements: null },
         dateOfBirth: '1980-04-02', photoKey: null, status: 'active', emergencyContacts: [], revision: 1 }]);
-      if (path.endsWith('/progress')) return answer({ history: [], programs: [], ranks: [], criteria: [] });
+      if (path.endsWith('/progress')) return answer({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: false });
       if (path.endsWith('/checkin-code')) return answer({ memberId, code: null, version: 1, revision: 1 });
       if (path === '/api/portal/credits') return answer([]);
       if (path === '/api/portal/payment-methods') return answer([

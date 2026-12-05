@@ -236,7 +236,7 @@ test('the dashboard widgets wrap member names and shortlist links with no break 
   const { sandbox, owner } = await sandboxOwner(sandboxes), first = unbreakable('First'), label = unbreakable('Household');
   // The widgets list data that depends on the clock (members unseen for 14 days), so the page gets a response with known names.
   await page.route('**/api/dashboard', async (route) => {
-    await route.fulfill({ json: { data: { generatedAt: new Date().toISOString(), widgets: [
+    await route.fulfill({ json: { data: { generatedAt: new Date().toISOString(), hasRankedPrograms: true, widgets: [
       { id: 'not_seen', titleKey: 'dashboard/dashboard:widget.not_seen', status: 'ready', days: 14, count: 1,
         members: [{ memberId: '01900000-0000-7000-8000-000000000001', firstName: first, lastName: unbreakable('Last'), lastSeenAt: null }] },
       { id: 'members.portal-confirmations', titleKey: 'portal/access:waitingTitle', status: 'ready', kind: 'count', count: 1,

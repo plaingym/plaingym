@@ -56,8 +56,12 @@ outside the snapshot transaction. Ready-only staff eligibility uses the same
 batch before filtering and paginating. Unfiltered staff eligibility evaluates
 each page's members. Portal progress evaluates one member at a time.
 
+The answer's `hasRankedPrograms` says whether the gym has any active program with
+a rank system (ranks `hasRankedPrograms`, one read after the widgets', for every
+staff role). The page leaves the Promotion-ready widget out when it is false.
+
 With one built-in class criterion, an owner load of both dashboard endpoints uses
-12 SELECTs at either 300 or 1,000 members and holds at most two of the app pool's
+13 SELECTs at either 300 or 1,000 members and holds at most two of the app pool's
 eight connections (one per endpoint). These bounds cover the built-in mat and
 billing widgets; independently registered alerts and extension criteria add their
 own reads. No dashboard read holds a transaction while another service runs.

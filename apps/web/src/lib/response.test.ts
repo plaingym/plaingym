@@ -38,7 +38,7 @@ describe('client answer parsing', () => {
   });
   it('strips nested union keys and still rejects duplicate widgets after stripping', () => {
     const widget = { id: 'active_members', titleKey: 'members', status: 'ready', count: 3, added: true };
-    const data = { generatedAt: '2026-11-05T12:00:00Z', widgets: [widget], added: true };
+    const data = { generatedAt: '2026-11-05T12:00:00Z', hasRankedPrograms: true, widgets: [widget], added: true };
     expect(parseResponse(dashboardContracts.mat.response, { data }).data.widgets[0]).not.toHaveProperty('added');
     expect(() => parseResponse(dashboardContracts.mat.response, { data: { ...data, widgets: [widget, widget] } })).toThrow();
   });

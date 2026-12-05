@@ -25,7 +25,7 @@ function fixtures(roster = [member(10)]) {
     // Canned dependency; visit boundaries are tested against the real PostgreSQL read.
     notSeen: Object.assign(vi.fn(async () => widget), { lastSeen: vi.fn(async () => new Map<string, string | null>()) }),
     members: { listMembers: vi.fn(async (_gymId, input) => page(roster, input)) },
-    ranks: { dashboardEligibility: vi.fn(async () => []) },
+    ranks: { dashboardEligibility: vi.fn(async () => []), hasRankedPrograms: vi.fn(async () => true) },
   };
   return services;
 }
@@ -53,6 +53,13 @@ describe('mat widget service logic', () => {
     expect(services.ranks.dashboardEligibility).toHaveBeenCalledWith(gymId, enabledModules);
     expect(services.notSeen.lastSeen).toHaveBeenCalledWith(expect.objectContaining({ gymId }), [id(11)]);
     expect(response.data.widgets.find(item => item.id === 'promotion_ready')).toMatchObject({ members: [{ lastSeenAt: '2026-10-01T12:00:00.000Z' }] });
+  });
+  it.each([true, false])('tells staff without promotion permission whether the gym has a ranked program (%s)', async has => {
+    const services = fixtures();
+    services.ranks.hasRankedPrograms = vi.fn(async () => has);
+    const { data } = await createDashboardService(services).get({ ...context, roles: ['front_desk'] });
+    expect(data.hasRankedPrograms).toBe(has);
+    expect(services.ranks.hasRankedPrograms).toHaveBeenCalledWith(gymId);
   });
   it('denies an empty role set before reading services', async () => {
     const services = fixtures();

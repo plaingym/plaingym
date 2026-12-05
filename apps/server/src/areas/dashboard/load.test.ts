@@ -126,7 +126,7 @@ it.each([
     const unseen = await measure('not_seen', () => createNotSeenRead(scope)(context));
     expect(unseen.count).toBe(size);
     const [mat, money] = await measure('full_page', () => Promise.all([dashboard.get(context), billing.get(context)]));
-    expect(queries).toBe(12); // mat: count/page, unseen, settings, snapshot x4, counts, visits; billing: settings + aggregate
+    expect(queries).toBe(13); // mat: count/page, unseen, settings, snapshot x4, counts, visits, ranked program; billing: settings + aggregate
     expect(peak).toBeLessThanOrEqual(2);
     // Three simultaneous staff page loads leave at least two of the eight app connections available.
     await measure('three_pages', () => Promise.all(Array.from({ length: 3 }, () => Promise.all([dashboard.get(context), billing.get(context)]))));

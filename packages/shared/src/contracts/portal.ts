@@ -152,8 +152,10 @@ export const portalProgressProgramSchema = z.strictObject({
   id: idSchema, name: z.string().min(1), current: portalRankStepSchema.nullable(), next: portalRankStepSchema.nullable(),
 });
 export const portalProgressRankSchema = rankSchema.pick({ id: true, name: true, color: true, subRanks: true });
+/** hasRankedPrograms says whether the gym has any active program with a rank system, whatever the member has done. */
 export const portalMemberProgressResponseSchema = z.strictObject({
-  data: portalProgressResponseSchema.shape.data.extend({ programs: z.array(portalProgressProgramSchema), ranks: z.array(portalProgressRankSchema) }),
+  data: portalProgressResponseSchema.shape.data.extend({ programs: z.array(portalProgressProgramSchema), ranks: z.array(portalProgressRankSchema),
+    hasRankedPrograms: z.boolean() }),
 });
 export const portalScheduleContracts = {
   members: { method: 'get', path: '/api/portal/schedule/members', permission: { kind: 'member', capability: 'bookings.self' }, response: portalAnswerSchema(portalScheduleMembersResponseSchema) },

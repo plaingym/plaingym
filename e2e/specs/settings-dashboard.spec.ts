@@ -44,7 +44,7 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
     if (path === '/api/settings/integrations') return route.fulfill({ json: { data: integrations } });
     if (path === '/api/website') return route.fulfill({ json: { data: publicSite } });
     if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: google } });
-    if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z',
+    if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z', hasRankedPrograms: false,
       widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 }] } } });
     // Unrelated sections' unavailable reads stay local and safely rendered.
     return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
@@ -105,7 +105,7 @@ test('settings and an empty dashboard in Brazilian Portuguese at 360px in both t
     if (path === '/api/settings/integrations') return route.fulfill({ json: { data: integrations } });
     if (path === '/api/website') return route.fulfill({ json: { data: publicSite } });
     if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: google } });
-    if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z',
+    if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z', hasRankedPrograms: false,
       widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 }] } } });
     return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
   });

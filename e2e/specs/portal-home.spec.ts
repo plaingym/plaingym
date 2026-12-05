@@ -28,7 +28,7 @@ for (const width of [360, 1280]) {
       }], { limit: 100, offset: 0, total: 1 });
       if (path.endsWith('/waivers/pending')) return answer([], { limit: 1, offset: 0, total: 2 });
       if (path === '/api/portal/invoices') { invoiceReads++; return answer([], { limit: 1, offset: 0, total: 1 }); }
-      if (path.endsWith('/progress')) return answer({ history: [],
+      if (path.endsWith('/progress')) return answer({ history: [], hasRankedPrograms: true,
         programs: [{ id: programId, name: 'Grappling', current: { rankId: firstRank, subRank: 0 }, next: { rankId: nextRank, subRank: 0 } }],
         ranks: [{ id: firstRank, name: 'First', color: '#ffffff', subRanks: [] }, { id: nextRank, name: 'Second', color: '#0000ff', subRanks: [] }],
         criteria: [{ programId, rankId: nextRank, criterionId: 'classes', labelKey: 'ranks/ranks:classes', current: 4, required: 10, eligible: false }],

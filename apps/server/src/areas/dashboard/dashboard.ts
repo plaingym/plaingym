@@ -15,8 +15,10 @@ export function createDashboardService(services: MatWidgetServices,
     async get(context: DashboardContext) {
       if (!canStaff(context.roles, 'members.read')) throw new AppError('forbidden', 'Access denied');
       const now = context.clock.now();
-      return matDashboardResponseSchema.parse({ data: { generatedAt: now.toISOString(),
-        widgets: await widgets.read({ ...context, clock: { now: () => new Date(now) } }) } });
+      const read = await widgets.read({ ...context, clock: { now: () => new Date(now) } });
+      // Read after the widgets, so the dashboard never holds a second connection for it.
+      const hasRankedPrograms = await services.ranks.hasRankedPrograms(context.gymId);
+      return matDashboardResponseSchema.parse({ data: { generatedAt: now.toISOString(), hasRankedPrograms, widgets: read } });
     },
   };
 }

@@ -54,6 +54,8 @@ batch read must use the gym attendance scope and the same `until` as every
 context's clock; `prepareBatch` refuses any other context before a provider runs.
 The classes provider batches through the shared attendance predicate in
 `attendance/promotion.query.ts`, rather than a dashboard-specific counting rule.
+`hasRankedPrograms(gymId)` says whether the gym has any active program with a rank
+system; the dashboard and portal progress answers carry it.
 Ready-only eligibility builds one batch for all its candidates before filtering
 and paginating, so it reads the same class counts as the dashboard.
 

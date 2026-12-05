@@ -101,6 +101,12 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     return result;
   }
   return {
+    /** Whether the gym has any active program with a rank system. */
+    async hasRankedPrograms(gymId: string) {
+      const rows = await scope(gymId, tx => tx.select({ id: programs.id }).from(programs)
+        .where(and(eq(programs.gymId, gymId), eq(programs.active, true), isNotNull(programs.rankSystemId))).limit(1));
+      return rows.length > 0;
+    },
     /** Batch the dashboard's next-step criteria without paginating or re-reading each member's history. */
     async dashboardEligibility(gymId: string, enabledModules: ReadonlySet<string> = new Set()) {
       const now = clock.now(), gym = await settings.get(gymId);

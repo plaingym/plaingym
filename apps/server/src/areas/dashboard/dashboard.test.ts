@@ -88,6 +88,18 @@ describe('dashboard routes with PostgreSQL RLS and real area services', () => {
     if (role === 'front_desk') expect(data.widgets.map((item) => item.id)).not.toContain('promotion_ready');
     else expect(data.widgets.find((item) => item.id === 'promotion_ready')).toMatchObject({ count: 1, members: [{ memberId: f.visitor.id }] });
   });
+  it('says whether the gym itself has an active program with a rank system', async () => {
+    // Another gym's ranked program must not count.
+    await fixture();
+    const gymId = uuidv7(); await factory('gyms', gymId);
+    const system = await factory('rankSystems', gymId);
+    await factory('programs', gymId, { name: 'No rank system' });
+    await factory('programs', gymId, { name: 'Inactive', rankSystemId: system.id, active: false });
+    const ranked = async () => (await service.get({ gymId, clock, roles: ['owner'] })).data.hasRankedPrograms;
+    expect(await ranked()).toBe(false);
+    await factory('programs', gymId, { name: 'Active', rankSystemId: system.id });
+    expect(await ranked()).toBe(true);
+  });
   it('never returns another gym data and rejects a session bound to another gym', async () => {
     const a = await fixture(), b = await fixture();
     await factory('members', b.gymId, { status: 'active', firstName: 'Foreign private name' });

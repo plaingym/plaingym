@@ -31,8 +31,9 @@ describe('portal schedule, check-in and progress projections', () => {
   });
   it('adds only gym names, colors and sub-ranks to progress', () => {
     const data = { history: [], criteria: [], programs: [{ id, name: 'Program', current: null, next: { rankId: id, subRank: 1 } }],
-      ranks: [{ id, name: 'Level', color: '#123456', subRanks: [{ id: 'one', name: 'One' }] }] };
+      ranks: [{ id, name: 'Level', color: '#123456', subRanks: [{ id: 'one', name: 'One' }] }], hasRankedPrograms: true };
     expect(portalContracts.progress.response.safeParse({ householdId: id, data }).success).toBe(true);
+    expect(portalContracts.progress.response.safeParse({ householdId: id, data: { ...data, hasRankedPrograms: undefined } }).success).toBe(false);
     expect(portalContracts.progress.response.safeParse({ householdId: id, data: { ...data, ranks: [{ ...data.ranks[0], criteria: [] }] } }).success).toBe(false);
     expect(portalContracts.progress.response.safeParse({ householdId: id, data: { ...data, programs: [{ ...data.programs[0], rankSystemId: id }] } }).success).toBe(false);
     expect(portalContracts.progress.response.safeParse({ householdId: id, data: { ...data, programs: [{ ...data.programs[0], current: { rankId: id, subRank: 0 } }] } }).success).toBe(true);

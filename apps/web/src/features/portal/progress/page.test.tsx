@@ -16,14 +16,20 @@ const progress = {
   programs: [{ id: program, name: 'Grappling', current: { rankId: first, subRank: 1 }, next: { rankId: second, subRank: 0 } }],
   ranks: [{ id: first, name: 'First', color: '#ffffff', subRanks: [{ id: 'one', name: 'One stripe' }] }, { id: second, name: 'Second', color: '#0000ff', subRanks: [] }],
   criteria: [{ programId: program, rankId: second, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes', current: 1, required: 2, eligible: false }],
+  hasRankedPrograms: true,
 };
+/** A member with no ranked program or promotion, in a gym that has ranks or has none. */
+const nothing = (hasRankedPrograms: boolean) => ({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms });
+const awaiting = 'Attendance history. Rank progress will show here after training in a program that has ranks.';
+const visitsHelp = 'Visits show here after a check-in.';
+const rankHelp = 'Visits show here after a check-in, along with rank progress in any program that has ranks.';
 const visit = (n: number) => ({ id: 'v' + n, memberId: child, sessionId: null, programId: program, occurredAt: `2026-10-${10 + n}T18:00:00.000Z`, source: 'kiosk', kind: n === 1 ? 'open_mat' : 'class' });
 const client = { context: vi.fn(), members: vi.fn(), progress: vi.fn(), attendance: vi.fn() };
 beforeEach(() => {
   for (const mock of Object.values(client)) mock.mockReset();
   client.context.mockResolvedValue(answer({ role: 'payer', householdId: parent, memberId: parent }));
   client.members.mockResolvedValue(answer([{ id: parent, name: 'Pat Parent' }, { id: child, name: 'Casey Parent' }]));
-  client.progress.mockImplementation(async (memberId: string) => answer(memberId === child ? progress : { history: [], programs: [], ranks: [], criteria: [] }));
+  client.progress.mockImplementation(async (memberId: string) => answer(memberId === child ? progress : nothing(true)));
   client.attendance.mockImplementation(async (memberId: string, offset: number) => memberId !== child ? { data: [], pagination: { limit: 20, offset, total: 0 }, householdId: 'household' }
     : { data: [visit(offset + 1)], pagination: { limit: 1, offset, total: 2 }, householdId: 'household' });
 });
@@ -56,23 +62,50 @@ describe('portal progress', () => {
     expect(client.attendance).toHaveBeenLastCalledWith(child, 1, 'household');
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   });
-  it('shows a member without any ranked program their attendance alone, as in a gym without ranks', async () => {
-    client.progress.mockResolvedValue(answer({ history: [], programs: [], ranks: [], criteria: [] }));
-    client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null }],
-      pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
-    page();
+  const oneVisit = () => client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null }],
+    pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
+  it('shows a member of a gym without ranks their attendance alone, with no word of ranks', async () => {
+    client.progress.mockResolvedValue(answer(nothing(false)));
+    oneVisit(); page();
     await screen.findByText('Evening conditioning');
     await screen.findByText('Attendance history.');
     expect(screen.getByText('Visits: 1')).toBeDefined();
     expect(screen.getAllByRole('heading', { level: 2 }).map(item => item.textContent)).toEqual(['Attendance']);
     expect(screen.queryByText(/rank/i)).toBeNull();
   });
-  it('explains an empty attendance history without promising a rank', async () => {
+  it('explains an empty attendance history in a gym without ranks without mentioning them', async () => {
+    client.progress.mockResolvedValue(answer(nothing(false)));
+    page();
+    await screen.findByText('Attendance history.');
+    expect(await screen.findByText(visitsHelp)).toBeDefined();
+    expect(screen.queryByText(/rank/i)).toBeNull();
+  });
+  it('tells a member with visits but no ranked program that rank progress will show, in a gym with ranks', async () => {
+    oneVisit(); page();
+    await screen.findByText('Evening conditioning');
+    expect(await screen.findByText(awaiting)).toBeDefined();
+    expect(screen.getAllByRole('heading', { level: 2 }).map(item => item.textContent)).toEqual(['Attendance']);
+  });
+  it('says it once to a member with no visits and no ranked program, in a gym with ranks', async () => {
     page();
     await screen.findByText('No attendance recorded yet');
-    await screen.findByText('Attendance history.');
-    expect(screen.getByText('Visits show here after a check-in, along with rank progress in any program that has ranks.')).toBeDefined();
+    expect(await screen.findByText(awaiting)).toBeDefined();
+    expect(screen.getByText(visitsHelp)).toBeDefined();
+    expect(screen.queryByText(rankHelp)).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Ranks' })).toBeNull();
+  });
+  it('keeps the attendance help of a ranked member with no visits in a gym with ranks', async () => {
+    client.progress.mockResolvedValue(answer(progress));
+    page();
+    expect(await screen.findByText(rankHelp)).toBeDefined();
+    expect(screen.getByText('Ranks, progress toward the next rank and attendance history.')).toBeDefined();
+  });
+  it('promises no further rank progress to a promoted member once the gym has no ranked program', async () => {
+    client.progress.mockResolvedValue(answer({ ...progress, programs: [], criteria: [], hasRankedPrograms: false }));
+    page();
+    await screen.findByText('Program · First, One stripe');
+    expect(await screen.findByText(visitsHelp)).toBeDefined();
+    expect(screen.queryByText(rankHelp)).toBeNull();
   });
   it('keeps a promotion history the server sends without any program', async () => {
     client.progress.mockResolvedValue(answer({ ...progress, programs: [], criteria: [] }));
