@@ -3,6 +3,7 @@ import type { Translator } from '@plaingym/shared';
 import { jsx } from 'hono/jsx/jsx-runtime';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { button, inputClass, panel } from '../../public/pages/page.js';
+import { currentLanguage } from '../../core/context-locale.js';
 /** Public form uses a fragment token, never interpolates it into markup, and submits JSON to the same origin.
  * The inline script carries the response's Content-Security-Policy nonce. It wears the core public pages' stylesheet and the
  * gym's colors; this file is one of that stylesheet's explicit sources (`public/links/styles.build.mjs`), so its classes compile. */
@@ -10,7 +11,7 @@ export function invitationPage(t: Translator, passwordRequired: boolean, nonce: 
   const script = `const form=document.getElementById('invite');const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);form.addEventListener('submit',async(event)=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;const fields=new FormData(form);try{const response=await fetch('/api/staff/invitations/accept',{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,name:fields.get('name'),...(fields.has('password')?{password:fields.get('password')}:{})})});document.getElementById(response.ok?'success':'error').hidden=false;if(response.ok)form.hidden=true;}catch{document.getElementById('error').hidden=false;}finally{button.disabled=false;}});`;
   const field = (label: string, input: Record<string, unknown>) =>
     jsx('label', { for: input.id, class: 'block space-y-1', children: [label, jsx('input', { ...input, class: inputClass })] });
-  return jsx('html', { lang: 'en', class: 'theme-system', children: [
+  return jsx('html', { lang: currentLanguage(), class: 'theme-system', children: [
     jsx('head', { children: [jsx('meta', { charset: 'utf-8' }), jsx('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }), jsx('meta', { name: 'color-scheme', content: 'light dark' }), jsx('meta', { name: 'referrer', content: 'no-referrer' }), jsx('title', { children: t('staff/profiles:acceptInvitation') }),
       jsx('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }), jsx('link', { rel: 'stylesheet', href: '/public/pages/theme.css' })] }),
     jsx('body', { class: 'm-0 bg-background text-foreground', children: [jsx('main', { class: 'mx-auto w-full max-w-2xl space-y-6 px-4 py-6 sm:px-6 sm:py-10', children: [

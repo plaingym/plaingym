@@ -17,6 +17,8 @@ import { cancellationDecisionMemberId } from './cancellation.sql.js';
 import type { CancellationNoticeOptions } from './cancellation.js';
 import { readMemberNoticeEmails } from '../bookings/bookings.recipients.js';
 import { activeMembers, createRestoreSms, restoreHolds, restoreScope } from './restored.sms.js';
+import { withLocale } from '../../core/language.js';
+import { emailReaders, readReaderLocale } from '../members/reader-language.js';
 
 export const restoreNoticeJob = 'announcements.restore_notice';
 /** One restore's notice: the members whose places came back, the channels staff chose and the session's restore count. */
@@ -134,7 +136,9 @@ export function createRestoreNotice(options: RestoreNoticeOptions) {
             }
             const checked = await scope(gymId, async tx => {
               const [state] = await tx.select().from(classSessions).where(eq(classSessions.id, notice.sessionId));
-              return restoreHolds(state, notice.round, clock.now()) ? group(tx, gymId, notice, address, ids) : undefined;
+              if (!restoreHolds(state, notice.round, clock.now())) return;
+              const found = await group(tx, gymId, notice, address, ids);
+              return { ...found, locale: await readReaderLocale(tx, gymId, emailReaders(found.rows)) };
             });
             if (!checked?.rows.length) {
               if (checked?.blocked) {
@@ -150,9 +154,9 @@ export function createRestoreNotice(options: RestoreNoticeOptions) {
             const current = checked.rows;
             // A member at their own address isn't told their own name; a household address still lists who it covers.
             const showMembers = current.length !== 1 || !current[0]!.email;
-            latest = await renderRestoreNotice({ gymName, name: session.name, startsAt: session.startsAt, timezone: gym.timezone,
-              memberNames: current.map(row => `${row.firstName} ${row.lastName}`), showMembers,
-              scheduleUrl: new URL('/portal/schedule', origin).href });
+            latest = await withLocale(checked.locale, () => renderRestoreNotice({ gymName, name: session.name, startsAt: session.startsAt,
+              timezone: gym.timezone, memberNames: current.map(row => `${row.firstName} ${row.lastName}`), showMembers,
+              scheduleUrl: new URL('/portal/schedule', origin).href }));
           } catch (cause) { throw new DeliveryError('not_accepted', 'Restore notice could not be prepared', { cause }); }
           // The group guard also authorizes billing addresses for members with no email of their own.
           return email.sendEmail({ to: address, ...latest });

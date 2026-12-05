@@ -8,6 +8,8 @@ import { createAccountService, type AccountService, type ProvisionAccount, type 
 import { authConfig } from '../../infra/auth/config.js';
 import { createAuthService } from '../../infra/auth/service.js';
 import { createAuthEmailSender } from '../../infra/auth/delivery.js';
+import { withLocale, type Locale } from '../../core/language.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { smtpFromEnvironment, type SmtpResolver } from '../settings/smtp.js';
 
 export interface OwnerBootstrap {
@@ -36,6 +38,8 @@ export function createOwnerService(options: {
   return async (input) => {
     assertNoTransaction('auth.provisionOwner');
     const email = input.email.trim().toLowerCase(), actor = input.actor ?? { kind: 'system' };
+    // The sign-in link is written in the owner's own language: their staff profile's, else the gym's.
+    let locale: Locale | undefined;
     const grant: ProvisionAccount = async (tx, userId) => {
       const [created] = await tx.insert(staffRoles).values({ gymId: input.gymId, userId, role: 'owner', createdAt: clock.now() })
         .onConflictDoNothing({ target: [staffRoles.gymId, staffRoles.userId] }).returning({ id: staffRoles.id });
@@ -48,8 +52,12 @@ export function createOwnerService(options: {
       const user = await options.accounts.createPasswordUser(input.gymId, email, input.name, input.password, clock, grant);
       return { userId: user.userId, delivery: 'password' };
     }
-    const user = await options.accounts.provisionUser(input.gymId, email, input.name, clock, grant, actor);
-    await options.sendMagicLink({ ...input, email });
+    const user = await options.accounts.provisionUser(input.gymId, email, input.name, clock, async (tx, userId) => {
+      await grant(tx, userId);
+      locale = await readStaffLocale(tx, input.gymId, userId);
+    }, actor);
+    const send = () => options.sendMagicLink({ ...input, email });
+    await (locale ? withLocale(locale, send) : send());
     return { userId: user.id, delivery: 'email' };
   };
 }

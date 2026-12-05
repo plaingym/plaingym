@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import { raw } from 'hono/html';
-import { createTranslator, type LocaleCatalog } from '@plaingym/shared';
+import { createTranslator, languagePacks, type LocaleCatalog } from '@plaingym/shared';
+import { locales } from '@plaingym/shared/locales';
 import type { DemoIconName } from '../../../web/src/components/demo-icon.js';
 import { demoIconMarkup } from '../../../web/src/components/demo-icon-markup.js';
 import { buildLabel, buildLabelItem } from '../areas/health/build-label.js';
+import { createContextTranslator, currentLanguage } from '../core/language.js';
 import { repositoryRoot } from '../core/source-repository.js';
 import { button, buttonControl, secondaryButton } from '../public/pages/page.js';
 import messages from '../../../../locales/en/demo/product.json' with { type: 'json' };
@@ -12,6 +14,7 @@ import screenshots from './screenshots.json' with { type: 'json' };
 
 const english = { 'demo/product': messages };
 const tEnglish = createTranslator(english);
+const tCurrent = createContextTranslator(english);
 /** Host-qualified CSP script source for a DNS host; IPv4 and IPv6 literals, which CSP host sources don't match, fall back to `'self'`. */
 export function menuScriptSource(host: string, file: string): string {
   return /^(?=[^:]*[A-Za-z])[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host) ? `${host}/demo-assets/${file}` : "'self'";
@@ -61,12 +64,15 @@ const iconTile = 'inline-flex h-12 w-12 shrink-0 items-center justify-center rou
 const sectionTitle = 'text-3xl font-bold tracking-tight sm:text-4xl';
 const muted = 'text-muted-foreground dark:text-gray-400';
 
-/** The entry-host product page uses one script to close the phone menu after an unmodified primary click follows a link, and to move focus to a section link's heading. */
+/** The entry-host product page uses one script to close the phone menu after an unmodified primary click follows a link, and to move focus to a section link's heading.
+ * It reads in the current language, or from a supplied catalogue. */
 export function demoLandingPage(showcaseHref: string | undefined, source: string,
-    { stylesheetFile, menuScriptFile, catalog = english }: {
+    { stylesheetFile, menuScriptFile, catalog: supplied }: {
       stylesheetFile?: string | undefined; menuScriptFile?: string | undefined; catalog?: LocaleCatalog;
     } = {}) {
-  const t = createTranslator(catalog);
+  const language = currentLanguage();
+  const catalog = supplied ?? locales[language] ?? english;
+  const t = supplied ? createTranslator(supplied) : tCurrent;
   const text = (key: string) => t('demo/product:' + key);
   function bullets(key: FeatureKey | CostKey, catalog: LocaleCatalog): string[] {
     const numbered = new RegExp(`^${key}Bullet\\d+$`);
@@ -157,7 +163,11 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
     h('p', { class: 'mt-4 ' + muted }, text(key + 'Body')),
     h('ul', { class: 'mt-4 list-disc space-y-2 pl-5 marker:text-primary dark:marker:text-teal-400' }, ...bullets(key, catalog).map(item => h('li', null, item))));
   const label = buildLabel(undefined, github ?? source);
-  return '<!doctype html>' + h('html', { lang: 'en', class: 'theme-system' },
+  // The entry host has no gym or account, so these links are how a visitor chooses; each pack names itself.
+  const languages = () => h('nav', { 'aria-label': text('languageLabel'), class: 'flex flex-wrap items-center gap-x-6' },
+    ...languagePacks.map(pack => h('a', { href: '/?lang=' + pack.tag, lang: pack.tag, hreflang: pack.tag, class: footerLink + ' min-w-11 justify-center',
+      ...pack.tag === language ? { 'aria-current': 'true' } : {} }, pack.name)));
+  return '<!doctype html>' + h('html', { lang: language, class: 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' }),
       h('meta', { name: 'color-scheme', content: 'light dark' }), h('meta', { name: 'description', content: text('pitch') }),
       h('title', null, text('title')), h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }),
@@ -210,5 +220,6 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
           ...[['/source', 'source'], [github ? github + '/blob/main/LICENSE' : '/source', 'license'],
             [github ? github + '/blob/main/docs/self-hosting.md' : '/source', 'selfHosting']].map(([href, key]) =>
             h('a', { href, class: footerLink }, text(key!))),
-          buildLabelItem(`${footerLink} break-all`, !github && label.href ? { ...label, href: '/source' } : label))))).toString();
+          buildLabelItem(`${footerLink} break-all`, !github && label.href ? { ...label, href: '/source' } : label),
+          languages())))).toString();
 }

@@ -10,9 +10,13 @@ test notice and leaves the unsubscribe footer inactive. A validated draft can
 also be tested from Compose while member email is switched off; member delivery
 still requires a successful preview and confirmation.
 
-The optional text composer shows the gym prefix and mandatory STOP line, the
-complete 480-character limit and the shared GSM-7/UCS-2 segment estimate. Preview
-shows distinct consenting phone recipients and server segment counts.
+The optional text composer shows the gym prefix and mandatory STOP line (in the
+gym's language), the complete 480-character limit and the shared GSM-7/UCS-2
+segment estimate. Each reader's opt-out line is in their own language
+(`sms-versions.ts`), so a language whose text takes another number of segments, or
+falls on the other side of the limit, gets a line of its own.
+Preview shows distinct consenting phone recipients and the server's segment count,
+the most any of them takes ("up to" when languages differ).
 When the text recipients exceed the daily cap's remaining texts for the day they'd go
 out, the preview warns that up to that many may not get the text (they get the email
 only) and says texts queued for other announcements aren't counted. A retained

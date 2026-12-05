@@ -143,9 +143,10 @@ each setup request and the setup routes answer in it ([`areas/setup`](../apps/se
 
 **Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
 it. Whatever is addressed to a person (an email, a text, a document) renders inside
-`withLocale(personLocale(theirLanguage, gym), ...)`: their own language, else the gym's, else English. The exception
-is a billing notice or alert sent as one message to all of a gym's staff (duplicate payments, refunds, disputes, cash
-owed back), which is in the gym's language.
+`withLocale(personLocale(theirLanguage, gym), ...)`: their own language, else the gym's, else English. For a message to
+an email address or phone shared by members (announcements, class notices), `areas/members/reader-language.ts` picks
+whose language that is. The exception is a billing notice or alert sent as one message to all of a gym's staff
+(duplicate payments, refunds, disputes, cash owed back), which is in the gym's language.
 
 **Translators.** `createTranslator` (`@plaingym/shared`) shows a message the language lacks in English (never the
 raw key) and picks plural forms (`<message>_one`, `<message>_other`, ...) with `Intl.PluralRules` from a numeric

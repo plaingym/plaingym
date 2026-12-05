@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 describe('page language', () => {
-  it('shows the shell in Portuguese, the rest in English, with no raw keys, and formats with the gym\'s country', async () => {
+  it('shows the page in Portuguese, with no raw keys, and formats with the gym\'s country', async () => {
     await loadLanguage('pt-BR', 'BR');
     expect(pageLanguage()).toBe('pt-BR');
     expect(document.documentElement.lang).toBe('pt-BR');
@@ -33,13 +33,18 @@ describe('page language', () => {
     for (const [namespace, messages] of Object.entries(english)) {
       for (const message of Object.keys(messages)) expect(t(`${namespace}:${message}`)).not.toBe(`${namespace}:${message}`);
     }
-    const [namespace, messages] = Object.entries(english).find(([name]) => name !== 'shell/shell')!;
-    const [message, text] = Object.entries(messages)[0]!;
-    expect(t(`${namespace}:${message}`)).toBe(text);
     expect(displayLocale()).toBe('pt-BR');
     expect(formatCount(1234)).toBe('1.234');
     expect(dateLabel('2026-12-04T12:00:00Z', 'UTC')).toBe('4 de dez. de 2026');
     expect(formatMinorUnits(123456, 'BRL', displayLocale()).replace(/\s/g, ' ')).toBe('R$ 1.234,56');
+  });
+  it('reads a namespace the language\'s catalog lacks in English', async () => {
+    const full = await catalogLoaders['pt-BR']!();
+    const without = Object.fromEntries(Object.entries(full).filter(([namespace]) => namespace !== 'announcements/screens'));
+    vi.spyOn(catalogLoaders, 'pt-BR').mockResolvedValueOnce(without);
+    await loadLanguage('pt-BR');
+    expect(t('shell/shell:passwordSubmit')).toBe('Entrar');
+    expect(t('announcements/screens:title')).toBe(english['announcements/screens']!.title);
   });
   it('keeps an English gym with no country exactly as before', async () => {
     await loadLanguage('en', null);

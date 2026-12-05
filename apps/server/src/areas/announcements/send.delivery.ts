@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
-import { announcementRecipients, announcements, emailDeliveries, type forGym, type Transaction, writeAudit } from '@plaingym/db';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { announcementRecipients, announcements, emailDeliveries, members, type forGym, type Transaction, writeAudit } from '@plaingym/db';
 import { AppError, type Clock, type Translator } from '@plaingym/shared';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { createEmailDeliveries, commandDigest } from '../../infra/email/deliveries.js';
 import { deliveryAcceptance, type Email } from '../../infra/email/index.js';
 import { MemberEmail } from '../../infra/email/member.js';
 import { readGymSettings } from '../settings/settings.js';
+import { withLocale, type Locale } from '../../core/language.js';
+import { readReaderLocales } from '../members/reader-language.js';
 import { renderAnnouncement } from '../../emails/announcements/send.js';
 import { readAudience } from './audience.js';
 import { issueUnsubscribeLink } from './unsubscribe.js';
@@ -26,12 +28,27 @@ export function createAnnouncementDelivery(options: AnnouncementDeliveryOptions)
       targetId: recipientId, after: outcome, occurredAt: clock.now() });
   }
   type Prepared = Awaited<ReturnType<AnnouncementDeliveryOptions['mail']>>;
-  async function deliver(gymId: string, announcement: typeof announcements.$inferSelect, recipientId: string, prepared: Prepared) {
+  /** The language of each recipient's footer: whoever reads that address, by the member it was listed for or the others at it. */
+  async function readLocales(tx: Transaction, gymId: string, memberIds: readonly string[]) {
+    const named = await tx.select({ id: members.id, address: members.emailAddress }).from(members)
+      .where(and(eq(members.gymId, gymId), inArray(members.id, [...memberIds])));
+    const addresses = [...new Set(named.flatMap(row => row.address || []))];
+    const at = addresses.length ? await tx.select({ id: members.id, address: members.emailAddress }).from(members)
+      .where(and(eq(members.gymId, gymId), inArray(members.emailAddress, addresses))) : [];
+    const addressOf = new Map(named.map(row => [row.id, row.address]));
+    const locales = await readReaderLocales(tx, gymId, memberIds.map(id => {
+      const address = addressOf.get(id);
+      return { memberIds: [id, ...address ? at.filter(row => row.address === address).map(row => row.id) : []] };
+    }));
+    return new Map(memberIds.map((id, index) => [id, locales[index]!]));
+  }
+  async function deliver(gymId: string, announcement: typeof announcements.$inferSelect, recipientId: string, prepared: Prepared, locale: Locale) {
     const announcementId = announcement.id;
     // Finish rendering before the last eligibility read. The random credential becomes usable only if reserved below.
     const token = randomBytes(32).toString('base64url');
     const unsubscribe = new URL(`/l/${token}`, prepared.origin).href;
-    const content = await renderAnnouncement({ ...announcement, gymName: prepared.gymName, t: options.t, unsubscribe });
+    // The gym's own subject and text stay as typed; the frame around them is in the reader's language.
+    const content = await withLocale(locale, () => renderAnnouncement({ ...announcement, gymName: prepared.gymName, t: options.t, unsubscribe }));
     const reservation = await scope(gymId, async tx => {
       // Serialize only reservations, never SMTP. This also protects address deduplication between workers.
       const [locked] = await tx.select({ id: announcements.id }).from(announcements).where(eq(announcements.id, announcementId)).for('update');
@@ -90,14 +107,17 @@ export function createAnnouncementDelivery(options: AnnouncementDeliveryOptions)
       let deferred = false;
       let prepared: Prepared | undefined;
       for (;;) {
-        const rows = await scope(gymId, tx => tx.select({ id: announcementRecipients.id }).from(announcementRecipients)
-          .where(and(eq(announcementRecipients.announcementId, announcementId), eq(announcementRecipients.state, 'pending')))
-          .orderBy(asc(announcementRecipients.id)).limit(25));
+        const { rows, locales } = await scope(gymId, async tx => {
+          const rows = await tx.select({ id: announcementRecipients.id, memberId: announcementRecipients.memberId }).from(announcementRecipients)
+            .where(and(eq(announcementRecipients.announcementId, announcementId), eq(announcementRecipients.state, 'pending')))
+            .orderBy(asc(announcementRecipients.id)).limit(25);
+          return { rows, locales: await readLocales(tx, gymId, rows.map(row => row.memberId)) };
+        });
         if (!rows.length) break;
         // Prepared once per run, before any reservation: a setup failure reserves nothing and the job retry recovers.
         prepared ??= await options.mail(gymId);
         for (const row of rows) {
-          try { await deliver(gymId, announcement, row.id, prepared); }
+          try { await deliver(gymId, announcement, row.id, prepared, locales.get(row.memberId)!); }
           catch (error) { if (error instanceof AppError && error.code === 'conflict') deferred = true; else throw error; }
         }
         if (deferred) break;

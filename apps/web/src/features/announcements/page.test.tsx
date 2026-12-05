@@ -54,10 +54,32 @@ it('uses the full text limit and permits confirmed texts with zero email recipie
   expect(screen.getByRole('alert').textContent).toContain('including the gym name and STOP line');
   fireEvent.change(screen.getByLabelText('Text message'), { target: { value: 'See you Monday.' } });
   await userEvent.click(screen.getByRole('button', { name: 'Preview announcement' }));
-  expect(await screen.findByText('2 text recipients · 1 segments per recipient')).not.toBeNull();
+  expect(await screen.findByText('2 text recipients · 1 segment per recipient')).not.toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Continue to confirmation' }));
   await userEvent.click(screen.getByRole('button', { name: 'Send 0 emails and 2 texts' }));
   expect(service.send).toHaveBeenCalledWith(expect.objectContaining({ sms: { body: 'See you Monday.' } }));
+});
+it('counts a text as the gym\'s language and every other language\'s readers get it', async () => {
+  const service = client(); vi.mocked(service.preview).mockResolvedValue({ recipientCount: 1, smsRecipientCount: 1, smsSegments: 2 });
+  editor(service);
+  fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Classes' } });
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Email' } });
+  await userEvent.click(screen.getByLabelText('Include a text message'));
+  // 160 characters of GSM-7 with the English line: one segment in English, two with the longer Portuguese line.
+  const words = 'x'.repeat(160 - 'Our Gym: \nReply STOP to opt out'.length);
+  fireEvent.change(screen.getByLabelText('Text message'), { target: { value: words } });
+  expect(screen.getByText('160 / 480 characters including gym name and STOP line · 1 segment per text')).toBeDefined();
+  expect(await screen.findByText('Readers in Português (Brasil): 162 / 480 characters · 2 segments per text')).toBeDefined();
+  // A longer line that costs no more segments isn't worth saying; one that passes the limit is.
+  fireEvent.change(screen.getByLabelText('Text message'), { target: { value: 'Hi' } });
+  expect(screen.queryByText(/^Readers in/)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Text message'), { target: { value: 'x'.repeat(480 - 'Our Gym: \nReply STOP to opt out'.length) } });
+  expect(screen.getByText('Readers in Português (Brasil): 482 / 480 characters · 4 segments per text')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Text message'), { target: { value: words } });
+  await userEvent.click(screen.getByRole('button', { name: 'Preview announcement' }));
+  expect(await screen.findByText('1 text recipient · up to 2 segments per recipient')).toBeDefined();
+  expect(screen.getByText('1 email recipient')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Continue to confirmation' })).toBeDefined();
 });
 async function compose() {
   fireEvent.change(screen.getByLabelText('Subject'), { target: { value: ' Winter classes ' } });
@@ -449,8 +471,8 @@ describe('daily text cap warning', () => {
       attempt={{ draft: { subject: 'Classes', body: 'Email', sms: { body: 'See you Monday.' }, audience: { statuses: ['active'], programIds: [] } },
         count: 1, smsCount: 2, segments: 1, generation: crypto.randomUUID(), uncertain: true }} />);
     expect(screen.queryByText(/daily text cap/)).toBeNull();
-    expect(screen.getByText('1 email recipients')).toBeDefined();
-    expect(screen.getByText('2 text recipients · 1 segments per recipient')).toBeDefined();
+    expect(screen.getByText('1 email recipient')).toBeDefined();
+    expect(screen.getByText('2 text recipients · 1 segment per recipient')).toBeDefined();
     expect(screen.getByText('Classes')).toBeDefined();
     expect(screen.getByText('Email')).toBeDefined();
     expect(screen.getByText(/See you Monday\./)).toBeDefined();

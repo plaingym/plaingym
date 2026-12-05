@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Translator } from '@plaingym/shared';
 import { createElement as h, type ReactNode } from 'react';
+import { currentLanguage } from '../../core/context-locale.js';
 import { renderEmail } from '../_shared/layout.js';
 
 /** React escapes text; only explicit HTTP(S) URLs become links. */
@@ -29,7 +30,7 @@ export async function renderAnnouncement(input: { subject: string; body: string;
   const paragraphs = input.body.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((paragraph, index) =>
     h('p', { key: index, style: { fontSize: '16px', lineHeight: '24px' } },
       paragraph.split('\n').flatMap((line, lineIndex) => [...(lineIndex ? [h('br', { key: `br-${lineIndex}` })] : []), ...linkify(line, lineIndex)])));
-  return renderEmail({ gymName: input.gymName,
+  return renderEmail({ gymName: input.gymName, language: currentLanguage(),
     t: (key, values) => key === 'announcements/send:subject' ? subject : t(key, values),
     subjectKey: 'announcements/send:subject',
     footerKey: unsubscribe ? 'announcements/send:unsubscribe' : 'announcements/send:testUnsubscribe',

@@ -13,8 +13,10 @@ export function definiteRefusal(error: unknown) {
 export function Failure({ error, fallback, owner = false, retrySame = false }: { error: unknown; fallback: string; owner?: boolean; retrySame?: boolean }) {
   const reason = error instanceof ApiError && error.status === 409
     ? error.reason.find(value => ['disabled', 'no_smtp', 'no_origin', 'no_provider', 'sms_disabled', 'cap_reached'].includes(value)) : undefined;
+  // Too long in some recipient's language, whose opt-out line the composer's own check didn't count.
+  const tooLong = error instanceof ApiError && error.status === 400 && error.reason.includes('sms_too_long');
   return <Alert variant="error" focusOnReveal role="alert" className="space-y-3">
-    <p>{text(retrySame ? 'sendError' : reason ?? (fallback === 'sendError' && definiteRefusal(error) ? 'sendRefused' : fallback))}</p>
+    <p>{text(retrySame ? 'sendError' : reason ?? (tooLong ? 'smsTooLong' : fallback === 'sendError' && definiteRefusal(error) ? 'sendRefused' : fallback))}</p>
     {retrySame && reason && <p>{text(reason)}</p>}
     {(reason === 'disabled' || (owner && (reason === 'no_smtp' || reason === 'no_origin'))) &&
       <Button asChild variant="outline"><a href="/admin/settings" target="_blank" rel="noopener noreferrer">{text(reason === 'disabled' ? 'goLiveSettings' : reason === 'no_origin' ? 'addressSettings' : 'emailSettings')}</a></Button>}

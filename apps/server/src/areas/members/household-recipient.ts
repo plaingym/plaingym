@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { households, members, type Transaction } from '@plaingym/db';
+import { households, leads, members, type Transaction } from '@plaingym/db';
 
 export interface HouseholdRecipient {
   /** The household's trimmed billing address. */
@@ -8,8 +8,9 @@ export interface HouseholdRecipient {
   /** A member at that address (or the named member) opted out of email or is undeliverable. */
   readonly suppressed: boolean;
   /**
-   * The reader's own language: the named member's, else that of a member whose own address is the household's. Null
-   * follows the gym's; give it to `personLocale` and render the message under `withLocale`.
+   * The reader's own language: the named member's, else that of a member whose own address is the household's. A
+   * member without one counts with the language their lead chose on a public form. Null follows the gym's; give it to
+   * `personLocale` and render the message under `withLocale`.
    */
   readonly language: string | null;
 }
@@ -29,10 +30,13 @@ export async function householdRecipients(tx: Transaction, gymId: string, househ
   if (!ids.length) return recipients;
   const homes = await tx.select({ id: households.id, email: households.email }).from(households)
     .where(and(eq(households.gymId, gymId), inArray(households.id, ids)));
-  const family = await tx.select({ id: members.id, householdId: members.householdId, email: members.email, optOut: members.emailOptOut, deliverable: members.emailDeliverable,
-    language: members.language }).from(members).where(and(eq(members.gymId, gymId), inArray(members.householdId, ids)))
+  const rows = await tx.select({ id: members.id, householdId: members.householdId, email: members.email, optOut: members.emailOptOut, deliverable: members.emailDeliverable,
+    language: members.language, leadLanguage: leads.language }).from(members)
+    .leftJoin(leads, and(eq(leads.gymId, members.gymId), eq(leads.memberId, members.id)))
+    .where(and(eq(members.gymId, gymId), inArray(members.householdId, ids)))
     // A stable order, so the first member at the address with a language is the same one on every send.
     .orderBy(asc(members.createdAt), asc(members.id));
+  const family = rows.map(row => ({ ...row, language: row.language ?? row.leadLanguage }));
   // Address suppression is household-local, even when several households share an address.
   for (const home of homes) {
     const email = home.email?.trim();

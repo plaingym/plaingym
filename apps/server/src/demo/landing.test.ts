@@ -14,6 +14,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import screenshots from './screenshots.json' with { type: 'json' };
 import messages from '../../../../locales/en/demo/product.json' with { type: 'json' };
+import { locales } from '@plaingym/shared/locales';
 
 const origin = 'https://demo.example.test';
 const source = 'https://github.com/plaingym/plaingym/tree/v1.2.3';
@@ -181,9 +182,29 @@ it('keeps the running version in the footer after the source, license and self-h
   const html = demoLandingPage('/demo', source), footer = html.match(/<footer.*?<\/footer>/s)?.[0] ?? '';
   const text = footer.replace('<span class="sr-only">Version </span>', '').replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
   expect(text.slice(0, 3)).toEqual(['Source code', 'AGPL-3.0 license', 'Self-hosting guide']);
-  expect(text).toHaveLength(4);
+  expect(text.slice(4)).toEqual(['English', 'Português (Brasil)']);
   expect(footer).toContain('<span class="sr-only">Version </span>' + text[3]);
   expect(footer).toContain('flex-wrap');
+});
+it('reads in the language the visitor chose, keeps the choice and carries it to the showcase', async () => {
+  const app = appFor(true);
+  const chosen = await app.request(origin + '/?lang=pt-BR');
+  expect(chosen.headers.get('set-cookie')).toMatch(/lang=pt-BR/);
+  const kept = await app.request(origin + '/', { headers: { cookie: 'lang=pt-BR' } });
+  for (const response of [chosen, kept]) {
+    const html = await response.text();
+    expect(html).toContain('<html lang="pt-BR" class="theme-system">');
+    expect(html).toContain(locales['pt-BR']!['demo/product']!.pitch);
+    expect(html).toContain('href="https://showcase.demo.example.test/demo?lang=pt-BR#kioskToken=device"');
+    expect(html).toMatch(/<a href="\/\?lang=pt-BR" lang="pt-BR"[^>]*aria-current="true"[^>]*>Português \(Brasil\)<\/a>/);
+  }
+  for (const path of ['/', '/?lang=xx']) {
+    const response = await app.request(origin + path);
+    expect(response.headers.get('set-cookie')).toBeNull();
+    const html = await response.text();
+    expect(html).toContain('<html lang="en" class="theme-system">');
+    expect(html).toContain(`href="${showcase}"`);
+  }
 });
 it('serves only the manifest assets on the entry host with immutable image caching', async () => {
   const app = appFor(true);

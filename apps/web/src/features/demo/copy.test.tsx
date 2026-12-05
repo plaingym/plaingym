@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CopyPrompt, CreateCopyButton, rememberDemoRole } from './copy.js';
 import { ApiError, createJsonTransport } from '../../lib/api.js';
+import { loadLanguage } from '../../lib/i18n.js';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); sessionStorage.clear(); });
 const result = { data: { gymId: '019a0000-0000-7000-8000-000000000001', origin: 'https://copy.demo.example.test',
@@ -43,6 +44,15 @@ it('shows the bounded queue position and polls without creating a second request
   await waitFor(() => expect(navigate).toHaveBeenCalledOnce(), { timeout: 4000 });
   expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fetcher.mock.calls[2]![0]).toBe('/api/demo/creations/' + 'b'.repeat(43));
+});
+it('names the page\'s language in a Portuguese visitor\'s copy address', async () => {
+  await loadLanguage('pt-BR');
+  try {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(bootstrap()).mockResolvedValueOnce(Response.json(result)));
+    const navigate = vi.fn(); render(<CreateCopyButton navigate={navigate} />);
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('https://copy.demo.example.test/demo?lang=pt-BR#copyToken=' + 'a'.repeat(43)));
+  } finally { await loadLanguage('en'); }
 });
 const copyLimitBody = { error: { details: { reason: ['demo_copy_limit'] } } };
 it.each([

@@ -1,0 +1,11 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "subject": "Confirmada de novo: {name}",
+  "when": "A aula {name} de {date}, às {time}, vai acontecer normalmente.",
+  "places": "As vagas canceladas com esta aula voltaram. Veja na grade se cada uma está reservada ou na lista de espera.",
+  "members": "Vagas restauradas para: {names}",
+  "schedule": "Ver a grade de aulas",
+  "footer": "Você recebeu este aviso porque você ou alguém da sua família reservou esta aula.",
+  "sms": "A aula {name} de {date}, às {time}, está confirmada de novo. Vagas restauradas para: {names}. Veja cada vaga na grade.",
+  "sms_self": "A aula {name} de {date}, às {time}, está confirmada de novo, e sua vaga voltou. Veja na grade."
+}

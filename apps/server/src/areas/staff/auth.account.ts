@@ -2,8 +2,7 @@
 import { z } from '@hono/zod-openapi';
 import { and, asc, eq } from 'drizzle-orm';
 import { forGym, householdUsers, households, revisionGuard, assertRevised, staffProfiles, staffRoles, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, staffRoles as validRoles, type Translator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, staffRoles as validRoles, type Translator } from '@plaingym/shared';
 import { accountContracts, type AccountSummary } from '@plaingym/shared/contracts';
 import type { Context } from 'hono';
 import { jsx } from 'hono/jsx/jsx-runtime';
@@ -11,7 +10,7 @@ import { route } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { cspNonce } from '../../core/csp.js';
 import { deleteAppCookie } from '../../core/cookies.js';
-import { languageCookie } from '../../core/language.js';
+import { createContextTranslator, currentLanguage, languageCookie } from '../../core/language.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
@@ -45,14 +44,14 @@ function login(context: Context<RequestEnvironment>) {
 /** The login's staff roles in this gym, read inside the gym's transaction. */
 const ownRoles = async (tx: Transaction, userId: string) =>
   (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId))).flatMap(({ role }) => validRoles.filter(value => value === role));
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 /**
  * The page the emailed link opens. The token stays in the fragment and is posted as JSON; the markup never contains it.
  * The script is a fixed string: `'not_sent'` is `notSentReason` written out, which the page test holds them to.
  */
 export function emailChangePage(text: Translator, nonce: string) {
   const script = `const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const button=document.getElementById('confirm');const show=(id)=>{document.getElementById(id).hidden=false;};button.addEventListener('click',async()=>{button.disabled=true;for(const id of ['error','notSent','expired','other','taken'])document.getElementById(id).hidden=true;try{const response=await fetch('/api/account/email/confirm',{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(response.ok){const body=await response.json();button.hidden=true;if(body.data.status==='sent'){show('sent');return;}document.getElementById('address').textContent=body.data.email;show('success');return;}const reason=response.status===503?await response.json().then((body)=>body?.error?.details?.reason,()=>undefined):undefined;show(response.status===404?'expired':response.status===403?'other':response.status===409?'taken':Array.isArray(reason)&&reason.includes('not_sent')?'notSent':'error');}catch{show('error');}finally{button.disabled=false;}});`;
-  return jsx('html', { lang: 'en', class: 'theme-system', children: [
+  return jsx('html', { lang: currentLanguage(), class: 'theme-system', children: [
     jsx('head', { children: [jsx('meta', { charset: 'utf-8' }), jsx('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }), jsx('meta', { name: 'color-scheme', content: 'light dark' }), jsx('meta', { name: 'referrer', content: 'no-referrer' }), jsx('title', { children: text('auth/account:confirmTitle') })] }),
     jsx('body', { children: [jsx('main', { children: [
       jsx('h1', { children: text('auth/account:confirmTitle') }), jsx('p', { children: text('auth/account:confirmDescription') }),

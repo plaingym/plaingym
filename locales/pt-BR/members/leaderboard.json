@@ -1,0 +1,23 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Ranking",
+  "shown_own": "Seu primeiro nome e a inicial do sobrenome podem aparecer no ranking de check-ins da academia.",
+  "hidden_own": "Você está oculto no ranking de check-ins da academia.",
+  "shown_other": "{name} pode aparecer no ranking de check-ins da academia.",
+  "hidden_other": "{name} está oculto no ranking de check-ins da academia.",
+  "hide": "Ocultar do ranking",
+  "show": "Mostrar no ranking",
+  "photoOn_own": "Sua foto pode aparecer ao lado do seu nome no ranking enquanto você tiver uma.",
+  "photoOff_own": "Sua foto não aparece no ranking; em vez dela aparecem suas iniciais.",
+  "photoOn_other": "A foto de {name} pode aparecer no ranking enquanto houver uma.",
+  "photoOff_other": "A foto de {name} não aparece no ranking.",
+  "photoShow_own": "Mostrar minha foto no ranking",
+  "photoShow_other": "Mostrar a foto de {name} no ranking",
+  "photoStop_own": "Parar de mostrar minha foto",
+  "photoStop_other": "Parar de mostrar a foto de {name}",
+  "memberNote": "Os check-ins continuam sendo registrados; um aluno oculto fica fora do ranking da academia.",
+  "staffNote": "Vale enquanto a academia mostra o ranking. Os alunos mudam isto no portal, e o responsável financeiro muda para uma criança; a equipe pode desligar a foto, mas não ligar.",
+  "decidedByThemselves": "{name} decide isto por conta própria.",
+  "decidedForYou": "O titular da conta da sua família decide isto por você.",
+  "failed": "Não foi possível salvar a escolha do ranking. Recarregue e tente de novo."
+}

@@ -3,7 +3,9 @@ import { expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { uuidv7 } from '@plaingym/db';
+import { eq } from 'drizzle-orm';
+import { gyms, uuidv7 } from '@plaingym/db';
+import { locales } from '@plaingym/shared/locales';
 import { TestClock } from '../core/clock.js';
 import { errorHandler } from '../core/errors.js';
 import type { RequestEnvironment } from '../core/context.js';
@@ -80,6 +82,27 @@ it('keeps the showcase readable after its replacement deadline while still refus
   app.all('*', c => c.json({ ok: true }));
   expect((await app.request('/api/members')).status).toBe(200);
   expect((await app.request('/api/members', { method: 'POST' })).status).toBe(403);
+});
+it('refuses a showcase write in the visitor\'s language: a listed choice, else the gym\'s', async () => {
+  const gymId = uuidv7();
+  await factory('gyms', gymId, { language: 'pt-BR', settings: { demo: { sandbox: true, ready: true, kind: 'showcase', expiresAt: '2026-12-01T00:00:00Z' } } });
+  const app = new OpenAPIHono<RequestEnvironment>();
+  app.onError(errorHandler);
+  app.use('*', async (c, next) => {
+    c.set('context', { gym: { gymId, timezone: 'UTC', enabledModules: new Set() }, principal: { kind: 'anonymous' }, requestId: 'guard-language', clock: new TestClock('2026-11-14T12:00:00Z') }); await next();
+  });
+  app.use('*', demoRequestGuard({ touch: async () => {} } as unknown as DemoPool, db.forGym));
+  const refused = async (path: string, cookie?: string) => (await app.request(path, { method: 'POST', ...cookie ? { headers: { cookie } } : {} })).json();
+  const portuguese = locales['pt-BR']!['demo/demo']!, english = locales.en!['demo/demo']!;
+  expect(await refused('/trial')).toMatchObject({ error: { message: portuguese.copyHelp,
+    details: { reason: [showcaseReason], copyPrompt: [portuguese.sharedTitle, portuguese.copyHelp, portuguese.copy, portuguese.copyClose,
+      portuguese.queuePosition, portuguese.copyLimitError, portuguese.capacityError, portuguese.copyFailed] } } });
+  expect(await refused('/trial', 'lang=en')).toMatchObject({ error: { message: english.copyHelp } });
+  expect(await refused('/trial?lang=en', 'lang=pt-BR')).toMatchObject({ error: { message: english.copyHelp } });
+  expect(await refused('/trial?lang=xx')).toMatchObject({ error: { message: portuguese.copyHelp } });
+  // With the switcher off, the gym's language holds whatever the visitor chose elsewhere.
+  await db.forGym(gymId, tx => tx.update(gyms).set({ languageSwitcher: false }).where(eq(gyms.id, gymId)));
+  expect(await refused('/trial?lang=en', 'lang=en')).toMatchObject({ error: { message: portuguese.copyHelp } });
 });
 it('keeps every demo gym page, the website included, out of search results', async () => {
   for (const kind of ['showcase', 'private'] as const) {

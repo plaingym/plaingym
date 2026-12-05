@@ -50,6 +50,12 @@ The sandbox start page uses the app's cards, role icons and numbered join steps,
 including a test-card copy button with a selectable fallback.
 Refresh images with the manual command in
 [`e2e/ux-pass/PRODUCT.md`](../../../../e2e/ux-pass/PRODUCT.md).
+The entry host has no gym or account, so the product page reads in a listed language
+named in `?lang=` (kept in the `lang` cookie), else the cookie's, else English; footer
+links switch between the languages, and **Try the demo** carries the choice to the
+showcase in `?lang=`, as the demo's copy controls do to a new copy. The demo's seeded
+gym stays English; its screens, refusals and messages to visitors follow their
+language, and the demo menu offers the choice.
 An old entry-host `/demo` link redirects to `/`. Gym hosts keep their own roots
 and `/demo` start pages; ordinary installs have no product landing page.
 Creation announces pending work immediately, prevents duplicate

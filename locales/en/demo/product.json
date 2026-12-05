@@ -10,6 +10,7 @@
   "repository": "Repository",
   "menu": "Menu",
   "navLabel": "Main",
+  "languageLabel": "Language",
   "navWhy": "Why PlainGym",
   "navFeatures": "Features",
   "strengths": "Your gym, your software",

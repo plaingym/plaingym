@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from '@hono/zod-openapi';
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
 import { staffContracts, staffInvitationContracts } from '@plaingym/shared/contracts';
 import type { Context } from 'hono';
 import { route } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { cspNonce } from '../../core/csp.js';
+import { createContextTranslator } from '../../core/language.js';
 import { createStaffProfileService, type StaffActor } from './profiles.js';
 import type { StaffInvitationService } from './profiles.invitations.js';
 import { createStaffPhotoRoutes, createStaffPhotoService } from './profiles.photos.js';
@@ -71,7 +71,7 @@ export function createStaffProfileRoutes(service?: ReturnType<typeof createStaff
 /** Integration injects the invitation service with createSmtpResolver and the canonical gym origin. */
 export function createStaffInvitationRoutes(service: StaffInvitationService | (() => StaffInvitationService), origin: Origin) {
   const current = () => typeof service === 'function' ? service() : service;
-  const invite = staffContracts.inviteStaff, accept = staffInvitationContracts.acceptInvitation, t = createTranslator(locales.en ?? {});
+  const invite = staffContracts.inviteStaff, accept = staffInvitationContracts.acceptInvitation, t = createContextTranslator();
   return [route({ ...invite, request: { body: { required: true, content: { 'application/json': { schema: invite.body } } } }, responses: { 200: { description: 'Staff invitation', content: { 'application/json': { schema: invite.response } } } } }, async (c) => {
     c.header('Cache-Control', 'no-store'); return c.json(await current().inviteStaff(actor(c), c.req.valid('json'), origin(c)), 200);
   }),

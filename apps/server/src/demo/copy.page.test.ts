@@ -26,8 +26,10 @@ async function openCopyDialog(copy: Response, pathname = '/join', bootstrap = Re
   const refusal = Response.json({ error: { details: { reason: ['demo_showcase_read_only'] } } }, { status: 403 });
   expect(await prompt(refusal)).toBe(true);
   const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
-  const [button] = dialog.querySelectorAll('button');
-  expect(button!.textContent).toBe('Make my own copy');
+  const [button, close] = dialog.querySelectorAll('button');
+  // Without words from the refusal, the dialog's own English is the catalog's.
+  expect([dialog.getAttribute('aria-label'), dialog.querySelector('h2')!.textContent, dialog.querySelector('p')!.textContent,
+    button!.textContent, close!.textContent]).toEqual([messages.sharedTitle, messages.sharedTitle, messages.copyHelp, messages.copy, messages.copyClose]);
   button!.click();
   button!.click();
   function expectRequests() {
@@ -76,10 +78,27 @@ it('shows capacity for a 429 with Retry-After: 1 and no demo_copy_limit reason',
 it('keeps the generic failure text for a server error, even after a limited bootstrap', async () => {
   const bootstrap = new Response(null, { status: 429, headers: { 'Retry-After': '2400' } });
   const dialog = await openCopyDialog(new Response(null, { status: 500 }), '/join', bootstrap);
-  await vi.waitFor(() => expect(dialog.status.textContent).toBe('We could not create your copy. Please try again.'));
+  await vi.waitFor(() => expect(dialog.status.textContent).toBe(messages.copyFailed));
   expect(dialog.button.disabled).toBe(false);
   expect(dialog.assign).not.toHaveBeenCalled();
   dialog.expectRequests();
+});
+
+it('says the refusal\'s own words and carries the page\'s language to the copy', async () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', { pathname: '/trial', assign });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ data: { session: null } }))
+    .mockResolvedValueOnce(Response.json({ data: { origin: 'https://copy.example.test', handoffToken: 't' } }, { status: 201 })));
+  const words = ['Título', 'Ajuda', 'Criar', 'Fechar', 'Fila: {position}', 'Limite {minutes}', 'Lotada', 'Falhou'];
+  document.documentElement.lang = 'pt-BR';
+  try {
+    expect(await prompt(Response.json({ error: { details: { reason: ['demo_showcase_read_only'], copyPrompt: words } } }, { status: 403 }))).toBe(true);
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
+    expect([dialog.getAttribute('aria-label'), dialog.querySelector('h2')!.textContent, dialog.querySelector('p')!.textContent,
+      ...[...dialog.querySelectorAll('button')].map(button => button.textContent)]).toEqual(['Título', 'Título', 'Ajuda', 'Criar', 'Fechar']);
+    dialog.querySelector('button')!.click();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('https://copy.example.test/demo?lang=pt-BR#copyToken=t'));
+  } finally { document.documentElement.lang = ''; }
 });
 
 it('navigates to the new copy with its handoff token', async () => {

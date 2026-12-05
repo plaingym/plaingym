@@ -2,7 +2,7 @@
 import { formatCount } from '../../lib/count.js';
 import { useEffect, useRef, useState } from 'react';
 import { announcementDraftSchema, type AnnouncementDraft, type Program } from '@plaingym/shared/contracts';
-import { announcementSmsBody, smsSegments } from '@plaingym/shared';
+import { useSmsVersions } from './sms-versions.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
@@ -16,14 +16,20 @@ import { definiteRefusal, Failure, text } from './messages.js';
 const statuses = ['active', 'trial', 'frozen'] as const;
 export interface AnnouncementAttempt { draft: AnnouncementDraft; count: number; smsCount?: number; segments?: number;
   generation: string; uncertain: boolean }
-export function AnnouncementEditor({ gymName, programs, client, close, sent, owner = false, attempt, rememberAttempt }: {
-  gymName: string; programs: Program[]; client: AnnouncementClient; close(): void; sent(announcement: Announcement): void;
+/** "1 segment", "3 segments". */
+const segmentCount = (count: number) => text('segmentCount', { count, number: formatCount(count) });
+
+export function AnnouncementEditor({ gymName, gymLanguage, programs, client, close, sent, owner = false, attempt, rememberAttempt }: {
+  gymName: string; gymLanguage?: string | undefined; programs: Program[]; client: AnnouncementClient; close(): void; sent(announcement: Announcement): void;
   owner?: boolean; attempt?: AnnouncementAttempt | undefined; rememberAttempt?(attempt: AnnouncementAttempt | undefined): void;
 }) {
   const [subject, setSubject] = useState(attempt?.draft.subject ?? ''), [body, setBody] = useState(attempt?.draft.body ?? '');
   const [smsEnabled, setSmsEnabled] = useState(!!attempt?.draft.sms), [smsBody, setSmsBody] = useState(attempt?.draft.sms?.body ?? '');
   const [testTo, setTestTo] = useState('');
-  const composedText = announcementSmsBody(gymName, smsBody), segments = smsSegments(composedText).segments;
+  const smsVersions = useSmsVersions(smsEnabled, gymName, gymLanguage), composed = smsVersions(smsBody);
+  // Another language's opt-out line is worth a line of its own only when it changes the segment count or the limit.
+  const otherCounts = composed.all.filter(version => version.segments !== composed.main.segments
+    || (version.characters > 480) !== (composed.main.characters > 480));
   const [selectedStatuses, setStatuses] = useState<AnnouncementDraft['audience']['statuses']>(attempt?.draft.audience.statuses ?? [...statuses]);
   const [programIds, setPrograms] = useState<string[]>(attempt?.draft.audience.programIds ?? []);
   const [preview, setPreview] = useState<{ draft: AnnouncementDraft; count: number; smsCount?: number; segments?: number;
@@ -41,7 +47,8 @@ export function AnnouncementEditor({ gymName, programs, client, close, sent, own
   const inFlight = useRef(false), generation = useRef<string | null>(attempt?.generation ?? null);
   const uncertain = useRef(attempt?.uncertain ?? false);
   function draft() {
-    if (smsEnabled && composedText.length > 480) { setError({ cause: null, fallback: 'smsTooLong' }); return; }
+    // The server checks the length in each recipient's language; this catches the gym's own before asking.
+    if (smsEnabled && composed.main.characters > 480) { setError({ cause: null, fallback: 'smsTooLong' }); return; }
     const parsed = announcementDraftSchema.safeParse({ subject, body, ...(smsEnabled ? { sms: { body: smsBody } } : {}), audience: { statuses: selectedStatuses, programIds } });
     if (!parsed.success) { setError({ cause: null, fallback: 'invalid' }); return; }
     return parsed.data;
@@ -91,8 +98,12 @@ export function AnnouncementEditor({ gymName, programs, client, close, sent, own
           {smsEnabled && <div className="min-w-0 space-y-2">
             <Label htmlFor="announcement-sms">{text('smsBody')}</Label>
             <Textarea id="announcement-sms" value={smsBody} maxLength={480} rows={4} required onChange={event => setSmsBody(event.target.value)} aria-describedby="sms-count" />
-            <p id="sms-count" className="text-sm text-muted-foreground">{text('smsCount', { count: composedText.length, segments })}</p>
-            <p className="whitespace-pre-wrap rounded border p-3">{composedText}</p>
+            <div id="sms-count" className="text-sm text-muted-foreground">
+              <p>{text('smsCount', { characters: formatCount(composed.main.characters), segments: segmentCount(composed.main.segments) })}</p>
+              {otherCounts.map(version => <p key={version.language}>{text('smsCountLanguage', { language: version.name,
+                characters: formatCount(version.characters), segments: segmentCount(version.segments) })}</p>)}
+            </div>
+            <p className="whitespace-pre-wrap wrap-anywhere rounded border p-3">{composed.main.text}</p>
             <p className="text-sm text-muted-foreground">{text('smsQuietHours')}</p>
             <Label htmlFor="announcement-test-phone">{text('testTo')}</Label>
             <Input id="announcement-test-phone" type="tel" value={testTo} onChange={event => setTestTo(event.target.value)} />
@@ -119,13 +130,16 @@ export function AnnouncementEditor({ gymName, programs, client, close, sent, own
           </DialogActions>
         </fieldset>
       </form> : <>
-        <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: formatCount(preview.count) })}</p>
+        <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
         {preview.draft.sms && <section className="min-w-0 space-y-2 rounded-xl border p-4">
-          <p>{text('smsRecipients', { count: preview.smsCount ?? 0, segments: preview.segments ?? 0 })}</p>
+          {/* The server counts the longest text any recipient gets; when languages differ, others may take fewer. */}
+          <p>{text(new Set(smsVersions(preview.draft.sms.body).all.map(version => version.segments)).size > 1 ? 'smsRecipientsUpTo' : 'smsRecipients', {
+            recipients: text('textRecipients', { count: preview.smsCount ?? 0, number: formatCount(preview.smsCount ?? 0) }),
+            segments: segmentCount(preview.segments ?? 0) })}</p>
           {preview.capRemaining !== undefined && preview.capDay && (preview.smsCount ?? 0) > preview.capRemaining && <Alert role="note">
             {text(`smsCapWarning_${preview.capDay}`, { remaining: formatCount(preview.capRemaining),
               over: formatCount((preview.smsCount ?? 0) - preview.capRemaining), count: formatCount(preview.smsCount ?? 0) })}</Alert>}
-          <p className="whitespace-pre-wrap">{announcementSmsBody(gymName, preview.draft.sms.body)}</p>
+          <p className="whitespace-pre-wrap wrap-anywhere">{smsVersions(preview.draft.sms.body).main.text}</p>
           <p className="text-sm text-muted-foreground">{text('smsQuietHours')}</p>
         </section>}
         <p className="text-sm text-muted-foreground">{text('audienceHelp')}</p>
@@ -163,7 +177,10 @@ export function AnnouncementEditor({ gymName, programs, client, close, sent, own
               }
               rememberAttempt?.(undefined);
               sent(result);
-            }, 'sendError')}>{text(pending === 'sendError' ? 'sending' : preview.draft.sms ? 'confirmSms' : 'confirm', { count: formatCount(preview.count), smsCount: formatCount(preview.smsCount ?? 0) })}</Button>}
+            }, 'sendError')}>{pending === 'sendError' ? text('sending') : preview.draft.sms
+              ? text('confirmSms', { emails: text('emailCount', { count: preview.count, number: formatCount(preview.count) }),
+                texts: text('textCount', { count: preview.smsCount ?? 0, number: formatCount(preview.smsCount ?? 0) }) })
+              : text('confirm', { count: preview.count, number: formatCount(preview.count) })}</Button>}
         </DialogActions>
       </>}
       {testSent && <Alert role="status">{text(smsTestSent ? 'smsTestSent' : 'testSent')}</Alert>}

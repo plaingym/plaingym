@@ -3,8 +3,7 @@ import { and, asc, eq, inArray, lt } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One transaction-scoped advisory lock for the leftover password cleanup.
 import { sql } from 'drizzle-orm';
 import { auditEvents, forGym, staffRoles, staffProfiles, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { acceptStaffInvitationRequestSchema, staffRoleSchema, type AcceptStaffInvitationRequest, type InviteStaffRequest, type InviteStaffResponse } from '@plaingym/shared/contracts';
 import { createAccountService, hasCredential, removeUnprovenPassword } from '../../infra/auth/accounts.js';
@@ -13,6 +12,8 @@ import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { commandDigest, createEmailDeliveries, recipientDigest, SmtpEmail, type Email, type EmailReservation } from '../../infra/email/index.js';
 import type { SmtpResolver } from '../settings/smtp.js';
 import { renderStaffInvitation } from '../../emails/staff/profiles.js';
+import { createContextTranslator, withLocale, type Locale } from '../../core/language.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { assertStaffManager, staffAudit, staffRoleRecord, type StaffActor } from './profiles.js';
 
 export interface StaffInvitationOptions {
@@ -35,7 +36,7 @@ const leftoverPasswordsChecked = 'auth.leftover_staff_passwords_checked';
 export function createStaffInvitationService(options: StaffInvitationOptions) {
   const accounts = createAccountService(options.config, options.database), store = createInvitationStore(options.database);
   const scope = options.scope ?? forGym, deliveries = createEmailDeliveries({ scope });
-  const t = createTranslator(locales.en ?? {});
+  const t = createContextTranslator();
   async function passwordRequired(gymId: string) {
     return options.config.tenancy === 'single' && passwordLogin(options.config, await options.smtpConfigured(gymId));
   }
@@ -67,7 +68,7 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
         });
         if (replayed) return { data: { delivery: 'email', staffRole: staffRoleSchema.parse(replayed.result), ...(replayed.outcome ? { outcome: replayed.outcome } : {}) } };
       }
-      let result: { staffRole: InviteStaffResponse['data']['staffRole']; token: string; reservation: EmailReservation | null } | undefined;
+      let result: { staffRole: InviteStaffResponse['data']['staffRole']; token: string; reservation: EmailReservation | null; locale: Locale } | undefined;
       // One read of the gym's mode, so the refusal and the removal can't both be skipped if SMTP changes meanwhile.
       const passwordMode = await passwordRequired(actor.gymId), removePassword = options.config.tenancy === 'single' && !passwordMode;
       await accounts.provisionUser(actor.gymId, email, email, actor.clock, async (tx, userId) => {
@@ -90,13 +91,15 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
         await staffAudit(tx, actor, 'staff.invited', 'staff_role', current.id);
         const staffRole = staffRoleRecord(current);
         if (reservation) await deliveries.remember(tx, reservation, staffRole);
-        result = { staffRole, token, reservation };
+        // The invitee's own language, else the gym's: a new invitee has no profile yet.
+        result = { staffRole, token, reservation, locale: await readStaffLocale(tx, actor.gymId, userId) };
       });
       if (!result) throw new AppError('internal', 'Invitation creation failed');
       // Fragments keep the bearer token out of request URLs, access logs and referrers.
       url.hash = result.token;
       if (input.delivery === 'print') return { data: { delivery: 'print', staffRole: result.staffRole, invitationUrl: url.toString() } };
-      const sent = await deliveries.attempt(result.reservation!, mailer!, () => ({ to: email, ...renderStaffInvitation(url.toString(), t) }));
+      const locale = result.locale;
+      const sent = await deliveries.attempt(result.reservation!, mailer!, () => withLocale(locale, () => ({ to: email, ...renderStaffInvitation(url.toString(), t) })));
       if (sent.status !== 'sent') throw new AppError('unavailable', 'Staff invitation was not delivered');
       return { data: { delivery: 'email', staffRole: result.staffRole } };
     },

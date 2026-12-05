@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
+import { englishLanguage } from '@plaingym/shared';
 import { demoCopyPage, demoCreationResponse, demoRoleSchema, shellBootstrapResponseSchema } from '@plaingym/shared/contracts';
 import { Button } from '../../components/ui/button.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Dialog } from '../../components/ui/dialog.js';
 import { ApiError, createJsonTransport, onApiError } from '../../lib/api.js';
-import { t } from '../../lib/i18n.js';
+import { pageLanguage, t } from '../../lib/i18n.js';
 import { parseResponse } from '../../lib/response.js';
 
 const request = createJsonTransport();
@@ -23,6 +24,13 @@ async function copyTarget(signal: AbortSignal) {
     else if (session?.member) role = 'student';
   } catch { if (signal.aborted) throw new DOMException('Aborted', 'AbortError'); }
   return { role, page: demoCopyPage.safeParse(location.pathname.replace(/\/$/, '') || '/').data ?? (role === 'student' ? '/portal' : '/admin') };
+}
+/** A demo gym is on another host, which this page's language cookie doesn't reach: its address names the language. */
+export function inPageLanguage(address: string): string {
+  if (pageLanguage() === englishLanguage) return address;
+  const url = new URL(address);
+  url.searchParams.set('lang', pageLanguage());
+  return url.href;
 }
 /** Shared API errors carry structured refusal reasons; the browser transport stays untouched. */
 export function CopyPrompt({ showcase }: { showcase: boolean }) {
@@ -82,7 +90,7 @@ export function CreateCopyButton({ navigate = (url: string) => window.location.a
       }
       const destination = new URL('/demo', data.origin);
       destination.hash = new URLSearchParams(data.handoffToken ? { copyToken: data.handoffToken } : { kioskToken: data.kioskToken }).toString();
-      navigate(destination.href);
+      navigate(inPageLanguage(destination.href));
     } catch (failure) {
       if (abort.signal.aborted) return;
       if (failure instanceof ApiError && failure.status === 429) {

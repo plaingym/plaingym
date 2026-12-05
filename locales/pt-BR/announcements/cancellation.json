@@ -1,0 +1,10 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "subject": "Cancelada: {name}",
+  "sms": "A aula {name} de {date}, às {time}, foi cancelada. Alunos: {names}.",
+  "sms_self": "A aula {name} de {date}, às {time}, foi cancelada.",
+  "when": "A aula {name} de {date}, às {time}, foi cancelada.",
+  "members": "Alunos com reserva ou na lista de espera: {names}",
+  "schedule": "Ver a grade de aulas",
+  "footer": "Você recebeu este aviso porque você ou alguém da sua família reservou esta aula."
+}

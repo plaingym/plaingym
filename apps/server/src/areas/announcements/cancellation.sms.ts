@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, isNotNull, isNull, like, ne, or } from 'drizzle-orm';
 import { classSessions, members, smsDeliveries, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import { createSmsDeliveries, DeliveryError, onceResolver, type MemberSmsOptions, type Sms } from '../../infra/sms/index.js';
 import { smsInFlightMs } from '../../infra/sms/deliveries.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { memberNoticePhones } from '../members/sms-recipients.js';
-import { noticeCapSettings, noticeSender, noticeWhen, readNoticePhones, shareNoticeRecipients, type ClassNoticeDeliveryOptions } from '../bookings/bookings.sms.js';
+import { noticeCapSettings, noticeSender, readNoticePhones, shareNoticeRecipients, type ClassNoticeDeliveryOptions } from '../bookings/bookings.sms.js';
+import { createContextTranslator, withLocale, type GymLocale, type Locale } from '../../core/language.js';
+import { readGymLocale } from '../../core/tenancy-locale.js';
+import { readReaderLocale } from '../members/reader-language.js';
+import { classWhen } from '../../emails/announcements/when.js';
 import messages from '../../../../../locales/en/announcements/cancellation.json' with { type: 'json' };
 
 interface Cancellation { sessionId: string; memberIds: string[]; round?: number | undefined }
@@ -25,6 +29,19 @@ export function selfNotice(group: {
 }): boolean {
   return group.memberIds.length === 1 && !group.consentHouseholdIds.length
     && group.consentMemberIds.length === 1 && group.consentMemberIds[0] === group.memberIds[0];
+}
+
+interface Consent { readonly consentMemberIds: readonly string[]; readonly consentHouseholdIds: readonly string[] }
+/** The locale of a class notice text: that of whoever consented for the phone, a member or a household's reader. */
+export function readPhoneLocale(tx: Transaction, gymId: string, group: Consent, gym: GymLocale): Promise<Locale> {
+  return readReaderLocale(tx, gymId, { memberIds: group.consentMemberIds, householdIds: group.consentHouseholdIds }, gym);
+}
+/** The reread chose the language a moment ago: a text's last check reads it again only when others now consent for the phone. */
+export async function lastCheckLocale(tx: Transaction, gymId: string, now: Consent,
+  reread: Consent & { readonly locale: Locale }, gym: GymLocale): Promise<Locale> {
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(id => b.includes(id));
+  return same(now.consentMemberIds, reread.consentMemberIds) && same(now.consentHouseholdIds, reread.consentHouseholdIds)
+    ? reread.locale : readPhoneLocale(tx, gymId, now, gym);
 }
 
 type NoticeRow = Pick<typeof smsDeliveries.$inferSelect, 'key' | 'state' | 'commandResult'>;
@@ -67,7 +84,7 @@ export async function recordNamed(tx: Transaction, gymId: string, id: string,
 /** A separate keyed send after email; neither channel's suppression nor outcome decides the other. */
 export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
   const { scope, clock, settings } = options, deliveries = createSmsDeliveries(options);
-  const t = createTranslator({ 'announcements/cancellation': messages });
+  const t = createContextTranslator({ 'announcements/cancellation': messages });
   return {
     async run(notice: Cancellation, gymId: string) {
       if (!options.sms) return;
@@ -77,6 +94,8 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
       // Every text of this run reuses one provider resolution and this settings snapshot. Each text's last check
       // still reads the locked settings, so a switch turned off mid-run stops the remaining texts.
       const run = { resolver: onceResolver(options.sms.resolver, gymId), settings: { get: async () => snapshot } };
+      // The gym's language and country are read once, as its settings are.
+      const gymLocale = await scope(gymId, tx => readGymLocale(tx, gymId));
       const groups = await scope(gymId, tx => readNoticePhones(tx, gymId, notice.memberIds));
       const prefix = `${cancellationSmsKeyPrefix}${noticeScope(notice.sessionId, notice.round)}:`;
       // A notice from before a restore never sends after it, even when the session is cancelled again.
@@ -132,15 +151,18 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
               const reread = await scope(gymId, async tx => {
                 const [session] = await tx.select({ status: classSessions.status, restoreCount: classSessions.restoreCount })
                   .from(classSessions).where(eq(classSessions.id, notice.sessionId));
-                return isCurrent(session) ? readNoticePhones(tx, gymId, reservation.memberIds) : [];
+                const groups = isCurrent(session) ? await readNoticePhones(tx, gymId, reservation.memberIds) : [];
+                const found = groups.find(row => row.phoneE164 === group.phoneE164);
+                return { groups, found: found && { ...found, locale: await readPhoneLocale(tx, gymId, found, gymLocale) } };
               });
-              const current = reread.find(row => row.phoneE164 === group.phoneE164);
+              const current = reread.found;
               // The retry regroups reserved members who moved to another consented phone since the reservation.
-              if (!current && reread.length) throw new DeliveryError('not_accepted', 'Cancellation text recipients moved');
+              if (!current && reread.groups.length) throw new DeliveryError('not_accepted', 'Cancellation text recipients moved');
               if (!current) return { status: 'suppressed', reason: 'no_consent' };
-              const bodyFor = (self: boolean, names: readonly string[] = current.memberNames) => t(self ? 'announcements/cancellation:sms_self' : 'announcements/cancellation:sms', {
-                name: reservation.session.name, ...noticeWhen(reservation.session.startsAt, timezone), names: names.join(', '),
-              });
+              const bodyFor = (locale: Locale, self: boolean, names: readonly string[] = current.memberNames) => withLocale(locale,
+                () => t(self ? 'announcements/cancellation:sms_self' : 'announcements/cancellation:sms', {
+                  name: reservation.session.name, ...classWhen(reservation.session.startsAt, timezone), names: names.join(', '),
+                }));
               let moved = false;
               // Lock order matches promotion and staff cancellation texts: settings key share, session FOR SHARE,
               // then reserved members and their households FOR SHARE NOWAIT so a busy row rolls back and retries.
@@ -167,11 +189,13 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
                   ...noticeCapSettings(gym),
                   memberIds: now.memberIds,
                   householdIds: now.consentHouseholdIds,
-                  body: bodyFor(selfNotice(now), now.memberIds.map(id => current.memberNames[current.memberIds.indexOf(id)]!)),
+                  body: bodyFor(await lastCheckLocale(tx, gymId, now, current, gymLocale), selfNotice(now),
+                    now.memberIds.map(id => current.memberNames[current.memberIds.indexOf(id)]!)),
                 };
               };
               // Format all texts in the job's timezone. The last check locks the send settings and recipient.
-              const result = await noticeSender(options, gymId, current, lastCheck, run).sendSms({ to: current.phoneE164, body: bodyFor(selfNotice(current)) });
+              const result = await noticeSender(options, gymId, current, lastCheck, run)
+                .sendSms({ to: current.phoneE164, body: bodyFor(current.locale, selfNotice(current)) });
               if (moved) throw new DeliveryError('not_accepted', 'Cancellation text recipients moved');
               return result;
             },

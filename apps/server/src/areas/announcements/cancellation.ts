@@ -17,6 +17,8 @@ import { cancellationDecisionMemberId } from './cancellation.sql.js';
 import { readMemberNoticeEmails } from '../bookings/bookings.recipients.js';
 import { createCancellationSms, noticeScope } from './cancellation.sms.js';
 import type { ClassNoticeSmsOptions } from '../bookings/bookings.sms.js';
+import { withLocale, type Locale } from '../../core/language.js';
+import { emailReaders, readReaderLocale } from '../members/reader-language.js';
 
 export { noticeScope };
 export const cancellationNoticeJob = 'announcements.cancellation';
@@ -155,6 +157,7 @@ export function createCancellationNotice(options: CancellationNoticeOptions) {
         // Reload the group at the last boundary so an erasure or address change cannot disclose another member's name.
         const guarded: Email = { async sendEmail() {
           let current: Awaited<ReturnType<typeof group>>['rows'], latest: Awaited<ReturnType<typeof renderCancellationNotice>>;
+          let locale: Locale;
           const memberId = reservation.current[0]!.id;
           try {
             if (!(await settings.get(gymId)).memberEmailsEnabled) {
@@ -164,7 +167,9 @@ export function createCancellationNotice(options: CancellationNoticeOptions) {
             const checked = await scope(gymId, async tx => {
               const [state] = await tx.select({ status: classSessions.status, restoreCount: classSessions.restoreCount })
                 .from(classSessions).where(eq(classSessions.id, notice.sessionId));
-              return state?.status === 'cancelled' && state.restoreCount === roundOf(notice) ? group(tx, gymId, address, ids) : undefined;
+              if (state?.status !== 'cancelled' || state.restoreCount !== roundOf(notice)) return;
+              const found = await group(tx, gymId, address, ids);
+              return { ...found, locale: await readReaderLocale(tx, gymId, emailReaders(found.rows)) };
             });
             if (!checked) {
               // Restored since the reservation: this cancellation no longer holds, so nothing is said.
@@ -172,6 +177,7 @@ export function createCancellationNotice(options: CancellationNoticeOptions) {
               return { status: 'suppressed', reason: 'opt_out' };
             }
             current = checked.rows;
+            locale = checked.locale;
             if (!current.length) {
               if (checked.blocked) {
                 logEmailSuppression({ event: 'email.suppressed', gymId, memberId, reason: checked.blocked });
@@ -184,9 +190,9 @@ export function createCancellationNotice(options: CancellationNoticeOptions) {
             }
             // A member at their own address isn't told their own name; a household address still lists who it covers.
             const showMembers = current.length !== 1 || !current[0]!.email;
-            latest = await renderCancellationNotice({ gymName, name: session.name, startsAt: session.startsAt, timezone: gym.timezone,
-              memberNames: current.map(row => `${row.firstName} ${row.lastName}`), showMembers, note: notice.note,
-              scheduleUrl: new URL('/portal/schedule', origin).href });
+            latest = await withLocale(locale, () => renderCancellationNotice({ gymName, name: session.name, startsAt: session.startsAt,
+              timezone: gym.timezone, memberNames: current.map(row => `${row.firstName} ${row.lastName}`), showMembers,
+              note: notice.note, scheduleUrl: new URL('/portal/schedule', origin).href }));
           } catch (cause) { throw new DeliveryError('not_accepted', 'Cancellation notice could not be prepared', { cause }); }
           // The group guard also authorizes billing addresses for members with no email of their own.
           return email.sendEmail({ to: address, ...latest });

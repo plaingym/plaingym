@@ -25,8 +25,8 @@ export function historyPollInterval(items: Announcement[], now: number): number 
   return Math.min(300_000, Math.max(5000, due - now));
 }
 
-export function AnnouncementWorkspace({ gymId, gymName, timezone, owner = false, client = announcementClient }: {
-  gymId: string; gymName: string; timezone: string; owner?: boolean; client?: AnnouncementClient;
+export function AnnouncementWorkspace({ gymId, gymName, gymLanguage, timezone, owner = false, client = announcementClient }: {
+  gymId: string; gymName: string; gymLanguage?: string | undefined; timezone: string; owner?: boolean; client?: AnnouncementClient;
 }) {
   const cache = useQueryClient(), key = ['announcements', gymId];
   const [editing, setEditing] = useState(false), [offset, setOffset] = useState(0), [sent, setSent] = useState(false);
@@ -58,7 +58,8 @@ export function AnnouncementWorkspace({ gymId, gymName, timezone, owner = false,
           </dl>
           <p className="text-sm text-muted-foreground">{text(item.smsBody ? item.status === 'sent' ? 'emailSentStatus' : 'emailSendingStatus' : item.status + 'Status')}</p>
           {item.smsBody && <div className="space-y-2 border-t pt-3">
-            <p>{text('smsHistory', { count: item.smsRecipientCount, sent: item.smsSent, failed: item.smsFailed, skipped: item.smsSkipped })}</p>
+            <p>{text('smsHistory', { recipients: text('recipientCount', { count: item.smsRecipientCount, number: formatCount(item.smsRecipientCount) }),
+              sent: formatCount(item.smsSent), failed: formatCount(item.smsFailed), skipped: formatCount(item.smsSkipped) })}</p>
             {item.smsScheduledFor && <p>{text('smsScheduled', { when: instantLabel(item.smsScheduledFor, timezone) })}</p>}
             {!item.smsCompletedAt && <p>{text('smsPending')}</p>}
           </div>}
@@ -66,7 +67,7 @@ export function AnnouncementWorkspace({ gymId, gymName, timezone, owner = false,
         <Pager offset={offset} total={history.data.pagination.total} onChange={setOffset} label={text('pages')} previousLabel={text('previous')} nextLabel={text('next')}/>
       </div>}
     </PageSection>
-    {editing && programs.data && <AnnouncementEditor gymName={gymName} programs={programs.data} client={client} owner={owner}
+    {editing && programs.data && <AnnouncementEditor gymName={gymName} gymLanguage={gymLanguage} programs={programs.data} client={client} owner={owner}
       attempt={attempt} rememberAttempt={setAttempt} close={() => setEditing(false)} sent={() => {
       setEditing(false); setSent(true); setOffset(0); void cache.invalidateQueries({ queryKey: [...key, 'history'] });
     }} />}
@@ -78,5 +79,5 @@ export function AnnouncementPage() {
   if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   if (!bootstrap.data.session || !canStaff(bootstrap.data.session.roles, 'announcements.send')) return <Alert variant="error">{text('noAccess')}</Alert>;
   return <AnnouncementWorkspace key={bootstrap.data.gym.id} gymId={bootstrap.data.gym.id} gymName={bootstrap.data.gym.name} timezone={bootstrap.data.gym.timezone}
-    owner={bootstrap.data.session.roles.includes('owner')} />;
+    gymLanguage={bootstrap.data.gym.language} owner={bootstrap.data.session.roles.includes('owner')} />;
 }

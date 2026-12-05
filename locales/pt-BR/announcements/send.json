@@ -1,0 +1,12 @@
+{
+  "_license": "SPDX-License-Identifier: AGPL-3.0-only",
+  "testSubject": "[Teste] {subject}",
+  "testNotice": "Este é um comunicado de teste. Nenhum aluno o recebeu.",
+  "testUnsubscribe": "Cancelar o recebimento de comunicados (inativo neste teste).",
+  "unsubscribe": "Cancelar o recebimento de comunicados",
+  "smsStopLine": "Responda STOP para sair",
+  "disabled": "Ative os e-mails para alunos em Entrar no ar antes de enviar comunicados.",
+  "noSmtp": "Configure o e-mail em Configurações antes de enviar comunicados.",
+  "noOrigin": "Configure um endereço HTTPS canônico para esta academia antes de enviar comunicados.",
+  "failed": "Não foi possível enviar o comunicado de teste."
+}

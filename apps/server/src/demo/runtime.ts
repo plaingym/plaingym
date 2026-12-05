@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forSystem, gyms } from '@plaingym/db';
-import { createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
 import { clock as defaultClock } from '../core/clock.js';
+import { createContextTranslator } from '../core/language.js';
 import { sourceUrl } from '../core/source-link.js';
 import { tenancyMode } from '../core/tenancy.js';
 import type { ClientIpOptions } from '../core/rate-limit.js';
@@ -54,7 +53,7 @@ export async function createDemoRuntime(options: {
   configureDemoRoutes(service, { pool, installOrigin: options.installOrigin, sourceUrl: sourceUrl(env.SOURCE_URL),
     ...(options.clientIp ? { clientIp: options.clientIp } : {}) });
   configureGymDeletion(deletion);
-  const t = createTranslator(locales.en ?? {});
+  const t = createContextTranslator();
   const emailFor = (gymId: string) => new OutboxEmail(gymId, defaultClock);
   return { service, pool, guard: demoRequestGuard(pool), payments, joinTestCardHint: joinTestCardHint(service, t), registerCleanup: (queue: Parameters<typeof registerDemoCleanup>[0]) => registerDemoCleanup(queue, { config, service, pool, clock: defaultClock }), authConfig: authentication, emailFor, skipSetup: true as const,
     async sendMagicLink(input: { email: string; url: string; gymId: string }) {

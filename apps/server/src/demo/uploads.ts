@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
+import { createContextTranslator } from '../core/language.js';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import type { ReadOptions, UploadInfo, Uploads } from '../infra/storage/index.js';
 import { validateSignatureImage } from '../areas/waivers/snapshot.js';
 import { parseSignatureImageKey } from '../areas/waivers/signature-image-key.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 
 export const demoReceiptCopyLimit = 64;
 export const demoReceiptReuseMs = 300_000;

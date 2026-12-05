@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray } from 'drizzle-orm';
 import { announcementRecipients, announcementSmsRecipients, announcements, forGym, staffRoles, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, smsSegments, type Clock } from '@plaingym/shared';
+import { AppError, smsSegments, type Clock } from '@plaingym/shared';
 import { normalizePhone } from '@plaingym/shared/phone';
 import { localDate } from '@plaingym/shared/time';
 import { announcementDraftSchema, announcementsContracts, sendAnnouncementSchema, type AnnouncementDraft, type SendAnnouncement } from '@plaingym/shared/contracts';
@@ -14,7 +14,10 @@ import { createGymSettingsAccessor, createSettingsService, readGymSettings } fro
 import { renderAnnouncement } from '../../emails/announcements/send.js';
 import messages from '../../../../../locales/en/announcements/send.json' with { type: 'json' };
 import { readAudience, readSmsAudience } from './audience.js';
-import { announcementSmsJob, announcementSmsJobKey, checkedAnnouncementSms, createAnnouncementSmsDelivery, nextAnnouncementSmsTime, type AnnouncementSmsOptions } from './send.sms.js';
+import { announcementSmsJob, announcementSmsJobKey, createAnnouncementSmsDelivery, nextAnnouncementSmsTime, type AnnouncementSmsOptions } from './send.sms.js';
+import { checkedAnnouncementSms } from './sms-text.js';
+import { createContextTranslator, withLocale } from '../../core/language.js';
+import { readReaderLocales } from '../members/reader-language.js';
 import { remainingSmsSlots, takeSmsSlot } from '../../infra/sms/daily-cap.js';
 import { createAnnouncementDelivery } from './send.delivery.js';
 import { createAnnouncementHistory } from './send.history.js';
@@ -33,7 +36,16 @@ export interface AnnouncementsOptions {
   demoEmailFor?(gymId: string): Email;
   sms?: AnnouncementSmsOptions;
 }
-const t = createTranslator({ 'announcements/send': messages });
+const t = createContextTranslator({ 'announcements/send': messages });
+/**
+ * The most segments the text takes for any of these phones: each reads the opt-out line in its own language, which can
+ * change the encoding. With no phone yet, the gym's language. Refuses a text that is too long for one of them.
+ */
+async function textSegments(tx: Transaction, gymId: string, groups: readonly { memberIds: string[] }[], gymName: string, body: string) {
+  const locales = await readReaderLocales(tx, gymId, groups.length ? groups : [{}]);
+  const byLanguage = new Map(locales.map(locale => [locale.language, locale]));
+  return Math.max(...[...byLanguage.values()].map(locale => withLocale(locale, () => smsSegments(checkedAnnouncementSms(gymName, body)).segments)));
+}
 const refuse = (reason: 'disabled' | 'no_smtp' | 'no_origin'): never => {
   const key = { disabled: 'disabled', no_smtp: 'noSmtp', no_origin: 'noOrigin' }[reason];
   throw new AppError('conflict', t(`announcements/send:${key}`), { reason: [reason] });
@@ -73,28 +85,29 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
   const history = createAnnouncementHistory(scope);
   const delivery = createAnnouncementDelivery({ scope, clock, settings, t, mail });
   const smsDelivery = createAnnouncementSmsDelivery({ scope, clock, settings, jobs: options.jobs, ...(options.sms ? { sms: options.sms } : {}) });
-  async function textReady(gymId: string, body: string) {
+  async function textReady(gymId: string) {
     if (!options.sms || !await options.sms.resolver.configured(gymId)) throw new AppError('conflict', 'Text provider is not configured', { reason: ['no_provider'] });
     const details = await gymSettings.get(gymId), gym = await settings.get(gymId);
     if (!gym.memberSmsEnabled) throw new AppError('conflict', 'Member texts are disabled', { reason: ['sms_disabled'] });
-    return { gym, text: checkedAnnouncementSms(details.name, body) };
+    return { gym, gymName: details.name };
   }
   return {
     ...history,
     async preview(gymId: string, input: AnnouncementDraft) {
       const draft = announcementDraftSchema.parse(input);
       await available(gymId);
-      const text = draft.sms ? await textReady(gymId, draft.sms.body) : undefined;
+      const text = draft.sms ? { ...await textReady(gymId), body: draft.sms.body } : undefined;
       const now = clock.now();
       return scope(gymId, async tx => {
         const recipientCount = (await readAudience(tx, draft.audience)).recipients.length;
         if (!text) return { recipientCount };
         const day = localDate(nextAnnouncementSmsTime(now, text.gym.timezone) ?? now, text.gym.timezone);
         const smsCapDay = day === localDate(now, text.gym.timezone) ? 'today' as const : 'tomorrow' as const;
+        const groups = await readSmsAudience(tx, draft.audience, text.gym.country);
         return {
           recipientCount,
-          smsRecipientCount: (await readSmsAudience(tx, draft.audience, text.gym.country)).length,
-          smsSegments: smsSegments(text.text).segments,
+          smsRecipientCount: groups.length,
+          smsSegments: await textSegments(tx, gymId, groups, text.gymName, text.body),
           smsCapRemaining: await remainingSmsSlots(tx, gymId, day, text.gym.smsDailyCap),
           smsCapDay,
         };
@@ -151,7 +164,7 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
       const previousId = await scope(actor.gymId, async tx => { await manager(tx, actor); return replay(tx); });
       if (previousId) return history.get(actor.gymId, previousId);
       const gym = await available(actor.gymId);
-      if (draft.sms) await textReady(actor.gymId, draft.sms.body);
+      const text = draft.sms ? { ...await textReady(actor.gymId), body: draft.sms.body } : undefined;
       const id = await withJobTransaction(scope, actor.gymId, async transaction => {
         const { tx } = transaction;
         await manager(tx, actor);
@@ -168,6 +181,8 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
           return previous;
         }
         const smsGroups = draft.sms ? await readSmsAudience(tx, draft.audience, gym.country, { snapshot: true }) : [];
+        // A text too long in one recipient's language rolls the whole announcement back.
+        if (text) await textSegments(tx, actor.gymId, smsGroups, text.gymName, text.body);
         const { recipients } = await readAudience(tx, draft.audience);
         for (let offset = 0; offset < recipients.length; offset += 100) await tx.insert(announcementRecipients)
           .values(recipients.slice(offset, offset + 100).map(recipient => ({ gymId: actor.gymId, announcementId: id,

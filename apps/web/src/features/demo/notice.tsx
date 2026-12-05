@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { demoEntryResponse, demoMenuResponse, demoHandoffResponse, type DemoLoginTarget, type DemoRole } from '@plaingym/shared/contracts';
-import { CopyPrompt, CreateCopyButton, rememberDemoRole } from './copy.js';
+import { CopyPrompt, CreateCopyButton, inPageLanguage, rememberDemoRole } from './copy.js';
+import { VisitorLanguageChoice } from '../account/language.js';
 import { useBootstrap } from '../../app/context.js';
 import { Button } from '../../components/ui/button.js';
 import { Alert } from '../../components/ui/alert.js';
@@ -13,7 +14,7 @@ import { Dialog } from '../../components/ui/dialog.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { saveToken } from '../kiosk/api.js';
 import { ApiError, createJsonTransport } from '../../lib/api.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { cn } from '../../lib/utils.js';
 const request = createJsonTransport();
 type DemoDiscovery = ReturnType<typeof demoEntryResponse.parse>['data'];
@@ -209,7 +210,7 @@ export function DemoSignInButtons({ members = [], className }: { members?: reado
       <span className="min-w-0 truncate">{member.name}</span></Button>)}
   </div>;
 }
-const shortTime = (iso: string) => new Date(iso).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const shortTime = (iso: string) => new Date(iso).toLocaleString(displayLocale(), { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 /** A sandbox's demo controls float in the screen's bottom corner, out of the page's flow, so no shell or sidebar moves
  * down for them: the Demo menu button, beside it from `sm` the sandbox and its expiry, and above it the fallback for a
  * sign-in error. They sit under the shells' headers, menus and dialogs. The root layout leaves room below the page for
@@ -295,6 +296,7 @@ function DemoMenu({ showcase, expires, onClose }: { showcase: boolean; expires: 
           <p className="text-sm">{t('demo/demo:bannerRule')}</p></>}
         <p className="text-sm">{t('demo/demo:roleHelp')}</p>
       </section>
+      <VisitorLanguageChoice />
     </div>
   </Dialog>;
 }
@@ -304,7 +306,7 @@ export function TryDemoButton({ navigate = (url: string) => window.location.assi
   const active = useRef(false), button = useRef<HTMLButtonElement>(null);
   async function start() {
     if (discovery?.mode !== 'entry') return;
-    if (discovery?.mode === 'entry' && discovery.showcase) { navigate(discovery.showcase); return; }
+    if (discovery?.mode === 'entry' && discovery.showcase) { navigate(inPageLanguage(discovery.showcase)); return; }
     if (active.current) return;
     active.current = true;
     setPending(true); setError('');
@@ -312,7 +314,7 @@ export function TryDemoButton({ navigate = (url: string) => window.location.assi
       const deadline = Date.now() + 3_600_000;
       while (Date.now() < deadline) {
         const result = parseResponse(demoEntryResponse, await request('/api/demo')).data;
-        if (result.mode === 'entry' && result.showcase) { navigate(result.showcase); return; }
+        if (result.mode === 'entry' && result.showcase) { navigate(inPageLanguage(result.showcase)); return; }
         await new Promise(resolve => window.setTimeout(resolve, 2000));
       }
       throw new Error('Showcase preparation timed out');

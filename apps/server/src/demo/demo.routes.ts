@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { RequestEnvironment } from '../core/context.js';
-import { AppError, type Translator } from '@plaingym/shared';
+import { AppError, listedLanguage, type Translator } from '@plaingym/shared';
+import { readAppCookie, setAppCookie } from '../core/cookies.js';
+import { languageCookie, personLocale, withLocale } from '../core/language.js';
 import { route, type RouteRegistration } from '../core/registry.js';
 import { clientIp, rateLimit, type ClientIpOptions } from '../core/rate-limit.js';
 import { csrf } from '../core/csrf.js';
@@ -31,6 +33,20 @@ export const leaderboardPictureVariants = ['light-1x', 'light-2x', 'dark-1x', 'd
 /** A captured email's own policy: inline styles and data: images only, no script (sandbox), framed only by the app. */
 export const outboxPreviewDirectives = ["default-src 'none'", "style-src 'unsafe-inline'", 'img-src data:', "base-uri 'none'",
   "form-action 'none'", 'sandbox', "frame-ancestors 'self'"];
+
+/** The entry host has no gym or account: a listed tag in `?lang=`, which is kept in the language cookie, else the cookie. */
+function visitorLanguage(c: Context): string | undefined {
+  const chosen = listedLanguage(c.req.query('lang'));
+  if (chosen) setAppCookie(c, languageCookie, chosen, { path: '/', sameSite: 'Lax', httpOnly: true, maxAge: 365 * 24 * 60 * 60 });
+  return chosen ?? listedLanguage(readAppCookie(c, languageCookie));
+}
+/** The showcase is on another host, which the cookie doesn't reach: its link names the language. */
+function inLanguage(href: string | undefined, language: string): string | undefined {
+  if (!href) return undefined;
+  const url = new URL(href);
+  url.searchParams.set('lang', language);
+  return url.href;
+}
 
 export function createDemoRoutes(service: DemoService, options: {
   installOrigin: string; sourceUrl?: string; pool?: DemoPool; enabled?: boolean; tenancy?: TenancyMode; clientIp?: ClientIpOptions;
@@ -205,9 +221,9 @@ export function createDemoRoutes(service: DemoService, options: {
             const menuScriptFile = menuScript?.file;
             c.header('cache-control', 'no-store');
             setPolicy(c, demoLandingDirectives(menuScriptFile ? menuScriptSource(host, menuScriptFile) : undefined));
-            c.res = c.html(demoLandingPage(showcase, options.sourceUrl ?? defaultSourceUrl, {
-              stylesheetFile: stylesheet?.file, menuScriptFile,
-            }));
+            const language = visitorLanguage(c);
+            c.res = c.html(withLocale(personLocale(language, {}), () => demoLandingPage(language ? inLanguage(showcase, language) : showcase,
+              options.sourceUrl ?? defaultSourceUrl, { stylesheetFile: stylesheet?.file, menuScriptFile })));
           });
           return c.res;
         });

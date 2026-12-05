@@ -8,6 +8,7 @@ import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { isInTransaction } from '@plaingym/shared/transaction';
+import { locales } from '@plaingym/shared/locales';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 import { createServerRegistry } from '../../core/registry.js';
@@ -88,6 +89,24 @@ it.each([false, true])('a cancelled class (recurring=%s) sends its parent one em
   expect(stored).toMatchObject({ key: `schedule-cancel-sms:${f.session.id}:${f.children[0]!.id}`, state: 'accepted' });
   expect(stored!.commandDigest).toContain(digest(phone));
   expect(JSON.stringify(stored)).not.toContain(phone);
+});
+
+it.each(['member', 'lead'] as const)('writes each class notice in its reader\'s language: the one on the %s, else the gym\'s', async source => {
+  const f = await fixture(), child = f.children[0]!, own = '+12025550199';
+  await db.forGym(f.gymId, tx => tx.update(members).set({ phone: own, phoneE164: own, email: 'mia@example.test',
+    language: source === 'member' ? 'pt-BR' : null, smsNoticesConsentAt: f.clock.now(), smsNoticesConsentSource: 'staff' })
+    .where(eq(members.id, child.id)));
+  if (source === 'lead') await factory('leads', f.gymId, { memberId: child.id, language: 'pt-BR' });
+  await f.run();
+  const portuguese = locales['pt-BR']!['announcements/cancellation']!;
+  expect(f.sms.messages.find(message => message.to === own)!.body).toMatch(/^Cedar Gym: A aula Evening practice de 10 de nov\. de 2026, às 19:30 .*foi cancelada\.$/);
+  expect(f.sms.messages.find(message => message.to === phone)!.body).toContain('Evening practice on 2026-11-10 at 7:30 PM EST has been cancelled.');
+  const mine = f.email.messages.find(message => message.to === 'mia@example.test')!;
+  expect(mine.subject).toBe('Cancelada: Evening practice');
+  expect(mine.text).toContain(portuguese.footer);
+  const theirs = f.email.messages.find(message => message.to === 'parent@example.test')!;
+  expect(theirs.text).toContain(locales.en!['announcements/cancellation']!.footer);
+  expect(theirs.text).not.toContain(portuguese.footer);
 });
 
 it.each(['none', 'announcements'] as const)('never texts a phone with %s consent alone, while its email still sends', async consent => {

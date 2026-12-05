@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import { emailOutbox, smsOutbox, forGym } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError, createTranslator, languagePacks } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { demoSignInLinkPath, outboxQuery } from '@plaingym/shared/contracts';
 
-/** Every sign-in link in a sandbox is captured with this subject (`renderDemoLogin`, which the demo runtime sends with English). */
-const signInSubject = createTranslator(locales.en ?? {})('demo/demo:loginSubject');
+/** Every sign-in link in a sandbox is captured with one of these subjects (`renderDemoLogin`, in its reader's language). */
+const signInSubjects = [...new Set(languagePacks.map(pack =>
+  createTranslator(locales[pack.tag] ?? {}, { fallback: locales.en ?? {} })('demo/demo:loginSubject')))];
 
 export function createOutboxQuery(scope: typeof forGym = forGym) {
   // Email bodies are read only for the preview.
@@ -48,7 +49,7 @@ export function createOutboxQuery(scope: typeof forGym = forGym) {
      * Only sign-in messages qualify, never the rest of the outbox; anything else is 404. */
     async signInLink(gymId: string, email: string) {
       const [row] = await scope(gymId, (tx) => tx.select({ text: emailOutbox.text }).from(emailOutbox)
-        .where(and(eq(emailOutbox.gymId, gymId), eq(emailOutbox.recipient, email.trim().toLowerCase()), eq(emailOutbox.subject, signInSubject)))
+        .where(and(eq(emailOutbox.gymId, gymId), eq(emailOutbox.recipient, email.trim().toLowerCase()), inArray(emailOutbox.subject, signInSubjects)))
         // Latest by capture time; IDs made in the same millisecond needn't sort in capture order.
         .orderBy(desc(emailOutbox.sentAt), desc(emailOutbox.id)).limit(1));
       for (const match of row?.text.matchAll(/https?:\/\/\S+/g) ?? []) {

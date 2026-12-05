@@ -8,12 +8,13 @@ import { Label } from '../../components/ui/label.js';
 import { Select, CheckboxField } from '../../components/ui/select.js';
 import { Dialog } from '../../components/ui/dialog.js';
 import { Alert } from '../../components/ui/alert.js';
+import { formatCount } from '../../lib/count.js';
 import { t } from '../../lib/i18n.js';
 import { campaignClient, type MemberNeedingWaiver } from './api.js';
 import { ApiError } from '../../lib/api.js';
 
-const limitValues = Object.fromEntries(Object.entries(campaignLimits).map(([key, value]) => [key, value.toLocaleString('en')]));
-export const text = (key: string) => t('links/campaigns:' + key, limitValues);
+const limitValues = () => Object.fromEntries(Object.entries(campaignLimits).map(([key, value]) => [key, formatCount(value)]));
+export const text = (key: string) => t('links/campaigns:' + key, limitValues());
 type Purpose = 'onboarding' | 'update_card' | 'sign_waiver';
 /** One row of the picker: a household, or for Sign waivers a member with their household. */
 interface Row { id: string; householdId: string; title: string; email: string | null; search: string }

@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import messages from '../../../../locales/en/demo/demo.json' with { type: 'json' };
 
-/** Server-rendered intake pages reuse the same destination-host exchange as the SPA. */
+/**
+ * Server-rendered intake pages reuse the same destination-host exchange as the SPA. The prompt's words come with the
+ * refusal, in the visitor's language (`demo/guard.ts`); the English written here, which the tests hold to the catalog,
+ * is for a refusal without them.
+ */
 export const publicCopyScript = String.raw`async function demoCopyPrompt(response) {
   if (response.status !== 403) return false;
-  const reason = (await response.clone().json().catch(() => null))?.error?.details?.reason;
+  const details = (await response.clone().json().catch(() => null))?.error?.details;
+  const reason = details?.reason;
   if (!Array.isArray(reason) || !reason.includes('demo_showcase_read_only')) return false;
   let dialog = document.querySelector('[data-demo-copy]');
   if (dialog) { dialog.showModal(); return true; }
+  const words = Array.isArray(details.copyPrompt) ? details.copyPrompt : [];
+  const say = (index, english) => typeof words[index] === 'string' ? words[index] : english;
   dialog = document.createElement('dialog'); dialog.dataset.demoCopy = '';
   dialog.className = 'm-auto w-[calc(100%-2rem)] max-w-lg space-y-4 rounded-xl border border-border bg-background p-4 sm:p-6';
-  dialog.setAttribute('aria-label', 'Shared demo');
-  const title = document.createElement('h2'); title.textContent = 'Shared demo';
+  dialog.setAttribute('aria-label', say(0, 'Shared demo'));
+  const title = document.createElement('h2'); title.textContent = say(0, 'Shared demo');
   title.className = 'text-lg font-semibold';
-  const description = document.createElement('p'); description.textContent = 'This demo is shared. Make your own copy to change things.';
-  const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Make my own copy';
+  const description = document.createElement('p'); description.textContent = say(1, 'This demo is shared. Make your own copy to change things.');
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = say(2, 'Make my own copy');
   button.className = 'min-h-11 rounded-lg bg-primary px-4 py-3 font-semibold text-primary-foreground';
   const status = document.createElement('p'); status.setAttribute('role', 'status');
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = say(3, 'Close');
   close.className = 'min-h-11 px-4 py-3'; close.addEventListener('click', () => dialog.close());
   button.addEventListener('click', async () => {
     if (button.disabled) return;
@@ -50,17 +56,21 @@ export const publicCopyScript = String.raw`async function demoCopyPrompt(respons
       const deadline = Date.now() + 3600000;
       while (data.pending) {
         if (Date.now() >= deadline) throw new Error('Copy timed out');
-        status.textContent = 'Your place in line: ' + data.position;
+        status.textContent = say(4, 'Your place in line: {position}').replace('{position}', String(data.position));
         await new Promise(resolve => setTimeout(resolve, 2000));
         data = await request('/api/demo/creations/' + encodeURIComponent(data.ticket));
       }
       const destination = new URL('/demo', data.origin);
+      // The copy is another host, which the visitor's language cookie doesn't reach.
+      const language = document.documentElement.lang;
+      if (language && language !== 'en') destination.searchParams.set('lang', language);
       destination.hash = new URLSearchParams({ copyToken: data.handoffToken }).toString();
       location.assign(destination.href);
     } catch (error) {
-      if (error?.minutes) status.textContent = ${JSON.stringify(messages.copyLimitError)}.replace('{minutes}', String(error.minutes));
-      else if (error?.capacity) status.textContent = ${JSON.stringify(messages.capacityError)};
-      else status.textContent = 'We could not create your copy. Please try again.';
+      if (error?.minutes) status.textContent = say(5, "You've reached the hourly limit on new demo copies from this network. Please try again in {minutes} min.")
+        .replace('{minutes}', String(error.minutes));
+      else if (error?.capacity) status.textContent = say(6, 'Demo capacity is temporarily full. Please try again later.');
+      else status.textContent = say(7, 'We could not create your copy. Please try again.');
       button.disabled = false;
     }
   });

@@ -72,9 +72,15 @@ writes `member.language_changed` with the old and new tag (`gym` for null) and
 `changeSource` (`staff`, `portal` or `sign_in`); an unchanged value writes none.
 `householdRecipient` (`household-recipient.ts`) reports the reader's `language` with
 the address: the named member's, else that of a member whose own address is the
-household's, else null. A message that follows its reader's language renders under
+household's, else null; a member without one counts with the language their lead chose
+on a public form. `reader-language.ts` picks whose language a message to an address or
+phone shared by members is written in (`readReaderLocales`: the members who own it,
+oldest first, else the households' email reader, else the gym's). A message that
+follows its reader's language renders under
 `withLocale(personLocale(language, gym), ...)` (`core/language.ts`); each area's
-messages do so as they are translated, and until then they read in English.
+messages do so as they are translated, and until then they read in English. The portal
+invitation email follows the member it names, else (when it names none) a household
+member whose own address it is; when neither chose a language, the gym's.
 
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;

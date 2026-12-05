@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import { announcementSmsRecipients as recipients, announcements, smsDeliveries, writeAudit, type forGym, type Transaction } from '@plaingym/db';
-import { announcementSmsBody, announcementSmsText, AppError, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
@@ -11,7 +11,10 @@ import { noticeCapSettings } from '../bookings/bookings.sms.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import type { ResolvedSms, SmsResolver } from '../settings/sms.js';
 import { logError } from '../../core/log.js';
+import { withLocale } from '../../core/language.js';
+import { readReaderLocale } from '../members/reader-language.js';
 import { readSmsAudience } from './audience.js';
+import { readerSmsText } from './sms-text.js';
 
 export const announcementSmsJob = 'announcements.send-sms';
 export const announcementSmsKey = (id: string, recipientId: string) => `announcement-sms:${id}:${recipientId}`;
@@ -26,11 +29,6 @@ export function nextAnnouncementSmsTime(now: Date, timezone: string): Date | nul
 export interface AnnouncementSmsOptions {
   resolver: SmsResolver;
   phoneDigest(phone: string): string;
-}
-export function checkedAnnouncementSms(name: string, body: string): string {
-  const text = announcementSmsBody(name, body);
-  if (text.length > 480) throw new AppError('invalid_request', 'Announcement text including the gym name and STOP line must be at most 480 characters', { sms: ['too_long'] });
-  return text;
 }
 type Outcome = { state: 'sent' | 'failed' | 'skipped'; reason: string | null };
 export function createAnnouncementSmsDelivery(options: {
@@ -125,7 +123,8 @@ export function createAnnouncementSmsDelivery(options: {
               const digest = `announcement-sms:${id}:${row.phoneDigest}`;
               // A definite non-send can retry after erasure without restoring a cleared digest.
               const reserved = previous ? await deliveries.reserve(tx, gymId, key) : await deliveries.reserve(tx, gymId, key, digest);
-              if (reserved) return { row, group, reserved };
+              // The opt-out line under the gym's text follows whoever reads this phone.
+              if (reserved) return { row, group, reserved, locale: await readReaderLocale(tx, gymId, { memberIds: group.memberIds }) };
             });
             if (!reservation) continue;
             let quiet: { runAt: Date; timezone: string } | undefined;
@@ -154,7 +153,9 @@ export function createAnnouncementSmsDelivery(options: {
             });
             let outcome: Outcome;
             try {
-              const result = await deliveries.attempt(reservation.reserved, guarded, { to: reservation.group.phone, body: announcementSmsText(announcement.smsBody) });
+              const smsBody = announcement.smsBody;
+              const result = await deliveries.attempt(reservation.reserved, guarded,
+                { to: reservation.group.phone, body: withLocale(reservation.locale, () => readerSmsText(smsBody)) });
               outcome = result.status === 'sent' ? { state: 'sent', reason: null } : { state: 'skipped', reason: result.reason };
             } catch (error) { outcome = { state: 'failed', reason: deliveryAcceptance(error) }; }
             if (quiet) { await defer(gymId, id, quiet.timezone, quiet.runAt); return; }

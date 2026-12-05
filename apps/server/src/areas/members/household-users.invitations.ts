@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { forGym, forHousehold, HouseholdAccessError, householdUsers, households, members, signedLinks, staffRoles, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, canStaff, createTranslator, type Clock, type StaffRole } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
+import { createContextTranslator, currentLanguage, withLocale, type Locale } from '../../core/language.js';
 import { portalClaimCompletionRequestSchema, portalClaimRequestSchema, portalInvitationRequestSchema, portalOnboardingClaimRequestSchema, portalPendingInvitationSchema, type PortalInvitationRequest } from '@plaingym/shared/contracts';
 import type { z } from 'zod';
 import { createAccountService, existingAccountRefusal } from '../../infra/auth/accounts.js';
@@ -14,6 +14,25 @@ import type { JobRegistration } from '../../core/registry.js';
 import type { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { assertCanResetPassword } from '../staff/auth.reset.js';
 import { assertPortalLoginTarget } from './household-users.js';
+import { readReaderLocale } from './reader-language.js';
+
+const t = createContextTranslator();
+/**
+ * The invitation's language: that of the member it names, else (when it names none) that of a household member whose own
+ * address it is; when neither chose one, the gym's.
+ */
+async function inviteeLocale(tx: Transaction, gymId: string, householdId: string, memberId: string | null | undefined, address: string) {
+  const people = memberId ? [] : await tx.select({ id: members.id, email: members.email }).from(members)
+    .where(and(eq(members.gymId, gymId), eq(members.householdId, householdId), isNull(members.anonymizedAt)));
+  const memberIds = memberId ? [memberId] : people.filter(person => person.email && normalizeAddress(person.email) === address).map(person => person.id);
+  return readReaderLocale(tx, gymId, { memberIds });
+}
+/** The invitation email in the current locale: the sender runs it in the invitee's. */
+function invitationMessage(to: string, url: string) {
+  const text = t('portal/access:invitationEmail') + '\n' + url;
+  const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  return { to, subject: t('portal/access:title'), text, html: '<html lang="' + currentLanguage() + '"><body><p>' + escaped + '</p></body></html>' };
+}
 
 type Actor = { gymId: string; userId: string; clock: Clock; timezone?: string };
 /** Sends a login link whose callback returns to the portal claim page with this claim code. */
@@ -56,7 +75,6 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
   // The request names the invitee's address, so its digest is keyed: the table and its backups can't confirm an address.
   const commandDigest = createKeyedCommandDigest(options.config.secret);
   const householdScope = options.householdScope ?? forHousehold;
-  const t = createTranslator(locales.en ?? {});
   const passwordRequired = async (gymId: string) => options.config.tenancy === 'single' && passwordLogin(options.config, await options.smtpConfigured(gymId));
   return {
     passwordRequired,
@@ -95,7 +113,7 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
         });
         if (replayed) return { data: { delivery: 'email' as const, invitation: portalPendingInvitationSchema.parse(replayed.result), ...(replayed.outcome ? { outcome: replayed.outcome } : {}) } };
       }
-      let result: { token: string; invitation: z.infer<typeof portalPendingInvitationSchema>; reservation: EmailReservation | null } | undefined;
+      let result: { token: string; invitation: z.infer<typeof portalPendingInvitationSchema>; reservation: EmailReservation | null; locale: Locale } | undefined;
       await accounts.provisionUser(actor.gymId, input.email, input.email, actor.clock, async (tx, userId) => {
         await assertManager(tx);
         const reservation = command && await deliveries.reserve(tx, actor.gymId, command.key, command.digest);
@@ -111,17 +129,14 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
           after: { userId, scope: binding.scope, memberId: binding.memberId }, occurredAt: actor.clock.now() });
         const invitation = { userId, scope: binding.scope, memberId: binding.memberId, expiresAt: issued.expiresAt.toISOString() };
         if (reservation) await deliveries.remember(tx, reservation, invitation);
-        result = { token: issued.token, invitation, reservation };
+        const locale = await inviteeLocale(tx, actor.gymId, householdId, input.memberId, address);
+        result = { token: issued.token, invitation, reservation, locale };
       });
       if (!result) throw new AppError('internal', 'Invitation creation failed');
       url.hash = result.token;
-      const { invitation } = result;
+      const { invitation, locale } = result;
       if (input.delivery === 'print') return { data: { delivery: 'print' as const, invitation, invitationUrl: url.toString() } };
-      const sent = await deliveries.attempt(result.reservation!, mailer!, () => {
-        const text = t('portal/access:invitationEmail') + '\n' + url.toString();
-        const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-        return { to: address, subject: t('portal/access:title'), text, html: '<p>' + escaped + '</p>' };
-      });
+      const sent = await deliveries.attempt(result.reservation!, mailer!, () => withLocale(locale, () => invitationMessage(address, url.toString())));
       if (sent.status !== 'sent') throw new AppError('unavailable', 'Invitation was not delivered');
       return { data: { delivery: 'email' as const, invitation } };
     },

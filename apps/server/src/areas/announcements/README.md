@@ -23,8 +23,12 @@ Test mail bypasses the member switch, carries a test marker
 and an inert unsubscribe line, and accepts no caller-supplied recipient.
 
 Drafts may also include `sms: { body }`. The server prefixes the gym name and
-appends `Reply STOP to opt out`; the complete text must fit within 480 UTF-16
-code units. Preview includes `smsRecipientCount` and `smsSegments` using the
+appends the opt-out line in each recipient's language (`Reply STOP to opt out` in
+English; the word STOP stays in every language); each recipient's complete text must
+fit within 480 UTF-16 code units, else preview and confirmation return
+`invalid_request` with `error.details.reason: ['sms_too_long']` and nothing is
+queued. Preview includes `smsRecipientCount` and `smsSegments`, the most segments
+any of those recipients' texts takes (with none yet, the gym's language), using the
 shared GSM-7/UCS-2 counter, including escape characters and surrogate pairs.
 It also returns `smsCapRemaining` and `smsCapDay`. Texts would start today, or tomorrow
 at 08:00 after 21:00 in the gym timezone, and `smsCapRemaining` is how many more texts
@@ -173,6 +177,21 @@ runtime), the routes answer 503.
 The unsubscribe service and public signed-link pages retain the independent,
 one-member announcement preference. They do not change the member's global email
 opt-out or suppress transactional mail.
+
+## Languages
+
+An announcement's subject, body and text are sent as the gym typed them. What
+frames them follows each recipient: the email's footer, unsubscribe line and
+`lang`, and the text's opt-out line. Class cancellation and restore notices are
+written entirely in the reader's language, with dates and times in their format
+(English with no country keeps the ISO date).
+
+The reader of an address or phone (`areas/members/reader-language.ts`) is the
+oldest of its members who chose a language, their own or else the one their lead
+chose on a public form; else the household's email reader (`householdRecipients`);
+else the gym's. A notice's text reads whoever consented for the phone. A member
+whose language changes while a job runs may get the language read a moment
+earlier. Test sends use the sender's current language.
 
 ## Class-cancellation notices
 
