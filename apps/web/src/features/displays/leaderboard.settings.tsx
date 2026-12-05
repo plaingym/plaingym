@@ -9,7 +9,7 @@ import { parseResponse } from '../../lib/response.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Label } from '../../components/ui/label.js';
-import type { DisplayPanelProps } from './panel.js';
+import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
 const text = (key: string) => t('displays/leaderboard:' + key);
 type Draft = Omit<LeaderboardSettings, 'revision'>;
@@ -32,7 +32,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false, style: defaultLeaderboardStyle, showPhotos: true });
   const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<DisplayMessage | null>(null);
   const shown = useRef<LeaderboardSettings | null>(null);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/leaderboard');
@@ -46,7 +46,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   useEffect(() => {
     let active = true;
     void load().then((next) => { if (active) show(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error') }); })
+      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [load, show]);
@@ -89,7 +89,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   return <section className="min-w-0 space-y-3" aria-labelledby="leaderboard-settings-title">
     <h3 id="leaderboard-settings-title" className="font-semibold">{text('settingsTitle')}</h3>
     <p>{text('settingsHelp')}</p>
-    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
     {busy && !saved && <p role="status">{text('loading')}</p>}
     {saved && <>
       <Label className="flex min-h-11 items-center gap-3">

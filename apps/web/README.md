@@ -99,6 +99,10 @@ The Language and region panel inside Gym details is a target of its own
 (`/admin/settings#language-and-region`), followed once the gym's settings are read.
 It follows layout changes while the other sections load, then yields on the first
 pointer, keyboard, wheel, or touch interaction so it does not interrupt editing.
+A section can finish loading, or fail to, after that: when the read a section makes
+as it appears fails, as in Gym displays and Kiosk devices, its error is announced
+without `focusOnReveal`, so it never pulls the page away from a linked section. In
+those two, an error from the person's own save, Refresh or other action takes focus.
 Gym details owns the one brand-color control. The Website section links there
 and clears legacy website accents on save; the website uses a tint of the brand color.
 The Website section provides the logo upload and stays available while the site

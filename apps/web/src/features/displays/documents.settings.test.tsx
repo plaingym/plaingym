@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { displayDocumentListResponseSchema } from '@plaingym/shared/contracts';
 import { loadLanguage } from '../../lib/i18n.js';
@@ -182,6 +182,20 @@ describe('the documents panel', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the document' }));
     expect(await screen.findByText('The documents were changed somewhere else. They have been reloaded.')).toBeDefined();
     expect(client.GET).toHaveBeenCalledTimes(2);
+  });
+  it('announces a list that cannot load and leaves focus where it is', async () => {
+    client.GET.mockResolvedValue(reply(500));
+    panel();
+    expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('moves focus to the error of a move the person made', async () => {
+    client.GET.mockResolvedValue(list(text, pdf));
+    client.PUT.mockResolvedValue(reply(500));
+    const user = userEvent.setup(); panel();
+    await user.click(await screen.findByRole('button', { name: 'Move Our creed down' }));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
   it('offers no Add at 50 documents', async () => {
     client.GET.mockResolvedValue(list(...Array.from({ length: 50 }, (_, index) => ({ ...text, id: text.id.slice(0, -2) + String(index).padStart(2, '0'), position: index }))));

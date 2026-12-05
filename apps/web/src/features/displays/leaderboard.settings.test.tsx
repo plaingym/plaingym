@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
 
@@ -149,10 +149,21 @@ describe('the leaderboard settings panel', () => {
       { body: { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 5 } });
     expect(onRevision).toHaveBeenLastCalledWith(6);
   });
-  it('shows an error when the settings cannot load', async () => {
+  it('shows an error when the settings cannot load, leaving focus where it is', async () => {
     client.GET.mockResolvedValue(reply(500));
     render(<LeaderboardDisplaySettings token={token} revision={0} onRevision={() => {}}/>);
-    expect(await screen.findByText('The request failed. Try again.')).toBeDefined();
+    expect((await screen.findByRole('alert')).textContent).toContain('The request failed. Try again.');
     expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('moves focus to the error of a save the person made', async () => {
+    client.GET.mockResolvedValue(reply(200, settings(false, false, 1)));
+    client.PUT.mockResolvedValue(reply(500));
+    const user = userEvent.setup();
+    render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    await user.click(await screen.findByRole('checkbox', { name: 'Show the leaderboard' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
 });

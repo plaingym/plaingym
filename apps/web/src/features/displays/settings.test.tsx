@@ -2,28 +2,61 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render as baseRender, screen, within } from '@testing-library/react';
+import { act, cleanup, render as baseRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { ShellServicesContext } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
+import { sectionHashLifetimeMs, useSectionHash } from '../settings/section-hash.js';
 import { GymDisplaysSettings } from './settings.js';
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
-function render() {
+function render(content: ReactNode = <GymDisplaysSettings/>) {
   const services = ({ signInWithPassword: async () => {}, requestMagicLink: async () => {}, signOut: async () => {}, loadBootstrap: async () => ({
     gym: { id: 'gym', name: 'Gym', timezone: 'America/Los_Angeles', currency: 'USD', enabledModules: [] },
     session: null, login: { password: true, magicLink: false } }) });
   return baseRender(<QueryClientProvider client={new QueryClient()}><ShellServicesContext.Provider value={services}>
-    <GymDisplaysSettings/></ShellServicesContext.Provider></QueryClientProvider>);
+    {content}</ShellServicesContext.Provider></QueryClientProvider>);
+}
+/** A section a link opened, with Gym displays below it. */
+function LinkedPage() {
+  useSectionHash('linked', true);
+  return <div><section id="linked" tabIndex={-1}>Linked</section><GymDisplaysSettings/></div>;
 }
 const first = 'A'.repeat(43), second = 'B'.repeat(42) + '_';
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
 const state = (token: string | null, revision: number) => ({ data: { link: token ? { token, createdAt: '2026-12-02T18:00:00Z' } : null, revision } });
 const link = (token: string) => window.location.origin + '/display/' + token;
 beforeEach(() => { client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
+
+describe('a settings link above Gym displays', () => {
+  it.each(['link', 'leaderboard', 'documents'])('stays on its section when the %s read fails after it has landed', async (late) => {
+    vi.useFakeTimers();
+    window.history.replaceState(null, '', '#linked');
+    let fail!: () => void;
+    const failure = new Promise((_resolve, reject) => { fail = () => reject(new Error('down')); });
+    client.GET.mockImplementation((path: string) => {
+      if (path === '/api/displays/' + late) return failure;
+      if (path === '/api/displays/link') return Promise.resolve(reply(200, state(first, 1)));
+      return new Promise(() => {});
+    });
+    const original = HTMLElement.prototype.scrollIntoView, scrolled: string[] = [];
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.id || this.getAttribute('role') || ''); };
+    try {
+      render(<LinkedPage/>);
+      await act(() => vi.advanceTimersByTimeAsync(sectionHashLifetimeMs + 100));
+      expect(document.activeElement?.id).toBe('linked');
+      scrolled.length = 0;
+      await act(async () => { fail(); await vi.advanceTimersByTimeAsync(100); });
+      expect(screen.getByRole('alert').textContent).toContain('The request failed');
+      expect(document.activeElement?.id).toBe('linked');
+      expect(scrolled).toEqual([]);
+    } finally { HTMLElement.prototype.scrollIntoView = original; }
+  });
+});
 
 describe('settings sections for gym displays and timers', () => {
   const visible = (role: StaffRole) => createRegistries().settingsSections.all()
@@ -86,6 +119,14 @@ describe('the display link', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Make a new link' }));
     expect(await screen.findByText(/changed somewhere else/)).toBeDefined();
     expect(screen.getByText(link(second))).toBeDefined();
+  });
+  it('moves focus to the error of a change the person made', async () => {
+    client.GET.mockImplementation((path: string) => path === '/api/displays/link' ? Promise.resolve(reply(200, state(null, 0))) : new Promise(() => {}));
+    client.POST.mockResolvedValue(reply(500));
+    const user = userEvent.setup(); render();
+    await user.click(await screen.findByRole('button', { name: 'Create display link' }));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
   it('shows a safe error when the link cannot load', async () => {
     client.GET.mockRejectedValue(new Error('private details'));

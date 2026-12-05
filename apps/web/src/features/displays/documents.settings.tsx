@@ -15,12 +15,11 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
 import { prepareImage } from '../website/images.js';
-import type { DisplayPanelProps } from './panel.js';
+import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('displays/documents:' + key, values);
 /** The server's limit for one PDF or image. */
 export const documentFileBytes = 10 * 1024 * 1024;
-type Message = { error: boolean; text: string };
 type Sent = { response: { ok: boolean; status: number }; data?: unknown; error?: unknown };
 type FileRef = { key: string; hash: string };
 /** Refusals the server explains with one of this panel's own messages; retrying wouldn't help with any of them. */
@@ -140,7 +139,7 @@ function DocumentForm({ document, onSaved, onClose }: { document: DisplayDocumen
 export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
   const [documents, setDocuments] = useState<DisplayDocument[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
+  const [message, setMessage] = useState<DisplayMessage | null>(null);
   const [editing, setEditing] = useState<DisplayDocument | 'new' | null>(null);
   const [deleting, setDeleting] = useState<DisplayDocument | null>(null);
   const load = useCallback(async () => {
@@ -154,7 +153,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
   useEffect(() => {
     let active = true;
     void load().then((next) => { if (active) setDocuments(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error') }); });
+      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); });
     return () => { active = false; };
   }, [load]);
   const qrs = useMemo(() => new Map((token ? documents ?? [] : []).map((document) => {
@@ -192,7 +191,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
     <p>{text('help')}</p>
     <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>
     {!token && <p className="text-sm">{text('linkOff')}</p>}
-    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
     {!documents && !message && <p role="status">{text('loading')}</p>}
     {documents && <>
       <p className="text-sm text-muted-foreground">{text('count', { count: String(documents.length), limit: String(displayDocumentLimit) })}</p>

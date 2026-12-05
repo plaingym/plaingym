@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parseResponse } from '../../lib/response.js';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { qrDataUrl } from '../../lib/qr.js';
 import { kioskDeviceListResponseSchema, kioskDeviceResponseSchema, registerKioskDeviceResponseSchema,
   type KioskDeviceListResponse } from '@plaingym/shared/contracts';
@@ -20,7 +20,9 @@ export function KioskDevicesSettings() {
   const [page, setPage] = useState<KioskDeviceListResponse | null>(null);
   const [token, setToken] = useState<{ deviceId: string; value: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  // `opening` marks the failure of the read the panel makes as it appears: it is announced but takes no focus.
+  const [message, setMessage] = useState<{ text: string; opening?: boolean } | null>(null);
+  const listed = useRef(false);
   const [offset, setOffset] = useState(0);
   const [reload, setReload] = useState(0);
   const [showToken, setShowToken] = useState(false);
@@ -45,12 +47,14 @@ export function KioskDevicesSettings() {
   }
   useEffect(() => {
     let active = true;
-    setBusy(true); setMessage(''); setPage(null);
+    setBusy(true); setMessage(null); setPage(null);
+    // Paging, Refresh and a registration read again; only before any of those is a failure nobody's own.
+    const opening = !listed.current && reload === 0;
     void api.GET('/api/kiosk/devices', { params: { query: { limit: pageSize, offset } } }).then((result) => {
       if (!result.response.ok) throw new Error();
       const next = parseResponse(kioskDeviceListResponseSchema, result.data);
-      if (active) setPage(next);
-    }).catch(() => { if (active) setMessage(t('kiosk/devices:error')); })
+      if (active) { listed.current = true; setPage(next); }
+    }).catch(() => { if (active) setMessage({ text: t('kiosk/devices:error'), opening }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [offset, reload]);
@@ -59,31 +63,31 @@ export function KioskDevicesSettings() {
     const form = event.currentTarget;
     const name = String(new FormData(form).get('name') ?? '').trim();
     if (!name) return;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(null);
     try {
       const result = await api.POST('/api/kiosk/devices', { body: { name } });
       if (!result.response.ok) throw new Error();
       const data = parseResponse(registerKioskDeviceResponseSchema, result.data).data;
       setToken({ deviceId: data.device.id, value: data.token });
       form.reset(); setOffset(0); setReload((value) => value + 1);
-    } catch { setMessage(t('kiosk/devices:error')); }
+    } catch { setMessage({ text: t('kiosk/devices:error') }); }
     finally { setBusy(false); }
   }
   async function revoke(id: string) {
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(null);
     try {
       const result = await api.POST('/api/kiosk/devices/{id}/revoke', { params: { path: { id } } });
       if (!result.response.ok) throw new Error();
       const device = parseResponse(kioskDeviceResponseSchema, result.data).data;
       setPage((previous) => previous && ({ ...previous, data: previous.data.map((row) => row.id === id ? device : row) }));
       if (token?.deviceId === id) clearToken();
-    } catch { setMessage(t('kiosk/devices:error')); }
+    } catch { setMessage({ text: t('kiosk/devices:error') }); }
     finally { setBusy(false); }
   }
   return <section className="space-y-4" aria-label={t('kiosk/devices:title')}>
     <h2 className="text-lg font-semibold">{t('kiosk/devices:title')}</h2>
     <p>{t('kiosk/devices:help')}</p>
-    {message && <Alert variant="error" focusOnReveal>{message}</Alert>}
+    {message && <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert>}
     {copyFailed && <Alert variant="error" focusOnReveal>{t('kiosk/devices:copyFailed')}</Alert>}
     {token && <Alert>
       <p>{t('kiosk/devices:setupOnce')}</p>

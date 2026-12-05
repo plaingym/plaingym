@@ -100,11 +100,15 @@ for (const width of [360, 1280]) test(`language and region with no country and a
     '/api/settings/go-live': { revision: 3, billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, items: [] },
     '/api/dashboard': { generatedAt: '2026-11-01T12:00:00Z', hasRankedPrograms: false,
       widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 12 }] } };
+  // While set, the reads of two panels below the linked one wait for it, so their failures arrive after the link has landed.
+  let lateReads: Promise<void> | null = null;
+  const latePanels: Record<string, string> = { '/api/kiosk/devices': 'settingsSections.kiosk.devices', '/api/displays/link': 'settingsSections.displays.link' };
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
     if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: { id: gym.id, name: gym.name, timezone: 'UTC', currency: 'USD',
       enabledModules: ['website'], language: 'en' }, session, login: { password: true, magicLink: false } } } });
+    if (Object.hasOwn(latePanels, path)) await lateReads;
     if (path === '/api/settings/language') {
       const body = request.postDataJSON();
       saves.push(body);
@@ -127,7 +131,10 @@ for (const width of [360, 1280]) test(`language and region with no country and a
   await accessibleThemes(page, info, 'language-region-unlisted-' + width);
   // With a shipped language chosen, the currency saves without a country; the language change loads the page again.
   await language.selectOption('en');
+  // The fields already read as chosen before the page loads again, so wait for that load before leaving the page.
+  const reloaded = page.waitForEvent('load');
   await form.getByRole('button', { name: 'Save changes' }).click();
+  await reloaded;
   await expect.poll(() => saves).toEqual([{ revision: 3, language: 'en', region: null, currency: 'CAD', languageSwitcher: true }]);
   await expect(language).toHaveValue('en');
   await expect(form.getByLabel('Billing currency')).toHaveValue('CAD');
@@ -136,6 +143,8 @@ for (const width of [360, 1280]) test(`language and region with no country and a
   await expect(page.getByRole('heading', { name: 'Add your gym\'s country' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Get your gym ready' })).toHaveCount(0);
   await accessibleThemes(page, info, 'dashboard-country-only-' + width);
+  let releaseReads = () => {};
+  lateReads = new Promise<void>(resolve => { releaseReads = resolve; });
   await page.getByRole('link', { name: 'Choose your country', exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/settings#language-and-region$/);
   await expect(form).toBeFocused();
@@ -143,6 +152,12 @@ for (const width of [360, 1280]) test(`language and region with no country and a
   const title = form.getByRole('heading', { name: 'Language and region' });
   await expect(title).toBeInViewport();
   await expect.poll(async () => (await title.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(headerBottom);
+  // The later panels' reads fail now. Each says so where it is, and the page stays on the panel the link opened.
+  releaseReads();
+  for (const section of Object.values(latePanels)) await expect(page.locator(`section[id="${section}"]`).getByRole('alert')).toBeAttached();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(form).toBeFocused();
+  await expect(title).toBeInViewport();
   await accessibleThemes(page, info, 'settings-language-region-from-dashboard-' + width);
 });
 

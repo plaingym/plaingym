@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { DocumentsDisplaySettings } from './documents.settings.js';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
+import type { DisplayMessage } from './panel.js';
 
 const text = (key: string, values?: Record<string, string>) => t('displays/link:' + key, values);
 type Change = 'create' | 'regenerate' | 'off';
@@ -23,7 +24,7 @@ export function GymDisplaysSettings() {
   const { instantLabel } = useGymTime();
   const [state, setState] = useState<DisplayLinkState | null>(null);
   const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<DisplayMessage | null>(null);
   const [confirming, setConfirming] = useState<'regenerate' | 'off' | null>(null);
   const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
@@ -34,7 +35,7 @@ export function GymDisplaysSettings() {
   useEffect(() => {
     let active = true;
     void load().then((next) => { if (active) setState(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error') }); })
+      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [load]);
@@ -73,7 +74,7 @@ export function GymDisplaysSettings() {
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
     <p>{text('help')}</p>
-    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
     {busy && !state && <p role="status">{text('loading')}</p>}
     {state && <div className="space-y-3">
       <h3 className="font-semibold">{text('linkTitle')}</h3>

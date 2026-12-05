@@ -217,6 +217,11 @@ describe('kiosk device settings', () => {
     const user = userEvent.setup(); render(<KioskDevicesSettings/>);
     expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
     expect(document.body.textContent).not.toContain('SQL private');
+    // Nobody asked for the read the panel made as it appeared, so its failure takes no focus; a Refresh's does.
+    expect(document.activeElement).toBe(document.body);
+    client.GET.mockRejectedValueOnce(new Error('down'));
+    await user.click(screen.getByRole('button', { name: 'Refresh devices' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('alert')));
     await user.click(screen.getByRole('button', { name: 'Refresh devices' }));
     await screen.findByText('Front desk');
     let reject!: (error: Error) => void;
