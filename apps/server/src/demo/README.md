@@ -399,6 +399,12 @@ text and contact details, the private lesson descriptions, the round timers and 
 Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are the same in every
 flavour.
 
+`judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks, with the
+pack's fundamentals program for the children, and the same members are ready for promotion as in `bjj`. A flavour
+creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`), so their settings stay the
+pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
+of the flavour, checked against its file and compared with the default academy.
+
 A sandbox's settings name its flavour (`SandboxSettings.flavour`); absent, it is the default. `DemoService.reserve`
 takes a flavour id (an unknown one is an invalid request), a replacement keeps the flavour of the gym it replaces, and
 the gym is named after the flavour. The seed context carries the flavour (`SeedContext.flavour`, read with
