@@ -142,7 +142,10 @@ language it loaded, so a password sign-in answered in another one loads its dest
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else
 the signed-in staff user's or member's own language, else the gym's. An unknown or unshipped tag is ignored; while the
-gym has the switcher off, and on the kiosk, `?lang=` and the cookie are ignored. A signed link's bearer is resolved
+gym has the switcher off, and on the kiosk, `?lang=` and the cookie are ignored. The own language costs no transaction
+of its own: the session's read of who is signed in loads it in the same transaction, inside the gym's scope, and carries
+it with that request's principal (`carryOwnLanguage`); a principal made without it is read as before. A static file
+the app serves is answered before gym resolution and the session, so it reads no one's language. A signed link's bearer is resolved
 only after this, so the signed-link `/api/links` routes then set the language again under the same rules, with the link's reader
 in place of the signed-in person ([`public/links`](../apps/server/src/public/links/README.md#language)). The session
 middleware answers the auth library's paths (`/api/auth/*` but the bootstrap) itself, so the app sets their language

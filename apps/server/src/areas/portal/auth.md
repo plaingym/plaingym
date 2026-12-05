@@ -14,6 +14,11 @@ linked to a household. Otherwise it chooses one household link in this gym:
   staff access instead of showing the login form again, and a user with several
   households gets the portal's household picker.
 
+In the same transaction it reads the person's own saved language (a staff user's
+from their staff profile, a member login's from its member) and carries it with
+the principal (`carryOwnLanguage`, `core/language.ts`), so the request's language
+needs no read of its own.
+
 No request body or parameter supplies the household scope, and the portal never
 shows several households at once. Instead every logged-in portal answer
 (`portalContracts` and `portalScheduleContracts`) names the household it was

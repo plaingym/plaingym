@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A request's language (the middleware, and `withPrincipalLanguage` for a principal resolved after it), what becomes of
+// A request's language (the middleware, and `withPrincipalLanguage` for a principal resolved after it; a principal's
+// own language read with it is carried by `carryOwnLanguage`), what becomes of
 // the switcher's choice once its visitor is signed in (`preferSavedLanguage`, `signInChoice`), a person's
 // locale for what is addressed to them (`personLocale`, run with `withLocale`), and translators built at module scope
 // that read the current language on each call. The current locale itself lives in `context-locale.ts`.
@@ -64,11 +65,31 @@ export const signInChoiceCookie = 'lang_choice';
 export type OwnLanguage = (gymId: string, principal: Principal) => Promise<string | null | undefined>;
 
 /**
+ * Saved languages read with the principal they belong to, by the read that loaded it, keyed by that principal object:
+ * the request's own, made for it alone, so a value never outlives its request or reaches another.
+ */
+const carriedLanguages = new WeakMap<Principal, { readonly gymId: string; readonly language: string | null }>();
+
+/**
+ * Records `principal`'s own language in `gymId`, read inside that gym's scope by the same read that loaded the
+ * principal, so `createOwnLanguageReader` answers for it without a read of its own. Returns the principal. The value is
+ * the one saved when the request began: a route that saves the person's language and needs the new one later in the
+ * same request uses the value it saved, not the reader.
+ */
+export function carryOwnLanguage<P extends Principal>(principal: P, gymId: string, language: string | null | undefined): P {
+  carriedLanguages.set(principal, { gymId, language: language ?? null });
+  return principal;
+}
+
+/**
  * Reads a staff user's language from their profile, and a member's (or a signed link's member's) from the member, in
- * one short read; anyone else has none.
+ * one short read; anyone else has none. A principal loaded with its language (`carryOwnLanguage`) needs no read, in the
+ * gym it was read in.
  */
 export function createOwnLanguageReader(scope: typeof forGym = forGym): OwnLanguage {
   return async (gymId, principal) => {
+    const carried = carriedLanguages.get(principal);
+    if (carried?.gymId === gymId) return carried.language;
     if (principal.kind === 'staff') {
       const [profile] = await scope(gymId, (tx) => tx.select({ language: staffProfiles.language }).from(staffProfiles)
         .where(eq(staffProfiles.userId, principal.userId)).limit(1));

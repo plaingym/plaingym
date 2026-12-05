@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import { forGym, householdUsers, households, members, staffRoles } from '@plaingym/db';
+import { forGym, householdUsers, households, members, staffProfiles, staffRoles } from '@plaingym/db';
 import { canMember, staffRoles as validRoles } from '@plaingym/shared';
+import { carryOwnLanguage } from '../../core/language.js';
 import type { MemberHouseholdContext, PortalIdentity, PortalContext } from '../../core/interfaces/member-household.js';
 import type { Principal } from '../../core/context.js';
 import { notFound } from '../../core/interfaces/common.js';
@@ -68,18 +69,28 @@ function chosenLogin(logins: readonly Login[], session?: PortalSessionChoice) {
 /** Only the household chosen for this session, as stored server-side by the session store. */
 export interface PortalSessionChoice { readonly householdId?: string | null }
 
-/** Called only with a gym-bound session's user ID. Never takes a role or household from request input. */
+/**
+ * Called only with a gym-bound session's user ID. Never takes a role or household from request input. The principal
+ * carries its own saved language (`carryOwnLanguage`), read in the same transaction: a staff user's from their profile,
+ * a member login's from its member; the request's language needs no read of its own.
+ */
 export function createPortalPrincipalLoader(scope = forGym) {
   return (gymId: string, userId: string, session?: PortalSessionChoice): Promise<Principal> => scope(gymId, async tx => {
-    const roles = await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId));
+    const roles = await tx.select({ role: staffRoles.role, language: staffProfiles.language }).from(staffRoles)
+      .leftJoin(staffProfiles, and(eq(staffProfiles.gymId, staffRoles.gymId), eq(staffProfiles.userId, staffRoles.userId)))
+      .where(eq(staffRoles.userId, userId));
     // Staff identities retain their staff principal, even if they also pay for a household.
-    if (roles.length) return { kind: 'staff', gymId, userId, roles: roles.flatMap(row => validRoles.filter(role => role === row.role)) };
-    const logins = await tx.select().from(householdUsers).where(eq(householdUsers.userId, userId)).orderBy(asc(householdUsers.createdAt), asc(householdUsers.id));
-    const login = chosenLogin(logins, session);
-    if (login) return memberPrincipal(gymId, userId, login);
+    if (roles.length) return carryOwnLanguage({ kind: 'staff', gymId, userId,
+      roles: roles.flatMap(row => validRoles.filter(role => role === row.role)) }, gymId, roles[0]!.language);
+    const logins = await tx.select({ login: householdUsers, language: members.language }).from(householdUsers)
+      .leftJoin(members, and(eq(members.gymId, householdUsers.gymId), eq(members.id, householdUsers.memberId)))
+      .where(eq(householdUsers.userId, userId)).orderBy(asc(householdUsers.createdAt), asc(householdUsers.id));
+    const login = chosenLogin(logins.map(row => row.login), session);
+    if (login) return carryOwnLanguage(memberPrincipal(gymId, userId, login), gymId, logins.find(row => row.login === login)?.language);
     // A signed-in user without a role or a usable household link, or with several links and no current
     // choice, keeps a session with no access: the admin explains it, and the portal offers its picker.
-    return { kind: 'staff', gymId, userId, roles: [] };
+    const [profile] = await tx.select({ language: staffProfiles.language }).from(staffProfiles).where(eq(staffProfiles.userId, userId)).limit(1);
+    return carryOwnLanguage({ kind: 'staff', gymId, userId, roles: [] }, gymId, profile?.language);
   });
 }
 
