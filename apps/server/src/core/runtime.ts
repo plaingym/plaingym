@@ -3,8 +3,7 @@ import { dirname } from 'node:path';
 import { hkdfSync } from 'node:crypto';
 import type { Context } from 'hono';
 import { connectionBudget, initializeDatabase, closeDatabase } from '@plaingym/db/client';
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
 import { createApp } from './app.js';
 import { clock } from './clock.js';
 import type { RequestEnvironment } from './context.js';
@@ -19,7 +18,7 @@ import { createTenantResolver, defaultHostname, listGyms, normalizeHostname, rep
 import { authConfig, passwordLogin } from '../infra/auth/config.js';
 import { createAuthService } from '../infra/auth/service.js';
 import { configureCookies } from './cookies.js';
-import { createLanguageMiddleware } from './language.js';
+import { createContextTranslator, createLanguageMiddleware } from './language.js';
 import { createGoogleAuthExtension, googleFromEnvironment } from '../infra/auth/google.js';
 import { createAuthEmailSender } from '../infra/auth/delivery.js';
 import { sessionMiddleware } from '../infra/auth/middleware.js';
@@ -277,7 +276,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     const configured = await smtpConfigured(gymId);
     return { password: passwordLogin(config, configured), magicLink: configured, ...(await googleClients.credentials(gymId) ? { google: true } : {}) };
   });
-  const settings = createGymSettingsAccessor(), gymSettings = createSettingsService(), t = createTranslator(locales.en ?? {});
+  // `t` answers in the language current where a sender renders: its reader's inside `withLocale`, else the request's.
+  const settings = createGymSettingsAccessor(), gymSettings = createSettingsService(), t = createContextTranslator();
   // Member-facing mail goes through the gym's SMTP (or the demo outbox), with links on the gym's own origin.
   async function gymMail(gymId: string) {
     const [origin, mail, details] = await Promise.all([gymOrigin(gymId), demo ? Promise.resolve(null) : smtp!.config(gymId), gymSettings.get(gymId)]);
