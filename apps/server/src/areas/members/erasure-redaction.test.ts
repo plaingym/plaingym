@@ -812,4 +812,40 @@ describe('recovery of exhausted customer redactions', () => {
     expect(resets).toHaveLength(1);
     expect([f.marker.id, secondMarker.id]).toContain(resets[0]!.targetId);
   });
+  it('abandons no marker out of resets while another redaction job for its customer waits, and abandons it once none does', async () => {
+    const f = await queued();
+    for (let reset = 0; reset < billingEmailMaxResets; reset++) {
+      await f.fail();
+      f.recoveryClock.advance(billingEmailResetDelayMs * 2 ** reset);
+      expect(await f.sweep()).toBe(1);
+    }
+    await f.fail();
+    await erased(f.gymId, f.customerId);
+    const jobId = (await f.row()).id, erasureId = (f.marker.after as { erasure: string }).erasure;
+    async function logged(run: () => Promise<number>, queuedOrReset: number) {
+      const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+      try { expect(await run()).toBe(queuedOrReset); } finally { setLogSink(previous); }
+      expect(lines.join('')).not.toContain(f.customerId);
+      return lines.map(line => JSON.parse(line) as Record<string, unknown>);
+    }
+    const deferred = { time: expect.any(String), level: 'info', event: 'members.erasure.customer_redaction_abandon_deferred',
+      gymId: f.gymId, householdId: f.home.id, erasureId, jobId };
+    // The run queues the second erasure, whose job then waits: the first marker is only logged as held, once.
+    expect(await logged(f.sweep, 1)).toEqual([deferred]);
+    const second = (await redactionRows(f.gymId)).find(row => row.status === 'pending')!;
+    await setRow(f.gymId, second.id, { status: 'running' });
+    expect(await logged(f.sweep, 0)).toEqual([deferred]);
+    expect(await f.audits(customerRedactionAbandonedAction)).toEqual([]);
+    expect(await f.row()).toMatchObject({ status: 'failed' });
+    expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).toContain(f.marker.id);
+    // That job runs out of attempts. A job another gym holds for the same customer ID holds nothing back here.
+    await setRow(f.gymId, second.id, { status: 'failed', attempts: 12, runAt: f.recoveryClock.now() });
+    await erasedWithQueue(f.otherGym, f.customerId, new PostgresJobs({ database, clock: f.recoveryClock }));
+    expect(await logged(f.sweep, 0)).toEqual([{ time: expect.any(String), level: 'error',
+      event: 'members.erasure.customer_redaction_abandoned', gymId: f.gymId, householdId: f.home.id, erasureId, jobId }]);
+    expect(await f.audits(customerRedactionAbandonedAction)).toEqual([expect.objectContaining({ targetType: 'audit_event', targetId: f.marker.id,
+      after: { erasure: erasureId, jobId } })]);
+    expect(await database.forGym(f.otherGym, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, customerRedactionAbandonedAction)))).toEqual([]);
+    expect((await redactionRows(f.otherGym)).map(row => row.status)).toEqual(['pending']);
+  });
 });

@@ -392,7 +392,11 @@ for every marker's key and every erasure's own `redact:<erasure audit ID>` of th
 redaction of its customer was audited at or after it, read after that check; an erasure left waiting keeps no place in
 the run's 200, which reads on past it. The reset sweep likewise leaves an exhausted job while another job for its
 customer is pending or running, so one job redacts the customer; a job queued between the check and the queuing
-(another erasure of the customer at that moment) can still redact it a second time, which the provider accepts.
+(another erasure of the customer at that moment) can still redact it a second time, which the provider accepts. A job
+that has used its four resets waits the same way: the sweep writes no abandon audit and no error for it, logs
+`members.erasure.customer_redaction_abandon_deferred` at info with the gym, household, erasure and job IDs only (once
+per run while the other job waits), and a later run with no other job waiting abandons the marker, unless a redaction
+of the customer or a skip has settled it by then.
 `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the redaction runs,
 skipping, logging (`members.erasure.redaction_skipped_linked`) and auditing (the linked skip above) a customer a
 household links by then, and audits a redaction that succeeds. It also checks after the provider call and logs an

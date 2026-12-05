@@ -1047,7 +1047,10 @@ or signed copies.
   redactions it queued (`redact-earlier:<erasure>`) after 1, 2, 4 and 8 days, at
   most four times per marker, then audits and logs them as abandoned with
   identifiers only, never the customer ID in the log; a marker whose customer was
-  redacted after it is never reset.
+  redacted after it is never reset. While another redaction job for the customer
+  is pending or running, the sweep neither resets nor abandons the marker: it
+  logs `members.erasure.customer_redaction_abandon_deferred` at info (identifiers
+  only) instead of the abandon audit and error, and a later run decides again.
   Erasure and deletion unlink staff profiles and advance their revisions, so stale
   staff forms cannot restore the member link. After commit the auth store revokes
   the member's pending portal invitations; with the household's last member it
