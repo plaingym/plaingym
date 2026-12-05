@@ -1149,6 +1149,13 @@
     }
   },
   {
+    "method": "POST",
+    "path": "/account-email",
+    "permission": {
+      "kind": "public"
+    }
+  },
+  {
     "method": "GET",
     "path": "/api/members/{memberId}/checkin-code",
     "permission": {

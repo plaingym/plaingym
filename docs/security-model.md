@@ -666,6 +666,12 @@ the person's own.
   verified, ends the login's other sessions (the session that asked stays signed
   in), writes an audit event without either address, and sends the old address a
   notice that names the new one only masked.
+  * **Language.** Each of these mails is written in its reader's own language,
+    else the gym's, never the asking request's: the changing login's, and for the
+    in-use notice that of the login holding the address. The page a link opens
+    posts the token back to be shown in the changing login's language. That post
+    only reads; for an unknown, expired or used link, another gym's, or while
+    another login is signed in, it answers with the page as served.
   * **A linked Google account is unlinked** when the email changes. Google joins a
     login only by a matching verified address, and was linked for the old one; kept,
     it would go on signing in to a login that address no longer names (an old work

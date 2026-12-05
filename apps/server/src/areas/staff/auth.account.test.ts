@@ -86,6 +86,8 @@ const summary = async (app: ReturnType<typeof routeApp>, f: Fixture, cookie: str
   return { status: response.status, body: response.status === 200 ? accountContracts.get.response.parse(await response.json()).data : await response.json() };
 };
 const tokenOf = (message: { text: string }) => new URL(/https?:\/\/\S+/.exec(message.text)![0]).hash.slice(1);
+/** The page's one inline script, as served. */
+const scriptOf = (html: string) => /<script\s[^>]*>([\s\S]*?)<\/script[^>]*>/i.exec(html)![1]!;
 const emailOf = async (userId: string) => (await database.system.db.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, userId)))[0]!.email;
 const verifies = async (userId: string, candidate: string) => {
   const [row] = await database.system.db.select({ password: authAccount.password }).from(authAccount)
@@ -304,14 +306,19 @@ describe('your account routes', () => {
 
   it('says on the confirmation page that the next link wasn\'t sent only for its own 503, and could not confirm for other failures', async () => {
     const f = await fixture(), html = await (await routeApp(f).request(f.origins[f.gymId] + '/account-email')).text();
-    const script = /<script nonce="[^"]*">([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const script = scriptOf(html);
     const ids = ['error', 'notSent', 'expired', 'other', 'taken', 'sent', 'success', 'address'];
     const elements = new Map(ids.map(id => [id, { hidden: true, textContent: '' }]));
     let press: () => Promise<void> = async () => undefined;
     const button = { hidden: false, disabled: false, addEventListener: (_: string, listener: () => Promise<void>) => { press = listener; } };
     const document = { getElementById: (id: string) => id === 'confirm' ? button : elements.get(id) };
     const answers: { status: number; body: () => Promise<unknown> }[] = [];
-    const fetch = vi.fn(async () => { const answer = answers.shift()!; return { ok: false, status: answer.status, json: answer.body }; });
+    // The script's own post for the page's language is refused here: the page then stays as it was served.
+    const fetch = vi.fn(async (path: string) => {
+      if (path === '/account-email') return { ok: false };
+      const answer = answers.shift()!;
+      return { ok: false, status: answer.status, json: answer.body };
+    });
     new Function('location', 'history', 'document', 'fetch', script)({ hash: '#' + 'a'.repeat(64), pathname: '/account-email' }, { replaceState: () => undefined }, document, fetch);
     const shown = () => ids.filter(id => !elements.get(id)!.hidden);
     const failure = (code: string, details?: unknown) => async () => ({ error: { code, message: 'x', ...(details ? { details } : {}) }, requestId: 'r' });
@@ -330,7 +337,90 @@ describe('your account routes', () => {
       expect(shown()).toEqual([id]);
       expect(button).toMatchObject({ hidden: false, disabled: false });
     }
-    expect(fetch).toHaveBeenCalledTimes(cases.length);
+    expect(fetch).toHaveBeenCalledTimes(cases.length + 1);
+  });
+
+  it('shows the confirmation page in the language of the account its link names, and as it was asked for a link that names none', async () => {
+    const f = await fixture(), app = routeApp(f);
+    await factory('staffProfiles', f.gymId, { userId: f.owner.id, language: 'pt-BR' });
+    const cookie = await f.signIn(f.gymId, f.owner.email);
+    expect((await request(app, f, f.gymId, '/api/account/email', cookie, { newEmail: 'pagina@example.test', currentPassword: password })).status).toBe(200);
+    const token = tokenOf(f.email.messages[0]!);
+    const withoutNonce = (html: string) => html.replace(/ nonce="[^"]*"/g, '');
+    const plain = withoutNonce(await (await request(app, f, f.gymId, '/account-email')).text());
+    const posted = async (value: string, session = '', gymId = f.gymId) => {
+      const response = await request(app, f, gymId, '/account-email', session, { token: value });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      const html = await response.text();
+      expect(html).not.toContain(value);
+      return withoutNonce(html);
+    };
+    const title = locales['pt-BR']!['auth/account']!.confirmTitle as string;
+    // Signed out, or signed in as that login.
+    for (const session of ['', cookie]) {
+      const page = await posted(token, session);
+      expect(page).toContain('<html lang="pt-BR"');
+      expect(page).toContain(`<h1>${title}</h1>`);
+    }
+    // The visitor's own switcher choice still decides, as on other pages a link opens.
+    expect(await posted(token, 'lang=en')).toBe(plain);
+    // An unknown link, another gym's, another login's session, and several gyms on the install: the page as served.
+    expect(await posted('b'.repeat(64))).toBe(plain);
+    expect(await posted(token, '', f.otherGymId)).toBe(plain);
+    expect(await posted(token, await f.signIn(f.gymId, f.payerB.email))).toBe(plain);
+    const several = await request(routeApp(f, { tenancy: 'multi' }), f, f.gymId, '/account-email', '', { token });
+    expect(withoutNonce(await several.text())).toBe(plain);
+    expect((await request(app, f, f.gymId, '/account-email', '', { token: 'short' })).status).toBe(400);
+    // Showing the page used nothing; once the link is used it names no account.
+    expect((await request(app, f, f.gymId, '/api/account/email/confirm', '', { token })).status).toBe(200);
+    expect(await posted(token)).toBe(plain);
+  });
+
+  it('takes the page\'s text in the account\'s language from its own post, unless Confirm was pressed first', async () => {
+    const f = await fixture(), html = await (await routeApp(f).request(f.origins[f.gymId] + '/account-email')).text();
+    const script = scriptOf(html), token = 'a'.repeat(64);
+    const run = (language: string, answeredParts = ['main', 'footer']) => {
+      let bound = 0, press: () => Promise<void> = async () => undefined;
+      const replaced: unknown[] = [], posts: [string, string][] = [], answered = Promise.withResolvers<void>();
+      const button = { hidden: false, disabled: false, addEventListener: (_: string, listener: () => Promise<void>) => { bound++; press = listener; } };
+      const document = { title: 'Confirm', documentElement: { lang: 'en' },
+        getElementById: (id: string) => id === 'confirm' ? button : { hidden: true },
+        querySelector: (tag: string) => ({ replaceWith: (node: unknown) => replaced.push([tag, node]) }) };
+      const fetch = async (path: string, init: { body: string }) => {
+        posts.push([path, init.body]);
+        if (path !== '/account-email') return { ok: false, status: 404 };
+        await answered.promise;
+        return { ok: true, text: async () => 'the page' };
+      };
+      class Parser { parseFromString() { return { title: 'Confirme', documentElement: { lang: language }, querySelector: (tag: string) => answeredParts.includes(tag) ? 'new ' + tag : null }; } }
+      new Function('location', 'history', 'document', 'fetch', 'DOMParser', script)(
+        { hash: '#' + token, pathname: '/account-email' }, { replaceState: () => undefined }, document, fetch, Parser);
+      const settle = async () => { answered.resolve(); await new Promise(resolve => setTimeout(resolve)); };
+      return { document, replaced, posts, settle, press: () => press(), bound: () => bound };
+    };
+    const followed = run('pt-BR');
+    await followed.settle();
+    expect(followed.posts).toEqual([['/account-email', JSON.stringify({ token })]]);
+    expect(followed.replaced).toEqual([['main', 'new main'], ['footer', 'new footer']]);
+    expect(followed.document).toMatchObject({ title: 'Confirme', documentElement: { lang: 'pt-BR' } });
+    // The new button is bound as the one it replaced was.
+    expect(followed.bound()).toBe(2);
+    const same = run('en');
+    await same.settle();
+    expect(same.replaced).toEqual([]);
+    const pressed = run('pt-BR');
+    await pressed.press();
+    await pressed.settle();
+    expect(pressed.replaced).toEqual([]);
+    expect(pressed.bound()).toBe(1);
+    // An answer without the page's parts changes nothing, so the button that is there keeps working.
+    const partial = run('pt-BR', ['main']);
+    await partial.settle();
+    expect(partial.replaced).toEqual([]);
+    expect(partial.document).toMatchObject({ title: 'Confirm', documentElement: { lang: 'en' } });
+    expect(partial.bound()).toBe(1);
   });
 
   it('sets the sign-in limit key from AUTH_SECRET for the unwired fallback, in a process that never ran authConfig', async () => {

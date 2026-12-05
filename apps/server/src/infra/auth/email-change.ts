@@ -7,12 +7,14 @@ import { AppError, type Clock, type Translator } from '@plaingym/shared';
 import { accountEmailSchema, emailChangeTokenSchema } from '@plaingym/shared/contracts';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { z } from 'zod';
+import { withLocale, type Locale } from '../../core/context-locale.js';
 import { logError } from '../../core/log.js';
 import type { Email } from '../email/index.js';
 import { renderEmailChangeLink, renderEmailChangedNotice, renderEmailChangeProofLink, renderEmailChangeRequestedNotice, renderEmailInUseNotice } from '../../emails/staff/account.js';
 import { consumeAccountAttempt, releaseAccountAttempt, reserveAccountAttempt, signInLimits, type SignInRule } from './account-limit.js';
 import type { AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
+import { readSignInRecipient } from './recipient-locale.js';
 
 /** How long each link (to the current address, then to the new one) stays usable. */
 export const emailChangeLifetimeMs = 60 * 60 * 1000;
@@ -46,7 +48,21 @@ export function maskAddress(address: string) {
   return at <= 0 ? '***' : address.slice(0, 1) + '***' + address.slice(at);
 }
 
-/** The gym's mail and canonical origin for the link; never the request's Host header. Throws when the gym can't send email. */
+/**
+ * The locales the change's mails are written in, read in the caller's transaction as for a sign-in link
+ * (`readSignInRecipient`): `account`, the changing login's own, and `typed`, that of whoever reads the mail at the new
+ * address, which is the changing login itself unless another login uses it. The same reads either way.
+ */
+async function mailLocales(tx: Transaction, gymId: string, from: string, to: string, taken: boolean) {
+  const account = (await readSignInRecipient(tx, gymId, from)).locale;
+  const atNewAddress = (await readSignInRecipient(tx, gymId, to)).locale;
+  return { account, typed: taken ? atNewAddress : account };
+}
+
+/**
+ * The gym's mail and canonical origin for the link; never the request's Host header. Throws when the gym can't send email.
+ * `t` answers in the current locale, so that each mail is written in its reader's.
+ */
 export type EmailChangeMail = (gymId: string) => Promise<{ origin: string; email: Email; gymName: string; t: Translator }>;
 export interface EmailChangeOptions {
   readonly config: Pick<AuthConfig, 'tenancy'>;
@@ -66,7 +82,8 @@ type PreparedMail = Awaited<ReturnType<EmailChangeMail>>;
  * hashed in `auth_verification` under the issuing gym's prefix, for one hour and one use; the link to the new address
  * goes out only after the proof, and the change applies only when that link is opened. Applying it
  * verifies the new address, unlinks Google (a Google account was linked for the old address), ends the login's other
- * sessions in the gym, and writes the audit in one transaction; the old address then gets a notice. Only `single` tenancy:
+ * sessions in the gym, and writes the audit in one transaction; the old address then gets a notice. Each mail is written
+ * in its reader's own language, else the gym's, never the asking request's (`mailLocales`). Only `single` tenancy:
  * in `multi` mode one login's address is shared by every gym it belongs to, and no gym may change it for the others.
  */
 export function createEmailChangeService(options: EmailChangeOptions) {
@@ -94,11 +111,12 @@ export function createEmailChangeService(options: EmailChangeOptions) {
     return { userId: user.id, from: input.from, to: input.to, googleUnlinked: google.length > 0 };
   }
   /** The old address hears about the change after it commits. A failed notice doesn't undo the change; it is logged. */
-  async function notify(gymId: string, applied: AppliedEmailChange, mail?: EmailChangeMail) {
+  async function notify(gymId: string, applied: AppliedEmailChange, locale: Locale, mail?: EmailChangeMail) {
     if (!mail) return;
     try {
       const prepared = await mail(gymId);
-      await prepared.email.sendEmail({ to: applied.from, ...renderEmailChangedNotice(maskAddress(applied.to), prepared.gymName, prepared.t) });
+      await prepared.email.sendEmail({ to: applied.from,
+        ...withLocale(locale, () => renderEmailChangedNotice(maskAddress(applied.to), prepared.gymName, prepared.t)) });
     } catch (error) { logError('auth.email_change_notice_failed', { gymId }, error); }
   }
   const linkTo = (mail: PreparedMail, token: string) => {
@@ -109,10 +127,11 @@ export function createEmailChangeService(options: EmailChangeOptions) {
   /** A link nobody received can't be opened; withdraw it, so the page shows no pending change. */
   const withdraw = (gymId: string, token: string) => database().delete(authVerification).where(eq(authVerification.identifier, identifier(gymId, token)));
   /** The new address's link, or the in-use notice to an occupied address. A failed send withdraws the link. */
-  async function sendNewAddressLink(gymId: string, token: string, to: string, taken: boolean, mail: () => Promise<PreparedMail>) {
+  async function sendNewAddressLink(gymId: string, token: string, to: string, taken: boolean, locale: Locale, mail: () => Promise<PreparedMail>) {
     try {
       const prepared = await mail();
-      await prepared.email.sendEmail({ to, ...taken ? renderEmailInUseNotice(prepared.gymName, prepared.t) : renderEmailChangeLink(linkTo(prepared, token), prepared.gymName, prepared.t) });
+      await prepared.email.sendEmail({ to, ...withLocale(locale, () => taken ? renderEmailInUseNotice(prepared.gymName, prepared.t)
+        : renderEmailChangeLink(linkTo(prepared, token), prepared.gymName, prepared.t)) });
     } catch (error) {
       await withdraw(gymId, token);
       logError('auth.email_change_link_failed', { gymId }, error);
@@ -179,7 +198,7 @@ export function createEmailChangeService(options: EmailChangeOptions) {
       if (wait !== null) throw new AppError('rate_limited', 'Too many email change requests. Try again later.');
       const mail = await input.mail(input.gymId);
       const token = randomBytes(32).toString('hex'), expiresAt = new Date(input.clock.now().getTime() + emailChangeLifetimeMs);
-      const { from, taken } = await forGym(input.gymId, async (tx) => {
+      const { from, taken, locales } = await forGym(input.gymId, async (tx) => {
         const [user] = await tx.select({ id: authUser.id, email: authUser.email }).from(authUser).where(eq(authUser.id, input.userId)).for('update');
         if (!user) throw new AppError('unauthenticated', 'Sign in again');
         if (user.email === to) throw new AppError('invalid_request', 'This is already your sign-in email', { newEmail: ['same_email'] });
@@ -190,13 +209,14 @@ export function createEmailChangeService(options: EmailChangeOptions) {
           expiresAt, createdAt: input.clock.now(), updatedAt: input.clock.now() });
         await writeAudit(tx, { gymId: input.gymId, actorKind: 'user', actorUserId: user.id, action: 'auth.email_change_requested',
           targetType: 'user', targetId: user.id, occurredAt: input.clock.now() });
-        return { from: user.email, taken: Boolean(taken) };
+        return { from: user.email, taken: Boolean(taken), locales: await mailLocales(tx, input.gymId, user.email, to, Boolean(taken)) };
       });
       const sent = { from, email: to, expiresAt: expiresAt.toISOString() };
       if (stage === 'current') {
         // The proof: only the current address hears of the change now, and its link names the new address masked.
         try {
-          await mail.email.sendEmail({ to: from, ...renderEmailChangeProofLink(linkTo(mail, token), maskAddress(to), mail.gymName, mail.t) });
+          await mail.email.sendEmail({ to: from,
+            ...withLocale(locales.account, () => renderEmailChangeProofLink(linkTo(mail, token), maskAddress(to), mail.gymName, mail.t)) });
         } catch (error) {
           await withdraw(input.gymId, token);
           logError('auth.email_change_proof_failed', { gymId: input.gymId }, error);
@@ -205,11 +225,12 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         return { ...sent, awaiting: 'current_address' as const };
       }
       try {
-        await sendNewAddressLink(input.gymId, token, to, taken, async () => mail);
+        await sendNewAddressLink(input.gymId, token, to, taken, locales.typed, async () => mail);
       } finally {
         // Alert the old mailbox on every recorded request, even if delivery to the typed address failed.
         try {
-          await mail.email.sendEmail({ to: from, ...renderEmailChangeRequestedNotice(maskAddress(to), mail.gymName, mail.t) });
+          await mail.email.sendEmail({ to: from,
+            ...withLocale(locales.account, () => renderEmailChangeRequestedNotice(maskAddress(to), mail.gymName, mail.t)) });
         } catch (error) { logError('auth.email_change_request_notice_failed', { gymId: input.gymId }, error); }
       }
       return { ...sent, awaiting: 'new_address' as const };
@@ -257,18 +278,39 @@ export function createEmailChangeService(options: EmailChangeOptions) {
             expiresAt, createdAt: input.clock.now(), updatedAt: input.clock.now() });
           await writeAudit(tx, { gymId: input.gymId, actorKind: 'user', actorUserId: binding.userId, action: 'auth.email_change_proved',
             targetType: 'user', targetId: binding.userId, occurredAt: input.clock.now() });
-          return { stage: 'current' as const, token, to: binding.to, taken: Boolean(taken) };
+          const locales = await mailLocales(tx, input.gymId, binding.from, binding.to, Boolean(taken));
+          return { stage: 'current' as const, token, to: binding.to, taken: Boolean(taken), locale: locales.typed };
         }
-        return { stage: 'new' as const, applied: await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
+        // Read while the login still has the old address, which the notice goes to.
+        const { locale } = await readSignInRecipient(tx, input.gymId, binding.from);
+        return { stage: 'new' as const, locale, applied: await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
           keepSessionId: binding.sessionId, actorUserId: binding.userId, clock: input.clock }) };
       });
       if (opened.stage === 'current') {
         const prepared = mail!;
-        await sendNewAddressLink(input.gymId, opened.token, opened.to, opened.taken, async () => prepared);
+        await sendNewAddressLink(input.gymId, opened.token, opened.to, opened.taken, opened.locale, async () => prepared);
         return { status: 'sent', to: opened.to };
       }
-      await notify(input.gymId, opened.applied, input.mail);
+      await notify(input.gymId, opened.applied, opened.locale, input.mail);
       return { ...opened.applied, status: 'changed' };
+    },
+    /**
+     * The locale of the account a link names, for the page the link opens: its login's own language, else the gym's. Null
+     * when the link names none the page may follow: one that is unknown, expired, used, of another gym or of a login whose
+     * address has changed since, a request signed in as another login, or `multi` tenancy. Reads only.
+     */
+    async linkLocale(input: { gymId: string; token: string; sessionUserId: string | null; clock: Clock }): Promise<Locale | null> {
+      assertNoTransaction('auth.emailChangeLinkLocale');
+      if (options.config.tenancy !== 'single' || !emailChangeTokenSchema.safeParse(input.token).success) return null;
+      return forGym(input.gymId, async (tx) => {
+        const [found] = await tx.select({ value: authVerification.value, expiresAt: authVerification.expiresAt }).from(authVerification)
+          .where(eq(authVerification.identifier, identifier(input.gymId, input.token)));
+        if (!found || found.expiresAt <= input.clock.now()) return null;
+        const binding = bindingSchema.parse(JSON.parse(found.value));
+        if (input.sessionUserId && input.sessionUserId !== binding.userId) return null;
+        const [user] = await tx.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, binding.userId));
+        return user?.email === binding.from ? (await readSignInRecipient(tx, input.gymId, binding.from)).locale : null;
+      });
     },
     /**
      * `gym-app auth change-email`: server access is the proof, as for password recovery, so the change applies at once.

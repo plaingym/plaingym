@@ -10,7 +10,7 @@ import { route } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { cspNonce } from '../../core/csp.js';
 import { deleteAppCookie } from '../../core/cookies.js';
-import { createContextTranslator, currentLanguage, languageCookie } from '../../core/language.js';
+import { createContextTranslator, currentLanguage, languageCookie, withPrincipalLanguage } from '../../core/language.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
@@ -47,10 +47,12 @@ const ownRoles = async (tx: Transaction, userId: string) =>
 const t = createContextTranslator();
 /**
  * The page the emailed link opens. The token stays in the fragment and is posted as JSON; the markup never contains it.
- * The script is a fixed string: `'not_sent'` is `notSentReason` written out, which the page test holds them to.
+ * The fragment never reaches the server with the page's own request, so the script posts the token back to the page,
+ * which answers in the language of the account the link names, and takes that answer's text unless Confirm was pressed
+ * first or either page lacks its `main` or `footer`. The script is a fixed string: `'not_sent'` is `notSentReason` written out, which the page test holds them to.
  */
 export function emailChangePage(text: Translator, nonce: string) {
-  const script = `const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const button=document.getElementById('confirm');const show=(id)=>{document.getElementById(id).hidden=false;};button.addEventListener('click',async()=>{button.disabled=true;for(const id of ['error','notSent','expired','other','taken'])document.getElementById(id).hidden=true;try{const response=await fetch('/api/account/email/confirm',{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(response.ok){const body=await response.json();button.hidden=true;if(body.data.status==='sent'){show('sent');return;}document.getElementById('address').textContent=body.data.email;show('success');return;}const reason=response.status===503?await response.json().then((body)=>body?.error?.details?.reason,()=>undefined):undefined;show(response.status===404?'expired':response.status===403?'other':response.status===409?'taken':Array.isArray(reason)&&reason.includes('not_sent')?'notSent':'error');}catch{show('error');}finally{button.disabled=false;}});`;
+  const script = `const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const show=(id)=>{document.getElementById(id).hidden=false;};const send=(path)=>fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});let pressed=false;const bind=()=>{const button=document.getElementById('confirm');button.addEventListener('click',async()=>{pressed=true;button.disabled=true;for(const id of ['error','notSent','expired','other','taken'])document.getElementById(id).hidden=true;try{const response=await send('/api/account/email/confirm');if(response.ok){const body=await response.json();button.hidden=true;if(body.data.status==='sent'){show('sent');return;}document.getElementById('address').textContent=body.data.email;show('success');return;}const reason=response.status===503?await response.json().then((body)=>body?.error?.details?.reason,()=>undefined):undefined;show(response.status===404?'expired':response.status===403?'other':response.status===409?'taken':Array.isArray(reason)&&reason.includes('not_sent')?'notSent':'error');}catch{show('error');}finally{button.disabled=false;}});};bind();const follow=async()=>{const response=await send(location.pathname);if(!response.ok)return;const page=new DOMParser().parseFromString(await response.text(),'text/html');if(pressed||page.documentElement.lang===document.documentElement.lang)return;const parts=['main','footer'].map((tag)=>[document.querySelector(tag),page.querySelector(tag)]);if(parts.some(([from,to])=>!from||!to))return;for(const [from,to] of parts)from.replaceWith(to);document.documentElement.lang=page.documentElement.lang;document.title=page.title;bind();};if(token)follow().catch(()=>undefined);`;
   return jsx('html', { lang: currentLanguage(), class: 'theme-system', children: [
     jsx('head', { children: [jsx('meta', { charset: 'utf-8' }), jsx('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }), jsx('meta', { name: 'color-scheme', content: 'light dark' }), jsx('meta', { name: 'referrer', content: 'no-referrer' }), jsx('title', { children: text('auth/account:confirmTitle') })] }),
     jsx('body', { children: [jsx('main', { children: [
@@ -87,6 +89,15 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
   const passwordOn = async (gymId: string) => {
     const deps = dependencies();
     return Boolean(deps?.config && deps.config.tenancy === 'single' && passwordLogin(deps.config, await deps.smtpConfigured(gymId)));
+  };
+  /** The login of the request's session, or null without one. */
+  const sessionLogin = (context: Context<RequestEnvironment>) => {
+    const { kind } = context.get('context').principal;
+    return kind === 'staff' || kind === 'member' ? login(context) : null;
+  };
+  const showEmailChangePage = (context: Context<RequestEnvironment>) => {
+    context.header('Cache-Control', 'no-store'); context.header('Referrer-Policy', 'no-referrer');
+    return context.html(emailChangePage(t, cspNonce(context)).toString(), 200);
   };
   const { get, requestEmailChange, confirmEmailChange, changePassword, changeLanguage } = accountContracts;
   return [route({
@@ -130,9 +141,9 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
     request: { body: { required: true, content: { 'application/json': { schema: confirmEmailChange.body } } } },
     responses: { 200: { description: 'Link opened: the change applied (`changed`), or the new address was sent its link (`sent`)', content: { 'application/json': { schema: confirmEmailChange.response } } } },
   }, async (context) => {
-    const { gym, clock, principal } = context.get('context');
+    const { gym, clock } = context.get('context');
     context.header('Cache-Control', 'no-store');
-    const sessionUserId = principal.kind === 'staff' || principal.kind === 'member' ? login(context) : null;
+    const sessionUserId = sessionLogin(context);
     const deps = dependencies();
     const opened = await service().confirm({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId, clock, ...deps ? { mail: deps.mail } : {} });
     return context.json({ data: { email: opened.to, status: opened.status } }, 200);
@@ -196,8 +207,16 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
   }),
   // The page the emailed link opens is server-rendered HTML, outside the JSON contracts, like the staff invitation page.
   route({ method: 'get', path: emailChangePagePath, permission: { kind: 'public' },
-    responses: { 200: { description: 'Confirm a sign-in email change', content: { 'text/html': { schema: z.string() } } } } }, async (context) => {
-    context.header('Cache-Control', 'no-store'); context.header('Referrer-Policy', 'no-referrer');
-    return context.html(emailChangePage(t, cspNonce(context)).toString(), 200);
+    responses: { 200: { description: 'Confirm a sign-in email change', content: { 'text/html': { schema: z.string() } } } } }, showEmailChangePage),
+  // The same page for the link its script posts: in the language of the account the link names, under the switcher's
+  // rules as on other pages a link opens. A link that names none is answered as the page itself is. Changes nothing.
+  route({ method: 'post', path: emailChangePagePath, permission: { kind: 'public' },
+    request: { body: { required: true, content: { 'application/json': { schema: confirmEmailChange.body } } } },
+    responses: { 200: { description: 'The confirmation page in the language of the account the link names', content: { 'text/html': { schema: z.string() } } } },
+  }, async (context) => {
+    const { gym, clock } = context.get('context');
+    const locale = await service().linkLocale({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId: sessionLogin(context), clock });
+    return locale ? withPrincipalLanguage(context, async () => showEmailChangePage(context), { ownLanguage: async () => locale.language })
+      : showEmailChangePage(context);
   })];
 }

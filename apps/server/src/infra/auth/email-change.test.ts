@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test probes pg_stat_activity to see both calls wait on the login's lock.
 import { and, eq, like, sql } from 'drizzle-orm';
-import { authAccount, authSession, authUser, authVerification, auditEvents, uuidv7 } from '@plaingym/db';
+import { authAccount, authSession, authUser, authVerification, auditEvents, householdUsers, uuidv7 } from '@plaingym/db';
 // A test-only system-context pool with room for a lock holder and two calls at once (the test database's has one connection).
 // eslint-disable-next-line database/system-tables
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
@@ -11,6 +11,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { createTranslator } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { TestClock } from '../../core/clock.js';
+import { createContextTranslator, withLocale, type Locale } from '../../core/language.js';
 import { FakeEmail } from '../email/index.js';
 import { assertOwnerRecovery } from '../../areas/staff/auth.reset.js';
 import { reserveAccountAttempt, signInLimits } from './account-limit.js';
@@ -225,6 +226,88 @@ describe('sign-in email change', () => {
   it('masks the new address for the notice', () => {
     expect(maskAddress('person@example.test')).toBe('p***@example.test');
     expect(maskAddress('broken')).toBe('***');
+  });
+});
+
+describe('the language of a sign-in email change', () => {
+  const english: Locale = { language: 'en', formattingLocale: 'en' }, portuguese: Locale = { language: 'pt-BR', formattingLocale: 'pt-BR' };
+  const subjectIn = (language: 'en' | 'pt-BR', key: string) => (locales[language]!['auth/account']![key] as string).replace('{gym}', 'Test Gym');
+  /** Each message's recipient, subject and the language its HTML is marked with. */
+  const sentAs = (email: FakeEmail) => email.messages.map(message => [message.to, message.subject, /\slang="([^"]*)"/.exec(message.html)![1]]);
+  const written = (to: string, language: 'en' | 'pt-BR', key: string) => [to, subjectIn(language, key), language];
+  /** The runtime's translator, which answers in the current language. */
+  function currentMailer() {
+    const email = new FakeEmail(), current = createContextTranslator();
+    const mail: EmailChangeMail = async () => ({ origin: 'https://gym.example.test', email, gymName: 'Test Gym', t: current });
+    return { email, mail };
+  }
+
+  it('writes the proof link, the change link and the notices in a Portuguese account\'s language from an English request', () =>
+    withLocale(english, async () => {
+      const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = currentMailer(), changes = service();
+      await factory('staffProfiles', f.gymId, { userId: f.userId, language: 'pt-BR' });
+      await requestLink(changes, email, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'novo@example.test', clock, mail });
+      await changes.confirm({ gymId: f.gymId, token: tokenOf(email.messages[1]!), sessionUserId: null, clock, mail });
+      expect(sentAs(email)).toEqual([written(f.email, 'pt-BR', 'proofSubject'), written('novo@example.test', 'pt-BR', 'changeSubject'),
+        written(f.email, 'pt-BR', 'noticeSubject')]);
+      const direct = currentMailer();
+      await withPassword(f.gymId, f.userId);
+      await changes.request({ gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'outro@example.test', clock, mail: direct.mail,
+        passwordLogin: true, currentPassword: password });
+      expect(sentAs(direct.email)).toEqual([written('outro@example.test', 'pt-BR', 'changeSubject'), written('novo@example.test', 'pt-BR', 'requestNoticeSubject')]);
+    }));
+
+  it('writes an account with no language of its own in the gym\'s, whatever the request\'s', () => withLocale(portuguese, async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = currentMailer(), changes = service();
+    await requestLink(changes, email, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'plain@example.test', clock, mail });
+    await changes.confirm({ gymId: f.gymId, token: tokenOf(email.messages[1]!), sessionUserId: null, clock, mail });
+    expect(sentAs(email)).toEqual([written(f.email, 'en', 'proofSubject'), written('plain@example.test', 'en', 'changeSubject'),
+      written(f.email, 'en', 'noticeSubject')]);
+  }));
+
+  it('follows a portal login\'s linked member, and writes the in-use notice for the login that holds the address', () => withLocale(english, async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = currentMailer(), changes = service();
+    const login = async (language: string | null) => {
+      const link = await factory('householdUsers', f.gymId);
+      const member = await factory('members', f.gymId, { householdId: link.householdId, language });
+      await db.forGym(f.gymId, tx => tx.update(householdUsers).set({ memberId: member.id }).where(eq(householdUsers.id, link.id)));
+      return { userId: link.userId, email: (await emailOf(link.userId)).email };
+    };
+    const brazilian = await login('pt-BR'), other = await login(null);
+    // The Portuguese login types an address that another login, following the gym, already uses.
+    await requestLink(changes, email, { gymId: f.gymId, userId: brazilian.userId, sessionId: null, newEmail: other.email, clock, mail });
+    expect(sentAs(email)).toEqual([written(brazilian.email, 'pt-BR', 'proofSubject'), written(other.email, 'en', 'inUseSubject')]);
+    // And the other way round, with the password proof.
+    const direct = currentMailer();
+    await withPassword(f.gymId, other.userId);
+    await changes.request({ gymId: f.gymId, userId: other.userId, sessionId: null, newEmail: brazilian.email, clock, mail: direct.mail,
+      passwordLogin: true, currentPassword: password });
+    expect(sentAs(direct.email)).toEqual([written(brazilian.email, 'pt-BR', 'inUseSubject'), written(other.email, 'en', 'requestNoticeSubject')]);
+  }));
+
+  it('names the account\'s language for a usable link only, reading it without using the link', async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = currentMailer(), changes = service();
+    await factory('staffProfiles', f.gymId, { userId: f.userId, language: 'pt-BR' });
+    await ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'page@example.test', clock, mail });
+    const token = tokenOf(email.messages[0]!), input = { gymId: f.gymId, token, sessionUserId: null, clock };
+    expect(await changes.linkLocale(input)).toEqual(portuguese);
+    expect(await changes.linkLocale({ ...input, sessionUserId: f.userId })).toEqual(portuguese);
+    const stranger = await factory('householdUsers', f.gymId);
+    expect(await changes.linkLocale({ ...input, sessionUserId: stranger.userId })).toBeNull();
+    expect(await changes.linkLocale({ ...input, gymId: f.otherGymId })).toBeNull();
+    expect(await changes.linkLocale({ ...input, token: 'a'.repeat(64) })).toBeNull();
+    expect(await changes.linkLocale({ ...input, token: 'not-a-token' })).toBeNull();
+    expect(await service('multi').linkLocale(input)).toBeNull();
+    // The link is still there to open. A login that has moved on since, or an expired link, names no account.
+    await db.system.db.update(authUser).set({ email: 'elsewhere@example.test' }).where(eq(authUser.id, f.userId));
+    expect(await changes.linkLocale(input)).toBeNull();
+    await db.system.db.update(authUser).set({ email: f.email }).where(eq(authUser.id, f.userId));
+    await expect(changes.confirm({ ...input, mail })).resolves.toMatchObject({ status: 'sent' });
+    expect(await changes.linkLocale(input)).toBeNull();
+    const next = { ...input, token: tokenOf(email.messages[1]!) };
+    expect(await changes.linkLocale(next)).toEqual(portuguese);
+    clock.advance(emailChangeLifetimeMs);
+    expect(await changes.linkLocale(next)).toBeNull();
   });
 });
 

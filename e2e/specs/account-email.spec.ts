@@ -122,4 +122,22 @@ for (const width of [360, 1280]) {
       await page.screenshot({ path: info.outputPath('account-email-confirm-' + name + '-' + width + '.png'), fullPage: true });
     }
   });
+
+  test(`email change confirmation page takes the account's language from its own post at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    // The page as the server renders it, relabelled as the account's: taking it over is the browser's own work, under
+    // the page's content security policy.
+    const served = await (await page.request.get(gymOrigin + '/account-email')).text();
+    const translated = served.replace('<html lang="en"', '<html lang="pt-BR"').replace('>Confirm</button>', '>Confirmar</button>');
+    await page.route('**/account-email', route => route.request().method() === 'POST'
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: translated }) : route.continue());
+    await page.route('**/api/account/email/confirm', route => route.fulfill({ json: { data: { email: 'moved@example.invalid', status: 'changed' } } }));
+    await page.goto(gymOrigin + '/account-email#' + 'a'.repeat(64));
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await expect(page.locator('main noscript')).toBeHidden();
+    await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('moved@example.invalid');
+    expect(await horizontalOverflow(page), 'confirmation page fits at ' + width).toBeUndefined();
+    await page.screenshot({ path: info.outputPath('account-email-confirm-language-' + width + '.png'), fullPage: true });
+  });
 }
