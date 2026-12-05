@@ -17,11 +17,12 @@ import { restoreFailureClass } from '../health/restore.failure.js';
 import { PostgresMaintenance } from '../health/backups.database.js';
 import { atomicJson } from '../health/backups.files.js';
 import { processAlive, processStart, type ProcessLease } from './setup.process.js';
+import { setupError } from './setup.language.js';
 
 type Result = SetupRestoreResponse['data'];
 export function snapshotId(prefix: string): string {
   const match = /^(?:snapshots\/)?([a-f0-9-]{36})\/?$/.exec(prefix);
-  if (!match) throw new AppError('invalid_request', 'Invalid snapshot prefix');
+  if (!match) throw new AppError('invalid_request', setupError('setup/errors:invalidSnapshotPrefix'));
   return z.uuid().parse(match[1]);
 }
 export function createSetupRestore(options: {
@@ -43,7 +44,7 @@ export function createSetupRestore(options: {
   return {
     async start(input: SetupRestoreRequest): Promise<Result> {
       const snapshot = snapshotId(input.snapshotPrefix);
-      if (active) throw new AppError('conflict', 'A restore is already running');
+      if (active) throw new AppError('conflict', setupError('setup/errors:restoreRunning'));
       active = true;
       let release: (() => Promise<void>) | undefined;
       let jobId: string | undefined;
@@ -73,7 +74,7 @@ export function createSetupRestore(options: {
             // Released before the failure is published, so a status read made on that answer finds the gym free. A
             // release that fails doesn't hold the answer back, and is tried again below.
             if (!staged) await release?.().then(() => { release = undefined; }, () => {});
-            await publish({ status: 'failed', jobId: pollingId, message: 'Restore failed.', reason: restoreFailureClass(error), staged });
+            await publish({ status: 'failed', jobId: pollingId, message: setupError('setup/errors:restoreFailed'), reason: restoreFailureClass(error), staged });
           } finally {
             // A verified but interrupted restore retains its reservation until maintenance resumes it.
             if (!options.gate || !await options.gate.isClosed()) await release?.();
@@ -84,7 +85,7 @@ export function createSetupRestore(options: {
       } catch (error) {
         try {
           await release?.();
-          if (jobId) await publish({ status: 'failed', jobId, message: 'Restore could not start.', reason: 'not_started', staged: false });
+          if (jobId) await publish({ status: 'failed', jobId, message: setupError('setup/errors:restoreNotStarted'), reason: 'not_started', staged: false });
         } finally { active = false; }
         throw error;
       }
@@ -99,7 +100,7 @@ export function createSetupRestore(options: {
         }
         catch (error) { if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error; }
       }
-      if (!saved || saved.jobId !== jobId) throw new AppError('not_found', 'Restore not found');
+      if (!saved || saved.jobId !== jobId) throw new AppError('not_found', setupError('setup/errors:restoreNotFound'));
       if (saved.status !== 'restored' && options.gate) {
         // The maintenance entrypoint resumes a verified journal before opening HTTP after restart.
         let state: { id: string; phase: string } | undefined;
@@ -122,7 +123,7 @@ export function createSetupRestore(options: {
             if (reservationId) await options.onInterrupted?.(reservationId);
             // A failure published before verification keeps its own cause; only a restore that stopped mid-run was interrupted.
             if (saved.status === 'running') {
-              saved = { status: 'failed', jobId, message: 'Restore verification was interrupted. Start again.', reason: 'interrupted', staged: false };
+              saved = { status: 'failed', jobId, message: setupError('setup/errors:restoreInterrupted'), reason: 'interrupted', staged: false };
               await publish(saved);
             }
           }
@@ -147,12 +148,12 @@ export function defaultSetupRestore(service: {
 }, env: NodeJS.ProcessEnv) {
   const required = (name: string) => {
     const value = env[name];
-    if (!value) throw new AppError('unavailable', 'Restore is not configured');
+    if (!value) throw new AppError('unavailable', setupError('setup/errors:restoreNotConfigured'));
     return value;
   };
   // A multi-gym app never restores: it has no staging directory even when one is set by hand.
   const stagingDirectory = restoreStagingDirectory(env);
-  if (!stagingDirectory) throw new AppError('unavailable', 'Restore is not configured');
+  if (!stagingDirectory) throw new AppError('unavailable', setupError('setup/errors:restoreNotConfigured'));
   const gate = new RestoreGate(dirname(stagingDirectory));
   return createSetupRestore({ assertEmpty: () => service.assertEmpty(), claim: (token) => service.reserveRestore(token), onRestored: () => service.markRestored(),
     onInterrupted: (id) => service.releaseRestore(id), gate, journal: join(gate.dataDirectory, 'setup-restore.json'),

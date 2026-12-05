@@ -20,7 +20,8 @@ The billing endpoint and panel use the same registry (see `billing.README.md`).
 `leads.manage` (see `areas/leads/README.md`).
 `cover.ts` provides `schedule.cover-requests` for staff with `schedule.manage`: the
 count of open cover requests on scheduled classes that haven't started, with up to
-20 of them, soonest first, each labelled with the class's name and local start and
+20 of them, soonest first, each labelled with the class's name and local start (in the
+request's locale; `2026-03-10 22:00` for English with no country) and
 linking to `/admin/schedule?session=<id>`, which opens the class (see
 `areas/schedule/README.md`).
 

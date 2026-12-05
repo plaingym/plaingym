@@ -2,6 +2,7 @@
 import { parseResponse } from '../../lib/response.js';
 import { setupContracts, ranksContracts } from '@plaingym/shared/contracts';
 import { readRefusal, refusalError, createJsonTransport } from '../../lib/api.js';
+import { pageLanguage } from '../../lib/i18n.js';
 
 /** The server's refusal codes (`details`) in a parsed error body, never its message. */
 function refusalCodes(body: unknown): string[] {
@@ -32,7 +33,8 @@ export function createSetupClient(fetcher: typeof fetch = fetch) {
       const token = setupToken();
       const response = await fetcher(jobId ? contract.path.replace('{jobId}', encodeURIComponent(jobId)) : contract.path, {
         method: contract.method.toUpperCase(), credentials: 'same-origin', redirect: 'error',
-        headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}),
+        // The wizard's language, which the server answers setup requests in before the gym holds one.
+        headers: { Accept: 'application/json', 'X-Setup-Language': pageLanguage(), ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...(contract.gate === 'uninitialized_install' && name !== 'status' && token ? { 'X-Setup-Token': token } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });

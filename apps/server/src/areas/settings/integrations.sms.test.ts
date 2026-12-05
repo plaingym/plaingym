@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 // eslint-disable-next-line database/system-tables -- One test stores a JSON null address.
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -156,6 +156,15 @@ describe('SMS integration settings', () => {
     const removed = (await database.forGym(gymId, tx => tx.select().from(auditEvents))).find(a => a.action === 'integrations.sms_removed');
     expect(removed).toMatchObject({ before: { accountSid, authKind, from: null, messagingServiceSid },
       after: { accountSid: null, authKind: null, from: null, messagingServiceSid: null, revision: gym.revision + 1 } });
+  });
+  it('writes the test text in the owner’s language', async () => {
+    await database.forGym(gymId, tx => tx.update(gyms).set({ language: 'pt-BR', region: 'BR' }).where(eq(gyms.id, gymId)));
+    expect((await save()).status).toBe(200);
+    expect(send).toHaveBeenLastCalledWith({ to: '+12025550123', body: 'Test gym: Teste de SMS do PlainGym.' });
+    // The owner's own language wins over the gym's.
+    await factory('staffProfiles', gymId, { userId, language: 'en' });
+    expect((await save()).status).toBe(200);
+    expect(send).toHaveBeenLastCalledWith({ to: '+12025550123', body: 'Test gym: PlainGym SMS test.' });
   });
   it.each(['account', 'send', 'suppressed'])('stores nothing after a failed %s and strips provider errors', async failure => {
     if (failure === 'account') verify.mockRejectedValueOnce(providerError());

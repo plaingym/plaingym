@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { AppError } from '@plaingym/shared';
 import type { MiddlewareHandler } from 'hono';
 import type { RequestEnvironment } from '../../core/context.js';
+import { inWizardLanguage, setupError, wizardLanguageHeader } from './setup.language.js';
 
 /** A fragment keeps the installer secret out of HTTP URLs and referrer headers. */
 export function setupLink(origin: string, token: string | undefined): string {
@@ -16,7 +17,7 @@ export function requireSetupToken(token: string | undefined): MiddlewareHandler<
   return async (c, next) => {
     const supplied = c.req.header('x-setup-token');
     if (!token || token.length < 32 || !supplied || !timingSafeEqual(digest(token), digest(supplied)))
-      throw new AppError('forbidden', 'Use the setup link printed by the installer');
+      throw inWizardLanguage(c.req.header(wizardLanguageHeader), () => new AppError('forbidden', setupError('setup/errors:setupLink')));
     c.header('Cache-Control', 'no-store');
     await next();
   };

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../lib/count.js';
-import { instantLabel } from '../../lib/instant.js';
+import { calendarDateLabel, instantLabel } from '../../lib/instant.js';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { type GoLiveSwitches, type GymSettings } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { SaveTimeoutError, useGymSettings, type SaveResult } from './gym-settings.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
 import { Alert } from '../../components/ui/alert.js';
 import { LoadingState } from '../../components/ui/states.js';
@@ -299,10 +299,12 @@ export function GoLiveSettings() {
   </section>;
 }
 
+/** A due date in the page's locale; English with no country keeps the calendar date as written. */
+const dueDate = (value: string) => displayLocale() === 'en' ? value : calendarDateLabel(value);
 function PastDueList({ memberships }: { memberships: Checklist['pastDueMemberships'] }) {
   return <ul className="divide-y divide-border rounded-lg border border-border">{memberships.map(membership => <li key={membership.id}
     className="space-y-1 p-3">
     <p className="font-medium">{membership.memberName}</p><p className="text-sm">{membership.planName}</p>
-    <p className="text-sm text-muted-foreground">{label('nextDueOn', { date: membership.nextDueOn })}</p>
+    <p className="text-sm text-muted-foreground">{label('nextDueOn', { date: dueDate(membership.nextDueOn) })}</p>
   </li>)}</ul>;
 }

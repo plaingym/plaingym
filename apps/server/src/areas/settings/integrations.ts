@@ -3,8 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or } 
 import { z } from 'zod';
 import { auditEvents, databaseCode, forGym, gyms, households, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
   signedLinks, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import { gymProjection, presentGym } from './settings.js';
 import { backupDestinationSchema, type BackupsIntegration, type ConfirmBackupKeyRequest, type CreateBackupKeyRequest, type EmailIntegration,
   type ReplaceBackupCredentialsRequest,
@@ -15,8 +14,10 @@ import { backupDestinationSchema, type BackupsIntegration, type ConfirmBackupKey
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { decryptSecret, encryptSecret } from '../../core/secrets.js';
+import { createContextTranslator, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
 import { gymIntegrationsEditable, type IntegrationKind } from '../../core/tenancy.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
@@ -36,7 +37,7 @@ import { readStoredSecret } from './unreadable-secret.js';
 import { requireBackupDestination, type CheckBackupDestination } from './backup-destination.js';
 import { createSmsIntegration, type SmsIntegrationOptions } from './integrations.sms.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 
 /** Validates the integration policy before runtime opens the database. */
 export function checkIntegrationsEnvironment(mode: AuthConfig['tenancy'], env: NodeJS.ProcessEnv): void {
@@ -524,7 +525,9 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         throw new AppError('invalid_request', 'Use an SMTP port: ' + smtpPorts.join(', '), { port: ['port_not_allowed'] });
       await assertCurrent(context.gymId, input.revision);
       const stored = storedSmtpFromRequest(input);
-      const failure = await sendSmtpTest(stored, setupTestMessage(input.testTo), options.sendTest, !single);
+      // The test email is for the owner who asked for it, so it is written in their language.
+      const locale = await scope(context.gymId, (tx) => readStaffLocale(tx, context.gymId, userId));
+      const failure = await sendSmtpTest(stored, withLocale(locale, () => setupTestMessage(input.testTo)), options.sendTest, !single);
       if (failure) {
         await scope(context.gymId, (tx) => writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId,
           action: 'integrations.email_tested', targetType: 'gym', targetId: context.gymId,

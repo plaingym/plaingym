@@ -5,9 +5,9 @@ import type { ChargeType } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../app/context.js';
 import { api } from '../../lib/api.js';
 import { SaveTimeoutError, useGymSettings } from './gym-settings.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { billingClient } from '../billing/catalog/api.js';
-import { money } from '../billing/catalog/format.js';
 import { FormMessage } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Label } from '../../components/ui/label.js';
@@ -15,6 +15,7 @@ import { Select } from '../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
 
 const text = (key: string, values?: Record<string, string>) => t('settings/drop-in:' + key, values);
+const money = (amount: number, currency: string) => formatMinorUnits(amount, currency, displayLocale());
 /** Chooses the charge type whose current price the public drop-in page shows; the price itself stays in the catalog. */
 export function DropInSettings() {
   const id = useId(), cache = useQueryClient(), gym = useGymSettings(), settings = gym.settings;

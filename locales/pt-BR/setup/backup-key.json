@@ -1,0 +1,17 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "warning": "Guarde a chave privada abaixo em um lugar seguro, fora deste servidor, como um gerenciador de senhas. Ela é mostrada uma única vez e, sem ela, ninguém consegue abrir seus backups.",
+  "privateLabel": "Chave privada do backup: mantenha em segredo",
+  "copy": "Copiar para a área de transferência",
+  "download": "Baixar chave privada",
+  "copied": "Copiada.",
+  "selected": "A chave está selecionada: copie com o teclado ou pelo menu do navegador.",
+  "publicLabel": "Chave pública: os snapshots são criptografados para ela; pode ser compartilhada",
+  "replaced": "Se você fechar esta página antes de confirmar, esta chave é substituída: gere uma nova e guarde a nova.",
+  "confirmTitle": "Confirme que você guardou a chave",
+  "confirmHint": "Cole a chave privada de onde você a guardou, para sabermos que sua cópia está completa.",
+  "pasteLabel": "Cole a chave privada guardada",
+  "check": "Verificar a chave guardada",
+  "checking": "Verificando…",
+  "mismatch": "Esta chave não corresponde à mostrada. Cole a chave inteira, que começa com AGE-SECRET-KEY-."
+}

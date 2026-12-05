@@ -1,0 +1,18 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Novas tentativas de cobrança",
+  "retryDays": "Dias das novas tentativas",
+  "formatHelp": "Informe até 4 números inteiros de dias, de 1 a 28, separados por vírgulas e em ordem crescente (por exemplo, 3, 7). Deixe em branco para não haver novas tentativas automáticas.",
+  "invalidRetryDays": "Use até 4 dias inteiros diferentes, de 1 a 28, em ordem crescente, ou deixe em branco.",
+  "scheduleHelp": "As novas tentativas contam a partir do primeiro pagamento recusado da fatura e rodam às 09:00 no fuso horário da academia. As alterações valem a partir da próxima primeira falha. Faturas que já estão em recuperação mantêm o calendário original e as tentativas já agendadas.",
+  "emailsHelp": "Quando os e-mails para alunos estão ligados, cada tentativa com falha envia um e-mail de cobrança em atraso, até 5 e-mails com 4 novas tentativas. Sem novas tentativas automáticas, a primeira falha envia um e-mail e a fatura continua vencida.",
+  "emailCount": "Máximo de e-mails de cobrança em atraso a partir da primeira falha e das novas tentativas automáticas: {count}.",
+  "save": "Salvar calendário de tentativas",
+  "reload": "Recarregar calendário salvo",
+  "saved": "Calendário de tentativas salvo.",
+  "conflict": "As configurações mudaram em outro lugar. O calendário salvo mais recente está na tela; revise-o e tente de novo.",
+  "conflictKept": "Algo mudou em outro lugar, então o calendário não foi salvo. O que você digitou continua aqui; recarregue o calendário salvo para ver a versão mais recente e tente de novo.",
+  "timeout": "O salvamento demorou demais para responder e pode ter sido concluído mesmo assim. Confira o calendário na tela antes de salvar de novo.",
+  "error": "A solicitação falhou. Tente de novo.",
+  "loading": "Carregando configurações de cobrança…"
+}

@@ -138,7 +138,8 @@ the signed-in staff user's or member's own language, else the gym's. An unknown 
 gym has the switcher off, and on the kiosk, `?lang=` and the cookie are ignored. The request context carries the
 result (`language`, `formattingLocale`), and `currentLanguage()` and `currentFormattingLocale()`
 (`core/context-locale.ts`) read it anywhere in the request through `AsyncLocalStorage`, so one request's language
-never reaches another's.
+never reaches another's. The setup wizard runs before the gym holds its language, so it sends the one it shows with
+each setup request and the setup routes answer in it ([`areas/setup`](../apps/server/src/areas/setup/README.md)).
 
 **Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
 it. Whatever is addressed to a person (an email, a text, a document) renders inside

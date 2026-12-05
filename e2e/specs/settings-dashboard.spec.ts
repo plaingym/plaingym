@@ -10,6 +10,18 @@ const settings = { id: gym.id, name: gym.name, timezone: 'UTC', currency: 'USD',
   websiteEnabled: true, existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, openMatCountsAsClass: false,
   billingEnabled: false, bankDebitsEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, retryDays: [3, 7], dropInChargeTypeId: null, revision: 3,
   language: 'en', region: 'US', languageSwitcher: true, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z' };
+const integrations = { revision: 3, sandbox: false, integrationsEditable: true, paymentsEditable: true,
+  sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null },
+  email: { source: 'none', unreadable: false, googleConfigured: false, host: null, port: null, security: null, from: null,
+    signIn: { password: true, magicLink: false }, signInAfterSave: { password: false, magicLink: true }, signInAfterRemove: null, removeBlocked: false },
+  payments: { configured: true, mode: 'live', webhookRegistered: true, accountLocked: false, testData: null, importedCustomersOnly: false },
+  backups: null,
+};
+const publicSite = { revision: 3, tagline: null, about: null, phone: null, email: null,
+  primaryColor: '#155e55', accentColor: '#e3eeec', logo: false, logoVersion: null, photos: [] };
+const google = { source: 'none', editable: false, unreadable: false, clientId: null, clientSecretSet: false, removeBlocked: false, revision: 3 };
+/** A message key shown instead of its text. */
+const rawKey = /(?:settings|setup|dashboard)\/[a-z-]+:/;
 
 // Fixtures exercise the production bundle without adding data to the shared install.
 for (const width of [360, 1280]) test(`settings sections and an empty dashboard at ${width}px in both themes`, async ({ page }, info) => {
@@ -29,17 +41,9 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
       restoreReconciliation: { restoreId: '00000000-0000-7000-8000-000000000003', snapshotAt: '2026-11-01T12:00:00Z',
         checkedAt: '2026-11-02T12:00:00Z', inspected: 0, unresolved: 0, stripeConfigured: true, stripeMode: 'test' },
     } } });
-    if (path === '/api/settings/integrations') return route.fulfill({ json: { data: { revision: 3, sandbox: false, integrationsEditable: true, paymentsEditable: true,
-      sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null },
-      email: { source: 'none', unreadable: false, googleConfigured: false, host: null, port: null, security: null, from: null,
-        signIn: { password: true, magicLink: false }, signInAfterSave: { password: false, magicLink: true }, signInAfterRemove: null, removeBlocked: false },
-      payments: { configured: true, mode: 'live', webhookRegistered: true, accountLocked: false, testData: null, importedCustomersOnly: false },
-      backups: null,
-    } } });
-    if (path === '/api/website') return route.fulfill({ json: { data: { revision: 3, tagline: null, about: null, phone: null, email: null,
-      primaryColor: '#155e55', accentColor: '#e3eeec', logo: false, logoVersion: null, photos: [] } } });
-    if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: { source: 'none', editable: false,
-      unreadable: false, clientId: null, clientSecretSet: false, removeBlocked: false, revision: 3 } } });
+    if (path === '/api/settings/integrations') return route.fulfill({ json: { data: integrations } });
+    if (path === '/api/website') return route.fulfill({ json: { data: publicSite } });
+    if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: google } });
     if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z',
       widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 }] } } });
     // Unrelated sections' unavailable reads stay local and safely rendered.
@@ -83,6 +87,78 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
   await page.goto(gymOrigin + '/admin');
   await expect(page.getByRole('heading', { name: 'Active members' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Get your gym ready' })).toHaveCount(0);
+});
+
+// A Brazilian gym, from fixtures: Portuguese runs longer than English, so these are checked on a phone.
+const brazil = { ...gym, language: 'pt-BR', region: 'BR', currency: 'BRL', timezone: 'America/Sao_Paulo' };
+
+test('settings and an empty dashboard in Brazilian Portuguese at 360px in both themes', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+    if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: brazil, session, login: { password: true, magicLink: false } } } });
+    if (path === '/api/settings') return route.fulfill({ json: { data: { ...settings, language: 'pt-BR', region: 'BR', currency: 'BRL', timezone: brazil.timezone } } });
+    if (path === '/api/settings/go-live') return route.fulfill({ json: { data: { revision: 3, billingEnabled: false, memberEmailsEnabled: false,
+      memberSmsEnabled: false, items: [{ id: 'members_imported', status: 'needs_attention', message: 'Adicione seus primeiros alunos.' }] } } });
+    if (path === '/api/settings/integrations') return route.fulfill({ json: { data: integrations } });
+    if (path === '/api/website') return route.fulfill({ json: { data: publicSite } });
+    if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: google } });
+    if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z',
+      widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 }] } } });
+    return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
+  });
+  await page.goto(gymOrigin + '/admin/settings');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  const menu = page.getByRole('navigation', { name: 'Seções das configurações' });
+  await expect(menu.getByRole('link').first()).toHaveText('Dados da academia');
+  await expect(page.getByRole('form', { name: 'Dados da academia', exact: true })).toBeVisible();
+  await expect(page.locator('section[id="settingsSections.settings.go-live"]').getByRole('heading', { name: 'Entrada no ar', exact: true })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(rawKey);
+  await accessibleThemes(page, info, 'settings-sections-pt-BR-360');
+  await page.goto(gymOrigin + '/admin');
+  await expect(page.getByRole('heading', { name: 'Prepare sua academia' })).toBeVisible();
+  for (const name of ['Adicionar aulas', 'Adicionar planos', 'Adicionar alunos', 'Importar alunos', 'Revisar a lista de entrada no ar'])
+    await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(rawKey);
+  await accessibleThemes(page, info, 'dashboard-getting-started-pt-BR-360');
+});
+
+test('the setup wizard’s steps in Brazilian Portuguese at 360px in both themes', async ({ page }, info) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  // The first screen's choice, which the wizard keeps in the browser until the gym details save it.
+  await page.addInitScript(() => localStorage.setItem('setup.country', JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' })));
+  let step = 1, googleSkipped = false;
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+    if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: brazil, session, login: { password: true, magicLink: false } } } });
+    if (path === '/api/setup') return route.fulfill({ json: { data: { currentStep: step, completedSteps: Array.from({ length: step }, (_, i) => i),
+      completed: false, revision: 3, googleSkipped, backupsLater: false } } });
+    if (path === '/api/content-packs/catalog') return route.fulfill({ json: { data: [] } });
+    return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
+  });
+  const screens = [
+    { at: 1, skipped: false, heading: 'Crie sua conta de proprietário' },
+    { at: 2, skipped: false, heading: 'Dados da academia' },
+    { at: 3, skipped: false, heading: 'O que você ensina?' },
+    { at: 4, skipped: false, heading: 'Seu site' },
+    { at: 5, skipped: false, heading: 'Envio de e-mails' },
+    { at: 6, skipped: false, heading: 'Entrada com o Google (opcional)' },
+    { at: 6, skipped: true, heading: 'Pagamentos' },
+    { at: 7, skipped: true, heading: 'Proteja sua academia com backups' },
+    { at: 8, skipped: true, heading: 'Importar ou começar do zero' },
+  ];
+  for (const { at, skipped, heading } of screens) {
+    step = at; googleSkipped = skipped;
+    await page.goto(gymOrigin + '/setup');
+    await expect(page.getByRole('heading', { name: 'Configure sua academia', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(rawKey);
+    await accessibleThemes(page, info, `setup-pt-BR-${at}${skipped ? '' : '-first'}-360`);
+  }
 });
 
 for (const width of [360, 1280]) test(`website saves after a brand color change at ${width}px`, async ({ page }, info) => {

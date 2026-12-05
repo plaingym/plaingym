@@ -1020,3 +1020,21 @@ describe('integration settings in a sandbox and in logs', () => {
     expect(seen.filter((body) => body.includes('AGE-SECRET-KEY-')).every((body) => body.includes('"privateKey"'))).toBe(true);
   });
 });
+
+describe('the SMTP test email', () => {
+  it('is written in the owner’s own language, else the gym’s', async () => {
+    const gymId = uuidv7();
+    await factory('gyms', gymId, { name: 'Academia', language: 'pt-BR', region: 'BR' });
+    const userId = (await factory('authUser', gymId)).id;
+    const app = server({ gymId, userId });
+    const save = async () => expect((await call(app, 'PUT', '/email', email((await row(gymId)).revision))).status).toBe(200);
+    await save();
+    expect(sendTest).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      subject: 'Teste de e-mail da sua academia', text: 'Sua academia consegue enviar e-mails pelo serviço de envio configurado.',
+      html: expect.stringContaining('<html lang="pt-BR">') }));
+    await factory('staffProfiles', gymId, { userId, language: 'en' });
+    await save();
+    expect(sendTest).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      text: 'Your gym can send email through its configured sending service.', html: expect.stringContaining('<html lang="en">') }));
+  });
+});

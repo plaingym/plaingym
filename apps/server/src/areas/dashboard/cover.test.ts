@@ -6,6 +6,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { staffRoles, type StaffRole } from '@plaingym/shared';
 import { extensionDashboardWidgetSchema } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
+import { withLocale } from '../../core/language.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { coverRequestsWidgetId, createCoverRequestsProvider } from './cover.js';
 import { createWidgetRegistry } from './widgets.js';
@@ -45,6 +46,12 @@ describe('classes needing cover dashboard tile', () => {
     const widget = extensionDashboardWidgetSchema.parse(await read(own.gymId));
     expect(widget).toEqual({ id: coverRequestsWidgetId, titleKey: 'schedule/schedule:coverTile.title', status: 'ready', kind: 'count', count: 2,
       items: [{ label: 'Fundamentals · 2026-03-10 10:00', href: href(early) }, { label: 'Open mat · 2026-03-10 22:00', href: href(late) }] });
+  });
+  it('writes each start in the request’s locale', async () => {
+    const own = await gym();
+    await requested(own, '2026-03-10T14:00:00Z');
+    const widget = await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => read(own.gymId));
+    expect(widget?.items?.[0]?.label).toBe('Fundamentals · 10 de mar. de 2026, 10:00');
   });
   it('leaves out withdrawn and covered requests and cancelled classes', async () => {
     const own = await gym();

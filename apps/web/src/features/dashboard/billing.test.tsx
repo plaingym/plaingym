@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { StaffRole } from '@plaingym/shared';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { api } from '../../lib/api.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import { BillingDashboardPanel, billingWidgetViews } from './billing.widgets.js';
 import { DashboardWidgets } from './widgets.js';
 
@@ -60,6 +62,16 @@ describe('billing dashboard panel', () => {
     expect(card.textContent).not.toContain('Showing');
     expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
     expect(document.body.textContent).not.toContain('dashboard/billing:');
+  });
+  it('shows amounts and counts in the page’s Portuguese formats', async () => {
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      start();
+      await screen.findByRole('heading', { name: 'Receita recorrente mensal' });
+      expect(document.body.textContent).toContain(formatMinorUnits(12345, 'CAD', 'pt-BR'));
+      expect(screen.getByText('Faturas: 1.200')).toBeDefined();
+      expect(document.body.textContent).not.toContain('dashboard/billing:');
+    } finally { await loadLanguage('en', null); }
   });
   it('says how many owed invoices it shows when the list leaves some out', async () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,

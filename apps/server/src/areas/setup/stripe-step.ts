@@ -12,6 +12,7 @@ import { StripePermissionError, stripeProvisioner } from '../../infra/payments/s
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
+import { setupError } from './setup.language.js';
 
 export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live' }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
@@ -30,9 +31,9 @@ export function readStripeConfig(key: Buffer, encrypted: string | null, gymId: s
 }
 /** The mode a restricted key belongs to, or a 400 for anything but a restricted key (a sandbox accepts test mode only). */
 export function restrictedKeyMode(restrictedKey: string, demoMode = false): 'test' | 'live' {
-  if (!restrictedKeyPattern.test(restrictedKey)) throw new AppError('invalid_request', 'A restricted Stripe key is required');
+  if (!restrictedKeyPattern.test(restrictedKey)) throw new AppError('invalid_request', setupError('setup/errors:stripeKeyRequired'));
   const mode = restrictedKey.startsWith('rk_test_') ? 'test' : 'live';
-  if (mode === 'live' && demoMode) throw new AppError('invalid_request', 'Demo mode requires a test-mode key');
+  if (mode === 'live' && demoMode) throw new AppError('invalid_request', setupError('setup/errors:stripeDemoTestKey'));
   return mode;
 }
 /**
@@ -81,9 +82,9 @@ export function createStripeConnection(options: { provisioner?: ((key: string) =
 export function stripeFailure(gymId: string, error: unknown, event: string): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof StripePermissionError)
-    return new AppError('invalid_request', 'Check the Stripe permission for ' + error.resource, { restrictedKey: ['missing_permission'] });
+    return new AppError('invalid_request', setupError('setup/errors:stripePermission', { resource: error.resource }), { restrictedKey: ['missing_permission'] });
   logError(event, { gymId }, error);
-  return new AppError('unavailable', 'Stripe could not be reached or refused the key');
+  return new AppError('unavailable', setupError('setup/errors:stripeUnavailable'));
 }
 export function createStripeStep(options: { key: Buffer; origin: string; clock?: Clock; scope?: typeof forGym;
   /** A sandbox accepts test-mode keys only. */
@@ -98,9 +99,9 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
       const [gym] = await tx.select().from(gyms).where(eq(gyms.id, context.gymId));
       const state = gym?.settings as { setup?: { completed?: boolean; ownerId?: string; completedSteps?: number[] } } | undefined;
       if (!gym || !state?.setup || state.setup.completed || context.actor.kind !== 'user' || state.setup.ownerId !== context.actor.userId)
-        throw new AppError('not_found', 'Setup not found');
+        throw new AppError('not_found', setupError('setup/errors:setupNotFound'));
       assertRevised(gym.revision === revision ? [gym] : []);
-      if (!state.setup.completedSteps?.includes(5)) throw new AppError('conflict', 'Complete the preceding setup step');
+      if (!state.setup.completedSteps?.includes(5)) throw new AppError('conflict', setupError('setup/errors:precedingStep'));
       return { gym, reference: references ? await stripeReference(tx, context.gymId) : null,
         saved: references ? await savedStripeMode(tx, context.gymId) : null };
     });
@@ -122,13 +123,13 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
         const mode = restrictedKeyMode(input.restrictedKey, options.demoMode);
         const locked = previous?.mode ?? (reference?.own ? savedMode : null);
         if (reference && locked && locked !== mode)
-          throw new AppError('invalid_request', 'Stripe customers and payments exist in ' + locked + ' mode', { restrictedKey: ['mode_locked'] });
+          throw new AppError('invalid_request', setupError('setup/errors:stripeModeLocked_' + locked), { restrictedKey: ['mode_locked'] });
         checked = reference && !importedOnly(previous, reference) ? reference : null;
         try {
           // After the permission probe, so a key missing a permission is told which one; before any endpoint is registered.
           ({ config, reused } = await connection.connect(context.gymId, options.origin, input.revision, input.restrictedKey, previous, async () => {
             if (checked && !await readsStripeReference(transportFor(input.restrictedKey), checked))
-              throw new AppError('invalid_request', 'The key belongs to another Stripe account', { restrictedKey: ['account_locked'] });
+              throw new AppError('invalid_request', setupError('setup/errors:stripeAccountLocked'), { restrictedKey: ['account_locked'] });
           }));
         } catch (error) { throw stripeFailure(context.gymId, error, 'setup.stripe_key_failed'); }
       }
@@ -138,7 +139,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
         const [gym] = await tx.select().from(gyms).where(eq(gyms.id, context.gymId)).for('update');
         const state = gym?.settings as { setup?: { completed?: boolean; ownerId?: string; completedSteps?: number[] } } | undefined;
         if (!gym || state?.setup?.completed || context.actor.kind !== 'user' || state?.setup?.ownerId !== context.actor.userId)
-          throw new AppError('not_found', 'Setup not found');
+          throw new AppError('not_found', setupError('setup/errors:setupNotFound'));
         const guard = revisionGuard(gyms.revision, input.revision);
         assertRevised(gym.revision === input.revision ? [gym] : []);
         // The mode stored when this save locked the gym row: the billing write guard counts a change or removal of it.
@@ -146,7 +147,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
         if (config && !checked) {
           // A card or payment recorded while Stripe was called would need the account check, which ran without one.
           const now = await stripeReference(tx, context.gymId);
-          if (now !== null && !importedOnly(was, now)) throw new AppError('conflict', 'Stripe customers were recorded while the key was checked; try again');
+          if (now !== null && !importedOnly(was, now)) throw new AppError('conflict', setupError('setup/errors:stripeCustomersRecorded'));
         }
         const paused = config && await pauseRestoredBillingForStripe(tx, context, gym.billingEnabled, clock.now(), config.mode);
         const updated = assertRevised(await tx.update(gyms).set({

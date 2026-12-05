@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { billingDashboardWidgetSchema, billingDashboardResponseSchema, extensionDashboardWidgetSchema } from '@plaingym/shared/contracts';
-import { AppError, canStaff, createTranslator } from '@plaingym/shared';
+import { AppError, canStaff } from '@plaingym/shared';
 import { addDays, localDate } from '@plaingym/shared/time';
 import { cardChargeIssue, formatMinorUnits } from '@plaingym/shared/money';
-import { locales } from '@plaingym/shared/locales';
 import { forGym, households, invoices } from '@plaingym/db';
 import { and, asc, count, eq, exists, gt, inArray, lte, or } from 'drizzle-orm';
+import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { logWarn } from '../../core/log.js';
 import type { BillingDashboardWidget } from '@plaingym/shared/contracts';
 import type { DashboardWidgetProvider } from '../../core/interfaces/extensions.js';
@@ -16,6 +16,7 @@ import { createWidgetRegistry } from './widgets.js';
 import type { DashboardContext } from './widgets.js';
 
 export const createBillingWidgetRegistry = () => createWidgetRegistry(billingDashboardWidgetSchema);
+const t = createContextTranslator();
 
 export interface BillingDashboardServices {
   scope?: typeof forGym;
@@ -30,7 +31,6 @@ export interface BillingDashboardServices {
 /** Uses the dashboard's existing shortlist extension; collection and email behavior stay with billing. */
 export function createSkippedCollectionsProvider(services: BillingDashboardServices):
 DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>> {
-  const t = createTranslator(locales.en ?? {});
   async function stripeSaved(gymId: string) {
     try { return await services.paymentsConfigured?.(gymId) ?? true; }
     catch (error) {
@@ -63,7 +63,7 @@ DashboardWidgetProvider<ReturnType<typeof extensionDashboardWidgetSchema.parse>>
       if (!total) return null;
       return { id: 'billing.skipped-collections', titleKey: 'dashboard/billing:skippedCollections', status: 'ready', kind: 'count', count: total,
         items: rows.map(row => ({ href: `/admin/billing/invoices/${row.id}`,
-          label: t('dashboard/billing:skippedCollection', { number: row.number ?? '', amount: formatMinorUnits(row.amountCents, row.currency),
+          label: t('dashboard/billing:skippedCollection', { number: row.number ?? '', amount: formatMinorUnits(row.amountCents, row.currency, currentFormattingLocale()),
             reason: t('dashboard/billing:' + (row.needsReview ? 'held' : cardChargeIssue(row.amountCents, row.currency) ?? 'manual')) }) })) };
     },
   };

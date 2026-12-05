@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AppError, createTranslator } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError } from '@plaingym/shared';
 import { settingsContracts } from '@plaingym/shared/contracts';
+import { createContextTranslator } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { goLiveService, type GoLiveService } from './go-live.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 
 /** Tests pass a service; otherwise routes use the runtime composition. */
 export function createGoLiveRoutes(service?: GoLiveService): RouteRegistration[] {

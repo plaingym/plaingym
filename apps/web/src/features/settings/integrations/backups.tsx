@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useGymTime } from '../../../lib/instant.js';
+import { displayLocale } from '../../../lib/i18n.js';
 import { parseResponse } from '../../../lib/response.js';
 import { useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,8 +22,8 @@ const label = (key: string) => text('backups.' + key);
  * Giving up sooner would leave the server saving a pending key whose private half this page never receives.
  */
 export const destinationCheckTimeoutMs = 2 * 60_000;
-// English digits beside the English unit, whatever the browser's locale.
-const gigabytes = (bytes: number) => new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(bytes / 1e9) + ' GB';
+// Digits in the page's display locale, like money, beside the unit `GB`.
+const gigabytes = (bytes: number) => new Intl.NumberFormat(displayLocale(), { maximumFractionDigits: 1 }).format(bytes / 1e9) + ' GB';
 /** What the health check knows about the last snapshot: undefined while it loads or when it couldn't be checked. */
 export type LastSnapshot = { at: string | null; noneUnderCurrentKey: boolean } | 'unknown' | undefined;
 function Field({ name, type = 'text', value, text: shown, idPrefix = 'integrations-backup-', onBlur, onChange, note }: {

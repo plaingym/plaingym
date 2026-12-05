@@ -1,0 +1,22 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Valor da aula avulsa",
+  "chargeType": "Tipo de cobrança da aula avulsa",
+  "none": "Nenhum valor de aula avulsa informado",
+  "archived": "{name} (arquivado)",
+  "help": "A página pública de aula avulsa mostra o preço atual deste tipo de cobrança, que os visitantes pagam na recepção. Para mudar o preço, edite o tipo de cobrança no catálogo de cobrança.",
+  "noneHelp": "Sem um tipo de cobrança, ou com um arquivado, a página pede que os visitantes falem com a academia sobre o valor.",
+  "preview": "A página de aula avulsa mostra: {fee}",
+  "previewNone": "A página de aula avulsa pede que os visitantes falem com a academia sobre o valor.",
+  "noCharges": "Adicione um tipo de cobrança no catálogo de cobrança para informar um valor de aula avulsa.",
+  "save": "Salvar valor da aula avulsa",
+  "reload": "Recarregar valor salvo da aula avulsa",
+  "saved": "Valor da aula avulsa salvo.",
+  "conflict": "O valor da aula avulsa ou o tipo de cobrança mudou em outro lugar. Os valores mais recentes estão na tela; revise sua escolha e tente de novo.",
+  "conflictKept": "O tipo de cobrança ou as configurações mudaram em outro lugar, então o valor da aula avulsa não foi salvo. Os tipos de cobrança foram recarregados e o valor salvo está na tela; revise sua escolha e tente de novo.",
+  "timeout": "O salvamento demorou demais para responder e pode ter sido concluído mesmo assim. Confira o valor da aula avulsa na tela antes de salvar de novo.",
+  "archivedChoice": "O tipo de cobrança salvo está arquivado. Escolha um tipo de cobrança ativo ou nenhum valor de aula avulsa.",
+  "missing": "Esse tipo de cobrança não está mais disponível. Recarregue e escolha de novo.",
+  "error": "A solicitação falhou. Tente de novo.",
+  "loading": "Carregando o valor da aula avulsa…"
+}

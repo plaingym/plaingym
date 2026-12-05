@@ -6,7 +6,8 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import userEvent from '@testing-library/user-event';
 import { goLiveChecklistItemSchema, settingsContracts, type GymSettings, type UpdateGoLiveRequest } from '@plaingym/shared/contracts';
 import { canStaff, staffRoles } from '@plaingym/shared';
-import { instantLabel } from '../../lib/instant.js';
+import { calendarDateLabel, instantLabel } from '../../lib/instant.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import { GoLiveSettings, reconcileTimeoutMs } from './go-live.js';
 import { gymSettingsKey, saveTimeoutMs } from './gym-settings.js';
 import { holdTimeouts, stalledRequests } from './save-timeout.test-helper.js';
@@ -327,6 +328,13 @@ describe('go-live settings', () => {
     expect(await screen.findByRole('button', { name: 'Turn off: Billing' })).toBeDefined();
     expect((screen.getByRole('button', { name: 'Check restored payments again' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Pause billing before checking restored payments.')).toBeDefined();
+  });
+  it('writes past dates in the page’s locale', async () => {
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      live.mockResolvedValue(reply(200, overdue())); start();
+      expect(await screen.findByText('Próxima data de cobrança: ' + calendarDateLabel('2026-10-20', 'pt-BR'))).toBeDefined();
+    } finally { await loadLanguage('en', null); }
   });
   it('lists past dates and requires an explicit review before enabling billing', async () => {
     live.mockResolvedValue(reply(200, overdue())); client.PATCH.mockResolvedValue(reply(200, checklist(4, true)));

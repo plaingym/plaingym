@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forGym, gyms, writeAudit } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import { callingCodeOf, normalizePhone, normalizePhoneWithCallingCode, supportedCountry } from '@plaingym/shared/phone';
 import { updateSmsDailyCapRequestSchema, type UpdateSmsDailyCapRequest, type SaveSmsIntegrationRequest, type SmsIntegration,
   type SmsTestFailure } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { DeliveryError, SmsDeliveryError, TwilioSms, type Sms } from '../../infra/sms/index.js';
 import { encryptSmsConfig, readSmsConfig, storedSmsSchema, twilioBaseUrl, type StoredSmsConfig } from './sms.js';
 import { readGymSettings, storedAddress } from './settings.js';
 import type { IntegrationSave } from './integrations.js';
 
 type Gym = typeof gyms.$inferSelect;
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 export interface SmsIntegrationOptions {
   key: Buffer; scope: typeof forGym; clock: Clock; tenancy: 'single' | 'multi'; sandbox: boolean;
   assertChangeable: () => void;
@@ -93,6 +94,9 @@ export function createSmsIntegration(options: SmsIntegrationOptions) {
         throw new AppError('invalid_request', 'Enter a valid phone number with its country code', { phone: ['invalid_phone'] });
       const config = storedSmsSchema.parse({ accountSid: input.accountSid, auth: input.auth,
         sender: from ? { from } : input.sender, baseUrl });
+      // The test text is for the owner who asked for it, so it is written in their language.
+      const locale = await scope(context.gymId, tx => readStaffLocale(tx, context.gymId, userId));
+      const body = withLocale(locale, () => `${gym.name}: ${t('settings/integrations:sms.testBody')}`);
       // Network work happens after the revision read committed and before the encrypted write.
       let test: 'sent' | 'failed' = 'sent', failure: SmsTestFailure | undefined;
       let step: 'account' | 'send' = 'account';
@@ -100,7 +104,7 @@ export function createSmsIntegration(options: SmsIntegrationOptions) {
         const sms = options.smsFactory?.(config) ?? new TwilioSms(config);
         await sms.verifyAccount();
         step = 'send';
-        const result = await sms.sendSms({ to: testTo, body: `${gym.name}: ${t('settings/integrations:sms.testBody')}` });
+        const result = await sms.sendSms({ to: testTo, body });
         if (result.status !== 'sent') {
           logError('settings.sms_test_failed', { errorName: 'SmsSuppressed', providerStatus: result.status, step,
             providerHttpStatus: null, providerCode: null });

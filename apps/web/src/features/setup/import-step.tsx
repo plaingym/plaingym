@@ -116,7 +116,7 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
             {importTargetFieldSchema.options.map((field) => <option key={field} value={field}>{pipeline('field.' + field)}</option>)}</Select></Label>)}
       </fieldset>}
       {job && <div role="status"><p>{label('status', { status: label('status.' + job.status) })}</p>
-        <p>{pipeline('processed')}: {formatCount(job.processedRows)}/{formatCount(job.totalRows)} · {label('committed', { count: formatCount(job.committedRows) })} · {pipeline('errors')}: {formatCount(job.errorCount)}</p>
+        <p>{pipeline('processed')}: {formatCount(job.processedRows)}/{formatCount(job.totalRows)} · {label('committed', { count: job.committedRows, rows: formatCount(job.committedRows) })} · {pipeline('errors')}: {formatCount(job.errorCount)}</p>
         {job.dryRun && job.status === 'succeeded' && <p>{label('dryRunOnly')}</p>}</div>}
       {job?.status === 'failed' && job.committedRows > 0 && <Alert variant="error" focusOnReveal>{label('partialImport')}</Alert>}
       {job && finished && job.errorCount > 0 && <ImportIssues key={job.id} id={job.id} fetcher={fetcher}/>}

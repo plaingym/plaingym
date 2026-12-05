@@ -1,0 +1,12 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "close": "Fechar",
+  "cancel": "Cancelar",
+  "sms.title": "Remover o provedor de SMS?",
+  "sms.body": "Os SMS para alunos param: avisos de reservas e cobrança, comunicados e links por SMS não são enviados até você conectar um provedor de novo.",
+  "sms.secret": "As credenciais salvas são apagadas e não podem ser mostradas de novo. Para desfazer, informe-as outra vez.",
+  "email.title": "Remover as configurações de e-mail da sua academia?",
+  "email.install": "Os e-mails passarão a ser enviados com as configurações desta instalação.",
+  "email.none": "Sua academia não enviará e-mails até você informar as configurações de e-mail de novo.",
+  "email.secret": "A senha salva é apagada e não pode ser mostrada de novo. Para desfazer, informe as configurações outra vez."
+}

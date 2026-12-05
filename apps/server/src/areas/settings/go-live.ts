@@ -2,11 +2,11 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import { forGym, gyms, invoices, members, households, classTemplates, memberships, plans, paymentMethods, paymentAttempts,
   refunds, waiverTemplates, revisionGuard, assertRevised, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
-import { locales } from '@plaingym/shared/locales';
 import { goLiveChecklistResponseSchema, maxJoinDocuments, updateGoLiveRequestSchema, type GoLiveChecklistItem, type UpdateGoLiveRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { logWarn } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { WebhookHealthQuery } from '../../core/interfaces/webhook-health.js';
@@ -17,7 +17,7 @@ import { restoreCheckLease, RestoreCheckBusyError, type RestoreCheckLease } from
 import { readRestoreCheck, readSavedStripeMode, restoreCheckCoversStripe } from './go-live.restore.js';
 import type { SmsResolver } from './sms.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 type WireChecklist = ReturnType<typeof goLiveChecklistResponseSchema.parse>['data'];
 type Checklist = WireChecklist & { pastDueMemberships: NonNullable<WireChecklist['pastDueMemberships']> };
 type Status = GoLiveChecklistItem['status'];

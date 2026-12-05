@@ -5,7 +5,8 @@ import { invoices, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { staffRoles } from '@plaingym/shared';
-import { cardChargeIssue, minimumChargeAmount, minorUnitStep } from '@plaingym/shared/money';
+import { cardChargeIssue, formatMinorUnits, minimumChargeAmount, minorUnitStep } from '@plaingym/shared/money';
+import { withLocale } from '../../core/language.js';
 import { eligibility } from '../billing/runner/eligibility.js';
 import type { StaffRole } from '@plaingym/shared';
 import { billingDashboardResponseSchema } from '@plaingym/shared/contracts';
@@ -112,6 +113,13 @@ describe('billing dashboard through production route composition and PostgreSQL'
     const cycle = { kind: 'cycle', currency: 'USD', periodStartsOn: '2026-10-01', periodEndsOn: '2026-11-01', dueOn: '2026-10-31' };
     const context = (f: Awaited<ReturnType<typeof fixture>>) => ({ gymId: f.gymId, roles: ['owner'] as const, clock });
     const noKey = { ...services, paymentsConfigured: async () => false };
+    it('writes each line in the request’s language and formats', async () => {
+      const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
+      const owed = await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8050 });
+      const widget = await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => createSkippedCollectionsProvider(services).read(context(f)));
+      expect(widget?.items?.[0]?.label)
+        .toBe(`Fatura ${owed.number}: ${formatMinorUnits(8050, 'USD', 'pt-BR')} — paga na academia. Registre um pagamento manual.`);
+    });
     it('lists a due manual invoice, and every due invoice while the gym has no Stripe key', async () => {
       const f = await fixture('USD'), cash = await factory('households', f.gymId, { collection: 'manual' });
       const owed = await f.invoice({ ...cycle, householdId: cash.id, amountCents: 8000 });

@@ -6,16 +6,17 @@ import { canStaff, type StaffRole } from '@plaingym/shared';
 import { useQuery } from '@tanstack/react-query';
 import { billingDashboardResponseSchema, dashboardContracts, type BillingRefundsOwed, type DashboardWidget } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
+import { formatMinorUnits } from '@plaingym/shared/money';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { PageSection } from '../../components/ui/page.js';
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui/states.js';
 import { DashboardWidgets } from './widgets.js';
 import type { DashboardView } from './widgets.js';
-import { money } from '../billing/catalog/format.js';
 
 const label = (key: string, values?: Parameters<typeof t>[1]) => t('dashboard/billing:' + key, values);
+const money = (amount: number, currency: string) => formatMinorUnits(amount, currency, displayLocale());
 function BillingMetric({ widget }: { widget: DashboardWidget }) {
   if (!('money' in widget)) return null;
   return <div className="min-w-0 space-y-3 pt-3">

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq } from 'drizzle-orm';
 import { forGym, gyms, auditEvents, writeAudit, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
-import { locales } from '@plaingym/shared/locales';
+import { AppError, type Clock } from '@plaingym/shared';
 import type { ImportJob, SetupFinishRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createContextTranslator } from '../../core/language.js';
 
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 /** Reads an import run's progress for one gym (the import pipeline's `get`). */
 export interface ImportRuns { get(gymId: string, id: string): Promise<ImportJob> }
 /** The setup service's finish step; a fresh finish turns billing and member emails off. */

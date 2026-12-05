@@ -7,9 +7,21 @@ import { extensionDashboardWidgetSchema } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import type { DashboardWidgetProvider } from '../../core/interfaces/extensions.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { currentFormattingLocale } from '../../core/language.js';
 
 export const coverRequestsWidgetId = 'schedule.cover-requests';
 const shown = 20;
+
+/** A class's start in the gym's zone, formatted for the request. English with no country reads as `2026-03-10 22:00`. */
+function classTime(timeZone: string): (instant: Date) => string {
+  const locale = currentFormattingLocale();
+  if (locale !== 'en') {
+    const format = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+    return (instant) => format.format(instant);
+  }
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return (instant) => `${localDate(instant, timeZone)} ${time.format(instant)}`;
+}
 
 /** Open cover requests for scheduled classes that haven't started, soonest first, each linking to its class on the
  * schedule. Only staff with `schedule.manage` run its reads; with no request waiting it returns null. After the
@@ -22,7 +34,7 @@ DashboardWidgetProvider<z.infer<typeof extensionDashboardWidgetSchema>> {
     async read(context) {
       if (!canStaff(context.roles, 'schedule.manage')) throw new AppError('forbidden', 'Access denied');
       const { timezone } = await options.settings.get(context.gymId);
-      const localTime = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      const startsOn = classTime(timezone);
       const session = and(eq(classSessions.gymId, classCoverRequests.gymId), eq(classSessions.id, classCoverRequests.sessionId));
       const rows = await scope(context.gymId, tx => {
         const waiting = and(eq(classCoverRequests.status, 'open'), exists(tx.select({ id: classSessions.id }).from(classSessions)
@@ -37,7 +49,7 @@ DashboardWidgetProvider<z.infer<typeof extensionDashboardWidgetSchema>> {
       if (!count) return null;
       return { id: coverRequestsWidgetId, titleKey: 'schedule/schedule:coverTile.title', status: 'ready' as const, kind: 'count' as const,
         count, items: rows.map(row => ({
-          label: `${row.name} · ${localDate(row.startsAt, timezone)} ${localTime.format(row.startsAt)}`.slice(0, 200),
+          label: `${row.name} · ${startsOn(row.startsAt)}`.slice(0, 200),
           href: `/admin/schedule?session=${row.sessionId}` })) };
     },
   };

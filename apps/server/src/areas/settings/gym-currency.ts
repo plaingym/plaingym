@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { gyms, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import messages from '../../../../../locales/en/settings/currency.json' with { type: 'json' };
+import { createContextTranslator } from '../../core/language.js';
 
-const t = createTranslator({ 'settings/currency': messages });
+const t = createContextTranslator({ 'settings/currency': messages });
 
 /**
  * The gym's currency, read under a share lock on the gym row. A catalog create calls it inside the transaction that

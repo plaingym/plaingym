@@ -1,0 +1,16 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Prepare sua academia",
+  "help": "Comece por estes passos para receber seus primeiros alunos.",
+  "country": "Escolha seu país",
+  "countryHelp": "Defina o país da academia para o idioma, a moeda e o formato das datas.",
+  "classes": "Adicionar aulas",
+  "classesHelp": "Monte a grade de aulas para os alunos saberem quando treinar.",
+  "plans": "Adicionar planos",
+  "plansHelp": "Configure os planos de matrícula que você oferece.",
+  "members": "Adicionar alunos",
+  "import": "Importar alunos",
+  "membersHelp": "Cadastre seu primeiro aluno ou traga sua lista de um arquivo CSV.",
+  "live": "Revisar a lista de entrada no ar",
+  "liveHelp": "Confira sua configuração antes de ligar a cobrança e os e-mails para alunos."
+}

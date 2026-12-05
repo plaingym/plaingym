@@ -71,6 +71,18 @@ describe('first-boot setup', () => {
     expect((await server.request(origin + '/api/setup')).status).toBe(200);
     expect(await database.forSystem((tx) => tx.select().from(gyms))).toHaveLength(0);
   });
+  it('answers the setup routes before an owner exists in the language the wizard sends', async () => {
+    const message = async (response: Response) => (await response.json() as { error: { message: string } }).error.message;
+    const start = (server: ReturnType<typeof app>, language?: string) => server.request(origin + setupContracts.start.path, { method: 'POST',
+      headers: { origin, 'content-type': 'application/json', ...(language ? { 'x-setup-language': language } : {}) }, body: JSON.stringify({ choice: 'fresh' }) });
+    // The refusal of a request without the installer's token.
+    expect(await message(await start(app(), 'pt-BR'))).toBe('Use o link de configuração que o instalador mostrou');
+    for (const language of [undefined, 'fr']) expect(await message(await start(app(), language))).toBe('Use the setup link printed by the installer');
+    const unconfigured = app(createSetupRoutes());
+    expect(await message(await unconfigured.request(origin + '/api/setup', { headers: { 'x-setup-language': 'pt-BR' } })))
+      .toBe('A configuração não está pronta nesta instalação');
+    expect(await message(await unconfigured.request(origin + '/api/setup'))).toBe('Setup is not configured');
+  });
   it('uses the same password limit as the adapter', async () => {
     const body = { name: 'Owner', email: 'owner@example.org', password: 'x'.repeat(129) };
     expect((await app().request(origin + '/api/setup/owner', { method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-setup-token': setupToken }, body: JSON.stringify(body) })).status).toBe(400);
@@ -155,6 +167,10 @@ describe('first-boot setup', () => {
     // The optional Google page follows the email step.
     expect((await call('/api/setup/google', 'PUT', { ...google, revision }, cookie)).status).toBe(409);
     expect((await call('/api/setup/decisions', 'PUT', { revision, decision: 'skip_google' }, cookie)).status).toBe(409);
+    // The owner's setup routes answer in the wizard's language too.
+    const early = await server.request(origin + '/api/setup/google', { method: 'PUT', body: JSON.stringify({ ...google, revision }),
+      headers: { host: 'gym.localhost', origin, 'content-type': 'application/json', cookie, 'x-setup-language': 'pt-BR' } });
+    expect(await early.json()).toMatchObject({ error: { message: 'Conclua a etapa anterior da configuração' } });
     expect(checkGoogle).not.toHaveBeenCalled();
     const mail = { choice: 'configure', revision, host: 'smtp.example.org', port: 587, secure: false,
       username: 'sender', password: 'private-smtp-password', from: 'gym@example.org', testTo: owner.email };
@@ -174,7 +190,9 @@ describe('first-boot setup', () => {
     const sent = await call('/api/setup/smtp', 'PUT', mail, cookie);
     expect(sent.status).toBe(200);
     expect(await sent.json()).toEqual({ data: { configured: true, test: 'sent', revision: revision + 1 } });
-    expect(sendTest).toHaveBeenCalledWith(expect.objectContaining({ security: 'starttls' }), expect.objectContaining({ to: owner.email }));
+    // The gym details chose Portuguese, so the owner's test email is in it.
+    expect(sendTest).toHaveBeenCalledWith(expect.objectContaining({ security: 'starttls' }),
+      expect.objectContaining({ to: owner.email, subject: 'Teste de e-mail da sua academia', html: expect.stringContaining('<html lang="pt-BR">') }));
     expect(await smtp.configured(gymId)).toBe(true);
     expect(passwordLogin(config, await smtp.configured(gymId))).toBe(false);
     expect((await call('/api/auth/sign-in/email', 'POST', { email: owner.email, password: owner.password })).status).toBe(404);

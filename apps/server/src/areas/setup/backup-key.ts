@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { AppError } from '@plaingym/shared';
 import { encryptSecret } from '../../core/secrets.js';
 import { generateIdentity, identityToRecipient } from '../../infra/age/index.js';
+import { setupError } from './setup.language.js';
 
 /**
  * The backup key parts shared by setup step 7 and Settings → Backups: a new key pair whose private key the caller shows
@@ -14,7 +15,7 @@ export async function backupKeyPair(): Promise<{ privateKey: string; publicKey: 
 }
 /** The public key of a pasted private key; an unreadable key is a 400. */
 export async function recipientOf(privateKey: string): Promise<string> {
-  try { return await identityToRecipient(privateKey); } catch { throw new AppError('invalid_request', 'Invalid backup key'); }
+  try { return await identityToRecipient(privateKey); } catch { throw new AppError('invalid_request', setupError('setup/errors:invalidBackupKey')); }
 }
 /** The gym's destination columns: the bucket in the clear, its credentials encrypted with `APP_ENCRYPTION_KEY`. */
 export function backupColumns(key: Buffer, gymId: string, input: { endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string }) {

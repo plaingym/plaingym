@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import { createSetupClient } from './api.js';
 
 describe('setup HTTP client magicLink', () => {
@@ -34,6 +35,22 @@ describe('setup HTTP client magicLink', () => {
     const failure = await client.magicLink('owner@example.org').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiError);
     expect(failure).toMatchObject({ status: 503, code: 'request_failed' });
+  });
+});
+
+describe('setup HTTP client language', () => {
+  it('sends the language the wizard shows with every setup request', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ data: { currentStep: 0, completedSteps: [], completed: false, revision: 1 } }));
+    const client = createSetupClient(fetcher as typeof fetch);
+    const sent = () => (fetcher.mock.lastCall![1] as RequestInit).headers;
+
+    await client.call('status');
+    expect(sent()).toMatchObject({ 'X-Setup-Language': 'en' });
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      await client.call('start', { choice: 'fresh' });
+      expect(sent()).toMatchObject({ 'X-Setup-Language': 'pt-BR' });
+    } finally { await loadLanguage('en', null); }
   });
 });
 

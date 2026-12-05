@@ -6,12 +6,20 @@ installer's `SETUP_TOKEN` in `X-Setup-Token`; only setup status stays open.
 Later steps require the original owner's session. Progress
 lives in `gyms.settings.setup` and uses the gym revision. Completed setup is closed.
 
+The wizard shows the language its first screen chose before the gym holds it, so it
+sends that language in `X-Setup-Language` with every setup request, and the setup
+routes, the installer token's refusal included, answer in it (`setup.language.ts`).
+Without a listed language there, a request keeps its own: English before an owner
+exists.
+
 Owner creation reuses `reserveGym` and `createOwnerService`. Owner creation and
 restore reserve the same unique slug, preventing concurrent bootstrap operations
 across app processes. Failed backup verification removes only its own reservation.
 
 Pack application and progress share one short transaction. SMTP sends its test
 outside a transaction and saves encrypted settings only after successful delivery.
+The test email is written in the language of the owner who asks for it (their own,
+else the gym's).
 Skipping SMTP keeps the existing gym and install configuration.
 Each submitted test records `setup.email_tested` without credentials or the
 recipient. A failed test's audit and response carry `test: 'failed'` and `failure`

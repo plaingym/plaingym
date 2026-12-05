@@ -5,6 +5,8 @@ import { AppError, type Clock } from '@plaingym/shared';
 import type { SetupOwnerRequest, SetupGymDetails, SetupPacksRequest, SetupWebsiteRequest, SetupSmtpRequest, SetupGoogleRequest, SetupDecisionRequest, SetupStripeRequest, SetupBackupRequest, SetupBackupConfirmRequest, SetupFinishRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { withLocale } from '../../core/language.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { reserveGym } from '../../core/tenancy-bootstrap.js';
 import { createOwnerService, type ProvisionOwner } from '../staff/auth.owner.js';
 import { createAccountService } from '../../infra/auth/accounts.js';
@@ -19,6 +21,7 @@ import { loadContentPacks } from '../ranks/packs.loader.js';
 import { createContentPackService } from '../ranks/packs.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { processAlive, processStart, type ProcessLease } from './setup.process.js';
+import { setupError } from './setup.language.js';
 import { createStripeStep } from './stripe-step.js';
 
 /** `googleSkipped` and `backupsLater` record the owner's decisions so a reopened wizard resumes past them. */
@@ -28,7 +31,7 @@ const initial = (): Progress => ({ completedSteps: [0], completed: false });
 function progress(gym: Gym): Progress {
   const settings = gym.settings as { setup?: Progress; bootstrapOwnerEmail?: string };
   const value = settings.setup ?? (gym.slug === 'setup' && gym.name === 'My gym' && settings.bootstrapOwnerEmail ? initial() : undefined);
-  if (!value || value.completed) throw new AppError('not_found', 'Setup is unavailable');
+  if (!value || value.completed) throw new AppError('not_found', setupError('setup/errors:setupUnavailable'));
   return value;
 }
 function present(gym?: Gym) {
@@ -39,7 +42,8 @@ function present(gym?: Gym) {
     completedSteps: state.completedSteps, completed: state.completed, revision: gym?.revision ?? 1,
     googleSkipped: state.googleSkipped === true, backupsLater: state.backupsLater === true };
 }
-const missing = () => new AppError('not_found', 'Setup is unavailable');
+const missing = () => new AppError('not_found', setupError('setup/errors:setupUnavailable'));
+const outOfOrder = () => new AppError('conflict', setupError('setup/errors:precedingStep'));
 
 export function createSetupService(options: {
   /** The runtime's own key, origin and environment; setup reads nothing from the process environment. */
@@ -74,7 +78,7 @@ export function createSetupService(options: {
       const state = progress(gym);
       if (context.actor.kind !== 'user' || state.ownerId !== context.actor.userId) throw missing();
       assertRevised(gym.revision === revision ? [gym] : []);
-      if (!state.completedSteps.includes(step - 1)) throw new AppError('conflict', 'Complete the preceding setup step');
+      if (!state.completedSteps.includes(step - 1)) throw outOfOrder();
       return { gym, state };
     });
   }
@@ -89,7 +93,7 @@ export function createSetupService(options: {
       if (!before) throw missing();
       const state = progress(before);
       if (context.actor.kind !== 'user' || state.ownerId !== context.actor.userId) throw missing();
-      if (!state.completedSteps.includes(previousStep)) throw new AppError('conflict', 'Complete the preceding setup step');
+      if (!state.completedSteps.includes(previousStep)) throw outOfOrder();
       const guard = revisionGuard(gyms.revision, revision);
       assertRevised(before.revision === revision ? [before] : []);
       if (changes.currency && changes.currency !== before.currency) {
@@ -145,7 +149,7 @@ export function createSetupService(options: {
     releaseRestore,
     async markRestored() {
       const rows = await system((tx) => tx.select({ id: gyms.id }).from(gyms).limit(2));
-      if (rows.length !== 1) throw new AppError('unavailable', 'Expected one restored gym');
+      if (rows.length !== 1) throw new AppError('unavailable', setupError('setup/errors:expectedOneGym'));
       const gymId = rows[0]!.id;
       await scope(gymId, async (tx) => {
         const [row] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
@@ -159,7 +163,7 @@ export function createSetupService(options: {
     },
     async owner(input: SetupOwnerRequest) {
       const existing = await install();
-      if (input.password.length > 128) throw new AppError('invalid_request', 'Password must contain 12 to 128 characters');
+      if (input.password.length > 128) throw new AppError('invalid_request', setupError('setup/errors:passwordLength'));
       if (existing && progress(existing).ownerId) throw missing();
       const gymId = await reserveGym({ name: 'My gym', slug: 'setup', hostname: new URL(options.origin).hostname,
         ownerEmail: input.email, timezone: 'UTC', currency: 'USD' }, { system, clock, key: options.key });
@@ -199,7 +203,7 @@ export function createSetupService(options: {
       const catalog = await loadContentPacks();
       const selected = input.packs.map((chosen) => {
         const pack = catalog.find((item) => item.id === chosen.packId && item.version === chosen.version);
-        if (!pack) throw new AppError('invalid_request', 'Unknown content pack');
+        if (!pack) throw new AppError('invalid_request', setupError('setup/errors:unknownPack'));
         return pack;
       });
       // Share the short gym transaction so a stale wizard cannot apply any pack.
@@ -219,7 +223,10 @@ export function createSetupService(options: {
         return { configured: await createSmtpResolver({ key: options.key, env, scope }).configured(context.gymId), test: 'not_sent' as const, revision: gym.revision };
       }
       const stored = storedSmtpFromRequest(input);
-      const failure = await sendSmtpTest(stored, setupTestMessage(input.testTo), options.sendTest);
+      // The test email is for the owner who asked for it, so it is written in their language.
+      const locale = await scope(context.gymId, (tx) => readStaffLocale(tx, context.gymId,
+        context.actor.kind === 'user' ? context.actor.userId : null));
+      const failure = await sendSmtpTest(stored, withLocale(locale, () => setupTestMessage(input.testTo)), options.sendTest);
       if (failure) {
         await scope(context.gymId, (tx) => writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
           actorUserId: context.actor.kind === 'user' ? context.actor.userId : undefined,
@@ -237,7 +244,7 @@ export function createSetupService(options: {
      */
     async google(context: MutationContext, input: SetupGoogleRequest) {
       if ((env.TENANCY ?? 'single') !== 'single' || env.DEMO_MODE === 'true') throw missing();
-      if (googleFromEnvironment(env)) throw new AppError('conflict', 'This install’s configuration sets Google sign-in', { google: ['install_configured'] });
+      if (googleFromEnvironment(env)) throw new AppError('conflict', setupError('setup/errors:googleInstallConfigured'), { google: ['install_configured'] });
       // Only this setup's owner, at this point and revision, may have a client checked; then Google is asked outside any transaction.
       await current(context, input.revision, 6);
       const credentials = { clientId: input.clientId, clientSecret: input.clientSecret };
@@ -278,12 +285,12 @@ export function createSetupService(options: {
       const { gym } = await current(context, input.revision, 7);
       const publicKey = await recipientOf(input.privateKey);
       const pending = (gym.settings as { setup: { backupRecipient?: string } }).setup.backupRecipient;
-      if (!pending || pending !== publicKey) throw new AppError('invalid_request', 'Backup key does not match');
+      if (!pending || pending !== publicKey) throw new AppError('invalid_request', setupError('setup/errors:backupKeyMismatch'));
       const saved = await save(context, input.revision, 7, { backupPublicKey: publicKey });
       return { publicKey, confirmed: true as const, revision: saved.revision };
     },
     async finish(context: MutationContext, input: SetupFinishRequest) {
-      if (input.choice !== 'fresh') throw new AppError('invalid_request', 'Choose a fresh start');
+      if (input.choice !== 'fresh') throw new AppError('invalid_request', setupError('setup/errors:chooseFresh'));
       // Deferring backups clears the destination, its credentials and public key but keeps the blob key (see `newBlobKey`).
       const changes = input.skipBackups ? { backupDestination: null, s3Config: null, backupPublicKey: null } : {};
       const gym = await save(context, input.revision, 8, { ...changes, billingEnabled: false, memberEmailsEnabled: false },
