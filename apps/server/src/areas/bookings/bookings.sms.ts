@@ -10,7 +10,8 @@ import { createSmsDeliveries, MemberSms, SmsRecheckBusy, type MemberSmsOptions, 
 import type { SmsResolver } from '../settings/sms.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { memberNoticePhones } from '../members/sms-recipients.js';
-import { householdRecipients } from '../members/household-recipient.js';
+import { readLanguageReaders } from '../members/household-recipient.js';
+import { readReaderLanguages } from '../members/reader-language.js';
 
 type GymSettings = Awaited<ReturnType<typeof readGymSettings>>;
 type SmsSuppressionReason = SmsSuppression['reason'];
@@ -72,19 +73,21 @@ export async function lockBookingNotice<T extends { memberId: string }>(
 }
 /**
  * Only members in the notice's snapshot can contribute a name or authorize a destination. `language` is the reader's
- * own: a consenting member's at their own phone, else that of whoever reads for the household. Null follows the gym's.
+ * own (`readReaderLanguages`): the consenting members' at their own phone (a lead's choice counts), else that of
+ * whoever reads for the household. Null follows the gym's.
  */
 export async function readNoticePhones(tx: Transaction, gymId: string, memberIds: readonly string[]) {
   const groups = await memberNoticePhones(tx, gymId, memberIds);
   if (!groups.length) return [];
-  const people = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName, language: members.language })
-    .from(members).where(inArray(members.id, groups.flatMap(group => group.memberIds)));
+  // One read gives both the names and what the language needs.
+  const people = await readLanguageReaders(tx, gymId, inArray(members.id,
+    [...new Set(groups.flatMap(group => [...group.memberIds, ...group.consentMemberIds]))]));
   const byId = new Map(people.map(person => [person.id, person]));
-  const homes = await householdRecipients(tx, gymId, groups.flatMap(group => group.consentMemberIds.length ? [] : group.consentHouseholdIds));
-  return groups.map(group => ({ ...group,
+  const languages = await readReaderLanguages(tx, gymId, groups.map(group => group.consentMemberIds.length
+    ? { memberIds: group.consentMemberIds } : { householdIds: group.consentHouseholdIds }), { people });
+  return groups.map((group, index) => ({ ...group,
     memberNames: group.memberIds.map(id => `${byId.get(id)!.firstName} ${byId.get(id)!.lastName}`),
-    language: (group.consentMemberIds.length ? group.consentMemberIds.map(id => byId.get(id)?.language)
-      : group.consentHouseholdIds.map(id => homes.get(id)?.language)).find(Boolean) ?? null }));
+    language: languages[index] ?? null }));
 }
 /** A class's date and time as a notice text writes them, in the current locale. */
 export function noticeWhen(startsAt: Date, timezone: string) {

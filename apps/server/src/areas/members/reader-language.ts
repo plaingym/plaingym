@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The language of whoever reads a message to members: an announcement or a class notice, at an email address or a phone.
-import { and, asc, eq, inArray } from 'drizzle-orm';
-import { leads, members, type Transaction } from '@plaingym/db';
+import { inArray } from 'drizzle-orm';
+import { members, type Transaction } from '@plaingym/db';
 import { personLocale, type GymLocale, type Locale } from '../../core/language.js';
 import { readGymLocale } from '../../core/tenancy-locale.js';
-import { householdRecipients } from './household-recipient.js';
+import { addressLanguage, householdRecipients, readLanguageReaders, type HouseholdRecipient } from './household-recipient.js';
+
+type ReaderRow = Awaited<ReturnType<typeof readLanguageReaders>>[number];
 
 export interface Readers {
   /** The members the address or phone belongs to: their own, not their household's. */
@@ -23,32 +25,40 @@ export function emailReaders(rows: readonly { id: string; householdId: string; e
 }
 
 /**
- * The locale each message is written in, in the order given. The first of its members who chose a language (their own,
- * else the one their lead chose on a public form), oldest first; else its households' email reader
- * (`householdRecipients`); else the gym's. The query count doesn't grow with the number of messages. Called inside the
- * gym's scope; render under `withLocale`. A caller that writes many messages in one run may pass the gym's language
- * and country, read once.
+ * Each message's reader's own language, in the order given; null follows the gym's. When one of its members chose a
+ * language (their own, else the one their lead chose on a public form), the choice among them (`addressLanguage`: a
+ * payer among them decides, else only a language they all have); else its households' email reader
+ * (`householdRecipients`). The query count doesn't grow with the number of messages. Called inside the gym's scope.
+ * A caller that has already read the members (`readLanguageReaders`, covering every member ID given) or the
+ * households (`householdRecipients`) passes them in `known`, so they aren't read twice.
+ */
+export async function readReaderLanguages(tx: Transaction, gymId: string, readers: readonly Readers[], known: {
+  readonly people?: readonly ReaderRow[]; readonly homes?: ReadonlyMap<string, HouseholdRecipient | null>;
+} = {}): Promise<(string | null)[]> {
+  const ids = [...new Set(readers.flatMap(reader => reader.memberIds ?? []))];
+  const rows = known.people ?? (ids.length ? await readLanguageReaders(tx, gymId, inArray(members.id, ids)) : []);
+  const people = new Map(rows.filter(person => !person.anonymizedAt).map(person => [person.id, person]));
+  const own = readers.map(reader => {
+    const reached = [...new Set(reader.memberIds ?? [])].flatMap(id => people.get(id) ?? []);
+    return reached.some(person => person.language) ? { language: addressLanguage(reached) } : undefined;
+  });
+  const homes = [...new Set(readers.flatMap((reader, index) => own[index] ? [] : reader.householdIds ?? []))];
+  const recipients = new Map(known.homes);
+  for (const [id, recipient] of await householdRecipients(tx, gymId, homes.filter(id => !recipients.has(id)))) recipients.set(id, recipient);
+  return readers.map((reader, index) => own[index] ? own[index].language
+    : [...(reader.householdIds ?? [])].sort().map(id => recipients.get(id)?.language).find(Boolean) ?? null);
+}
+
+/**
+ * The locale each message is written in, in the order given: its reader's language (`readReaderLanguages`), else the
+ * gym's. Render under `withLocale`. A caller that writes many messages in one run may pass the gym's language and
+ * country, read once.
  */
 export async function readReaderLocales(tx: Transaction, gymId: string, readers: readonly Readers[],
   known?: GymLocale): Promise<Locale[]> {
-  const ids = [...new Set(readers.flatMap(reader => reader.memberIds ?? []))];
-  const people = ids.length ? await tx.select({ id: members.id, language: members.language, leadLanguage: leads.language }).from(members)
-    .leftJoin(leads, and(eq(leads.gymId, members.gymId), eq(leads.memberId, members.id)))
-    .where(and(eq(members.gymId, gymId), inArray(members.id, ids)))
-    // A stable order, so a message that is retried reads the same.
-    .orderBy(asc(members.createdAt), asc(members.id)) : [];
-  const chosen = new Map<string, { language: string; order: number }>();
-  people.forEach((person, order) => {
-    const language = person.language ?? person.leadLanguage;
-    if (language && !chosen.has(person.id)) chosen.set(person.id, { language, order });
-  });
-  const own = readers.map(reader => (reader.memberIds ?? []).flatMap(id => chosen.get(id) ?? [])
-    .sort((a, b) => a.order - b.order)[0]?.language);
-  const homes = [...new Set(readers.flatMap((reader, index) => own[index] ? [] : reader.householdIds ?? []))];
-  const recipients = await householdRecipients(tx, gymId, homes);
+  const languages = await readReaderLanguages(tx, gymId, readers);
   const gym = known ?? await readGymLocale(tx, gymId);
-  return readers.map((reader, index) => personLocale(own[index]
-    ?? [...(reader.householdIds ?? [])].sort().map(id => recipients.get(id)?.language).find(Boolean), gym));
+  return languages.map(language => personLocale(language, gym));
 }
 
 /** One message's locale, by the rules of `readReaderLocales`. */

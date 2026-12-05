@@ -50,7 +50,7 @@ export interface BillingAlertsOptions {
   settings: GymSettingsAccessor;
   accounts: Pick<AccountService, 'staffEmails'>;
   /** Runtime supplies the gym SMTP transport or demo outbox and its trusted canonical origin. */
-  prepare(gymId: string): Promise<{ email: Email; origin: string; gymName?: string; locale?: string; t?: Translator }>;
+  prepare(gymId: string): Promise<{ email: Email; origin: string; gymName?: string; t?: Translator }>;
   sms?: CardExpirySms;
 }
 
@@ -187,7 +187,7 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
           return;
         }
         const { card, email, locale } = candidate;
-        message = { to: recipient(email), ...await withLocale(locale, () => renderBillingAlert({ ...prepared, kind: 'cardExpiry',
+        message = { to: recipient(email), ...await withLocale(locale, () => renderBillingAlert({ gymName: prepared.gymName, kind: 'cardExpiry',
           timezone: gym.timezone, dueOn: work.cycle, expiryMonth: card.expiryMonth!, expiryYear: card.expiryYear!,
           url: new URL(`/l/${created.token}`, origin).href }, prepared.t)) };
       } catch (error) {
@@ -219,7 +219,7 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       const staff = [...new Set((await options.accounts.staffEmails(gymId, refundOwedRoles)).map(recipient))];
       if (!staff.length) throw new Error('No staff email configured for refund alerts');
       const prepared = await options.prepare(gymId);
-      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ ...prepared, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
+      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ gymName: prepared.gymName, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
         student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt, amountCents: owed.amountCents, currency: owed.currency,
         url: new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href }, prepared.t));
       await sendToStaff(gymId, privateRefundOwedKey(work.bookingId), work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, staff, message);
@@ -231,7 +231,7 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       const owners = [...new Set((await options.accounts.staffEmails(gymId, ['owner'])).map(recipient))];
       if (!owners.length) throw new Error('No owner email configured for dispute alerts');
       const prepared = await options.prepare(gymId);
-      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ ...prepared, kind: 'dispute',
+      const message = await withLocale(await staffLocale(gymId), () => renderBillingAlert({ gymName: prepared.gymName, kind: 'dispute',
         timezone: gym.timezone, number: invoice.number ?? invoice.id, disputeId: work.disputeId, status: invoice.disputeStatus ?? 'unknown',
         url: new URL('/admin/billing/invoices/' + invoice.id, trustedBillingOrigin(prepared.origin)).href }, prepared.t));
       await sendToStaff(gymId, disputeKey(work.disputeId), work.kind, invoice.id, { disputeId: work.disputeId }, prepared.email, owners, message);

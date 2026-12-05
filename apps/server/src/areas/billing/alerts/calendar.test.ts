@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { localDate } from '@plaingym/shared/time';
 import { needsCardExpiryAlert } from './index.js';
 import { renderBillingAlert } from '../../../emails/billing/alerts.js';
+import { personLocale, withLocale } from '../../../core/language.js';
 
 describe('card-expiry calendar dates', () => {
   it.each([
@@ -46,9 +47,10 @@ describe('card-expiry calendar dates', () => {
     expect(message.html).toContain('href="https://gym.test/l/token"');
     expect(message.text).toContain('Update your card');
   });
-  it('uses the supplied display locale for calendar dates', async () => {
-    const message = await renderBillingAlert({ kind: 'cardExpiry', expiryMonth: 11, expiryYear: 2026,
-      dueOn: '2026-12-01', timezone: 'Asia/Tokyo', gymName: 'Riverside Gym', locale: 'en-GB', url: 'https://gym.test/l/token' });
+  it('writes calendar dates in the recipient’s formats', async () => {
+    const message = await withLocale(personLocale(null, { language: 'en', region: 'GB' }), () => renderBillingAlert({
+      kind: 'cardExpiry', expiryMonth: 11, expiryYear: 2026,
+      dueOn: '2026-12-01', timezone: 'Asia/Tokyo', gymName: 'Riverside Gym', url: 'https://gym.test/l/token' }));
     expect(message.text).toContain('1 December 2026');
   });
 });

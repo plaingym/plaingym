@@ -18,7 +18,8 @@ import { createBookingJobs } from './bookings.jobs.js';
 const db = useTestDatabase(), factory = createFactories(db);
 const startsAt = new Date('2026-11-11T00:30:00Z'), timezone = 'America/New_York';
 
-interface Person { language: string | null; ownContact?: boolean }
+/** `lead`: the language the member's lead chose on a public form. */
+interface Person { language: string | null; ownContact?: boolean; lead?: string }
 /** A one-place class booked by the first member, with the second waiting. */
 async function fixture(gym: { language: string; region: string | null }, people: [Person, Person]) {
   const gymId = uuidv7(), clock = new TestClock('2026-11-10T12:00:00Z');
@@ -39,6 +40,7 @@ async function fixture(gym: { language: string; region: string | null }, people:
     if (!own) await factory('members', gymId, { householdId: home.id, firstName: 'Ana', email, language: person.language, status: 'active' });
     const member = await factory('members', gymId, { householdId: home.id, firstName: 'Mia', lastName: 'Rivera', status: 'active',
       ...(own ? { email, language: person.language, ...contact } : { email: null, language: null }) });
+    if (person.lead) await factory('leads', gymId, { memberId: member.id, language: person.lead });
     const { booking } = await service.book(actor, { memberId: member.id, sessionId: session.id, allowWaitlist: true });
     members.push({ id: member.id, email, phone, bookingId: booking.id });
   }
@@ -93,6 +95,17 @@ describe('booking notice language', () => {
     const promotion = f.promoted();
     expect(promotion.mail.subject).toBe('Your place in Evening practice is confirmed');
     expect(promotion.text.body).toContain('is confirmed for Mia Rivera.');
+  });
+
+  it('writes in the language a member’s lead chose when the member has none of their own', async () => {
+    const f = await fixture({ language: 'en', region: null }, [{ language: null, lead: 'pt-BR' }, { language: null, lead: 'pt-BR' }]);
+    await f.cancelFirst();
+    const { mail, text } = f.cancelled();
+    expect(mail.subject).toBe('Reserva cancelada: Evening practice');
+    expect(text.body).toContain('A academia cancelou a reserva ou vaga na lista de espera de Mia Rivera');
+    const promotion = f.promoted();
+    expect(promotion.mail.subject).toBe('Sua vaga em Evening practice está confirmada');
+    expect(promotion.text.body).toContain('está confirmada para Mia Rivera.');
   });
 
   it('follows the gym for a reader with no language of their own', async () => {

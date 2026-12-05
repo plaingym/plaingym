@@ -71,17 +71,26 @@ check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps the choice 
 with the sign-in page's switcher at the member's first portal read when none is saved. Each change
 writes `member.language_changed` with the old and new tag (`gym` for null) and
 `changeSource` (`staff`, `portal` or `sign_in`); an unchanged value writes none.
-`householdRecipient` (`household-recipient.ts`) reports the reader's `language` with
-the address: the named member's, else that of a member whose own address is the
-household's, else null; a member without one counts with the language their lead chose
-on a public form. `reader-language.ts` picks whose language a message to an address or
-phone shared by members is written in (`readReaderLocales`: the members who own it,
-oldest first, else the households' email reader, else the gym's). A message that
+A member's language, for a message to them, is their own, else the one their lead
+chose on a public form. Where several members share one email address or phone,
+`addressLanguage` (`household-recipient.ts`) is the one rule every household notice
+follows: the household's payer (a member a payer login is linked to) decides when at
+that address, with their language or else the gym's; when no payer is there, a
+language is used only if every member at the address has it, else the gym's. It reads
+only the household's own members. `householdRecipient` reports the reader's
+`language` with the address: the named member's, else the choice among the members
+whose own address is the household's, else null. `householdLanguage` gives billing
+notices and signed links the same choice (a billing text takes the first of the
+members whose own phone it is with a language, in its member order, first).
+`reader-language.ts` picks whose language a message to an address or phone shared
+by members is written in (`readReaderLocales`: the choice among the members who own
+it when one of them has a language, else the households' email reader, else the
+gym's); booking promotions and staff cancellations read it too. A message that
 follows its reader's language renders under
 `withLocale(personLocale(language, gym), ...)` (`core/language.ts`); each area's
 messages do so as they are translated, and until then they read in English. The portal
-invitation email follows the member it names, else (when it names none) a household
-member whose own address it is; when neither chose a language, the gym's.
+invitation email follows the member it names, else (when it names none) the choice
+among the household members whose own address it is; when none applies, the gym's.
 
 `sms-recipients.ts` owns notice recipient selection. Call `householdNoticePhones`
 or `memberNoticePhones` inside a gym transaction. Results group by `phoneE164`;

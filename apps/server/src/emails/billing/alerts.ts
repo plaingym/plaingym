@@ -16,16 +16,16 @@ type AlertContent = { kind: 'cardExpiry'; dueOn: string; expiryMonth: number; ex
   | { kind: 'privateRefundOwed'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
     amountCents: number; currency: string };
 export function renderBillingAlert(input: AlertContent & {
-  url: string; timezone: string; gymName?: string; locale?: string;
+  url: string; timezone: string; gymName?: string | undefined;
 }, translator?: Translator) {
-  // Rendered in the current locale (the caller's `withLocale`): another language reads its own catalog; in English the
-  // runtime's translator comes first, as before. `input.locale`, when given, overrides the formats.
+  // Rendered in the current locale (the caller's `withLocale`), formats included: another language reads its own
+  // catalog; in English the runtime's translator comes first, as before.
   const t: Translator = (key, replacements) => {
     if (currentLanguage() !== englishLanguage) return inLanguage(key, replacements);
     const translated = translator?.(key, replacements);
     return translated && translated !== key ? translated : fallback(key, replacements);
   };
-  const language = input.locale ?? currentFormattingLocale();
+  const language = currentFormattingLocale();
   const values = input.kind === 'cardExpiry' ? {
     dueOn: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeZone: input.timezone })
       .format(zonedInstant(input.dueOn, '12:00', input.timezone, { gap: 'shift' })!),
@@ -39,7 +39,7 @@ export function renderBillingAlert(input: AlertContent & {
   };
   const subjectKey = `billing/alerts:${input.kind}Subject`;
   return renderEmail({ gymName: input.gymName?.trim() || t('billing/alerts:gymNameFallback'),
-    language: input.locale ?? currentLanguage(), t,
+    language: currentLanguage(), t,
     subjectKey, subjectValues: values, footerKey: 'billing/alerts:footer',
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),

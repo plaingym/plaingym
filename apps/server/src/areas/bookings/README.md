@@ -130,9 +130,9 @@ before the audit committed. The sent audit is written under the booking's row
 lock, once per booking, and not for a booking deleted during the send. Only a
 definite non-send is retried.
 Every promotion and cancellation notice, email and text, is written in its
-reader's language, else the gym's: the member's own language at their own email
-or consenting phone, otherwise that of whoever reads for the household
-(`householdRecipients`). It runs under `withLocale`, so dates and times follow
+reader's language, else the gym's: the member's own language (else the one their
+lead chose) at their own email or consenting phone, otherwise that of whoever reads
+for the household (`readReaderLanguages`, `areas/members/reader-language.ts`). It runs under `withLocale`, so dates and times follow
 the language with the gym's country; English with no country keeps `YYYY-MM-DD`
 dates (`emails/bookings/when.ts`). A booking refusal's message follows the
 request's language.

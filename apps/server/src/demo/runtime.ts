@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forSystem, gyms } from '@plaingym/db';
 import { clock as defaultClock } from '../core/clock.js';
-import { createContextTranslator } from '../core/language.js';
+import { createContextTranslator, withLocale } from '../core/language.js';
 import { sourceUrl } from '../core/source-link.js';
 import { tenancyMode } from '../core/tenancy.js';
 import type { ClientIpOptions } from '../core/rate-limit.js';
 import { decryptSecret, parseEncryptionKey } from '../core/secrets.js';
 import { authConfig } from '../infra/auth/config.js';
+import { createSignInRecipientReader } from '../infra/auth/recipient-locale.js';
 import { OutboxEmail } from '../infra/email/outbox.js';
 import { createGymDeleteService } from '../areas/settings/gym-delete.js';
 import { configureGymDeletion } from '../areas/settings/gym-delete.routes.js';
@@ -53,11 +54,13 @@ export async function createDemoRuntime(options: {
   configureDemoRoutes(service, { pool, installOrigin: options.installOrigin, sourceUrl: sourceUrl(env.SOURCE_URL),
     ...(options.clientIp ? { clientIp: options.clientIp } : {}) });
   configureGymDeletion(deletion);
-  const t = createContextTranslator();
+  const t = createContextTranslator(), recipientFor = createSignInRecipientReader();
   const emailFor = (gymId: string) => new OutboxEmail(gymId, defaultClock);
   return { service, pool, guard: demoRequestGuard(pool), payments, joinTestCardHint: joinTestCardHint(service, t), registerCleanup: (queue: Parameters<typeof registerDemoCleanup>[0]) => registerDemoCleanup(queue, { config, service, pool, clock: defaultClock }), authConfig: authentication, emailFor, skipSetup: true as const,
+    // Written in the recipient's language, as every sign-in link is.
     async sendMagicLink(input: { email: string; url: string; gymId: string }) {
-      const rendered = await renderDemoLogin(input.url, t);
+      const recipient = await recipientFor(input.gymId, input.email);
+      const rendered = await withLocale(recipient.locale, () => renderDemoLogin(input.url, t));
       await emailFor(input.gymId).sendEmail({ to: input.email, ...rendered });
     },
   };

@@ -18,8 +18,8 @@ import { readReaderLocale } from './reader-language.js';
 
 const t = createContextTranslator();
 /**
- * The invitation's language: that of the member it names, else (when it names none) that of a household member whose own
- * address it is; when neither chose one, the gym's.
+ * The invitation's language: that of the member it names, else (when it names none) the choice among the household
+ * members whose own address it is (`readReaderLocale`); when none applies, the gym's.
  */
 async function inviteeLocale(tx: Transaction, gymId: string, householdId: string, memberId: string | null | undefined, address: string) {
   const people = memberId ? [] : await tx.select({ id: members.id, email: members.email }).from(members)

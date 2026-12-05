@@ -42,6 +42,7 @@ import { createPortalConfirmationWidgetProvider } from '../../areas/members/hous
 import { createAccountService } from '../../infra/auth/accounts.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
+import { createSignInRecipientReader } from '../../infra/auth/recipient-locale.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { FakeEmail } from '../../infra/email/index.js';
@@ -52,7 +53,7 @@ import { joinBodyBytes, joinFieldProblems } from './join.service.js';
 import { joinCookie } from './join.continuation.js';
 import { createJoinCleanup } from './join.cleanup.js';
 import { jobs as joinJobs, joinSignInJob } from './join.jobs.js';
-import { createLanguageMiddleware, createOwnLanguageReader, currentLanguage } from '../../core/language.js';
+import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
 import portugueseJoin from '../../../../../locales/pt-BR/public/join.json' with { type: 'json' };
 
 const db = useTestDatabase(), factory = createFactories(db), png = demoSignaturePng(), pngBase64 = png.toString('base64');
@@ -89,10 +90,11 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
   const waivers = createWaiversService({ scope: db.forGym, clock, uploadsFor, documentDelivery, ...waiverOptions });
   const checkout = createSignedLinkCheckout({ scope: db.forGym, clock, paymentsFor, originFor: async () => origin });
   const config = mode === 'password' ? passwordConfig : emailConfig, mail = new FakeEmail(), sent: Parameters<PortalLoginLinkSender>[0][] = [];
-  // The language each sign-in link is written in: the one current when it is sent.
-  const sentIn: string[] = [];
+  // The language each sign-in link is written in: the sign-in sender's reading of its recipient, as the runtime's does.
+  const sentIn: string[] = [], recipientFor = createSignInRecipientReader(() => db.system.db);
   const invitations = createPortalInvitationService({ config, database: () => db.system.db, scope: db.forGym, householdScope: db.forHousehold,
-    smtpConfigured: async () => mode === 'email', mailer: async () => mail, loginLink: async input => { sent.push(input); sentIn.push(currentLanguage()); } });
+    smtpConfigured: async () => mode === 'email', mailer: async () => mail,
+    loginLink: async input => { sent.push(input); sentIn.push((await recipientFor(input.gymId, input.email)).locale.language); } });
   const accounts = createAccountService(config, () => db.system.db);
   const settings = createGymSettingsAccessor({ scope: db.forGym, clock }), lifecycle = createMembershipService({ scope: db.forGym, clock, settings });
   const assigned = vi.fn(async (_scope: typeof db.forGym, _membership: Awaited<ReturnType<typeof lifecycle.assign>>) => {});

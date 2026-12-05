@@ -40,9 +40,7 @@ import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createInvoiceTransitions } from '../../areas/billing/transitions/index.js';
 import { joinAdmissionExpired } from './join.expiry.js';
 import { liveDiscounts, priceDiscount, resolveDiscount, takeDiscountCycle, takeDiscountUses, type ResolvedDiscount } from '../../areas/billing/discounts/apply.js';
-import { withLocale } from '../../core/context-locale.js';
 import { createContextTranslator } from '../../core/language.js';
-import { recipientLocale } from '../../areas/links/recipient-locale.js';
 
 const t = createContextTranslator();
 /** Fixed same-origin return pages, never request values. Checkout and its reservation last an hour. */
@@ -382,13 +380,13 @@ export function createJoinService(options: JoinOptions) {
         .where(and(eq(invoices.id, record.invoiceId), eq(invoices.householdId, householdId)));
       if (!bill || await completedStatus(tx, householdId, record, bill) !== 'active') return 'not_active' as const;
       if (password) { await requestPortalConfirmation(tx, gymId, householdId, clock); return 'password_mode' as const; }
-      return { email: home.email, name: home.name, locale: await recipientLocale(tx, gymId, householdId) };
+      return { email: home.email, name: home.name };
     });
     if (password) return skipped('password_mode');
     if (typeof found === 'string') return skipped(found);
     const invitation = await invite(gymId, householdId, found.email, found.name);
-    // The sign-in email is the new member's welcome: it is written in their language.
-    if (invitation.status === 'invited') await withLocale(found.locale, () => options.invitations.accept(gymId, { token: invitation.token }, clock));
+    // The sign-in email is the new member's welcome: its sender writes it in their language.
+    if (invitation.status === 'invited') await options.invitations.accept(gymId, { token: invitation.token }, clock);
     if (invitation.status === 'refused') logWarn('public.join.sign_in_refused', { gymId, householdId });
   }
   /** Every passwordless sign-in leaves the request through this job, so a staff and an ordinary address answer after the same work. */
