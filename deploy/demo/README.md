@@ -45,7 +45,8 @@ refuse a smaller cap and print the numbers. `bjj,judo,karate` with the defaults 
 checks the ids' form; the app refuses an id it has no flavour for and lists the ones it has. The
 default flavour's showcase is `showcase.<domain>` and each other flavour's `showcase-<id>.<domain>`,
 both covered by the wildcard certificate. A flavour removed from the list has its pool and showcase
-retired at the next refill; copies already handed out stay until they expire. Failed or interrupted seeds are discarded and replaced with fresh
+retired at the next refill (a showcase on `showcase.<domain>` serves until the new default's takes that
+address); copies already handed out stay until they expire. Failed or interrupted seeds are discarded and replaced with fresh
 gyms; Stripe test rate limits back off before failing a seed. Cleanup checks every
 five minutes and logs individual failures while continuing with other gyms.
 Background discovery polls do not extend a private copy's idle lifetime.

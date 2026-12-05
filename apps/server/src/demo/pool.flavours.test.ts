@@ -5,6 +5,7 @@ import { gyms, gymDomains } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createGymDeleteService } from '../areas/settings/gym-delete.js';
 import { TestClock } from '../core/clock.js';
+import { PostgresJobs } from '../infra/jobs/postgres.js';
 import { createDemoService } from './service.js';
 import { createDemoPool } from './pool.js';
 import { sandboxFlavourId, sandboxSettings, type DemoConfig } from './config.js';
@@ -152,6 +153,94 @@ it('moves the showcases to their new hosts when the default flavour changes, nev
   expect((await rows()).filter(gym => kindOf(gym) === 'showcase')).toHaveLength(2);
 });
 
+/** Holds a job lease on the gym until released, as work running beneath it would. */
+async function holdGymJob(clock: TestClock, gymId: string) {
+  const queue = new PostgresJobs({ database: { forGym: db.forGym, forSystem: db.forSystem }, clock });
+  const started = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
+  queue.handle('pool.hold', async () => { started.resolve(); await held.promise; });
+  await queue.enqueue('pool.hold', {}, { gymId, timezone: 'UTC' });
+  const running = queue.runNext(); await started.promise;
+  return async () => { held.resolve(); await running; };
+}
+/** Rewrites the flavour a sandbox stores. */
+const storeFlavour = (gymId: string, flavour: string) => db.forGym(gymId, async tx => {
+  const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId));
+  await tx.update(gyms).set({ settings: { ...gym!.settings as object, demo: { ...sandboxSettings(gym!.settings)!, flavour } } }).where(eq(gyms.id, gymId));
+});
+
+it('carries on with the other flavours while a ready ticket waits behind a busy older one', async () => {
+  const f = fixture(), tickets: string[] = [];
+  for (const flavour of ['bjj', 'bjj', 'judo']) {
+    const result = await f.pool.request({ flavour });
+    if (!('pending' in result)) throw new Error('Expected a ticket');
+    tickets.push(result.ticket);
+    f.clock.advance(1);
+  }
+  const [older, newer, judo] = tickets as [string, string, string];
+  const [olderGym, newerGym] = (await rows()).filter(gym => flavourOf(gym) === 'bjj')
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  await f.service.prepare(newerGym!.id);
+  const release = await holdGymJob(f.clock, olderGym!.id);
+  try {
+    await f.pool.refill();
+    expect(await f.pool.progress(judo)).toMatchObject({ flavour: 'judo' });
+    // The jiu-jitsu line stands as it was, and nothing of that flavour was added beside it.
+    expect(await f.pool.progress(older)).toMatchObject({ pending: true, position: 1 });
+    expect(await f.pool.progress(newer)).toMatchObject({ pending: true, position: 2 });
+    expect(await summary()).toEqual(['pool:judo:true', 'private:judo:true', 'queued:bjj:false', 'queued:bjj:true', 'showcase:judo:true']);
+  } finally { await release(); }
+  await f.pool.refill();
+  expect(await f.pool.progress(older)).toMatchObject({ gymId: olderGym!.id });
+  expect(await f.pool.progress(newer)).toMatchObject({ gymId: newerGym!.id });
+  expect([...(await f.pool.showcases()).keys()].sort()).toEqual(['bjj', 'judo']);
+});
+
+it('does not fail the refill, or seed the gym, when retiring a gym of a flavour no code knows fails', async () => {
+  const f = fixture(['bjj']);
+  const gone = await f.service.reserve('pool');
+  await storeFlavour(gone.gymId, 'gone');
+  const scope: typeof db.forGym = (gymId, fn) => gymId === gone.gymId ? Promise.reject(new Error('Database unavailable')) : db.forGym(gymId, fn);
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
+  await pool.refill();
+  expect(await summary()).toEqual(['pool:bjj:true', 'pool:gone:false', 'showcase:bjj:true']);
+  expect(f.seed.mock.calls.some(([context]) => context.gymId === gone.gymId)).toBe(false);
+});
+
+it('keeps the default host served by the old default\'s showcase until the new default\'s takes it', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const old = (await showcaseHosts())['showcase.demo.example.test']!;
+  // The judo pool's gym goes to a visitor, so the new default has to seed one for the host.
+  await f.pool.request({ flavour: 'judo' });
+  const only = f.makePool({ flavours: ['judo'] });
+  f.seed.mockRejectedValueOnce(new Error('Interrupted seed'));
+  await expect(only.refill()).rejects.toThrow('Interrupted seed');
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, flavour: 'bjj', kind: 'showcase' });
+  await expect(f.service.live(old.gymId)).resolves.toMatchObject({ flavour: 'bjj' });
+  // It stays readable, but is never offered as the judo showcase.
+  expect([...(await only.showcases()).keys()]).toEqual([]);
+  await only.refill();
+  const hosts = await showcaseHosts();
+  expect(Object.keys(hosts)).toEqual(['showcase.demo.example.test']);
+  expect(hosts['showcase.demo.example.test']).toMatchObject({ flavour: 'judo', kind: 'showcase' });
+  expect([...(await only.showcases()).keys()]).toEqual(['judo']);
+  expect(await summary()).toEqual(['pool:judo:true', 'private:judo:true', 'showcase:judo:true']);
+});
+
+it('leaves a leftover showcase on the default host while a job holds it', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const old = (await showcaseHosts())['showcase.demo.example.test']!;
+  const only = f.makePool({ flavours: ['judo'] });
+  const release = await holdGymJob(f.clock, old.gymId);
+  try {
+    await only.refill();
+    expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, kind: 'showcase' });
+  } finally { await release(); }
+  await only.refill();
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ flavour: 'judo', kind: 'showcase' });
+});
+
 it('retires the pool and showcase of a flavour the install stops running, and a gym of a flavour no code knows', async () => {
   const f = fixture();
   await f.pool.refill();
@@ -160,10 +249,7 @@ it('retires the pool and showcase of a flavour the install stops running, and a 
   if ('pending' in judo) throw new Error('Expected a ready copy');
   // A pool gym whose stored flavour no code knows any more (its file was removed).
   const gone = await f.service.reserve('pool');
-  await db.forGym(gone.gymId, async tx => {
-    const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gone.gymId));
-    await tx.update(gyms).set({ settings: { ...gym!.settings as object, demo: { ...sandboxSettings(gym!.settings)!, flavour: 'gone' } } }).where(eq(gyms.id, gone.gymId));
-  });
+  await storeFlavour(gone.gymId, 'gone');
   const only = f.makePool({ flavours: ['bjj'] });
   await only.refill();
   const left = await rows();
