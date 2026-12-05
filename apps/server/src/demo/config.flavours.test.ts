@@ -37,7 +37,8 @@ it('reads the flavours in order, the first the default, each other with its own 
 });
 it('refuses an unknown, malformed or repeated flavour with the list of flavours', () => {
   for (const value of ['curling', 'bjj,curling', 'BJJ', 'bjj,', 'bjj judo'])
-    expect(() => demoBootCheck({ ...env, DEMO_FLAVOURS: value })).toThrow(/^Invalid DEMO_FLAVOURS: ".*" is not a demo flavour\. Flavours: bjj, fixture-rankless, judo/);
+    expect(() => demoBootCheck({ ...env, DEMO_FLAVOURS: value }))
+      .toThrow(/^Invalid DEMO_FLAVOURS: ".*" is not a demo flavour\. Flavours: bjj, fixture-rankless, (?:[a-z-]+, )*judo(?:, [a-z-]+)*$/);
   expect(() => demoBootCheck({ ...env, DEMO_FLAVOURS: 'bjj,judo,bjj' })).toThrow(/named twice/);
   for (const value of ['-1', '1.5', 'NaN']) expect(() => demoBootCheck({ ...env, DEMO_FLAVOURS: 'bjj,judo', DEMO_FLAVOUR_POOL_SIZE: value })).toThrow(/DEMO_FLAVOUR_POOL_SIZE/);
 });
