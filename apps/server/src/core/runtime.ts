@@ -476,7 +476,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
       }
       if (failures.length) throw failures[0];
     },
-    staffRecipients: (gymId) => accounts.staffEmails(gymId, ['owner', 'admin']) });
+    staffRecipients: (gymId) => accounts.staffRecipients(gymId, ['owner', 'admin']) });
   // Without a Stripe key the daily run holds no overdue invoice: every household pays at the gym.
   const runner = createChargeRunner({ settings, transitions: billing.transitions,
     jobs: queue, payments: requirePayments, clock, disputeAlerts: alerts,

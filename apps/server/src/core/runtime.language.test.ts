@@ -149,3 +149,25 @@ it('writes a sign-in link asked for with Português chosen in its reader\'s lang
   expect((await askForLink(chose('pt-BR'))).subject).toBe(portuguese);
   expect((await askForLink(chose('en'))).subject).toBe(portuguese);
 }, 90_000);
+
+it('sends a billing notice to each staff member in their own language through the runtime', async () => {
+  const gymId = app.sandbox.gymId;
+  await setLanguages({ language: 'en', languageSwitcher: true }, null);
+  // An admin who reads Portuguese, beside the sandbox's owner, who has no language saved.
+  const reader = `reader.${uuidv7()}@example.invalid`;
+  const user = await factory('authUser', gymId, { email: reader });
+  await factory('staffRoles', gymId, { userId: user.id, role: 'admin' });
+  await factory('staffProfiles', gymId, { userId: user.id, displayName: 'Reader', language: 'pt-BR' });
+  const home = await factory('households', gymId);
+  const invoice = await factory('invoices', gymId, { householdId: home.id, status: 'paid', number: 9101 });
+  const effectId = uuidv7();
+  await factory('auditEvents', gymId, { action: 'billing.transition.effect.created', targetType: 'invoice_effect',
+    targetId: effectId, after: { kind: 'staff_notice', invoiceId: invoice.id } });
+
+  await app.handlers.get('billing.transitions.effect')!({ effectId }, { gymId, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 });
+
+  const subjectTo = async (email: string) => (await database.forGym(gymId, tx => tx.select().from(emailOutbox)
+    .where(eq(emailOutbox.recipient, email)).orderBy(desc(emailOutbox.id)).limit(1)))[0]?.subject;
+  expect(await subjectTo(reader)).toBe('Pagamento em duplicidade na fatura 9101');
+  expect(await subjectTo(`owner.${gymId}@example.invalid`)).toBe('Duplicate payment for invoice 9101');
+}, 90_000);
