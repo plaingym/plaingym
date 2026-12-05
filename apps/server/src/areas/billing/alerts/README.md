@@ -9,6 +9,8 @@ The scan queues email only with member emails on and mail ready, under its exist
 member SMS on, under `billing.alert.sms.card_expiry:<paymentMethodId>:<cycle>`.
 Each channel can be enabled later in the window without the other spending its key.
 SMS needs no SMTP or deliverable email; owner dispute alerts keep their existing behavior.
+Card-expiry emails and texts render in the household's language, and dispute and refund-owed alerts in the gym's
+(`../payments.README.md`, Languages).
 
 Text recipients come from `householdNoticePhones`, preferring the household's
 consented billing phone over consented members at its billing email. Three children

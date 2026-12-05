@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatMinorUnits } from '@plaingym/shared/money';
-import { t } from '../../../lib/i18n.js';
+import { displayLocale, t } from '../../../lib/i18n.js';
 import { ApiError } from '../../../lib/api.js';
 
 export { amountInputPattern, amountInputStep, minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
@@ -16,8 +16,8 @@ export function decimalUnits(value: string, places: number) {
   if (units > 2_147_483_647n) throw new Error('Amount is too large');
   return Number(units);
 }
-/** An amount in `currency`'s minor units for display. */
-export const money = (value: number, currency: string) => formatMinorUnits(value, currency);
+/** An amount in `currency`'s minor units for display, in the page's formats (its language with the gym's country). */
+export const money = (value: number, currency: string) => formatMinorUnits(value, currency, displayLocale());
 export const revisionConflict = (error: unknown) => error instanceof ApiError && error.status === 409
   && error.reason.some(reason => reason === 'revision_conflict' || reason === 'membership_changed');
 export function saveError(error: unknown, creating = false) {

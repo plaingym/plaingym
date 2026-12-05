@@ -59,7 +59,8 @@ members get; it changes no membership. Two owner and admin routes (`plans.manage
   left the plan since the preview is skipped (`changed`). A household is never split. With
   `notify`, each household with a membership scheduled gets the price notice job
   (`billing.memberships.price_notice`, key `plan-price:<requestKey>:<householdId>`), enqueued in
-  that transaction, so it runs only after commit, once. The result lists the memberships scheduled
+  that transaction, so it runs only after commit, once; it renders in the household's language
+  (`payments.README.md`, Languages). The result lists the memberships scheduled
   and skipped, the reachable households with a notice queued, and separate counts for households
   whose payer has no valid address, was erased or is suppressed (opted out of email or undeliverable).
   Unreachable households still get a job, which skips them; they never count as notified. The first run

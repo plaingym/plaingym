@@ -1,0 +1,17 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "cardExpirySubject": "Atualize seu cartão antes do próximo pagamento",
+  "cardExpiryBody": "Seu cartão principal vence em {expiry}, antes da sua próxima data de cobrança em {dueOn}. Atualize seu cartão pelo link seguro abaixo.",
+  "cardExpiryButton": "Atualizar seu cartão",
+  "disputeSubject": "Contestação de pagamento da fatura {number}",
+  "disputeBody": "Uma contestação de pagamento ({disputeId}) foi registrada para a fatura {number}. Situação atual: {status}. Revise o painel da sua academia pelo link abaixo.",
+  "disputeButton": "Revisar contestação de pagamento",
+  "privateRefundOwedSubject": "Dinheiro ou cheque a devolver por uma aula particular cancelada",
+  "privateRefundOwedBody": "A aula particular de {student}, {lessonType} em {when}, foi cancelada e o pagamento dela será devolvido. {amount} foi pago em dinheiro, cheque ou outra forma fora da processadora de cartão, então nada foi reembolsado automaticamente: devolva o valor e depois registre o reembolso na fatura {number}.",
+  "privateRefundOwedButton": "Abrir a fatura",
+  "privateRefundOwedStudentFallback": "um aluno",
+  "gymNameFallback": "Sua academia",
+  "footer": "Este aviso de cobrança foi enviado pela sua academia.",
+  "disputesTitle": "Contestações de pagamento abertas",
+  "checkoutDebitsTitle": "Pagamentos bancários para conferir no Stripe"
+}

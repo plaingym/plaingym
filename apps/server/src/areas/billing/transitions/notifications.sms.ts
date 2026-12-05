@@ -12,6 +12,8 @@ import { createSignedLinksIn, revokeSignedLinkIn } from '../../links/service.js'
 import { householdNoticePhones, type SmsRecipientGroup } from '../../members/sms-recipients.js';
 import type { SmsResolver } from '../../settings/sms.js';
 import { bankFailureMessage, billingTranslator, trustedBillingOrigin, type TransitionNotice } from './notifications.js';
+import { withLocale } from '../../../core/language.js';
+import { householdLocaleIn } from '../recipient-locale.js';
 
 export interface BillingSmsOptions {
   scope?: typeof forGym;
@@ -107,7 +109,11 @@ export function createBillingSmsSender(options: BillingSmsOptions) {
         };
         try {
           const prepared = await (preparation ??= options.prepare(gymId)), origin = trustedBillingOrigin(prepared.origin);
-          const body = notice.body(billingTranslator(prepared.t), pending.created.map(item => new URL(`/l/${item.token}`, origin).href), prepared.locale);
+          // In the language of the member whose own phone this is (else the household's billing address, else the gym's).
+          // `memberIds` lists every member the text covers, so only the consenting phone holders choose the language.
+          const locale = await scope(gymId, tx => householdLocaleIn(tx, gymId, householdId, group.consentMemberIds));
+          const body = withLocale(locale, () => notice.body(billingTranslator(prepared.t),
+            pending.created.map(item => new URL(`/l/${item.token}`, origin).href), locale.formattingLocale));
           // The covered members are taken from this final check: one erased since selection would refuse the household's text.
           const latest = await scope(gymId, current);
           if (!latest) {
@@ -169,8 +175,8 @@ export function createTransitionSmsNotifications(options: BillingSmsOptions) {
         const fields = { householdId: invoice.householdId, expiresAt: new Date(clock.now().getTime() + 21 * 86400_000).toISOString() };
         return [{ ...fields, purpose: 'pay_invoice', invoiceId: invoice.id }, { ...fields, purpose: 'update_card' }];
       },
-      body: (t, urls) => t(`billing/sms:${notice.bankCode ? bankFailureMessage(notice.bankCode) : manual ? 'manual' : kind}`, { number: invoice.number ?? invoice.id,
-        amount: formatMinorUnits(notice.payment?.invoiceId === invoice.id ? notice.payment.amountCents : invoice.amountCents, invoice.currency),
+      body: (t, urls, locale) => t(`billing/sms:${notice.bankCode ? bankFailureMessage(notice.bankCode) : manual ? 'manual' : kind}`, { number: invoice.number ?? invoice.id,
+        amount: formatMinorUnits(notice.payment?.invoiceId === invoice.id ? notice.payment.amountCents : invoice.amountCents, invoice.currency, locale),
         payUrl: urls[0] ?? '', updateUrl: urls[1] ?? '' }),
     });
   }

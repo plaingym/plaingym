@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AppliedMembershipDiscount, Discount } from '@plaingym/shared/contracts';
-import { formatMinorUnits } from '@plaingym/shared/money';
 import { ApiError } from '../../../lib/api.js';
 import { t } from '../../../lib/i18n.js';
+import { formatCount } from '../../../lib/count.js';
 import { basisPointsToPercent } from './percent.js';
-import { revisionConflict } from '../catalog/format.js';
+import { money, revisionConflict } from '../catalog/format.js';
 export { revisionConflict } from '../catalog/format.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('billing/discount-screens:' + key, values);
@@ -25,8 +25,9 @@ export function failure(error: unknown) {
 }
 export function benefit(row: Pick<Discount | AppliedMembershipDiscount, 'percentBasisPoints' | 'amountCents' | 'currency' | 'waivesSignupFee'>) {
   const parts = [];
-  if (row.percentBasisPoints !== null) parts.push(text('percentOff', { percent: basisPointsToPercent(row.percentBasisPoints) }));
-  if (row.amountCents !== null) parts.push(text('amountOff', { amount: formatMinorUnits(row.amountCents, row.currency) }));
+  // The exact decimal percentage, shown in the page's formats (12.5 or 12,5).
+  if (row.percentBasisPoints !== null) parts.push(text('percentOff', { percent: formatCount(Number(basisPointsToPercent(row.percentBasisPoints))) }));
+  if (row.amountCents !== null) parts.push(text('amountOff', { amount: money(row.amountCents, row.currency) }));
   if (row.waivesSignupFee) parts.push(text('signupWaived'));
   return parts.join(' · ');
 }

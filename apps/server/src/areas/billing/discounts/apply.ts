@@ -3,16 +3,17 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Reviewed parameterized lower(code) equality on gym-scoped discounts; no system-table access.
 import { sql } from 'drizzle-orm';
 import { discounts, discountPlans, membershipDiscounts, uuidv7, assertRevised, revisionGuard, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { appliedMembershipDiscountSchema, membershipDiscountSelectionSchema,
   type AppliedMembershipDiscount, type MembershipDiscountSelection } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../../core/interfaces/common.js';
+import { createContextTranslator } from '../../../core/language.js';
 import type { MembershipDiscount } from '../invoicing/index.js';
 import { catalogAudit } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/discounts.json' with { type: 'json' };
 
-const t = createTranslator({ 'billing/discounts': messages });
+const t = createContextTranslator({ 'billing/discounts': messages });
 export function refuseMembership(reason: 'membership_changed' | 'membership_cancelled' | 'membership_erased' | 'membership_fee_only' | 'membership_no_discount'): never {
   throw new AppError('conflict', t('billing/discounts:' + reason), { reason: [reason] });
 }

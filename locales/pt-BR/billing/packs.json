@@ -1,0 +1,11 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Pacotes de aulas",
+  "notFound": "Pacote de aulas não encontrado",
+  "inactive": "O pacote de aulas está inativo",
+  "taxNotFound": "Alíquota não encontrada",
+  "taxInactive": "A alíquota está inativa",
+  "currencyMismatch": "A moeda não corresponde à da academia",
+  "insufficientCredits": "O aluno não tem créditos utilizáveis suficientes",
+  "adjustmentReused": "Este ID de ajuste já foi usado para outro ajuste"
+}

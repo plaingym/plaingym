@@ -2,15 +2,16 @@
 import { and, asc, eq, exists, inArray } from 'drizzle-orm';
 import { forGym, discounts, discountPlans, membershipDiscounts, plans, databaseCode, revisionGuard, assertRevised,
   RevisionConflictError, uuidv7, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
+import { createContextTranslator } from '../../../core/language.js';
 import { lockGymCurrency } from '../../settings/gym-currency.js';
 import { catalogAudit, type CatalogOptions } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/discounts.json' with { type: 'json' };
 
-const t = createTranslator({ 'billing/discounts': messages });
+const t = createContextTranslator({ 'billing/discounts': messages });
 function missing<T>(row: T | undefined): T {
   if (!row) throw new AppError('not_found', t('billing/discounts:notFound'));
   return row;

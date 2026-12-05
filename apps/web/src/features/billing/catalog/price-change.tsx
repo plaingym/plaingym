@@ -9,8 +9,13 @@ import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { StackedItem, StackedList, TableContainer } from '../../../components/ui/table.js';
 import { ApiError } from '../../../lib/api.js';
+import { pageLanguage } from '../../../lib/i18n.js';
 import { applyPriceChange, PriceChangeError, previewPriceChange, type BillingClient } from './api.js';
 import { money, say, selectClass, text } from './format.js';
+
+/** The server's own words for its refusal in English; in another language, this screen's text for its kind. */
+const refusalText = (failure: PriceChangeError) => pageLanguage() === 'en' ? failure.message
+  : text(failure.code === 'not_found' ? 'pcNotFound' : 'pcInvalid');
 
 type Choice = 'new' | 'all' | 'chosen';
 export type PriceChangeState = { plan: Plan; input: Record<string, unknown> } & (
@@ -126,7 +131,7 @@ export function PriceChange(props: Props) {
       // Cancel is gone once the attempt started, so every error also offers the reload (a lasting failure must not trap staff).
       if (failure instanceof ApiError && failure.status === 409) {
         setConflict(true); setError(text(failure.reason.includes('request_reused') ? 'pcReused' : 'pcConflict'));
-      } else setError(failure instanceof PriceChangeError ? failure.message : text('error'));
+      } else setError(failure instanceof PriceChangeError ? refusalText(failure) : text('error'));
     } finally { setBusy(false); }
   }
   async function reloadPlan() {

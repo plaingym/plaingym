@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq } from 'drizzle-orm';
 import { forGym, classPacks, classPackTaxRates, revisionGuard, assertRevised, uuidv7, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
+import { createContextTranslator } from '../../../core/language.js';
 import { lockGymCurrency } from '../../settings/gym-currency.js';
 import { catalogAudit, catalogMissing, catalogTaxLinks, checkCatalogCurrency, validateTaxes as validateCatalogTaxes, type CatalogOptions } from '../catalog.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
-const t = createTranslator({ 'billing/packs': messages });
+const t = createContextTranslator({ 'billing/packs': messages });
 
 const missing = <T>(row: T | undefined): T => catalogMissing(row, t('billing/packs:notFound'));
 const present = ({ gymId: _gymId, createdAt, ...row }: typeof classPacks.$inferSelect, taxRateIds: readonly string[]) =>

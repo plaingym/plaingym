@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { classPacks, classPackSales, classPackTaxRates, forGym, households, members, uuidv7 } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { logError } from '../../../core/log.js';
+import { createContextTranslator } from '../../../core/language.js';
 import { notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../../core/interfaces/invoice-transitions.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
@@ -15,7 +16,7 @@ import { createInvoiceTransitions } from '../transitions/index.js';
 import { memberWriteScope } from '../../members/member-write.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 
-const t = createTranslator({ 'billing/packs': messages });
+const t = createContextTranslator({ 'billing/packs': messages });
 export interface PackSalesOptions extends CatalogSettingsOptions {
   /** Supply the runtime's publishing transitions to enqueue zero-sale credit effects immediately. */
   transitions?: Pick<InvoiceTransitions, 'settleZero'>;

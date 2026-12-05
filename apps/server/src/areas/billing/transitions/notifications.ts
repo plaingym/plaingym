@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forGym, type payments, type refunds } from '@plaingym/db';
-import { AppError, createTranslator, type Clock, type Translator } from '@plaingym/shared';
+import { AppError, createTranslator, englishLanguage, type Clock, type Translator } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { cardChargeIssue } from '@plaingym/shared/money';
@@ -11,6 +11,8 @@ import { releaseUndisclosed } from '../../../infra/email/deliveries.js';
 import { renderReceipt } from '../../../emails/billing/transitions.js';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { formatMoney } from '../../../core/money.js';
+import { createContextTranslator, currentLanguage, withLocale, type Locale } from '../../../core/language.js';
+import { gymNoticeLocaleIn, householdLocaleIn } from '../recipient-locale.js';
 import { createSignedLinksIn, createSignedLinksService } from '../../links/service.js';
 import { householdRecipient } from '../../members/household-recipient.js';
 
@@ -54,10 +56,14 @@ export interface TransitionNotifications {
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
   staffNotice(notice: StaffNotice): Promise<void>;
 }
-// English messages live in locales/en/billing/transitions.json.
+// English messages live in locales/en/billing/transitions.json, and each language's beside them.
 const defaultTranslator = createTranslator(locales.en ?? {});
+const languageTranslator = createContextTranslator();
+/** Renders in the current locale (`withLocale`): another language reads its own catalog, with English for what it
+ * lacks; in English, `translator` (the runtime's) comes first, as before. */
 export function billingTranslator(translator?: Translator): Translator {
   return (key, values) => {
+    if (currentLanguage() !== englishLanguage) return languageTranslator(key, values);
     const translated = translator?.(key, values);
     return translated && translated !== key ? translated : defaultTranslator(key, values);
   };
@@ -107,6 +113,9 @@ export function createTransitionNotifications(options: {
     // Cache the promise, including a failure, so one notice resolves SMTP at most once and settled notices need none.
     let preparation: Promise<Awaited<ReturnType<typeof options.prepare>>> | undefined;
     const prepare = () => preparation ??= options.prepare(gymId);
+    // Staff get one message in the gym's language; a household's notice follows the person at its billing address.
+    let reading: Promise<Locale> | undefined;
+    const locale = () => reading ??= scope(gymId, tx => staff ? gymNoticeLocaleIn(tx, gymId) : householdLocaleIn(tx, gymId, invoice.householdId));
     const context = { gymId, actor: { kind: 'system' as const } };
     const manualPayment = !notice.bankCode && (kind === 'action' || kind === 'failed') && !!cardChargeIssue(invoice.amountCents, invoice.currency);
     let failure: unknown;
@@ -139,24 +148,26 @@ export function createTransitionNotifications(options: {
             'Billing email cleanup failed');
         }
         try {
-          const payUrl = pending.created[0] ? new URL(`/l/${pending.created[0].token}`, origin).href : '';
-          const updateUrl = pending.created[1] ? new URL(`/l/${pending.created[1].token}`, origin).href : '';
-          const values = { number: invoice.number, amount: formatMoney(amountCents ?? notice.payment?.amountCents ?? invoice.amountCents, invoice.currency),
-            payUrl, updateUrl, credits: credits ?? 0 };
-          const message = notice.bankCode ? bankFailureMessage(notice.bankCode) : manualPayment ? 'manual' : kind;
-          const title = t(`billing/transitions:${message}Subject`, values);
-          const refundNote = kind === 'refundFailed' || kind === 'refundReversed';
-          const creditsNote = credits && refundNote ? '\n\n' + t('billing/transitions:creditsReversedNote', values) : '';
-          const privateNote = privateCredits && refundNote ? '\n\n' + t(!privateCredits.reinstated ? 'billing/transitions:privateCreditsReversedNote'
-            : privateCredits.expired ? 'billing/transitions:privateCreditsExpiredNote' : 'billing/transitions:privateCreditsReinstatedNote',
-          { credits: privateCredits.credits }) : '';
-          const text = t(`billing/transitions:${message}Body`, values) + creditsNote + privateNote;
+          const recipientLocale = await locale();
           // Render before the attempt starts, so a render failure still releases the key as a definite non-send.
-          let outgoing: EmailMessage;
-          if (kind === 'receipt') {
-            const gymName = prepared.gymName?.trim() || t('billing/transitions:receiptGymFallback');
-            outgoing = { to, ...await renderReceipt({ gymName, number: values.number, amount: values.amount }, t) };
-          } else {
+          const outgoing = await withLocale(recipientLocale, async (): Promise<EmailMessage> => {
+            const payUrl = pending.created[0] ? new URL(`/l/${pending.created[0].token}`, origin).href : '';
+            const updateUrl = pending.created[1] ? new URL(`/l/${pending.created[1].token}`, origin).href : '';
+            const values = { number: invoice.number, amount: formatMoney(amountCents ?? notice.payment?.amountCents ?? invoice.amountCents,
+              invoice.currency, recipientLocale.formattingLocale), payUrl, updateUrl, credits: credits ?? 0, count: credits ?? 0 };
+            const message = notice.bankCode ? bankFailureMessage(notice.bankCode) : manualPayment ? 'manual' : kind;
+            const title = t(`billing/transitions:${message}Subject`, values);
+            const refundNote = kind === 'refundFailed' || kind === 'refundReversed';
+            const creditsNote = credits && refundNote ? '\n\n' + t('billing/transitions:creditsReversedNote', values) : '';
+            const privateNote = privateCredits && refundNote ? '\n\n' + t(!privateCredits.reinstated ? 'billing/transitions:privateCreditsReversedNote'
+              : privateCredits.expired ? 'billing/transitions:privateCreditsExpiredNote' : 'billing/transitions:privateCreditsReinstatedNote',
+            { credits: privateCredits.credits, count: privateCredits.credits }) : '';
+            const text = t(`billing/transitions:${message}Body`, values) + creditsNote + privateNote;
+            if (kind === 'receipt') {
+              const gymName = prepared.gymName?.trim() || t('billing/transitions:receiptGymFallback');
+              return { to, ...await renderReceipt({ gymName, number: values.number, amount: values.amount,
+                language: recipientLocale.language }, t) };
+            }
             let html = escape(text).replaceAll('\n', '<br>');
             if (notice.bankCode) {
               for (const url of [payUrl, updateUrl].filter(Boolean)) {
@@ -164,8 +175,8 @@ export function createTransitionNotifications(options: {
                 html = html.replaceAll(href, `<a href="${href}" style="word-break:break-all">${href}</a>`);
               }
             }
-            outgoing = { to, subject: title, text, html: `<p>${html}</p>` };
-          }
+            return { to, subject: title, text, html: `<p>${html}</p>` };
+          });
           if (!staff && !(await options.settings.get(gymId)).memberEmailsEnabled) {
             await cleanup();
             return;

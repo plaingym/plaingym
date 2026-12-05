@@ -1,0 +1,10 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "bankFailed": "Seu pagamento bancário de {amount} da fatura {number} não foi concluído. Pague a fatura em {payUrl}.",
+  "bankUnusable": "Seu pagamento bancário de {amount} da fatura {number} não foi concluído. Adicione uma nova forma de pagamento em {updateUrl}.",
+  "receipt": "Pagamento de {amount} recebido para a fatura {number}. Obrigado.",
+  "failed": "O pagamento de {amount} da fatura {number} falhou. Pague: {payUrl}\nAtualize seu cartão: {updateUrl}",
+  "action": "Seu banco exige autenticação para a fatura {number} ({amount}). Conclua o pagamento: {payUrl}\nAtualize seu cartão: {updateUrl}",
+  "manual": "A fatura {number} de {amount} não pode ser paga com cartão. Fale com a academia para combinar um pagamento manual.",
+  "cardExpiry": "Seu cartão salvo vence antes do próximo pagamento em {dueOn}. Atualize seu cartão: {updateUrl}"
+}

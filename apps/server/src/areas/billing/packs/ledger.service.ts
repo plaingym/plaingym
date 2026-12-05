@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { classCreditEntries, classPackSales, databaseCode, forGym, invoices, uuidv7, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator } from '@plaingym/shared';
+import { AppError } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { notFound, type MutationContext } from '../../../core/interfaces/common.js';
+import { createContextTranslator } from '../../../core/language.js';
 import type { CatalogOptions } from '../catalog.js';
 import { audit } from '../transitions/store.js';
 import { creditBalance, drawCredits, lockMemberCredits, remainingLots, usableCreditLots, type CreditEntry } from './ledger.js';
@@ -12,7 +13,7 @@ import { lockAdjustment } from './ledger.store.js';
 import { promoteWaitlistForMember } from '../../bookings/bookings.js';
 import messages from '../../../../../../locales/en/billing/packs.json' with { type: 'json' };
 
-const t = createTranslator({ 'billing/packs': messages });
+const t = createContextTranslator({ 'billing/packs': messages });
 const entry = (row: CreditEntry, invoice: { invoiceId: string; invoiceNumber: number | null } | null) => ({
   id: row.id, memberId: row.memberId, kind: row.kind, credits: row.credits, lotId: row.lotId,
   saleId: row.saleId, attendanceId: row.attendanceId, expiresAt: row.expiresAt?.toISOString() ?? null,

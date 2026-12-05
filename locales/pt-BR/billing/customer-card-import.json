@@ -1,0 +1,9 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "summary": "{cards} e {bankAccounts}",
+  "summaryWithMandateReadSkips": "{imported}. {count} ignorado(s) — a chave do Stripe precisa de acesso de leitura a Mandates.",
+  "card_one": "{count} cartão",
+  "card_other": "{count} cartões",
+  "bankAccount_one": "{count} conta bancária",
+  "bankAccount_other": "{count} contas bancárias"
+}

@@ -1,0 +1,10 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "subject": "Mudança no preço da matrícula",
+  "effective": "O preço da sua matrícula muda a partir do primeiro pagamento em {date} ou depois.",
+  "membership": "{name} — {plan}",
+  "prices": "Preço atual: {oldPrice} {oldInterval}. Novo preço: {newPrice} {newInterval}.",
+  "monthly": "por mês",
+  "annual": "por ano",
+  "footer": "Este é um aviso de serviço sobre a cobrança da sua matrícula. Fale com sua academia se tiver dúvidas."
+}

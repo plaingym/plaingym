@@ -1,0 +1,19 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "notFound": "Desconto não encontrado.",
+  "planNotFound": "Um plano selecionado não foi encontrado.",
+  "currencyMismatch": "A moeda do desconto deve ser a mesma da academia.",
+  "duplicate": "Já existe um desconto com este nome ou código.",
+  "maxUses": "O máximo de usos não pode ser menor que os usos já feitos.",
+  "termsUsed": "Este desconto já foi usado. Crie outro desconto para mudar as condições.",
+  "discount_unknown": "Este desconto não está disponível.",
+  "discount_ended": "Este desconto terminou.",
+  "discount_used_up": "Este desconto não tem mais usos.",
+  "discount_plan": "Este desconto não vale para o plano selecionado.",
+  "discount_scheduled_plan": "Este desconto não vale para o plano agendado. Altere ou cancele a troca agendada antes de adicionar este desconto.",
+  "membership_changed": "A matrícula mudou; recarregue antes de salvar.",
+  "membership_cancelled": "Matrículas canceladas não podem ser editadas.",
+  "membership_erased": "Alunos apagados não podem receber desconto.",
+  "membership_fee_only": "Um desconto que só isenta a taxa de matrícula não pode ser adicionado a uma matrícula existente.",
+  "membership_no_discount": "Esta matrícula não tem desconto ativo para remover."
+}

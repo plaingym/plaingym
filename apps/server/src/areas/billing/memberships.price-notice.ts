@@ -10,6 +10,8 @@ import { commandDigest } from '../../infra/email/deliveries.js';
 import { createEmailDeliveries, deliveryAcceptance, type Email } from '../../infra/email/index.js';
 import { renderPriceChangeNotice } from '../../emails/billing/price-change.js';
 import { householdRecipients } from '../members/household-recipient.js';
+import { withLocale } from '../../core/language.js';
+import { householdLocaleIn } from './recipient-locale.js';
 import { createGymSettingsAccessor, createSettingsService } from '../settings/settings.js';
 
 export const priceNoticeJob = 'billing.memberships.price_notice';
@@ -72,7 +74,7 @@ export function createPriceNotice(options: PriceNoticeOptions) {
         eq(memberships.scheduledAmountCents, notice.amountCents), eq(memberships.scheduledOn, notice.effectiveOn),
         isNull(members.anonymizedAt))).orderBy(asc(memberships.id));
     if (!current.length) return { ok: false, reason: 'change_replaced' } as const;
-    return { ok: true as const, recipient, plan, current };
+    return { ok: true as const, recipient, plan, current, locale: await householdLocaleIn(tx, gymId, notice.householdId) };
   }
 
   return {
@@ -102,10 +104,11 @@ export function createPriceNotice(options: PriceNoticeOptions) {
           await deliveries.release(prepared.reserved);
           log(gymId, notice, !latest.ok ? latest.reason : 'disabled'); return;
         }
-        const message = await renderPriceChangeNotice({ gymName, planName: latest.plan.name, timezone: gym.timezone,
-          effectiveOn: notice.effectiveOn, currency: notice.currency, amountCents: notice.amountCents,
+        // In the language of the person at the household's billing address, else the gym's.
+        const message = await withLocale(latest.locale, () => renderPriceChangeNotice({ gymName, planName: latest.plan.name,
+          timezone: gym.timezone, effectiveOn: notice.effectiveOn, currency: notice.currency, amountCents: notice.amountCents,
           memberships: latest.current.map(member => ({ name: `${member.firstName} ${member.lastName}`, amountCents: member.amountCents,
-            interval: z.enum(['monthly', 'annual']).parse(member.interval), newInterval: z.enum(['monthly', 'annual']).parse(member.newInterval) })) });
+            interval: z.enum(['monthly', 'annual']).parse(member.interval), newInterval: z.enum(['monthly', 'annual']).parse(member.newInterval) })) }));
         attempted = true;
         const result = await deliveries.attempt(prepared.reserved, email, { to: latest.recipient.email, ...message });
         outcome = { status: result.status };

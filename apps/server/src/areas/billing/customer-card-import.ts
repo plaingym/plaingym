@@ -224,8 +224,8 @@ export function createCustomerCardImportJobs(options: CustomerCardImportOptions)
         await promoteDefaultCard(tx, actor, options.clock, household.id, context.timezone, payload.requestId);
         const imported = importedBankAccounts || skippedBankAccounts
           ? t('billing/customer-card-import:summary', {
-            cards: t('billing/customer-card-import:' + (importedCards === 1 ? 'card' : 'cards'), { count: importedCards }),
-            bankAccounts: t('billing/customer-card-import:' + (importedBankAccounts === 1 ? 'bankAccount' : 'bankAccounts'), { count: importedBankAccounts }),
+            cards: t('billing/customer-card-import:card', { count: importedCards }),
+            bankAccounts: t('billing/customer-card-import:bankAccount', { count: importedBankAccounts }),
           }) : undefined;
         const bankSummary = imported === undefined ? {} : { importedCards, importedBankAccounts, skippedBankAccounts,
           ...(skippedMandatePermissions ? { skippedMandatePermissions } : {}),

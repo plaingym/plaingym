@@ -2,8 +2,8 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "summary": "{cards} and {bankAccounts}",
   "summaryWithMandateReadSkips": "{imported}. Skipped {count} — needs Mandates read access on the Stripe key.",
-  "card": "{count} card",
-  "cards": "{count} cards",
-  "bankAccount": "{count} bank account",
-  "bankAccounts": "{count} bank accounts"
+  "card_one": "{count} card",
+  "card_other": "{count} cards",
+  "bankAccount_one": "{count} bank account",
+  "bankAccount_other": "{count} bank accounts"
 }

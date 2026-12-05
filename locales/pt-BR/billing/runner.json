@@ -1,0 +1,6 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "familyDiscount": "Desconto família",
+  "signupFee": "Taxa de matrícula de {plan}",
+  "upgradeCredit": "{plan} (crédito de {amount} por período antes do cálculo proporcional)"
+}

@@ -133,6 +133,8 @@
   "pcReload": "Reload plan and start again",
   "pcConflict": "This plan or its memberships changed. Reload the plan and review before starting another price change. Changes already saved remain saved.",
   "pcReused": "This request key was already used for a different price change. Reload the plan and review before starting again.",
+  "pcNotFound": "The plan or a selected membership is no longer there. Reload the plan and review before starting again.",
+  "pcInvalid": "This price change can't be applied. Check the new price and the date (today or later), then try again.",
   "pcResult": "Price change result",
   "pcMoved": "Scheduled memberships",
   "pcSkipped": "Skipped memberships",

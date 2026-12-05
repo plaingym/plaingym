@@ -2,15 +2,16 @@
 import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
 import { forGym, plans, taxRates, chargeTypes, planTaxRates, chargeTypeTaxRates, classPacks, classPackTaxRates, memberships,
   privateLessonPacks, privateLessonPackTaxRates, privateLessonTypes, privateLessonTypeTaxRates, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { lockGymCurrency } from '../settings/gym-currency.js';
 import messages from '../../../../../locales/en/billing/catalog.json' with { type: 'json' };
-const text = createTranslator({ 'billing/catalog': messages });
+const text = createContextTranslator({ 'billing/catalog': messages });
 
 /**
  * An update's new amounts, and every amount when it changes the currency, must sit on the step of the currency they

@@ -350,6 +350,17 @@ Receipt view uses the invoice's stored lines, payments, and refunds. Resend queu
 `billing.payments.receipt`; `createPaymentJobs` delegates delivery to the shared
 transition notifications, honoring the gym's email switch and member preferences.
 
+## Languages
+
+Billing notices to a household render in its person's language: a text in the own language of a member at that phone
+number, else (and an email) of a member at the household's billing address, else the gym's
+(`householdLocaleIn` in `recipient-locale.ts`, rendered under `withLocale`). Staff notices and alerts are one
+message to every staff recipient, in the gym's language (`gymNoticeLocaleIn`). Dates and amounts use that language
+with the gym's country; the amount stays in the invoice's currency. This covers receipts, failed-payment and
+authentication notices, card-expiry emails and texts, and price-change notices. API messages follow the request's
+language. Text written into stored records (invoice line descriptions, audit summaries) and the pre-authorized debit
+description sent to Stripe stay English. The messages are in `locales/<language>/billing/`.
+
 ## Composition
 
 Runtime composition supplies `configurePayments(createPaymentService({ settings,
