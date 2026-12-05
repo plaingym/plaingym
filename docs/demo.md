@@ -145,9 +145,11 @@ several flavours:
 A gym type without ranks shows a **Class packs and attendance** step on the start page where a gym
 with ranks shows **Ranks and promotions**, and its coach and student descriptions speak of attendance
 instead of promotions. A flavour removed from `DEMO_FLAVOURS` has its pool and showcase removed at the
-next refill. The same sample content can fill a test gym on any install:
-`pnpm seed <gym-uuid>` (or `gym-app seed <gym-uuid>` in the container) with `--flavour <id>` to
-pick a flavour; an unknown id is refused with the list. Flavours live in
+next refill. A removed default flavour's showcase serves `showcase.<DEMO_DOMAIN>` until the new
+default's takes that address, and a copy asked for there meanwhile is of the new default. The same
+sample content can fill a test gym on any install: `pnpm seed <gym-uuid>` (or
+`gym-app seed <gym-uuid>` in the container) with `--flavour <id>` to pick a flavour; an unknown id is
+refused with the list. A demo sandbox takes only its own flavour. Flavours live in
 `apps/server/src/demo/seed/flavours/`, one file each ([its README](../apps/server/src/demo/README.md#flavours)).
 
 A demo needs a multi-gym install: `TENANCY=multi`, `DEMO_MODE=true`, a
