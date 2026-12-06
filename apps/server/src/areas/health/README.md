@@ -48,7 +48,9 @@ job and the calls below do nothing.
   that set it (billing's do), the app's time during it, so a run starts 10 minutes
   before the mark to see rows committed behind it. A run reads up to its own start
   and never marks past it. One transaction's rows can come out of order, so a step
-  whose result depends on order compares `occurred_at`, then ID.
+  whose result depends on order compares `occurred_at`, then ID (the customer
+  creations step compares `created_at` and ID instead; see
+  `areas/billing/customers.README.md`).
 * **Job.** `health.audit_catchup` runs every 15 minutes in the batch lane. It does
   nothing while every mark is under a minute old, so a backlog of missed runs
   costs one. A failing step is logged (`audit_catchup.step_failed`), the others

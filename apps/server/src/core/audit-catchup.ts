@@ -18,7 +18,8 @@ export type CatchupAuditRow = Pick<typeof auditEvents.$inferSelect,
  *
  * That order is the reading order, not always the order things happened in: some writers set `created_at` from the app's
  * clock and others leave the database's transaction start, so one transaction's rows can come reversed, even on two
- * pages. A step whose result depends on order compares `occurredAt`, then ID.
+ * pages. A step whose result depends on order compares `occurredAt`, then ID (the customer creations step compares
+ * `createdAt` and ID instead; see `areas/billing/customers.README.md`).
  */
 export interface AuditCatchupStep {
   /** Names the step's mark: changing it makes the step read every gym's whole history again. */
