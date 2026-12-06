@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { auditEvents, forGym, households, householdStripeCustomers, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, forGym, households, householdStripeCustomers, stripeCustomerCreations, uuidv7, type Transaction } from '@plaingym/db';
 
 export const customerAdoptedAction = 'billing.customer.adopted';
 
@@ -20,11 +20,13 @@ export async function recordCustomerLink(tx: Transaction, gymId: string, househo
 }
 
 /**
- * Removes a household's customer links and adoption markers just before the household itself is deleted. They name
- * only Stripe IDs, which its audit rows keep as history, and mean nothing once the household is gone.
+ * Removes a household's customer links, adoption markers and customer creation state just before the household itself
+ * is deleted. They name only Stripe and audit IDs, which its audit rows keep as history, and mean nothing once the
+ * household is gone: a creation still in flight finds no household to link.
  */
 export async function forgetHouseholdCustomers(tx: Transaction, householdId: string) {
   await tx.delete(householdStripeCustomers).where(eq(householdStripeCustomers.householdId, householdId));
+  await tx.delete(stripeCustomerCreations).where(eq(stripeCustomerCreations.householdId, householdId));
 }
 
 /**

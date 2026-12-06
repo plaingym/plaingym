@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, households, uuidv7 } from '@plaingym/db';
+import { auditEvents, households, stripeCustomerCreations, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createTranslator } from '@plaingym/shared';
@@ -82,6 +82,31 @@ describe('campaign customer matching by email', () => {
     f.clock.advance(minutes(15)); await f.match(); await f.match();
     expect(await f.read()).toEqual({ customer: null, matched: [],
       audits: ['billing.customer.creation_released', 'billing.customer.creation_reserved'] });
+  });
+  it('records a release, a changed-details hold and an ambiguity on the household creation row beside their audits', async () => {
+    const f = await fixture(), customers = createCustomersService({ scope: db.forGym, clock: f.clock, paymentsFor: f.paymentsFor });
+    const row = async () => (await db.forGym(f.gymId, tx => tx.select().from(stripeCustomerCreations)
+      .where(eq(stripeCustomerCreations.householdId, f.household.id))))[0]!;
+    const audit = async (action: string) => (await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
+      .where(eq(auditEvents.action, action)))).map(event => event.after);
+    vi.spyOn(f.provider, 'createCustomer').mockRejectedValueOnce(new Error('Stripe unavailable'));
+    await expect(customers.ensureCustomer(f.gymId, f.household.id)).rejects.toThrow();
+    const { reservationId } = await row();
+    f.clock.advance(minutes(15)); await f.match();
+    expect(await audit('billing.customer.creation_released')).toEqual([{ reservation: reservationId, attempt: reservationId }]);
+    expect(await row()).toMatchObject({ reservationId, attemptId: reservationId, releasedAttemptId: reservationId, heldReservationId: null });
+    // The household's details change: the old reservation now holds matching, recorded once.
+    await db.forGym(f.gymId, tx => tx.update(households).set({ name: 'Renamed' }).where(eq(households.id, f.household.id)));
+    await f.match(); await f.match();
+    expect(await audit('link_campaign.customer_match_held')).toEqual([{ reservation: reservationId }]);
+    expect(await row()).toMatchObject({ heldReservationId: reservationId, ambiguousAt: null });
+    // Back to the reserved details, two customers name the household: the ambiguity names the reservation.
+    await db.forGym(f.gymId, tx => tx.update(households).set({ name: f.household.name }).where(eq(households.id, f.household.id)));
+    f.provider.seedCustomer({ id: 'cus_own_one', email: address, householdId: f.household.id });
+    f.provider.seedCustomer({ id: 'cus_own_two', email: address, householdId: f.household.id });
+    await f.match();
+    expect(await audit('link_campaign.customer_match_ambiguous')).toEqual([{ reservation: reservationId }]);
+    expect(await row()).toMatchObject({ ambiguousAt: f.clock.now(), ambiguousReservationId: reservationId });
   });
 });
 

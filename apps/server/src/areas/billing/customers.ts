@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
-import { and, desc, eq, isNull } from 'drizzle-orm';
-import { auditEvents, forGym, households, writeAudit, type Transaction } from '@plaingym/db';
+import { and, eq, isNull } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- An unlink upsert keeps each household's own generation with `excluded.generation_id`, on the gym-scoped creation table only.
+import { sql } from 'drizzle-orm';
+import { auditEvents, forGym, households, stripeCustomerCreations, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, type Payments } from '../../infra/payments/index.js';
@@ -74,14 +76,21 @@ export function createCustomersService(options: CustomersOptions) {
       // rather than send different parameters with the same key or create another customer.
       const requestHash = customerRequestHash(household, unlinked);
       if (reservation) {
-        const saved = reservation.after as { requestHash?: string } | null;
-        if (saved?.requestHash !== requestHash) throw new CustomerUnavailable('details_changed');
-        if (clock.now().getTime() >= reservation.occurredAt.getTime() + 23 * 60 * 60 * 1000)
+        if (reservation.requestHash !== requestHash) throw new CustomerUnavailable('details_changed');
+        if (clock.now().getTime() >= reservation.reservedAt.getTime() + 23 * 60 * 60 * 1000)
           throw new CustomerUnavailable('creation_expired');
+        // A replay renews the reservation's lease, so campaign matching doesn't act while this attempt may still create.
+        const retry = await audit(tx, gymId, householdId, creationRetriedAction, { reservation: reservation.id });
+        await tx.update(stripeCustomerCreations).set({ attemptId: retry.id, attemptAt: retry.occurredAt })
+          .where(eq(stripeCustomerCreations.householdId, householdId));
+        return { kind: 'create' as const, request, unlinked, reservedUntil: reservation.reservedAt.getTime() + 23 * 60 * 60 * 1000 };
       }
-      // A replay renews the reservation's lease, so campaign matching doesn't act while this attempt may still create.
-      if (reservation) await audit(tx, gymId, householdId, creationRetriedAction, { reservation: reservation.id });
-      const stored = reservation ?? await audit(tx, gymId, householdId, reservationAction, { requestHash, ...(unlinked ? { unlinked } : {}) });
+      const stored = await audit(tx, gymId, householdId, reservationAction, { requestHash, ...(unlinked ? { unlinked } : {}) });
+      // The reservation is the generation's first attempt. An ambiguity hold naming no reservation ends with it.
+      const reserved = { reservationId: stored.id, requestHash, reservedAt: stored.occurredAt, attemptId: stored.id,
+        attemptAt: stored.occurredAt, releasedAttemptId: null, heldReservationId: null, lastReservedAt: stored.occurredAt };
+      await tx.insert(stripeCustomerCreations).values({ id: uuidv7(), gymId, householdId, generationId: unlinked, ...reserved })
+        .onConflictDoUpdate({ target: [stripeCustomerCreations.gymId, stripeCustomerCreations.householdId], set: reserved });
       return { kind: 'create' as const, request, unlinked, reservedUntil: stored.occurredAt.getTime() + 23 * 60 * 60 * 1000 };
     });
     if (prepared.kind === 'linked') return prepared.customerId;
@@ -120,12 +129,13 @@ export function createCustomersService(options: CustomersOptions) {
           : [];
         const cleared = event?.action === stripeTestClearedAction
           || (event?.after as { testDataCleared?: unknown } | null)?.testDataCleared === true;
-        await audit(tx, gymId, householdId, customerUnlinkedAction, {
+        const abandoned = await audit(tx, gymId, householdId, customerUnlinkedAction, {
           // Only setup's skip saves no mode: the key was removed, not changed.
           customerId: null, reason: cleared ? 'stripe_test_cleared'
             : (event?.after as { mode?: unknown } | null)?.mode === null ? 'stripe_removed' : 'stripe_mode_changed',
         });
         await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
+        await recordCustomerUnlinks(tx, gymId, [{ householdId, generationId: abandoned.id }]);
         return null;
       }
       // The ID is system-owned and hidden from staff, so linking leaves the staff edit revision unchanged.
@@ -170,11 +180,11 @@ export function createCustomersService(options: CustomersOptions) {
     await scope(gymId, async tx => {
       const [cleared] = await tx.update(households).set({ stripeCustomerId: null })
         .where(and(eq(households.id, householdId), eq(households.stripeCustomerId, customerId))).returning({ id: households.id });
-      if (cleared) {
-        await writeAudit(tx, { gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household', targetId: householdId,
-          before: { customerId }, after: { customerId: null, reason }, occurredAt: clock.now() });
-        await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
-      }
+      if (!cleared) return;
+      const unlinked = await writeAudit(tx, { gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household',
+        targetId: householdId, before: { customerId }, after: { customerId: null, reason }, occurredAt: clock.now() });
+      await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
+      await recordCustomerUnlinks(tx, gymId, [{ householdId, generationId: unlinked.id }]);
     });
     return ensureCustomer(gymId, householdId);
   }
@@ -184,12 +194,16 @@ export function createCustomersService(options: CustomersOptions) {
 /**
  * Audited (under the household's row lock) when a household's Stripe customer ID is cleared, or a creation in flight is
  * abandoned: a switch from test to live, or an ID the account can't read. It starts a new creation generation: a
- * reservation made before it belonged to the old customer and no longer counts.
+ * reservation made before it belonged to the old customer and no longer counts. The audit's ID is the new generation
+ * (`stripe_customer_creations.generation_id`, written beside it by `recordCustomerUnlinks`).
  */
 export const customerUnlinkedAction = 'billing.customer.unlinked';
-/** Audited (under the household's row lock) before a customer creation calls Stripe; a failed call leaves it in place. */
+/**
+ * Audited (under the household's row lock) before a customer creation calls Stripe; a failed call leaves it in place.
+ * Its ID and time are the household's reservation and first attempt on its creation row.
+ */
 export const reservationAction = 'billing.customer.creation_reserved';
-/** Audited when a creation replays its reservation (`after.reservation`), renewing the lease. */
+/** Audited when a creation replays its reservation (`after.reservation`), renewing the lease: its ID becomes the attempt. */
 export const creationRetriedAction = 'billing.customer.creation_retried';
 /**
  * Audited by campaign matching once a lease has run out and no Stripe customer tagged with the household was found
@@ -200,23 +214,45 @@ export const creationReleasedAction = 'billing.customer.creation_released';
 /** How long a creation reservation or its latest retry holds off campaign matching. */
 export const creationLeaseMs = 15 * 60 * 1000;
 
+/** A household's customer creation state (`stripe_customer_creations`), or undefined before it has any. */
+export type CustomerCreation = typeof stripeCustomerCreations.$inferSelect;
+
+/** The household's creation state row. Its writers hold the household's row lock, so it never changes under a caller holding it. */
+export async function customerCreation(tx: Transaction, householdId: string): Promise<CustomerCreation | undefined> {
+  const [row] = await tx.select().from(stripeCustomerCreations).where(eq(stripeCustomerCreations.householdId, householdId));
+  return row;
+}
+
 /**
- * The household's creation generation: `unlinked` is its latest `customerUnlinkedAction` audit (null before any), and
- * `reservation` the creation reserved in that generation, which records the unlink it followed. A creation reserved
- * before an unlink made the old customer, in another mode or account, and must neither block nor replay a new one.
+ * The household's creation generation: `unlinked` is the ID of its latest `customerUnlinkedAction` audit (null before
+ * any), and `reservation` the creation reserved in that generation. A creation reserved before an unlink made the old
+ * customer, in another mode or account, and must neither block nor replay a new one: an unlink clears it.
  * Unlinks and reservations are written under the household's row lock, so they never interleave.
  */
 export async function currentReservation(tx: Transaction, householdId: string) {
-  const [unlinked] = await householdAudits(tx, householdId, customerUnlinkedAction).limit(1), generation = unlinked?.id ?? null;
-  const reservation = (await householdAudits(tx, householdId, reservationAction))
-    .find((row) => ((row.after as { unlinked?: string } | null)?.unlinked ?? null) === generation);
-  return { reservation, unlinked: generation };
+  const row = await customerCreation(tx, householdId);
+  const reservation = row?.reservationId && row.reservedAt
+    ? { id: row.reservationId, requestHash: row.requestHash, reservedAt: row.reservedAt } : undefined;
+  return { reservation, unlinked: row?.generationId ?? null };
 }
 
-/** The household's audits of one action, newest first. */
-function householdAudits(tx: Transaction, householdId: string, action: string) {
-  return tx.select().from(auditEvents).where(and(eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, householdId),
-    eq(auditEvents.action, action))).orderBy(desc(auditEvents.createdAt), desc(auditEvents.id));
+/** What an unlink leaves of a household's creation: a new generation, with no reservation, attempt or hold in it. */
+const newGeneration = {
+  reservationId: null, requestHash: null, reservedAt: null, attemptId: null, attemptAt: null, releasedAttemptId: null,
+  ambiguousAt: null, ambiguousReservationId: null, heldReservationId: null,
+} as const;
+
+/**
+ * Records, beside each household's `customerUnlinkedAction` audit and under its row lock, that the audit starts a new
+ * creation generation: its ID goes into the next creation's idempotency key and request hash. `last_reserved_at` stays,
+ * so a later switch still sees that the household once reserved a creation.
+ */
+export async function recordCustomerUnlinks(tx: Transaction, gymId: string, unlinks: { householdId: string; generationId: string }[]) {
+  if (!unlinks.length) return;
+  await tx.insert(stripeCustomerCreations)
+    .values(unlinks.map(row => ({ id: uuidv7(), gymId, householdId: row.householdId, generationId: row.generationId, ...newGeneration })))
+    .onConflictDoUpdate({ target: [stripeCustomerCreations.gymId, stripeCustomerCreations.householdId],
+      set: { generationId: sql`excluded.generation_id`, ...newGeneration } });
 }
 /** Stripe's answer for an object this account doesn't have (`resource_missing`, 404 or 400), as the payments module raises it. */
 function unreadable(error: unknown): boolean {

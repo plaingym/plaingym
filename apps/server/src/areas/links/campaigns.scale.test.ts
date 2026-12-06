@@ -88,14 +88,14 @@ function recording(reads: Read[]): typeof db.forGym {
   } })));
 }
 
-it('reads only four lease events in one statement across many customer generations', async () => {
+it('reads one creation row in one statement across many customer generations, whatever their audit history', async () => {
   const gymId = uuidv7(), clock = new TestClock('2026-10-26T12:00:00Z');
   await factory('gyms', gymId);
   const household = await factory('households', gymId);
   const events: (typeof auditEvents.$inferInsert)[] = [];
-  let reservation = '', attempt = '';
+  let reservation = '', attempt = '', unlinked = '';
   for (let generation = 0; generation < 20; generation++) {
-    const unlinked = uuidv7(); reservation = uuidv7(); attempt = uuidv7();
+    unlinked = uuidv7(); reservation = uuidv7(); attempt = uuidv7();
     const add = (id: string, action: string, after: unknown) => {
       const time = new Date(clock.now().getTime() + events.length);
       events.push({ id, gymId, targetType: 'household', targetId: household.id, actorKind: 'system', action, after, createdAt: time, occurredAt: time });
@@ -106,11 +106,16 @@ it('reads only four lease events in one statement across many customer generatio
     add(uuidv7(), creationReleasedAction, { reservation, attempt });
   }
   await db.forGym(gymId, tx => tx.insert(auditEvents).values(events));
+  // The creation row as the last generation's unlink, reservation, retry and release leave it.
+  const reservedAt = events.at(-3)!.occurredAt!, attemptAt = events.at(-2)!.occurredAt!;
+  await factory('stripeCustomerCreations', gymId, { householdId: household.id, generationId: unlinked, reservationId: reservation,
+    requestHash: customerRequestHash(household, unlinked), reservedAt, attemptId: attempt, attemptAt,
+    releasedAttemptId: attempt, lastReservedAt: reservedAt });
   clock.advance(creationLeaseMs + events.length);
   const reads: Read[] = [];
   expect(await recording(reads)(gymId, tx => campaignCreationLease(tx, household, clock.now())))
     .toEqual({ state: 'released', reservation, attempt, matchesRequest: true });
-  expect(reads).toHaveLength(1); expect(reads[0]!.rows).toBe(4);
+  expect(reads).toHaveLength(1); expect(reads[0]!.rows).toBe(1);
 });
 
 it('serves a 320-household campaign with batched creation, grouped progress, SQL recipient pages and a Stripe-free card filter', async () => {

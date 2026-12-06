@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, asc, eq } from 'drizzle-orm';
-import { auditEvents, households, householdStripeCustomers, invoices, linkCampaigns, members, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, households, householdStripeCustomers, invoices, linkCampaigns, members, signedLinks, stripeCustomerCreations, uuidv7,
+  writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, createTranslator, errorResponse, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -693,8 +694,12 @@ describe('campaign customer matching', () => {
     if (kind === 'ambiguous') f.provider.seedCustomer({ id: 'cus_two', email: 'payer@example.test', householdId: f.household.id });
     if (kind === 'existing') await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_keep' }).where(eq(households.id, f.household.id)));
     if (kind === 'claimed') await factory('households', f.gymId, { stripeCustomerId: 'cus_match' });
-    if (kind === 'reserved') await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system',
-      action: 'billing.customer.creation_reserved', targetType: 'household', targetId: f.household.id, occurredAt: f.clock.now() }));
+    if (kind === 'reserved') await db.forGym(f.gymId, async tx => {
+      const reserved = await writeAudit(tx, { gymId: f.gymId, actorKind: 'system',
+        action: 'billing.customer.creation_reserved', targetType: 'household', targetId: f.household.id, occurredAt: f.clock.now() });
+      await tx.insert(stripeCustomerCreations).values({ id: uuidv7(), gymId: f.gymId, householdId: f.household.id, reservationId: reserved.id,
+        reservedAt: reserved.occurredAt, attemptId: reserved.id, attemptAt: reserved.occurredAt, lastReservedAt: reserved.occurredAt });
+    });
     await matchCampaignCustomer({ scope: db.forGym, clock: f.clock, paymentsFor: f.paymentsFor }, f.gymId, f.household.id);
     const [row] = await db.forGym(f.gymId, tx => tx.select().from(households).where(eq(households.id, f.household.id)));
     expect(row!.stripeCustomerId).toBe(kind === 'existing' ? 'cus_keep' : null);

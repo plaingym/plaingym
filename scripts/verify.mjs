@@ -19,6 +19,7 @@ const isDocsTest = (file) => /\.docs\.test\.ts$/.test(file);
 // These tests inspect source/configuration files outside Vitest's import graph (sync and async reads).
 const sourceScanningTests = [
   'apps/server/src/areas/billing/webhooks/inbox-recovery.source.test.ts',
+  'apps/server/src/areas/billing/customers.scan.test.ts',
   'apps/server/src/areas/billing/webhooks/inbox.reasons.test.ts',
   'apps/server/src/areas/bookings/bookings.notice-lock.test.ts',
   'apps/server/src/areas/bookings/bookings.retention.test.ts',

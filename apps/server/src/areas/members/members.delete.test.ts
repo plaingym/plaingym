@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { announcementOptOuts, announcementRecipients, attendances, auditEvents, classBookings, householdStripeCustomers, householdUsers, households, invoiceLineItems,
-  leadContacts, leads, memberRanks, memberTagLinks, members, memberships, signedLinks, staffProfiles, waiverSignatures, databaseCode, uuidv7 } from '@plaingym/db';
+  leadContacts, leads, memberRanks, memberTagLinks, members, memberships, signedLinks, staffProfiles, stripeCustomerCreations, waiverSignatures, databaseCode, uuidv7 }
+  from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { StaffRole } from '@plaingym/shared';
@@ -132,16 +133,20 @@ describe('member deletion', () => {
     await factory('memberships', gymA, { householdId: home.id, memberId: person.id });
     // A test customer the app linked and a switch then unlinked: its link row goes with the household.
     await factory('householdStripeCustomers', gymA, { householdId: home.id, customerId: 'cus_unlinked', linkSource: 'created', adoptedAt: clock.now() });
+    // So does its customer creation state, in the generation that unlink started.
+    await factory('stripeCustomerCreations', gymA, { householdId: home.id, generationId: uuidv7(), lastReservedAt: clock.now() });
     const jobs = new FakeJobs(clock);
     expect(await service.deleteMember(context(), person.id, 1, queue(jobs))).toEqual({ householdId: home.id, householdDeleted: true, freedSessionIds: [], files: [] });
     const left = await database.forGym(gymA, async (tx) => ({
       customers: await tx.select().from(householdStripeCustomers).where(eq(householdStripeCustomers.householdId, home.id)),
+      creations: await tx.select().from(stripeCustomerCreations).where(eq(stripeCustomerCreations.householdId, home.id)),
       home: await tx.select().from(households).where(eq(households.id, home.id)),
       users: await tx.select().from(householdUsers).where(eq(householdUsers.householdId, home.id)),
       links: await tx.select().from(signedLinks).where(eq(signedLinks.householdId, home.id)),
       audit: await tx.select().from(auditEvents).where(eq(auditEvents.targetId, home.id)),
     }));
     expect(left.home).toEqual([]); expect(left.users).toEqual([]); expect(left.links).toEqual([]); expect(left.customers).toEqual([]);
+    expect(left.creations).toEqual([]);
     expect(left.audit.map((event) => event.action)).toContain('household.deleted');
     expect(jobs.jobs).toEqual([]);
   });
@@ -351,10 +356,10 @@ describe('member deletion', () => {
       'private_lesson_pack_sales_household_fk', 'private_lesson_pack_sales_member_fk',
       // A public request's row goes with its member (the reference cascades).
       'public_requests_member_fk',
-      // A household's Stripe customer links go with it (`forgetHouseholdCustomers`).
-      'household_stripe_customers_household_fk',
-      // Nothing writes the Stripe customer creation state or the unsaved payment methods yet; the code that first does must make deleteMember refuse or clear it.
-      'stripe_customer_creations_household_fk', 'unsaved_payment_methods_household_fk',
+      // A household's Stripe customer links and customer creation state go with it (`forgetHouseholdCustomers`).
+      'household_stripe_customers_household_fk', 'stripe_customer_creations_household_fk',
+      // Nothing writes the unsaved payment methods yet; the code that first does must make deleteMember refuse or clear it.
+      'unsaved_payment_methods_household_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
   });

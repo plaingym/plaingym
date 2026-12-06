@@ -35,7 +35,8 @@ flight); imported IDs stay.
 
 A `billing.customer.unlinked` audit starts a new creation generation. Unlinks and
 reservations are written under the household's row lock, and each reservation
-records the unlink it followed (`after.unlinked`; none before any unlink), so only
+records the unlink it followed (`after.unlinked`; none before any unlink). An unlink
+clears the household's reservation, so only
 the current generation's reservation counts: a day-old reservation for the old
 customer neither blocks nor replays a new one. The next creation's key is
 `household:<household UUID>:customer:after:<unlink audit UUID>`, so it never reuses
@@ -55,6 +56,18 @@ writes the unlink audit itself (`reason: 'stripe_test_cleared'` after a clear,
 use `stripeWriteCurrent` in `stripe-writes.ts`, shared with the runner, refunds and
 webhook writes. Card setup starts record their customer, so a session made
 for an earlier customer is never reused (`signed-link-checkout.ts`).
+
+The creation state is read from the household's `stripe_customer_creations` row
+(`customerCreation`, `currentReservation`), never from the audit log, which stays
+history. Each write updates the row beside its audit, under the household's row
+lock, and stores the audit's ID and time: an unlink sets `generation_id` (through
+`recordCustomerUnlinks`, also used by the test-to-live switch) and clears the
+reservation, attempt and holds; a reservation sets `reservation_id`,
+`request_hash`, `reserved_at`, the attempt and `last_reserved_at` (which an unlink
+keeps, so the switch still finds every household that ever reserved); a retry sets
+`attempt_id` and `attempt_at`. Campaign matching writes the release, ambiguity and
+changed-details hold markers (`areas/links/campaigns.README.md`). The row goes
+with its household (`forgetHouseholdCustomers`).
 
 The service first reads the household in a short gym-scoped transaction. Existing
 IDs return immediately, even without configured Stripe or payer details. Missing

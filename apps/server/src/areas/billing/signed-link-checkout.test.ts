@@ -26,7 +26,7 @@ import { createWebhookInbox, createWebhookHealthQuery } from './webhooks/inbox.j
 import { createWebhookInboxRoutes } from './webhooks/inbox.routes.js';
 import { composeBillingWebhooks } from './webhooks/handlers/composition.js';
 import { createSignedLinkCheckout } from './signed-link-checkout.js';
-import { customerUnlinkedAction } from './customers.js';
+import { customerUnlinkedAction, recordCustomerUnlinks } from './customers.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 it('replays the invoice reservation by its exact expiry when another link has a same-time audit', async () => {
@@ -470,8 +470,10 @@ describe('card setup recovery with real PostgreSQL', () => {
     // that commits after the unlink (it read the household before the switch) is still recognised as the old customer's.
     await db.forGym(f.gymId, async tx => {
       await tx.update(households).set({ stripeCustomerId: null }).where(eq(households.id, f.household.id));
-      await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household',
-        targetId: f.household.id, before: { customerId: 'cus_fixture' }, after: { customerId: null }, occurredAt: f.clock.now() });
+      const [unlinked] = await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction,
+        targetType: 'household', targetId: f.household.id, before: { customerId: 'cus_fixture' }, after: { customerId: null },
+        occurredAt: f.clock.now() }).returning({ id: auditEvents.id });
+      await recordCustomerUnlinks(tx, f.gymId, [{ householdId: f.household.id, generationId: unlinked!.id }]);
     });
     await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
       targetType: 'signed_link', targetId: f.linkId, after: names ? { sessionId: first.session.id, customerId: 'cus_fixture' } : { sessionId: first.session.id },

@@ -365,7 +365,8 @@ The new invoice, refund and class pack sale columns and `payment_attempts.reserv
 own processor calls, webhooks, links and restores, are not.
 
 Migration `0060_stripe_state.sql` adds five empty gym-owned tables (`src/schema/stripe-state.ts`) for the state the
-app keeps about the gym's Stripe account (`0065` fills the customer links and imported cards), and no existing row
+app keeps about the gym's Stripe account (`0065` fills the customer links and imported cards, `0066` the customer
+creation state), and no existing row
 changes. Each has
 forced gym RLS and composite references to its parents in the same gym; every column is nullable unless named
 below, and every column ending in `_id` that names an event holds the ID of the `audit_events` row recording it.
@@ -376,7 +377,7 @@ that had a mode), each `test` or `live`; `switch_snapshot_id` and `switch_snapsh
 `household_stripe_customers` links a household (not null) to a Stripe `customer_id` (not null) once per pair, with
 `linked_at`, `link_source` (`created` or `matched`) and `adopted_at`; its rows are deleted only with their household.
 `stripe_customer_creations` holds one row per household (not null) with the reservation, attempt and hold IDs and
-times of creating its Stripe customer. `invoice_dispute_records` holds one row per invoice (not null) and Stripe
+times of creating its Stripe customer; its rows are deleted only with their household. `invoice_dispute_records` holds one row per invoice (not null) and Stripe
 `dispute_id` (not null), with the disputed `payment_id` and `test_closed_at`. `payment_method_imports` holds one row
 per saved payment method (not null) imported from Stripe, with `imported_at` (not null). None is included in gym
 exports.
@@ -421,6 +422,20 @@ household and customer pair gets one row: `link_source` and `linked_at` from its
 (`created`) or `link_campaign.customer_matched` (`matched`) audit naming that customer, and `adopted_at` from its
 earliest `billing.customer.adopted` audit; an audit without a customer ID is skipped. Each payment method with a
 `payment_method.created` audit (only the people import writes one) gets an import row dated by its earliest such audit.
+
+Migration `0066_stripe_customer_creations.sql` is reviewed SQL (`drizzle-kit generate --custom`) with no schema
+change. It fills `stripe_customer_creations` from the audit rows that held customer creation state before, read as the
+app read them, and they stay as history; only audits naming a household of the same gym that still exists count, and
+each such household gets one row. `generation_id` is its newest `billing.customer.unlinked` audit (by `created_at`,
+then ID); the reservation (`reservation_id`, `request_hash`, `reserved_at`) is the newest
+`billing.customer.creation_reserved` audit recording that generation in `after.unlinked`; the attempt is the newest
+`billing.customer.creation_retried` audit when it names that reservation, else the reservation;
+`released_attempt_id` is that attempt when the newest `billing.customer.creation_released` audit names it;
+`ambiguous_at` and `ambiguous_reservation_id` come from the newest `link_campaign.customer_match_ambiguous` audit when
+it is newer than the generation's unlink; `held_reservation_id` is the reservation when a
+`link_campaign.customer_match_held` audit names it; and `last_reserved_at` is the time of the newest reservation in any
+generation. Every stored ID is the audit row's own, so a creation in flight across the upgrade replays its own Stripe
+idempotency key.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

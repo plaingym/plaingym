@@ -3,13 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see a link wait on the gym row lock.
 import { eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test holds the gym row the way a settings save does.
-import { auditEvents, gyms, households, householdStripeCustomers, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, households, householdStripeCustomers, stripeCustomerCreations, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { runInTransaction } from '@plaingym/shared/transaction';
 import { TestClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, FakePayments } from '../../infra/payments/index.js';
-import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
+import { createCustomersService, customerUnlinkedAction, CustomerUnavailable, recordCustomerUnlinks } from './customers.js';
 import { stripeTestClearedAction } from './stripe-writes.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
@@ -223,8 +223,10 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     // A switch from test to live clears the ID and audits it; the day-old reservation was for the old customer.
     const unlink = await db.forGym(f.gymId, async tx => {
       await tx.update(households).set({ stripeCustomerId: null }).where(eq(households.id, f.household.id));
-      return (await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household',
-        targetId: f.household.id, before: { customerId: first }, after: { customerId: null }, occurredAt: f.clock.now() }).returning())[0]!;
+      const [audit] = await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household',
+        targetId: f.household.id, before: { customerId: first }, after: { customerId: null }, occurredAt: f.clock.now() }).returning();
+      await recordCustomerUnlinks(tx, f.gymId, [{ householdId: f.household.id, generationId: audit!.id }]);
+      return audit!;
     });
     const second = await f.service.ensureCustomer(f.gymId, f.household.id);
     expect(second).not.toBe(first);
@@ -296,8 +298,12 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     const spy = vi.spyOn(f.provider, 'createCustomer').mockImplementationOnce(async request => {
       const made = await create(request);
       // The switch commits while Stripe answers: it writes a new generation for the household.
-      unlink = (await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction,
-        targetType: 'household', targetId: f.household.id, before: { customerId: null }, after: { customerId: null }, occurredAt: f.clock.now() }).returning()))[0]!.id;
+      unlink = await db.forGym(f.gymId, async tx => {
+        const [audit] = await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: customerUnlinkedAction,
+          targetType: 'household', targetId: f.household.id, before: { customerId: null }, after: { customerId: null }, occurredAt: f.clock.now() }).returning();
+        await recordCustomerUnlinks(tx, f.gymId, [{ householdId: f.household.id, generationId: audit!.id }]);
+        return audit!.id;
+      });
       return made;
     });
     const linked = await f.service.ensureCustomer(f.gymId, f.household.id);
@@ -442,5 +448,36 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     await runInTransaction(async () => {
       await expect(f.provider.createCustomer({ email: 'payer@example.invalid', name: 'Family', householdId: f.household.id, idempotencyKey: 'test' })).rejects.toThrow('transaction');
     });
+  });
+});
+
+describe('the household customer creation row', () => {
+  it('records each reservation, retry and unlink beside its audit, under the audit ID', async () => {
+    const f = await fixture();
+    const row = async () => (await db.forGym(f.gymId, tx => tx.select().from(stripeCustomerCreations)
+      .where(eq(stripeCustomerCreations.householdId, f.household.id))))[0];
+    // The newest audit of an action: each step below runs a minute after the last.
+    const audit = async (action: string) => (await f.read()).audits.filter(a => a.action === action)
+      .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()).at(-1)!;
+    expect(await row()).toBeUndefined();
+    // A call that fails leaves the reservation as the household's first attempt.
+    vi.spyOn(f.provider, 'createCustomer').mockRejectedValueOnce(new Error('Stripe is down'));
+    await expect(f.service.ensureCustomer(f.gymId, f.household.id)).rejects.toThrow('Stripe is down');
+    const reserved = await audit('billing.customer.creation_reserved');
+    expect(await row()).toMatchObject({ gymId: f.gymId, generationId: null, reservationId: reserved.id,
+      requestHash: (reserved.after as { requestHash: string }).requestHash, reservedAt: reserved.occurredAt, attemptId: reserved.id,
+      attemptAt: reserved.occurredAt, lastReservedAt: reserved.occurredAt });
+    // The replay is the new attempt; the reservation stays.
+    f.clock.advance(60_000);
+    const first = await f.service.ensureCustomer(f.gymId, f.household.id), retried = await audit('billing.customer.creation_retried');
+    expect(await row()).toMatchObject({ reservationId: reserved.id, attemptId: retried.id, attemptAt: retried.occurredAt });
+    // An unreadable customer is unlinked: its audit starts the next generation, whose reservation replaces the old one.
+    f.clock.advance(60_000);
+    vi.spyOn(f.provider, 'adoptCustomer').mockRejectedValueOnce(Object.assign(new Error('No such customer'), { code: 'resource_missing', statusCode: 404 }));
+    expect(await f.service.readableCustomer(f.gymId, f.household.id, first, f.provider)).not.toBe(first);
+    const unlinked = await audit(customerUnlinkedAction), renewed = await audit('billing.customer.creation_reserved');
+    expect(renewed.after).toMatchObject({ unlinked: unlinked.id });
+    expect(await row()).toMatchObject({ generationId: unlinked.id, reservationId: renewed.id, attemptId: renewed.id,
+      releasedAttemptId: null, heldReservationId: null, lastReservedAt: renewed.occurredAt });
   });
 });

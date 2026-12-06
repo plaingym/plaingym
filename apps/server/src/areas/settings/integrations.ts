@@ -2,7 +2,7 @@
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, databaseCode, forGym, gyms, households, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
-  signedLinks, writeAudit, type Transaction } from '@plaingym/db';
+  signedLinks, stripeCustomerCreations, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { gymProjection, presentGym } from './settings.js';
 import { backupDestinationSchema, type BackupsIntegration, type ConfirmBackupKeyRequest, type CreateBackupKeyRequest, type EmailIntegration,
@@ -25,7 +25,7 @@ import { setupTestMessage } from '../../emails/setup/setup.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisioner } from '../setup/stripe-step.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
-import { customerUnlinkedAction } from '../billing/customers.js';
+import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/customers.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
@@ -267,8 +267,9 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       .where(linkedCustomer(tx, gymId, false));
     const [unrevoked] = await tx.select({ n: count() }).from(paymentMethods).where(isNull(paymentMethods.revokedAt));
     // A household without a customer may have a creation in flight with the test key: a new generation keeps it unlinked.
-    const reserved = (await tx.selectDistinct({ id: auditEvents.targetId }).from(auditEvents)
-      .where(and(eq(auditEvents.action, 'billing.customer.creation_reserved'), eq(auditEvents.targetType, 'household')))).map((row) => row.id);
+    // `last_reserved_at` outlives unlinks, so this is every household that ever reserved a creation, in any generation.
+    const reserved = (await tx.select({ id: stripeCustomerCreations.householdId }).from(stripeCustomerCreations)
+      .where(isNotNull(stripeCustomerCreations.lastReservedAt))).map((row) => row.id);
     const pending: { id: string; customerId: string | null }[] = [];
     for (let index = 0; index < reserved.length; index += 500)
       pending.push(...await tx.select({ id: households.id, customerId: households.stripeCustomerId }).from(households)
@@ -277,10 +278,12 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     for (let index = 0; index < unlinked.length; index += 500) {
       const chunk = unlinked.slice(index, index + 500);
       await tx.update(households).set({ stripeCustomerId: null }).where(inArray(households.id, chunk.map((row) => row.id)));
-      await tx.insert(auditEvents).values(chunk.map((row) => ({ gymId, actorKind: 'user', actorUserId: userId,
+      const generations = await tx.insert(auditEvents).values(chunk.map((row) => ({ gymId, actorKind: 'user', actorUserId: userId,
         action: customerUnlinkedAction, targetType: 'household', targetId: row.id, before: { customerId: row.customerId },
-        after: { customerId: null, reason: 'stripe_test_cleared' }, occurredAt: now })));
+        after: { customerId: null, reason: 'stripe_test_cleared' }, occurredAt: now })))
+        .returning({ generationId: auditEvents.id, householdId: auditEvents.targetId });
       await endErasedCustomerLinks(tx, gymId, chunk.map((row) => row.id), now);
+      await recordCustomerUnlinks(tx, gymId, generations);
     }
     const cards: { id: string }[] = [];
     for (let index = 0; index < testCardIds.length; index += 500)

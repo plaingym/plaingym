@@ -2,7 +2,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { asc, desc, eq } from 'drizzle-orm';
-import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, stripeCustomerCreations, uuidv7, type Transaction }
+  from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -521,7 +522,10 @@ describe('Settings → Payments: test to live', () => {
     const other = await factory('households', gymB, { stripeCustomerId: 'cus_GymB' });
     // A household whose customer creation may still be in flight with the test key.
     const creating = await factory('households', gymC);
-    await factory('auditEvents', gymC, { action: 'billing.customer.creation_reserved', targetType: 'household', targetId: creating.id, after: { requestHash: 'x' } });
+    const reservation = await factory('auditEvents', gymC, { action: 'billing.customer.creation_reserved', targetType: 'household',
+      targetId: creating.id, after: { requestHash: 'x' } });
+    await factory('stripeCustomerCreations', gymC, { householdId: creating.id, reservationId: reservation.id, requestHash: 'x',
+      reservedAt: reservation.occurredAt, attemptId: reservation.id, attemptAt: reservation.occurredAt, lastReservedAt: reservation.occurredAt });
 
     expect((await read(appC())).payments).toEqual({ configured: true, mode: 'test', webhookRegistered: true, accountLocked: true,
       testData: { customers: 2, cards: 2, checkouts: 2, payments: 1, importedCustomers: 1, importedCards: 1, disputes: 1 }, importedCustomersOnly: false });
@@ -618,6 +622,11 @@ describe('Settings → Payments: test to live', () => {
         reservations: 1, abandonedCreations: 1, paymentIds: [cardPayment.id], disputes: 1, disputedInvoiceIds: [paid.id] } });
     expect((await audits(gymC, 'billing.customer.unlinked')).map((audit) => [audit.targetId, audit.before]).sort())
       .toEqual([[payer.id, { customerId: customer.id }], [matched.id, { customerId: 'cus_TestMatched' }], [creating.id, { customerId: null }]].sort());
+    // Each unlink starts the household's next creation generation; the abandoned reservation no longer counts.
+    const generations = await database.forGym(gymC, (tx) => tx.select().from(stripeCustomerCreations));
+    expect(generations.map((creation) => [creation.householdId, creation.generationId, creation.reservationId, creation.lastReservedAt]).sort())
+      .toEqual((await audits(gymC, 'billing.customer.unlinked')).map((audit) => [audit.targetId, audit.id, null,
+        audit.targetId === creating.id ? reservation.occurredAt : null]).sort());
     expect((await audits(gymC, 'integrations.stripe_saved')).at(-1)).toMatchObject({ before: { mode: 'test' }, after: { mode: 'live', testDataCleared: true } });
     // The test Checkout sessions can't complete, the action-needed intent is cancelled, and the old test endpoint is gone.
     expect(test.objects.get(payLink.id)).toMatchObject({ status: 'expired' });
