@@ -5,6 +5,7 @@ import type { Clock } from '@plaingym/shared';
 import type { CustomerMatch, Payments } from '../../infra/payments/index.js';
 import { creationLeaseMs, creationReleasedAction, creationRetriedAction, customerRequestHash, customerUnlinkedAction,
   reservationAction } from '../billing/customers.js';
+import { recordCustomerLink } from '../billing/customer-adoption.js';
 
 /**
  * Select the newest event of each kind by transaction start time, with ID as a tie-breaker.
@@ -155,6 +156,7 @@ export async function matchCampaignCustomer(options: {
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'link_campaign.customer_matched',
         targetType: 'household', targetId: householdId, after: { matched: true, customerId: match.id,
           tagged: true }, occurredAt: clock.now() });
+      await recordCustomerLink(tx, gymId, householdId, match.id, 'matched', clock.now());
     });
   } catch (error) {
     // Another household can win the existing gym/customer unique constraint during the lookup.

@@ -317,11 +317,10 @@ describe('customers the app linked, with no key stored', () => {
         } }) });
     return { step, paths, registered };
   }
-  /** A household whose customer the customers service linked, named by its link audit. */
+  /** A household whose customer the customers service linked, named by its link row. */
   async function linkCustomer(id: string) {
     const household = await factory('households', id, { stripeCustomerId: 'cus_linked' });
-    await factory('auditEvents', id, { action: 'billing.customer.linked', targetType: 'household', targetId: household.id,
-      after: { customerId: 'cus_linked' } });
+    await factory('householdStripeCustomers', id, { householdId: household.id, customerId: 'cus_linked', linkSource: 'created' });
   }
   /** An unfinished setup that saved a test key and then skipped (nothing stored), with an app-linked customer. */
   async function skippedGym() {
@@ -397,10 +396,10 @@ describe('customers the app linked, with no key stored', () => {
     const { id, context } = await newGym();
     await service.configure(context, { choice: 'configure', revision: 1, restrictedKey: 'rk_test_IMPCARDFIRST' });
     await service.configure(context, { choice: 'skip', revision: 2 });
-    // No link audit names it, so the customer counts as imported.
+    // No link row names it, so the customer counts as imported.
     const household = await factory('households', id, { stripeCustomerId: 'cus_linked' });
     const card = await factory('paymentMethods', id, { householdId: household.id });
-    await factory('auditEvents', id, { action: 'payment_method.created', targetType: 'payment_method', targetId: card.id });
+    await factory('paymentMethodImports', id, { paymentMethodId: card.id });
     const { step, paths } = linkedStep(async () => ({ id: 'cus_linked', object: 'customer' }));
     expect(await step.configure(context, { choice: 'configure', revision: 3, restrictedKey: 'rk_live_IMPCARDLIVE' }))
       .toMatchObject({ configured: true, mode: 'live' });

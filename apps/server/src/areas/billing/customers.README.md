@@ -14,7 +14,10 @@ Checkout for a deleted customer fails at Stripe. Adoption writes nothing for a
 customer already tagged with the gym; an untagged imported customer is tagged and
 audited (`billing.customer.adopted`, `source: checkout`), as a charge does. Every
 adoption audit (Checkout, charge, card import and detach) is written once per
-household and customer in its own short transaction retried once (`customer-adoption.ts`);
+household and customer in its own short transaction retried once (`customer-adoption.ts`):
+the transaction sets `adopted_at` on the pair's `household_stripe_customers` row, dated by
+the audit (a household deleted meanwhile gets the audit alone), and a pair already
+marked writes nothing (adoption alone makes no link);
 when the audit fails twice, the Checkout, charge, import or detach fails with that error
 and the tag stays unaudited (a later call sees the customer tagged and writes none). When the account
 answers 404 `resource_missing` (an imported ID from another account, or a typo), or
@@ -64,7 +67,13 @@ unlink). The reservation
 stores a SHA-256 digest of the exact request, keeping names and emails out of the
 append-only audit log. Concurrent callers use identical parameters and the same
 provider key. A final short transaction locks the household, saves the returned
-ID only while `stripe_customer_id` is null and writes `billing.customer.linked`.
+ID only while `stripe_customer_id` is null and writes `billing.customer.linked`
+with a `household_stripe_customers` link row (`link_source: created`;
+`recordCustomerLink` in `customer-adoption.ts`). A link campaign's email match writes
+one too (`matched`). Link rows stay when the household's customer is later cleared,
+so the same ID written back still counts as the app's own; they go only with their
+household. A test-to-live switch clears the customers these rows name
+(`areas/settings/README.md`).
 A concurrently imported ID wins. Linking leaves the household revision
 unchanged: the ID is hidden from staff, so an open staff edit still saves.
 

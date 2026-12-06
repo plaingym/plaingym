@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test sets a gym's currency directly, past the settings lock, to check a saved bank row isn't validated again.
-import { auditEvents, gyms, households, members, memberTags, memberTagLinks, paymentMethods, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, households, householdStripeCustomers, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods,
+  uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- Extra app-role connections hold concurrent household row locks in this disposable test database.
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -72,6 +73,7 @@ const snapshot = (gymId = gymA) => database.forGym(gymId, async (tx) => ({
   members: await tx.select().from(members).orderBy(asc(members.id)), households: await tx.select().from(households).orderBy(asc(households.id)),
   methods: await tx.select().from(paymentMethods).orderBy(asc(paymentMethods.id)), tags: await tx.select().from(memberTags).orderBy(asc(memberTags.id)),
   links: await tx.select().from(memberTagLinks).orderBy(asc(memberTagLinks.id)), audits: await tx.select().from(auditEvents).orderBy(asc(auditEvents.id)),
+  imports: await tx.select().from(paymentMethodImports), customerLinks: await tx.select().from(householdStripeCustomers),
 }));
 
 it.each([
@@ -307,6 +309,10 @@ describe('people mapper through the real import pipeline', () => {
     ]));
     expect(data.tags.map((tag) => tag.name).sort()).toEqual(['Adults', 'Kids', 'Morning']); expect(data.links).toHaveLength(5);
     expect(data.audits.every((audit) => audit.occurredAt.toISOString() === clock.now().toISOString())).toBe(true);
+    // Each imported card is marked imported, so a test-to-live switch keeps it; an imported customer ID is no app link.
+    expect(data.imports.map((row) => row.paymentMethodId).sort()).toEqual(data.methods.map((method) => method.id).sort());
+    expect(data.imports.every((row) => row.importedAt.toISOString() === clock.now().toISOString())).toBe(true);
+    expect(data.customerLinks).toEqual([]);
     const auditData = JSON.stringify(data.audits.map((audit) => [audit.before, audit.after]));
     for (const pii of ['Ari', 'Stone', 'ari@example.test', '555-0100', '1980-04-25', 'pm_Stone', 'cus_Stone']) expect(auditData).not.toContain(pii);
     const repeated = await load(familyExport, { duplicatePolicy: 'skip' });

@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq, inArray } from 'drizzle-orm';
-import { members, memberRanks, memberships, waiverSignatures, households, invoices, invoiceLineItems, attendances, householdUsers, signedLinks, auditEvents, paymentMethods, classBookings, classSessions, staffProfiles, leads, allocateInvoiceNumber, uuidv7, RevisionConflictError } from '@plaingym/db';
+import { members, memberRanks, memberships, waiverSignatures, households, householdStripeCustomers, invoices, invoiceLineItems, attendances, householdUsers, signedLinks, auditEvents, paymentMethods, classBookings, classSessions, staffProfiles, leads, allocateInvoiceNumber, uuidv7, RevisionConflictError } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -544,8 +544,13 @@ describe('members and households', () => {
   });
   it('deletes unused households and tags with revision guards while retaining households with member or invoice references', async () => {
     const home = await service.createHousehold(context(), { name: 'Empty' });
+    // A Stripe customer link (its customer since cleared) goes with the household, and stays when the delete is refused.
+    await factory('householdStripeCustomers', gymA, { householdId: home.id, customerId: 'cus_cleared', linkSource: 'matched' });
+    const customerLinks = () => database.forGym(gymA, (tx) => tx.select().from(householdStripeCustomers).where(eq(householdStripeCustomers.householdId, home.id)));
     await expect(service.deleteHousehold(context(), home.id, 2)).rejects.toBeInstanceOf(RevisionConflictError);
+    expect(await customerLinks()).toHaveLength(1);
     await service.deleteHousehold(context(), home.id, 1);
+    expect(await customerLinks()).toEqual([]);
     await expect(service.getHousehold(gymA, home.id)).rejects.toMatchObject({ code: 'not_found' });
     const fixture = await routeFixture(gymA);
     await expect(service.deleteHousehold(context(), fixture.home.id, 1)).rejects.toMatchObject({ code: 'conflict' });

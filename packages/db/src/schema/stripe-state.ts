@@ -30,7 +30,8 @@ export const gymStripeStates = pgTable('gym_stripe_states', {
 
 /**
  * Every Stripe customer a household has been linked to, whether the app created it or matched an existing one, and
- * when the household adopted it. Rows are never deleted, so a past link stays known after the household moves on.
+ * when the household adopted it. Rows go only with their household, so a past link stays known after the household
+ * moves on.
  */
 export const householdStripeCustomers = pgTable('household_stripe_customers', {
   ...base(), householdId: uuid('household_id').notNull(), customerId: text('customer_id').notNull(),

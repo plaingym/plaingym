@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, households, members, memberTags, memberTagLinks, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
+import { auditEvents, households, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
   type Transaction } from '@plaingym/db';
 import type { ImportIssue, ImportPlanRequest, ImportPreviewRow } from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
@@ -467,6 +467,8 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         await tx.insert(paymentMethods).values({ id, gymId: context.gymId, householdId, processorId: value.stripePaymentMethodId,
           ...(bank ? importedBankDetails(bank.method) : {}), isDefault: !preferred, createdAt: now });
         await audit('payment_method.created', 'payment_method', id);
+        // Marks the card imported, not saved through Stripe: a test-to-live switch keeps it (`settings/integrations.query.ts`).
+        await tx.insert(paymentMethodImports).values({ id: uuidv7(), gymId: context.gymId, paymentMethodId: id, importedAt: now });
       }
     }
   }

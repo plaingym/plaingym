@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, asc, eq } from 'drizzle-orm';
-import { auditEvents, households, invoices, linkCampaigns, members, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, households, householdStripeCustomers, invoices, linkCampaigns, members, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, createTranslator, errorResponse, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -727,6 +727,9 @@ describe('campaign customer matching', () => {
     const matches = await db.forGym(f.gymId, tx => tx.select().from(households).where(eq(households.stripeCustomerId, 'cus_unique')));
     expect(matches.map(row => row.id)).toEqual([f.household.id]);
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'link_campaign.customer_matched')))).toHaveLength(1);
+    // The link row a test-to-live switch reads, written once with the audit.
+    expect(await db.forGym(f.gymId, tx => tx.select().from(householdStripeCustomers))).toMatchObject([{ householdId: f.household.id,
+      customerId: 'cus_unique', linkSource: 'matched', linkedAt: f.clock.now(), adoptedAt: null }]);
   });
   it('never links a customer whose metadata names another household, and prefers one naming this household', async () => {
     const f = await fixture(), other = await factory('households', f.gymId, { email: 'payer@example.test' });
@@ -753,6 +756,7 @@ describe('campaign customer matching', () => {
     await matchCampaignCustomer({ scope: db.forGym, clock: f.clock, paymentsFor: f.paymentsFor }, f.gymId, f.household.id);
     expect((await db.forGym(f.gymId, tx => tx.select().from(households).where(eq(households.id, f.household.id))))[0]!.stripeCustomerId).toBeNull();
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'link_campaign.customer_matched')))).toEqual([]);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(householdStripeCustomers))).toEqual([]);
   });
 });
 

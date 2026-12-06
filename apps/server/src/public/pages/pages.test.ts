@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
-import { auditEvents, members, households, smsOptedOutNumbers, waiverSignatures, waiverTemplates, invoices, leads, uuidv7 } from '@plaingym/db';
+import { auditEvents, members, households, householdStripeCustomers, smsOptedOutNumbers, waiverSignatures, waiverTemplates, invoices, leads, uuidv7 } from '@plaingym/db';
 import { eq } from 'drizzle-orm';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -140,6 +140,8 @@ describe('core public pages through the production registrations', () => {
     expect((await f.post('/api/public/drop-in', completed)).status).toBe(200);
     const id = abandoned.waivers[0]!.signatureImageKey.split('/')[2]!;
     const home = (await f.rows()).members.find(m => m.id === id)!.householdId;
+    // A Stripe customer link (its customer since cleared) goes with the household.
+    await factory('householdStripeCustomers', f.gymId, { householdId: home, customerId: 'cus_cleared', linkSource: 'created' });
     f.clock.advance(dropInAdmissionWindowMs - 1);
     expect(await f.service.cleanup!.run(f.gymId)).toBe(0);
     f.clock.advance(1);
@@ -149,6 +151,7 @@ describe('core public pages through the production registrations', () => {
     const rows = await f.rows();
     expect(rows.members.some(m => m.id === id)).toBe(false);
     expect(rows.homes.some(h => h.id === home)).toBe(false);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(householdStripeCustomers))).toEqual([]);
     expect(rows.leads.some(l => l.memberId === id)).toBe(false);
     for (const image of abandoned.waivers) expect((await f.uploads.get(f.gymId)!.head(image.signatureImageKey))!.deletedAt).toBeDefined();
     for (const image of completed.waivers) expect((await f.uploads.get(f.gymId)!.head(image.signatureImageKey))!.deletedAt).toBeUndefined();

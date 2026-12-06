@@ -85,8 +85,8 @@ after the permission probe and before the endpoint is registered (otherwise a 40
 `setup.stripe_configured` or `integrations.stripe_saved` audit with a mode
 (`savedStripeMode`), while the gym holds the app's own references (customers it
 linked, attempts, card payments or cards saved through Stripe); imported customer IDs
-and cards alone still need the read but lock no mode. Customers the app linked (a `billing.customer.linked` or
-`link_campaign.customer_matched` audit names them) always need the read, whatever is
+and cards alone still need the read but lock no mode. Customers the app linked (a `household_stripe_customers` link
+row names them) always need the read, whatever is
 stored. A save that finds references recorded while the key was checked fails with a
 conflict. Setup offers no switch from test to live: the owner finishes setup and
 switches in Settings → Payments. With no stored key, imported customer IDs alone (none

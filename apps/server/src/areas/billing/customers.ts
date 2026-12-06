@@ -7,7 +7,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, type Payments } from '../../infra/payments/index.js';
 import { stripeSwitchSnapshot, stripeTestClearedAction, stripeWriteCurrent } from './stripe-writes.js';
-import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
+import { customerAdoptedAction, recordCustomerAdoption, recordCustomerLink } from './customer-adoption.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 
 export type CustomerUnavailableReason = 'stripe_not_configured' | 'missing_details' | 'creation_expired' | 'details_changed' | 'customer_unreadable';
@@ -133,6 +133,7 @@ export function createCustomersService(options: CustomersOptions) {
         .where(and(eq(households.id, householdId), isNull(households.stripeCustomerId))).returning();
       if (!saved) throw new AppError('conflict', 'Household changed');
       await audit(tx, gymId, householdId, 'billing.customer.linked', { customerId: customer.id });
+      await recordCustomerLink(tx, gymId, householdId, customer.id, 'created', clock.now());
       return saved.stripeCustomerId!;
     });
     if (linked) return linked;

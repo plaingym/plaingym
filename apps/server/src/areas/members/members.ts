@@ -19,6 +19,7 @@ import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/inde
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
+import { forgetHouseholdCustomers } from '../billing/customer-adoption.js';
 import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
@@ -503,6 +504,7 @@ export function createMembersService(options: MembersOptions = {}) {
           if (last) {
             await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id));
             await tx.delete(signedLinks).where(eq(signedLinks.householdId, home.id));
+            await forgetHouseholdCustomers(tx, home.id);
             await tx.delete(households).where(eq(households.id, home.id));
             await forgetUnheldSmsOptOut(tx, home.phoneE164);
             await audit(tx, context, 'household.deleted', 'household', home.id);
@@ -569,6 +571,7 @@ export function createMembersService(options: MembersOptions = {}) {
               throw new AppError('conflict', 'Only unused households can be deleted');
           }
           const guard = revisionGuard(households.revision, revision);
+          await forgetHouseholdCustomers(tx, id);
           assertRevised(await tx.delete(households).where(and(eq(households.id, id), guard.matches)).returning({ id: households.id }));
           await forgetUnheldSmsOptOut(tx, home.phoneE164);
           await audit(tx, context, 'household.deleted', 'household', id);

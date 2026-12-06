@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see a link wait on the gym row lock.
 import { eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test holds the gym row the way a settings save does.
-import { auditEvents, gyms, households, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, households, householdStripeCustomers, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { runInTransaction } from '@plaingym/shared/transaction';
@@ -23,6 +23,7 @@ async function fixture() {
   const read = () => db.forGym(gymId, async tx => ({
     household: (await tx.select().from(households).where(eq(households.id, household.id)))[0]!,
     audits: await tx.select().from(auditEvents),
+    links: await tx.select().from(householdStripeCustomers),
   }));
   return { gymId, clock, household, provider, paymentsFor, options, service, read };
 }
@@ -38,6 +39,8 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     expect(saved.household).toMatchObject({ stripeCustomerId: id, revision: f.household.revision });
     expect(saved.audits.map(a => a.action).sort()).toEqual(['billing.customer.creation_reserved', 'billing.customer.linked']);
     expect(saved.audits.every(a => a.occurredAt.getTime() === f.clock.now().getTime())).toBe(true);
+    // The link row a test-to-live switch reads, written with the audit.
+    expect(saved.links).toMatchObject([{ householdId: f.household.id, customerId: id, linkSource: 'created', linkedAt: f.clock.now(), adoptedAt: null }]);
     expect(JSON.stringify(saved.audits)).not.toContain(f.household.email!);
     expect(JSON.stringify(saved.audits)).not.toContain(f.household.name);
     f.clock.advance(48 * 60 * 60 * 1000);
@@ -50,6 +53,7 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     f.paymentsFor.mockRejectedValue(new Error('Stripe not configured'));
     expect(await f.service.ensureCustomer(f.gymId, f.household.id)).toBe('cus_imported');
     expect(f.paymentsFor).not.toHaveBeenCalled();
+    expect((await f.read()).links).toEqual([]);
     expect((await f.read()).audits).toHaveLength(0);
   });
   it('shares one reservation and one provider customer across independent concurrent openers', async () => {
@@ -324,6 +328,8 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ idempotencyKey: `household:${f.household.id}:customer:after:${abandoned!.id}` }));
     expect(saved.household.stripeCustomerId).toBe(linked);
     expect(saved.audits.filter(a => a.action === 'billing.customer.linked')).toMatchObject([{ after: { customerId: linked } }]);
+    // The abandoned customer was never linked; only the new generation's is.
+    expect(saved.links).toMatchObject([{ customerId: linked, linkSource: 'created' }]);
   });
   it('records stripe_mode_changed when a mode-changing Payments save commits during creation without clearing test data', async () => {
     const f = await fixture(), create = f.provider.createCustomer.bind(f.provider);

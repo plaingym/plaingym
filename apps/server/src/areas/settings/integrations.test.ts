@@ -27,9 +27,15 @@ import { refundSettleSkewMs } from '../billing/transitions/lapsed-refunds.js';
 import { createStripeStep, type StripeConfig } from '../setup/stripe-step.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
 import { createIntegrationsRoutes } from './integrations.routes.js';
+import { stripeReference } from './integrations.query.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-11-02T12:00:00Z');
 const key = Buffer.alloc(32, 7), origin = 'https://gym.invalid';
+/** What the customers service or a link campaign writes when it links a household to a customer it created or matched. */
+const markLinked = (gymId: string, householdId: string, customerId: string, linkSource: 'created' | 'matched' = 'created') =>
+  factory('householdStripeCustomers', gymId, { householdId, customerId, linkSource, linkedAt: clock.now() });
+/** What the people import writes beside a saved payment method it imported. */
+const markImported = (gymId: string, paymentMethodId: string) => factory('paymentMethodImports', gymId, { paymentMethodId });
 const env = { AUTH_SECRET: 'integration-settings-secret-with-32-characters', TENANCY: 'single', AUTH_PASSWORD_LOGIN: 'auto' };
 const installEnv = { ...env, SMTP_HOST: 'smtp.install.invalid', SMTP_FROM: 'install@example.test' };
 const smtpPassword = 'smtp-password-never-shown', storageSecret = 'storage-secret-never-shown', storageKeyId = 'storage-id-never-shown';
@@ -365,12 +371,12 @@ describe('Settings → Payments: test to live', () => {
         expiryMonth: 12, expiryYear: allExpired || expired && index === count - 1 ? 2020 : 2035,
         createdAt: new Date(index === 0 ? '2026-10-20T12:00:00Z' : '2026-10-21T12:00:00Z') });
       kept.push(card);
-      await factory('auditEvents', gymId, { action: 'payment_method.created', targetType: 'payment_method', targetId: card.id });
+      await markImported(gymId, card.id);
     }
     const revoked = await factory('paymentMethods', gymId, { householdId: home.id, revokedAt: clock.now(), createdAt: clock.now() });
     const sibling = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedSibling' });
     const siblingCard = await factory('paymentMethods', gymId, { householdId: sibling.id, isDefault: true, createdAt: clock.now() });
-    await factory('auditEvents', gymId, { action: 'payment_method.created', targetType: 'payment_method', targetId: siblingCard.id });
+    await markImported(gymId, siblingCard.id);
     const otherBefore = await snapshot(gymB);
 
     expect((await saveTo(app, 'rk_live_default', { clearTestData: true })).status).toBe(200);
@@ -403,7 +409,7 @@ describe('Settings → Payments: test to live', () => {
     expect((await saveTo(app, 'rk_test_keptdefault')).status).toBe(200);
     const home = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedKept' });
     const kept = await factory('paymentMethods', gymId, { householdId: home.id, isDefault: true });
-    await factory('auditEvents', gymId, { action: 'payment_method.created', targetType: 'payment_method', targetId: kept.id });
+    await markImported(gymId, kept.id);
     await factory('paymentMethods', gymId, { householdId: home.id });
     expect((await saveTo(app, 'rk_live_keptdefault', { clearTestData: true })).status).toBe(200);
     expect((await snapshot(gymId)).cards.find(row => row.id === kept.id)).toEqual(kept);
@@ -417,7 +423,7 @@ describe('Settings → Payments: test to live', () => {
     const home = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedRollback' });
     await factory('paymentMethods', gymId, { householdId: home.id, isDefault: true });
     const kept = await factory('paymentMethods', gymId, { householdId: home.id });
-    await factory('auditEvents', gymId, { action: 'payment_method.created', targetType: 'payment_method', targetId: kept.id });
+    await markImported(gymId, kept.id);
     const before = await snapshot(gymId), gym = await row(gymId), beforeAudits = await audits(gymId, 'billing.card.default_changed');
     let interrupted = false;
     const scope: typeof database.forGym = (id, fn) => database.forGym(id, async tx => {
@@ -445,7 +451,7 @@ describe('Settings → Payments: test to live', () => {
     const home = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedHeldKept' });
     await factory('paymentMethods', gymId, { householdId: home.id, isDefault: true });
     const kept = await factory('paymentMethods', gymId, { householdId: home.id });
-    await factory('auditEvents', gymId, { action: 'payment_method.created', targetType: 'payment_method', targetId: kept.id });
+    await markImported(gymId, kept.id);
     const before = await snapshot(gymId), gym = await row(gymId);
     // A card expiry alert locks its card without the household lock, then writes an audit that waits for the gym.
     const holder = await holding(gymId, tx => tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.id, kept.id)).for('update'));
@@ -468,19 +474,17 @@ describe('Settings → Payments: test to live', () => {
     // A household with a test customer the app created, a saved card, an open pay link and an open card setup link.
     const customer = await provider.createCustomer({ email: 'payer@example.test', name: 'Payer', householdId: uuidv7(), idempotencyKey: 'c1' });
     const payer = await factory('households', gymC, { stripeCustomerId: customer.id, email: 'payer@example.test' });
-    await factory('auditEvents', gymC, { action: 'billing.customer.linked', targetType: 'household', targetId: payer.id, after: { customerId: customer.id } });
+    await markLinked(gymC, payer.id, customer.id);
     const card = await factory('paymentMethods', gymC, { householdId: payer.id, processorId: 'pm_4242', isDefault: true });
     // A test customer matched by email for a link campaign.
     const matched = await factory('households', gymC, { stripeCustomerId: 'cus_TestMatched' });
-    await factory('auditEvents', gymC, { action: 'link_campaign.customer_matched', targetType: 'household', targetId: matched.id,
-      after: { matched: true, customerId: 'cus_TestMatched' } });
+    await markLinked(gymC, matched.id, 'cus_TestMatched', 'matched');
     // Imported references are written without asking Stripe, so they may be the gym's live ones: an imported customer and
     // its imported card stay. An imported card on the payer's household goes with the payer's test customer.
     const imported = await factory('households', gymC, { stripeCustomerId: 'cus_ImportedLive' });
     const importedCard = await factory('paymentMethods', gymC, { householdId: imported.id, processorId: 'pm_ImportedLive', isDefault: true });
     const payerImport = await factory('paymentMethods', gymC, { householdId: payer.id, processorId: 'pm_ImportedPayer' });
-    for (const method of [importedCard, payerImport])
-      await factory('auditEvents', gymC, { action: 'payment_method.created', targetType: 'payment_method', targetId: method.id, after: { importId: uuidv7() } });
+    for (const method of [importedCard, payerImport]) await markImported(gymC, method.id);
     const checkout = (invoiceId: string) => provider.createCheckout({ mode: 'payment', customerId: customer.id, invoiceId, amount: 5000, currency: 'usd',
       successUrl: origin + '/l/return', cancelUrl: origin + '/l/return', saveForOffSession: false, idempotencyKey: 'checkout:' + invoiceId });
     const open = await factory('invoices', gymC, { householdId: payer.id, status: 'open', number: 1 });
@@ -670,7 +674,7 @@ describe('Settings → Payments: test to live', () => {
     const provider = new StripePayments(gymE, { transport: account('rk_test_gyme'), webhookSecret: 'whsec_fixture', mode: 'test' });
     const customer = await provider.createCustomer({ email: 'linked@example.test', name: 'Linked', householdId: uuidv7(), idempotencyKey: 'e1' });
     const linked = await factory('households', gymE, { stripeCustomerId: customer.id });
-    await factory('auditEvents', gymE, { action: 'billing.customer.linked', targetType: 'household', targetId: linked.id, after: { customerId: customer.id } });
+    await markLinked(gymE, linked.id, customer.id);
     // Three newer households with imported IDs that no account has.
     for (const id of ['cus_ImportedOne', 'cus_ImportedTwo', 'cus_ImportedThree']) await factory('households', gymE, { stripeCustomerId: id });
     const foreign = account('rk_test_foreigne');
@@ -713,11 +717,11 @@ describe('Settings → Payments: test to live', () => {
     const provider = new StripePayments(gymF, { transport: account('rk_test_gymf'), webhookSecret: 'whsec_fixture', mode: 'test' });
     const customer = await provider.createCustomer({ email: 'payer@example.test', name: 'Payer', householdId: uuidv7(), idempotencyKey: 'f1' });
     const payer = await factory('households', gymF, { stripeCustomerId: customer.id });
-    await factory('auditEvents', gymF, { action: 'billing.customer.linked', targetType: 'household', targetId: payer.id, after: { customerId: customer.id } });
+    await markLinked(gymF, payer.id, customer.id);
     // An imported customer no account has, with an imported card: both stay through the switch.
     const imported = await factory('households', gymF, { stripeCustomerId: 'cus_ImportedGone' });
     const importedCard = await factory('paymentMethods', gymF, { householdId: imported.id, processorId: 'pm_ImportedKept' });
-    await factory('auditEvents', gymF, { action: 'payment_method.created', targetType: 'payment_method', targetId: importedCard.id, after: { importId: uuidv7() } });
+    await markImported(gymF, importedCard.id);
     // An ID made before the switch, as a process whose clock runs behind would make one just after it.
     const early = uuidv7();
     expect((await saveTo(appF(), 'rk_live_gymf', { clearTestData: true })).status).toBe(200);
@@ -737,6 +741,58 @@ describe('Settings → Payments: test to live', () => {
     const rotated = await saveTo(appF(), 'rk_live_gymfrotated');
     expect(rotated.status, JSON.stringify(rotated.json)).toBe(200);
   });
+  it('counts, references and clears exactly the customers and cards the test key made', async () => {
+    const gymG = uuidv7();
+    await factory('gyms', gymG, { name: 'Gym G' });
+    const ownerG = (await factory('authUser', gymG)).id, appG = () => server({ gymId: gymG, userId: ownerG });
+    expect((await saveTo(appG(), 'rk_test_gymg')).status).toBe(200);
+    // Each writer records its audit (history) and its row (what the switch reads), in one transaction.
+    const linked = async (householdId: string, customerId: string, source: 'created' | 'matched') => {
+      await factory('auditEvents', gymG, { action: source === 'created' ? 'billing.customer.linked' : 'link_campaign.customer_matched',
+        targetType: 'household', targetId: householdId, after: { customerId } });
+      await markLinked(gymG, householdId, customerId, source);
+    };
+    const card = async (householdId: string, processorId: string, imported: boolean) => {
+      const method = await factory('paymentMethods', gymG, { householdId, processorId });
+      if (imported) {
+        await factory('auditEvents', gymG, { action: 'payment_method.created', targetType: 'payment_method', targetId: method.id });
+        await markImported(gymG, method.id);
+      }
+      return method;
+    };
+    const created = await factory('households', gymG, { stripeCustomerId: 'cus_GymGCreated' });
+    await linked(created.id, 'cus_GymGCreated', 'created');
+    const matched = await factory('households', gymG, { stripeCustomerId: 'cus_GymGMatched' });
+    await linked(matched.id, 'cus_GymGMatched', 'matched');
+    const imported = await factory('households', gymG, { stripeCustomerId: 'cus_GymGImported' });
+    // Linked by the app, unlinked, then written back by an import: still the app's own customer.
+    const writtenBack = await factory('households', gymG, { stripeCustomerId: 'cus_GymGBack' });
+    await linked(writtenBack.id, 'cus_GymGBack', 'created');
+    await factory('auditEvents', gymG, { action: 'billing.customer.unlinked', targetType: 'household', targetId: writtenBack.id,
+      after: { customerId: null, reason: 'stripe_test_cleared' } });
+    // An imported customer the app adopted (tagged with the gym) is still an imported one.
+    const adopted = await factory('households', gymG, { stripeCustomerId: 'cus_GymGAdopted' });
+    await factory('auditEvents', gymG, { action: 'billing.customer.adopted', targetType: 'household', targetId: adopted.id,
+      after: { customerId: 'cus_GymGAdopted', source: 'checkout' } });
+    await factory('householdStripeCustomers', gymG, { householdId: adopted.id, customerId: 'cus_GymGAdopted', adoptedAt: clock.now() });
+    const saved = await card(imported.id, 'pm_GymGSaved', false);
+    const clearedImport = await card(created.id, 'pm_GymGClearedImport', true);
+    const keptImport = await card(imported.id, 'pm_GymGKeptImport', true);
+
+    expect((await read(appG())).payments.testData).toEqual({ customers: 3, cards: 2, checkouts: 0, payments: 0,
+      importedCustomers: 2, importedCards: 1, disputes: 0 });
+    expect(await database.forGym(gymG, (tx) => stripeReference(tx, gymG))).toEqual({ paths: ['/v1/customers/cus_GymGBack',
+      '/v1/customers/cus_GymGMatched', '/v1/customers/cus_GymGCreated', '/v1/payment_methods/pm_GymGSaved'], customersOnly: false, own: true });
+
+    expect((await saveTo(appG(), 'rk_live_gymg', { clearTestData: true })).status).toBe(200);
+    const after = await snapshot(gymG);
+    expect(Object.fromEntries(after.households.map((row) => [row.id, row.stripeCustomerId]))).toEqual({ [created.id]: null,
+      [matched.id]: null, [imported.id]: 'cus_GymGImported', [writtenBack.id]: null, [adopted.id]: 'cus_GymGAdopted' });
+    expect(Object.fromEntries(after.cards.map((row) => [row.id, row.revokedAt !== null]))).toEqual({ [saved.id]: true,
+      [clearedImport.id]: true, [keptImport.id]: false });
+    expect(await database.forGym(gymG, (tx) => stripeReference(tx, gymG))).toEqual({ paths: ['/v1/customers/cus_GymGAdopted',
+      '/v1/customers/cus_GymGImported', '/v1/payment_methods/pm_GymGKeptImport'], customersOnly: false, own: false });
+  });
 });
 
 describe('Settings → Payments after the setup step skipped a saved key', () => {
@@ -748,8 +804,7 @@ describe('Settings → Payments after the setup step skipped a saved key', () =>
     await setup.configure(context, { choice: 'configure', revision: 1, restrictedKey: 'rk_test_skipfirst' });
     await setup.configure(context, { choice: 'skip', revision: 2 });
     const household = await factory('households', gymId, { stripeCustomerId: 'cus_linkedskipped' });
-    await factory('auditEvents', gymId, { action: 'billing.customer.linked', targetType: 'household', targetId: household.id,
-      after: { customerId: 'cus_linkedskipped' } });
+    await markLinked(gymId, household.id, 'cus_linkedskipped');
     const app = () => server({ gymId, userId });
     const put = async (restrictedKey: string, extra: Record<string, unknown> = {}) =>
       call(app(), 'PUT', '/stripe', { revision: (await read(app())).revision, restrictedKey, ...extra });

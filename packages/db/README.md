@@ -365,7 +365,8 @@ The new invoice, refund and class pack sale columns and `payment_attempts.reserv
 own processor calls, webhooks, links and restores, are not.
 
 Migration `0060_stripe_state.sql` adds five empty gym-owned tables (`src/schema/stripe-state.ts`) for the state the
-app keeps about the gym's Stripe account; nothing reads or writes them yet, and no existing row changes. Each has
+app keeps about the gym's Stripe account (`0065` fills the customer links and imported cards), and no existing row
+changes. Each has
 forced gym RLS and composite references to its parents in the same gym; every column is nullable unless named
 below, and every column ending in `_id` that names an event holds the ID of the `audit_events` row recording it.
 `gym_stripe_states` holds at most one row per gym (`gym_stripe_states_gym_key`): `saved_mode` (the latest Stripe
@@ -373,7 +374,7 @@ save's mode, null when none was saved or the setup step was skipped last) and `l
 that had a mode), each `test` or `live`; `switch_snapshot_id` and `switch_snapshot_reason` (`stripe_test_cleared`,
 `stripe_removed` or `stripe_mode_changed`); and `test_switch_id` with `test_switched_at`.
 `household_stripe_customers` links a household (not null) to a Stripe `customer_id` (not null) once per pair, with
-`linked_at`, `link_source` (`created` or `matched`) and `adopted_at`; its rows are never deleted.
+`linked_at`, `link_source` (`created` or `matched`) and `adopted_at`; its rows are deleted only with their household.
 `stripe_customer_creations` holds one row per household (not null) with the reservation, attempt and hold IDs and
 times of creating its Stripe customer. `invoice_dispute_records` holds one row per invoice (not null) and Stripe
 `dispute_id` (not null), with the disputed `payment_id` and `test_closed_at`. `payment_method_imports` holds one row
@@ -412,6 +413,14 @@ the reset audits at or after it (all of them before the first exhaustion); `last
 the latest of those resets by time and then audit ID, its `after.at` (else its time) and its time; and
 `last_dispatch_stamp` is the latest of all those audits' times. Audit rows naming no stored event of their gym are not
 copied, and the audit rows are left as they are.
+
+Migration `0065_stripe_customer_links.sql` is reviewed SQL (`drizzle-kit generate --custom`) with no schema change.
+It fills `household_stripe_customers` and `payment_method_imports` from the audit rows that held their state before,
+which stay as history; only audits naming a household or payment method of the same gym that still exists count. Each
+household and customer pair gets one row: `link_source` and `linked_at` from its earliest `billing.customer.linked`
+(`created`) or `link_campaign.customer_matched` (`matched`) audit naming that customer, and `adopted_at` from its
+earliest `billing.customer.adopted` audit; an audit without a customer ID is skipped. Each payment method with a
+`payment_method.created` audit (only the people import writes one) gets an import row dated by its earliest such audit.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

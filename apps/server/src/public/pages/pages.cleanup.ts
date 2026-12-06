@@ -5,6 +5,7 @@ import { announcementOptOuts, announcementRecipients, attendances, auditEvents, 
   paymentMethods, privateBookings, privateCreditEntries, privateLessonPackSales, signedLinks, staffProfiles, waiverSignatures } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { forgetUnheldSmsOptOut } from '../../areas/members/sms-opt-out.js';
+import { forgetHouseholdCustomers } from '../../areas/billing/customer-adoption.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { logError } from '../../core/log.js';
 import { createAdmissionCleanup } from './admission.cleanup.js';
@@ -46,6 +47,7 @@ export function createDropInCleanup(options: { scope?: typeof forGym; clock: Clo
       if (attached) return false;
       if (lead) await tx.delete(leads).where(eq(leads.id, lead.id));
       await tx.delete(members).where(eq(members.id, memberId));
+      await forgetHouseholdCustomers(tx, home.id);
       await tx.delete(households).where(eq(households.id, home.id));
       await forgetUnheldSmsOptOut(tx, fresh.phoneE164);
       if (home.phoneE164 !== fresh.phoneE164) await forgetUnheldSmsOptOut(tx, home.phoneE164);

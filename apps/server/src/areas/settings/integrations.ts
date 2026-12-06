@@ -183,7 +183,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
    * What a switch from test to live would clear now, the imported references it keeps, the card payments it would mark
    * as test and the disputes it would close: counted in SQL with the switch's own conditions (`clearTestData`).
    * The Stripe references the gym's test key made are the ones a switch clears: household customers the app linked
-   * (`customerLinkAudits`) and cards saved through Stripe. Imported customer IDs stay, with the cards imported for them,
+   * (`customerLinks`) and cards saved through Stripe. Imported customer IDs stay, with the cards imported for them,
    * and a customer the live account can't read is replaced the first time it is needed (`readableCustomer`). A card on
    * a household whose customer is cleared is revoked whatever its source, since it belongs to that customer (`testCards`).
    */

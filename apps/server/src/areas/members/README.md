@@ -439,8 +439,9 @@ deleting a member while another member stays in the household, since they stay w
 member in one transaction: memberships that were never invoiced, attendance and bookings, the check-in code, rank
 history and promotion notes, signed waivers, tag links, the lead and its contacts, announcement recipients and opt-outs
 (the delivery records lose their address digests, as on erasure), member logins and member links; a staff profile
-linked to the member is unlinked and its revision advances. With the household's last member the household goes too, with its portal logins and
-signed links. The household is locked first, then the member (`FOR UPDATE`) and the member's memberships, before
+linked to the member is unlinked and its revision advances. With the household's last member the household goes too, with its portal logins,
+signed links and Stripe customer link rows (a customer a test-to-live switch cleared; one still linked refuses the
+delete). The household is locked first, then the member (`FOR UPDATE`) and the member's memberships, before
 the checks, so a charge, sale or card that starts at the same moment either commits first and the delete is refused,
 or waits and then fails its own reference to the deleted rows. Bookings, check-ins, tags, promotions, pack sales
 and staff profile links report a conflicting reference as 409 and log the constraint name. In bookings, tags, promotions,
