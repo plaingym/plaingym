@@ -51,6 +51,7 @@ async function restoredGym() {
   const userId = (await factory('authUser', gymId)).id;
   const restore = await scope(gymId, (tx) => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
     targetType: 'gym', targetId: gymId, occurredAt: clock.now() }));
+  await factory('gymRestores', gymId, { id: restore.id, restoreAuditId: restore.id, completedAt: restore.occurredAt });
   await scope(gymId, (tx) => writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
     targetType: 'restore', targetId: restore.id, after: { snapshotAt }, occurredAt: clock.now() }));
   const job = () => restoreJob.handler({ snapshotAt, restoreId: restore.id },

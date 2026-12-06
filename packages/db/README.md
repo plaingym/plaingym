@@ -474,6 +474,12 @@ which earlier releases read from the `billing.refund.release_corrected` and `bil
 The migration fills each field still null from the first such audit row naming that refund or sale in the same gym;
 the audit rows stay unchanged.
 
+Migration `0072_gym_restores_backfill.sql` adds no table: it fills `gym_restores` from every `restore.completed`
+audit row, each record taking its audit row's ID (as `id` and `restore_audit_id`) and its `occurred_at` as
+`completed_at`. A restore writes its record in the same transaction as its audit row. The billing restore check's
+first attempt and the go-live rerun read the latest record by `completed_at` instead of searching audit rows; the
+check's other steps still read the `restore.completed` audit rows, which name the same restore.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

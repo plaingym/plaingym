@@ -54,7 +54,10 @@ restore isn't the latest, or the latest check is already clear for the saved Str
 mode. Only the first attempt and the go-live rerun skip that decision and start a
 new check even after a clear report; they still refuse while billing is on and leave
 a restore that isn't the latest unchecked (a job for a restore that is no longer the
-latest ends with no check and no failure). A busy rerun answers 409. The lease has no elapsed-time takeover and is released when the call finishes or its
+latest ends with no check and no failure). Those two find the latest restore as the newest `gym_restores`
+record (`completed_at`, then ID) and match it by the `restore.completed` audit row it keeps (`restore_audit_id`, also
+its ID), which the restore job payload and the rerun name. Queueing the restore job, follow-ups, retried attempts and
+the go-live page still find the latest restore from the `restore.completed` audit rows. A busy rerun answers 409. The lease has no elapsed-time takeover and is released when the call finishes or its
 process exits. Abandoned audit markers do not reserve a check.
 
 Generation locks one household and its due memberships in each short transaction.

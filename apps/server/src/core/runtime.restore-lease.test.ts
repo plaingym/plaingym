@@ -45,6 +45,7 @@ it('uses the runtime database for both the queued restore check and the go-live 
   const snapshotAt = '2026-10-20T12:00:00.000Z';
   const restore = await db.forGym(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
     targetType: 'gym', targetId: gymId, occurredAt: clock.now() }));
+  await factory('gymRestores', gymId, { id: restore.id, restoreAuditId: restore.id, completedAt: restore.occurredAt });
   await db.forGym(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
     targetType: 'restore', targetId: restore.id, after: { snapshotAt }, occurredAt: clock.now() }));
   runtime = await startRuntime(env);

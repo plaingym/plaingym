@@ -24,6 +24,10 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   field, which billing and the revenue report read instead of the payment's audit row. The upgrade fills the field
   from each payment's audit row. A duplicate card payment recorded after rolling back to the previous minor release
   counts as a settling payment once you upgrade again.
+- Each restore is now also kept as a record of its own, which billing's check after a restore reads to find the latest
+  restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
+  after you roll back leaves no record, so once you upgrade again billing's check for it counts as replaced by an
+  earlier restore and doesn't run.
 
 ## [1.2.0] - 2026-12-05
 

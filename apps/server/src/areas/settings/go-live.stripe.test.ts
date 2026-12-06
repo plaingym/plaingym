@@ -45,6 +45,7 @@ async function fixture(restored = true) {
   if (restored) {
     restoreId = (await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
       targetType: 'gym', targetId: gymId, occurredAt: clock.now() }))).id;
+    await factory('gymRestores', gymId, { id: restoreId, restoreAuditId: restoreId, completedAt: clock.now() });
     await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
       targetType: 'restore', targetId: restoreId!, after: { snapshotAt: snapshotAt.toISOString() }, occurredAt: clock.now() }));
     await runner.postRestore(gymId, snapshotAt, restoreId);

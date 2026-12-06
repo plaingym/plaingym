@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, isNull, lt, lte, not, notExists, or } from 'dri
 // eslint-disable-next-line database/system-tables -- Extract two fields from the gym-scoped late processing audit to match its intent and Stripe generation.
 import { sql } from 'drizzle-orm';
 import { AppError, type Clock } from '@plaingym/shared';
-import { auditEvents, type forGym, households, invoices, paymentAttempts, payments, refunds, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { auditEvents, type forGym, gymRestores, households, invoices, paymentAttempts, payments, refunds, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import type { ChargeOutcome, CheckoutSession, PaymentObject, PaymentObjectReference, Payments } from '../../../infra/payments/index.js';
 import { invoiceLateProcessing, invoiceProcessing } from '../transitions/bank.js';
 import { applyChargeOutcome } from '../transitions/outcomes.js';
@@ -352,11 +352,12 @@ export function createReconciliation(options: Options) {
   async function postRestore(gymId: string, snapshotAt: Date, restoreId?: string): Promise<RestoreCheck> {
     if (!Number.isFinite(snapshotAt.getTime()) || snapshotAt > clock.now()) throw new Error('Invalid snapshot time');
     if ((await options.settings.get(gymId)).billingEnabled) throw new Error('Pause billing before restore reconciliation');
-    const latestRestore = await scope(gymId, async tx => (await tx.select({ id: auditEvents.id }).from(auditEvents)
-      .where(eq(auditEvents.action, 'restore.completed')).orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1))[0]);
+    // The job payload and the go-live rerun name a restore by its `restore.completed` audit row.
+    const latestRestore = await scope(gymId, async tx => (await tx.select({ auditId: gymRestores.restoreAuditId }).from(gymRestores)
+      .orderBy(desc(gymRestores.completedAt), desc(gymRestores.id)).limit(1))[0]);
     // A delayed job for an earlier restore must never clear the current restore's gate.
-    if (restoreId && latestRestore?.id !== restoreId) return { inspected: 0, readyForOwnerReview: false, issues: [], superseded: true };
-    restoreId ??= latestRestore?.id;
+    if (restoreId && latestRestore?.auditId !== restoreId) return { inspected: 0, readyForOwnerReview: false, issues: [], superseded: true };
+    restoreId ??= latestRestore?.auditId;
     const check = await scope(gymId, tx => started(tx, gymId, snapshotAt, restoreId));
     return restoreCheck(gymId, snapshotAt, check.id);
   }

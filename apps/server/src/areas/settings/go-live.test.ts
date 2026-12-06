@@ -121,6 +121,7 @@ describe('restore check reruns', () => {
     const gymId = uuidv7(); await factory('gyms', gymId);
     const restore = await database.forGym(gymId, (tx) => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
       targetType: 'gym', targetId: gymId, occurredAt: clock.now() }));
+    await factory('gymRestores', gymId, { id: restore.id, restoreAuditId: restore.id, completedAt: restore.occurredAt });
     await database.forGym(gymId, (tx) => writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
       targetType: 'restore', targetId: restore.id, after: { snapshotAt: '2026-10-20T12:00:00.000Z' }, occurredAt: clock.now() }));
     return { gymId, restoreId: restore.id };

@@ -3,7 +3,7 @@ import '@hono/zod-openapi';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { desc, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests toggle billing outside go-live and inspect queued restore job rows.
-import { auditEvents, gyms, invoices, jobs as jobsTable, paymentAttempts, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, gymRestores, gyms, invoices, jobs as jobsTable, paymentAttempts, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
@@ -117,6 +117,7 @@ async function restoredGym(stripe = false, stored = false) {
   const userId = (await factory('authUser', gymId)).id;
   const restore = await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
     targetType: 'gym', targetId: gymId, occurredAt: clock.now() }));
+  await scope(gymId, tx => tx.insert(gymRestores).values({ id: restore.id, gymId, restoreAuditId: restore.id, completedAt: restore.occurredAt }));
   await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
     targetType: 'restore', targetId: restore.id, after: { snapshotAt }, occurredAt: clock.now() }));
   const provider = new FakePayments(gymId, clock);

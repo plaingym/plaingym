@@ -8,7 +8,7 @@ import { sql, type SQL } from 'drizzle-orm';
 // Reviewed maintenance infrastructure: a dedicated connection holds the backup lock outside transactions.
 // eslint-disable-next-line no-restricted-imports
 import { openConnection, type Connection } from '@plaingym/db/client';
-import { advisoryLockNamespace, advisoryLocks, encryptedFields, uuidv7, writeAudit } from '@plaingym/db';
+import { advisoryLockNamespace, advisoryLocks, encryptedFields, gymRestores, uuidv7, writeAudit } from '@plaingym/db';
 import { migrateDatabase } from '@plaingym/db/migrate';
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -242,9 +242,13 @@ export class PostgresMaintenance {
         const gyms = await tx.execute<{ id: string }>(sql`update gyms set billing_enabled = false, member_emails_enabled = false, member_sms_enabled = false,
           settings = (settings - 'manualBackup') || '{"backupPruningHeld":true}'::jsonb,
           revision = revision + 1, updated_at = ${clock.now().toISOString()} returning id`);
-        for (const gym of gyms) await writeAudit(tx, { gymId: gym.id, actorKind: 'system',
-          action: 'restore.completed', targetType: 'gym', targetId: gym.id,
-          after: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, backupPruningHeld: true }, occurredAt: clock.now() });
+        for (const gym of gyms) {
+          const audit = await writeAudit(tx, { gymId: gym.id, actorKind: 'system',
+            action: 'restore.completed', targetType: 'gym', targetId: gym.id,
+            after: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, backupPruningHeld: true }, occurredAt: clock.now() });
+          // The restore's record keeps its audit row's ID, so the billing restore check and the audit-based readers name one restore.
+          await tx.insert(gymRestores).values({ id: audit.id, gymId: gym.id, restoreAuditId: audit.id, completedAt: audit.occurredAt });
+        }
       });
     } finally { await connection.close(); }
   }

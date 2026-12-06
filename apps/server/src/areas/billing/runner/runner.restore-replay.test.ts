@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { desc, eq } from 'drizzle-orm';
-import { auditEvents, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, gymRestores, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
@@ -37,6 +37,7 @@ async function restoredGym(billingEnabled = false) {
   await factory('gyms', gymId, { billingEnabled });
   const restore = await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed',
     targetType: 'gym', targetId: gymId, occurredAt: clock.now() }));
+  await scope(gymId, tx => tx.insert(gymRestores).values({ id: restore.id, gymId, restoreAuditId: restore.id, completedAt: restore.occurredAt }));
   const payload = { snapshotAt, restoreId: restore.id };
   const run = (attempt: number, jobId = uuidv7()) => restoreJob.handler(payload, { jobId, gymId, timezone: 'UTC', attempt, clock });
   const count = async (action: string) => (await scope(gymId, tx => tx.select({ id: auditEvents.id }).from(auditEvents)
@@ -176,8 +177,11 @@ describe('the first attempt and the owner rerun', () => {
   it('ends quietly with no check or queued job when a first attempt is for an older restore, while rerun still reports not ready', async () => {
     const g = await restoredGym();
     clock.advance(1000);
-    await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: 'restore.completed',
-      targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() }));
+    await scope(g.gymId, async tx => {
+      const newer = await writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: 'restore.completed',
+        targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() });
+      await tx.insert(gymRestores).values({ id: newer.id, gymId: g.gymId, restoreAuditId: newer.id, completedAt: newer.occurredAt });
+    });
     const enqueue = vi.spyOn(jobs, 'enqueue');
     try {
       await expect(g.run(1)).resolves.toBeUndefined();

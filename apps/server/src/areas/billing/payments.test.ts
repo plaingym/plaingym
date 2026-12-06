@@ -1541,7 +1541,8 @@ describe('one-off collection and payment durability', () => {
   it.each([false, true])('the scheduled job clears the go-live and restore blockers with a naming refund: %s', async sent => {
     const f = await fixture(), { payment, paid, refundId } = await lapsedReservation(f);
     await db.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled: false }).where(eq(gyms.id, f.gymId)));
-    await factory('auditEvents', f.gymId, { action: 'restore.completed', targetType: 'restore', targetId: uuidv7(), occurredAt: f.clock.now() });
+    const restore = await factory('auditEvents', f.gymId, { action: 'restore.completed', targetType: 'restore', targetId: uuidv7(), occurredAt: f.clock.now() });
+    await factory('gymRestores', f.gymId, { id: restore.id, restoreAuditId: restore.id, completedAt: f.clock.now() });
     expect(await readiness(f)).toBe('needs_attention');
     expect((await f.runner.postRestore(f.gymId, f.clock.now())).readyForOwnerReview).toBe(false);
     const goLive = createGoLiveService({ scope: db.forGym, clock: f.clock, smtpConfigured: async () => true });
