@@ -27,14 +27,19 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   is caught up within 15 minutes of upgrading again; until then it can count as a settling payment.
 - Each restore is now also kept as a record of its own, which billing's check after a restore reads to find the latest
   restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
-  after you roll back leaves no record, so once you upgrade again billing's check for it counts as replaced by an
-  earlier restore and doesn't run.
+  after you roll back leaves no record; a background catch-up gives it one from its audit entry within 15 minutes of
+  upgrading again. If you were rolled back for over 20 minutes, that happens before billing's check for the restore, so
+  the check runs. After a shorter rollback the check can come first and be skipped: run it again from the go-live page
+  15 minutes after upgrading.
 - An invoice's payment retry schedule, and whether its retries stopped, are now kept on the invoice, and who charged a
   payment attempt on the attempt. The upgrade fills them from the earlier audit records. They are missing for failures
-  and charges recorded while you are rolled back to the previous minor release. Once you upgrade again, an invoice that
-  first failed meanwhile isn't retried automatically until another failed payment starts its schedule, so charge it
-  from its page, and one whose retries a bank failure stopped meanwhile can be retried again. A charge still unfinished
-  at that upgrade sends no failed-payment notice if it then fails on a one-time invoice.
+  and charges recorded while you are rolled back to the previous minor release. A background catch-up fills the
+  retry schedule and the stop from the audit records within 15 minutes of upgrading again: an invoice that first failed
+  meanwhile is then retried on its schedule, and one whose retries a bank failure stopped isn't retried. If you were
+  rolled back for over 20 minutes, that happens before billing's next retry. After a shorter rollback, a retry due in
+  those first 15 minutes can be skipped, or charge an invoice whose retries had stopped. Who charged an attempt isn't
+  caught up: a charge still unfinished at that upgrade sends no failed-payment notice if it then fails on a one-time
+  invoice, and a last-day retry that is given up on can lose its extra next-day retry.
 - The saved Stripe mode, the latest switch from test to live and which disputes are test-mode ones are now kept in
   tables of their own, filled by the upgrade from the earlier audit records. A Stripe key saved, a switch made or a
   dispute recorded while you are rolled back to the previous minor release is missing from them once you upgrade again.
