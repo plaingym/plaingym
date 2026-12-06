@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, gte } from 'drizzle-orm';
-import { auditEvents, invoices, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects as effects, invoices, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { notFound } from '../../../core/interfaces/common.js';
 import type { BankFailureCode, InvoiceSnapshot, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
+import { insertEffect } from './effect-rows.js';
 
-export const effectCreated = 'billing.transition.effect.created';
-export const effectPublished = 'billing.transition.effect.published';
-export const effectCompleted = 'billing.transition.effect.completed';
 export const paymentRecorded = 'billing.payment.recorded';
 export const systemContext = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'system' } });
 export type InvoiceRow = typeof invoices.$inferSelect;
@@ -72,11 +70,10 @@ export async function accepted(tx: Transaction, paymentId: string): Promise<bool
   // Payments from an older release are normal payments unless explicitly identified as duplicates.
   return (event?.after as { accepted?: boolean } | undefined)?.accepted !== false;
 }
+/** Records follow-up work in the transition's transaction, so it commits with the transition or not at all. */
 export async function effect(tx: Transaction, context: MutationContext, clock: Clock, work: TransitionEffect,
   id = uuidv7()): Promise<string> {
-  // TODO: replace the append-only audit outbox with a dedicated effect table.
-  await audit(tx, context, clock, effectCreated, 'invoice_effect', id, work);
-  return id;
+  return insertEffect(tx, context.gymId, work, clock.now(), id);
 }
 /** Durable reversal command, independent of the human-readable refund audit snapshot. */
 export async function hasCreditReversal(tx: Transaction, invoiceId: string) {
@@ -85,8 +82,9 @@ export async function hasCreditReversal(tx: Transaction, invoiceId: string) {
     .orderBy(asc(auditEvents.occurredAt)).limit(1);
   if (!refunded) return false;
   const work: TransitionEffect = { kind: 'reverse_credits', invoiceId };
-  return (await tx.select({ id: auditEvents.id }).from(auditEvents)
-    .where(and(gte(auditEvents.occurredAt, refunded.at), eq(auditEvents.action, effectCreated), eq(auditEvents.after, work))).limit(1)).length > 0;
+  // The transaction's gym scopes the lookup, as it does the invoice's own rows.
+  return (await tx.select({ id: effects.id }).from(effects).where(and(eq(effects.invoiceId, invoiceId), eq(effects.kind, work.kind),
+    eq(effects.work, work), gte(effects.createdAt, refunded.at))).limit(1)).length > 0;
 }
 /** New duplicate reservations have their own durable marker. Older rows predate it: only the worker can have set
  * this reason without a staff-request audit on a payment explicitly recorded as a duplicate. */

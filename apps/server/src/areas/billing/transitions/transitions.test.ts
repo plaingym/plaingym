@@ -802,7 +802,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect(await writer.refund(f.gymId, payment, value, f.provider)).toBe(true);
     const rows = await f.read();
     expect(rows.refunds.filter(row => row.processorId === value.id)).toMatchObject([{ status: 'succeeded', amountCents: 3000 }]);
-    expect(rows.audits.map(row => row.after)).toContainEqual(expect.objectContaining({ notice: 'refund_arrived' }));
+    expect(await readEffectWork(db.forGym, f.gymId)).toContainEqual(expect.objectContaining({ notice: 'refund_arrived' }));
   });
   it.each([false, true])('settles a lapsed tagged duplicate with a naming refund: %s, without sending money', async sent => {
     const f = await fixture(); await succeed(f); await f.transitions.manualPayment(f.context, f.manual);
@@ -1783,7 +1783,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.invoice.id },
         { id: targetId, at: occurredAt, publishedAt: i < 5 ? occurredAt : undefined });
       if (i >= 5) eligible.push(targetId);
-      // Another gym's published marker must never suppress this gym's effect.
+      // Publication is the effect row's own time, so another gym marking the same ID published changes nothing here.
       await seedEffectEvent(db.forGym, stranger.gymId, targetId, 'published', { at: occurredAt });
     }
     await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.invoice.id }, { at: new Date(since.getTime() - 1) });

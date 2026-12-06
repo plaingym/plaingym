@@ -6,6 +6,12 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Billing now records its follow-up work in a table of its own. Rolling back to the previous minor release after this
+  upgrade can lose the billing follow-ups recorded since the upgrade and not yet run: receipts, membership activations,
+  failed-payment notices, payment retries, duplicate-payment refunds and staff notices.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

@@ -221,31 +221,36 @@ it from the outcome's `latestChargeId` unless the caller passes one. Never deriv
 a Charge ID from a PaymentIntent ID.
 
 Payments, attempt resolution, invoice changes, audits and follow-up instructions
-commit together. Work is written as append-only `billing.transition.effect.*`
-audit records because the frozen Jobs interface cannot enqueue in a transaction.
+commit together. Each instruction (an effect) is a row of `billing_transition_effects`
+under its effect ID, inserted by `effect()` in the transition's own transaction, because
+the frozen Jobs interface cannot enqueue in a transaction: a transition that rolls back
+leaves no effect. The row keeps when the effect was created, published and completed.
 An explicit `accepted` marker in the payment audit distinguishes an excess card
 payment from the invoice's settlement. Legacy payments without that marker count
-as accepted. The action/target audit index accelerates these lookups; it does not
-replace the audit-row outbox. Audit retention must preserve these records.
+as accepted.
 
-The dedicated storage exists beside them: `billing_transition_effects`, one row per
-instruction under its effect ID, and `payments.accepted`, both filled from these audit
-records by their migration (`packages/db/README.md`). `effect-rows.ts` reads and writes
-the rows on a caller's `forGym` transaction: insert, read, list unpublished rows in a
-window, mark published, completed or dismissed (each once), count a reset, open an
-exhaustion, close it by a staff retry (which restarts the reset count), list open
-exhaustions and find an invoice's effect by its exact instruction. The transitions,
-publisher, recovery, Health and refunds still use the audit records and nothing calls
-`effect-rows.ts` yet, so rows and `accepted` values written after the migration are
-only in the audit records.
+`effect-rows.ts` reads and writes the rows on a caller's `forGym` transaction: insert,
+read, list unpublished rows in a window, mark published, completed or dismissed (each
+once), count a reset, open an exhaustion, close it by a staff retry (which restarts the
+reset count), list open exhaustions and find an invoice's effect by its exact
+instruction. The table and `payments.accepted` were first filled from the
+`billing.transition.effect.*` and payment audit records by their migration, and a later
+migration copied the effects recorded only as audit records in between
+(`packages/db/README.md`). Older audit records stay as history; nothing reads their
+`created`, `published` or `completed` actions. Recovery resets, exhaustions, staff
+retries and dismissals are still recorded and read as audit records, keyed by the
+effect ID, and payment acceptance is still read from the payment audit. Audit retention
+must preserve those records, and the refund audits that credit reversal and refund
+provenance read.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
 MembershipLifecycle, a per-gym Payments resolver, notifications and a retry
-callback. `publish(gymId)` dispatches up to 100 unpublished instructions from the
-last 30 days with durable job idempotency keys, oldest occurrence first (audit ID
-breaks timestamp ties). The query uses the gym/time index to bound history reads
-to that gym's window. Publishing again after a lost
-queue acknowledgement does not duplicate work. Pass
+callback. `publish(gymId)` dispatches up to 100 unpublished effects created in the
+last 30 days, oldest first (the effect ID breaks ties), on the table's index of
+unpublished rows. Each job's idempotency key is its effect ID, and the effect's
+`published_at` is set under the invoice lock after the enqueue, so publishing again
+after a lost acknowledgement enqueues nothing new. A retry runs on its day counted
+from the effect's creation. Pass
 `afterCommit: (gymId) => effects.publish(gymId)` to `createInvoiceTransitions` so
 work is published as soon as its transition commits; a failed publish is logged
 and never fails the committed transition. `createTransitionJobs` supplies an
@@ -263,13 +268,15 @@ the effect still has resets left. The reset count survives process restarts in
 `billing.transition.effect.retried` audits. After five resets, recovery records
 `billing.transition.effect.recovery_exhausted` once per recovery budget. Health's
 Invoice effects tile and list read this durable audit, so they remain in error
-even after queue retention removes the failed job after 90 days. Completed,
-dismissed and currently recovery-exhausted effects are excluded using correlated lookups on the
-`(gym_id, action, target_id)` audit index, so later sweeps do not lock an exhausted
+even after queue retention removes the failed job after 90 days. The sweep pages
+through published, uncompleted effects by ID on the table's partial index, and
+excludes dismissed and currently recovery-exhausted effects using correlated lookups on
+the `(gym_id, action, target_id)` audit index, so later sweeps do not lock an exhausted
 effect's invoice again. A per-effect error is logged safely and does not stop the
 remaining recoveries. Recovery rechecks the failed job under the invoice lock;
 the reset and its retry audit commit in one caller-owned job transaction. The
-handler checks completion and dismissal after taking that same invoice lock.
+handler checks completion and dismissal after taking that same invoice lock, and sets
+the effect's `completed_at` under it once the work has run.
 Recovered retry work
 still calls the charge runner, which checks current invoice state and retry windows.
 Settlement or publication failure does not stop this recovery pass.

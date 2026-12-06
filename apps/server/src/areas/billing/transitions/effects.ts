@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // eslint-disable-next-line database/system-tables -- Match linked IDs in gym-scoped audit JSON and bound reset history by audit time.
-import { and, asc, eq, exists, gt, gte, inArray, isNull, lte, max, notExists, notInArray, sql, type SQL } from 'drizzle-orm';
-import { auditEvents, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, max, notExists, notInArray, sql, type SQL } from 'drizzle-orm';
+import { auditEvents, billingTransitionEffects as effects, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
   type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { ExhaustedEffect } from '@plaingym/shared/contracts';
@@ -22,8 +22,9 @@ import { createPackCredits } from '../packs/credits.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
-import { abandonedAttempt, audit, effectCompleted, effectCreated, effectPublished, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot,
-  systemContext as system, terminal, type TransitionEffect } from './store.js';
+import { listUnpublished, markCompleted, markPublished, readEffect } from './effect-rows.js';
+import { abandonedAttempt, audit, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot, systemContext as system, terminal,
+  type TransitionEffect } from './store.js';
 
 export const effectJob = 'billing.transitions.effect';
 /** How far back the publisher looks. A publish normally follows its commit at once, or within the hour. */
@@ -42,8 +43,10 @@ function openExhaustions(tx: Transaction, gymId: string, effectId?: string) {
   const forEffect = (action: string, match?: SQL) => tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
     eq(auditEvents.gymId, gymId), eq(auditEvents.action, action), eq(auditEvents.targetId, exhausted.effectId),
     match));
+  const completed = tx.select({ id: effects.id }).from(effects).where(and(eq(effects.gymId, gymId), eq(effects.id, exhausted.effectId),
+    isNotNull(effects.completedAt)));
   return tx.select({ id: exhausted.id, effectId: exhausted.effectId, exhaustedAt: exhausted.at }).from(exhausted).where(and(
-    notExists(forEffect(effectCompleted)), notExists(forEffect(effectDismissed)),
+    notExists(completed), notExists(forEffect(effectDismissed)),
     notExists(forEffect(effectStaffRetried, eq(sql`${auditEvents.after}->>'exhaustedId'`, sql`${exhausted.id}::text`)))))
     .orderBy(asc(exhausted.at), asc(exhausted.id));
 }
@@ -63,9 +66,9 @@ export async function listExhaustedEffects(gymId: string, scope: typeof forGym =
   return scope(gymId, async tx => {
     const exhausted = await openExhaustions(tx, gymId);
     if (!exhausted.length) return [];
-    const created = await tx.select().from(auditEvents).where(and(eq(auditEvents.action, effectCreated),
-      inArray(auditEvents.targetId, exhausted.map(row => row.effectId))));
-    const work = new Map(created.map(row => [row.targetId, row.after as TransitionEffect]));
+    const created = await tx.select({ id: effects.id, work: effects.work }).from(effects).where(and(eq(effects.gymId, gymId),
+      inArray(effects.id, exhausted.map(row => row.effectId))));
+    const work = new Map(created.map(row => [row.id, row.work as TransitionEffect]));
     const bills = await tx.select().from(invoices).where(inArray(invoices.id, [...work.values()].map(row => row.invoiceId)));
     const byInvoice = new Map(bills.map(row => [row.id, row]));
     const paymentIds = [...work.values()].flatMap(row => row.kind === 'refund_duplicate' && row.paymentId ? [row.paymentId] : []);
@@ -101,11 +104,15 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const credits = createPackCredits({ scope, clock, settings: options.settings, promotionNotices: options.promotionNotices });
   const privatePacks = createPrivatePackCredits({ scope, clock, settings: options.settings });
+  /** The effect's work and its invoice locked, then whether it has finished, read under that lock (every writer takes it). */
+  async function lockedEffect(tx: Transaction, effectId: string) {
+    const work = ((await readEffect(tx, effectId)) ?? notFound()).work as TransitionEffect;
+    const invoice = await lockInvoice(tx, work.invoiceId);
+    const [row] = await tx.select({ completedAt: effects.completedAt }).from(effects).where(eq(effects.id, effectId));
+    return { work, invoice, completed: Boolean(row?.completedAt), dismissed: Boolean(await recorded(tx, effectDismissed, effectId)) };
+  }
   async function effectState(tx: Transaction, gymId: string, effectId: string) {
-    const event = await recorded(tx, effectCreated, effectId) ?? notFound();
-    const work = event.after as TransitionEffect;
-    await lockInvoice(tx, work.invoiceId);
-    const completed = await recorded(tx, effectCompleted, effectId), dismissed = await recorded(tx, effectDismissed, effectId);
+    const { work, completed, dismissed } = await lockedEffect(tx, effectId);
     const [exhausted] = await openExhaustions(tx, gymId, effectId).limit(1);
     return { work, completed, dismissed, exhausted };
   }
@@ -162,25 +169,22 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   }
   async function publish(gymId: string, settings?: GymSettings) {
     const gym = settings ?? await options.settings.get(gymId);
-    // Effects are published right after their transition commits, or by the hourly sweep. Searching a bounded
-    // window keeps this on the (gym, time) audit index instead of scanning the gym's whole audit history.
+    // Effects are published right after their transition commits, or by the hourly sweep, which looks back a bounded
+    // window on the unpublished rows' (gym, time) index.
     const since = new Date(clock.now().getTime() - publishWindowDays * 86_400_000);
-    const rows = await scope(gymId, tx => tx.select().from(auditEvents).where(and(
-      eq(auditEvents.action, effectCreated), gte(auditEvents.occurredAt, since), notInArray(auditEvents.targetId,
-        tx.select({ id: auditEvents.targetId }).from(auditEvents)
-          .where(and(eq(auditEvents.action, effectPublished), gte(auditEvents.occurredAt, since))))))
-      .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id)).limit(100));
+    const rows = await scope(gymId, tx => listUnpublished(tx, gymId, since));
     for (const row of rows) {
-      const work = row.after as TransitionEffect;
+      const work = row.work as TransitionEffect;
       const canceled = work.kind === 'retry' && await scope(gymId, tx => recorded(tx, retriesStopped, work.invoiceId));
-      const runAt = work.kind === 'retry' ? retryAt(localDate(row.occurredAt, gym.timezone), work.retryDay!, gym.timezone)
+      // A retry runs on its day counted from the transition.
+      const runAt = work.kind === 'retry' ? retryAt(localDate(row.createdAt, gym.timezone), work.retryDay!, gym.timezone)
         : clock.now();
-      if (!canceled) await options.jobs.enqueue(effectJob, { effectId: row.targetId },
-        { gymId, timezone: gym.timezone, runAt, idempotencyKey: row.targetId, maxAttempts: effectMaxAttempts });
+      // The effect ID is the job's idempotency key: publishing again after a lost acknowledgement enqueues nothing new.
+      if (!canceled) await options.jobs.enqueue(effectJob, { effectId: row.id },
+        { gymId, timezone: gym.timezone, runAt, idempotencyKey: row.id, maxAttempts: effectMaxAttempts });
       await scope(gymId, async tx => {
         await lockInvoice(tx, work.invoiceId);
-        if (!await recorded(tx, effectPublished, row.targetId))
-          await audit(tx, system(gymId), clock, effectPublished, 'invoice_effect', row.targetId, { invoiceId: work.invoiceId });
+        await markPublished(tx, row.id, clock.now());
       });
     }
     return rows.length;
@@ -191,18 +195,17 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
     if (!recovery) return { recovered, exhausted };
     let cursor: string | undefined;
     for (;;) {
-      // Each correlated lookup uses (gym_id, action, target_id), including for old effects.
+      // Published, unfinished effects of any age, by ID on their partial index; the dismissal lookup uses the audit
+      // (gym_id, action, target_id) index.
       const rows = await scope(gymId, tx => {
-        const created = tx.select({ id: auditEvents.id, targetId: auditEvents.targetId })
-          .from(auditEvents).where(eq(auditEvents.action, effectCreated)).as('created_effect');
-        const auditFor = (action: string) => tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-          eq(auditEvents.gymId, gymId), eq(auditEvents.action, action), eq(auditEvents.targetId, created.targetId)));
+        const dismissed = tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
+          eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectDismissed), eq(auditEvents.targetId, effects.id)));
         const open = openExhaustions(tx, gymId).as('open_exhaustions');
-        return tx.select({ id: created.id, effectId: created.targetId })
-          .from(created).where(and(cursor ? gt(created.id, cursor) : undefined, exists(auditFor(effectPublished)),
-            notExists(auditFor(effectCompleted)), notExists(auditFor(effectDismissed)),
-            notInArray(created.targetId, tx.select({ effectId: open.effectId }).from(open))))
-          .orderBy(asc(created.id)).limit(100);
+        return tx.select({ id: effects.id, effectId: effects.id })
+          .from(effects).where(and(eq(effects.gymId, gymId), cursor ? gt(effects.id, cursor) : undefined,
+            isNotNull(effects.publishedAt), isNull(effects.completedAt), isNull(effects.dismissedAt), notExists(dismissed),
+            notInArray(effects.id, tx.select({ effectId: open.effectId }).from(open))))
+          .orderBy(asc(effects.id)).limit(100);
       });
       if (!rows.length) break;
       for (const job of await recovery.failedJobs(effectJob, rows.map(row => row.effectId), { gymId })) {
@@ -245,10 +248,8 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   async function run(effectId: string, context: JobContext) {
     const { gymId } = context;
     const loaded = await scope(gymId, async tx => {
-      const event = await recorded(tx, effectCreated, effectId) ?? notFound();
-      const work = event.after as TransitionEffect;
-      const invoice = await lockInvoice(tx, work.invoiceId);
-      if (await recorded(tx, effectCompleted, effectId) || await recorded(tx, effectDismissed, effectId)) return null;
+      const { work, invoice, completed, dismissed } = await lockedEffect(tx, effectId);
+      if (completed || dismissed) return null;
       const payment = work.paymentId ? (await tx.select().from(payments).where(eq(payments.id, work.paymentId)))[0] : undefined;
       if (payment && payment.invoiceId !== invoice.id) notFound();
       const refund = (work.notice === 'refund_failed' || work.notice === 'refund_canceled' || work.notice === 'refund_released'
@@ -283,7 +284,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
       const retryStopped = work.kind === 'retry' && await recorded(tx, retriesStopped, invoice.id);
-      return { event, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
+      return { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
         missingRefundFound, foundRefundFailed, privateCredits, privateSale };
     });
     if (!loaded) return;
@@ -411,8 +412,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
     }
     await scope(gymId, async tx => {
       await lockInvoice(tx, invoice.id);
-      if (!await recorded(tx, effectCompleted, effectId)) await audit(tx, system(gymId), clock,
-        effectCompleted, 'invoice_effect', effectId, { invoiceId: invoice.id });
+      await markCompleted(tx, effectId, clock.now());
     });
   }
   const settings = (gymId: string) => options.settings.get(gymId);

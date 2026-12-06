@@ -46,13 +46,15 @@ async function fixture() {
   return { gymId, household, clock, context, report, apply, events, notice };
 }
 
-async function auditTuplesRead(tx: Transaction) {
+/** The `audit_events` tuples read and the scans of the effect table started so far in the measured transaction. */
+async function reads(tx: Transaction) {
   // eslint-disable-next-line database/system-tables -- Read PostgreSQL's statistics view through the measured transaction.
-  const [stats] = await tx.execute<{ tuples: number }>(sql`
-    select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as tuples
-    from pg_stat_xact_user_tables where schemaname = 'public' and relname = 'audit_events'
+  const [stats] = await tx.execute<{ tuples: number; scans: number }>(sql`
+    select coalesce(sum(seq_tup_read + coalesce(idx_tup_fetch, 0)) filter (where relname = 'audit_events'), 0)::int as tuples,
+      coalesce(sum(seq_scan + coalesce(idx_scan, 0)) filter (where relname = 'billing_transition_effects'), 0)::int as scans
+    from pg_stat_xact_user_tables where schemaname = 'public' and relname in ('audit_events', 'billing_transition_effects')
   `);
-  return stats!.tuples;
+  return stats!;
 }
 
 let measured: Awaited<ReturnType<typeof fixture>>;
@@ -62,9 +64,12 @@ beforeAll(async () => {
   const { id: invoiceId } = await factory('invoices', gymId, { householdId: household.id });
   for (let batch = 0; batch < 20; batch++) {
     await seedEffects(db.forGym, gymId, Array.from({ length: 1000 }, () => ({ kind: 'receipt' as const, invoiceId })), clock.now());
+    // A long audit history too, so the audit bounds below measure indexed reads, as in a gym with years of records.
+    await db.forGym(gymId, tx => tx.insert(auditEvents).values(Array.from({ length: 1000 }, () => ({ id: uuidv7(), gymId,
+      actorKind: 'system', action: 'billing.invoice.issued', targetType: 'invoice', targetId: uuidv7(), occurredAt: clock.now() }))));
   }
   const admin = openConnection(databaseUrl(inject('testDatabase').adminUrl, db.name), 1);
-  try { await admin.sql`analyze audit_events`; } finally { await admin.close(); }
+  try { await admin.sql`analyze audit_events, billing_transition_effects`; } finally { await admin.close(); }
 });
 
 /** The provenance audits this transaction itself inserted (by row `xmin`), so another report's commits don't count. A row
@@ -78,27 +83,29 @@ async function provenanceWritten(tx: Transaction) {
   return written!.total;
 }
 
-/** The `audit_events` tuples a processor refund report reads across all its transactions, including one that throws, how
+/** The `audit_events` tuples a processor refund report reads and the effect searches it makes across all its transactions,
+ * including one that throws, how
  * many transactions it opens, and how many provenance audits each transaction writes, read inside it (so a write the
  * transaction then rolls back still counts). The report's applying transaction, its last, must never write one: a
  * conflict there would roll the provenance back. */
 async function measureReport(request: ProcessorRefundTransition,
   { context, clock }: Pick<typeof measured, 'context' | 'clock'> = measured) {
-  let tuples = 0, transactions = 0;
+  let tuples = 0, effectScans = 0, transactions = 0;
   const provenanceWrites: number[] = [];
   const scope: typeof db.forGym = (gymId, work) => db.forGym(gymId, async tx => {
     const index = transactions++;
     provenanceWrites[index] = 0;
-    const before = await auditTuplesRead(tx);
+    const before = await reads(tx);
     try { return await work(tx); } finally {
-      tuples += (await auditTuplesRead(tx)) - before;
+      const after = await reads(tx);
+      tuples += after.tuples - before.tuples; effectScans += after.scans - before.scans;
       provenanceWrites[index] = await provenanceWritten(tx);
     }
   });
   const report = createInvoiceTransitions({ scope, clock }).processorRefund(context, request);
   const settled = await report.then(value => ({ value, error: undefined }), (error: unknown) => ({ value: undefined, error }));
   expect(provenanceWrites.at(-1)).toBe(0);
-  return { tuples, transactions, provenanceWrites, ...settled };
+  return { tuples, effectScans, transactions, provenanceWrites, ...settled };
 }
 
 async function measureIgnored(request: ProcessorRefundTransition) {
@@ -108,8 +115,11 @@ async function measureIgnored(request: ProcessorRefundTransition) {
   return measurement;
 }
 
+/** The audit tuples an ignored report reads; every report measured this way makes no effect search. */
 async function measure(request: ProcessorRefundTransition) {
-  return (await measureIgnored(request)).tuples;
+  const measurement = await measureIgnored(request);
+  expect(measurement.effectScans).toBe(0);
+  return measurement.tuples;
 }
 
 it('reads at most 50 audit tuples for success and failure reports on an ordinary failed refund', async () => {
@@ -140,9 +150,9 @@ it('finds a legacy release once, records provenance for older failures, and skip
   const found = await legacyFailure('re_legacy_found', true);
   const failedFirst = await legacyFailure('re_legacy_failed_first', true);
   const ordinary = await legacyFailure('re_legacy_ordinary', false);
-  // The lower bound shows the measure sees the effect search that older failures fall back to.
+  // The measure sees the effect search that older failures fall back to.
   const firstFound = await measureIgnored(found);
-  expect(firstFound.tuples).toBeGreaterThan(10_000);
+  expect(firstFound.effectScans).toBeGreaterThan(0);
   expect(firstFound.provenanceWrites).toEqual([0, 1, 0]);
   expect(await events(missingFound, found.refundId)).toHaveLength(1);
   expect(await notice('refund_found', found.refundId)).toHaveLength(1);
@@ -152,7 +162,7 @@ it('finds a legacy release once, records provenance for older failures, and skip
 
   // First report on an ordinary legacy failure searches once and records false provenance.
   const firstOrdinary = await measureIgnored(ordinary);
-  expect(firstOrdinary.tuples).toBeGreaterThan(10_000);
+  expect(firstOrdinary.effectScans).toBeGreaterThan(0);
   expect(firstOrdinary.provenanceWrites).toEqual([0, 1, 0]);
   expect(await events(missingFound, ordinary.refundId)).toHaveLength(0);
   expect(await notice('refund_found', ordinary.refundId)).toHaveLength(0);
@@ -211,7 +221,7 @@ it('keeps an older failure\'s provenance when the report then conflicts, so a re
   const first = await measureReport(external);
   expect(first.error).toBeInstanceOf(Error);
   expect((first.error as Error).message).toBe(conflictMessage);
-  expect(first.tuples).toBeGreaterThan(10_000);
+  expect(first.effectScans).toBeGreaterThan(0);
   expect(first.provenanceWrites).toEqual([0, 1, 0]);
   expect(await events(refundProvenance, legacyId)).toMatchObject([
     { targetType: 'refund', targetId: legacyId, after: { releasedMissing: false } },
@@ -220,6 +230,7 @@ it('keeps an older failure\'s provenance when the report then conflicts, so a re
   const second = await measureReport(external);
   expect((second.error as Error).message).toBe(conflictMessage);
   expect(second.tuples).toBeLessThanOrEqual(50);
+  expect(second.effectScans).toBe(0);
   expect(second.provenanceWrites).toEqual([0]);
   expect(await events(refundProvenance, legacyId)).toHaveLength(1);
 });
@@ -259,6 +270,7 @@ it('records no provenance for a report rejected before it asks about any refund'
   const rejected = await measureReport(request);
   expect(rejected.error).toMatchObject({ code: 'not_found' });
   expect(rejected.tuples).toBeLessThanOrEqual(50);
+  expect(rejected.effectScans).toBe(0);
   expect(rejected.transactions).toBe(1);
   expect(await events(refundProvenance, legacyId)).toHaveLength(0);
 });
@@ -271,6 +283,7 @@ it('records no provenance for a pending report on its own older failure or a mis
     processorRefund: refund('re_unasked_own', 2000, 'pending') });
   expect(pending.value!.outcome).toBe('ignored');
   expect(pending.tuples).toBeLessThanOrEqual(50);
+  expect(pending.effectScans).toBe(0);
   expect(await events(refundProvenance, ownId)).toHaveLength(0);
 
   const otherId = await legacyRow(invoiceId, paymentId, 're_unasked_other', 2000);
@@ -278,6 +291,7 @@ it('records no provenance for a pending report on its own older failure or a mis
     pendingRefunds: [refund('re_unasked_other', 1500, 'failed')], processorRefund: refund('re_unasked_external', 1000, 'succeeded') });
   expect(mismatched.value!.outcome).toBe('applied');
   expect(mismatched.tuples).toBeLessThanOrEqual(50);
+  expect(mismatched.effectScans).toBe(0);
   expect(await events(refundProvenance, otherId)).toHaveLength(0);
   expect(await events(refundProvenance, ownId)).toHaveLength(0);
 });
@@ -301,6 +315,7 @@ it('asks nothing about an older failure already marked found, in one transaction
   expect(success.transactions).toBe(1);
   expect(success.provenanceWrites).toEqual([0]);
   expect(success.tuples).toBeLessThanOrEqual(50);
+  expect(success.effectScans).toBe(0);
   expect(await events(refundProvenance, refundId)).toHaveLength(0);
   expect(await events(missingFound, refundId)).toHaveLength(1);
   expect(await notice('refund_found', refundId)).toHaveLength(0);
@@ -315,6 +330,7 @@ it('asks nothing about an older failure already marked failed before found, in o
   expect(failure.transactions).toBe(1);
   expect(failure.provenanceWrites).toEqual([0]);
   expect(failure.tuples).toBeLessThanOrEqual(50);
+  expect(failure.effectScans).toBe(0);
 
   // Another refund's report whose pending read shows the marked row failed with the same refund.
   const other = await measureReport({ invoiceId, paymentId, refundId: uuidv7(),
@@ -325,6 +341,7 @@ it('asks nothing about an older failure already marked failed before found, in o
   expect(other.transactions).toBe(1);
   expect(other.provenanceWrites).toEqual([0]);
   expect(other.tuples).toBeLessThanOrEqual(50);
+  expect(other.effectScans).toBe(0);
   expect(await events(refundProvenance, refundId)).toHaveLength(0);
   expect(await events(missingFailedBeforeFound, refundId)).toHaveLength(1);
 });
@@ -343,6 +360,7 @@ it('asks nothing about a failure report on an older failure already marked found
   expect(other.transactions).toBe(1);
   expect(other.provenanceWrites).toEqual([0]);
   expect(other.tuples).toBeLessThanOrEqual(50);
+  expect(other.effectScans).toBe(0);
   expect(await events(missingFoundFailed, refundId)).toHaveLength(1);
   expect(await notice('refund_found_failed', refundId)).toHaveLength(1);
 
@@ -352,6 +370,7 @@ it('asks nothing about a failure report on an older failure already marked found
   expect(failure.transactions).toBe(1);
   expect(failure.provenanceWrites).toEqual([0]);
   expect(failure.tuples).toBeLessThanOrEqual(50);
+  expect(failure.effectScans).toBe(0);
   expect(await events(missingFoundFailed, refundId)).toHaveLength(1);
   expect(await notice('refund_found_failed', refundId)).toHaveLength(1);
   expect(await events(refundProvenance, refundId)).toHaveLength(0);

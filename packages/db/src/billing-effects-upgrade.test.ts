@@ -8,6 +8,8 @@ import { auditEvents, billingTransitionEffects, payments } from './schema/index.
 import { useUpgradeTestDatabase } from './testing/database-upgrade.js';
 
 const database = useUpgradeTestDatabase('0056_private_credit_booking_grant', { applySecurity: true });
+/** An install at the table's own migration, whose app still recorded follow-ups only as audit rows. */
+const atTable = useUpgradeTestDatabase('0057_billing_transition_effects', { applySecurity: true });
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 12, minute));
 const effect = 'billing.transition.effect.';
 
@@ -108,4 +110,83 @@ it('copies each recorded follow-up and payment acceptance from the audit rows', 
     accepted: true, duplicate: false, unmarked: true, unaudited: true, foreignMark: true });
   // The audit rows stay as they were.
   expect(await database.forGym(gymId, tx => tx.select().from(auditEvents)).then(rows => rows.length)).toBe(auditCount);
+});
+
+it('copies the follow-ups recorded only as audit rows after the table was added, and running it again changes nothing', async () => {
+  const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), invoiceId = uuidv7();
+  const ids = { backfilled: uuidv7(), publishedLater: uuidv7(), created: uuidv7(), published: uuidv7(), completed: uuidv7(),
+    missingInvoice: uuidv7() };
+  const work = (kind: string) => ({ kind, invoiceId });
+  const maintenance = openConnection(atTable.maintenanceUrl, 1);
+  const audit = async (gym: string, action: string, targetId: string, after: unknown, minute: number) => {
+    await maintenance.sql`insert into audit_events (id, gym_id, actor_kind, action, target_type, target_id, after, occurred_at)
+      values (${uuidv7()}, ${gym}, 'system', ${effect + action}, 'invoice_effect', ${targetId}, ${JSON.stringify(after)}::jsonb,
+      ${at(minute).toISOString()}::timestamptz)`;
+  };
+  try {
+    for (const id of [gymId, otherGymId]) await maintenance.sql`insert into gyms (id, name, slug, currency) values (${id}, 'Gym', ${id}, 'USD')`;
+    await maintenance.sql`insert into households (id, gym_id, name) values (${householdId}, ${gymId}, 'Family')`;
+    await maintenance.sql`insert into invoices (id, gym_id, household_id, kind, status, number, due_on, amount_cents, currency)
+      values (${invoiceId}, ${gymId}, ${householdId}, 'one_off', 'paid', 1, '2026-11-01', 5000, 'USD')`;
+    // Rows the table's own migration copied: one with its recovery state, one published and completed since only as
+    // audit rows.
+    await maintenance.sql`insert into billing_transition_effects (id, gym_id, created_at, invoice_id, kind, work, published_at,
+      exhausted_at, recovery_resets) values (${ids.backfilled}, ${gymId}, ${at(1).toISOString()}::timestamptz, ${invoiceId}, 'receipt',
+      ${JSON.stringify(work('receipt'))}::jsonb, ${at(2).toISOString()}::timestamptz, ${at(4).toISOString()}::timestamptz, 5)`;
+    await maintenance.sql`insert into billing_transition_effects (id, gym_id, created_at, invoice_id, kind, work)
+      values (${ids.publishedLater}, ${gymId}, ${at(1).toISOString()}::timestamptz, ${invoiceId}, 'dunning',
+      ${JSON.stringify(work('dunning'))}::jsonb)`;
+    await audit(gymId, 'created', ids.backfilled, work('receipt'), 1);
+    for (const minute of [2, 3]) await audit(gymId, 'published', ids.backfilled, { invoiceId }, minute);
+    await audit(gymId, 'recovery_exhausted', ids.backfilled, { invoiceId, kind: 'receipt' }, 4);
+    await audit(gymId, 'created', ids.publishedLater, work('dunning'), 1);
+    await audit(gymId, 'published', ids.publishedLater, { invoiceId }, 10);
+    await audit(gymId, 'completed', ids.publishedLater, { invoiceId }, 11);
+    // Recorded only as audit rows after the table's migration ran.
+    await audit(gymId, 'created', ids.created, work('retry'), 5);
+    // Another gym's audit row naming this effect changes nothing.
+    await audit(otherGymId, 'published', ids.created, { invoiceId }, 6);
+    await audit(gymId, 'created', ids.published, work('receipt'), 6);
+    for (const minute of [7, 8]) await audit(gymId, 'published', ids.published, { invoiceId }, minute);
+    await audit(gymId, 'created', ids.completed, work('activate_memberships'), 7);
+    await audit(gymId, 'published', ids.completed, { invoiceId }, 8);
+    await audit(gymId, 'completed', ids.completed, { invoiceId }, 9);
+    await audit(gymId, 'created', ids.missingInvoice, { kind: 'receipt', invoiceId: uuidv7() }, 9);
+  } finally { await maintenance.close(); }
+
+  await migrateDatabase(atTable.maintenanceUrl);
+
+  const read = () => atTable.forGym(gymId, tx => tx.select().from(billingTransitionEffects)
+    .orderBy(asc(billingTransitionEffects.createdAt), asc(billingTransitionEffects.kind)));
+  const blank = { gymId, invoiceId, publishedAt: null, completedAt: null, dismissedAt: null, exhaustedAt: null, staffRetriedAt: null,
+    recoveryResets: 0 };
+  const rows = await read();
+  expect(rows).toEqual([
+    { ...blank, id: ids.publishedLater, createdAt: at(1), kind: 'dunning', work: work('dunning'), publishedAt: at(10),
+      completedAt: at(11) },
+    { ...blank, id: ids.backfilled, createdAt: at(1), kind: 'receipt', work: work('receipt'), publishedAt: at(2), exhaustedAt: at(4),
+      recoveryResets: 5 },
+    { ...blank, id: ids.created, createdAt: at(5), kind: 'retry', work: work('retry') },
+    { ...blank, id: ids.published, createdAt: at(6), kind: 'receipt', work: work('receipt'), publishedAt: at(7) },
+    { ...blank, id: ids.completed, createdAt: at(7), kind: 'activate_memberships', work: work('activate_memberships'),
+      publishedAt: at(8), completedAt: at(9) },
+  ]);
+  expect(await atTable.forGym(otherGymId, tx => tx.select().from(billingTransitionEffects))).toEqual([]);
+
+  // Forget the newest applied migration, this one, so the migrator runs it a second time.
+  const applied = async () => {
+    const connection = openConnection(atTable.maintenanceUrl, 1);
+    try { return Array.from(await connection.sql`select hash, created_at from drizzle.__drizzle_migrations order by created_at`); }
+    finally { await connection.close(); }
+  };
+  const before = await applied();
+  const again = openConnection(atTable.maintenanceUrl, 1);
+  try {
+    await again.sql`delete from drizzle.__drizzle_migrations
+      where created_at = (select max(created_at) from drizzle.__drizzle_migrations)`;
+  } finally { await again.close(); }
+  expect(await applied()).toHaveLength(before.length - 1);
+  await migrateDatabase(atTable.maintenanceUrl);
+  expect(await applied()).toEqual(before);
+  expect(await read()).toEqual(rows);
 });

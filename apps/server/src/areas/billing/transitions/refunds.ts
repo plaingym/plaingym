@@ -6,8 +6,9 @@ import { idSchema, moneySchema, refundReleased } from '@plaingym/shared/contract
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import { logWarn } from '../../../core/log.js';
 import type { RefundTransition, ProcessorRefundTransition, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
+import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
-import { accepted, audit, duplicateReservation, effect, effectCreated, missingFailedBeforeFound, missingFound, missingFoundFailed,
+import { accepted, audit, duplicateReservation, effect, missingFailedBeforeFound, missingFound, missingFoundFailed,
   recorded, result, snapshot, type InvoiceRow, type TransitionEffect } from './store.js';
 
 export type RefundWarning = {
@@ -238,13 +239,12 @@ Promise<boolean | null> {
   return typeof cached === 'boolean' ? cached : null;
 }
 
-/** Older failures record a release only in their `refund_missing` staff notice effect: search the gym's effects for it.
- * This reads the gym's whole effect history, so a writer records the answer as provenance once. */
+/** Older failures record a release only in their `refund_missing` staff notice effect: search the invoice's effects for
+ * it. A writer records the answer as provenance once, so later reads don't search again. */
 export async function refundEffectSearch(tx: Transaction, gymId: string, invoiceId: string,
   row: Pick<typeof refunds.$inferSelect, 'id' | 'paymentId'>): Promise<boolean> {
   const work: TransitionEffect = { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId: row.paymentId, refundId: row.id };
-  return (await tx.select({ id: auditEvents.id }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectCreated), eq(auditEvents.after, work))).limit(1)).length > 0;
+  return Boolean(await findEffect(tx, gymId, work));
 }
 
 /** Record the provenance of the invoice's failed refunds with these processor IDs that have none yet, in a transaction of

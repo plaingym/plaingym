@@ -437,6 +437,13 @@ it is newer than the generation's unlink; `held_reservation_id` is the reservati
 generation. Every stored ID is the audit row's own, so a creation in flight across the upgrade replays its own Stripe
 idempotency key.
 
+Migration `0067_billing_transition_effects_resync.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema
+change). From this release the app records billing's follow-ups only in `billing_transition_effects`, so it copies the
+follow-ups an install recorded only as audit rows after `0057` ran, by the same rules as `0057` (first `created` audit
+per effect, invoice in the same gym, one of the seven kinds), and sets each row's `published_at` and `completed_at`
+from its first `published` and `completed` audit in the same gym where the row has none. A row already in the table
+keeps its values, and running it again changes nothing. Recovery and dismissal columns are left as they are.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
