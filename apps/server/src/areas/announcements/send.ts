@@ -45,13 +45,16 @@ function checkTextLength(gymName: string, body: string) {
   for (const { tag } of languagePacks) withLocale({ language: tag, formattingLocale: tag }, () => checkedAnnouncementSms(gymName, body));
 }
 /**
- * The most segments the text takes for any of these phones: each reads the opt-out line in its own language, which can
- * change the encoding. With no phone yet, the gym's language.
+ * The segments the text takes in each language that has a phone reading it: each phone reads the opt-out line in its
+ * own language, which can change the encoding. `most` is the largest count; with no phone yet it is the gym's language's.
  */
 async function textSegments(tx: Transaction, gymId: string, groups: readonly { memberIds: string[] }[], gymName: string, body: string) {
   const locales = await readReaderLocales(tx, gymId, groups.length ? groups : [{}]);
-  const byLanguage = new Map(locales.map(locale => [locale.language, locale]));
-  return Math.max(...[...byLanguage.values()].map(locale => withLocale(locale, () => smsSegments(readerSmsBody(gymName, body)).segments)));
+  const byLanguage = new Map<string, { locale: (typeof locales)[number]; readers: number }>();
+  for (const locale of locales) byLanguage.set(locale.language, { locale, readers: (byLanguage.get(locale.language)?.readers ?? 0) + 1 });
+  const counted = [...byLanguage.entries()].map(([language, { locale, readers }]) =>
+    ({ language, readers, segments: withLocale(locale, () => smsSegments(readerSmsBody(gymName, body)).segments) }));
+  return { most: Math.max(...counted.map(item => item.segments)), languages: groups.length ? counted : [] };
 }
 const refuse = (reason: 'disabled' | 'no_smtp' | 'no_origin'): never => {
   const key = { disabled: 'disabled', no_smtp: 'noSmtp', no_origin: 'noOrigin' }[reason];
@@ -112,10 +115,12 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
         const day = localDate(nextAnnouncementSmsTime(now, text.gym.timezone) ?? now, text.gym.timezone);
         const smsCapDay = day === localDate(now, text.gym.timezone) ? 'today' as const : 'tomorrow' as const;
         const groups = await readSmsAudience(tx, draft.audience, text.gym.country);
+        const segments = await textSegments(tx, gymId, groups, text.gymName, text.body);
         return {
           recipientCount,
           smsRecipientCount: groups.length,
-          smsSegments: await textSegments(tx, gymId, groups, text.gymName, text.body),
+          smsSegments: segments.most,
+          smsLanguages: segments.languages,
           smsCapRemaining: await remainingSmsSlots(tx, gymId, day, text.gym.smsDailyCap),
           smsCapDay,
         };

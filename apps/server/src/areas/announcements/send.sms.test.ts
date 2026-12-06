@@ -232,7 +232,7 @@ const usage = (f: Fixture, day: string, sent: number, refused = 0, gymId = f.gym
 const segments = smsSegments(announcementSmsBody('Cedar Gym', draft.sms!.body)).segments;
 it('previews the full cap when no texts were sent and writes no usage row', async () => {
   const f = await capFixture();
-  expect(await f.service.preview(f.gymId, draft)).toEqual({ recipientCount: 3, smsRecipientCount: 3, smsSegments: segments, smsCapRemaining: 3, smsCapDay: 'today' });
+  expect(await f.service.preview(f.gymId, draft)).toEqual({ recipientCount: 3, smsRecipientCount: 3, smsSegments: segments, smsLanguages: [{ language: 'en', readers: 3, segments }], smsCapRemaining: 3, smsCapDay: 'today' });
   expect(await db.forGym(f.gymId, tx => tx.select().from(smsDailyUsage))).toEqual([]);
 });
 it('previews no more texts than the cap minus sent, ignoring refused', async () => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../lib/count.js';
 import { useEffect, useRef, useState } from 'react';
+import { languagePacks, resolveLanguage } from '@plaingym/shared';
 import { announcementDraftSchema, type AnnouncementDraft, type Program } from '@plaingym/shared/contracts';
 import { useSmsVersions } from './sms-versions.js';
 import { Button } from '../../components/ui/button.js';
@@ -14,8 +15,10 @@ import type { Announcement, AnnouncementClient } from './api.js';
 import { definiteRefusal, Failure, text } from './messages.js';
 
 const statuses = ['active', 'trial', 'frozen'] as const;
+/** The segments the text takes for each language that has a text reader, as the preview returns them. */
+export type SmsLanguageCounts = { language: string; readers: number; segments: number }[];
 export interface AnnouncementAttempt { draft: AnnouncementDraft; count: number; smsCount?: number; segments?: number;
-  generation: string; uncertain: boolean }
+  languages?: SmsLanguageCounts; generation: string; uncertain: boolean }
 /** "1 segment", "3 segments". */
 const segmentCount = (count: number) => text('segmentCount', { count, number: formatCount(count) });
 
@@ -33,7 +36,7 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
   const [selectedStatuses, setStatuses] = useState<AnnouncementDraft['audience']['statuses']>(attempt?.draft.audience.statuses ?? [...statuses]);
   const [programIds, setPrograms] = useState<string[]>(attempt?.draft.audience.programIds ?? []);
   const [preview, setPreview] = useState<{ draft: AnnouncementDraft; count: number; smsCount?: number; segments?: number;
-    capRemaining?: number; capDay?: 'today' | 'tomorrow' } | null>(attempt ?? null);
+    languages?: SmsLanguageCounts; capRemaining?: number; capDay?: 'today' | 'tomorrow' } | null>(attempt ?? null);
   const [confirming, setConfirming] = useState(!!attempt), [attempted, setAttempted] = useState(!!attempt);
   const [pending, setPending] = useState<'previewError' | 'testError' | 'sendError' | null>(null);
   const [error, setError] = useState<{ cause: unknown; fallback: string } | null>(null);
@@ -83,6 +86,7 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
           const result = await client.preview(parsed);
           generation.current = crypto.randomUUID();
           setPreview({ draft: parsed, count: result.recipientCount, smsCount: result.smsRecipientCount, segments: result.smsSegments,
+            ...(result.smsLanguages ? { languages: result.smsLanguages } : {}),
             ...(result.smsCapRemaining !== undefined ? { capRemaining: result.smsCapRemaining } : {}),
             ...(result.smsCapDay ? { capDay: result.smsCapDay } : {}) });
         }, 'previewError');
@@ -132,10 +136,23 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
       </form> : <>
         <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
         {preview.draft.sms && <section className="min-w-0 space-y-2 rounded-xl border p-4">
-          {/* The server counts the longest text any recipient gets; when languages differ, others may take fewer. */}
-          <p>{text(new Set(smsVersions(preview.draft.sms.body).all.map(version => version.segments)).size > 1 ? 'smsRecipientsUpTo' : 'smsRecipients', {
-            recipients: text('textRecipients', { count: preview.smsCount ?? 0, number: formatCount(preview.smsCount ?? 0) }),
-            segments: segmentCount(preview.segments ?? 0) })}</p>
+          {/* The server counts each language's readers; with no text recipient yet the list is empty and the count is the largest. */}
+          {(() => {
+            const recipients = text('textRecipients', { count: preview.smsCount ?? 0, number: formatCount(preview.smsCount ?? 0) });
+            // The gym's language first, then the packs' order, as the composer lists them.
+            const gym = resolveLanguage([gymLanguage]), rank = (tag: string) => tag === gym ? -1 : languagePacks.findIndex(pack => pack.tag === tag);
+            const languages = [...(preview.languages ?? [])].sort((a, b) => rank(a.language) - rank(b.language));
+            if (new Set(languages.map(item => item.segments)).size > 1) return <>
+              <p>{recipients}</p>
+              {languages.map(item => <p key={item.language}>{text('smsRecipientsLanguage', {
+                language: languagePacks.find(pack => pack.tag === item.language)?.name ?? item.language,
+                recipients: text('textRecipients', { count: item.readers, number: formatCount(item.readers) }),
+                segments: segmentCount(item.segments) })}</p>)}
+            </>;
+            // With no text recipient yet, other languages may take fewer segments than the largest count.
+            const upTo = languages.length === 0 && new Set(smsVersions(preview.draft.sms.body).all.map(version => version.segments)).size > 1;
+            return <p>{text(upTo ? 'smsRecipientsUpTo' : 'smsRecipients', { recipients, segments: segmentCount(preview.segments ?? 0) })}</p>;
+          })()}
           {preview.capRemaining !== undefined && preview.capDay && (preview.smsCount ?? 0) > preview.capRemaining && <Alert role="note">
             {text(`smsCapWarning_${preview.capDay}`, { remaining: formatCount(preview.capRemaining),
               over: formatCount((preview.smsCount ?? 0) - preview.capRemaining), count: formatCount(preview.smsCount ?? 0) })}</Alert>}
@@ -160,6 +177,7 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
               const retained = (): AnnouncementAttempt => ({ draft: preview.draft, count: preview.count,
                 ...(preview.smsCount !== undefined ? { smsCount: preview.smsCount } : {}),
                 ...(preview.segments !== undefined ? { segments: preview.segments } : {}),
+                ...(preview.languages ? { languages: preview.languages } : {}),
                 generation: generation.current!, uncertain: true });
               setAttempted(true);
               // Retain an in-flight request conservatively in case the dialog is remounted.

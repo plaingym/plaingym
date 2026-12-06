@@ -17,6 +17,7 @@
   "textRecipients_other": "{number} text recipients",
   "smsRecipients": "{recipients} · {segments} per recipient",
   "smsRecipientsUpTo": "{recipients} · up to {segments} per recipient",
+  "smsRecipientsLanguage": "Readers in {language}: {recipients} · {segments} per recipient",
   "recipientCount_one": "{number} recipient",
   "recipientCount_other": "{number} recipients",
   "smsHistory": "Texts: {recipients} · {sent} sent · {failed} failed · {skipped} skipped",

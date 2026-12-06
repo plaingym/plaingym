@@ -73,9 +73,16 @@ it('counts the segments of the longest text any recipient gets, and refuses one 
   const words = 'Aulão amanhã'.padEnd(70 - announcementSmsBody('Cedar Gym', '').length, '!');
   const input = { ...draft, sms: { body: words } };
   expect(smsSegments(announcementSmsBody('Cedar Gym', words))).toMatchObject({ segments: 1 });
-  expect(await f.service.preview(f.gymId, input)).toMatchObject({ smsRecipientCount: 1, smsSegments: 1 });
+  expect(await f.service.preview(f.gymId, input)).toMatchObject({ smsRecipientCount: 1, smsSegments: 1,
+    smsLanguages: [{ language: 'en', readers: 1, segments: 1 }] });
   await f.member('Ana', 1, 'pt-BR');
-  expect(await f.service.preview(f.gymId, input)).toMatchObject({ smsRecipientCount: 2, smsSegments: 2 });
+  const both = await f.service.preview(f.gymId, input);
+  expect(both).toMatchObject({ smsRecipientCount: 2, smsSegments: 2 });
+  // One count for each language that has a text reader; the single count is the larger.
+  expect(both.smsLanguages).toHaveLength(2);
+  expect(both.smsLanguages).toEqual(expect.arrayContaining([
+    { language: 'en', readers: 1, segments: 1 }, { language: 'pt-BR', readers: 1, segments: 2 }]));
+  expect(both.smsSegments).toBe(Math.max(...both.smsLanguages!.map(item => item.segments)));
 
   // At 480 characters with the English line, the longer Portuguese line no longer fits.
   const long = { ...draft, sms: { body: 'x'.repeat(480 - announcementSmsBody('Cedar Gym', '').length) } };

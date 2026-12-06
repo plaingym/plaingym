@@ -17,6 +17,7 @@
   "textRecipients_other": "{number} destinatários de SMS",
   "smsRecipients": "{recipients} · {segments} por destinatário",
   "smsRecipientsUpTo": "{recipients} · até {segments} por destinatário",
+  "smsRecipientsLanguage": "Leitores em {language}: {recipients} · {segments} por destinatário",
   "recipientCount_one": "{number} destinatário",
   "recipientCount_other": "{number} destinatários",
   "smsHistory": "SMS: {recipients} · enviados: {sent} · com falha: {failed} · ignorados: {skipped}",

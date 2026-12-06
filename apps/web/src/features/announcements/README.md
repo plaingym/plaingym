@@ -15,8 +15,10 @@ gym's language), the complete 480-character limit and the shared GSM-7/UCS-2
 segment estimate. Each reader's opt-out line is in their own language
 (`sms-versions.ts`), so a language whose text takes another number of segments, or
 falls on the other side of the limit, gets a line of its own.
-Preview shows distinct consenting phone recipients and the server's segment count,
-the most any of them takes ("up to" when languages differ).
+Preview shows distinct consenting phone recipients and the server's segment count
+for each language that has a text reader: one line per language when the counts
+differ (the gym's language first), else a single line. With no text recipient yet the
+list is empty, and it shows the most any language takes ("up to" when languages differ).
 When the text recipients exceed the daily cap's remaining texts for the day they'd go
 out, the preview warns that up to that many may not get the text (they get the email
 only) and says texts queued for other announcements aren't counted. A retained

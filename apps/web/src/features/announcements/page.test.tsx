@@ -81,6 +81,40 @@ it('counts a text as the gym\'s language and every other language\'s readers get
   expect(screen.getByText('1 email recipient')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Continue to confirmation' })).toBeDefined();
 });
+async function previewTexts(preview: Awaited<ReturnType<AnnouncementClient['preview']>>) {
+  const service = client(); vi.mocked(service.preview).mockResolvedValue(preview);
+  editor(service);
+  fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Classes' } });
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Email' } });
+  await userEvent.click(screen.getByLabelText('Include a text message'));
+  fireEvent.change(screen.getByLabelText('Text message'), { target: { value: 'See you Monday.' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Preview announcement' }));
+}
+it('shows a line for each language of the text readers when their segment counts differ', async () => {
+  await previewTexts({ recipientCount: 3, smsRecipientCount: 3, smsSegments: 2,
+    smsLanguages: [{ language: 'en', readers: 2, segments: 1 }, { language: 'pt-BR', readers: 1, segments: 2 }] });
+  expect(await screen.findByText('3 text recipients')).toBeDefined();
+  expect(screen.getByText('Readers in English: 2 text recipients · 1 segment per recipient')).toBeDefined();
+  expect(screen.getByText('Readers in Português (Brasil): 1 text recipient · 2 segments per recipient')).toBeDefined();
+  expect(screen.queryByText(/up to/)).toBeNull();
+});
+it('lists the gym\'s language first whatever order the server returns', async () => {
+  await previewTexts({ recipientCount: 3, smsRecipientCount: 3, smsSegments: 2,
+    smsLanguages: [{ language: 'pt-BR', readers: 1, segments: 2 }, { language: 'en', readers: 2, segments: 1 }] });
+  const lines = (await screen.findAllByText(/^Readers in/)).map(line => line.textContent);
+  expect(lines).toEqual(['Readers in English: 2 text recipients · 1 segment per recipient',
+    'Readers in Português (Brasil): 1 text recipient · 2 segments per recipient']);
+});
+it('shows one line when the text readers speak one language or every language takes the same segments', async () => {
+  await previewTexts({ recipientCount: 1, smsRecipientCount: 1, smsSegments: 1, smsLanguages: [{ language: 'en', readers: 1, segments: 1 }] });
+  expect(await screen.findByText('1 text recipient · 1 segment per recipient')).toBeDefined();
+  expect(screen.queryByText(/^Readers in/)).toBeNull();
+  cleanup();
+  await previewTexts({ recipientCount: 3, smsRecipientCount: 3, smsSegments: 1,
+    smsLanguages: [{ language: 'en', readers: 2, segments: 1 }, { language: 'pt-BR', readers: 1, segments: 1 }] });
+  expect(await screen.findByText('3 text recipients · 1 segment per recipient')).toBeDefined();
+  expect(screen.queryByText(/^Readers in/)).toBeNull();
+});
 async function compose() {
   fireEvent.change(screen.getByLabelText('Subject'), { target: { value: ' Winter classes ' } });
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Classes resume Monday.\nBring water. <script>plain text</script>' } });

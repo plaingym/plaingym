@@ -32,6 +32,9 @@ export const announcementsContracts = {
   preview: { method: 'post', path: '/api/announcements/preview', permission, body: announcementDraftSchema,
     response: z.strictObject({ data: z.strictObject({ recipientCount: z.int().nonnegative(),
       smsRecipientCount: z.int().nonnegative().default(0), smsSegments: z.int().nonnegative().default(0),
+      // Each language with at least one text reader: how many phones read it and the segments their text takes
+      // (`smsSegments` is the largest of these).
+      smsLanguages: z.array(z.strictObject({ language: z.string().min(1), readers: z.int().positive(), segments: z.int().positive() })).optional(),
       smsCapRemaining: z.int().nonnegative().optional(), smsCapDay: z.enum(['today', 'tomorrow']).optional() }) }) },
   test: { method: 'post', path: '/api/announcements/test', permission, body: announcementDraftSchema,
     response: z.strictObject({ data: z.strictObject({ sent: z.literal(true) }) }) },

@@ -32,6 +32,9 @@ goes out still gets one within the limit. Else preview and confirmation return
 queued. Preview includes `smsRecipientCount` and `smsSegments`, the most segments
 any of those recipients' texts takes (with none yet, the gym's language), using the
 shared GSM-7/UCS-2 counter, including escape characters and surrogate pairs.
+Preview also returns `smsLanguages`: for each language that has at least one text
+reader, the number of phones and the segments their text takes (`smsSegments` is the
+largest; the list is empty with no phone yet).
 It also returns `smsCapRemaining` and `smsCapDay`. Texts would start today, or tomorrow
 at 08:00 after 21:00 in the gym timezone, and `smsCapRemaining` is how many more texts
 the daily cap allows on that gym-local day: the cap minus the day's `sent`, never below 0,
