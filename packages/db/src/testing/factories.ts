@@ -79,6 +79,7 @@ const defaults = {
   announcementOptOuts: () => ({}),
   leads: () => ({}),
   leadContacts: () => ({ occurredAt: date, channel: 'call' }),
+  publicRequests: () => ({ action: 'public.privates.received', requestId: uuidv7() }),
   privateLessonTypes: () => ({ name: 'Test private lesson', durationMinutes: 60 }),
   privateLessonTypeTaxRates: () => ({}),
   privateInstructors: () => ({}),

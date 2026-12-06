@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// eslint-disable-next-line database/system-tables -- Reviewed SQL: a parameterized advisory lock key and one audit_events jsonb field read.
+// eslint-disable-next-line database/system-tables -- Reviewed SQL: a parameterized advisory lock key.
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { logoVersion } from '../short-hash.js';
 import { hasControlCharacter } from '../../lib/control-characters.js';
 import { isDeepStrictEqual } from 'node:util';
-import { forGym, type Transaction, members, households, auditEvents, leads, waiverSignatures, waiverTemplates, uuidv7, writeAudit } from '@plaingym/db';
+import { forGym, type Transaction, members, households, auditEvents, leads, publicRequests, waiverSignatures, waiverTemplates, uuidv7,
+  writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
@@ -75,15 +76,21 @@ export function sameApplicant(home: typeof households.$inferSelect | undefined, 
     && m.firstName === input.member.firstName && m.lastName === input.member.lastName && m.dateOfBirth === input.member.dateOfBirth;
 }
 /**
- * The members earlier public requests with this request ID made, by their intake audits, latest first, all of them:
- * there is more than one only after staff erased or changed every earlier one, and an older one may still hold the
- * request's details.
+ * The gym's `public_requests` rows for one intake action and request ID, latest first (by intake time, then by row),
+ * read through `public_requests_lookup_idx`; the gym is the transaction's.
+ */
+export function requestLookup(tx: Transaction, action: string, requestId: string) {
+  return tx.select({ id: publicRequests.memberId }).from(publicRequests)
+    .where(and(eq(publicRequests.action, action), eq(publicRequests.requestId, requestId)))
+    .orderBy(desc(publicRequests.createdAt), desc(publicRequests.id));
+}
+/**
+ * The members earlier public requests with this request ID made, latest first, all of them: there is more than one
+ * only after staff erased or changed every earlier one, and an older one may still hold the request's details. An
+ * erased or deleted member has no row.
  */
 async function madeFor(tx: Transaction, action: string, requestId: string) {
-  const rows = await tx.select({ id: auditEvents.targetId }).from(auditEvents)
-    .where(and(eq(auditEvents.action, action), eq(auditEvents.targetType, 'member'), sql`${auditEvents.after}->>'requestId' = ${requestId}`))
-    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id));
-  return rows.flatMap(row => row.id ? [row.id] : []);
+  return (await requestLookup(tx, action, requestId)).map(row => row.id);
 }
 /**
  * Gives an admission's lead the source of the page that completes it. Only a lead still as its intake made it (the
@@ -144,8 +151,9 @@ export function createPublicPagesService(options: PublicPagesOptions) {
     requestId?: string, language: string | null = null): Promise<{ id: string; made: boolean }> {
     return scope(gymId, async tx => {
       if (requestId) {
+        // The ID is a uuid in public_requests, so its letter case names the same request: the lock key ignores it too.
         // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and request ID bound as data.
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`public-intake:${gymId}:${action}:${requestId}`}, 0))`);
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`public-intake:${gymId}:${action}:${requestId.toLowerCase()}`}, 0))`);
         const found = await earlier(tx, input, action, requestId);
         if (found) return { id: found, made: false };
       }
@@ -155,6 +163,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       await tx.insert(members).values({ id, gymId, householdId, ...input.member, email: input.contact.email, status: 'prospect', language, createdAt: now });
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'household.created', targetType: 'household', targetId: householdId, occurredAt: now });
       await audit(tx, gymId, action, id, requestId ? { requestId } : undefined);
+      if (requestId) await tx.insert(publicRequests).values({ gymId, action, requestId, memberId: id, createdAt: now });
       await recordLeadIntake(tx, { gymId, memberId: id, source, now, language });
       return { id, made: true };
     });

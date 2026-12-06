@@ -192,7 +192,8 @@ the status to `cancelled` instead. It keeps member, household, invoice and atten
 identifiers. It
 clears the member's contact details, birth date, emergency contacts, medical
 notes, own language, photo and check-in hash, clears the notes on its promotion history (ranks
-and dates stay), clears its lead's lost reason and language and deletes its lead contact rows
+and dates stay), deletes the public request IDs it was made under (`public_requests`, so a
+repeated public request makes a new person), clears its lead's lost reason and language and deletes its lead contact rows
 (the lead row stays for aggregate history), clears the reasons on its class credit adjustments (the credit ledger rows stay), clears the commitment override reason on its memberships, deletes the member's signed waivers and their signature images,
 removes tag and member-login links, revokes
 member-specific signed links, cancels the member's memberships (in the same

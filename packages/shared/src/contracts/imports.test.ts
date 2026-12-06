@@ -82,10 +82,10 @@ describe('import and export contracts', () => {
       [...readFileSync(new URL(file, schemaDirectory), 'utf8').matchAll(/pgTable\('([^']+)'/g)].map((match) => match[1]!),
     );
     const systemNames = new Set(systemTables.map((table) => table.name));
-    // Progress, retained issues, signed archive links, email and SMS send state and billing's follow-up rows (which drive this
-    // install's jobs) are operational state, not portable gym datasets.
+    // Progress, retained issues, signed archive links, email and SMS send state, billing's follow-up rows (which drive this
+    // install's jobs) and public request IDs are operational state, not portable gym datasets.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
-      'billing_transition_effects']);
+      'billing_transition_effects', 'public_requests']);
     expect([...exportDatasets].sort()).toEqual(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort());
     for (const name of [...systemNames, ...runState]) expect(exportDatasetSchema.safeParse(name).success).toBe(false);
   });

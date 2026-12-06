@@ -4,7 +4,7 @@ import { escapeLike } from '../../lib/escape-like.js';
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, waiverSignatures,
   invoices, invoiceLineItems, membershipDiscounts, paymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
-  announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+  announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, publicRequests, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
@@ -341,6 +341,8 @@ export function createMembersService(options: MembersOptions = {}) {
           checkinCodeHash: null, anonymizedAt: now, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));
+        // A repeated public request no longer finds the erased member: it makes a new one.
+        await tx.delete(publicRequests).where(eq(publicRequests.memberId, id));
         await eraseCreditReasons(tx, id);
         // Keep the funnel history, but remove free text that can identify the person and the language they chose.
         await tx.update(leads).set({ lostReason: null, language: null }).where(eq(leads.memberId, id));

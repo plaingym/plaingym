@@ -229,9 +229,10 @@ describe('export schema coverage and secret exclusions', () => {
       [...readFileSync(new URL(file, schemaRoot), 'utf8').matchAll(/pgTable\(['"]([^'"]+)['"]/g)].map((match) => match[1]!));
     expect(tableNames.length).toBeGreaterThan(exportDatasets.length);
     // Operational run state has its own retention deadline; it is not a portable gym dataset. Email and SMS send state
-    // only guards this install's job keys and sends. Billing's follow-up rows drive this install's jobs.
+    // only guards this install's job keys and sends. Billing's follow-up rows drive this install's jobs, and a public
+    // request's ID only lets a repeated submission find its member.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
-      'billing_transition_effects']);
+      'billing_transition_effects', 'public_requests']);
     expect(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort()).toEqual(Object.keys(exportCatalog).sort());
     expect(Object.keys(exportCatalog).sort()).toEqual([...exportDatasets].sort());
   });

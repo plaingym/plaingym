@@ -242,8 +242,12 @@ follows the intake rules above: the shared submission budget, the per-gym
 participant ceiling, 1 MiB requests (413 above), the applicant bounds,
 `no-store`, and no answer that tells a known email apart. The start is checked
 open before any record is made, and the same request ID returns the first
-booking only for the same details. The prospect's intake audit records the
-request ID, and requests sharing one take turns on a transaction lock, so two
+booking only for the same details. The prospect's intake writes the request ID
+and the new member to `public_requests` in its own transaction (the intake audit
+still records the request ID, as history only), and a repeated request looks it
+up there by its index, never in the audit log. Erasing or deleting the member
+removes its row, so a later request with that ID makes a new prospect. Requests
+sharing one ID take turns on a transaction lock, so two
 at once make one prospect and the second replays the first's booking; the
 ceiling's counter lives outside that transaction, so the second gives back the
 participant it reserved. A request ID whose earlier prospects staff since

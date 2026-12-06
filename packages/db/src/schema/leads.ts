@@ -47,3 +47,21 @@ export const leadContacts = pgTable('lead_contacts', {
   check('lead_contacts_note_check', sql`char_length(${t.note}) <= 2000`),
   index('lead_contacts_lead_idx').on(t.gymId, t.leadId, t.occurredAt),
 ]).enableRLS();
+
+/**
+ * The request ID of each public intake that carried one and the member it made, written with the member. A repeated
+ * submission finds what the first made here; `created_at` is the intake's time. Erasing or deleting the member removes
+ * its row.
+ */
+export const publicRequests = pgTable('public_requests', {
+  ...base(),
+  action: text('action').notNull(),
+  requestId: uuid('request_id').notNull(),
+  memberId: uuid('member_id').notNull(),
+}, (t) => [
+  ...scoped('public_requests', t),
+  ref('public_requests_member_fk', t.gymId, t.memberId, members).onDelete('cascade'),
+  unique('public_requests_member_key').on(t.gymId, t.memberId),
+  choice('public_requests_action_check', t.action, ['public.trial.received', 'public.drop_in.admitted', 'public.privates.received']),
+  index('public_requests_lookup_idx').on(t.gymId, t.action, t.requestId, t.createdAt, t.id),
+]).enableRLS();

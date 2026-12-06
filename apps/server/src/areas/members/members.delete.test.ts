@@ -346,6 +346,8 @@ describe('member deletion', () => {
       'staff_profiles_member_fk', 'attendances_member_fk', 'class_bookings_member_fk', 'member_ranks_member_fk',
       'private_bookings_household_fk', 'private_bookings_member_fk', 'private_credit_entries_member_fk',
       'private_lesson_pack_sales_household_fk', 'private_lesson_pack_sales_member_fk',
+      // A public request's row goes with its member (the reference cascades).
+      'public_requests_member_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
   });

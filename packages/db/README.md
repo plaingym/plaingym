@@ -313,6 +313,16 @@ payment whose `billing.payment.recorded` audit says `accepted: false` gets `acce
 stays accepted. The audit rows are left as they are. `accepted` is included in gym exports; the effect rows, which
 drive this install's jobs, are not.
 
+Migration `0058_public_requests.sql` adds the gym-owned `public_requests` table (`src/schema/leads.ts`): the request ID
+of each public intake that carried one (`action` is the intake's audit action, checked by
+`public_requests_action_check`), the member it made and the intake's time. A repeated public submission finds what the
+first made through `public_requests_lookup_idx` on `(gym_id, action, request_id, created_at, id)`; one member has at
+most one row (`public_requests_member_key`), and its composite member reference cascades, so deleting the member
+removes the row. It has forced gym RLS and is not in gym exports: it is this install's replay state, not gym data. Its
+reviewed backfill copies each existing intake audit whose `after.requestId` is an ID, for a member that still exists
+and isn't erased, keeping the audit's ID and time as the row's (so repeated requests find the same member in the same
+order as before); a request ID is stored as a `uuid`, so it no longer depends on letter case. No other row changes.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -671,6 +681,7 @@ guaranteed order either.
 | announcement_opt_outs | Per-member consent to announcement email |
 | leads | One lead per member, with source, stage, follow-up and lifecycle history |
 | lead_contacts | Staff contact history for a lead |
+| public_requests | The request ID of each public intake that carried one and the member it made, until the member is erased or deleted |
 | display_settings | The gym's display link and leaderboard settings: switches, board style and photo switch |
 | display_documents | Text, PDF and image documents for the gym's displays, in order |
 | round_timers | Round timers, their public keys and their shared run state |
