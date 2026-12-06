@@ -2,6 +2,7 @@
 import { setupContracts, setupStatusResponseSchema, shellBootstrapResponseSchema, shellContracts, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { englishLanguage, listedLanguage } from '@plaingym/shared';
 import { loadLanguage } from './i18n.js';
+import { holdPageChoice } from './page-choice.js';
 import { clearSetupChoice, isSetupPath, pastGymDetails, readSetupChoice, restoreStarted, type SetupChoice } from './setup-choice.js';
 
 let prefetched: ShellBootstrap | undefined;
@@ -46,6 +47,7 @@ async function setupUsedChoice(fetcher: typeof fetch, gym: ShellBootstrap['gym']
 export async function startPageLanguage(fetcher: typeof fetch = fetch, location: Pick<Location, 'pathname' | 'search'> = window.location,
   setupChoice: () => SetupChoice | null = readSetupChoice) {
   const chosen = new URLSearchParams(location.search).get('lang');
+  holdPageChoice(chosen);
   let language = englishLanguage, region: string | undefined, answer: ShellBootstrap | undefined;
   try {
     const response = await fetcher(shellContracts.bootstrap.path + (chosen ? '?lang=' + encodeURIComponent(chosen) : ''),

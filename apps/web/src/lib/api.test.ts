@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, apiErrorReasons, checked, createApiClient, createJsonTransport, onApiError, readApiError, readRefusal, refusalError, reportApiRefusal } from './api.js';
 import { t } from './i18n.js';
+import { holdPageChoice } from './page-choice.js';
 import { createBootstrapLoader, createShellServices, sessionDestination } from '../app/services.js';
 import { createShellTranslator } from './i18n.js';
 import { createBillingClient } from '../features/billing/catalog/api.js';
@@ -11,7 +12,8 @@ import { createRanksClient } from '../features/ranks/api.js';
 import { createSetupClient } from '../features/setup/api.js';
 import { portalClient } from '../features/portal/schedule/client.js';
 import { createWaiversClient, WaiverRequestError } from '../features/waivers/api.js';
-import { membersContracts } from '@plaingym/shared/contracts';
+import { membersContracts, portalHouseholdHeader } from '@plaingym/shared/contracts';
+import { householdTransport } from '../features/portal/household/api.js';
 
 describe('API transport', () => {
   it('reports refusals from custom typed clients and preserves their structured error bodies', async () => {
@@ -221,6 +223,31 @@ describe('API transport', () => {
       method: 'POST', credentials: 'same-origin', redirect: 'error', signal,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: '{}',
     });
+  });
+  it('repeats the page\'s held ?lang= on the bootstrap and portal context reads only, until a password sign-in', async () => {
+    try {
+      holdPageChoice('pt-BR');
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}));
+      const request = createJsonTransport(fetcher);
+      await request('/api/auth/bootstrap'); await request('/api/portal/context'); await request('/api/members'); await request('/api/auth/sign-out', {});
+      expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/auth/bootstrap?lang=pt-BR', '/api/portal/context?lang=pt-BR', '/api/members', '/api/auth/sign-out']);
+      // The choice is held, not read from the address: it survives an in-app navigation that drops `?lang=`.
+      await createShellServices(async () => { throw new Error('unused'); }, fetcher).signInWithPassword('a@example.com', 'x');
+      await request('/api/auth/bootstrap');
+      expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/api/auth/bootstrap');
+    } finally { holdPageChoice(undefined); }
+  });
+  it('repeats the held ?lang= once on the portal pages\' context read through the household transport', async () => {
+    try {
+      holdPageChoice('pt-BR');
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}));
+      const transport = householdTransport('household', fetcher);
+      await transport('/api/portal/context', {}); await transport('/api/portal/members', {});
+      // Wrapped in the JSON transport, which already asked, the household transport doesn't ask a second time.
+      await createJsonTransport(transport)('/api/portal/context');
+      expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/portal/context?lang=pt-BR', '/api/portal/members', '/api/portal/context?lang=pt-BR']);
+      expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get(portalHouseholdHeader)).toBe('household');
+    } finally { holdPageChoice(undefined); }
   });
   it.each(['https://evil.example/api/auth', '//evil.example/api/auth', '/portal', '/api/auth?redirect=evil', '/api/auth#hash', '/api/\\evil'])('rejects a non-local API path %s', async (path) => {
     const fetcher = vi.fn<typeof fetch>();

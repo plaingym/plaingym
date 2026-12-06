@@ -53,7 +53,10 @@ and keep it until another is chosen.
 the browser's choice while the gym has the switcher on. When the login's own member
 has a listed language saved, it wins: the `lang` cookie is expired, also for a
 child's own login (`preferSavedLanguage`, which the shell bootstrap applies too; a
-request asking with `?lang=` keeps it). With none saved, a choice made with the
+request asking with `?lang=` keeps it; the web app repeats the `?lang=` a page started
+with on every later context and bootstrap read, so the page holds its language until it
+is reloaded, except that a password sign-in forgets it; the next load without `?lang=`
+shows the saved one). With none saved, a choice made with the
 sign-in page's switcher (the `lang` cookie and the `lang_choice` mark naming the
 same shipped pack) becomes the member's own (`changeSource: 'sign_in'`) when the
 login decides for that member (the same manage rule; never a child's own login),

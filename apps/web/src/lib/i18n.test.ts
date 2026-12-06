@@ -10,6 +10,7 @@ import { displayLocale, loadLanguage, pageLanguage, t } from './i18n.js';
 import { formatCount } from './count.js';
 import { dateLabel } from './instant.js';
 import { startPageLanguage, takePrefetchedBootstrap } from './page-language.js';
+import { holdPageChoice } from './page-choice.js';
 
 // Tests run from the repository root.
 const webRoot = 'apps/web/src';
@@ -22,6 +23,8 @@ const bootstrap = (extra: Record<string, unknown> = {}, gym: Record<string, unkn
 afterEach(async () => {
   await loadLanguage('en');
   takePrefetchedBootstrap();
+  // `startPageLanguage` holds the page's `?lang=`; no later test's reads should repeat it.
+  holdPageChoice(undefined);
 });
 
 describe('page language', () => {

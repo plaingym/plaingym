@@ -134,10 +134,15 @@ saved language applies from the next page.
 **After sign-in**, a saved language wins over a choice left in the browser (`preferSavedLanguage`): the shell bootstrap
 (`GET /api/auth/bootstrap`, the first read of the admin and the portal) and the portal's context read expire the `lang`
 cookie of a login that has a listed language saved, and the bootstrap answers in that language; a request asking with
-`?lang=` keeps what it asked for. Someone with none saved keeps the browser's choice. A choice made with the sign-in
-page's switcher, which the page marks in a `lang_choice` cookie for an hour, becomes an adult member's own language at
-the portal's context read (`areas/portal/household.md`); a `?lang=` link alone saves nothing. A page shows the one
-language it loaded, so a password sign-in answered in another one loads its destination as a new page.
+`?lang=` keeps what it asked for. A page opened with `?lang=` holds that language until it is reloaded: the web app
+remembers the `?lang=` the page started with (in-app navigation drops it from the address, not from the page) and
+repeats it on every bootstrap read and every portal context read, window-focus refetches included, so none of them
+expires the cookie. A password sign-in forgets it, so the saved language wins over a sign-in page opened with `?lang=`
+(the destination reopens in it); a load without `?lang=` answers in the saved language. Someone with none saved keeps
+the browser's choice. A choice made with the sign-in page's switcher, which the page marks in a `lang_choice` cookie
+for an hour, becomes an adult member's own language at the portal's context read (`areas/portal/household.md`); a
+`?lang=` link alone saves nothing. A page shows the one language it loaded, so a password sign-in answered in another
+one loads its destination as a new page.
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else

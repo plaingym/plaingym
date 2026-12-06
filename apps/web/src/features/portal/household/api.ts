@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { portalAccessContracts, portalContracts, portalHouseholdHeader, type EndpointContract } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
-import { ApiError, createJsonTransport } from '../../../lib/api.js';
+import { ApiError, createJsonTransport, pageLanguageQuery } from '../../../lib/api.js';
 import { billingRequest } from '../../billing/catalog/api.js';
 import { parseResponse } from '../../../lib/response.js';
 
@@ -40,7 +40,8 @@ export function householdTransport(householdId: string, fetcher: typeof fetch = 
   return async (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set(portalHouseholdHeader, householdId);
-    const response = await fetcher(input, { ...init, headers });
+    // The context read repeats the page's `?lang=`, so a saved language doesn't replace the page's choice.
+    const response = await fetcher(typeof input === 'string' ? input + pageLanguageQuery(input) : input, { ...init, headers });
     if (response.status === 409 && response.headers.has(portalHouseholdHeader)) throw new HouseholdMoved(response.headers.get(portalHouseholdHeader)!);
     return response;
   };

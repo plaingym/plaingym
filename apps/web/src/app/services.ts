@@ -3,6 +3,7 @@ import { parseResponse } from '../lib/response.js';
 import { shellContracts, shellBootstrapResponseSchema, type ShellBootstrap, type ShellSession } from '@plaingym/shared/contracts';
 import { createJsonTransport } from '../lib/api.js';
 import { takePrefetchedBootstrap } from '../lib/page-language.js';
+import { forgetPageChoice } from '../lib/page-choice.js';
 export type { ShellBootstrap, ShellSession };
 export interface ShellServices {
   loadBootstrap(signal?: AbortSignal): Promise<ShellBootstrap>;
@@ -26,6 +27,8 @@ export function createShellServices(
     loadBootstrap,
     async signInWithPassword(email, password) {
       await request('/api/auth/sign-in/email', { email: email.trim().toLowerCase(), password });
+      // The reads after a sign-in let the person's saved language win over the page's `?lang=`.
+      forgetPageChoice();
     },
     async requestMagicLink(email) {
       await request('/api/auth/sign-in/magic-link', {

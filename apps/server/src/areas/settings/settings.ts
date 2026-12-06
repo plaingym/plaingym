@@ -9,7 +9,7 @@ import { billingRulesSchema, gymAddressSchema, gymBrandingSchema, gymSettingsSch
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
-import { assertCurrencyChangeable } from './currency-lock.js';
+import { assertCurrencyChangeable, currencyRefusal } from './currency-lock.js';
 /** Select the public fields at the database boundary; opaque config never reaches a response or audit. */
 const projection = {
   id: gyms.id, name: gyms.name, slug: gyms.slug, timezone: gyms.timezone, address: gyms.address, branding: gyms.branding,
@@ -123,8 +123,8 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
         });
       } catch (error) {
         // A concurrent billing insert is also protected by the database currency foreign keys.
-        if (databaseCode(error) === '23503')
-          throw new AppError('conflict', 'Currency cannot change after billing records exist');
+        if (databaseCode(error) === '23503' && (kind === 'currency' || kind === 'language') && 'currency' in changes)
+          throw currencyRefusal();
         throw error;
       }
     },

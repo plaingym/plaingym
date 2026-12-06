@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createApiClient as generatedApiClient } from '@plaingym/shared/api';
+import { portalContracts, shellContracts } from '@plaingym/shared/contracts';
+import { heldPageChoice } from './page-choice.js';
 export function createApiClient(options: Parameters<typeof generatedApiClient>[0] = {}) {
   const client = generatedApiClient(options);
   client.use({ async onResponse({ response }) { await reportApiRefusal(response); } });
@@ -103,13 +105,24 @@ function serverCodeIn(body: unknown): string | undefined {
   return typeof code === 'string' && code.length <= 64 && /^[A-Z0-9_]+$/.test(code) ? code : undefined;
 }
 /**
+ * The `?lang=` the page was opened with (held from its start, so in-app navigation doesn't lose it), repeated on the two
+ * reads a signed-in page starts with and repeats (the bootstrap and the portal's context): the server lets a saved
+ * language replace the browser's choice on a read that doesn't ask, so a page opened with `?lang=` keeps its language by
+ * asking on every one of them. Empty for any other read, and after a sign-in (the saved language wins then).
+ */
+export function pageLanguageQuery(path: string): string {
+  if (path !== shellContracts.bootstrap.path && path !== portalContracts.context.path) return '';
+  const asked = heldPageChoice();
+  return asked ? '?lang=' + encodeURIComponent(asked) : '';
+}
+/**
  * Restrict all API calls to this gym's origin, including injected auth transports.
  * Pass `{ serverCode: true }` only for transports (such as sign-in) that forward a flat server `code`.
  */
 export function createJsonTransport(fetcher?: typeof fetch, options: { serverCode?: boolean } = {}) {
   return async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     if (!path.startsWith('/api/') || /[\\?#]/.test(path)) throw new Error('Expected a local API path');
-    const response = await (fetcher ?? fetch)(path, {
+    const response = await (fetcher ?? fetch)(body === undefined ? path + pageLanguageQuery(path) : path, {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
       redirect: 'error', headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}),

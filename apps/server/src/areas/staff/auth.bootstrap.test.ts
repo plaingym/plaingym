@@ -143,6 +143,15 @@ describe('bootstrap language after sign-in', () => {
     // A page asked for with ?lang= keeps that language and its cookie.
     expect(await read(app, f, 'lang=en', '?lang=en')).toEqual({ language: 'en', expired: [] });
   });
+  it('holds a ?lang= page\'s language across its refetches (which repeat ?lang=), and a fresh load without it shows the saved one', async () => {
+    const f = await fixture();
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'coach' });
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, language: 'pt-BR' });
+    const app = routeApp(f, { tenancy: 'single', language: true });
+    // The page's first read and two later refetches, each carrying the cookie its ?lang= set.
+    for (let refetch = 0; refetch < 3; refetch++) expect(await read(app, f, 'lang=en', '?lang=en')).toEqual({ language: 'en', expired: [] });
+    expect(await read(app, f, 'lang=en')).toEqual({ language: 'pt-BR', expired: ['lang'] });
+  });
   it('shows a member login\'s saved language the same way', async () => {
     const f = await fixture();
     const household = await factory('households', f.gymId);

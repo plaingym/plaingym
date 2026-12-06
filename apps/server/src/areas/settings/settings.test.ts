@@ -113,7 +113,8 @@ describe('settings service and routes', () => {
     const app = server('owner', gymId);
     const refused = await patch(app, '/api/settings/language', { revision: 1, language: 'pt-BR', region: 'BR', currency: 'BRL', languageSwitcher: true });
     expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ error: { message: 'Currency cannot change after billing records exist' } });
+    // The panel matches the marker, not the text.
+    expect(await refused.json()).toMatchObject({ error: { code: 'conflict', message: 'Currency cannot change after billing records exist', details: { fields: ['currency'] } } });
     expect(await service.get(gymId)).toMatchObject({ language: 'en', region: null, currency: 'CAD', revision: 1 });
     // The same currency keeps saving the rest.
     expect((await patch(app, '/api/settings/language', { revision: 1, language: 'pt-BR', region: 'BR', currency: 'CAD', languageSwitcher: true })).status).toBe(200);

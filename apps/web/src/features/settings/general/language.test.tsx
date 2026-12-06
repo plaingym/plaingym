@@ -22,8 +22,9 @@ const upgraded: GymSettings = { id: id(1), name: 'Gym', slug: 'gym', timezone: '
   language: 'en', region: null, languageSwitcher: true, revision: 3, createdAt: '2026-10-26T12:00:00Z', updatedAt: '2026-10-26T12:00:00Z' };
 const reply = (status: number, data?: unknown, error?: unknown) => ({ response: { ok: status < 300, status }, data, error });
 /** A 409's body, as the server answers a refused currency change or a stale revision. */
-const conflictBody = (message: string) => ({ error: { code: 'conflict', message }, requestId: 'test' });
-const locked = conflictBody('Currency cannot change after billing records exist');
+const conflictBody = (message: string, details?: Record<string, string[]>) => ({ error: { code: 'conflict', message, ...(details ? { details } : {}) }, requestId: 'test' });
+// The panel matches the refusal by its marker, so a reworded message still shows the currency text.
+const locked = conflictBody('Changing the currency is not allowed once billing has started', { fields: ['currency'] });
 let gym: GymSettings;
 async function panel(stored: GymSettings) {
   gym = stored;

@@ -26,9 +26,11 @@ const say = (key: string, values?: Record<string, string>) => t('settings/langua
 const common = (key: string) => t('settings/settings:' + key);
 /** The repository's guide to fixing and adding translations. */
 export const translationGuideUrl = 'https://github.com/plaingym/plaingym/blob/main/locales/README.md';
-/** The server's refusal of a currency change once billing records exist; every other conflict is about the revision. */
-const currencyRefusal = 'Currency cannot change after billing records exist';
-const refusedCurrency = (body: unknown) => (body as { error?: { message?: unknown } } | undefined)?.error?.message === currencyRefusal;
+/** The server's refusal of a currency change once billing records exist, which names the `currency` field in its details; every other conflict is about the revision. */
+const refusedCurrency = (body: unknown) => {
+  const fields = (body as { error?: { details?: { fields?: unknown } } } | undefined)?.error?.details?.fields;
+  return Array.isArray(fields) && fields.includes('currency');
+};
 
 /**
  * Settings → General → Language and region: the gym's country (which fills its language and currency, each changeable
