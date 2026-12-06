@@ -65,6 +65,8 @@
   "promote": "Record promotion",
   "manualHelp": "Review the criteria, then record the coach's decision. A promotion resets attendance and time counters.",
   "loadFailed": "Ranks couldn't be loaded. Check your connection and try again.",
+  "savedUnread": "Saved, but the ranks couldn't be loaded again",
+  "savedUnreadHelp": "The screen may not show this change yet. Try again to load the latest ranks.",
   "noSystemsTitle": "No rank systems",
   "noSystemsReadOnly": "Ranks are optional. To track promotions, an owner or admin can set up a rank system.",
   "noRankedProgramsTitle": "No programs with ranks",

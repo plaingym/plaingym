@@ -36,6 +36,8 @@
   "inviteRefused": "A matrícula não conseguiu criar um acesso ao portal para este endereço porque ele pertence a um acesso da equipe. Convide o aluno com outro endereço.",
   "pendingFailed": "Não foi possível carregar os convites pendentes.",
   "retry": "Tentar de novo",
+  "savedUnread": "Atualizado, mas não foi possível carregar os acessos de novo",
+  "savedUnreadHelp": "A lista pode ainda não mostrar esta alteração. Um acesso que você acabou de revogar fica sem o botão Revogar acesso até a lista carregar.",
   "pendingTitle": "Convites ainda não aceitos",
   "pendingHelp": "Ninguém tem este acesso até aceitar. Revogue um convite para o link dele parar de funcionar.",
   "expires": "Expira em",

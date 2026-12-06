@@ -163,6 +163,21 @@ describe('rank management', () => {
     expect(screen.queryByRole('heading', { name: 'Ready for promotion' })).toBeNull();
     expect(client.eligibility).not.toHaveBeenCalled(); expect(client.members).not.toHaveBeenCalled();
   });
+  it("says the ranks couldn't be loaded again after a save whose read fails, and clears on a working retry", async () => {
+    const client = makeClient();
+    start(<RanksWorkspace gymId={gymId} configure promote={false} client={client}/>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Foundation' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Edited' } });
+    client.ranks.mockRejectedValue(new Error('offline'));
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit rank' }));
+    await screen.findByText("Saved, but the ranks couldn't be loaded again");
+    expect(screen.getByText('Saved.')).toBeDefined();
+    expect(screen.getByText(/Foundation/)).toBeDefined();
+    client.ranks.mockResolvedValue([{ ...rank, name: 'Edited', revision: 4 }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/Edited/);
+    expect(screen.queryByText("Saved, but the ranks couldn't be loaded again")).toBeNull();
+  });
   it('sends the read revision and keeps the editor open on a conflict', async () => {
     const client = makeClient(); vi.mocked(client.call).mockRejectedValue(new ApiError(409, 'conflict'));
     start(<RanksWorkspace gymId={gymId} configure promote={false} client={client}/>);

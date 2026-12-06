@@ -18,7 +18,7 @@ import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { Dialog, DialogCancel } from '../../components/ui/dialog.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
 import { memberRequest, resizeMemberPhoto } from './api.js';
-import { ErrorMessage, Panel, StatusBadge, text, useDraft, useMemberSave } from './common.js';
+import { ErrorMessage, MemberReadNotice, Panel, StatusBadge, text, useDraft, useMemberSave } from './common.js';
 import { MemberForm } from './member-form.js';
 import { HouseholdDetails } from './households.js';
 import { MemberTabActivity } from './tab-activity.js';
@@ -61,11 +61,17 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
   // The same cached read HouseholdDetails shows, so the member's panel can say when the number is also the billing phone.
   const household = useQuery({ queryKey: ['members', gymId, 'household', householdId], enabled: manage && !!householdId,
     queryFn: ({ signal }) => memberRequest(c.householdResponseSchema, `/api/households/${householdId}`, 'GET', undefined, signal) });
-  return <Page>
+  // Set when the member's read after a save failed: the screen shows the member from before it. It clears when those reads work again.
+  const [unread, setUnread] = useState(false);
+  const readFailed = () => [['members', gymId, memberId], ['members', gymId, 'household', householdId]].some((key) => client.getQueryState(key)?.status === 'error');
+  useEffect(() => { if (!query.isError && !household.isError) setUnread(false); }, [query.isError, household.isError]);
+  const reread = async () => { await client.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };
+  return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
     <Link to="/admin/members" className="-my-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium underline underline-offset-4"><span aria-hidden="true">‹</span>{text('backToMembers')}</Link>
     {query.isPending ? <LoadingState label={text('loading')}/> : !query.data ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
       <PageHeader title={`${member.firstName} ${member.lastName}`} description={member.anonymizedAt ? undefined : <StatusBadge status={member.status}/>}
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
+      {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}
       <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
@@ -90,7 +96,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
           {canStaff(roles, 'members.delete') && <DeleteMember gymId={gymId} member={member}/>}
         </section>}
     </>}
-  </Page>;
+  </Page></MemberReadNotice.Provider>;
 }
 /** The member's own language among their details, in its own name; one who saved none follows the gym's, or the one their lead chose on a public form (`fallback`). */
 function MemberLanguage({ language, fallback }: { language: string | null; fallback: string | null }) {

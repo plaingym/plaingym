@@ -546,6 +546,43 @@ describe('member admin UI', () => {
     await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/households', 'POST', expect.objectContaining({ name: 'New family', address: {} })));
   });
 
+  it("says the member couldn't be loaded again after a save whose read fails, and clears on a working retry", async () => {
+    bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    let readsFail = false;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+      if (readsFail && path === '/api/members/' + memberId && method === 'GET') throw new ApiError(500, 'failed');
+      return fallback(schema, path, method, ...rest);
+    });
+    const notes = await screen.findByLabelText('Medical notes');
+    fireEvent.change(notes, { target: { value: 'Asthma' } });
+    readsFail = true;
+    fireEvent.submit(notes.closest('form')!);
+    await screen.findByText("Saved, but this member couldn't be loaded again");
+    readsFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText("Saved, but this member couldn't be loaded again")).toBeNull());
+  });
+  it("doesn't claim a save when Refresh fails, or when a save's read works but another member read fails", async () => {
+    bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    let memberFails = false, otherFails = false, failedReads = 0;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+      if (memberFails && path === '/api/members/' + memberId && method === 'GET') { failedReads += 1; throw new ApiError(500, 'failed'); }
+      if (otherFails && path.startsWith('/api/members/' + memberId + '/') && method === 'GET') throw new ApiError(500, 'failed');
+      return fallback(schema, path, method, ...rest);
+    });
+    const notes = await screen.findByLabelText('Medical notes');
+    memberFails = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+    expect(screen.queryByText("Saved, but this member couldn't be loaded again")).toBeNull();
+    memberFails = false; otherFails = true;
+    fireEvent.change(notes, { target: { value: 'Asthma' } });
+    fireEvent.submit(notes.closest('form')!);
+    await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('/api/members/' + memberId), 'PATCH', expect.anything()));
+    expect(screen.queryByText("Saved, but this member couldn't be loaded again")).toBeNull();
+  });
   it('lets managers delete a member only after typing their name, then returns to the member list', async () => {
     bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete member' }));

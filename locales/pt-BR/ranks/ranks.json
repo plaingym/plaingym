@@ -65,6 +65,8 @@
   "promote": "Registrar promoção",
   "manualHelp": "Revise os critérios e registre a decisão do professor. Uma promoção zera as contagens de presença e de tempo.",
   "loadFailed": "Não foi possível carregar as graduações. Confira sua conexão e tente de novo.",
+  "savedUnread": "Salvo, mas não foi possível carregar as graduações de novo",
+  "savedUnreadHelp": "A tela pode ainda não mostrar esta alteração. Tente de novo para carregar as graduações mais recentes.",
   "noSystemsTitle": "Nenhum sistema de graduação",
   "noSystemsReadOnly": "Graduações são opcionais. Para acompanhar promoções, um proprietário ou administrador pode criar um sistema de graduação.",
   "noRankedProgramsTitle": "Nenhum programa com graduações",

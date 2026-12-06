@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../lib/count.js';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import type { Program, Rank } from '@plaingym/shared/contracts';
@@ -53,10 +53,15 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
     queryFn: () => client.eligibility(programId, rankId, readyOnly), enabled: promote && !!programId && !!rankId });
   const roster = useQuery({ queryKey: [...key, 'member-names'], queryFn: () => client.members(), enabled: promote && !!system });
   const memberName = (id: string) => { const member = roster.data?.find((item) => item.id === id); return member ? member.firstName + ' ' + member.lastName : id; };
+  // Set when the read after a save failed: the screen shows the ranks, systems and programs from before it.
+  const [unread, setUnread] = useState(false);
   const refresh = () => void cache.invalidateQueries({ queryKey: key });
+  useEffect(() => { if (!systems.isError && !programs.isError && !ranks.isError) setUnread(false); }, [systems.isError, programs.isError, ranks.isError]);
+  const readFailed = () => cache.getQueryCache().findAll({ queryKey: key, type: 'active' })
+    .some((query) => query.state.status === 'error' && ['systems', 'programs', 'list'].includes(String(query.queryKey[2])));
   async function run(action: () => Promise<unknown>) {
-    setBusy(true); setMessage('');
-    try { await action(); await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved')); return true; }
+    setBusy(true); setMessage(''); setUnread(false);
+    try { await action(); await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved')); setUnread(readFailed()); return true; }
     catch (error) {
       setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
       await cache.invalidateQueries({ queryKey: key }); return false;
@@ -88,6 +93,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
   return <Page>
     {header}
     {message && !editor && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
+    {unread && (systems.isError || programs.isError || ranks.isError) && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={refresh}/>}
     {systems.data.length ? <Field label={text('system')} className="sm:max-w-sm"><Select value={systemId} onChange={(event) => changeSystem(event.target.value)}>
       {systems.data.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
       : <EmptyState title={text('noSystemsTitle')} description={text(configure ? 'noSystems' : 'noSystemsReadOnly')}/>}

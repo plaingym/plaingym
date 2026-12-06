@@ -18,6 +18,7 @@ const login = { id: inviteId, householdId: homeId, userId: memberId, scope: 'mem
 const currentEmail = 'current@example.test';
 const genericError = "We couldn't update portal access. Check the details and try again.";
 const refusalHint = "The join couldn't set up a portal login for this address because it belongs to a staff login. Invite the member with another address.";
+let loginsFail = false, failReadsAfterRevoke = false;
 let outstanding: unknown[] = [], fail = false, listFails = false, uncertain = false, memberFails = false;
 let memberEmail: string | null, logins: unknown[], refused: boolean, inviteError: { status: number; reason?: string[] } | undefined;
 const generations: string[] = [];
@@ -33,6 +34,8 @@ function stubFetch() {
       return json({ data: { delivery: 'email', invitation: { userId: memberId, scope: 'member', memberId, expiresAt: invitation.expiresAt }, ...(uncertain ? { outcome: 'unknown' } : {}) } });
     }
     if (path === '/api/members/' + memberId) return memberFails ? json({ error: { code: 'internal' } }, 500) : json({ data: { ...person, email: memberEmail } });
+    if (path === `/api/households/${homeId}/users/${login.id}` && method === 'DELETE') { logins = []; loginsFail = failReadsAfterRevoke; return json({ data: null }); }
+    if (path.includes('/portal-logins') && loginsFail) return json({ error: { code: 'internal' } }, 500);
     if (path.includes('/portal-logins')) return json({ data: logins, pagination: { limit: 20, offset: 0, total: logins.length },
       ...(refused ? { inviteRefused: { reason: 'staff_identity' } } : {}) });
     if (path === `/api/households/${homeId}/portal-invitations` && method === 'GET') return listFails ? json({ error: { code: 'internal' } }, 500) : json({ data: outstanding });
@@ -51,7 +54,7 @@ function start() {
 }
 beforeEach(() => {
   sessionStorage.clear(); uncertain = false; generations.length = 0; outstanding = [invitation]; fail = false; listFails = false; memberFails = false; calls.length = 0;
-  memberEmail = null; logins = []; refused = false; inviteError = undefined; stubFetch();
+  loginsFail = false; failReadsAfterRevoke = false; memberEmail = null; logins = []; refused = false; inviteError = undefined; stubFetch();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -96,6 +99,18 @@ describe('portal access tab invitations', () => {
     await waitFor(() => expect(calls).toContainEqual(['DELETE', `/api/households/${homeId}/portal-invitations/${inviteId}`]));
     await waitFor(() => expect(screen.queryByText('alex@example.test')).toBeNull());
     expect(screen.queryByRole('heading', { name: 'Invitations not yet accepted' })).toBeNull();
+  });
+  it("says the logins couldn't be loaded again after a revoke whose read fails, hides Revoke on that login, and clears on a working retry", async () => {
+    logins = [login]; failReadsAfterRevoke = true; outstanding = [];
+    const user = userEvent.setup(); start();
+    await user.click(await screen.findByRole('button', { name: 'Revoke access' }));
+    await user.click(screen.getByRole('dialog').querySelector('button[type=submit]')!);
+    expect(await screen.findByText("Updated, but the logins couldn't be loaded again")).toBeDefined();
+    expect(screen.getByText('old-login@example.test')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Revoke access' })).toBeNull();
+    loginsFail = false; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText("Updated, but the logins couldn't be loaded again")).toBeNull());
+    expect(screen.queryByText('old-login@example.test')).toBeNull();
   });
   it('keeps the invitation and the dialog, with an error, when revoking fails', async () => {
     fail = true; const user = userEvent.setup(); start();

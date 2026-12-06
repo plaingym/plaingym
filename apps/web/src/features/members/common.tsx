@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
@@ -18,12 +18,14 @@ export function ErrorMessage({ error }: { error: unknown }) {
   const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked' : error.status === 409 ? 'conflict' : 'failed';
   return error ? <Alert variant="error" focusOnReveal role="alert">{text(key)}</Alert> : null;
 }
+/** Where the profile checks, after a save's reread, whether the member's own reads worked; a screen outside it needs no notice. */
+export const MemberReadNotice = createContext<(() => void) | null>(null);
 export function useMemberSave() {
-  const client = useQueryClient(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false);
+  const client = useQueryClient(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false), report = useContext(MemberReadNotice);
   useDialogOperation(busy);
   return { error, busy, async save(action: () => Promise<unknown>, done?: () => void) {
     setBusy(true); setError(undefined);
-    try { await action(); await client.invalidateQueries({ queryKey: ['members'] }); done?.(); }
+    try { await action(); await client.invalidateQueries({ queryKey: ['members'] }); report?.(); done?.(); }
     catch (error) { setError(error); }
     finally { setBusy(false); }
   } };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { dateLabel } from '../../../lib/instant.js';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { memberResponseSchema, membersContracts, portalAccessContracts, type HouseholdUser, type PortalOutstandingInvitation as OutstandingInvitation } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
@@ -33,6 +33,10 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     queryFn: ({ signal }) => memberRequest(portalAccessContracts.logins.response, `/api/households/${householdId}/portal-logins?offset=${offset}&limit=20`, 'GET', undefined, signal) });
   const pending = useQuery({ queryKey: [...key, 'invitations'], enabled: !!householdId,
     queryFn: ({ signal }) => memberRequest(portalAccessContracts.invitations.response, `/api/households/${householdId}/portal-invitations`, 'GET', undefined, signal) });
+  // Set when the logins' read after an action failed: that page lists the logins from before it, and `revoked` holds those just revoked. Only a working read of that same page clears it.
+  const [stale, setStale] = useState<{ offset: number; revoked: string[] } | null>(null);
+  useEffect(() => { if (users.isSuccess) setStale(current => current?.offset === offset ? null : current); }, [users.isSuccess, offset]);
+  const unread = stale?.offset === offset && users.isError, revoked = unread && stale ? stale.revoked : [];
   const inviteSend = useSendGeneration('portal-invitation'), { uncertain } = inviteSend;
   const operation = useMutation({ mutationFn: async () => {
     if (!householdId || !edit) return;
@@ -53,6 +57,10 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     if (!unknown && !resend) setEdit(null);
     setPassword('');
     await cache.invalidateQueries({ queryKey: key });
+    // A failed read leaves the logins from before the action: say so, and hide Revoke on the login just revoked.
+    const failed = cache.getQueryState([...key, offset])?.status === 'error';
+    const justRevoked = edit && edit !== 'invite' && edit.kind === 'revoke' ? [edit.login.id] : [];
+    setStale(current => failed ? { offset, revoked: [...(current?.offset === offset ? current.revoked : []), ...justRevoked] } : null);
     if (resend) open('invite', cache.getQueryData<typeof person.data>(personKey)?.data.email ?? '');
   }, onError: () => setPassword('') });
   // Every dialog starts from member-only access, so a payer grant is always a deliberate choice.
@@ -80,6 +88,7 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     {awaiting && <div className="min-w-0 space-y-3 rounded-lg border border-border bg-muted p-4"><p className="font-medium">{text('awaitingTitle')}</p><p className="break-all">{awaiting.email ?? text('noAddress')}</p><p>{text('awaitingHelp')}</p><Button variant="outline" onClick={() => confirm(awaiting.email)}>{text('confirm')}</Button></div>}
     {users.data.inviteRefused && <div className="min-w-0 space-y-3 rounded-lg border border-border bg-muted p-4"><p>{text('inviteRefused')}</p><Button variant="outline" onClick={() => open('invite', '')}>{text('invite')}</Button></div>}
     {operation.isSuccess && !uncertain && <p role="status">{text('saved')}</p>}
+    {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} retryLabel={text('retry')} onRetry={() => void users.refetch()}/>}
     {invitation && <div className="space-y-2 rounded-lg border border-border p-4"><p className="font-medium">{text('privateLink')}</p><p className="break-all select-all">{invitation}</p><Button variant="outline" onClick={() => window.print()}>{text('print')}</Button></div>}
     {!users.data.data.length && <EmptyState title={text('empty')} />}
     {pending.isError && <Alert variant="error">{text('pendingFailed')} <Button variant="outline" onClick={() => void pending.refetch()}>{text('retry')}</Button></Alert>}
@@ -96,7 +105,7 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
           </div>
         </li>;
       })}</ul></div>}
-    <ul className="space-y-3">{users.data.data.map(login => <li key={login.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div className="min-w-0"><p className="font-medium">{text(login.scope)}</p><p className="break-all text-sm text-muted-foreground">{login.email ?? text('account')}</p>{usesOlderEmail(login) && currentEmailNote}</div><div className="flex flex-wrap gap-2">{bootstrap.data?.login.password && <Button variant="outline" onClick={() => open({ kind: 'reset', login })}>{text('reset')}</Button>}<Button variant="outline" onClick={() => open({ kind: 'revoke', login })}>{text('revoke')}</Button></div></li>)}</ul>
+    <ul className="space-y-3">{users.data.data.map(login => <li key={login.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div className="min-w-0"><p className="font-medium">{text(login.scope)}</p><p className="break-all text-sm text-muted-foreground">{login.email ?? text('account')}</p>{usesOlderEmail(login) && currentEmailNote}</div><div className="flex flex-wrap gap-2">{!revoked.includes(login.id) && <>{bootstrap.data?.login.password && <Button variant="outline" onClick={() => open({ kind: 'reset', login })}>{text('reset')}</Button>}<Button variant="outline" onClick={() => open({ kind: 'revoke', login })}>{text('revoke')}</Button></>}</div></li>)}</ul>
     <Pager offset={offset} total={users.data.pagination.total} onChange={setOffset} previousLabel={text('previous')} nextLabel={text('next')}/>
     {edit && <Dialog key={label} title={text(label)} closeLabel={text('cancel')} onClose={() => { setEdit(null); setPassword(''); }} dismissible={!operation.isPending}>
       <form onSubmit={submit} className="space-y-4">{edit === 'invite' ? <>
