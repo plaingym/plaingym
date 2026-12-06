@@ -84,11 +84,12 @@ describe('import and export contracts', () => {
     const systemNames = new Set(systemTables.map((table) => table.name));
     // Progress, retained issues, signed archive links, email and SMS send state, billing's follow-up rows (which drive this
     // install's jobs), public request IDs, billing's payment processor, webhook, signed-link session and restore state
-    // (which tracks this install's own processor calls and restores) and Stripe state are operational state, not portable
-    // gym datasets.
+    // (which tracks this install's own processor calls and restores), Stripe state and erasure cleanup state are operational
+    // state, not portable gym datasets.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
       'billing_transition_effects', 'public_requests', 'invoice_payment_intents', 'unsaved_payment_methods', 'stripe_event_recovery', 'signed_link_sessions', 'gym_restores',
-      'gym_stripe_states', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports']);
+      'gym_stripe_states', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports',
+      'erasure_customer_redactions', 'erasure_redaction_jobs', 'erasure_billing_email_clears']);
     expect([...exportDatasets].sort()).toEqual(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort());
     for (const name of [...systemNames, ...runState]) expect(exportDatasetSchema.safeParse(name).success).toBe(false);
   });

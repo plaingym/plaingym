@@ -26,6 +26,7 @@ import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFail
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
 import { customerUnlinkedAction } from '../billing/customers.js';
+import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
 import { testCleared } from '../billing/transitions/store.js';
@@ -279,6 +280,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       await tx.insert(auditEvents).values(chunk.map((row) => ({ gymId, actorKind: 'user', actorUserId: userId,
         action: customerUnlinkedAction, targetType: 'household', targetId: row.id, before: { customerId: row.customerId },
         after: { customerId: null, reason: 'stripe_test_cleared' }, occurredAt: now })));
+      await endErasedCustomerLinks(tx, gymId, chunk.map((row) => row.id), now);
     }
     const cards: { id: string }[] = [];
     for (let index = 0; index < testCardIds.length; index += 500)

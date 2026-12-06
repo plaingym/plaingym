@@ -17,3 +17,4 @@ export * from './leads.js';
 export * from './privates.js';
 export * from './displays.js';
 export * from './stripe-state.js';
+export * from './erasure.js';

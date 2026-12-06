@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, paymentMethods, payments, refunds, writeAudit } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
@@ -11,7 +11,7 @@ import { snapshot } from './transitions/store.js';
 import { PaymentMethodCustomerDeleted, type DetachOptions, type Payments } from '../../infra/payments/index.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import { cardDetachedAction, detachJob, receiptJob, recordCardDetached, transientFailure } from './payments.mutations.js';
-import { customerUnlinkedAction } from './customers.js';
+import { erasedCustomerOf } from '../members/erasure-redaction.query.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
 import { refundRetryWindowMs, refundSettleSkewMs, settleLapsed } from './transitions/lapsed-refunds.js';
 
@@ -81,14 +81,8 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
         const done = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
           eq(auditEvents.action, cardDetachedAction), eq(auditEvents.targetType, 'payment_method'),
           eq(auditEvents.targetId, paymentMethodId))).limit(1);
-        const latestLinkAudit = found.stripeCustomerId === null ? (await tx.select({ action: auditEvents.action, before: auditEvents.before }).from(auditEvents).where(and(
-          inArray(auditEvents.action, ['household.anonymized', customerUnlinkedAction]), eq(auditEvents.targetType, 'household'),
-          eq(auditEvents.targetId, found.row.householdId))).orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1))[0] : undefined;
-        return { row: found.row, stripeCustomerId: found.stripeCustomerId,
-          anonymizedCustomerId: latestLinkAudit?.action === 'household.anonymized'
-            ? (latestLinkAudit.before as { stripeCustomerId?: unknown } | null | undefined)?.stripeCustomerId
-            : undefined,
-          detached: done.length > 0 };
+        const anonymizedCustomerId = found.stripeCustomerId === null ? await erasedCustomerOf(tx, ctx.gymId, found.row.householdId) : undefined;
+        return { row: found.row, stripeCustomerId: found.stripeCustomerId, anonymizedCustomerId, detached: done.length > 0 };
       });
       // Only an erasure asks for the card's billing details to be cleared; a staff removal queues the job without the flag.
       if (!row.revokedAt) return;
@@ -96,9 +90,9 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
       const detach = () => redactBillingDetails === true ? options.detachCard(ctx.gymId, row.processorId, { redactBillingDetails: true })
         : options.detachCard(ctx.gymId, row.processorId);
       // An erasure clears the household's customer link in the transaction that queues this job, so its payload carries
-      // the customer ID it read from that household's row; a detach queued before the erasure falls back to the latest
-      // household.anonymized audit's cleared ID only when no unlink came after the erasure. The stored link wins, then
-      // the payload's, then the audit's.
+      // the customer ID it read from that household's row; a detach queued before the erasure falls back to the customer
+      // the household's latest erasure cleared, kept until its redaction, only when no unlink or later erasure of the
+      // household came after it. The stored link wins, then the payload's, then the erasure's.
       const validCustomerId = (value: unknown) => typeof value === 'string' && /^cus_[A-Za-z0-9]+$/.test(value) ? value : null;
       const erasedCustomerId = validCustomerId(customerId);
       const adoptId = stripeCustomerId ?? erasedCustomerId ?? validCustomerId(anonymizedCustomerId);

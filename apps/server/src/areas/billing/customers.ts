@@ -8,6 +8,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, type Payments } from '../../infra/payments/index.js';
 import { stripeSwitchSnapshot, stripeTestClearedAction, stripeWriteCurrent } from './stripe-writes.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
+import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 
 export type CustomerUnavailableReason = 'stripe_not_configured' | 'missing_details' | 'creation_expired' | 'details_changed' | 'customer_unreadable';
 export class CustomerUnavailable extends AppError {
@@ -124,6 +125,7 @@ export function createCustomersService(options: CustomersOptions) {
           customerId: null, reason: cleared ? 'stripe_test_cleared'
             : (event?.after as { mode?: unknown } | null)?.mode === null ? 'stripe_removed' : 'stripe_mode_changed',
         });
+        await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
         return null;
       }
       // The ID is system-owned and hidden from staff, so linking leaves the staff edit revision unchanged.
@@ -167,8 +169,11 @@ export function createCustomersService(options: CustomersOptions) {
     await scope(gymId, async tx => {
       const [cleared] = await tx.update(households).set({ stripeCustomerId: null })
         .where(and(eq(households.id, householdId), eq(households.stripeCustomerId, customerId))).returning({ id: households.id });
-      if (cleared) await writeAudit(tx, { gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household', targetId: householdId,
-        before: { customerId }, after: { customerId: null, reason }, occurredAt: clock.now() });
+      if (cleared) {
+        await writeAudit(tx, { gymId, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household', targetId: householdId,
+          before: { customerId }, after: { customerId: null, reason }, occurredAt: clock.now() });
+        await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
+      }
     });
     return ensureCustomer(gymId, householdId);
   }

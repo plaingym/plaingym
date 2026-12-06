@@ -264,8 +264,9 @@ The job itself completed, so the sweep never runs it again; the marker resolves 
 `members.erasure.billing_email_job_missing` once retention removes the job.
 A failure writes no completion audit. A skipped reassigned customer writes
 `members.erasure.billing_email_skipped_linked`, resolving its marker. The erasure also writes the ID-only
-`members.erasure.billing_email_queued` marker. The daily `members.erasure.redact_earlier`
-sweep uses these markers and the queue's `JobRecovery` API to reset exhausted email
+`members.erasure.billing_email_queued` marker, and records the clear in `erasure_billing_email_clears` (below), where
+each outcome, the retired method and every reset and abandonment are recorded too. The daily `members.erasure.redact_earlier`
+sweep reads those rows and uses the queue's `JobRecovery` API to reset exhausted email
 clear jobs, retaining their payload and key. Completed clears are excluded. Resets wait
 1, 2, 4 and 8 days after each final failure, with a maximum of four resets recorded as
 `members.erasure.billing_email_reset`. An exhausted job at that cap writes
@@ -367,15 +368,26 @@ won't leave without a billing name or email (a pre-authorized debit account) get
 `erased-member@example.com` instead, in both the customer redaction and the detach. A failed attempt
 is logged with identifiers only and the erasure still succeeds, since its committed job retries it.
 
+The erasure cleanup keeps its state in three gym-scoped tables (`packages/db/src/schema/erasure.ts`, forced row-level
+security), never in audit rows: the audits named below are still written beside each change, as history only.
+`erasure_customer_redactions` holds, under the erasure's ID (its `household.anonymized` audit's), each last-member
+erasure that cleared a Stripe customer, with the customer ID, when a redaction of it succeeded, and when the
+household's link moved on (an unlink, or a later erasure of the household). The customer ID is kept until the
+customer is redacted: the daily check drops it once no redaction job for it is pending or running, leaving the row's
+identifiers and times. `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
+ended, the linked skip that released it and its resets; `erasure_billing_email_clears` each billing email clear an
+erasure queued, with its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
+rows the cleanup read before.
+
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
-(`erasure-redaction.ts`): per gym it reads the `household.anonymized` audits' `before.stripeCustomerId` and queues one
-`members.erasure.redact_customer` job per erasure under the stable key `redact-earlier:<erasure audit ID>` (its payload
-names the customer, the same erasure and the job's marker), with a
-`members.erasure.redaction_queued` audit naming the erasure (committed with its job), so a rerun queues nothing new even after the queue prunes
+(`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one
+`members.erasure.redact_customer` job per erasure under the stable key `redact-earlier:<erasure ID>` (its payload
+names the customer, the same erasure and the job's marker), with a marker (a row in `erasure_redaction_jobs` and a
+`members.erasure.redaction_queued` audit, both under the same ID) naming the erasure (committed with its job), so a rerun queues nothing new even after the queue prunes
 finished jobs, and a customer erased, reused for another household and erased again is queued again. An erasure whose
-customer a redaction succeeded for afterwards (`members.erasure.customer_redacted`, written by `guardRedaction`) needs
-none, so the check queues an erasure whose own job ran out of attempts or never redacted. It reads only the gym's own
-audits (row-level security), selects and limits in SQL (`erasure-redaction.query.ts`, at most 200 erasures per run; the
+customer a redaction succeeded for afterwards (recorded by `guardRedaction`, with a `members.erasure.customer_redacted`
+audit) needs none, so the check queues an erasure whose own job ran out of attempts or never redacted. It reads only the
+gym's own rows (row-level security), selects and limits in SQL (`erasure-redaction.query.ts`, at most 200 erasures per run; the
 next run continues), and needs no start-up wiring. It skips a customer that a household of the gym links today (the gym
 reused it). The same daily run resets an exhausted `redact-earlier:<erasure>` job through the queue's recovery API after
 1, 2, 4 and 8 days from its final failure, at most four times per `redaction_queued` marker, each reset audited as
@@ -400,8 +412,8 @@ linked skip settles the marker it is on, and a gym-wide one the markers written 
 or not a household still links the customer), so one job redacts the customer. Any other marker whose job failed is
 still reset up to the cap. The check queues an erasure, the first time or again this way, only while no
 `members.erasure.redact_customer` job for its customer is still pending or running (the queue's `unfinishedJobs`, asked
-for every marker's key and every erasure's own `redact:<erasure audit ID>` of that customer), and only while no
-redaction of its customer was audited at or after it, read after that check; an erasure left waiting keeps no place in
+for every marker's key and every erasure's own `redact:<erasure audit ID>` of that customer, including a redacted
+erasure that still keeps the ID), and only while no redaction of its customer was recorded at or after it, read after that check; an erasure left waiting keeps no place in
 the run's 200, which reads on past it. The reset sweep likewise leaves an exhausted job while another job for its
 customer is pending or running, so one job redacts the customer; a job queued between the check and the queuing
 (another erasure of the customer at that moment) can still redact it a second time, which the provider accepts. A job

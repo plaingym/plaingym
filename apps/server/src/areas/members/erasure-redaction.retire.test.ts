@@ -15,7 +15,7 @@ import { detachJob } from '../billing/payments.mutations.js';
 import { eligibility } from '../billing/runner/eligibility.js';
 import { useRunnerFixture } from '../billing/runner/runner.fixture.test-helper.js';
 import { billingEmailClearedAction, clearErasedBillingEmail, type ClearBillingEmail } from './erasure-redaction.js';
-import { billingEmailErasuresToRetry, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailSkippedAction } from './erasure-redaction.query.js';
+import { billingEmailErasuresToRetry, billingEmailNoMatchAction, billingEmailQueuedAction, billingEmailSkippedAction, recordBillingEmailQueued } from './erasure-redaction.query.js';
 
 const { db, factory, fixture, invoice } = useRunnerFixture();
 const secret = 'fixture-retire-erasure-secret';
@@ -52,8 +52,12 @@ type Household = Awaited<ReturnType<typeof household>>['f'];
 
 /** The marker the erasure itself writes when it queues the clear, so recovery lists the erasure until its outcome. */
 function marker(f: Household, erasureId: string) {
-  return db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: billingEmailQueuedAction, targetType: 'household',
-    targetId: f.home.id, after: { stripeCustomerId: 'cus_test', erasure: erasureId }, occurredAt: f.clock.now() }));
+  return db.forGym(f.gymId, async tx => {
+    const row = await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: billingEmailQueuedAction, targetType: 'household',
+      targetId: f.home.id, after: { stripeCustomerId: 'cus_test', erasure: erasureId }, occurredAt: f.clock.now() });
+    await recordBillingEmailQueued(tx, f.gymId, { id: row.id, erasureId, householdId: f.home.id });
+    return row;
+  });
 }
 
 /**

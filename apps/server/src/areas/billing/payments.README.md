@@ -333,7 +333,7 @@ tagged for another gym or deleted is still refused. When the card's own customer
 deleted at Stripe (`PaymentMethodCustomerDeleted` from the first detach), the card counts
 as detached: the job logs `billing.card.detach_customer_deleted` at info, records
 `billing.card.detached` (system actor, once per card) and finishes without adoption, leaving the card's billing details at Stripe as they are. A
-customer Stripe reports missing still fails the job. A detach queued before the erasure (no `customerId` in its payload) adopts the customer the household's latest `household.anonymized` audit recorded, only when no `billing.customer.unlinked` audit is newer than the erasure. A rate limit, Stripe server error,
+customer Stripe reports missing still fails the job. A detach queued before the erasure (no `customerId` in its payload) adopts the customer the household's latest erasure cleared (`erasure_customer_redactions`, which keeps it until its redaction; members README), only when no unlink or later erasure of the household came after it (every unlink marks the household's erasures so). A rate limit, Stripe server error,
 lost connection, rejected key or missing key permission is retried without adoption.
 Without that operation removal returns unavailable.
 The Jobs interface rejects enqueue inside a transaction and provides no

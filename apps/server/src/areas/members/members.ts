@@ -14,7 +14,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { hashHouseholdPin, verifyHouseholdPin, type HouseholdPinSecret } from './pin.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { logError } from '../../core/log.js';
-import { billingEmailQueuedAction, clearBillingEmailJob, eraseCreditReasons, redactCustomerJob, releaseErasedFilesJob } from './erasure-redaction.js';
+import { billingEmailQueuedAction, clearBillingEmailJob, eraseCreditReasons, recordBillingEmailQueued, recordErasedCustomer, redactCustomerJob, releaseErasedFilesJob } from './erasure-redaction.js';
 import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
@@ -412,6 +412,8 @@ export function createMembersService(options: MembersOptions = {}) {
         const erasure = await audit(tx, context, last ? 'household.anonymized' : 'household.pin.cleared', 'household', home.id,
           last && billing?.customerId ? { stripeCustomerId: billing.customerId } : undefined,
           billingEmailCleared ? { billingEmailCleared: true } : undefined);
+        // The cleared customer is kept for its redaction at the provider, under the erasure's ID.
+        if (last) await recordErasedCustomer(tx, context.gymId, { id: erasure.id, householdId: home.id, customerId: billing?.customerId ?? null, at: now });
         // Each cleared reference and its durable provider or storage cleanup commit together; the calls stay after commit.
         const queued = { gymId: context.gymId, timezone: cleanup.timezone, maxAttempts: 12 };
         if (last && billing?.customerId) await cleanup.jobs.enqueue(redactCustomerJob, { customerId: billing.customerId }, {
@@ -425,7 +427,8 @@ export function createMembersService(options: MembersOptions = {}) {
             erasureId: erasure.id, emailDigest: billingEmailDigest(before.emailAddress, options.billingEmailSecret),
             keyId: billingEmailKeyId(options.billingEmailSecret), paymentMethodIds: cards.map(card => card.processorId) },
           { ...queued, idempotencyKey: `clear-billing-email:${erasure.id}` }, transaction);
-          await audit(tx, context, billingEmailQueuedAction, 'household', home.id, undefined, { erasure: erasure.id });
+          const marker = await audit(tx, context, billingEmailQueuedAction, 'household', home.id, undefined, { erasure: erasure.id });
+          await recordBillingEmailQueued(tx, context.gymId, { id: marker.id, erasureId: erasure.id, householdId: home.id });
         }
         // Each card's billing details are cleared before it is detached (a staff card removal leaves them). The job carries
         // the customer ID cleared above, so it can still adopt an untagged customer a people CSV saved the card on.

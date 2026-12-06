@@ -376,6 +376,19 @@ times of creating its Stripe customer. `invoice_dispute_records` holds one row p
 per saved payment method (not null) imported from Stripe, with `imported_at` (not null). None is included in gym
 exports.
 
+Migration `0061_erasure_redactions.sql` adds three gym-owned tables (`src/schema/erasure.ts`) for member erasure's
+cleanup at Stripe, which earlier releases read from audit rows. `erasure_customer_redactions` holds each erasure that
+cleared a Stripe customer under the erasure's ID (its `household.anonymized` audit's), with no reference to the
+household, so it outlives the household row: the customer ID (checked as a Stripe customer ID) is kept until the
+customer is redacted (`erasure_customer_redactions_kept_check`), with `redacted_at` and `link_ended_at`.
+`erasure_redaction_jobs` holds the daily check's redaction jobs, each referencing its erasure in the same gym, with
+`ended_reason` (`linked`, `missing_job` or `abandoned`, tied to `ended_at`), `released_by` and `resets`;
+`erasure_billing_email_clears` holds one billing email clear per erasure (`erasure_billing_email_clears_erasure_key`)
+with each outcome's time, `retired_at` and `resets`. The migration fills them from the audit rows: every
+`household.anonymized` audit with a Stripe customer ID (except one an old marker that named no erasure covers), every
+marker naming one of them with its resets, end and newest releasing linked skip, and every queued billing email clear
+with its outcomes. The audit rows stay unchanged.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -748,6 +761,9 @@ guaranteed order either.
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
 | invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment, and when clearing test data closed them |
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
+| erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it is left |
+| erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |
+| erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:

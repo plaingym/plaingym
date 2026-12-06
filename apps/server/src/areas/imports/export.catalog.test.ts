@@ -234,9 +234,12 @@ describe('export schema coverage and secret exclusions', () => {
     // processor, webhook, signed-link session and restore state tracks this install's own processor calls and restores,
     // a public request's ID only lets a repeated submission find its member, and Stripe state (mode switches, customer
     // links and creations, disputes, imported payment methods) is this install's processing state for the gym's Stripe account.
+    // Erasure cleanup state guards this install's redaction jobs at the provider, and keeps erased customer IDs no export
+    // should carry.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
       'billing_transition_effects', 'public_requests', 'invoice_payment_intents', 'unsaved_payment_methods', 'stripe_event_recovery', 'signed_link_sessions', 'gym_restores',
-      'gym_stripe_states', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports']);
+      'gym_stripe_states', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports',
+      'erasure_customer_redactions', 'erasure_redaction_jobs', 'erasure_billing_email_clears']);
     expect(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort()).toEqual(Object.keys(exportCatalog).sort());
     expect(Object.keys(exportCatalog).sort()).toEqual([...exportDatasets].sort());
   });

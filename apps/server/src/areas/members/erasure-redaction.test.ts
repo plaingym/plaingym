@@ -2,13 +2,13 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fail and inspect the sweep's durable redaction job to prove its recovery.
-import { auditEvents, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, erasureCustomerRedactions, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createMembersService } from './members.js';
 import { createErasureJobs, redactCustomerJob } from './members.routes.js';
 import { billingEmailMaxResets, billingEmailResetDelayMs, customerRedactedAction, guardRedaction, queueEarlierRedactions, redactEarlierJob, redactionQueuedAction } from './erasure-redaction.js';
-import { customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry } from './erasure-redaction.query.js';
+import { customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry, recordCustomerRedacted } from './erasure-redaction.query.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { TestClock } from '../../core/clock.js';
@@ -160,8 +160,13 @@ describe('redaction of customers erased earlier', () => {
     const legacy = customer('legacy');
     const home = await erased(gymA, legacy);
     clock.advance(1000);
-    await database.forGym(gymA, tx => tx.insert(auditEvents).values({ gymId: gymA, actorKind: 'system', action: redactionQueuedAction,
-      targetType: 'household', targetId: home.id, after: { stripeCustomerId: legacy }, occurredAt: clock.now() }));
+    // An erasure such a marker covers needs no redaction row: the upgrade's backfill leaves none for it
+    // (`erasure-redactions-upgrade.test.ts`), as here.
+    await database.forGym(gymA, async tx => {
+      await tx.insert(auditEvents).values({ gymId: gymA, actorKind: 'system', action: redactionQueuedAction,
+        targetType: 'household', targetId: home.id, after: { stripeCustomerId: legacy }, occurredAt: clock.now() });
+      await tx.delete(erasureCustomerRedactions).where(eq(erasureCustomerRedactions.householdId, home.id));
+    });
     const jobs = new FakeJobs(clock), pendingFor = () => jobs.jobs.filter(job => (job.payload as { customerId: string }).customerId === legacy);
     await queue(gymA, jobs);
     expect(pendingFor()).toHaveLength(0);
@@ -267,8 +272,11 @@ describe('recovery of exhausted customer redactions', () => {
   it('never resets a marker whose customer was redacted after it', async () => {
     const f = await queued();
     await f.fail();
-    await database.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: customerRedactedAction, targetType: 'gym',
-      targetId: f.gymId, after: { stripeCustomerId: f.customerId }, occurredAt: f.recoveryClock.now() }));
+    await database.forGym(f.gymId, async tx => {
+      await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: customerRedactedAction, targetType: 'gym',
+        targetId: f.gymId, after: { stripeCustomerId: f.customerId }, occurredAt: f.recoveryClock.now() });
+      await recordCustomerRedacted(tx, f.gymId, f.customerId, f.recoveryClock.now());
+    });
     f.recoveryClock.advance(100 * billingEmailResetDelayMs);
     expect(await f.sweep()).toBe(0);
     expect(await f.row()).toMatchObject({ status: 'failed' });

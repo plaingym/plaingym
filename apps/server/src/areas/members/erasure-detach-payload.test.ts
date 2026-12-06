@@ -16,8 +16,15 @@ import { createPaymentJobs } from '../billing/payments.jobs.js';
 import { cardDetachedAction, detachJob } from '../billing/payments.mutations.js';
 import { customerUnlinkedAction } from '../billing/customers.js';
 import { createMembersService } from './members.js';
+import { endErasedCustomerLinks, recordErasedCustomer } from './erasure-redaction.query.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
+/** A last-member erasure as `eraseMember` records it: its audit, and the customer it cleared kept under the audit's ID. */
+const erasure = (gym: string, householdId: string, customerId: string, occurredAt: Date) => database.forGym(gym, async tx => {
+  const row = await writeAudit(tx, { gymId: gym, actorKind: 'system', action: 'household.anonymized', targetType: 'household', targetId: householdId,
+    before: { stripeCustomerId: customerId }, occurredAt });
+  await recordErasedCustomer(tx, gym, { id: row.id, householdId, customerId, at: occurredAt });
+});
 const gymId = uuidv7(), clock = new TestClock('2026-11-23T12:00:00Z');
 const service = createMembersService({ scope: database.forGym, clock });
 beforeAll(async () => { await factory('gyms', gymId); });
@@ -200,10 +207,7 @@ describe('a detach job queued before a last-member erasure', () => {
     // Stored link wins over an earlier household.anonymized audit.
     const linked = await preErasureFixture({ customerId: 'cus_linked', revoked: true });
     linked.stripe.objects.set('cus_old', { id: 'cus_old', object: 'customer', email: null, metadata: {} });
-    await database.forGym(linked.gym, tx => writeAudit(tx, {
-      gymId: linked.gym, actorKind: 'system', action: 'household.anonymized', targetType: 'household', targetId: linked.home.id,
-      before: { stripeCustomerId: 'cus_old' }, occurredAt: new Date('2026-11-20T12:00:00Z'),
-    }));
+    await erasure(linked.gym, linked.home.id, 'cus_old', new Date('2026-11-20T12:00:00Z'));
     await expect(linked.runDetach({ paymentMethodId: linked.card.id })).resolves.toBeUndefined();
     expect(linked.adoptCustomer).toHaveBeenCalledExactlyOnceWith(linked.gym, 'cus_linked');
     expect(linked.stripe.objects.get('cus_old')!.metadata).toEqual({});
@@ -212,14 +216,8 @@ describe('a detach job queued before a last-member erasure', () => {
     const latest = await preErasureFixture({ customerId: null, methodCustomerId: 'cus_newer', revoked: true });
     latest.stripe.objects.set('cus_older', { id: 'cus_older', object: 'customer', email: null, metadata: {} });
     // Separate transactions, so the two audits get different created_at times and the order is not left to their IDs.
-    await database.forGym(latest.gym, tx => writeAudit(tx, {
-      gymId: latest.gym, actorKind: 'system', action: 'household.anonymized', targetType: 'household', targetId: latest.home.id,
-      before: { stripeCustomerId: 'cus_older' }, occurredAt: new Date('2026-11-20T12:00:00Z'),
-    }));
-    await database.forGym(latest.gym, tx => writeAudit(tx, {
-      gymId: latest.gym, actorKind: 'system', action: 'household.anonymized', targetType: 'household', targetId: latest.home.id,
-      before: { stripeCustomerId: 'cus_newer' }, occurredAt: new Date('2026-11-22T12:00:00Z'),
-    }));
+    await erasure(latest.gym, latest.home.id, 'cus_older', new Date('2026-11-20T12:00:00Z'));
+    await erasure(latest.gym, latest.home.id, 'cus_newer', new Date('2026-11-22T12:00:00Z'));
     const stamps = await database.forGym(latest.gym, tx => tx.select({ createdAt: auditEvents.createdAt }).from(auditEvents).where(and(
       eq(auditEvents.action, 'household.anonymized'), eq(auditEvents.targetId, latest.home.id))));
     expect(new Set(stamps.map(stamp => stamp.createdAt.getTime())).size).toBe(2);
@@ -242,6 +240,8 @@ describe('a detach job queued before a last-member erasure', () => {
         gymId: unlinked.gym, actorKind: 'system', action: customerUnlinkedAction, targetType: 'household', targetId: unlinked.home.id,
         before: { customerId: 'cus_B' }, after: { customerId: null, reason: 'unreadable' }, occurredAt: unlinked.testClock.now(),
       });
+      // As every unlink does beside its audit.
+      await endErasedCustomerLinks(tx, unlinked.gym, [unlinked.home.id], unlinked.testClock.now());
     });
 
     const rejection = await unlinked.runDetach({ paymentMethodId: unlinked.card.id }).catch(error => error);
