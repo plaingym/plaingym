@@ -354,8 +354,9 @@ transition notifications, honoring the gym's email switch and member preferences
 
 Billing notices to a household render in its person's language: a text in that of the first member at that phone
 number, in the caller's order, who has one; else (and an email) the one chosen among the members at the household's
-billing address (the payer there decides, else all of them must agree: `addressLanguage`,
-[`areas/members`](../members/README.md)); else the gym's. A member's language is their own, else the one their lead
+billing address (the payer there decides, else all of them must agree: `addressLanguage`; when the household's payer
+logins are linked to no member, its one adult there is the payer, [`areas/members`](../members/README.md)); else the
+gym's. A member's language is their own, else the one their lead
 chose (`householdLocaleIn` in `recipient-locale.ts`, rendered under `withLocale`). Staff notices and alerts follow
 each staff reader's own language, else the gym's: a transition's staff notice is one message per recipient under its
 own key, and a dispute or refund-owed alert one message per language among its recipients, read when it is queued

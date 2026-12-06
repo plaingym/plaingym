@@ -79,8 +79,16 @@ chose on a public form. Where several members share one email address or phone,
 `addressLanguage` (`household-recipient.ts`) is the one rule every household notice
 follows: the household's payer (a member a payer login is linked to) decides when at
 that address, with their language or else the gym's; when no payer is there, a
-language is used only if every member at the address has it, else the gym's. It reads
-only the household's own members. `householdRecipient` reports the reader's
+language is used only if every member at the address has it, else the gym's. A
+household that has payer logins, none of them linked to a member (`/join` and
+onboarding create them so), has its payer at the household's own address instead:
+the one adult there (not erased, 18 or older today in the gym's timezone, a member
+with no date of birth counting as an adult); with no adult or several, the
+every-member rule stands. Only the household's own choice (`householdRecipient`,
+`householdLanguage`) does this: a phone, an announcement or class notice reaching
+members at their own address (even the household's), and a sign-in link keep the
+every-member rule. It reads only the household's own members.
+`householdRecipient` reports the reader's
 `language` with the address: the named member's, else the choice among the members
 whose own address is the household's, else null. `householdLanguage` gives billing
 notices and signed links the same choice (a billing text first takes the language

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, type SQL } from 'drizzle-orm';
 import { householdUsers, households, leads, members, type Transaction } from '@plaingym/db';
+import { clock } from '../../core/clock.js';
+import { readGymTimezone } from '../settings/settings.js';
+import { needsGuardian } from '../waivers/snapshot.js';
 
 export interface HouseholdRecipient {
   /** The household's trimmed billing address. */
@@ -42,24 +45,44 @@ export function addressLanguage(readers: readonly LanguageReader[]): string | nu
  * callers leave them out of the language choice. Called inside forGym.
  */
 export async function readLanguageReaders(tx: Transaction, gymId: string, where: SQL | undefined) {
+  // A household whose payer logins are all linked to no member (`/join` and onboarding create them so) has no linked
+  // payer to find; its payer at the household's address is the one adult there (`familyAddressLanguage`).
+  // (Inside each subquery `household_users` is its own table, not the join below.)
+  const payerLogins = (...more: (SQL | undefined)[]) => tx.$count(householdUsers, and(eq(householdUsers.gymId, members.gymId),
+    eq(householdUsers.householdId, members.householdId), eq(householdUsers.scope, 'payer'), ...more));
   const rows = await tx.select({ id: members.id, householdId: members.householdId, email: members.email,
+    anyPayerLogin: payerLogins(), linkedPayerLogin: payerLogins(isNotNull(householdUsers.memberId)),
     emailAddress: members.emailAddress, firstName: members.firstName, lastName: members.lastName, optOut: members.emailOptOut, deliverable: members.emailDeliverable, anonymizedAt: members.anonymizedAt,
-    own: members.language, lead: leads.language, payerLogin: householdUsers.id }).from(members)
+    dateOfBirth: members.dateOfBirth, own: members.language, lead: leads.language, payerLogin: householdUsers.id }).from(members)
     .leftJoin(leads, and(eq(leads.gymId, members.gymId), eq(leads.memberId, members.id)))
     // At most one login per member; only a payer's counts.
     .leftJoin(householdUsers, and(eq(householdUsers.gymId, members.gymId), eq(householdUsers.householdId, members.householdId),
       eq(householdUsers.memberId, members.id), eq(householdUsers.scope, 'payer')))
     .where(and(eq(members.gymId, gymId), where))
     .orderBy(asc(members.createdAt), asc(members.id));
-  return rows.map(({ own, lead, payerLogin, ...row }) => ({ ...row, language: own ?? lead, payer: payerLogin !== null }));
+  // The gym's timezone is read only for a member of such a household whose age matters.
+  const unlinked = (row: { anyPayerLogin: number; linkedPayerLogin: number }) => row.anyPayerLogin > 0 && row.linkedPayerLogin === 0;
+  const timezone = rows.some(row => unlinked(row) && row.dateOfBirth && !row.anonymizedAt) ? await readGymTimezone(tx, gymId) : 'UTC';
+  const now = clock.now();
+  return rows.map(({ own, lead, payerLogin, dateOfBirth, anyPayerLogin, linkedPayerLogin, ...row }) => ({ ...row, language: own ?? lead,
+    payer: payerLogin !== null, unlinkedPayer: unlinked({ anyPayerLogin, linkedPayerLogin }),
+    // An unknown birth date counts as an adult here, unlike the waiver's guardian check.
+    adult: !dateOfBirth || !needsGuardian(dateOfBirth, now, timezone) }));
 }
 
 type Family = Awaited<ReturnType<typeof readLanguageReaders>>;
 const folded = (email: string | null | undefined) => email?.trim().toLowerCase() || undefined;
 
-/** The choice among one household's members (`family`) whose own address is `address` (`addressLanguage`). */
+/**
+ * The choice among one household's members (`family`) whose own address is `address` (`addressLanguage`). When the
+ * household has payer logins and none is linked to a member, its one adult at the address (not erased, 18 or older, an
+ * unknown birth date counting as an adult) is the payer; no adult or several leave the rule as it is.
+ */
 function familyAddressLanguage(family: Family, address: string | undefined) {
-  return address ? addressLanguage(family.filter(member => !member.anonymizedAt && folded(member.email) === address)) : null;
+  if (!address) return null;
+  const there = family.filter(member => !member.anonymizedAt && folded(member.email) === address);
+  const adults = there.some(member => member.payer) || !there.some(member => member.unlinkedPayer) ? [] : there.filter(member => member.adult);
+  return addressLanguage(adults.length === 1 ? there.map(member => ({ ...member, payer: member === adults[0] })) : there);
 }
 
 /** Called inside forGym. Null when the household has no address. `memberId` names a member who must also be

@@ -72,6 +72,12 @@ export async function readBillingEnabled(tx: Transaction, gymId: string) {
   if (!row) throw new AppError('not_found', 'Gym not found');
   return row.billingEnabled;
 }
+/** The gym's IANA timezone, read inside the caller's gym scope without nesting scopes. */
+export async function readGymTimezone(tx: Transaction, gymId: string) {
+  const [row] = await tx.select({ timezone: gyms.timezone }).from(gyms).where(eq(gyms.id, gymId));
+  if (!row) throw new AppError('not_found', 'Gym not found');
+  return row.timezone;
+}
 /** Read under a caller's session lock (waitlist promotion) without nesting gym scopes. */
 export async function readBookingRules(tx: Transaction, gymId: string) {
   const [row] = await tx.select({ bookingWindowDays: gyms.bookingWindowDays, cancellationCutoffMinutes: gyms.cancellationCutoffMinutes }).from(gyms).where(eq(gyms.id, gymId));
