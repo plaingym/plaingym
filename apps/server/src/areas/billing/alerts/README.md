@@ -100,6 +100,9 @@ whose record names a payment marked `Stripe test mode`, even beside cash or live
 payments (the dispute writer records the disputed payment beside each dispute audit,
 under the invoice lock). Only a dispute recorded without its payment (copied from an
 audit that had none) falls back to requiring every invoice payment to be marked.
+A dispute an earlier release recorded only as an audit row (after a rollback and a
+second upgrade) gets its record from the audit catch-up (`stripe-state.catchup.ts`),
+which fills a missing payment or closing time and never reopens a closed dispute.
 Restore uses the same query. The scan leaves it out, and a send job queued
 or retrying before the switch finds it and sends nothing.
 
