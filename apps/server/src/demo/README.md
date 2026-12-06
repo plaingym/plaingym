@@ -446,11 +446,17 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
   default, `showcase-<id>.<DEMO_DOMAIN>` for each other. `promote` makes a ready pool gym of that flavour the showcase
   and moves the host to it in one transaction with the old showcase's retirement, so a swap never leaves the host
   without a showcase. When the install's default changes, the old default's showcase stays on the new default's host
-  until a swap retires it, and a copy asked there meanwhile is of the host's flavour, the new default. If the install
-  no longer runs the old default, it keeps serving there until the new default's showcase takes the host. If it still
-  runs, its own flavour's swap can retire it first, which leaves the new default's host without a gym until that
-  flavour has a ready one. A swap waits while a job holds either showcase. `showcases()` offers only a ready showcase
-  of the flavour on that flavour's own host. Each is replaced daily, weekly and after an update, as before.
+  until the new default's showcase takes that host (its `promote` retires the holder there), and a copy asked there
+  meanwhile is of the host's flavour, the new default. This holds whether or not the install still runs the old
+  default: if it does, its own swap to `showcase-<id>.<DEMO_DOMAIN>` waits until the new default has taken the host,
+  so `showcase.<DEMO_DOMAIN>` is never left without a gym while a running flavour has one there; that showcase isn't
+  replaced meanwhile. A swap waits while a job holds either showcase. `showcases()` offers only a ready showcase of
+  the flavour on that flavour's own host, so until the swap the entry page shows a flavour whose ready showcase is
+  still on another host (the old default's on the new default's host, the new default's on its former
+  `showcase-<id>.<DEMO_DOMAIN>`) as starting. Offered there, it would mislead a visitor: on the new default's host,
+  **Make my own copy** gives the host's flavour, not the one they were looking at; a former `showcase-<id>` host is no
+  running flavour's showcase host, so the demo routes there don't treat the gym as a showcase and refuse a copy. Each
+  showcase on its own host is replaced daily, weekly and after an update, as before.
 - **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else the showcase host's,
   else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
   waits only behind its flavour's older tickets, and its place in line counts only them. A ticket's own reservation
@@ -461,8 +467,10 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
   and removed by the expiry pass; a showcase still on a running flavour's showcase host is retired only by the swap
   that gives that host its next showcase. A gym orphaned between its reservation and its settings is recovered as the
   flavour its name gives (`gymName`). A gym whose cleanup, retirement or recovery failed, or whose flavour no code
-  knows, isn't seeded in that run. A prepared ticket still waiting behind a busy or failed older ticket of its flavour
-  leaves that flavour's newer tickets, pool and showcase for the next refill; the other flavours carry on.
+  knows, isn't seeded in that run. A committed claim whose finish fails is logged (`demo.allocation_failed`) and left
+  for the next refill, which finishes it; the run carries on. A prepared ticket still waiting behind a busy or failed
+  older ticket of its flavour leaves that flavour's newer tickets, pool and showcase for the next refill; the other
+  flavours carry on.
 
 Discovery (`GET /api/demo`) names the gym's flavour on a showcase or copy, and on the entry host the flavour
 `?flavour=` names (the default for one the install doesn't run) with that flavour's showcase. The product page takes

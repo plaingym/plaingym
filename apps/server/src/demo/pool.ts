@@ -371,7 +371,9 @@ export function createDemoPool(options: {
         if (orphan) { await options.service.recover(orphan.id, 'pool', undefined, storedFlavour(flavourNamed(orphan.name))); continue; }
         const claimed = rows.find(gym => !cleanupFailed.has(gym.id) && sandboxSettings(gym.settings)?.allocationPending);
         if (claimed) {
-          await finishAllocation(claimed);
+          // A claim whose finish fails stays committed: the next refill finishes it, and this run carries on.
+          try { await finishAllocation(claimed); }
+          catch (error) { cleanupFailed.add(claimed.id); logError('demo.allocation_failed', { gymId: claimed.id }, error); continue; }
           // A claim that can't finish (its ticket expired and cleanup failed) must not take every later iteration.
           if (sandboxSettings(claimed.settings)?.allocationPending) cleanupFailed.add(claimed.id);
           continue;
@@ -425,9 +427,12 @@ export function createDemoPool(options: {
           const old = pool.find(gym => outdated(gym) && !busy.has(gym.id) && !cleanupFailed.has(gym.id));
           // The showcase now on the flavour's host: its own, or one left there by a change of the install's default.
           const holder = [...hosts].find(([, host]) => host === hostname)?.[0];
-          return { flavour, hostname, holder, showcase, replace, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
+          // A showcase on another running flavour's host (the install's default changed) is that host's only gym: it moves
+          // only after that host's flavour has taken the host, whose `promote` retires it there.
+          const parked = Boolean(showcase) && hosts.get(showcase!.id) !== hostname && showcaseHostnames.has(hosts.get(showcase!.id) ?? '');
+          return { flavour, hostname, holder, showcase, replace, parked, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
         });
-        const swap = plans.find(plan => plan.replace && plan.next && ![plan.showcase?.id, plan.holder].some(id => id && busy.has(id)));
+        const swap = plans.find(plan => plan.replace && plan.next && !plan.parked && ![plan.showcase?.id, plan.holder].some(id => id && busy.has(id)));
         // A gym the swap passed over (claimed meanwhile, or its host held by a gym that isn't a showcase) isn't tried again this run.
         if (swap) { if (!await promote(swap.next!, swap.showcase, swap.hostname, now)) passedOver.add(swap.next!.id); continue; }
         // Retire an outdated pool gym once current ones fill the pool, or when the cap leaves no room for a current one.

@@ -5,6 +5,7 @@ import { gyms, gymDomains } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createGymDeleteService } from '../areas/settings/gym-delete.js';
 import { TestClock } from '../core/clock.js';
+import { setLogSink } from '../core/log.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
 import { createDemoService } from './service.js';
 import { createDemoPool } from './pool.js';
@@ -142,7 +143,7 @@ it('moves the showcases to their new hosts when the default flavour changes, nev
   const f = fixture();
   await f.pool.refill();
   const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
-  // Until each moves, a showcase off its flavour's host isn't offered.
+  // Until each moves, a showcase off its flavour's host isn't offered: a copy asked on that host is of the host's flavour.
   expect([...(await swapped.showcases()).keys()]).toEqual([]);
   await swapped.refill();
   const hosts = await showcaseHosts();
@@ -151,6 +152,54 @@ it('moves the showcases to their new hosts when the default flavour changes, nev
   expect(Object.keys(hosts).sort()).toEqual(['showcase-bjj.demo.example.test', 'showcase.demo.example.test']);
   expect([...(await swapped.showcases()).keys()].sort()).toEqual(['bjj', 'judo']);
   expect((await rows()).filter(gym => kindOf(gym) === 'showcase')).toHaveLength(2);
+});
+
+it('keeps the old default\'s showcase on the default host while the new default has no ready gym, though that flavour still runs', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const before = await showcaseHosts();
+  const old = before['showcase.demo.example.test']!;
+  // The judo pool's gym goes to a visitor, so the new default has to seed one for the host.
+  await f.pool.request({ flavour: 'judo' });
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  f.seed.mockRejectedValueOnce(new Error('Interrupted seed'));
+  await expect(swapped.refill()).rejects.toThrow('Interrupted seed');
+  // The ready jiu-jitsu pool gym didn't take its new host, so the old showcase wasn't retired from the default host.
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, flavour: 'bjj', kind: 'showcase' });
+  await expect(f.service.live(old.gymId)).resolves.toMatchObject({ flavour: 'bjj' });
+  expect(await summary()).toContain('pool:bjj:true');
+  // A copy asked on that host is of the host's flavour, so no showcase is offered off its own host.
+  expect([...(await swapped.showcases()).keys()]).toEqual([]);
+  await swapped.refill();
+  const hosts = await showcaseHosts();
+  expect(hosts['showcase.demo.example.test']).toMatchObject({ flavour: 'judo', kind: 'showcase' });
+  expect(hosts['showcase-bjj.demo.example.test']).toMatchObject({ flavour: 'bjj', kind: 'showcase' });
+  expect(hosts['showcase.demo.example.test']!.gymId).not.toBe(old.gymId);
+  expect([...(await swapped.showcases()).keys()].sort()).toEqual(['bjj', 'judo']);
+});
+
+it('logs a claim that fails to finish, completes the refill, and finishes the claim in a later one', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  let failing = false;
+  const scope: typeof db.forGym = (gymId, fn) => failing ? Promise.reject(new Error('Database unavailable')) : db.forGym(gymId, fn);
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
+  // The visitor's claim commits, and finishing it fails: the claim stays pending.
+  failing = true;
+  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Database unavailable');
+  const claimed = (await rows()).filter(gym => sandboxSettings(gym.settings)?.allocationPending);
+  expect(claimed).toHaveLength(1);
+  const lines: string[] = [];
+  const previous = setLogSink(line => { lines.push(line); });
+  try { await pool.refill(); } finally { setLogSink(previous); }
+  expect(lines.map(line => JSON.parse(line) as Record<string, unknown>)
+    .filter(line => line.event === 'demo.allocation_failed')).toEqual([expect.objectContaining({ gymId: claimed[0]!.id })]);
+  expect((await rows()).find(gym => gym.id === claimed[0]!.id)).toSatisfy((gym: typeof gyms.$inferSelect) => sandboxSettings(gym.settings)?.allocationPending === true);
+  failing = false;
+  await pool.refill();
+  const finished = (await rows()).find(gym => gym.id === claimed[0]!.id)!;
+  expect(kindOf(finished)).toBe('private');
+  expect(sandboxSettings(finished.settings)?.allocationPending).toBeUndefined();
 });
 
 /** Holds a job lease on the gym until released, as work running beneath it would. */
