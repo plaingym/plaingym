@@ -27,7 +27,9 @@ Public intake budgets count atomically in PostgreSQL across processes, enabled b
 `registerIntakeRateLimits` at startup. Named budgets separate join submissions,
 admissions, payment/mail steps, trial/drop-in submissions and admissions, signed-link
 claims, portal invitation acceptance and claim completion, staff invitation acceptance,
-demo creation and demo login. Counters contain only the gym ID (null for
+demo creation and demo login. The same store counts each gym's trial and drop-in staff
+notices per hour, so past 20 an hour owners and admins get one digest after the hour
+instead (`apps/server/src/public/pages/README.md`). Counters contain only the gym ID (null for
 install-level requests), route budget, client address key, window and count. The
 system-only table uses forced RLS and an hourly system job removes expired windows in
 short batches. Each process also remembers, in memory, the budgets the database has

@@ -54,6 +54,19 @@ definite non-send missed. The public pages hand `notifyStaff` identifiers only. 
 core registrations work with every optional module disabled. Unconfigured services fail
 closed. The public plan and join routes are separate contributions.
 
+A gym's first 20 intake notices in an hour go one by one as above. `publish` counts
+them per gym and clock hour with the shared intake counters (`counters`, else the
+runtime's, else this process's own); a counter that can't be written counts as within
+the 20, so an intake never loses its notice. Later intakes in that hour send none, and
+the first of them queues one `public.pages.staff_digest` job for a minute past the end
+of the hour (keyed by gym and hour), so an intake counted in the hour's last moments is
+in it. Their count is kept three days, longer than the digest's retries, so a digest
+that runs late still finds it. It tells each owner and admin, in their own language, how many
+more arrived, with a link to the leads list on the gym's origin (`prepare` returns it),
+and never names a visitor. Each recipient and hour has a send-state key, so a retried
+job sends no second digest. The intake limits are unchanged and nothing is refused
+because of the count.
+
 An ordinary install without SMTP skips staff mail while still recording intake:
 `prepare` returns null and the job completes quietly. Publication or notification
 failures are logged with the request ID and safe error metadata, never visitor

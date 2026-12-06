@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { JobRegistration } from '../../core/registry.js';
-import { staffNoticeJob, type PublicStaffNotices } from './notifications.js';
+import { staffDigestJob, staffNoticeJob, type PublicStaffNotices } from './notifications.js';
 import { dropInCleanupJob, type createDropInCleanup } from './pages.cleanup.js';
 
 let configured: PublicStaffNotices | undefined;
@@ -16,6 +16,10 @@ export function createPublicPagesJobs(read: () => PublicStaffNotices | undefined
   } }, { id: dropInCleanupJob, cron: '41 3 * * *', lane: 'batch', async handler(_payload, context) {
     if (!cleanup) throw new Error('Drop-in cleanup is not configured');
     await cleanup.run(context.gymId);
+  } }, { id: staffDigestJob, async handler(payload, context) {
+    const notices = read();
+    if (!notices) throw new Error('Public staff notices are not configured');
+    await notices.sendDigest(payload, context);
   } }];
 }
 export const jobs = createPublicPagesJobs();

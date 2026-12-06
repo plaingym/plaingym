@@ -16,7 +16,8 @@ import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
 import { PostgresJobs } from '../../infra/jobs/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { createWaiversService } from '../../areas/waivers/waivers.js';
-import { createPublicStaffNotices, staffNoticeJob, type PublicStaffNoticesOptions } from './notifications.js';
+import { createIntakeRateLimitStore, sweepIntakeRateLimits } from '../../core/rate-limit-store.js';
+import { createPublicStaffNotices, staffDigestJob, staffNoticeJob, type PublicStaffNoticesOptions } from './notifications.js';
 import { createPublicPagesJobs } from './pages.jobs.js';
 import { createPublicPagesService } from './service.js';
 
@@ -34,9 +35,10 @@ async function fixture(prepare?: PublicStaffNoticesOptions['prepare']) {
     await factory('staffRoles', gymId, { userId: user.id, role });
     staff[role] = user.email;
   }
+  const counters = createIntakeRateLimitStore(db.forSystem);
   const email = new FakeEmail(), queue = new PostgresJobs({ database: db, clock, listGyms: async () => [{ gymId, timezone }] });
-  const notices = createPublicStaffNotices({ jobs: queue, accounts, scope: db.forGym, clock,
-    prepare: prepare ?? (async () => ({ email, gymName: 'North Gym' })) });
+  const notices = createPublicStaffNotices({ jobs: queue, accounts, scope: db.forGym, clock, counters,
+    prepare: prepare ?? (async () => ({ email, origin: 'https://north.example', gymName: 'North Gym' })) });
   createServerRegistry({ jobs: createPublicPagesJobs(() => notices) }).registerJobs(queue, new Set());
   const uploadsFor = async (id: string) => new FakeUploads(id, clock);
   const pages = createPublicPagesService({ scope: db.forGym, clock, notifyStaff: notices.publish,
@@ -156,6 +158,121 @@ describe('queued public staff notices', () => {
     expect(f.email.messages).toHaveLength(0);
     expect(g.email.messages).toHaveLength(0);
     expect(await g.readJobs()).toMatchObject([{ status: 'succeeded' }]);
+  });
+
+  describe('past 20 notices in an hour', () => {
+    const person = (n: number) => { const v = visitor(); v.contact.email = `visitor${n}@example.invalid`; return v; };
+    const drainAll = async (f: Awaited<ReturnType<typeof fixture>>) => { while (await f.queue.runNext()); };
+    const hourStart = Date.parse('2026-10-29T12:00:00Z');
+    // The digest waits a minute past its hour.
+    const digestDue = hourStart + 3_660_000;
+    const context = (f: Awaited<ReturnType<typeof fixture>>) => ({ gymId: f.gymId, timezone: f.timezone, jobId: uuidv7(), attempt: 1, clock: f.clock });
+
+    it('sends 20 notices one by one, then one digest per reader after the hour for the rest', async () => {
+      const f = await fixture();
+      for (let n = 0; n < 30; n++) expect(await f.pages.trial(f.gymId, person(n), f.timezone)).toEqual({ data: { status: 'received' } });
+      expect(await db.forGym(f.gymId, tx => tx.select().from(members))).toHaveLength(30);
+      await drainAll(f);
+      // 20 intakes, each to the owner and the admin; the 10 after them send nothing yet.
+      expect(f.email.messages).toHaveLength(40);
+      expect(f.email.messages.every(message => message.subject === 'North Gym: Try a class')).toBe(true);
+      f.clock.set(new Date(hourStart + 3_600_000));
+      await drainAll(f);
+      expect(f.email.messages).toHaveLength(40);
+      f.clock.set(new Date(digestDue));
+      await drainAll(f);
+      const digests = f.email.messages.slice(40);
+      expect(digests.map(message => message.to).sort()).toEqual([f.staff.owner, f.staff.admin].sort());
+      for (const digest of digests) {
+        expect(digest.subject).toBe('North Gym: 10 more trial and drop-in requests');
+        expect(digest.text).toContain('10 more trial and drop-in requests arrived');
+        expect(digest.text).toContain('https://north.example/admin/leads');
+        expect(digest.text).not.toMatch(/visitor\d+@example|Private/);
+      }
+    });
+
+    it('counts each gym apart and sends no digest to a gym that stayed within 20', async () => {
+      const f = await fixture(), g = await fixture();
+      for (let n = 0; n < 21; n++) await f.pages.trial(f.gymId, person(n), f.timezone);
+      for (let n = 0; n < 20; n++) await g.pages.trial(g.gymId, person(n), g.timezone);
+      // One queue serves the whole test database, so f's mailer sends both gyms' mail; each gym's staff are told apart by address.
+      const sentTo = (gym: typeof f) => f.email.messages.filter(message => Object.values(gym.staff).includes(message.to));
+      await drainAll(f);
+      expect(sentTo(f)).toHaveLength(40);
+      expect(sentTo(g)).toHaveLength(40);
+      f.clock.set(new Date(digestDue));
+      await drainAll(f);
+      expect(sentTo(f).slice(40).map(message => message.subject)).toEqual(Array(2).fill('North Gym: 1 more trial or drop-in request'));
+      expect(sentTo(g)).toHaveLength(40);
+    });
+
+    it('counts a new hour afresh and writes each digest in its reader\'s language', async () => {
+      const f = await fixture();
+      await db.forGym(f.gymId, tx => tx.update(gyms).set({ language: 'pt-BR', region: 'BR' }).where(eq(gyms.id, f.gymId)));
+      const [owner] = await db.system.db.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, f.staff.owner!));
+      await factory('staffProfiles', f.gymId, { userId: owner!.id, language: 'en' });
+      for (let n = 0; n < 22; n++) await f.pages.trial(f.gymId, person(n), f.timezone);
+      f.clock.set(new Date(hourStart + 3_600_000));
+      // The first intake of the next hour is within its own 20.
+      await f.pages.trial(f.gymId, person(99), f.timezone);
+      f.clock.set(new Date(digestDue));
+      await drainAll(f);
+      const digests = f.email.messages.filter(message => message.subject.includes('mais') || message.subject.includes('more'));
+      expect(digests).toHaveLength(2);
+      expect(digests.find(message => message.to === f.staff.owner)!.subject).toBe('North Gym: 2 more trial and drop-in requests');
+      expect(digests.find(message => message.to === f.staff.admin)!.subject).toBe('North Gym: mais 2 pedidos de aula experimental e avulsa');
+      expect(f.email.messages.filter(message => message.subject.endsWith(portuguesePages.trial) || message.subject.endsWith('Try a class')))
+        .toHaveLength(42);
+    });
+
+    it('still finds the count when the digest runs a day late, after the hourly sweep', async () => {
+      const f = await fixture();
+      for (let n = 0; n < 23; n++) await f.pages.trial(f.gymId, person(n), f.timezone);
+      await drainAll(f);
+      f.clock.set(new Date(hourStart + 25 * 3_600_000));
+      await sweepIntakeRateLimits(f.clock.now(), db.forSystem);
+      await drainAll(f);
+      expect(f.email.messages.slice(40).map(message => message.subject))
+        .toEqual(Array(2).fill('North Gym: 3 more trial and drop-in requests'));
+    });
+
+    it('sends nothing more when the digest job runs again', async () => {
+      const f = await fixture();
+      for (let n = 0; n < 25; n++) await f.pages.trial(f.gymId, person(n), f.timezone);
+      f.clock.set(new Date(digestDue));
+      await drainAll(f);
+      const before = f.email.messages.length;
+      expect(f.email.messages.filter(message => message.subject.includes('more'))).toHaveLength(2);
+      await f.notices.sendDigest({ hourStart }, context(f));
+      await f.notices.sendDigest({ hourStart }, context(f));
+      expect(f.email.messages).toHaveLength(before);
+      expect(await db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, staffDigestJob)))).toHaveLength(1);
+    });
+
+    it('still queues the notice when the counter cannot be written', async () => {
+      const f = await fixture();
+      const broken = createPublicStaffNotices({ jobs: f.queue, accounts, scope: db.forGym, clock: f.clock,
+        counters: { consume: async () => { throw new Error('counter down'); }, count: async () => 0 },
+        prepare: async () => ({ email: f.email, origin: 'https://north.example', gymName: 'North Gym' }) });
+      await f.pages.trial(f.gymId, person(0), f.timezone);
+      const [member] = await db.forGym(f.gymId, tx => tx.select().from(members));
+      // A different kind makes a different job key, so this is a second notice rather than a replay.
+      await broken.publish(f.gymId, { kind: 'drop-in', memberId: member!.id });
+      expect(await f.readJobs()).toHaveLength(2);
+    });
+
+    it('queues the notice by itself when past 20 but the overflow count cannot be kept', async () => {
+      const f = await fixture();
+      const noCount = createPublicStaffNotices({ jobs: f.queue, accounts, scope: db.forGym, clock: f.clock,
+        counters: { consume: async input => input.routeKey.endsWith('.more') ? { allowed: false, resetAt: 0, failed: true } : { allowed: false, resetAt: 0 },
+          count: async () => 0 },
+        prepare: async () => ({ email: f.email, origin: 'https://north.example', gymName: 'North Gym' }) });
+      await f.pages.trial(f.gymId, person(0), f.timezone);
+      const [member] = await db.forGym(f.gymId, tx => tx.select().from(members));
+      await noCount.publish(f.gymId, { kind: 'drop-in', memberId: member!.id });
+      expect(await f.readJobs()).toHaveLength(2);
+      expect(await db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, staffDigestJob)))).toHaveLength(0);
+    });
   });
 
   it('registers the notice job with the public area and fails loudly when unconfigured', async () => {

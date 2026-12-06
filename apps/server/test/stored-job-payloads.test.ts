@@ -7,7 +7,7 @@ import { backupPayload } from '../src/areas/health/backups.jobs.js';
 import { exportPayloadSchema } from '../src/areas/imports/export.jobs.js';
 import { importPayloadSchema } from '../src/areas/imports/pipeline.jobs.js';
 import { campaignPublishPayload, campaignSendPayload } from '../src/areas/links/campaigns.js';
-import { storedNoticePayload } from '../src/public/pages/notifications.js';
+import { storedDigestPayload, storedNoticePayload } from '../src/public/pages/notifications.js';
 
 // A job queued by a newer release waits in the table through a rollback, and the older code runs it (docs/versioning.md).
 const id = uuidv7();
@@ -22,6 +22,7 @@ it.each([
   ['a campaign publication', campaignPublishPayload, { campaignId: id }],
   ['a campaign send', campaignSendPayload, { campaignId: id, linkId: id, occurrence: 'initial' }],
   ['a public intake notice', storedNoticePayload, { kind: 'trial', memberId: id }],
+  ['a public intake digest', storedDigestPayload, { hourStart: 1_761_739_200_000 }],
 ])('reads %s a newer release added a key to, without the key', (_name, schema, payload) => {
   expect(schema.parse({ ...payload, newerKey: true })).toEqual(payload);
 });

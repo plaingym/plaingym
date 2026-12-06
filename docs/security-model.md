@@ -785,6 +785,11 @@ Details: `apps/server/src/infra/auth/README.md`.
   refusal rolls back every increment. The daily limit bounds repeated uploads
   before cleanup; reaching it closes new image admissions until the next local
   day. Image-free trials can use any remaining participant allowance.
+  Staff mail from trial and drop-in intake is bounded apart from these ceilings:
+  a gym's first 20 intakes in a UTC hour notify each owner and admin one by one,
+  and later intakes that hour send one digest per recipient after the hour,
+  counted in the same PostgreSQL store. A counter failure sends the intake's own
+  notice instead, and nothing is refused because of the count.
   Refusals return 429 with the page's own text and the exhausted window's
   `Retry-After`, and log `public.intake.ceiling_reached` without personal data.
   Counter failures use the short busy-retry text and `Retry-After: 1`, rather than
