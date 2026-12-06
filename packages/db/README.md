@@ -360,6 +360,22 @@ The new invoice, refund and class pack sale columns and `payment_attempts.reserv
 `payment_attempts.reserved_job_id`, which names this install's job, and the five tables, which track this install's
 own processor calls, webhooks, links and restores, are not.
 
+Migration `0060_stripe_state.sql` adds five empty gym-owned tables (`src/schema/stripe-state.ts`) for the state the
+app keeps about the gym's Stripe account; nothing reads or writes them yet, and no existing row changes. Each has
+forced gym RLS and composite references to its parents in the same gym; every column is nullable unless named
+below, and every column ending in `_id` that names an event holds the ID of the `audit_events` row recording it.
+`gym_stripe_states` holds at most one row per gym (`gym_stripe_states_gym_key`): `saved_mode` (the latest Stripe
+save's mode, null when none was saved or the setup step was skipped last) and `last_saved_mode` (the latest save
+that had a mode), each `test` or `live`; `switch_snapshot_id` and `switch_snapshot_reason` (`stripe_test_cleared`,
+`stripe_removed` or `stripe_mode_changed`); and `test_switch_id` with `test_switched_at`.
+`household_stripe_customers` links a household (not null) to a Stripe `customer_id` (not null) once per pair, with
+`linked_at`, `link_source` (`created` or `matched`) and `adopted_at`; its rows are never deleted.
+`stripe_customer_creations` holds one row per household (not null) with the reservation, attempt and hold IDs and
+times of creating its Stripe customer. `invoice_dispute_records` holds one row per invoice (not null) and Stripe
+`dispute_id` (not null), with the disputed `payment_id` and `test_closed_at`. `payment_method_imports` holds one row
+per saved payment method (not null) imported from Stripe, with `imported_at` (not null). None is included in gym
+exports.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -727,6 +743,11 @@ guaranteed order either.
 | display_settings | The gym's display link and leaderboard settings: switches, board style and photo switch |
 | display_documents | Text, PDF and image documents for the gym's displays, in order |
 | round_timers | Round timers, their public keys and their shared run state |
+| gym_stripe_states | The gym's latest Stripe save modes, its latest switch snapshot and its latest test-mode switch |
+| household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
+| stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
+| invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment, and when clearing test data closed them |
+| payment_method_imports | Saved payment methods imported from Stripe, and when |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:
