@@ -345,8 +345,9 @@ can never name another gym's invoice, household, link or audit row:
 * `invoice_payment_intents`: an invoice's payment intent history. `kind` is `processing` (one per invoice and
   intent, with a positive `sequence`), `late` (one per invoice, intent and `stripe_test_switch_id`, null counting as
   one value) or `review` (one per invoice, intent and `review_reason`: `customer_mismatch`, `pending` or
-  `attempt_resolved`, required for `review` and null otherwise), plus `recorded_at` and the outcome's `resolved_at`
-  and `resolved_code`. A partial index serves unresolved rows by `(gym_id, kind, recorded_at)`.
+  `attempt_resolved`, required for `review` and null otherwise), plus `recorded_at` and, on a `late` row whose debit
+  failed, `resolved_at` and `resolved_code`. `stripe_test_switch_id` is the gym's latest switch from test to live,
+  null before any. A partial index serves unresolved rows by `(gym_id, kind, recorded_at)`.
 * `unsaved_payment_methods`: one row per household and processor ID for a bank method that was never saved:
   `revoked_at` and the revoking invoice (`revoked_invoice_id`, an invoice of the same household), `skipped_at` with
   `skip_mandate_id` and `skip_setup_id`, and `collection_completed_at` with `collection_outcome` (`completed`,

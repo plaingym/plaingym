@@ -146,15 +146,15 @@ export interface InvoiceRefundFixture {
   readonly gymId: Id;
   readonly request: RefundTransition;
   readonly tagged?: boolean;
-  /** Durable app-request or duplicate-reservation audit markers. */
+  /** The refund's durable markers: a set `staff_requested_at` or `duplicate_reserved_at`. */
   readonly requested?: boolean;
   readonly duplicateReserved?: boolean;
-  /** The original recorded audit was pending with no processor ID. */
+  /** The refund's `legacy_app_reservation` field: its first record was pending with no processor ID. */
   readonly originalPending?: boolean;
 }
 // The fake treats a reservation as a duplicate only when it is seeded with `duplicateReserved`. The real
-// `duplicateReservation` (areas/billing/transitions/store.ts) also counts a `duplicate_payment` reason with no
-// `billing.refund.requested` audit on a payment that wasn't accepted; the fake doesn't model that case.
+// `duplicateReservation` (areas/billing/transitions/store.ts) also counts a `duplicate_payment` reason with a null
+// `staff_requested_at` on a payment that wasn't accepted; the fake doesn't model that case.
 // `missing` marks a release on a missing report. `found` records the later success; `foundFailed` records the first
 // failure reported after that success (a failure with no earlier success never sets it). `failedFirst` records a
 // verified failure (a processor report or matching failed pending read) before any success; no later success counts.

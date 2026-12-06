@@ -308,8 +308,9 @@ const paymentIntentKinds = ['processing', 'late', 'review'] as const;
 /**
  * An invoice's payment intent history: a `processing` row per intent that moved the invoice to processing (with its
  * per-invoice `sequence`), a `late` row per intent that began processing after the invoice was settled (per Stripe
- * test-mode generation, `stripe_test_switch_id`, null in live mode), and a `review` row per Checkout debit staff
- * must review (per `review_reason`). `resolved_at` and `resolved_code` record the intent's final outcome.
+ * switch generation: `stripe_test_switch_id` is the gym's latest switch from test to live, null before any), and a
+ * `review` row per Checkout debit staff must review (per `review_reason`). `resolved_at` and `resolved_code` are set
+ * only on a `late` row whose debit failed.
  */
 export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   ...base(), invoiceId: uuid('invoice_id').notNull(), paymentIntentId: text('payment_intent_id').notNull(),

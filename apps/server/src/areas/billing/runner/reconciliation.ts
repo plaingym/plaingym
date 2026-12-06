@@ -42,10 +42,10 @@ type Options = Omit<RunnerOptions, 'jobs'> & Required<Pick<RunnerOptions, 'scope
 type CheckoutDebit = { invoiceId: string; paymentIntentId: string; late: boolean };
 /**
  * Of the processor refund IDs the processor answered don't exist, those billing has since released as missing: the row
- * is `failed` and its failure released it as missing, as its failure or provenance audit records, or for an older failure
- * with neither, as its `refund_missing` staff notice shows. A row still pending, or failed any other way, still needs the
+ * is `failed` and its failure released it as missing, as its `released_missing` field records, or for an older failure
+ * with none, as its `refund_missing` staff notice shows. A row still pending, or failed any other way, still needs the
  * owner. Reads only: `recordMissingRefundProvenance` records an older failure's answer first, so this searches effects
- * only for a refund that gained neither record. Exported for its tests.
+ * only for a refund whose field is still empty. Exported for its tests.
  */
 export async function releasedAsMissing(tx: Transaction, gymId: string, processorIds: ReadonlySet<string>) {
   const released = new Set<string>();
@@ -58,8 +58,8 @@ export async function releasedAsMissing(tx: Transaction, gymId: string, processo
   return released;
 }
 /**
- * Record, once, the provenance of each older failed refund among those the processor answered don't exist that has
- * neither a failure audit flag nor a provenance audit, so later restore checks read it instead of searching the gym's
+ * Record, once, the provenance of each older failed refund among those the processor answered don't exist whose
+ * `released_missing` field is still empty, so later restore checks read it instead of searching the gym's
  * effects. Each refund's answer commits in a short transaction of its own under its invoice lock, with the system actor,
  * as the refund transitions record it. Exported for its tests.
  */
