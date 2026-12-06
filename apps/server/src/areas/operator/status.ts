@@ -2,6 +2,8 @@
 import { and, eq } from 'drizzle-orm';
 import { auditActor, gyms, readGymMarker, revisionGuard, assertRevised, setGymMarkerLatest, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import type { OperatorServices } from './operator.js';
 
 /**
@@ -32,11 +34,17 @@ async function deletionStarted(tx: Transaction, gymId: string): Promise<boolean>
  * Changes a gym's status for the operator. The gym row is locked, so a concurrent deletion either sees the new revision
  * (and conflicts) or has already marked the gym `deleting` (and this answers 409). The same status again changes
  * nothing and writes no audit row. Only the gym's status, revision and `updated_at` change, with one audit row, and a
- * suspend also moves the gym's `gym.suspended` marker to its time.
+ * suspend also moves the gym's `gym.suspended` marker to its time. A resume first catches a suspended gym up with the audit
+ * rows an earlier release wrote: its jobs don't run, so nothing else has.
  */
-export function createGymStatusService(services: Pick<OperatorServices, 'scope' | 'clock'>) {
+export function createGymStatusService(services: Pick<OperatorServices, 'scope' | 'clock'> & { caughtUp?: EnsureCaughtUp }) {
+  const caughtUp = services.caughtUp ?? (gymId => ensureCaughtUp(gymId, services.scope));
   return async (gymId: string, action: GymStatusAction): Promise<GymStatusResult> => {
     const transition = transitions[action];
+    if (action === 'resume') {
+      const [gym] = await services.scope(gymId, tx => tx.select({ status: gyms.status }).from(gyms).where(eq(gyms.id, gymId)));
+      if (gym?.status === 'suspended') await caughtUp(gymId);
+    }
     return services.scope(gymId, async (tx) => {
       const [gym] = await tx.select({ status: gyms.status, revision: gyms.revision }).from(gyms).where(eq(gyms.id, gymId)).for('update');
       if (!gym) throw new AppError('not_found', 'Gym not found.');

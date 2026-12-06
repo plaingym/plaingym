@@ -15,12 +15,21 @@ export const auditEvents = pgTable('audit_events', {
   before: jsonb('before'), after: jsonb('after'), occurredAt: instant('occurred_at').notNull(),
 }, (t) => [...scoped('audit_events', t), index('audit_events_gym_time_idx').on(t.gymId, t.occurredAt),
   index('audit_events_gym_action_target_idx').on(t.gymId, t.action, t.targetId),
+  // The order the audit catch-up reads a gym's rows in.
+  index('audit_events_gym_created_idx').on(t.gymId, t.createdAt, t.id),
   ref('audit_events_device_fk', t.gymId, t.actorDeviceId, kioskDevices),
   choice('audit_events_actor_check', t.actorKind, ['user', 'system', 'device', 'operator']),
   check('audit_events_actor_reference_check', sql`(${t.actorKind} = 'user' and ${t.actorUserId} is not null and ${t.actorDeviceId} is null)
     or (${t.actorKind} = 'device' and ${t.actorDeviceId} is not null and ${t.actorUserId} is null)
     or (${t.actorKind} in ('system', 'operator') and ${t.actorUserId} is null and ${t.actorDeviceId} is null)`)]).enableRLS();
-export const emailOutbox = pgTable('email_outbox', {
+/**
+ * How far each step of the audit catch-up has read the gym's audit rows, by `created_at` and then ID, whether or not the
+ * rows were the step's own (`apps/server/src/core/audit-catchup.ts`). A step without a row has read nothing yet.
+ */
+export const auditCatchupMarks = pgTable('audit_catchup_marks', {
+  ...base(), step: text('step').notNull(), readCreatedAt: instant('read_created_at').notNull(), readId: uuid('read_id').notNull(),
+}, (t) => [...scoped('audit_catchup_marks', t), unique('audit_catchup_marks_step_key').on(t.gymId, t.step)]).enableRLS();
+export const emailOutbox =pgTable('email_outbox', {
   ...base(), recipient: text('recipient').notNull(), subject: text('subject').notNull(),
   html: text('html').notNull(), text: text('text').notNull(), sentAt: instant('sent_at').notNull(),
 }, (t) => [...scoped('email_outbox', t), index('email_outbox_gym_time_idx').on(t.gymId, t.sentAt)]).enableRLS();

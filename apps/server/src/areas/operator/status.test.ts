@@ -20,6 +20,7 @@ import { createGymsCommand } from '../../cli/gyms.js';
 import { createStatusSubcommands } from '../../cli/gyms-status.js';
 import { createGymDeleteService } from '../settings/gym-delete.js';
 import { createTwoGyms, gymRows, operatorTestApi, type TestGym } from './fixture.test-helper.js';
+import { createGymStatusService } from './status.js';
 import { createSuspendedNotice, isPageNavigation, suspendedNoticePage } from './suspended-notice.js';
 
 const database = useTestDatabase();
@@ -76,6 +77,22 @@ describe('suspend and resume', () => {
     expect(await gymRows(database, a.id)).toEqual(afterResume);
 
     expect(await gymRows(database, b.id)).toEqual(otherBefore);
+  });
+
+  it('catches a suspended gym up before a resume decides, and no other gym or action', async () => {
+    const { a, b } = await createTwoGyms(database), caught: string[] = [];
+    const service = createGymStatusService({ scope: database.forGym, clock: new TestClock(new Date('2026-12-01T12:00:00Z')),
+      // What the catch-up may find: a deletion an earlier release started and only audited.
+      async caughtUp(gymId) {
+        caught.push(gymId);
+        await database.forGym(gymId, tx => setGymMarkerLatest(tx, { gymId, key: 'gym.deletion_started', subjectId: gymId, at: new Date('2026-12-02T12:00:00Z') }));
+      } });
+    await service(b.id, 'resume');
+    await service(a.id, 'suspend');
+    await expect(service(uuidv7(), 'resume')).rejects.toMatchObject({ code: 'not_found' });
+    expect(caught).toEqual([]);
+    await expect(service(a.id, 'resume')).rejects.toMatchObject({ code: 'conflict', details: { reason: ['deletion_started'] } });
+    expect(caught).toEqual([a.id]);
   });
 
   it('answers 409 for a deleting gym and 404 for an unknown one, changing nothing', async () => {

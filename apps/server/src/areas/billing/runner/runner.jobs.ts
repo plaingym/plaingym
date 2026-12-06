@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { caughtUpFirst, type EnsureCaughtUp } from '../../../core/audit-catchup.js';
 import type { JobRegistration } from '../../../core/registry.js';
+import { ensureCaughtUp } from '../../health/audit-catchup.steps.js';
 import { z } from 'zod';
 import { dateSchema, instantSchema, idSchema } from '@plaingym/shared/contracts';
 import { chargeFailuresJob, dailyRunJob, retryJob, type ChargeRunner } from './index.js';
@@ -12,19 +14,21 @@ import { StripeTestModeSwitched } from '../stripe-writes.js';
 let configured: ChargeRunner | undefined;
 export function configureChargeRunner(runner: ChargeRunner) { configured = runner; }
 /** Used by go-live's explicit rerun; resolves the same runner configured for the worker. */
-export async function rerunRestoreReconciliation(gymId: string, snapshotAt: Date, restoreId: string) {
+export async function rerunRestoreReconciliation(gymId: string, snapshotAt: Date, restoreId: string, caughtUp: EnsureCaughtUp = ensureCaughtUp) {
   if (!configured) throw new Error('Charge runner is not configured');
+  await caughtUp(gymId);
   return configured.postRestore(gymId, snapshotAt, restoreId);
 }
 export function createRunnerJobs(read: () => ChargeRunner | undefined = () => configured,
-  settings: GymSettingsAccessor = gymSettingsAccessor, lease: RestoreCheckLease = restoreCheckLease): readonly JobRegistration[] {
+  settings: GymSettingsAccessor = gymSettingsAccessor, lease: RestoreCheckLease = restoreCheckLease,
+  caughtUp: EnsureCaughtUp = ensureCaughtUp): readonly JobRegistration[] {
   const required = () => { const runner = read(); if (!runner) throw new Error('Charge runner is not configured'); return runner; };
   async function scheduled(gymId: string) {
     const runner = read();
     if (!runner && (await settings.get(gymId)).billingEnabled) throw new Error('Charge runner is not configured');
     return runner;
   }
-  return [
+  return caughtUpFirst([
     // Also runs a stopped collection's continuation, whose payload names the day it continues. In the batch lane, so
     // webhook dispatch and transition effects never wait behind a collection.
     { id: dailyRunJob, cron: '0 9 * * *', lane: 'batch', async handler(payload, context) {
@@ -83,6 +87,6 @@ export function createRunnerJobs(read: () => ChargeRunner | undefined = () => co
       if (!result.readyForOwnerReview && result.stripeConfigured !== false)
         throw new Error('Restore reconciliation requires manual resolution');
     } },
-  ];
+  ], caughtUp);
 }
 export const jobs = createRunnerJobs();

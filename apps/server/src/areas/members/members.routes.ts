@@ -11,7 +11,9 @@ import type { RequestContext } from '../../core/context.js';
 import { createMembersService, releaseErasedCheckoutJob, type MembersService } from './members.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
@@ -81,7 +83,8 @@ export function configureMembers(options: ErasureOptions & PromotionNoticeOption
  * cleared) and the release of the erased member's files (the payload carries their keys). Card detaches use the billing
  * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service.
  */
-export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads }): readonly JobRegistration[] {
+export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
+  caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, supplied?.scope)): readonly JobRegistration[] {
   return [{ id: redactCustomerJob, async handler(payload, ctx) {
     const { customerId, erasure, marker } = redactPayload.parse(payload);
     const redact = (supplied ?? configured)?.redactCustomer;
@@ -108,6 +111,7 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
   // Customers erased before the redaction covered every field are queued once each (a marker audit keeps a rerun quiet), then
   // the same check keeps every later erasure's redaction from being lost with an exhausted job. It needs no start-up wiring.
   { id: redactEarlierJob, cron: '29 4 * * *', async handler(_payload, ctx) {
+    await caughtUp(ctx.gymId);
     const jobs = (supplied ?? configured)?.jobs;
     if (!jobs) throw new Error('Customer redaction is not configured');
     await queueEarlierRedactions({ gymId: ctx.gymId, timezone: ctx.timezone, jobs, clock: ctx.clock, ...(supplied?.scope ? { scope: supplied.scope } : {}) });
