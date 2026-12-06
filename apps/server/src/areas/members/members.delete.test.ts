@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { announcementOptOuts, announcementRecipients, attendances, auditEvents, classBookings, householdStripeCustomers, householdUsers, households, invoiceLineItems,
-  leadContacts, leads, memberRanks, memberTagLinks, members, memberships, signedLinks, staffProfiles, stripeCustomerCreations, waiverSignatures, databaseCode, uuidv7 }
+  leadContacts, leads, memberRanks, memberTagLinks, members, memberships, signedLinks, signedLinkSessions, staffProfiles, stripeCustomerCreations, waiverSignatures, databaseCode, uuidv7 }
   from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -339,11 +339,35 @@ describe('member deletion', () => {
       .toMatchObject({ revision: 2, memberId: null });
   });
 
+  it('removes the Checkout session rows of the links it deletes, and keeps a household that stays', async () => {
+    const sessionsOf = (linkId: string) => database.forGym(gymA, tx => tx.select().from(signedLinkSessions).where(eq(signedLinkSessions.linkId, linkId)));
+    // A last member whose household has an abandoned card setup on an update_card link.
+    const home = await factory('households', gymA), person = await factory('members', gymA, { householdId: home.id });
+    const card = await factory('signedLinks', gymA, { householdId: home.id, purpose: 'update_card' });
+    await factory('signedLinkSessions', gymA, { linkId: card.id, kind: 'card_setup' });
+    await factory('signedLinkSessions', gymA, { linkId: card.id, kind: 'card_setup' });
+    expect(await service.deleteMember(context(), person.id, 1, queue(new FakeJobs(clock))))
+      .toMatchObject({ householdId: home.id, householdDeleted: true });
+    expect(await sessionsOf(card.id)).toEqual([]);
+    expect(await database.forGym(gymA, tx => tx.select().from(signedLinks).where(eq(signedLinks.id, card.id)))).toEqual([]);
+    // A member's own link with a session row goes with the member; the household's link and its rows stay with the household.
+    const kept = await factory('households', gymA), leaving = await factory('members', gymA, { householdId: kept.id });
+    await factory('members', gymA, { householdId: kept.id });
+    const own = await factory('signedLinks', gymA, { householdId: kept.id, memberId: leaving.id, purpose: 'sign_waiver' });
+    const shared = await factory('signedLinks', gymA, { householdId: kept.id, purpose: 'update_card' });
+    await factory('signedLinkSessions', gymA, { linkId: own.id, kind: 'checkout' });
+    await factory('signedLinkSessions', gymA, { linkId: shared.id, kind: 'card_setup' });
+    expect(await service.deleteMember(context(), leaving.id, 1, queue(new FakeJobs(clock))))
+      .toMatchObject({ householdId: kept.id, householdDeleted: false });
+    expect(await sessionsOf(own.id)).toEqual([]);
+    expect(await sessionsOf(shared.id)).toHaveLength(1);
+  });
+
   it('accounts by name for every foreign key into the rows deletion removes', async () => {
     const constraints = await database.app.sql<{ name: string }[]>`select c.conname as name
       from pg_constraint c join pg_class target on target.oid = c.confrelid
       join pg_namespace ns on ns.oid = target.relnamespace
-      where c.contype = 'f' and ns.nspname = 'public' and target.relname in ('members', 'households', 'memberships')`;
+      where c.contype = 'f' and ns.nspname = 'public' and target.relname in ('members', 'households', 'memberships', 'signed_links')`;
     // Cleared, unlinked or checked by deleteMember. A new reference must make an explicit deletion decision here.
     const handled = [
       'members_household_fk', 'household_users_household_fk', 'household_users_member_fk',
@@ -361,6 +385,8 @@ describe('member deletion', () => {
       'household_stripe_customers_household_fk', 'stripe_customer_creations_household_fk',
       // An unsaved bank method's record is a billing record: deleting the household's last member is refused.
       'unsaved_payment_methods_household_fk',
+      // A link's Checkout session rows are deleted just before the link.
+      'signed_link_sessions_link_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
   });

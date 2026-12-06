@@ -2,7 +2,7 @@
 import { escapeLike } from '../../lib/escape-like.js';
 // eslint-disable-next-line database/system-tables -- Reviewed `pinSet` expression over the imported households column, used inside forGym only.
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
-import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, waiverSignatures,
+import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, signedLinkSessions, waiverSignatures,
   invoices, invoiceLineItems, membershipDiscounts, paymentMethods, unsavedPaymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
   announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, publicRequests, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
@@ -498,6 +498,8 @@ export function createMembersService(options: MembersOptions = {}) {
           await tx.delete(announcementRecipients).where(eq(announcementRecipients.memberId, id));
           await tx.delete(announcementOptOuts).where(eq(announcementOptOuts.memberId, id));
           await tx.delete(householdUsers).where(eq(householdUsers.memberId, id));
+          // A link's Checkout session rows reference it, so they go first.
+          await tx.delete(signedLinkSessions).where(inArray(signedLinkSessions.linkId, tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.memberId, id))));
           await tx.delete(signedLinks).where(eq(signedLinks.memberId, id));
           await tx.delete(memberships).where(eq(memberships.memberId, id));
           await tx.delete(members).where(eq(members.id, id));
@@ -505,6 +507,7 @@ export function createMembersService(options: MembersOptions = {}) {
           await audit(tx, context, 'member.deleted', 'member', id);
           if (last) {
             await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id));
+            await tx.delete(signedLinkSessions).where(inArray(signedLinkSessions.linkId, tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, home.id))));
             await tx.delete(signedLinks).where(eq(signedLinks.householdId, home.id));
             await forgetHouseholdCustomers(tx, home.id);
             await tx.delete(households).where(eq(households.id, home.id));
