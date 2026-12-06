@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { paymentAttempts } from '@plaingym/db';
+import { invoices, paymentAttempts } from '@plaingym/db';
 import { eligibility, nextRetryDeadline, retryDeadlines } from './eligibility.js';
 import { useRunnerFixture } from './runner.fixture.test-helper.js';
 
@@ -16,8 +16,8 @@ it.each([
 ])('shares retry window boundaries: $offset ms, $declineCode, $status', async ({ offset, declineCode, status, used }) => {
   const f = await fixture({ timezone: 'UTC', now: '2028-03-01T09:00:00.001Z' }), bill = await invoice(f);
   const gym = await f.settings.get(f.gymId);
-  await factory('auditEvents', f.gymId, { action: 'billing.invoice.dunning_started', targetType: 'invoice', targetId: bill.id,
-    occurredAt: new Date('2028-02-27T12:00:00Z'), after: { retryDays: [3] } });
+  await db.forGym(f.gymId, tx => tx.update(invoices).set({ dunningStartedAt: new Date('2028-02-27T12:00:00Z'), dunningRetryDays: [3] })
+    .where(eq(invoices.id, bill.id)));
   const [deadline] = await db.forGym(f.gymId, tx => retryDeadlines(tx, gym, bill.id));
   expect(deadline).toEqual(new Date('2028-03-01T09:00:00Z'));
   await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, status, declineCode,

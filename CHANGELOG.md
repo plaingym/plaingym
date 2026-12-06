@@ -28,6 +28,12 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
   after you roll back leaves no record, so once you upgrade again billing's check for it counts as replaced by an
   earlier restore and doesn't run.
+- An invoice's payment retry schedule, and whether its retries stopped, are now kept on the invoice, and who charged a
+  payment attempt on the attempt. The upgrade fills them from the earlier audit records. They are missing for failures
+  and charges recorded while you are rolled back to the previous minor release. Once you upgrade again, an invoice that
+  first failed meanwhile isn't retried automatically until another failed payment starts its schedule, so charge it
+  from its page, and one whose retries a bank failure stopped meanwhile can be retried again. A charge still unfinished
+  at that upgrade sends no failed-payment notice if it then fails on a one-time invoice.
 
 ## [1.2.0] - 2026-12-05
 

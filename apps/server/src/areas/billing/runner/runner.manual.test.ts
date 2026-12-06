@@ -49,9 +49,8 @@ describe('households that pay at the gym, with PostgreSQL', () => {
     expect(cycle).toMatchObject({ status: 'open', dueOn: '2028-03-01', needsReview: false });
     expect(await f.runner.charge(f.gymId, cycle.id)).toEqual({ status: 'skipped', reason: 'manual_collection' });
     // A retry inside its window reaches the same rule.
-    await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'past_due' }).where(eq(invoices.id, cycle.id)));
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.dunning_started', targetType: 'invoice', targetId: cycle.id,
-      occurredAt: new Date('2028-02-20T12:00:00Z'), after: { retryDays: [3] } });
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'past_due', dunningStartedAt: new Date('2028-02-20T12:00:00Z'),
+      dunningRetryDays: [3] }).where(eq(invoices.id, cycle.id)));
     expect(await f.runner.charge(f.gymId, cycle.id, { mode: 'retry', jobId: uuidv7() }))
       .toEqual({ status: 'skipped', reason: 'manual_collection' });
     await assign(f);

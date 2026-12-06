@@ -100,7 +100,7 @@ export function createChargeRunner(options: RunnerOptions) {
       const attempt = (await tx.insert(paymentAttempts).values({ id: uuidv7(), gymId, invoiceId,
         attemptNumber: (latest?.attemptNumber ?? 0) + 1, amountCents: invoice.amountCents,
         currency: invoice.currency, stripeCustomerId: payment.customerId, savedPaymentMethod: payment.methodId,
-        status: 'pending', createdAt: clock.now() }).returning())[0]!;
+        status: 'pending', reservedMode: mode, reservedJobId: jobId ?? null, createdAt: clock.now() }).returning())[0]!;
       await audit(tx, context, clock, reserved, 'payment_attempt', attempt.id,
         { invoiceId, attemptNumber: attempt.attemptNumber, mode, ...(jobId ? { jobId } : {}) });
       return { status: 'reserved' as const, attempt, mandateId: payment.mandateId };
@@ -368,10 +368,6 @@ export function createChargeRunner(options: RunnerOptions) {
     }
     return { generatedPeriods, ...result };
   }
-  /** The job a retry's attempt was reserved for, from its reservation audit. */
-  async function reservedBy(tx: Transaction, attemptId: string) {
-    return ((await recorded(tx, reserved, attemptId))?.after as { jobId?: string } | undefined)?.jobId;
-  }
   async function reportFailures(gymId: string, runId: string, day: string, failures: readonly CollectionError[]) {
     await scope(gymId, tx => reportChargeFailures(tx, system(gymId), clock, runId, day, failures));
   }
@@ -404,7 +400,7 @@ export function createChargeRunner(options: RunnerOptions) {
       // Only an attempt this job reserved and gave up on, which its replays find too. The invoice lock keeps it the
       // latest: a staff charge reserved meanwhile is the latest instead, and isn't this job's.
       const latest = await latestAttempt(tx, invoiceId);
-      if (!latest || !abandonedAttempt(latest) || await reservedBy(tx, latest.id) !== owner) return null;
+      if (!latest || !abandonedAttempt(latest) || latest.reservedJobId !== owner) return null;
       const deadline = (await retryDeadlines(tx, gym, invoiceId)).at(-1);
       if (!deadline || deadline > clock.now() || latest.createdAt < deadline) return null;
       const extended = (await recorded(tx, retryExtended, invoiceId))?.after as { window: string; runAt: string } | undefined;
@@ -440,7 +436,7 @@ export function createChargeRunner(options: RunnerOptions) {
       // attempts count, never a staff charge's or another retry's.
       const latest = await scope(context.gymId, async tx => {
         const row = await latestAttempt(tx, invoiceId);
-        return row && await reservedBy(tx, row.id) === owner ? row : undefined;
+        return row?.reservedJobId === owner ? row : undefined;
       });
       // A charge given up on whose cancel answered `unknown` stays pending until reconciliation settles it.
       if (latest?.status === 'pending' && (result.reason === 'collection_changed' || result.reason === 'billing_disabled'))

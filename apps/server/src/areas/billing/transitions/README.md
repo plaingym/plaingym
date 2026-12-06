@@ -357,13 +357,17 @@ The lookup first finds the invoice's indexed `billing.invoice.refunded` audit ti
 then searches commands from that time onward; it never reads the audit snapshot's payload.
 
 Cycle failures enqueue dunning and one schedule per invoice. The first failure
-reads the gym's billing retry days (default `[3, 7]`) and saves them with
-`billing.invoice.dunning_started`. The gym can choose 0 to 4 strictly increasing
+reads the gym's billing retry days (default `[3, 7]`) and saves them and its time on
+the invoice (`dunning_retry_days`, `dunning_started_at`), beside a
+`billing.invoice.dunning_started` audit kept as history. A bank failure that ends
+collection sets `retries_stopped_at` once, beside its `billing.invoice.retries_stopped`
+audit: queued retries then do nothing, unpublished ones get no job, and no later
+failure starts a schedule. The gym can choose 0 to 4 strictly increasing
 whole days from 1 to 28. An empty list leaves the invoice past due with one
 dunning email and no retry jobs. Retries count from the first failure at 09:00
 in the gym's timezone, including DST changes. Repeated failures and settings
 edits never reset that schedule or move queued jobs. Legacy invoices keep their
-original effects and jobs; the runner uses `[3, 7]` when their audit has no saved days.
+original effects and jobs; the runner uses `[3, 7]` when a started invoice has no saved days.
 Each failure of the latest attempt sends one dunning email, up to five from the
 first failure and four automatic retries when member emails are enabled. The
 cancellation of an action-needed attempt is the exception: its authentication
@@ -380,7 +384,7 @@ leaves the invoice past due. One-off failures return the invoice to open and
 never enqueue retries. Only a declined or action-needed staff charge of any
 one-off, or automatic or retry charge of an assignment invoice, enqueues the
 failed-payment notice: `failedInvoice` reads the attempt's
-`billing.runner.reserved` audit and marks that `dunning` effect `staffCharge`
+`reserved_mode`, set when the runner reserved it, and marks that `dunning` effect `staffCharge`
 or `assignmentCharge`. Cancelling an action-needed intent later (before another
 charge or a cash or check payment) queues no new failed-payment notice, for
 either a one-off or a recurring invoice. Automatic and retry card failures of a

@@ -16,7 +16,6 @@ import { withJobTransaction } from '../../../infra/jobs/index.js';
 import type { Payments, Refund } from '../../../infra/payments/index.js';
 import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
-import { retriesStopped } from './bank.js';
 import { createPackCredits } from '../packs/credits.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
@@ -155,7 +154,8 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
     const rows = await scope(gymId, tx => listUnpublished(tx, gymId, since));
     for (const row of rows) {
       const work = row.work as TransitionEffect;
-      const canceled = work.kind === 'retry' && await scope(gymId, tx => recorded(tx, retriesStopped, work.invoiceId));
+      const canceled = work.kind === 'retry' && (await scope(gymId, tx => tx.select({ stoppedAt: invoices.retriesStoppedAt })
+        .from(invoices).where(eq(invoices.id, work.invoiceId))))[0]?.stoppedAt;
       // A retry runs on its day counted from the transition.
       const runAt = work.kind === 'retry' ? retryAt(localDate(row.createdAt, gym.timezone), work.retryDay!, gym.timezone)
         : clock.now();
@@ -250,7 +250,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const privateCredits = reinstated && reversed ? reinstated : undefined;
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
-      const retryStopped = work.kind === 'retry' && await recorded(tx, retriesStopped, invoice.id);
+      const retryStopped = work.kind === 'retry' && invoice.retriesStoppedAt;
       return { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
         missingRefundFound, foundRefundFailed, privateCredits, privateSale };
     });

@@ -8,11 +8,11 @@ retries. Invalid days return a `retryDays` field error; stale revisions return
 409. Updates write `settings.billing.updated` in the same transaction.
 
 The settings projection includes `retryDays`. Invoice transitions read these
-rules within the first-failure transaction and snapshot them in
-`billing.invoice.dunning_started.after.retryDays`. Each retry effect retains
+rules within the first-failure transaction and snapshot them in the invoice's
+`dunning_retry_days`. Each retry effect retains
 its chosen day, counted from that first failure at 09:00 in the gym's timezone.
-Later settings edits never move existing effects or queued jobs. Existing
-dunning audit rows without a schedule retain their original effects and jobs.
+Later settings edits never move existing effects or queued jobs. Invoices whose
+dunning started without a saved schedule retain their original effects and jobs.
 Every failed latest attempt still creates one dunning notification; an empty
 schedule leaves the invoice past due with one notification and no retry.
 

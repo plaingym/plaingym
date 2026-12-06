@@ -230,7 +230,7 @@ export const paymentAttempts = pgTable('payment_attempts', {
   declineCode: text('decline_code'), error: text('error'), resolvedAt: instant('resolved_at'),
   processingAt: instant('processing_at'),
   // Who reserved the attempt: the runner's own run (`automatic`), a retry job (`retry`, with the job's ID when it has
-  // one) or staff (`staff`). Null on attempts reserved before these columns.
+  // one) or staff (`staff`). Null on attempts with no usable reservation audit.
   reservedMode: text('reserved_mode'), reservedJobId: uuid('reserved_job_id'),
 }, (t) => [...scoped('payment_attempts', t),
   foreignKey({ name: 'payment_attempts_invoice_fk', columns: [t.gymId, t.invoiceId, t.currency], foreignColumns: [invoices.gymId, invoices.id, invoices.currency] }),

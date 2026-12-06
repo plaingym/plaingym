@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 // eslint-disable-next-line database/system-tables -- One test holds a settings save open and reads backend PIDs to verify the failure waits for it.
 import { and, eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row the way a settings save does.
-import { auditEvents, gyms, households, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, gyms, households, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
@@ -34,6 +34,7 @@ import { invoiceTransitionsContract } from '../../../core/interfaces/invoice-tra
 import type { InvoiceEffect } from '../../../core/interfaces/invoice-transitions.js';
 import { registerBillingWebhookHandlers } from '../webhooks/handlers/index.js';
 import type { WebhookHandler } from '../webhooks/inbox.js';
+import type { ChargeMode } from '../runner/eligibility.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const gymEffects = (f: { gymId: string }, filter: EffectFilter = {}) => readEffects(db.forGym, f.gymId, filter);
@@ -51,7 +52,8 @@ it.each([[32, 'CAD'], [1255, 'KWD']] as const)('sends manual payment guidance fo
   expect(await db.forGym(f.gymId, tx => tx.select().from(signedLinks))).toHaveLength(0);
 });
 async function fixture(kind: 'cycle' | 'one_off' = 'cycle', currency = 'CAD',
-  { attemptNumber = 1, savedPaymentMethod = 'pm_test' } = {}) {
+  { attemptNumber = 1, savedPaymentMethod = 'pm_test', reservedMode = null }:
+    { attemptNumber?: number; savedPaymentMethod?: string; reservedMode?: ChargeMode | null } = {}) {
   const gymId = uuidv7();
   await factory('gyms', gymId, { currency, timezone: 'America/Los_Angeles', billingEnabled: true, memberEmailsEnabled: true });
   const clock = new TestClock('2028-03-10T17:00:00Z'), context = { gymId, actor: { kind: 'system' as const } };
@@ -66,7 +68,8 @@ async function fixture(kind: 'cycle' | 'one_off' = 'cycle', currency = 'CAD',
   const attemptId = uuidv7();
   const intent = await provider.createCharge({ amount: invoice.amountCents, currency: currency.toLowerCase(), customerId: 'cus_test', paymentMethodId: savedPaymentMethod,
     invoiceId: invoice.id, attemptId, idempotencyKey: `${invoice.id}:${attemptNumber}:create` });
-  const attempt = await factory('paymentAttempts', gymId, { id: attemptId, invoiceId: invoice.id, attemptNumber, savedPaymentMethod, paymentIntentId: intent.id });
+  const attempt = await factory('paymentAttempts', gymId, { id: attemptId, invoiceId: invoice.id, attemptNumber, savedPaymentMethod, paymentIntentId: intent.id,
+    reservedMode });
   const options = { scope: db.forGym, clock }, transitions = createInvoiceTransitions(options);
   const settings = createGymSettingsAccessor({ scope: db.forGym });
   const lifecycle = createMembershipService({ ...options, settings });
@@ -215,18 +218,12 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect(after.attempts.find(a => a.id === f.attempt.id)!.status).toBe('requires_action');
     await f.drain(); expect(f.email.messages).toEqual([]);
   });
-  // The runner writes this audit when it reserves an attempt; staff charges carry mode 'staff'.
-  async function reserve(f: Fixture, attemptId: string, attemptNumber: number, mode: 'staff' | 'automatic' | 'retry' = 'staff') {
-    const user = await factory('authUser', f.gymId);
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'user', actorUserId: user.id,
-      action: 'billing.runner.reserved', targetType: 'payment_attempt', targetId: attemptId,
-      after: { invoiceId: f.invoice.id, attemptNumber, mode }, occurredAt: f.clock.now() }));
-  }
+  /** A one-off whose attempt the runner reserved in this mode; staff charges carry `staff`. */
+  const reserved = (reservedMode: ChargeMode) => fixture('one_off', 'CAD', { reservedMode });
   const created = (f: Fixture) => readEffectWork(db.forGym, f.gymId);
   it('keeps a past-due assignment invoice past due and notified when a later card retry declines', async () => {
-    const f = await fixture('one_off');
+    const f = await reserved('retry');
     await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'past_due' }).where(eq(invoices.id, f.invoice.id)));
-    await reserve(f, f.attempt.id, 1, 'retry');
     expect((await f.transitions.cardFailed(f.context, f.failure)).invoice.status).toBe('past_due');
     expect(await gymEffects(f, { kind: 'dunning' })).toHaveLength(1);
     await f.drain();
@@ -480,7 +477,7 @@ describe('invoice transitions with real PostgreSQL', () => {
   describe('a declined staff charge of a one-off', () => {
     const notices = (f: Fixture) => f.email.messages.filter(m => /needed for invoice/.test(m.subject));
     async function declined(outcome: 'failed' | 'requires_action' = 'failed') {
-      const f = await fixture('one_off'); await reserve(f, f.attempt.id, 1);
+      const f = await reserved('staff');
       expect((await f.transitions.cardFailed(f.context, { ...f.failure, outcome })).outcome).toBe('applied');
       return f;
     }
@@ -497,7 +494,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     });
     it.each(['automatic', 'retry'] as const)('sends one notice, marked as an assignment charge, when the attempt reservation is %s', async mode => {
       // The fixture's one-off has a single membership line, so it is an assignment invoice.
-      const f = await fixture('one_off'); await reserve(f, f.attempt.id, 1, mode);
+      const f = await reserved(mode);
       await f.transitions.cardFailed(f.context, f.failure); await f.drain();
       expect(await created(f)).toEqual([{ kind: 'dunning', invoiceId: f.invoice.id, attemptId: f.attempt.id, assignmentCharge: true }]);
       expect(f.email.messages).toMatchObject([{ subject: 'Payment needed for invoice 1' }]);
@@ -526,8 +523,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       const attemptId = uuidv7();
       const intent = await f.provider.createCharge({ amount: f.invoice.amountCents, currency: 'cad', customerId: 'cus_test', paymentMethodId: 'pm_test',
         invoiceId: f.invoice.id, attemptId, idempotencyKey: `${f.invoice.id}:2:create` });
-      await factory('paymentAttempts', f.gymId, { id: attemptId, invoiceId: f.invoice.id, attemptNumber: 2, savedPaymentMethod: 'pm_test', paymentIntentId: intent.id });
-      await reserve(f, attemptId, 2);
+      await factory('paymentAttempts', f.gymId, { id: attemptId, invoiceId: f.invoice.id, attemptNumber: 2, savedPaymentMethod: 'pm_test', paymentIntentId: intent.id,
+        reservedMode: 'staff' });
       expect((await f.transitions.cardFailed(f.context, { ...f.failure, attemptId, paymentIntentId: intent.id })).outcome).toBe('applied');
       await f.drain();
       expect((await created(f)).filter(e => e.kind === 'dunning' && e.staffCharge)).toHaveLength(2);
@@ -557,7 +554,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(notices(f)).toEqual([]);
     });
     it('keeps a bank-debit failure on its current effects, without the staff mark', async () => {
-      const f = await fixture('one_off'); await reserve(f, f.attempt.id, 1);
+      const f = await reserved('staff');
       const plain = await fixture('one_off');
       for (const g of [f, plain]) await g.transitions.cardFailed(g.context, { ...g.failure, outcome: 'insufficient_funds' });
       // The same effects as an unreserved attempt, with the fixture's own IDs taken out.
@@ -573,7 +570,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const setLineKind = (f: Fixture, kind: 'signup_fee' | 'charge') => db.forGym(f.gymId, tx => tx.update(invoiceLineItems)
       .set({ kind, ...(kind === 'charge' ? { membershipId: null } : {}) }).where(eq(invoiceLineItems.invoiceId, f.invoice.id)));
     async function declined(mode: 'automatic' | 'retry' = 'automatic', outcome: 'failed' | 'requires_action' = 'failed') {
-      const f = await fixture('one_off'); await reserve(f, f.attempt.id, 1, mode);
+      const f = await reserved(mode);
       expect((await f.transitions.cardFailed(f.context, { ...f.failure, outcome })).outcome).toBe('applied');
       return f;
     }
@@ -591,13 +588,13 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(f.retry).not.toHaveBeenCalled();
     });
     it('sends one notice for a sign-up fee', async () => {
-      const f = await fixture('one_off'); await setLineKind(f, 'signup_fee'); await reserve(f, f.attempt.id, 1, 'automatic');
+      const f = await reserved('automatic'); await setLineKind(f, 'signup_fee');
       await f.transitions.cardFailed(f.context, f.failure); await f.drain();
       expect(await created(f)).toEqual([{ kind: 'dunning', invoiceId: f.invoice.id, attemptId: f.attempt.id, assignmentCharge: true }]);
       expect(f.email.messages).toMatchObject([{ subject: 'Payment needed for invoice 1' }]);
     });
     it('sends nothing for a one-off that is not an assignment invoice', async () => {
-      const f = await fixture('one_off'); await setLineKind(f, 'charge'); await reserve(f, f.attempt.id, 1, 'automatic');
+      const f = await reserved('automatic'); await setLineKind(f, 'charge');
       await f.transitions.cardFailed(f.context, f.failure); await f.drain();
       expect(await created(f)).toEqual([]); expect(f.email.messages).toEqual([]);
       expect((await f.read()).invoice.status).toBe('open');
@@ -686,6 +683,27 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect(after.audits.filter(row => row.action === 'billing.invoice.dunning_started')).toHaveLength(1);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Payment needed for invoice 1' }]);
   });
+  it.each(['before', 'after'] as const)('runs no retry once a bank failure stops them %s their jobs are published', async when => {
+    const f = await fixture('cycle', 'USD'), startedAt = f.clock.now();
+    await f.transitions.cardFailed(f.context, f.failure);
+    expect((await f.read()).invoice).toMatchObject({ dunningStartedAt: startedAt, dunningRetryDays: [3, 7], retriesStoppedAt: null });
+    if (when === 'after') await f.drain();
+    f.clock.advance(60_000);
+    const stoppedAt = f.clock.now();
+    const second = await factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, attemptNumber: 2, paymentIntentId: 'pi_second' });
+    await f.transitions.cardFailed(f.context, { ...f.failure, attemptId: second.id, paymentIntentId: 'pi_second', outcome: 'payment_method_unusable' });
+    await f.drain();
+    const retries = (await gymEffects(f, { kind: 'retry' })).map(row => row.id);
+    expect(retries).toHaveLength(2);
+    expect(f.jobs.jobs.filter(job => retries.includes((job.payload as { effectId: string }).effectId))).toHaveLength(when === 'after' ? 2 : 0);
+    f.clock.set('2028-03-25T17:00:00Z'); await f.drain();
+    expect(f.retry).not.toHaveBeenCalled();
+    // A later ordinary decline neither moves the stop nor starts the schedule again.
+    const third = await factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, attemptNumber: 3, paymentIntentId: 'pi_third' });
+    await f.transitions.cardFailed(f.context, { ...f.failure, attemptId: third.id, paymentIntentId: 'pi_third' });
+    expect((await f.read()).invoice).toMatchObject({ dunningStartedAt: startedAt, dunningRetryDays: [3, 7], retriesStoppedAt: stoppedAt });
+    expect(await gymEffects(f, { kind: 'retry' })).toHaveLength(2);
+  });
   it('records manual payments idempotently and rejects reused IDs or another manual payment', async () => {
     const f = await fixture();
     expect((await f.transitions.manualPayment(f.context, f.manual)).outcome).toBe('applied');
@@ -714,7 +732,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await f.transitions.cardSucceeded(f.context, { ...request, paymentId: uuidv7() })).outcome).toBe('ignored');
     await f.drain(); await f.drain();
     const rows = await f.read(); expect(rows.payments).toHaveLength(2); expect(rows.refunds).toHaveLength(1);
-    expect(rows.refunds[0]).toMatchObject({ status: 'succeeded', amountCents: 10000, reason: 'duplicate_payment' });
+    expect(rows.refunds[0]).toMatchObject({ status: 'succeeded', amountCents: 10000, reason: 'duplicate_payment', duplicateReservedAt: f.clock.now() });
     expect(rows.invoice).toEqual(paidBefore);
     expect(f.email.messages.filter(m => m.to === 'staff@example.invalid')).toHaveLength(1);
     expect(f.email.messages.filter(m => m.to === 'payer@example.invalid')).toHaveLength(1);

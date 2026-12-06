@@ -26,9 +26,8 @@ describe('charge runner with PostgreSQL', () => {
     const bill = await invoice(f);
     const number = await db.forGym(f.gymId, tx => allocateInvoiceNumber(tx, f.gymId));
     const pastDue = await factory('invoices', f.gymId, { householdId: f.home.id, number, kind: 'cycle', status: 'past_due',
-      dueOn: '2028-02-01', periodStartsOn: '2028-02-01', periodEndsOn: '2028-03-01' });
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.dunning_started', targetType: 'invoice', targetId: pastDue.id,
-      occurredAt: new Date(f.clock.now().getTime() - 3 * 86400000), after: { retryDays: [3, 7] } });
+      dueOn: '2028-02-01', periodStartsOn: '2028-02-01', periodEndsOn: '2028-03-01',
+      dunningStartedAt: new Date(f.clock.now().getTime() - 3 * 86400000), dunningRetryDays: [3, 7] });
     const create = vi.spyOn(f.provider, 'createCharge');
     const members = createMembersService({ scope: db.forGym, clock: f.clock });
     await members.eraseMember({ gymId: f.gymId, actor: { kind: 'system' } }, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });

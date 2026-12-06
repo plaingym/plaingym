@@ -77,6 +77,9 @@ async function fixture(executeRetries = false) {
   }
   return { gymId, context, clock, service, settings, transitions, jobs, email, effects, retry, runner, provider, invoice, failure, drain, audits, server, patch, save };
 }
+/** An invoice whose dunning started before schedules were saved: a start time and no days, as the upgrade leaves it. */
+const legacyDunning = (f: Awaited<ReturnType<typeof fixture>>, invoiceId: string) => database.forGym(f.gymId, tx =>
+  tx.update(invoices).set({ dunningStartedAt: f.clock.now() }).where(eq(invoices.id, invoiceId)));
 
 describe('billing retry rules through real PostgreSQL and application composition', () => {
   it('registers the endpoint in the production contributions', () => {
@@ -149,6 +152,7 @@ describe('billing retry rules through real PostgreSQL and application compositio
   it('keeps legacy dunning without a schedule snapshot or queued jobs unchanged', async () => {
     const f = await fixture(), invoice = await f.invoice();
     await factory('auditEvents', f.gymId, { action: 'billing.invoice.dunning_started', targetType: 'invoice', targetId: invoice.id, after: { attemptId: uuidv7() } });
+    await legacyDunning(f, invoice.id);
     await f.save([1, 2]);
     await f.transitions.cardFailed(f.context, await f.failure(invoice.id)); await f.drain();
     expect(f.jobs.jobs.filter(job => job.status === 'queued')).toEqual([]);
@@ -162,7 +166,7 @@ describe('billing retry rules through real PostgreSQL and application compositio
     expect(f.email.messages).toHaveLength(1);
     expect(f.jobs.jobs).toHaveLength(1); expect(f.jobs.jobs[0]!.status).toBe('completed');
     expect(await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, invoice.id))))
-      .toMatchObject([{ status: 'past_due' }]);
+      .toMatchObject([{ status: 'past_due', dunningStartedAt: f.clock.now(), dunningRetryDays: [], retriesStoppedAt: null }]);
     expect((await f.audits()).find(row => row.action === 'billing.invoice.dunning_started')!.after).toMatchObject({ retryDays: [] });
     await f.save([3, 7]);
     await f.transitions.cardFailed(f.context, await f.failure(invoice.id, 2)); await f.drain();
@@ -198,8 +202,7 @@ describe('billing retry rules through real PostgreSQL and application compositio
   });
   it('executes legacy day 3/7 retries without saved days even when the current gym schedule differs', async () => {
     const f = await fixture(true), invoice = await f.invoice(); await f.save([2, 5]);
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.dunning_started', targetType: 'invoice', targetId: invoice.id,
-      after: { attemptId: uuidv7() }, occurredAt: f.clock.now() });
+    await legacyDunning(f, invoice.id);
     await database.forGym(f.gymId, async tx => {
       for (const retryDay of [3, 7]) await effect(tx, f.context, f.clock, { kind: 'retry', invoiceId: invoice.id, retryDay });
     });

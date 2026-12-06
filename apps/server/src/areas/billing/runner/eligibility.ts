@@ -8,8 +8,8 @@ import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
 import type { GymSettings } from '../../../core/interfaces/gym-settings.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { defaultRefusal } from '../payments.mutations.js';
-import { abandonedAttempt, recorded } from '../transitions/store.js';
-import { bankAttemptsExhausted, retriesStopped } from '../transitions/bank.js';
+import { abandonedAttempt } from '../transitions/store.js';
+import { bankAttemptsExhausted } from '../transitions/bank.js';
 export { assignmentInvoiceCondition, isAssignmentInvoice } from '../assignment-invoices.js';
 
 export type ChargeMode = 'automatic' | 'retry' | 'staff';
@@ -64,12 +64,12 @@ export async function eligibility(tx: Transaction, gym: GymSettings, clock: Cloc
 }
 /** The invoice's retry windows: each saved retry day at 09:00 gym time, counted from its first failure. None before one. */
 export async function retryDeadlines(tx: Transaction, gym: GymSettings, invoiceId: string) {
-  const anchor = await recorded(tx, 'billing.invoice.dunning_started', invoiceId);
-  if (!anchor || await recorded(tx, retriesStopped, invoiceId)) return [];
-  const firstDate = localDate(anchor.occurredAt, gym.timezone);
+  const [dunning] = await tx.select({ startedAt: invoices.dunningStartedAt, retryDays: invoices.dunningRetryDays,
+    stoppedAt: invoices.retriesStoppedAt }).from(invoices).where(eq(invoices.id, invoiceId));
+  if (!dunning?.startedAt || dunning.stoppedAt) return [];
+  const firstDate = localDate(dunning.startedAt, gym.timezone);
   // Legacy invoices have no saved days; an explicitly empty schedule must stay empty.
-  const saved = (anchor.after as { retryDays?: unknown } | null)?.retryDays;
-  const retryDays = billingRulesSchema.shape.retryDays.parse(saved === undefined ? [3, 7] : saved);
+  const retryDays = billingRulesSchema.shape.retryDays.parse(dunning.retryDays ?? [3, 7]);
   return retryDays.map(day => retryAt(firstDate, day, gym.timezone));
 }
 /** The first unused retry window; an abandoned create never consumes a window. Pending outcomes need reconciliation. */

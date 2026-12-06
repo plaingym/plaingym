@@ -291,8 +291,10 @@ day gives up on the attempt it reserved (`collection_changed` or `billing_disabl
 the card was removed or billing paused mid-charge, before or after the intent was
 created), the runner queues one more `billing.runner.retry` at 09:00 the next local
 day. It doesn't for an invoice that was paid, held for review or given a pay link
-meanwhile, nor for a retry that skipped before reserving anything. A retry's
-`billing.runner.reserved` audit names its callback's job, so only an attempt that job
+meanwhile, nor for a retry that skipped before reserving anything. Each attempt is
+inserted with the mode that reserved it (`reserved_mode`: `automatic`, `retry` or
+`staff`), and a retry's attempt also names its callback's job (`reserved_job_id`); the
+`billing.runner.reserved` audit beside it is history. So only an attempt that job
 reserved counts, never a concurrent staff charge's; a replay of a callback that failed
 after abandoning its charge (a settings read or lock error) skips before reserving and
 still finds it. The `billing.runner.retry_extended` audit allows one per invoice and
@@ -362,9 +364,10 @@ cancel/confirm serialization decides the outcome. Unknown results remain pending
 and block new attempts, including after the provider's idempotency window expires.
 A stale intent the sweep cancels unconfirmed is closed as `confirm_abandoned` (above).
 
-Retries read the anchor and saved `retryDays` from `billing.invoice.dunning_started`.
+Retries read the anchor and saved days from the invoice's `dunning_started_at` and
+`dunning_retry_days`; once `retries_stopped_at` is set the invoice has no retry windows.
 The gym chooses 0 to 4 increasing days from 1 to 28, defaulting to `[3, 7]`.
-Only legacy audits without saved days fall back to `[3, 7]`; an empty schedule
+Only legacy invoices without saved days (null) fall back to `[3, 7]`; an empty schedule
 never permits an automatic retry. Later settings edits do not change an invoice's windows.
 The invoice lock and the creation times of attempts that weren't abandoned (`create_abandoned`,
 `confirm_abandoned` or `test_cleared`) consume each retry window once. If

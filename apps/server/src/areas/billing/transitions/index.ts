@@ -16,7 +16,7 @@ import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../set
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
-import { accepted, audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, recorded, result, snapshot, terminal,
+import { accepted, audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, result, snapshot, terminal,
   type InvoiceRow } from './store.js';
 
 export interface TransitionOptions {
@@ -108,7 +108,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         const refundId = uuidv7();
         await tx.insert(refunds).values({ id: refundId, gymId: context.gymId, paymentId: request.paymentId,
           amountCents: request.amountCents, currency: request.currency, reason: 'duplicate_payment', createdAt: clock.now(),
-          taggedAt: clock.now() });
+          taggedAt: clock.now(), duplicateReservedAt: clock.now() });
         await audit(tx, context, clock, 'billing.refund.recorded', 'refund', refundId,
           { paymentId: request.paymentId, status: 'pending', amountCents: request.amountCents, currency: request.currency });
         await audit(tx, context, clock, 'billing.refund.duplicate_reserved', 'refund', refundId, { paymentId: request.paymentId });
@@ -392,7 +392,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     }
     if (bankCode === 'payment_method_unusable' && processorId) await revokeBankMethod(tx, context, clock, invoice, processorId);
     const stop = bankCode === 'payment_method_unusable' || bankCode === 'insufficient_funds' && await bankAttemptsExhausted(tx, invoice);
-    if (stop && !await recorded(tx, retriesStopped, invoice.id)) await audit(tx, context, clock, retriesStopped, 'invoice', invoice.id, { bankCode });
+    // `invoice` was read under its lock, so its dunning fields are current: each is set once.
+    if (stop && !invoice.retriesStoppedAt) {
+      await tx.update(invoices).set({ retriesStoppedAt: clock.now() }).where(eq(invoices.id, invoice.id));
+      await audit(tx, context, clock, retriesStopped, 'invoice', invoice.id, { bankCode });
+    }
     const source = { ...(attemptId ? { attemptId } : {}), ...(bankCode ? { bankCode } : {}),
       ...(checkoutFailureCode && !bankCode ? { checkoutBankFailure: true as const } : {}) };
     // A declined or action-needed staff charge of a saved method on a one-off, or automatic or retry charge of an open
@@ -400,14 +404,15 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     // and nothing retries. Cancelling an action-needed intent (before another charge or a cash or check payment) queues
     // no new notice, for one-off and recurring invoices alike: the payer already had the authentication notice for that
     // attempt, if any.
-    const staffCharge = !canceled && !recurring && !bankCode && !!attemptId && await staffReserved(tx, attemptId);
-    const assignmentCharge = !canceled && !recurring && !bankCode && !!attemptId && !staffCharge
-      && await runnerReserved(tx, attemptId) && await isAssignmentInvoice(tx, invoice.id);
+    const chargedBy = !canceled && !recurring && !bankCode && attemptId ? await reservedMode(tx, attemptId) : null;
+    const staffCharge = chargedBy === 'staff';
+    const assignmentCharge = (chargedBy === 'automatic' || chargedBy === 'retry') && await isAssignmentInvoice(tx, invoice.id);
     if (canceled !== 'action_needed' && (recurring || bankCode === 'payment_method_unusable' || staffCharge || assignmentCharge))
       await effect(tx, context, clock, { kind: 'dunning', invoiceId: invoice.id, ...source, ...(staffCharge ? { staffCharge: true as const } : {}),
         ...(assignmentCharge ? { assignmentCharge: true as const } : {}) });
-    if (recurring && !stop && !await recorded(tx, 'billing.invoice.dunning_started', invoice.id) && !await recorded(tx, retriesStopped, invoice.id)) {
+    if (recurring && !stop && !invoice.dunningStartedAt && !invoice.retriesStoppedAt) {
       const { retryDays } = await readBillingRules(tx, context.gymId);
+      await tx.update(invoices).set({ dunningStartedAt: clock.now(), dunningRetryDays: retryDays }).where(eq(invoices.id, invoice.id));
       await audit(tx, context, clock, 'billing.invoice.dunning_started', 'invoice', invoice.id, { ...source, retryDays });
       for (const day of retryDays) await effect(tx, context, clock, { kind: 'retry', invoiceId: invoice.id, retryDay: day });
     }
@@ -434,16 +439,10 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     processorRefund: (context, request) => published(context, service.processorRefund(context, request)),
   };
 }
-const attemptReserved = 'billing.runner.reserved'; // Written by the runner's reserve (runner/index.ts) in the reservation transaction.
-/** Whether staff charged this attempt (the runner's `mode: 'staff'`); an attempt with no reservation audit is not. */
-async function staffReserved(tx: Transaction, attemptId: string) {
-  const row = await recorded(tx, attemptReserved, attemptId);
-  return (row?.after as { mode?: unknown } | null | undefined)?.mode === 'staff';
-}
-/** Whether the runner charged this attempt on its own (`mode: 'automatic'` or `'retry'`); an attempt with no reservation audit is not. */
-async function runnerReserved(tx: Transaction, attemptId: string) {
-  const mode = ((await recorded(tx, attemptReserved, attemptId))?.after as { mode?: unknown } | null | undefined)?.mode;
-  return mode === 'automatic' || mode === 'retry';
+/** Who charged the attempt: `staff`, or the runner on its own (`automatic` or `retry`). The runner's reserve sets it; null without one. */
+async function reservedMode(tx: Transaction, attemptId: string) {
+  const [row] = await tx.select({ mode: paymentAttempts.reservedMode }).from(paymentAttempts).where(eq(paymentAttempts.id, attemptId));
+  return row?.mode ?? null;
 }
 function samePayment(row: PaymentRow, request: CardSuccess | ManualPayment, method: string) {
   return row.invoiceId === request.invoiceId && row.amountCents === request.amountCents && row.currency === request.currency

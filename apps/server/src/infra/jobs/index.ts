@@ -77,7 +77,6 @@ export class FakeJobs implements Jobs, JobRecovery {
   // Reserve staged recovery writes until commit or rollback. The owner can reset a staged acknowledgment.
   readonly #recoveryReservations = new Map<string, JobTransaction>();
   readonly #reservations = new Map<string, { transaction: JobTransaction; settled: Promise<void> }>();
-  #nextId = 0;
   constructor(readonly clock: Clock = systemClock, readonly perGymConcurrency = 1) {
     if (!Number.isSafeInteger(perGymConcurrency) || perGymConcurrency < 1) throw new Error('Invalid concurrency cap');
   }
@@ -147,7 +146,8 @@ export class FakeJobs implements Jobs, JobRecovery {
         if (this.#reservations.get(key) === reservation) this.#reservations.delete(key);
       });
     }
-    const id = `job_${++this.#nextId}`;
+    // A UUID, as the real queue's IDs are: callers store them in uuid columns.
+    const id = crypto.randomUUID();
     (pending?.jobs ?? this.#jobs).push({
       id,
       name,

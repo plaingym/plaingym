@@ -325,9 +325,8 @@ order as before); a request ID is stored as a `uuid`, so it no longer depends on
 
 Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing wrote or read them
 when it was added (later migrations below name the ones the app now uses: `stripe_event_recovery` in `0063`,
-`signed_link_sessions` in `0064` and `unsaved_payment_methods` in `0070`), and every existing row reads as before (each
-new column null, or false for
-`refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
+`signed_link_sessions` in `0064`, `unsaved_payment_methods` in `0070`, and fields in `0071` and `0073`), and every
+existing row reads as before (each new column null, or false for `refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
 
 * `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
   a started invoice means the original `[3, 7]`), `retries_stopped_at` and `first_refunded_at`.
@@ -479,6 +478,17 @@ audit row, each record taking its audit row's ID (as `id` and `restore_audit_id`
 `completed_at`. A restore writes its record in the same transaction as its audit row. The billing restore check's
 first attempt and the go-live rerun read the latest record by `completed_at` instead of searching audit rows; the
 check's other steps still read the `restore.completed` audit rows, which name the same restore.
+
+Migration `0073_dunning_fields.sql` changes data only, filling fields still null from the first matching audit row
+naming that row in the same gym; the audit rows stay unchanged.
+
+* `invoices.dunning_started_at` and `dunning_retry_days` come from `billing.invoice.dunning_started` (its time and
+  `after.retryDays`; null days when it saved none, and an empty list stays empty), and `retries_stopped_at` from
+  `billing.invoice.retries_stopped`. Billing now reads an invoice's retry schedule from these fields.
+* `payment_attempts.reserved_mode` and, for a retry, `reserved_job_id` come from `billing.runner.reserved`. Billing now
+  reads who charged an attempt from them.
+* `refunds.duplicate_reserved_at` comes from `billing.refund.duplicate_reserved`. New duplicate reservations set it;
+  the app still recognizes them by the audit row.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
