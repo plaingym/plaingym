@@ -112,8 +112,10 @@ node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/hous
 ```
 
 The check serves the built portal with API fixtures in headless Edge and opens
-the billing, waivers and household pages as a payer, and the waivers and
-household pages as an adult member, at 360 px and 1280 px, including the signing
-and edit dialogs, the phone menu and a failed recovery from a refused save. It
+the billing (with its class credits), waivers and household pages as a payer, and
+the billing, waivers and household pages as an adult member, at 360 px and
+1280 px, including the signing and edit dialogs, the phone menu, a failed
+recovery from a refused save, and a failed recovery with an open dialog and no
+save error, which must return the dialog's focus and scroll. It
 checks horizontal overflow, 44 px touch targets and axe A/AA, and saves
 screenshots under `coverage/portal/household-browser`.

@@ -44,6 +44,8 @@ const api = (path: string): unknown => {
   if (path === '/api/portal/members') return list(portalPeople(false));
   if (path === `/api/portal/members/${ids.adult}`) return { data: portalPeople(true)[2] };
   if (path.endsWith('/memberships')) return list([{ id: id(40), memberId: ids.child, planId: id(41), status: 'active', interval: 'monthly', startsOn: '2026-01-01', nextDueOn: '2026-11-01', trialEndsOn: null, commitmentEndsOn: null, revision: 1 }]);
+  // Kim's credits for the payer, Alex's own for the adult member.
+  if (path === '/api/portal/credits') return { data: [{ memberId: self ? ids.adult : ids.child, firstName: self ? 'Alex' : 'Kim', lastName: 'Rivera-Montgomery', balance: self ? 3 : 5, soonestExpiry: '2026-12-31T00:00:00.000Z' }] };
   if (path === '/api/portal/household/waivers/pending') return list([{ memberId: ids.child, template }, { memberId: ids.payer, template }, { memberId: id(11), template }]);
   if (path === '/api/portal/household/waivers') return list([signature]);
   if (path === '/api/portal/waivers/pending') return list([{ memberId: ids.adult, template }]);
@@ -84,6 +86,7 @@ try {
     role = 'payer';
     await page.goto(origin + '/portal/billing'); await expect(page.getByText('Invoice #1042')).toBeVisible();
     await page.getByRole('button', { name: 'Details' }).first().focus(); await page.keyboard.press('Enter'); await expect(page.getByText('Sales tax')).toBeVisible();
+    await expect(page.getByText('5 classes left')).toBeVisible(); await expect(page.getByText('Something went wrong')).toHaveCount(0);
     await check('billing-payer');
     for (const amount of [{ amountCents: 32, currency: 'USD' }, { amountCents: 1255, currency: 'KWD' }]) {
       manualInvoice = amount;
@@ -176,12 +179,50 @@ try {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await check('recovery-picker-notice');
     await page.unroute('**/api/portal/members/*'); await page.unroute('**/api/portal/households');
+    // A refetch that finds another household, with the household list failing, hides an open dialog that has no save error.
+    // It must come back with its own focus and scroll and no alert.
+    await page.goto(origin + '/portal/household');
+    await page.getByRole('button', { name: 'Edit details' }).first().click(); await expect(page.getByRole('dialog')).toBeVisible();
+    const field = page.getByLabel('First name', { exact: true }); await field.fill('Scrolled draft');
+    const body = page.locator('[data-dialog-body]');
+    await body.evaluate((element: HTMLElement) => { const filler = document.createElement('div'); filler.style.height = '2000px'; element.append(filler); element.scrollTop = 120; });
+    const keptScroll = await body.evaluate((element: HTMLElement) => element.scrollTop);
+    expect(keptScroll).toBeGreaterThan(0);
+    await field.focus();
+    let moved = false, armed = false; const held: Array<() => void> = [];
+    // Both the shell's and the page's context reads name another household while the check holds the household list.
+    await page.route('**/api/portal/context', async (route: FixtureRoute) => {
+      if (!armed || moved) return route.continue();
+      await route.fulfill({ json: { data: { role: 'payer', householdId: id(90), memberId: ids.payer }, householdId: id(90) } });
+    });
+    await page.route('**/api/portal/households', async (route: FixtureRoute) => {
+      if (!armed) return route.continue();
+      await new Promise<void>(resolve => { held.push(resolve); });
+      await route.fulfill({ status: 503, json: { error: { code: 'unavailable' } } });
+    });
+    armed = true;
+    // The page looks hidden and then visible again, as when a member returns to the tab, so the open reads are fetched again.
+    await page.evaluate(`for (const state of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { configurable: true, get() { return state; } }); document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); }`);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await expect(page.getByRole('dialog')).toBeHidden();
+    moved = true; for (const release of held) release();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    // The dialog shows the recovery's own failure, not a save error.
+    await expect(page.getByRole('dialog').getByText('We couldn\'t save.')).toHaveCount(0);
+    await expect(page.getByRole('dialog').getByText('Something went wrong', { exact: false })).toBeVisible();
+    await expect(field).toHaveValue('Scrolled draft');
+    await expect(field).toBeFocused();
+    expect(await body.evaluate((element: HTMLElement) => element.scrollTop)).toBe(keptScroll);
+    await check('recovery-dialog-notice');
+    await page.unroute('**/api/portal/context'); await page.unroute('**/api/portal/households');
     role = 'member';
     await page.goto(origin + '/portal/household'); await expect(page.getByRole('heading', { name: 'My profile' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(0);
     await expect(page.getByLabel('Choose a photo', { exact: true })).toBeVisible(); await check('household-member');
     await page.goto(origin + '/portal/waivers'); await expect(page.getByRole('button', { name: 'Review and sign' })).toBeVisible(); await check('waivers-member');
     // An adult member has Billing too, for their own class credits.
+    await page.goto(origin + '/portal/billing'); await expect(page.getByText('3 classes left')).toBeVisible();
+    await expect(page.getByText('Something went wrong')).toHaveCount(0); await check('billing-member');
     if (width === 360) { await page.getByRole('button', { name: 'Menu' }).click(); await expect(page.getByRole('link', { name: 'Billing' })).toBeVisible(); await check('menu-member'); }
   }
   if (errors.length) throw new Error(errors.join('\n'));
