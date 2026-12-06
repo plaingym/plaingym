@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, isNull, or } from 'drizzle-orm';
-import { auditEvents, forGym, households, invoices, paymentAttempts, paymentMethods, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, forGym, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, payments, refunds, uuidv7,
+  type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
@@ -158,11 +159,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (isTerminal && !row) {
           const [payment] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.paymentIntentId, request.paymentIntentId));
           if (payment) return result('ignored', invoice);
-          const after = { paymentIntentId: request.paymentIntentId, stripeTestSwitchId: await latestTestSwitchId(tx, context.gymId) };
-          const [previous] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-            eq(auditEvents.targetType, 'invoice'), eq(auditEvents.targetId, invoice.id), eq(auditEvents.action, invoiceLateProcessing),
-            eq(auditEvents.after, after))).limit(1);
-          if (!previous) await audit(tx, context, clock, invoiceLateProcessing, 'invoice', invoice.id, after);
+          // Once per invoice, intent and Stripe generation; its audit goes with the first.
+          const late = { paymentIntentId: request.paymentIntentId, stripeTestSwitchId: await latestTestSwitchId(tx, context.gymId) };
+          const [inserted] = await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
+            kind: 'late', ...late, recordedAt: clock.now() }).onConflictDoNothing().returning({ id: invoicePaymentIntents.id });
+          if (inserted) await audit(tx, context, clock, invoiceLateProcessing, 'invoice', invoice.id, late);
           return result('ignored', invoice);
         }
         const history = isTerminal ? [] : await processingIntents(tx, invoice.id);
@@ -181,8 +182,10 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (isTerminal) return result('ignored', invoice);
         const next = { ...invoice, status: 'processing' };
         await tx.update(invoices).set({ status: next.status }).where(eq(invoices.id, invoice.id));
-        await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id,
-          { ...snapshot(next), paymentIntentId: request.paymentIntentId, sequence: history.length + 1 }, snapshot(invoice));
+        const started = { paymentIntentId: request.paymentIntentId, sequence: history.length + 1 };
+        await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
+          kind: 'processing', ...started, recordedAt: clock.now() });
+        await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id, { ...snapshot(next), ...started }, snapshot(invoice));
         return result('applied', next);
       });
     },

@@ -321,13 +321,15 @@ A saved bank account enters `processing` on confirmation. The runner ends the jo
 and skips further collection while the debit settles. A Canadian PAD confirm uses
 the saved mandate. Webhooks apply settlement and the hourly job retrieves the intent
 by ID after more than ten days in processing. For a processing invoice without an
-in-flight runner attempt, the hourly job uses the intent ID and time from the latest
-invoice processing audit. It records a payment when Stripe reports success and
+in-flight runner attempt, the hourly job uses the intent ID and time of the invoice's
+last `processing` row in `invoice_payment_intents`, by `sequence`. It records a payment
+when Stripe reports success and
 applies the processing-failure transition when Stripe reports a failure or
 cancellation. The invoice failure audit carries the normalized failure code.
 For `customer_mismatch`, `pending` or `attempt_resolved`, the sweep leaves the
-invoice unchanged, reports the intent as `checkout_debit` and writes one
-`billing.runner.checkout_debit_unresolved` audit per invoice, reason and intent. The
+invoice unchanged, reports the intent as `checkout_debit` and records one `review` row
+per invoice, reason and intent, with a
+`billing.runner.checkout_debit_unresolved` audit beside it. The
 hourly job completes for these findings and can check the intent again on its
 next run. An intent Stripe still reports as `processing` continues settling.
 Staff with billing access see the affected invoices in the dashboard's bank
@@ -339,13 +341,15 @@ that settled stays unrecorded by the sweep; the owner can record it after checki
 (`record-flagged-debit`, `payments.README.md`), which pays the invoice.
 
 When a Checkout debit starts processing on an already closed invoice, the
-transition records the intent in `billing.invoice.late_processing`. After ten
+transition records the intent as a `late` row in `invoice_payment_intents`, once per
+invoice, intent and latest switch from Stripe test mode to live, with a
+`billing.invoice.late_processing` audit beside it. After ten
 days the hourly job reads it by ID. If it settled, the invoice retains its
 state and the transition records the duplicate payment and reserves its refund.
-If Stripe reports a failure, the sweep records one
+If Stripe reports a failure, the sweep resolves the intent's `late` rows and records one
 `billing.invoice.late_processing_resolved` audit per invoice and intent under
 the invoice lock. Future sweeps skip that intent. The sweep also skips recorded
-payments and late processing audits from cleared Stripe test mode. It continues
+payments and late rows from cleared Stripe test mode. It continues
 reading processing intents and settled intents with a customer mismatch.
 
 Insufficient funds permits up to three failed bank attempts on the invoice;

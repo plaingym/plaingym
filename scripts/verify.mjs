@@ -20,6 +20,7 @@ const isDocsTest = (file) => /\.docs\.test\.ts$/.test(file);
 const sourceScanningTests = [
   'apps/server/src/areas/billing/webhooks/inbox-recovery.source.test.ts',
   'apps/server/src/areas/billing/customers.scan.test.ts',
+  'apps/server/src/areas/billing/runner/payment-intents.scan.test.ts',
   'apps/server/src/areas/billing/stripe-state.scan.test.ts',
   'apps/server/src/areas/billing/transitions/effects.audit-reads.test.ts',
   'apps/server/src/areas/billing/transitions/payment-acceptance.scan.test.ts',

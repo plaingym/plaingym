@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 // eslint-disable-next-line database/system-tables -- One test holds a settings save open and reads backend PIDs to verify the failure waits for it.
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row the way a settings save does.
 import { auditEvents, gyms, households, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -87,7 +87,8 @@ async function fixture(kind: 'cycle' | 'one_off' = 'cycle', currency = 'CAD',
   const read = async () => db.forGym(gymId, async tx => ({
     invoice: (await tx.select().from(invoices).where(eq(invoices.id, invoice.id)))[0]!,
     payments: await tx.select().from(payments), refunds: await tx.select().from(refunds), attempts: await tx.select().from(paymentAttempts),
-    audits: await tx.select().from(auditEvents),
+    // In the order written: tests compare two reads, and PostgreSQL may change its plan between them.
+    audits: await tx.select().from(auditEvents).orderBy(asc(auditEvents.id)),
   }));
   const drain = async () => { await effects.publish(gymId); while (await jobs.runNext()) { /* all currently due work */ } };
   return { gymId, clock, context, household, member, membership, invoice, provider, attempt, options, transitions, settings,

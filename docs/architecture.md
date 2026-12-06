@@ -410,10 +410,10 @@ source of truth; Stripe is the processor. In outline:
   that settles stays unrecorded by the sweep; the owner can record it from the
   invoice after checking Stripe's payment, which the server reads again and
   records once, audited, only if it succeeded with the invoice's amount and currency.
-  The sweep also checks late processing audits on terminal invoices. A settled debit
-  on one of those invoices is recorded as a duplicate and reserved for refund
-  once the customer matches. A late debit Stripe reports as failed gets a
-  resolving audit that removes it from future sweeps.
+  The sweep also checks debits that began processing on terminal invoices. A settled
+  debit on one of those invoices is recorded as a duplicate and reserved for refund
+  once the customer matches. A late debit Stripe reports as failed is marked
+  resolved, with an audit, which removes it from future sweeps.
   A failed bank payment can be retried on the gym's schedule until three bank
   attempts have failed. An unusable bank account is revoked and its invoice's
   automatic retries stop. A saved method Stripe no longer has for the customer

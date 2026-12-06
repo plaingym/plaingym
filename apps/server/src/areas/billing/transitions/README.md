@@ -61,9 +61,10 @@ accepted, mints no links. A refused or suppressed dunning attempt revokes its li
 A worker that finds the key in flight leaves the sending worker's links alone.
 A link that may have been delivered stays usable and is never sent again.
 
-`paymentProcessing` records the intent on the invoice's processing audit and timestamps
+`paymentProcessing` records the intent in `invoice_payment_intents`, beside the invoice's
+processing audit, and timestamps
 its pending attempt when present. On a terminal invoice it updates and audits a matching
-pending attempt, or writes a late processing audit for an unrecorded Checkout
+pending attempt, or records (with its audit) a late row for an unrecorded Checkout
 intent without an attempt. The invoice keeps its terminal state. `cardSucceeded` records a settled debit as
 `bank_debit`. A cycle or assignment invoice returns to past due after a bank
 failure, and a past-due assignment invoice stays past due on a later card

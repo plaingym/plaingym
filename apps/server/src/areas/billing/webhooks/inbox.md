@@ -179,8 +179,8 @@ payment attempts and bank debits in `processing` for more than ten days,
 including those started in Checkout. It also reads, after ten days, a Checkout
 debit that started processing on an already paid or void invoice
 (`billing.invoice.late_processing`), and records a settled one as a duplicate
-payment with its refund reserved. A resolving audit removes a late debit Stripe
-reports as failed from later sweeps. The sweep resolves charge outcomes by
+payment with its refund reserved. A late debit Stripe reports as failed is marked
+resolved, and later sweeps skip it. The sweep resolves charge outcomes by
 PaymentIntent ID and abandons stale creates that never saved an ID. It does not scan
 action-needed attempts, Checkout sessions, refunds, disputes, SetupIntents or
 payment-method updates. The separate

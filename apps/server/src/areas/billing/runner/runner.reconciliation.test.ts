@@ -12,6 +12,7 @@ import { createRestoreCheckLease } from '../../health/restore.billing-lease.js';
 import { createPaymentService } from '../payments.js';
 import { useRunnerFixture, gate, type Fixture } from './runner.fixture.test-helper.js';
 import { stripeAuditFactory } from '../stripe-state.test-helper.js';
+import { stripeTestClearedAction } from '../stripe-writes.js';
 import { checkoutReviewAction, lateProcessingResolved } from './reconciliation.js';
 
 const { db, factory, fixture, invoice, checkout } = useRunnerFixture();
@@ -316,6 +317,73 @@ describe('bank debit reconciliation', () => {
     expect(find).toHaveBeenCalledTimes(2);
     expect(cancel).not.toHaveBeenCalled();
     expect((await f.read()).audits.filter(event => event.action === lateProcessingResolved)).toEqual([]);
+  });
+
+  it('reads only the last of several debits that began processing at the same instant', async () => {
+    const f = await fixture({ currency: 'USD' }), bill = await invoice(f);
+    for (const key of ['first', 'second']) {
+      const failed = await processingCheckout(f, bill, key);
+      f.provider.settleCharge(failed, 'insufficient_funds');
+      await f.transitions.processingFailed(actor(f), { invoiceId: bill.id, paymentIntentId: failed, code: 'insufficient_funds' });
+      // A late report of an intent that already left processing moves nothing.
+      expect((await f.transitions.paymentProcessing(actor(f), { invoiceId: bill.id, paymentIntentId: failed })).outcome).toBe('ignored');
+    }
+    const last = await processingCheckout(f, bill, 'third');
+    f.provider.settleCharge(last, 'succeeded');
+    const started = (await f.read()).audits.filter(event => event.action === 'billing.invoice.processing');
+    expect(started.map(event => (event.after as { sequence: number }).sequence).sort()).toEqual([1, 2, 3]);
+    expect(new Set(started.map(event => event.occurredAt.getTime())).size).toBe(1);
+    const find = vi.spyOn(f.provider, 'findCharge');
+    // Exactly ten days is not yet stale.
+    f.clock.advance(10 * day);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    f.clock.advance(1);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 1, issues: [] });
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    expect(find).toHaveBeenCalledExactlyOnceWith({ kind: 'charge', id: last }, { includeSuccessTime: true });
+    expect((await f.read()).payments).toMatchObject([{ paymentIntentId: last }]);
+  });
+
+  const switchToLive = (f: Fixture) => stripeAuditFactory(db.forGym)(f.gymId,
+    { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId, after: {}, occurredAt: f.clock.now() });
+
+  it('skips a late Checkout debit from before a Stripe switch and refunds one recorded after it once', async () => {
+    const { f, bill, paymentIntentId } = await startLateCheckout();
+    f.provider.settleCharge(paymentIntentId, 'succeeded');
+    f.clock.advance(11 * day);
+    const cleared = await switchToLive(f);
+    const find = vi.spyOn(f.provider, 'findCharge');
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    expect(find).not.toHaveBeenCalled();
+
+    for (let count = 0; count < 2; count++)
+      expect((await f.transitions.paymentProcessing(actor(f), { invoiceId: bill.id, paymentIntentId })).outcome).toBe('ignored');
+    const late = (await f.read()).audits.filter(event => event.action === 'billing.invoice.late_processing');
+    expect(late.map(event => (event.after as { stripeTestSwitchId: string | null }).stripeTestSwitchId))
+      .toEqual(expect.arrayContaining([null, cleared.id]));
+    expect(late).toHaveLength(2);
+    // The new record's own ten days count, not the skipped one's.
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    f.clock.advance(11 * day);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 1, issues: [] });
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    expect(find).toHaveBeenCalledExactlyOnceWith({ kind: 'charge', id: paymentIntentId }, { includeSuccessTime: true });
+    const rows = await f.read();
+    expect(rows.payments.filter(payment => payment.paymentIntentId === paymentIntentId)).toHaveLength(1);
+    expect(rows.refunds).toMatchObject([{ reason: 'duplicate_payment' }]);
+  });
+
+  it('never reads a late Checkout debit again once it resolved, even when it is recorded again after a switch', async () => {
+    const { f, bill, paymentIntentId } = await startLateCheckout();
+    f.provider.settleCharge(paymentIntentId, 'insufficient_funds');
+    f.clock.advance(11 * day);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 1, issues: [] });
+    await switchToLive(f);
+    await f.transitions.paymentProcessing(actor(f), { invoiceId: bill.id, paymentIntentId });
+    expect((await f.read()).audits.filter(event => event.action === 'billing.invoice.late_processing')).toHaveLength(2);
+    f.clock.advance(11 * day);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    expect((await f.read()).audits.filter(event => event.action === lateProcessingResolved)).toHaveLength(1);
   });
 });
 

@@ -325,7 +325,8 @@ order as before); a request ID is stored as a `uuid`, so it no longer depends on
 
 Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing wrote or read them
 when it was added (later migrations below name the ones the app now uses: `stripe_event_recovery` in `0063`,
-`signed_link_sessions` in `0064`, `unsaved_payment_methods` in `0070`, and fields in `0071` and `0073`), and every
+`signed_link_sessions` in `0064`, `unsaved_payment_methods` in `0070`, `gym_restores` in `0072`,
+`invoice_payment_intents` in `0075`, and fields in `0071` and `0073`), and every
 existing row reads as before (each new column null, or false for `refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
 
 * `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
@@ -503,6 +504,19 @@ time. Each invoice of the same gym and `after.disputeId` named by a `billing.inv
 record: `payment_id` from the newest such audit a switch didn't write (null when it names no payment of the same gym),
 and `test_closed_at` from the audit a switch wrote when it closed the dispute (`reason: 'stripe_test_cleared'`). Every
 stored ID is the audit row's own, so job payloads and rows that stored a switch ID still compare.
+
+Migration `0075_payment_intents_backfill.sql` is data only: it fills `invoice_payment_intents` (from `0059`), which
+billing now writes beside these audit rows and reads instead of them. Each row takes the ID and `occurred_at` of the
+first audit on its invoice that names its `after.paymentIntentId`.
+
+* `processing` rows come from `billing.invoice.processing`, with its `sequence`.
+* `late` rows come from `billing.invoice.late_processing`, one per `stripeTestSwitchId` (missing counts as null). The
+  intent's first `billing.invoice.late_processing_resolved` sets `resolved_at` and `resolved_code` on all of them.
+* `review` rows come from `billing.runner.checkout_debit_unresolved`, one per `reason`.
+
+An audit naming no intent or no invoice of its own gym is skipped, running it again changes nothing, and the audit rows
+stay unchanged. The dashboard's bank payment count still reads all four kinds of audit row, and the staff actions on a
+flagged debit the review ones.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

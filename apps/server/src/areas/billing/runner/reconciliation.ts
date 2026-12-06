@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, inArray, isNull, lt, lte, not, notExists, or } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- Extract two fields from the gym-scoped late processing audit to match its intent and Stripe generation.
-import { sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, not, notExists, or } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Self-join alias of invoice_payment_intents for a late intent's other Stripe generations; no raw SQL.
+import { alias } from 'drizzle-orm/pg-core';
 import { AppError, type Clock } from '@plaingym/shared';
-import { auditEvents, type forGym, gymRestores, households, invoices, paymentAttempts, payments, refunds, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { type forGym, gymRestores, households, invoicePaymentIntents as intents, invoices, paymentAttempts, payments, refunds, uuidv7,
+  writeAudit, type Transaction } from '@plaingym/db';
 import type { ChargeOutcome, CheckoutSession, PaymentObject, PaymentObjectReference, Payments } from '../../../infra/payments/index.js';
-import { invoiceLateProcessing, invoiceProcessing } from '../transitions/bank.js';
 import { applyChargeOutcome } from '../transitions/outcomes.js';
 import { knownRefundRelease, recordRefundProvenance, refundEffectSearch } from '../transitions/refunds.js';
 import { createAbandoned, lockInvoice, terminal, terminalInvoiceStatuses } from '../transitions/store.js';
@@ -95,39 +95,30 @@ async function staleProcessingCheckouts(tx: Transaction, before: Date): Promise<
   const inFlight = tx.select({ id: paymentAttempts.id }).from(paymentAttempts)
     .where(and(eq(paymentAttempts.gymId, invoices.gymId), eq(paymentAttempts.invoiceId, invoices.id),
       inArray(paymentAttempts.status, ['pending', 'processing'])));
-  const audits = await tx.select({ invoiceId: invoices.id, occurredAt: auditEvents.occurredAt, after: auditEvents.after })
-    .from(invoices).innerJoin(auditEvents, and(eq(auditEvents.gymId, invoices.gymId), eq(auditEvents.targetId, invoices.id),
-      eq(auditEvents.targetType, 'invoice'), eq(auditEvents.action, invoiceProcessing)))
-    .where(and(eq(invoices.status, 'processing'), notExists(inFlight)));
-  const latest = new Map<string, { paymentIntentId: string; sequence: number; occurredAt: Date }>();
-  for (const { invoiceId, occurredAt, after } of audits) {
-    const event = after as { paymentIntentId: string; sequence: number };
-    const previous = latest.get(invoiceId);
-    // The transition assigns a sequence under the invoice lock, even when timestamps tie.
-    if (!previous || event.sequence > previous.sequence)
-      latest.set(invoiceId, { ...event, occurredAt });
-  }
-  return [...latest].flatMap(([invoiceId, event]) => event.occurredAt < before
-    ? [{ invoiceId, paymentIntentId: event.paymentIntentId, late: false }] : []);
+  // The transition assigns a sequence under the invoice lock, so it orders an invoice's intents even when their times tie.
+  const history = await tx.select({ invoiceId: intents.invoiceId, paymentIntentId: intents.paymentIntentId, recordedAt: intents.recordedAt })
+    .from(invoices).innerJoin(intents, and(eq(intents.gymId, invoices.gymId), eq(intents.invoiceId, invoices.id),
+      eq(intents.kind, 'processing')))
+    .where(and(eq(invoices.status, 'processing'), notExists(inFlight))).orderBy(asc(intents.sequence));
+  const latest = new Map(history.map(row => [row.invoiceId, row]));
+  return [...latest.values()].flatMap(({ invoiceId, paymentIntentId, recordedAt }) => recordedAt < before
+    ? [{ invoiceId, paymentIntentId, late: false }] : []);
 }
 
 async function staleLateCheckouts(tx: Transaction, before: Date, switched: string | null): Promise<CheckoutDebit[]> {
-  const paymentIntentId = sql<string>`${auditEvents.after}->>'paymentIntentId'`;
-  const generation = sql<string>`${auditEvents.after}->>'stripeTestSwitchId'`;
   const paid = tx.select({ id: payments.id }).from(payments)
-    .where(and(eq(payments.gymId, invoices.gymId), eq(payments.paymentIntentId, paymentIntentId)));
-  const rows = await tx.select({ invoiceId: invoices.id, paymentIntentId }).from(invoices)
-    .innerJoin(auditEvents, and(eq(auditEvents.gymId, invoices.gymId), eq(auditEvents.targetId, invoices.id),
-      eq(auditEvents.targetType, 'invoice'), eq(auditEvents.action, invoiceLateProcessing)))
-    .where(and(inArray(invoices.status, terminalInvoiceStatuses), lt(auditEvents.occurredAt, before),
-      switched === null ? isNull(generation) : eq(generation, switched), notExists(paid)));
-  if (!rows.length) return [];
-  const invoiceIds = [...new Set(rows.map(row => row.invoiceId))];
-  const resolutions = await tx.select({ invoiceId: auditEvents.targetId, paymentIntentId }).from(auditEvents)
-    .where(and(eq(auditEvents.targetType, 'invoice'), eq(auditEvents.action, lateProcessingResolved),
-      inArray(auditEvents.targetId, invoiceIds)));
-  const resolved = new Set(resolutions.map(row => `${row.invoiceId}:${row.paymentIntentId}`));
-  return rows.filter(row => !resolved.has(`${row.invoiceId}:${row.paymentIntentId}`)).map(row => ({ ...row, late: true }));
+    .where(and(eq(payments.gymId, intents.gymId), eq(payments.paymentIntentId, intents.paymentIntentId)));
+  // An intent that failed stays resolved, also when it was recorded again after a switch.
+  const other = alias(intents, 'other_generation');
+  const resolved = tx.select({ id: other.id }).from(other).where(and(eq(other.gymId, intents.gymId),
+    eq(other.invoiceId, intents.invoiceId), eq(other.paymentIntentId, intents.paymentIntentId), eq(other.kind, 'late'),
+    isNotNull(other.resolvedAt)));
+  const rows = await tx.select({ invoiceId: intents.invoiceId, paymentIntentId: intents.paymentIntentId }).from(intents)
+    .innerJoin(invoices, and(eq(invoices.gymId, intents.gymId), eq(invoices.id, intents.invoiceId)))
+    .where(and(eq(intents.kind, 'late'), isNull(intents.resolvedAt), lt(intents.recordedAt, before),
+      switched === null ? isNull(intents.stripeTestSwitchId) : eq(intents.stripeTestSwitchId, switched),
+      inArray(invoices.status, terminalInvoiceStatuses), notExists(paid), notExists(resolved)));
+  return rows.map(row => ({ ...row, late: true }));
 }
 
 export function createReconciliation(options: Options) {
@@ -172,13 +163,10 @@ export function createReconciliation(options: Options) {
         || (checkout && invoice.id !== checkout.invoiceId)
         || (outcome.metadata.attemptId && outcome.metadata.attemptId !== attempt?.id)) return 'unresolved';
       const reportCheckout = async (reason: CheckoutReview) => {
-        // The invoice lock serializes the first audit for this intent, including two sweeps of the same invoice.
-        const previous = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-          eq(auditEvents.targetType, 'invoice'), eq(auditEvents.targetId, invoice.id), eq(auditEvents.action, checkoutReviewAction)));
-        if (!previous.some(event => {
-          const after = event.after as { reason?: CheckoutReview; paymentIntentId?: string } | null;
-          return after?.reason === reason && after.paymentIntentId === outcome.id;
-        })) await audit(tx, context, clock, checkoutReviewAction, 'invoice', invoice.id, { reason, paymentIntentId: outcome.id });
+        // One review per invoice, intent and reason, including two sweeps of the same invoice; its audit goes with the first.
+        const [recorded] = await tx.insert(intents).values({ id: uuidv7(), gymId, invoiceId: invoice.id, paymentIntentId: outcome.id,
+          kind: 'review', reviewReason: reason, recordedAt: clock.now() }).onConflictDoNothing().returning({ id: intents.id });
+        if (recorded) await audit(tx, context, clock, checkoutReviewAction, 'invoice', invoice.id, { reason, paymentIntentId: outcome.id });
         return reason;
       };
       if (checkout && !checkout.late && invoice.status !== 'processing' && outcome.status !== 'succeeded') return undefined;
@@ -188,11 +176,14 @@ export function createReconciliation(options: Options) {
         return reportCheckout('attempt_resolved');
       }
       if (checkout?.late && outcome.status === 'failed') {
-        const [resolved] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-          eq(auditEvents.targetType, 'invoice'), eq(auditEvents.targetId, invoice.id), eq(auditEvents.action, lateProcessingResolved),
-          eq(sql<string>`${auditEvents.after}->>'paymentIntentId'`, outcome.id))).limit(1);
-        if (!resolved) await audit(tx, context, clock, lateProcessingResolved, 'invoice', invoice.id,
-          { paymentIntentId: outcome.id, code: outcome.code });
+        // The invoice lock serializes the first resolution, including two sweeps that read the same failure.
+        const late = and(eq(intents.invoiceId, invoice.id), eq(intents.paymentIntentId, outcome.id), eq(intents.kind, 'late'));
+        const [resolved] = await tx.select({ id: intents.id }).from(intents).where(and(late, isNotNull(intents.resolvedAt))).limit(1);
+        if (!resolved) {
+          await tx.update(intents).set({ resolvedAt: clock.now(), resolvedCode: outcome.code }).where(late);
+          await audit(tx, context, clock, lateProcessingResolved, 'invoice', invoice.id,
+            { paymentIntentId: outcome.id, code: outcome.code });
+        }
         return undefined;
       }
       // Late success still needs its duplicate refund. Any other outcome on a terminal invoice only closes a still-unresolved

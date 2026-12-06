@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, households, paymentAttempts, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { households, invoicePaymentIntents, paymentAttempts, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { holdGymSettings, readGymSettings } from '../../settings/settings.js';
@@ -12,12 +12,15 @@ export const invoiceProcessing = 'billing.invoice.processing';
 export const invoiceLateProcessing = 'billing.invoice.late_processing';
 export const unsavedBankRevoked = 'billing.payment_method.unsaved_revoked';
 
-/** The invoice lock serializes the intent history, including Checkout payments without a runner attempt. */
+/**
+ * The intents that moved the invoice to processing, oldest first. The invoice lock serializes this history, including
+ * Checkout payments without a runner attempt.
+ */
 export async function processingIntents(tx: Transaction, invoiceId: string) {
-  const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-    eq(auditEvents.targetId, invoiceId), eq(auditEvents.action, invoiceProcessing)));
-  return rows.map(row => row.after as { paymentIntentId: string; sequence: number })
-    .sort((first, second) => first.sequence - second.sequence).map(event => event.paymentIntentId);
+  const rows = await tx.select({ paymentIntentId: invoicePaymentIntents.paymentIntentId }).from(invoicePaymentIntents)
+    .where(and(eq(invoicePaymentIntents.invoiceId, invoiceId), eq(invoicePaymentIntents.kind, 'processing')))
+    .orderBy(asc(invoicePaymentIntents.sequence));
+  return rows.map(row => row.paymentIntentId);
 }
 
 /** Three failed debits that reached the bank; an abandoned, cancelled-before-confirm or method_unusable attempt never did. */
