@@ -756,7 +756,13 @@ Details: `apps/server/src/infra/auth/README.md`.
   traffic sent from inside Cloudflare's network (for example a Worker opening its
   own connection to the server's address) can choose `CF-Connecting-IP`. That
   defeats per-address limits only: not authentication, and not the per-account
-  sign-in limit.
+  sign-in limit. An optional, off-by-default setting closes it for a self-hosted
+  install: with `CLOUDFLARE_ORIGIN_SECRET` set, Caddy answers 403 to every request
+  without the matching `X-Origin-Secret` header, which a rule in the owner's own
+  Cloudflare zone adds, removes the header before the app, and keeps it out of its
+  logs. It doesn't stop floods aimed at the server's address or anyone who learns the
+  value, and a wrong rule refuses every visitor (`cloudflare.md`, "Require a secret
+  header").
   Public intake routes name stable budgets for the PostgreSQL counter store;
   runtime startup enables it with `registerIntakeRateLimits`. These limits run
   before route body parsing and validation. Join, trial and drop-in budgets group

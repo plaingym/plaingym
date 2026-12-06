@@ -65,7 +65,7 @@ case "$last" in
     if [ -n "${ORIGIN_STATUS:-}" ]; then printf 'challenge page\n%s' "$ORIGIN_STATUS"
     elif [ "${WRONG_ORIGIN:-false}" = true ]; then printf 'another-server\n200'
     else printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n200'; fi ;;
-  */healthz) printf 'ok\n%s' "${HEALTH_STATUS:-200}" ;;
+  */healthz) echo healthz >> "$CALLS"; printf 'ok\n%s' "${HEALTH_STATUS:-200}" ;;
   *) exit 22 ;;
 esac
 MOCK
@@ -335,6 +335,10 @@ done
 # A DNS-only install carries its origin value and doesn't trust Cloudflare.
 grep -q '^PLAINGYM_ORIGIN_NONCE=.' "$root/.env"
 if grep -q TRUST_CLOUDFLARE "$root/.env"; then echo 'A DNS-only install trusts Cloudflare.' >&2; exit 1; fi
+# The secret header is only for a proxied hostname: a DNS-only one refuses it before any host change.
+expect_refusal --hostname gym.localhost --email owner@example.org --cloudflare-origin-secret
+grep -qF "only for a hostname behind Cloudflare's proxy" "$temporary/output"
+if grep -q CLOUDFLARE_ORIGIN_SECRET "$root/.env"; then echo 'A refused run wrote the origin secret.' >&2; exit 1; fi
 proxied="$temporary/proxied"
 install_proxied() { sh "$source_dir/install.sh" --directory "$proxied" --image plaingym:v0.0.0-local --image-archive "$temporary/image.tar" --hostname proxied.invalid --email owner@example.org > "$temporary/output" 2>&1; }
 : > "$CALLS"
@@ -345,6 +349,9 @@ if grep -q '^public lookup' "$CALLS"; then echo 'A Cloudflare address queried a 
 install_proxied
 grep -qx TRUST_CLOUDFLARE=true "$proxied/.env"
 grep -q 'setup#token=fixture' "$temporary/output"
+# The secret header stays off unless asked for; the installer only mentions it.
+if grep -q CLOUDFLARE_ORIGIN_SECRET "$proxied/.env"; then echo 'A proxied install turned on the origin secret by itself.' >&2; exit 1; fi
+grep -qF 'Optional: Caddy can refuse requests that do not come through your Cloudflare zone' "$temporary/output"
 # The origin check connects to the address public DNS gives, not whatever /etc/hosts says.
 grep -q '^origin .*--resolve proxied.invalid:443:104.16.1.1 ' "$CALLS"
 grep -qx 'ufw allow 80/tcp' "$CALLS"
@@ -380,6 +387,50 @@ install_proxied
 sed 's/^TRUST_CLOUDFLARE=true$/TRUST_CLOUDFLARE=false/' "$proxied/.env" > "$proxied/.env.next"; mv "$proxied/.env.next" "$proxied/.env"; chmod 0600 "$proxied/.env"
 install_proxied
 [ "$(grep -c '^TRUST_CLOUDFLARE=' "$proxied/.env")" -eq 1 ] && grep -qx TRUST_CLOUDFLARE=false "$proxied/.env"
+# --cloudflare-origin-secret: a new install writes a random value and prints the Cloudflare rule, never the value.
+# Until the rule adds the header, Caddy answers 403, and the installer stops at once and names the rule.
+fixed_value=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+install_secret() { sh "$source_dir/install.sh" --directory "$1" --image plaingym:v0.0.0-local --image-archive "$temporary/image.tar" --hostname proxied.invalid --email owner@example.org --cloudflare-origin-secret > "$temporary/output" 2>&1; }
+: > "$CALLS"
+if HEALTH_STATUS=403 install_secret "$temporary/secret"; then echo 'Installed past a refused health check.' >&2; exit 1; fi
+grep -qx "CLOUDFLARE_ORIGIN_SECRET=$fixed_value" "$temporary/secret/.env"
+grep -qF 'Request Header Transform Rule' "$temporary/output"
+grep -qF 'header name X-Origin-Secret' "$temporary/output"
+grep -qF 'was refused (HTTP 403)' "$temporary/output"
+grep -qF 'add or fix the Cloudflare rule above' "$temporary/output"
+[ "$(grep -cx healthz "$CALLS")" -eq 1 ]
+if grep -q "$fixed_value\|token=" "$temporary/output"; then echo 'Printed the origin secret or a setup link.' >&2; exit 1; fi
+grep -qx "ExecStart=/bin/sh $temporary/secret/update.sh --patch" "$SYSTEMD_UNIT_DIR/plaingym-update.service"
+# With the rule in place the same re-run finishes, keeps the value, and doesn't offer the setting again.
+install_secret "$temporary/secret"
+grep -q 'setup#token=fixture' "$temporary/output"
+[ "$(grep -c '^CLOUDFLARE_ORIGIN_SECRET=' "$temporary/secret/.env")" -eq 1 ]
+if grep -q "$fixed_value\|Optional: Caddy can refuse" "$temporary/output"; then echo 'Printed the origin secret, or offered it when set.' >&2; exit 1; fi
+# A re-run with the option adds the value to an install without one, and keeps an owner's own (two values) as it is.
+install_secret "$proxied"
+grep -qx "CLOUDFLARE_ORIGIN_SECRET=$fixed_value" "$proxied/.env"
+sed "s/^CLOUDFLARE_ORIGIN_SECRET=.*/CLOUDFLARE_ORIGIN_SECRET=old,new/" "$proxied/.env" > "$proxied/.env.next"; mv "$proxied/.env.next" "$proxied/.env"; chmod 0600 "$proxied/.env"
+install_secret "$proxied"
+[ "$(grep -c '^CLOUDFLARE_ORIGIN_SECRET=' "$proxied/.env")" -eq 1 ] && grep -qx CLOUDFLARE_ORIGIN_SECRET=old,new "$proxied/.env"
+# An install whose files predate the secret header refuses the option before any host change.
+grep -v CLOUDFLARE_ORIGIN_SECRET "$proxied/compose.yaml" > "$proxied/compose.yaml.old"; cp "$proxied/compose.yaml" "$proxied/compose.yaml.current"; mv "$proxied/compose.yaml.old" "$proxied/compose.yaml"
+: > "$CALLS"
+if install_secret "$proxied"; then echo 'Took the origin secret on files without support for it.' >&2; exit 1; fi
+grep -qF 'predate the secret header' "$temporary/output"
+grep -qF 'Nothing was changed' "$temporary/output"
+if grep -Eq '^(apt-get|ufw|systemctl|docker)' "$CALLS"; then echo 'Host changed before refusing old files.' >&2; exit 1; fi
+# Without the option, a value Caddy never receives is reported as unchecked, never as on.
+install_proxied
+grep -qF 'so Caddy checks nothing' "$temporary/output"
+if grep -qF 'CLOUDFLARE_ORIGIN_SECRET is set: Caddy refuses' "$temporary/output"; then echo 'Reported the origin secret as on without compose.yaml passing it.' >&2; exit 1; fi
+mv "$proxied/compose.yaml.current" "$proxied/compose.yaml"
+# The same refusal when only the Caddyfile predates it.
+grep -v CLOUDFLARE_ORIGIN_SECRET "$proxied/Caddyfile" > "$proxied/Caddyfile.old"; cp "$proxied/Caddyfile" "$proxied/Caddyfile.current"; mv "$proxied/Caddyfile.old" "$proxied/Caddyfile"
+: > "$CALLS"
+if install_secret "$proxied"; then echo 'Took the origin secret on a Caddyfile without support for it.' >&2; exit 1; fi
+grep -qF 'predate the secret header' "$temporary/output"
+if grep -Eq '^(apt-get|ufw|systemctl|docker)' "$CALLS"; then echo 'Host changed before refusing an old Caddyfile.' >&2; exit 1; fi
+mv "$proxied/Caddyfile.current" "$proxied/Caddyfile"
 # A proxied re-run of an install whose files predate Cloudflare support is refused before any host change.
 grep -v plaingym-origin "$proxied/Caddyfile" > "$proxied/Caddyfile.old"; cp "$proxied/Caddyfile" "$proxied/Caddyfile.current"; mv "$proxied/Caddyfile.old" "$proxied/Caddyfile"
 : > "$CALLS"
@@ -650,4 +701,4 @@ tar -xzOf "$archive" deploy/prerelease-signing.pem | cmp - "$temporary/released-
 if grep -q UPDATE_CHANNEL "$temporary/released/.env"; then echo 'A release bootstrap without --channel wrote a channel.' >&2; exit 1; fi
 [ ! -e "$temporary/released/prerelease-signing.pem" ]
 expect_bootstrap_refusal 'Use --channel stable or --channel nightly.' "$release/bootstrap.sh" --channel weekly
-echo 'PASS: input and DNS checks before host changes, convergent re-runs, refused mismatches, Cloudflare proxy detection and the origin check, verified bundles, verified releases, and update channels.'
+echo 'PASS: input and DNS checks before host changes, convergent re-runs, refused mismatches, Cloudflare proxy detection and the origin check, the optional origin secret, verified bundles, verified releases, and update channels.'

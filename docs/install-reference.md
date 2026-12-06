@@ -172,7 +172,9 @@ Run the following steps as root.
    `.env` so rate limits use each visitor's IP address. See the [Cloudflare proxy
    guide](cloudflare.md#set-it-up) for the DNS, TLS and rate-limiting settings; its
    installer step doesn't apply here, because you have just made that `.env` change
-   yourself.
+   yourself. Its optional secret header (`CLOUDFLARE_ORIGIN_SECRET`, off unless set)
+   has its own steps and risks there; leave it unset until the site works through the
+   proxy.
 3. Start the stack and print the setup link from `/opt/plaingym`.
 
    ```sh

@@ -9,7 +9,7 @@
 | [restoring.md](restoring.md) | Gym owners | Restore after losing a server: from the setup wizard or the command line, and what to check afterwards. |
 | [self-hosting.md](self-hosting.md) | Gym owners and operators | The overview: requirements, the setup wizard, Stripe, sign-in, backups, updates, day-to-day operation, rotating the encryption key. |
 | [install-reference.md](install-reference.md) | Operators | The installer's checks and steps, the DNS check, cloud-init, Docker Compose by hand, and the update timer on a hand-made install. |
-| [cloudflare.md](cloudflare.md) | Gym owners and operators | Putting the server behind Cloudflare's proxy: settings, the rate-limit rule, and what can go wrong. |
+| [cloudflare.md](cloudflare.md) | Gym owners and operators | Putting the server behind Cloudflare's proxy: settings, the rate-limit rule, the optional secret header, and what can go wrong. |
 | [update-reference.md](update-reference.md) | Operators | The updater's details: banner rules, kept images, host files, the signing key, rollback floors and forward recovery. |
 | [restore-reference.md](restore-reference.md) | Operators | Backup keys, payment reconciliation after a restore, every restore error, and resuming an interrupted restore. |
 | [versioning.md](versioning.md) | Owners and maintainers | Version meanings, compatibility, build identity, and preparing a signed release. |

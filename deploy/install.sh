@@ -12,6 +12,7 @@ repository=plaingym/plaingym
 local_image=false
 image_archive=
 channel=stable
+origin_secret=false
 ROOT=/opt/plaingym
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -26,7 +27,8 @@ while [ "$#" -gt 0 ]; do
       esac
       shift 2 ;;
     --local-image) local_image=true; shift ;;
-    *) fail 'Usage: install.sh --hostname DNS_NAME --email EMAIL --image IMAGE [--repository OWNER/REPO] [--channel stable|nightly] [--local-image | --image-archive FILE] [--directory /opt/plaingym]' ;;
+    --cloudflare-origin-secret) origin_secret=true; shift ;;
+    *) fail 'Usage: install.sh --hostname DNS_NAME --email EMAIL --image IMAGE [--repository OWNER/REPO] [--channel stable|nightly] [--cloudflare-origin-secret] [--local-image | --image-archive FILE] [--directory /opt/plaingym]' ;;
   esac
 done
 # The update channel (deploy/README.md, "Prereleases"): stable releases, or with --channel nightly also the nightly
@@ -103,6 +105,15 @@ if [ "$existing" = true ] && [ "$dns_proxied" = true ]; then
     fail "$hostname is behind Cloudflare's proxy, but this install's compose.yaml and Caddyfile predate support for it. Copy both from the current deployment files into $ROOT, then re-run. Nothing was changed."
   fi
 fi
+# --cloudflare-origin-secret (docs/cloudflare.md, "Require a secret header"): optional, and only behind the proxy, where
+# a rule in the Cloudflare zone adds the header Caddy then requires. A re-run keeps an existing value.
+if [ "$origin_secret" = true ]; then
+  [ "$dns_proxied" = true ] \
+    || fail "--cloudflare-origin-secret is only for a hostname behind Cloudflare's proxy (orange cloud), and $hostname isn't. Nothing was changed."
+  if [ "$existing" = true ] && { ! grep -q CLOUDFLARE_ORIGIN_SECRET "$ROOT/compose.yaml" || ! grep -q CLOUDFLARE_ORIGIN_SECRET "$ROOT/Caddyfile"; }; then
+    fail "This install's compose.yaml and Caddyfile predate the secret header. Copy both from the current deployment files into $ROOT, then re-run. Nothing was changed."
+  fi
+fi
 # add_env KEY VALUE: add a line to .env, rewriting it so a missing final newline can't merge two lines. env_install
 # takes the new file only when it kept every other line, and the added line, which comes last, must be whole.
 add_env() {
@@ -143,6 +154,7 @@ if [ "$existing" = false ]; then
     printf 'SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)"
     printf 'PLAINGYM_ORIGIN_NONCE=%s\n' "$(openssl rand -hex 16)"
     if [ "$dns_proxied" = true ]; then printf 'TRUST_CLOUDFLARE=true\n'; fi
+    if [ "$origin_secret" = true ]; then printf 'CLOUDFLARE_ORIGIN_SECRET=%s\n' "$(openssl rand -hex 32)"; fi
   } > "$ROOT/.env"
   chmod 0600 "$ROOT/.env"
   # Caddy/Postgres still pull normally. --local-image is for a maintainer-loaded build.
@@ -158,6 +170,7 @@ else
   # An empty value counts as missing: the added line comes last, which read_env and Compose use.
   if grep -q plaingym-origin "$ROOT/Caddyfile" && [ -z "$(read_env PLAINGYM_ORIGIN_NONCE)" ]; then add_env PLAINGYM_ORIGIN_NONCE "$(openssl rand -hex 16)"; fi
   if [ "$dns_proxied" = true ] && ! grep -q '^TRUST_CLOUDFLARE=' "$ROOT/.env"; then add_env TRUST_CLOUDFLARE true; fi
+  if [ "$origin_secret" = true ] && [ -z "$(read_env CLOUDFLARE_ORIGIN_SECRET)" ]; then add_env CLOUDFLARE_ORIGIN_SECRET "$(openssl rand -hex 32)"; fi
 fi
 # The public key update.sh --patch checks release manifests with. A bundle without one leaves automatic updates
 # skipping each night with "no release signing key" until the deployment files are updated.
@@ -204,20 +217,46 @@ case "$public" in *:*) pinned="$hostname:443:[$public]" ;; *) pinned="$hostname:
 public_get() { curl --silent --connect-timeout 5 --max-time 10 --resolve "$pinned" --write-out '\n%{http_code}' "https://$hostname$1" || true; }
 # explain STATUS: why a public request failed, for the owner.
 explain() {
+  if [ "${origin_secret_on:-false}" = true ] && [ "$1" = 403 ]; then
+    printf 'With CLOUDFLARE_ORIGIN_SECRET set, Caddy answers 403 to a request without the matching X-Origin-Secret header: add or fix the Cloudflare rule above (its value must be one of CLOUDFLARE_ORIGIN_SECRET'"'"'s), keep the record proxied (orange cloud), and re-run the installer with the same options. A Cloudflare security setting (Bot Fight Mode, Under Attack mode, a WAF rule) can also answer 403; see docs/cloudflare.md.'
+    return
+  fi
   case "$1" in
     000|'') printf 'Nothing answered over HTTPS. Check DNS, ports 80/443, the certificate (sudo docker compose logs caddy in %s) and, behind Cloudflare, that SSL/TLS is Full (strict).' "$ROOT" ;;
     3??) printf 'It answered with a redirect (HTTP %s). Behind Cloudflare, use SSL/TLS Full (strict), not Flexible, and check redirect rules.' "$1" ;;
     *) printf 'It answered HTTP %s. If Cloudflare challenges or blocks it (Bot Fight Mode, Under Attack mode, a WAF or rate-limiting rule), allow /healthz and /.well-known/plaingym-origin and re-run the installer with the same options.' "$1" ;;
   esac
 }
+# With CLOUDFLARE_ORIGIN_SECRET set, Caddy refuses every request without the header a Cloudflare rule adds, so the
+# public checks below pass only through that rule: they are the owner's test of it. The value stays in .env.
+origin_secret_on=false
+if [ -n "$(read_env CLOUDFLARE_ORIGIN_SECRET)" ]; then
+  # Caddy reads the setting only through compose.yaml, and checks it only with the Caddyfile's matcher.
+  if grep -q CLOUDFLARE_ORIGIN_SECRET "$ROOT/compose.yaml" && grep -q CLOUDFLARE_ORIGIN_SECRET "$ROOT/Caddyfile"; then
+    origin_secret_on=true
+    printf 'CLOUDFLARE_ORIGIN_SECRET is set: Caddy refuses (HTTP 403) every request without the X-Origin-Secret header, staff included.\n'
+    printf 'In Cloudflare, under Rules > Overview, select Create rule > Request Header Transform Rule. Match the hostname %s\n' "$hostname"
+    printf '(or all incoming requests), choose Set static, header name X-Origin-Secret, and as its value CLOUDFLARE_ORIGIN_SECRET\n'
+    printf '(one of the two while changing it; show it with: sudo grep ^CLOUDFLARE_ORIGIN_SECRET= %s/.env), then Deploy.\n' "$ROOT"
+    printf 'To turn the check off, see docs/cloudflare.md, "Require a secret header".\n'
+  else
+    printf 'CLOUDFLARE_ORIGIN_SECRET is set in .env, but this install'"'"'s compose.yaml or Caddyfile predates it, so Caddy checks nothing. Copy both from the current deployment files into %s, then re-run.\n' "$ROOT"
+  fi
+fi
 # A valid public certificate is part of success; never use curl -k.
 attempt=0
 until health=$(public_get /healthz | tail -n 1) && [ "$health" = 200 ]; do
+  if [ "$origin_secret_on" = true ] && [ "$health" = 403 ]; then
+    fail "Containers are running and the update timer is installed, but https://$hostname/healthz was refused (HTTP 403). $(explain 403)"
+  fi
   attempt=$((attempt + 1))
   [ "$attempt" -lt 24 ] || fail "Containers are running and the update timer is installed, but https://$hostname/healthz failed. $(explain "$health")"
   sleep 5
 done
 printf 'PlainGym is running: https://%s/healthz\nInstallation: %s\n' "$hostname" "$ROOT"
+if [ "$dns_proxied" = true ] && [ "$origin_secret_on" = false ]; then
+  printf 'Optional: Caddy can refuse requests that do not come through your Cloudflare zone, using a secret header a Cloudflare rule adds. A mistake in it locks every visitor out, so read docs/cloudflare.md, "Require a secret header", before re-running the installer with --cloudflare-origin-secret.\n'
+fi
 if [ "$channel" = nightly ]; then
   printf 'This install follows nightly prereleases (UPDATE_CHANNEL=nightly), which are not for a gym'"'"'s live data. Each night it installs a newer one that leaves the database as it is (plaingym-update.timer); owners can turn this off in Settings → Updates.\n'
 else

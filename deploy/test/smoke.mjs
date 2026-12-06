@@ -60,7 +60,11 @@ try {
   const cuts = requestCuts('demo/Caddyfile');
   assert.equal(cuts.length, 2, 'the demo log cuts the address and the setup token header');
   assert.deepEqual(requestCuts('demo/Caddyfile.local.conf'), cuts, 'the local demo log cuts requests alike');
-  assert.deepEqual(requestCuts('Caddyfile'), [...cuts, ...cuts], 'the error log and the access log cut requests alike');
+  // The origin secret header exists only in this Caddyfile, and both of its logs drop it.
+  const originCut = 'request>headers>X-Origin-Secret delete';
+  assert.deepEqual(requestCuts('Caddyfile').filter((line) => line !== originCut), [...cuts, ...cuts],
+    'the error log and the access log cut requests alike');
+  assert.equal(requestCuts('Caddyfile').filter((line) => line === originCut).length, 2, 'both logs drop the origin secret header');
   assert.equal(docker(['run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, '/app/cloudflare-ranges.txt']),
     readFileSync(join(root, 'cloudflare-ranges.txt'), 'utf8'), 'the app image packages the canonical proxy list');
   if (process.env.SMOKE_MIGRATE_IMAGE) {
@@ -376,6 +380,60 @@ try {
   const accessLog = JSON.stringify([...entries.values()]);
   for (const [name, value] of Object.entries(secrets)) assert.ok(!accessLog.includes(value), `the access log must not hold ${name}`);
   await checkUnanswered(loggedPorts, true);
+  // The optional origin secret. Off (as so far), a request carrying the header anyway is served as before.
+  assert.equal((await get(https, loggedPorts.https, ca, '/healthz', 'application/json', undefined,
+    { 'x-origin-secret': secret(16) })).status, 200, 'with the origin secret off, the header changes nothing');
+  // On, with two values while changing it (spaces around the comma are ignored): only a request carrying one of them
+  // passes, the app's own health check doesn't go through Caddy, and neither Caddy log keeps a value.
+  const origin = { current: secret(32), next: secret(32), wrong: secret(32) };
+  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'caddy'],
+    { env: { ...env, CADDY_ACCESS_LOG: 'stderr', CLOUDFLARE_ORIGIN_SECRET: `${origin.current}, ${origin.next}` } });
+  const guarded = publishedPorts();
+  const originGet = (protocol, port, path, value, agent) => get(protocol, port, ca, path, 'application/json', undefined,
+    { 'user-agent': agent, ...(value === undefined ? {} : { 'x-origin-secret': value }) });
+  const guardedBy = Date.now() + 60_000;
+  while ((await originGet(https, guarded.https, '/healthz', origin.current, 'origin-wait').catch(() => undefined))?.status !== 200) {
+    assert.ok(Date.now() < guardedBy, 'Caddy must serve again with the origin secret on');
+    await pause();
+  }
+  const originCases = [
+    [origin.current, 200], [origin.next, 200], [undefined, 403], [origin.wrong, 403], ['', 403],
+    [`${origin.current},${origin.next}`, 403], [origin.current.slice(1), 403],
+  ];
+  const originAgents = [];
+  for (const [index, [value, expected]] of originCases.entries()) {
+    for (const path of ['/healthz', '/.well-known/plaingym-origin']) {
+      const agent = `origin-${index}-${originAgents.length}`;
+      assert.equal((await originGet(https, guarded.https, path, value, agent)).status, expected,
+        `origin secret case ${index} on ${path}`);
+      originAgents.push(agent);
+    }
+  }
+  // Plain HTTP still only redirects (certificate challenges are answered before any route).
+  assert.equal((await originGet(http, guarded.http, '/healthz', undefined, 'origin-http')).status, 308);
+  compose(['exec', '-T', 'app', 'node', '/app/deploy/healthcheck.mjs']);
+  assert.equal(docker(['inspect', '--format', '{{.State.Health.Status}}', compose(['ps', '-q', 'app']).trim()]).trim(), 'healthy',
+    'the app container stays healthy with the origin secret on');
+  // A request that passes the check while the app is down reaches Caddy's error log; one that fails it doesn't.
+  compose(['stop', 'app']);
+  assert.equal((await originGet(https, guarded.https, '/healthz', origin.current, 'origin-down')).status, 502);
+  assert.equal((await originGet(https, guarded.https, '/healthz', origin.wrong, 'origin-down-refused')).status, 403);
+  const originLoggedBy = Date.now() + 30_000;
+  let originLines;
+  for (;;) {
+    originLines = caddyLines();
+    const agents = new Set(jsonEntries(originLines).map((entry) => entry.request?.headers?.['User-Agent']?.[0]));
+    if ([...originAgents, 'origin-down', 'origin-down-refused'].every((agent) => agents.has(agent))
+      && jsonEntries(originLines).some((entry) => entry.logger?.startsWith('http.log.error')
+        && entry.request?.headers?.['User-Agent']?.[0] === 'origin-down')) break;
+    assert.ok(Date.now() < originLoggedBy, 'every origin secret request must reach the access log, and the 502 the error log');
+    await pause();
+  }
+  const originSent = { ...origin, truncated: origin.current.slice(1) };
+  const originLeaks = originLines.flatMap((line) => Object.entries(originSent).filter(([, value]) => line.includes(value))
+    .map(([name]) => `${name} in ${line}`));
+  assert.equal(originLeaks.length, 0, `no Caddy log line may hold an origin secret value:\n${originLeaks.join('\n')}`);
+  compose(['up', '-d', '--wait', '--wait-timeout', '90', '--no-deps', 'app']);
   // Rollback availability is read-only and must terminate with Postgres down, including pool startup/cleanup.
   compose(['stop', 'postgres']);
   const checkStarted = Date.now();
@@ -386,7 +444,7 @@ try {
   assert.equal(snapshotCheck.status, 1, snapshotCheck.stderr);
   assert.ok(Date.now() - checkStarted < 40_000, 'snapshot-check must stop within its deadline with Postgres down');
   assert.match(snapshotCheck.stderr, /Snapshot availability check timed out|Maintenance command failed/);
-  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry, access log redaction, error log redaction.');
+  console.log('PASS: HTTPS, redirect, roles, boot migrations, forced RLS, image assets, first-boot shell and pack catalog, source link, gym-app CLI, hardening, memory caps, restart, job retry, access log redaction, error log redaction, origin secret header.');
 } catch (error) {
   try { console.error(compose(['logs', '--no-color', '--tail', '30', 'app'])); }
   catch { /* Preserve the original failure if diagnostics are unavailable. */ }

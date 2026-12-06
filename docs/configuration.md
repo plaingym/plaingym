@@ -299,6 +299,7 @@ image updates preserve their local Compose configuration.
 | `POSTGRES_MEMORY_LIMIT` | `384m` | The PostgreSQL container's memory limit. |
 | `CADDY_MEMORY_LIMIT` | `128m` | The Caddy container's memory limit. |
 | `CADDY_ACCESS_LOG` | `discard` | `stderr` turns on Caddy's access log (`deploy/README.md`, "Access log"). |
+| `CLOUDFLARE_ORIGIN_SECRET` | unset (off) | Behind Cloudflare's proxy only, optional: Caddy answers 403 to every request whose `X-Origin-Secret` header doesn't match this value (or one of two, separated by a comma, while changing it), then removes the header before the app sees it; Caddy's logs never keep it. Unset or empty checks nothing. A mistake here or in Cloudflare locks every visitor out: read [Require a secret header](cloudflare.md#require-a-secret-header-optional) first. `install.sh --cloudflare-origin-secret` writes it. |
 
 ## Automatic patch updates
 

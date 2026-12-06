@@ -11,6 +11,7 @@
 			fields {
 				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
 				request>headers>X-Setup-Token delete
+				request>headers>X-Origin-Secret delete
 			}
 		}
 	}
@@ -19,9 +20,9 @@
 	encode zstd gzip
 	# Access log: off unless CADDY_ACCESS_LOG=stderr (see "Access log" in deploy/README.md). The filter drops every query
 	# string, the token in a signed-link, display link or private lesson cancel link path, a round timer's key in its
-	# public or display link path, a leaderboard photo's reference, a demo creation ticket and the setup token header
-	# (Caddy itself masks Cookie and Authorization). The redirect from plain HTTP is logged too, and its Location header
-	# repeats the address, so that header gets the same cuts.
+	# public or display link path, a leaderboard photo's reference, a demo creation ticket, the setup token header and
+	# the origin secret header (Caddy itself masks Cookie and Authorization). The redirect from plain HTTP is logged too,
+	# and its Location header repeats the address, so that header gets the same cuts.
 	log {
 		output {$CADDY_ACCESS_LOG:discard}
 		format filter {
@@ -30,11 +31,21 @@
 				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
 				resp_headers>Location regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
 				request>headers>X-Setup-Token delete
+				request>headers>X-Origin-Secret delete
 			}
 		}
 	}
-	# A random value per install: the installer fetches it through the hostname, so through any proxy in front, and
-	# prints the private setup link only when it comes back, proving the name reaches this server. Not a secret.
-	respond /.well-known/plaingym-origin "{$PLAINGYM_ORIGIN_NONCE}" 200
-	reverse_proxy app:3000
+	# Optional, behind Cloudflare's proxy only: with CLOUDFLARE_ORIGIN_SECRET set (one value, or two separated by a
+	# comma while changing it), every request must carry the X-Origin-Secret header with one of them, which a rule in
+	# the Cloudflare zone adds; any other request gets 403. Empty or unset, nothing is checked. See docs/cloudflare.md.
+	@origin_refused expression `{env.CLOUDFLARE_ORIGIN_SECRET}.trim() != "" && !{env.CLOUDFLARE_ORIGIN_SECRET}.split(",").exists(s, s.trim() != "" && s.trim() == {http.request.header.X-Origin-Secret})`
+	# In this order: the check, then the header is removed, so the app never sees it.
+	route {
+		respond @origin_refused 403
+		request_header -X-Origin-Secret
+		# A random value per install: the installer fetches it through the hostname, so through any proxy in front, and
+		# prints the private setup link only when it comes back, proving the name reaches this server. Not a secret.
+		respond /.well-known/plaingym-origin "{$PLAINGYM_ORIGIN_NONCE}" 200
+		reverse_proxy app:3000
+	}
 }

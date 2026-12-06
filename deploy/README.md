@@ -307,6 +307,23 @@ installed (update timer included) but the link is withheld. An install whose
 changing anything. The owner's steps (SSL/TLS mode, the rate-limiting rule, fixing a
 withheld link, proxying after installing) are on
 [../docs/cloudflare.md](../docs/cloudflare.md).
+
+Behind the proxy, and only when asked, the installer turns on a secret header:
+`install.sh --cloudflare-origin-secret` (refused for a DNS-only hostname) writes a
+random `CLOUDFLARE_ORIGIN_SECRET` to `.env`, or keeps the one already there. With
+it set, the site's `route` in the `Caddyfile` answers 403 to every request whose
+`X-Origin-Secret` header isn't that value (or one of two, separated by a comma),
+then removes the header before proxying to the app; both Caddy logs drop it. The
+app container's health check calls the app directly, so it never meets the check;
+certificate challenges and the plain-HTTP redirect don't either. The installer
+prints the Cloudflare rule that adds the header (never the value) and, since its
+public checks go through Cloudflare, stops with an explanation if they get 403.
+Without the option it only mentions it for a proxied hostname. An install whose
+`compose.yaml` and `Caddyfile` predate the setting refuses the option until both
+are copied from the current deployment files; a re-run without it says that a value
+set in `.env` is checked by nothing. The owner's steps, the risks and how
+to turn it off are on
+[../docs/cloudflare.md](../docs/cloudflare.md#require-a-secret-header-optional).
 When the published ranges change, `node scripts/cloudflare-ranges.mjs` rewrites
 the single canonical `cloudflare-ranges.txt`; the server build packages that same
 file beside `server.mjs`, where the app reads it. Use deployment files and an image
@@ -498,8 +515,9 @@ Each request then adds one JSON line to `sudo docker compose logs caddy`, in
 the same rotating container log: time, client address, method, host, path,
 status, response size, duration and the request headers (such as the user
 agent). It records no query string and no request body, Caddy masks the
-`Cookie` and `Authorization` headers as `REDACTED`, the setup token header is
-removed, and these are cut from the path: a signed link's token (`/l/<token>`),
+`Cookie` and `Authorization` headers as `REDACTED`, the setup token header and
+the origin secret header (`X-Origin-Secret`, see "Install") are removed, and
+these are cut from the path: a signed link's token (`/l/<token>`),
 the gym's display link token (`/display/<token>`), a round timer's key
 (`/timer/<key>`, and `/display/<token>/timers/<key>` under the display link), a
 leaderboard photo's reference (`/display/<token>/leaderboard/photos/<reference>`),
@@ -519,8 +537,8 @@ request headers. A warning about a response that broke off carries the request
 too. The `log default` block in the `Caddyfile` cuts the address in those lines
 as in the access log (no query string, no signed link token, display link token,
 round timer key, leaderboard photo reference, private lesson cancel link token or
-demo creation ticket) and removes the setup token header; Caddy masks `Cookie`
-and `Authorization` there too.
+demo creation ticket) and removes the setup token and origin secret headers;
+Caddy masks `Cookie` and `Authorization` there too.
 
 **Existing installs:** updates don't replace an install's `Caddyfile`. Merge the
 `log default` block and the site's `log` block from the new release's
