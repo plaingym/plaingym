@@ -76,7 +76,15 @@ export const householdMemberSchema = z.strictObject({
   createdAt: instantSchema,
 });
 /** Normal staff rosters exclude medical notes, including for front-desk staff. */
-export const memberSchema = householdMemberSchema.extend({ emailDeliverable: z.boolean() });
+export const memberSchema = householdMemberSchema.extend({
+  emailDeliverable: z.boolean(),
+  /**
+   * The language the member's lead chose on a public form, which their notices use while they have none saved, also
+   * filled while one is saved. Read-only; only the single-member read fills it (null: no such form, it chose none, or the
+   * member is erased), other reads leave it out.
+   */
+  leadLanguage: storedLanguageSchema.nullable().optional(),
+});
 export const memberMedicalNotesSchema = z.strictObject({
   id: idSchema,
   medicalNotes: nullableTextSchema,

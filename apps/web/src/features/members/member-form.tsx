@@ -48,7 +48,7 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
         <p id={dateOfBirthHintId} className="text-sm text-muted-foreground">{text('dateOfBirthHint')}</p></div>
       <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('status')}<Select aria-describedby={statusHelpId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></Label>
         <p id={statusHelpId} className="text-sm text-muted-foreground">{text('statusHelp')}</p></div>
-      {member && <LanguageSelect label={t('shell/language:label')} value={values.language || null} onChange={(language) => set('language', language ?? '')}/>}
+      {member && <LanguageSelect label={t('shell/language:label')} value={values.language || null} fallback={member.leadLanguage ?? null} onChange={(language) => set('language', language ?? '')}/>}
     </div><CheckboxField label={text('emailOptOut')} checked={values.emailOptOut} onChange={(event) => set('emailOptOut', event.target.checked)}/>
     <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('emergencyContacts')}</legend>{contacts.map((contact, index) => {
       const change = (key: keyof c.EmergencyContact, value: string) => set('emergencyContacts', contacts.map((entry, position) => position === index ? { ...entry, [key]: value || (key === 'name' || key === 'phone' ? '' : null) } : entry));

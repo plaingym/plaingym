@@ -69,8 +69,11 @@ member update (`language`, a listed tag or `null`; not on create, where a new me
 follows the gym). The portal sets it through `changeMemberLanguage` after its manage
 check (`areas/portal/household.md`), and `adoptMemberLanguage` keeps the choice an adult made
 with the sign-in page's switcher at the member's first portal read when none is saved. Each change
-writes `member.language_changed` with the old and new tag (`gym` for null) and
-`changeSource` (`staff`, `portal` or `sign_in`); an unchanged value writes none.
+writes `member.language_changed` with `changeSource` (`staff`, `portal` or `sign_in`) and
+no tag, since erasure keeps audit rows and clears the saved language; an unchanged value writes none.
+The single-member read also returns `leadLanguage`, the language their lead chose on a public form
+(null when none, or once the member is erased): the member page names it as the fallback while none is
+saved, and the edit form's gym default option names it always, since clearing the language falls back to it.
 A member's language, for a message to them, is their own, else the one their lead
 chose on a public form. Where several members share one email address or phone,
 `addressLanguage` (`household-recipient.ts`) is the one rule every household notice

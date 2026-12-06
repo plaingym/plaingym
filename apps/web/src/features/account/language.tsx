@@ -32,18 +32,27 @@ export function LanguageOptions({ stored }: { stored: string | null | undefined 
 }
 
 /**
- * The language choices: the gym's default, naming its language (null, so the person follows the gym if it changes), then
- * `LanguageOptions`. A visitor's switcher leaves the gym's default out: a visitor has nothing saved to clear.
+ * What "no language saved" means for a member: the gym's default, or, for one converted from a lead who chose a language
+ * on a public form (`fallback`), that language, which their notices go out in.
  */
-export function LanguageSelect({ label, value, onChange, disabled = false, hint, gymDefault = true }: {
-  label: string; value: string | null; onChange(language: string | null): void; disabled?: boolean; hint?: ReactNode; gymDefault?: boolean;
+export function defaultLanguageLabel(gymLanguage: string, fallback?: string | null) {
+  return fallback ? text('gymDefaultFromForm', { language: languageName(fallback) }) : text('gymDefault', { language: languageName(gymLanguage) });
+}
+
+/**
+ * The language choices: the gym's default, naming its language (null, so the person follows the gym if it changes), then
+ * `LanguageOptions`. A visitor's switcher leaves the gym's default out: a visitor has nothing saved to clear. `fallback`
+ * is the language notices use while none is saved (a member's lead's), named by the default option.
+ */
+export function LanguageSelect({ label, value, onChange, disabled = false, hint, gymDefault = true, fallback }: {
+  label: string; value: string | null; onChange(language: string | null): void; disabled?: boolean; hint?: ReactNode; gymDefault?: boolean; fallback?: string | null;
 }) {
   const id = useId(), hintId = useId(), { gymLanguage } = useGymLanguage();
   return <div className="min-w-0 space-y-2">
     <Label htmlFor={id}>{label}</Label>
     <Select id={id} value={value ?? ''} disabled={disabled} aria-describedby={hint ? hintId : undefined}
       onChange={event => onChange(event.target.value || null)}>
-      {gymDefault && <option value="">{text('gymDefault', { language: languageName(gymLanguage) })}</option>}
+      {gymDefault && <option value="">{defaultLanguageLabel(gymLanguage, fallback)}</option>}
       <LanguageOptions stored={value} />
     </Select>
     {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}

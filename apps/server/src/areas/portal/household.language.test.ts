@@ -63,8 +63,8 @@ describe('a member\'s own language in the portal', () => {
     const back = response.parse(await answerFor(await send(adult, 'PUT', path(f.adult.id), { language: null, revision: same.data.revision }), f.household.id));
     expect(back.data.language).toBeNull();
     expect((await languageAudits(f.gymId, f.adult.id)).map(row => [row.actorUserId, row.before, row.after])).toEqual([
-      [f.adultUser.id, { language: 'gym' }, { language: 'pt-BR', changeSource: 'portal' }],
-      [f.adultUser.id, { language: 'pt-BR' }, { language: 'gym', changeSource: 'portal' }]]);
+      [f.adultUser.id, null, { changeSource: 'portal' }],
+      [f.adultUser.id, null, { changeSource: 'portal' }]]);
     // Other household members stay out of the adult's reach.
     for (const person of [f.child, f.payer])
       expect((await send(adult, 'PUT', path(person.id), { language: 'pt-BR', revision: person.revision })).status, person.firstName).toBe(404);
@@ -117,7 +117,7 @@ describe('a member\'s own language in the portal', () => {
     await staff.updateMember({ gymId: f.gymId, actor: { kind: 'user', userId: f.staffUser.id } }, f.adult.id, { language: 'pt-BR', revision: f.adult.revision });
     const read = contracts.profile.response.parse(await answerFor(await adult.request(`/api/portal/members/${f.adult.id}`), f.household.id));
     expect(read.data.language).toBe('pt-BR');
-    expect((await languageAudits(f.gymId, f.adult.id)).map(row => row.after)).toEqual([{ language: 'pt-BR', changeSource: 'staff' }]);
+    expect((await languageAudits(f.gymId, f.adult.id)).map(row => row.after)).toEqual([{ changeSource: 'staff' }]);
   });
 
   it('serves the production registration as a portal route', async () => {
@@ -144,7 +144,7 @@ describe('a visitor\'s language at sign-in', () => {
     expect(first.status).toBe(200);
     expect(clearsCookie(first)).toBe(true);
     expect(await language(f.gymId, f.adult.id)).toBe('pt-BR');
-    expect((await languageAudits(f.gymId, f.adult.id)).map(row => [row.actorUserId, row.after])).toEqual([[f.adultUser.id, { language: 'pt-BR', changeSource: 'sign_in' }]]);
+    expect((await languageAudits(f.gymId, f.adult.id)).map(row => [row.actorUserId, row.after])).toEqual([[f.adultUser.id, { changeSource: 'sign_in' }]]);
     // A saved language wins over a later choice left in the browser: it stays saved, and the choice is cleared.
     const later = await context(adult, switched('en'));
     expect(clearsCookie(later)).toBe(true);

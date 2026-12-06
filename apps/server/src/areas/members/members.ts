@@ -96,9 +96,9 @@ export function createMembersService(options: MembersOptions = {}) {
   /** Each change of the leaderboard photo opt-in has its own audit row, naming where it was made. */
   const auditLeaderboardPhoto = (tx: Transaction, context: MutationContext, id: string, showPhoto: boolean, source: SmsSource) =>
     audit(tx, context, 'member.leaderboard_photo_changed', 'member', id, { showPhoto: String(!showPhoto) }, { showPhoto: String(showPhoto), changeSource: source });
-  /** Each change of a member's own language has its own audit row: the old and new tag (`gym` when it follows the gym's) and where it was made. */
-  const auditLanguage = (tx: Transaction, context: MutationContext, id: string, before: string | null, after: string | null, source: LanguageSource) =>
-    audit(tx, context, 'member.language_changed', 'member', id, { language: before ?? 'gym' }, { language: after ?? 'gym', changeSource: source });
+  /** Each change of a member's own language has its own audit row: that it changed and where it was made, never the tag (erasure keeps audits). */
+  const auditLanguage = (tx: Transaction, context: MutationContext, id: string, source: LanguageSource) =>
+    audit(tx, context, 'member.language_changed', 'member', id, undefined, { changeSource: source });
   /** Staff may turn a member's photo opt-in off but never on: only the member, or the payer for a child, opts in. */
   const refuseOptIn = () => { throw new AppError('forbidden', 'Members opt in to showing their photo themselves'); };
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
@@ -144,8 +144,12 @@ export function createMembersService(options: MembersOptions = {}) {
     },
     async getMember(gymId: string, id: string) { return scope(gymId, async (tx) => {
       const row = await getMemberRow(tx, id), read = member(row, await phoneCountry(tx, gymId, [row.phone]));
+      // The form's choice is what their notices use while they have none saved, so the gym default option names it even
+      // while one is saved; an erased member keeps no language.
+      const lead = row.anonymizedAt ? null
+        : (await tx.select({ language: leads.language }).from(leads).where(eq(leads.memberId, id)))[0]?.language ?? null;
       // The stored number first: the opt-out writes the stored number; older records may have none.
-      return { ...read, sms: { ...read.sms, optedOutAt: read.sms.phoneE164 ? await readSmsOptedOut(tx, 'member', id, row.phoneE164 ?? read.sms.phoneE164) : null } };
+      return { ...read, leadLanguage: lead, sms: { ...read.sms, optedOutAt: read.sms.phoneE164 ? await readSmsOptedOut(tx, 'member', id, row.phoneE164 ?? read.sms.phoneE164) : null } };
     }); },
     async createMember(context: MutationContext, input: c.CreateMemberRequest) {
       const data = c.createMemberRequestSchema.parse(input);
@@ -177,7 +181,7 @@ export function createMembersService(options: MembersOptions = {}) {
         if (changes.leaderboardPhoto !== undefined && changes.leaderboardPhoto !== before.leaderboardPhoto)
           await auditLeaderboardPhoto(tx, context, id, changes.leaderboardPhoto, source);
         if (changes.language !== undefined && changes.language !== before.language)
-          await auditLanguage(tx, context, id, before.language, changes.language, source === 'portal' ? 'portal' : 'staff');
+          await auditLanguage(tx, context, id, source === 'portal' ? 'portal' : 'staff');
         // Only a new status the portal accepts (a prospect needs a usable class credit) can let the member book again;
         // a freeze or cancellation never does.
         const bookable = changes.status !== undefined && changes.status !== before.status
@@ -262,7 +266,7 @@ export function createMembersService(options: MembersOptions = {}) {
         const guard = revisionGuard(members.revision, revision);
         const row = assertRevised(await tx.update(members).set({ language, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
-        await auditLanguage(tx, context, id, before.language, language, source);
+        await auditLanguage(tx, context, id, source);
         return member(row, country);
       });
     },
@@ -278,7 +282,7 @@ export function createMembersService(options: MembersOptions = {}) {
         const guard = revisionGuard(members.revision, before.revision);
         assertRevised(await tx.update(members).set({ language: chosen, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches)).returning({ id: members.id }));
-        await auditLanguage(tx, context, id, null, chosen, 'sign_in');
+        await auditLanguage(tx, context, id, 'sign_in');
         return true;
       });
     },

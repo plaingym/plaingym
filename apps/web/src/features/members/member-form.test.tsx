@@ -7,6 +7,7 @@ import type { Member } from '@plaingym/shared/contracts';
 import { MemberForm } from './member-form.js';
 import { memberRequest } from './api.js';
 import { useBootstrap } from '../../app/context.js';
+import { loadLanguage } from '../../lib/i18n.js';
 
 vi.mock('./api.js', () => ({ memberRequest: vi.fn() }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
@@ -94,6 +95,24 @@ it('lets staff set an existing member\'s language, and back to the gym\'s', asyn
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', { language: null, revision: 1 }));
+});
+it.each([
+  ['en', 'Language', 'Gym default; notices in Português (Brasil), chosen on a public form'],
+  ['pt-BR', 'Idioma', 'Padrão da academia; avisos em Português (Brasil), idioma escolhido em um formulário público'],
+])('names the language a converted lead chose on the default option, in %s', async (page, label, named) => {
+  try {
+    await loadLanguage(page);
+    view(<MemberForm member={{ ...member, leadLanguage: 'pt-BR' }} householdId={homeId}/>);
+    const select = screen.getByLabelText(label) as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(select.options[0]!.textContent).toBe(named);
+    cleanup();
+    // With a language saved, clearing it still falls back to the lead's, so the default option keeps naming it.
+    view(<MemberForm member={{ ...member, language: 'en', leadLanguage: 'pt-BR' }} householdId={homeId}/>);
+    const saved = screen.getByLabelText(label) as HTMLSelectElement;
+    expect(saved.value).toBe('en');
+    expect(saved.options[0]!.textContent).toBe(named);
+  } finally { await loadLanguage('en'); }
 });
 it('keeps each field\'s label and control at the top of its cell, beside the taller phone field too', () => {
   view(<MemberForm member={member} householdId={homeId}/>);

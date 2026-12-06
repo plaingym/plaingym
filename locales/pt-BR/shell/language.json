@@ -3,6 +3,7 @@
   "label": "Idioma",
   "labelFor": "Idioma de {name}",
   "gymDefault": "Padrão da academia ({language})",
+  "gymDefaultFromForm": "Padrão da academia; avisos em {language}, idioma escolhido em um formulário público",
   "saving": "Salvando o idioma…",
   "failed": "O idioma não foi salvo. Tente de novo.",
   "adminHint": "Só você vê a área da equipe neste idioma."

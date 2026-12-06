@@ -161,12 +161,12 @@ describe('member admin UI', () => {
     expect(vi.mocked(memberRequest).mock.calls.some((call) => call[1].includes('billing-settings'))).toBe(false);
   });
   it.each([
-    ['en', 'Language', 'Gym default (English)'],
-    ['pt-BR', 'Idioma', 'Padrão da academia (English)'],
-  ])('shows a view-only role the member\'s language, or the gym default, in %s', async (page, label, gymDefault) => {
+    ['en', 'Language', 'Gym default (English)', 'Gym default; notices in Português (Brasil), chosen on a public form'],
+    ['pt-BR', 'Idioma', 'Padrão da academia (English)', 'Padrão da academia; avisos em Português (Brasil), idioma escolhido em um formulário público'],
+  ])('shows a view-only role the member\'s language, or the gym default, in %s', async (page, label, gymDefault, fromTrial) => {
     const fallback = vi.mocked(memberRequest).getMockImplementation()!;
-    const shown = async (language: string | null) => {
-      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId ? { data: { ...member, language } } : fallback(schema, path, ...rest));
+    const shown = async (language: string | null, leadLanguage: string | null = null) => {
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId ? { data: { ...member, language, leadLanguage } } : fallback(schema, path, ...rest));
       view(<MemberProfile memberId={memberId}/>);
       return (await screen.findByText(label, { selector: 'dt' })).nextElementSibling!;
     };
@@ -180,6 +180,11 @@ describe('member admin UI', () => {
       expect(screen.queryByRole('combobox', { name: label })).toBeNull();
       cleanup();
       expect((await shown(null)).textContent).toBe(gymDefault);
+      cleanup();
+      // Notices go out in the language their lead chose on a public form while none is saved.
+      expect((await shown(null, 'pt-BR')).textContent).toBe(fromTrial);
+      cleanup();
+      expect((await shown('en', 'pt-BR')).textContent).toBe('English');
     } finally { await loadLanguage('en'); }
   });
   it.each([

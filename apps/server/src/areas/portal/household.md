@@ -37,8 +37,8 @@ payer each child's; a payer's request for another adult, and a child's own
 login's request, are 403; a member outside the login's scope is 404. While the
 gym has the language switcher off it is 403, and the portal hides its language
 controls (staff still set languages on the member page). The members service
-writes it with the revision check and a `member.language_changed` audit (`before`
-and `after` name the tag, or `gym`; `changeSource: 'portal'`); the same choice
+writes it with the revision check and a `member.language_changed` audit (no tag, only
+`changeSource: 'portal'`); the same choice
 again writes nothing. When the login changes its own member's language, the
 answer also expires the browser's `lang` cookie, so the next page follows the
 saved language rather than the switcher's earlier choice. Member reads report

@@ -977,7 +977,8 @@ or signed copies.
   photo, signed waivers and signature images, lead contacts and lost reasons,
   logins and links, the reasons on class credit adjustments, the commitment
   override reason on their memberships, and the language saved on the member and
-  on their lead. The lead row
+  on their lead (language changes are audited without the language itself,
+  though rows an earlier release wrote keep the tag). The lead row
   and the credit ledger rows remain for aggregate counts and the books. Invoices and
   attendance keep their IDs for the books. Erasure clears the household's billing
   email when it matches the member's address, ignoring case and surrounding spaces, even when other
