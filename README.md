@@ -63,10 +63,10 @@ Belts and stripes, or kyu and dan. Set criteria for classes, time at rank and ag
 see who is ready, and promote several members together.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/ranks-light-2x-60c6ff5e460ab38c.webp">
+<a href="apps/server/src/demo/screenshots/ranks-light-2x-94a28d428b8e53a5.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-9359acea18ff9ca4.webp">
-  <img src="apps/server/src/demo/screenshots/ranks-light-2x-60c6ff5e460ab38c.webp" alt="Rank settings and promotion readiness" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-754f27d17d224aaf.webp">
+  <img src="apps/server/src/demo/screenshots/ranks-light-2x-94a28d428b8e53a5.webp" alt="Rank settings and promotion readiness" width="100%">
 </picture>
 </a>
 </p>

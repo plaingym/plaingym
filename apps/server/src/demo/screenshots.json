@@ -3,7 +3,7 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "members-light-1x-7e04a66fd3a6f907.webp",
+      "members-light-1x-42d3cea32027400b.webp",
       "members-light-2x-fdcbd04034aa6e74.webp"
     ],
     "dark": [
@@ -15,12 +15,12 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "ranks-light-1x-9a12d30c70e1d06d.webp",
-      "ranks-light-2x-60c6ff5e460ab38c.webp"
+      "ranks-light-1x-0bffc267fcd9d7f3.webp",
+      "ranks-light-2x-94a28d428b8e53a5.webp"
     ],
     "dark": [
-      "ranks-dark-1x-b4ad8d0a1f938f97.webp",
-      "ranks-dark-2x-9359acea18ff9ca4.webp"
+      "ranks-dark-1x-fe115d6206c3d4de.webp",
+      "ranks-dark-2x-754f27d17d224aaf.webp"
     ]
   },
   "schedule": {
@@ -31,7 +31,7 @@
       "schedule-light-2x-2fc86e73c3dd02df.webp"
     ],
     "dark": [
-      "schedule-dark-1x-5cb6fa53bdbbec9a.webp",
+      "schedule-dark-1x-4bf731e842ad09a6.webp",
       "schedule-dark-2x-4e3cc7c8e3bc9a41.webp"
     ]
   },

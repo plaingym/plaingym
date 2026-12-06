@@ -119,7 +119,15 @@ test('capture the seeded product screens in both themes and densities, in each l
               await settle(page);
               await page.getByRole('heading', { name: text('ready'), exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
               await page.evaluate(() => scrollBy(0, -120));
-              await expect(ready).toBeInViewport();
+              // The first ready member's whole row (name and progress) must sit above the demo bar, wherever it is in the list.
+              const row = page.locator('li').filter({ has: ready }).first();
+              const clear = () => row.evaluate(element => {
+                const box = element.getBoundingClientRect(), bar = document.querySelector('[data-demo-control]')?.getBoundingClientRect();
+                return box.top >= 0 && box.bottom <= innerHeight && (!bar || box.bottom <= bar.top - 8);
+              });
+              if (!await clear()) await row.evaluate(element => element.scrollIntoView({ block: 'center' }));
+              await expect(row).toBeInViewport({ ratio: 1 });
+              expect(await clear(), `${language} ranks: the first ready row is wholly in view above the demo bar`).toBe(true);
             }
             if (language === 'en') {
               for (const field of await usDateFields(page)) expect(field, `${key} date field`).not.toMatch(/\d{4}-\d\d|yyyy-mm|,/);
