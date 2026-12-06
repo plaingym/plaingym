@@ -201,7 +201,8 @@ describe('export schema coverage and secret exclusions', () => {
       // The display link's token opens the gym's display pages, so it stays on the server.
       display_settings: ['link_token'],
       signed_links: ['token_hash'],
-      payment_attempts: ['error'],
+      // The reserving retry job's ID names a row in this install's job queue, not gym data.
+      payment_attempts: ['error', 'reserved_job_id'],
       audit_events: ['before', 'after'],
       email_outbox: ['subject', 'html', 'text'],
       sms_outbox: ['body'],
@@ -229,10 +230,11 @@ describe('export schema coverage and secret exclusions', () => {
       [...readFileSync(new URL(file, schemaRoot), 'utf8').matchAll(/pgTable\(['"]([^'"]+)['"]/g)].map((match) => match[1]!));
     expect(tableNames.length).toBeGreaterThan(exportDatasets.length);
     // Operational run state has its own retention deadline; it is not a portable gym dataset. Email and SMS send state
-    // only guards this install's job keys and sends. Billing's follow-up rows drive this install's jobs, and a public
-    // request's ID only lets a repeated submission find its member.
+    // only guards this install's job keys and sends. Billing's follow-up rows drive this install's jobs, its payment
+    // processor, webhook, signed-link session and restore state tracks this install's own processor calls and restores,
+    // and a public request's ID only lets a repeated submission find its member.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
-      'billing_transition_effects', 'public_requests']);
+      'billing_transition_effects', 'public_requests', 'invoice_payment_intents', 'unsaved_payment_methods', 'stripe_event_recovery', 'signed_link_sessions', 'gym_restores']);
     expect(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort()).toEqual(Object.keys(exportCatalog).sort());
     expect(Object.keys(exportCatalog).sort()).toEqual([...exportDatasets].sort());
   });

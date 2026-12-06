@@ -323,6 +323,43 @@ reviewed backfill copies each existing intake audit whose `after.requestId` is a
 and isn't erased, keeping the audit's ID and time as the row's (so repeated requests find the same member in the same
 order as before); a request ID is stored as a `uuid`, so it no longer depends on letter case. No other row changes.
 
+Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing writes or reads them
+yet, and every existing row reads as before (each new column null, or false for
+`refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
+
+* `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
+  a started invoice means the original `[3, 7]`), `retries_stopped_at` and `first_refunded_at`.
+* `payment_attempts`: `reserved_mode` (`automatic`, `retry` or `staff`) and `reserved_job_id` (set only with
+  `retry`). Like the attempt's other request parameters, they are written with the attempt and the app may not update
+  them.
+* `refunds`: `released_missing` (nullable boolean), `missing_found_at`, `missing_found_failed_at`,
+  `missing_failed_before_found_at`, `release_corrected_at`, `reversed_at`, `staff_requested_at`,
+  `duplicate_reserved_at`, and `legacy_app_reservation` (not null, default false).
+* `class_pack_sales`: `credits_not_granted_at`.
+
+Five new gym-owned tables have forced row-level security, and each references its parents with `gym_id`, so a row
+can never name another gym's invoice, household, link or audit row:
+
+* `invoice_payment_intents`: an invoice's payment intent history. `kind` is `processing` (one per invoice and
+  intent, with a positive `sequence`), `late` (one per invoice, intent and `stripe_test_switch_id`, null counting as
+  one value) or `review` (one per invoice, intent and `review_reason`: `customer_mismatch`, `pending` or
+  `attempt_resolved`, required for `review` and null otherwise), plus `recorded_at` and the outcome's `resolved_at`
+  and `resolved_code`. A partial index serves unresolved rows by `(gym_id, kind, recorded_at)`.
+* `unsaved_payment_methods`: one row per household and processor ID for a bank method that was never saved:
+  `revoked_at` and the revoking invoice (`revoked_invoice_id`, an invoice of the same household), `skipped_at` with
+  `skip_mandate_id` and `skip_setup_id`, and `collection_completed_at` with `collection_outcome` (`completed`,
+  `abandoned` or `unlinked`; both set or both null).
+* `stripe_event_recovery`: one row per gym and webhook event (`event_id` is the `stripe_events` row's ID): `resets`
+  (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at` and `last_dispatch_stamp`.
+* `signed_link_sessions`: one row per gym and Checkout `session_id`, naming its signed link (`link_id`, indexed) and
+  its `kind` (`checkout` or `card_setup`), with `started_at`.
+* `gym_restores`: one row per completed restore, naming its `restore.completed` audit row (`restore_audit_id`,
+  unique) and `completed_at`, indexed by `(gym_id, completed_at)`.
+
+The new invoice, refund and class pack sale columns and `payment_attempts.reserved_mode` are included in gym exports;
+`payment_attempts.reserved_job_id`, which names this install's job, and the five tables, which track this install's
+own processor calls, webhooks, links and restores, are not.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -651,21 +688,26 @@ guaranteed order either.
 | charge_type_tax_rates | Tax rates applied to a charge type |
 | class_packs | Revision-checked class pack prices, credit counts and optional expiry |
 | class_pack_tax_rates | Tax rates applied to a class pack |
-| class_pack_sales | Invoice, payer and member with snapshotted credit count and expiry |
+| class_pack_sales | Invoice, payer and member with snapshotted credit count and expiry, and when its credits were marked not granted |
 | class_credit_entries | Per-member append-only credit lots and movements; reason can be redacted |
 | memberships | Member plan assignments, lifecycle dates and next billing date |
-| invoices | Household billing records, display numbers, cycle periods and payment state |
+| invoices | Household billing records, display numbers, cycle periods, payment state, and dunning and first-refund times |
 | invoice_sequences | Per-gym invoice number allocation |
 | invoice_line_items | Membership, charge, discount and tax lines, with each tax's rate snapshot |
 | payment_methods | Tokenized processor references, method type, masked display details, mandate reference and the default flag |
-| payment_attempts | Immutable charge requests, processor outcomes and the time an attempt entered processing |
+| payment_attempts | Immutable charge requests and reservation (mode and retry job), processor outcomes and the time an attempt entered processing |
 | payments | Recorded payments with a method of card, bank debit, cash, check or other |
-| refunds | Partial or full refund records |
+| refunds | Partial or full refund records, with their provenance and once-only markers |
+| invoice_payment_intents | An invoice's processing, late and review payment intents and their outcomes |
+| unsaved_payment_methods | Revocation, skipped collection and completed collection of a household's never-saved bank methods |
+| stripe_event_recovery | A webhook event's dispatch recovery resets, exhaustion and stamps |
+| gym_restores | Completed restores, each naming its restore audit row |
 | waiver_templates | Versioned waiver and agreement text, retirable per family |
 | waiver_signatures | Immutable signing snapshot bytes, hashes and storage references |
 | kiosk_devices | Revocable device-token hashes |
 | link_campaigns | Signed-link groups and reminder schedules |
 | signed_links | Hashed capabilities with purpose, expiry and household-scoped invoice/member references |
+| signed_link_sessions | Checkout payment and card setup sessions a signed link started |
 | jobs | Leased work queue, retry state and idempotency keys |
 | backup_runs | Install-wide snapshot history |
 | stripe_events | Deduplicated verified webhook inbox |

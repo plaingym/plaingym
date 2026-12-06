@@ -22,15 +22,19 @@ it('adds only the report time indexes to populated tables, preserving rows and g
     await seed.sql`insert into invoices (id, gym_id, household_id, kind, due_on, amount_cents, currency) values (${invoiceId}, ${gymId}, ${householdId}, 'one_off', '2025-06-01', 10000, 'USD')`;
     await seed.sql`insert into payments (id, gym_id, invoice_id, method, amount_cents, currency, paid_at)
       values (${paymentId}, ${gymId}, ${invoiceId}, 'cash', 10000, 'USD', ${instant.toISOString()}::timestamptz)`;
+    await seed.sql`insert into refunds (id, gym_id, payment_id, amount_cents, currency, status, resolved_at)
+      values (${uuidv7()}, ${gymId}, ${paymentId}, 1000, 'USD', 'succeeded', ${instant.toISOString()}::timestamptz),
+        (${uuidv7()}, ${gymId}, ${paymentId}, 1000, 'USD', 'pending', null)`;
   } finally { await seed.close(); }
   await factory('attendances', gymId, { memberId, occurredAt: instant });
-  await factory('refunds', gymId, { paymentId, status: 'succeeded', resolvedAt: instant });
-  await factory('refunds', gymId, { paymentId, status: 'pending', resolvedAt: null });
-  // Payment columns this fixture's starting migration already had.
+  // Payment and refund columns this fixture's starting migration already had.
   const receipt = { id: payments.id, gymId: payments.gymId, createdAt: payments.createdAt, invoiceId: payments.invoiceId, method: payments.method,
     amountCents: payments.amountCents, currency: payments.currency, paidAt: payments.paidAt };
+  const refund = { id: refunds.id, gymId: refunds.gymId, createdAt: refunds.createdAt, paymentId: refunds.paymentId,
+    amountCents: refunds.amountCents, currency: refunds.currency, processorId: refunds.processorId, status: refunds.status,
+    reason: refunds.reason, resolvedAt: refunds.resolvedAt };
   const read = (id: string) => database.forGym(id, async tx => ({ visits: await tx.select().from(attendances),
-    receipts: await tx.select(receipt).from(payments), returned: await tx.select().from(refunds).orderBy(refunds.id) }));
+    receipts: await tx.select(receipt).from(payments), returned: await tx.select(refund).from(refunds).orderBy(refunds.id) }));
   const before = await read(gymId);
   const maintenance = openConnection(database.maintenanceUrl, 1);
   const indexes = () => maintenance.sql<{ indexname: string; indexdef: string }[]>`

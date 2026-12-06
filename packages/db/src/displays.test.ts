@@ -15,7 +15,7 @@ beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB)
 
 describe('gym display storage boundaries', () => {
   it('passes the live forced-RLS and composite-reference catalog check', async () => {
-    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 92, tenantTableCount: 80 });
+    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 96, tenantTableCount: 84 });
   });
   it.each([['displaySettings', displaySettings], ['displayDocuments', displayDocuments], ['roundTimers', roundTimers]] as const)(
     'isolates reads and writes for %s', async (name, table) => {

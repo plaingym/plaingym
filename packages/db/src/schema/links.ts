@@ -36,3 +36,11 @@ export const signedLinks = pgTable('signed_links', {
     or (${t.purpose} in ('update_card', 'onboarding') and ${t.invoiceId} is null and ${t.memberId} is null)
   `),
   sha256Check('signed_links_hash_check', t.tokenHash)]).enableRLS();
+/** A Stripe Checkout session a signed link started: a `checkout` payment or a `card_setup`, by its session ID. */
+export const signedLinkSessions = pgTable('signed_link_sessions', {
+  ...base(), sessionId: text('session_id').notNull(), linkId: uuid('link_id').notNull(), kind: text('kind').notNull(),
+  startedAt: instant('started_at').notNull(),
+}, (t) => [...scoped('signed_link_sessions', t), ref('signed_link_sessions_link_fk', t.gymId, t.linkId, signedLinks),
+  unique('signed_link_sessions_session_key').on(t.gymId, t.sessionId),
+  index('signed_link_sessions_link_idx').on(t.gymId, t.linkId),
+  choice('signed_link_sessions_kind_check', t.kind, ['checkout', 'card_setup'])]).enableRLS();

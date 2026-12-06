@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { eq } from 'drizzle-orm';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { uuidv7 } from './id.js';
+import {
+  classPackSales, gymRestores, invoicePaymentIntents, invoices, paymentAttempts, refunds, signedLinkSessions, stripeEventRecovery,
+  unsavedPaymentMethods,
+} from './schema/index.js';
+import { useTestDatabase } from './testing/database.js';
+import { createFactories } from './testing/factories.js';
+
+const db = useTestDatabase(), factory = createFactories(db), gymA = uuidv7(), gymB = uuidv7();
+const rejected = (code: string) => ({ cause: { code } });
+beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB); });
+
+describe('billing state tables', () => {
+  it.each([
+    ['invoicePaymentIntents', invoicePaymentIntents], ['unsavedPaymentMethods', unsavedPaymentMethods],
+    ['stripeEventRecovery', stripeEventRecovery], ['signedLinkSessions', signedLinkSessions], ['gymRestores', gymRestores],
+  ] as const)('keeps gym B\'s %s rows out of gym A\'s reads and writes', async (name, table) => {
+    const row = await factory(name, gymB), where = eq(table.id, row.id);
+    expect(await db.forGym(gymB, tx => tx.select().from(table).where(where))).toHaveLength(1);
+    expect(await db.forGym(gymA, tx => tx.select().from(table).where(where))).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.select().from(table))).toEqual([]);
+    expect(await db.app.db.select().from(table).where(where)).toEqual([]);
+    expect(await db.forSystem(tx => tx.select().from(table).where(where))).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.update(table).set({ createdAt: new Date(0) }).where(where).returning())).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.delete(table).where(where).returning())).toEqual([]);
+    // A copy of gym B's row with a fresh ID still names gym B: gym A's transaction may not insert it.
+    const copy = { ...row, id: uuidv7() };
+    await expect(db.forGym(gymA, tx => tx.insert(table).values(copy))).rejects.toMatchObject(rejected('42501'));
+    await expect(db.app.db.insert(table).values(copy)).rejects.toMatchObject(rejected('42501'));
+    const [kept] = await db.forGym(gymB, tx => tx.select().from(table).where(where));
+    expect(kept).toEqual(row);
+  });
+
+  it('refuses a row in gym A that names a parent in gym B', async () => {
+    const invoice = await factory('invoices', gymB), link = await factory('signedLinks', gymB);
+    const audit = await factory('auditEvents', gymB);
+    const ownHousehold = await factory('households', gymA);
+    const cases = [
+      () => factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id }),
+      () => factory('unsavedPaymentMethods', gymA, { householdId: invoice.householdId }),
+      () => factory('unsavedPaymentMethods', gymA, { householdId: ownHousehold.id, revokedAt: new Date(), revokedInvoiceId: invoice.id }),
+      () => factory('signedLinkSessions', gymA, { linkId: link.id }),
+      () => factory('gymRestores', gymA, { restoreAuditId: audit.id }),
+    ];
+    for (const create of cases) await expect(create()).rejects.toMatchObject(rejected('23503'));
+  });
+
+  it('ties a revoked unsaved method to an invoice of its own household', async () => {
+    const invoice = await factory('invoices', gymA), other = await factory('households', gymA);
+    await expect(factory('unsavedPaymentMethods', gymA, { householdId: other.id, revokedAt: new Date(), revokedInvoiceId: invoice.id }))
+      .rejects.toMatchObject(rejected('23503'));
+    const revoked = await factory('unsavedPaymentMethods', gymA, { householdId: invoice.householdId, revokedAt: new Date(),
+      revokedInvoiceId: invoice.id });
+    expect(revoked.revokedInvoiceId).toBe(invoice.id);
+    await expect(factory('unsavedPaymentMethods', gymA, { householdId: invoice.householdId, processorId: revoked.processorId }))
+      .rejects.toMatchObject(rejected('23505'));
+    await expect(factory('unsavedPaymentMethods', gymA, { revokedInvoiceId: invoice.id, householdId: invoice.householdId }))
+      .rejects.toMatchObject(rejected('23514'));
+    await expect(factory('unsavedPaymentMethods', gymA, { collectionCompletedAt: new Date() })).rejects.toMatchObject(rejected('23514'));
+    await expect(factory('unsavedPaymentMethods', gymA, { collectionOutcome: 'abandoned' })).rejects.toMatchObject(rejected('23514'));
+    await expect(factory('unsavedPaymentMethods', gymA, { collectionCompletedAt: new Date(), collectionOutcome: 'unlinked' }))
+      .resolves.toMatchObject({ collectionOutcome: 'unlinked' });
+  });
+
+  it('keeps one payment intent row per invoice and intent for processing, per switch for late and per reason for review', async () => {
+    const invoice = await factory('invoices', gymA), paymentIntentId = 'pi_' + uuidv7();
+    const intent = (values: Partial<typeof invoicePaymentIntents.$inferInsert>) =>
+      factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, paymentIntentId, ...values });
+    await intent({ kind: 'processing', sequence: 1 });
+    await expect(intent({ kind: 'processing', sequence: 2 })).rejects.toMatchObject(rejected('23505'));
+    await intent({ kind: 'late', sequence: null, stripeTestSwitchId: null });
+    await expect(intent({ kind: 'late', sequence: null, stripeTestSwitchId: null })).rejects.toMatchObject(rejected('23505'));
+    await intent({ kind: 'late', sequence: null, stripeTestSwitchId: 'switch-1' });
+    await intent({ kind: 'late', sequence: null, stripeTestSwitchId: 'switch-2' });
+    await expect(intent({ kind: 'late', sequence: null, stripeTestSwitchId: 'switch-1' })).rejects.toMatchObject(rejected('23505'));
+    await intent({ kind: 'review', sequence: null, reviewReason: 'pending' });
+    await intent({ kind: 'review', sequence: null, reviewReason: 'customer_mismatch' });
+    await expect(intent({ kind: 'review', sequence: null, reviewReason: 'pending' })).rejects.toMatchObject(rejected('23505'));
+    for (const values of [{ kind: 'review' as const, reviewReason: null }, { kind: 'late' as const, reviewReason: 'pending' },
+      { kind: 'review' as const, reviewReason: 'unknown' }, { kind: 'processing' as const, sequence: 0 },
+      { kind: 'processing' as const, resolvedCode: 'card_declined' }])
+      await expect(factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values })).rejects.toMatchObject(rejected('23514'));
+    // Another invoice may hold the same intent.
+    await expect(factory('invoicePaymentIntents', gymA, { paymentIntentId, kind: 'processing' })).resolves.toMatchObject({ paymentIntentId });
+  });
+
+  it('keeps one row per session, event and restore audit row', async () => {
+    const session = await factory('signedLinkSessions', gymA);
+    await expect(factory('signedLinkSessions', gymA, { sessionId: session.sessionId })).rejects.toMatchObject(rejected('23505'));
+    await expect(factory('signedLinkSessions', gymA, { kind: 'payment' })).rejects.toMatchObject(rejected('23514'));
+    const recovery = await factory('stripeEventRecovery', gymA);
+    expect(recovery).toMatchObject({ resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: null, lastDispatchStamp: null });
+    await expect(factory('stripeEventRecovery', gymA, { eventId: recovery.eventId })).rejects.toMatchObject(rejected('23505'));
+    await expect(factory('stripeEventRecovery', gymA, { resets: -1 })).rejects.toMatchObject(rejected('23514'));
+    // Gym B may track an event of the same ID in its own row.
+    await expect(factory('stripeEventRecovery', gymB, { eventId: recovery.eventId })).resolves.toMatchObject({ eventId: recovery.eventId });
+    const restore = await factory('gymRestores', gymA);
+    await expect(factory('gymRestores', gymA, { restoreAuditId: restore.restoreAuditId })).rejects.toMatchObject(rejected('23505'));
+  });
+
+  it('reads existing billing rows with every new field null or at its default, and checks the new fields', async () => {
+    const sale = await factory('classPackSales', gymA);
+    const attempt = await factory('paymentAttempts', gymA, { invoiceId: sale.invoiceId });
+    const payment = await factory('payments', gymA, { invoiceId: sale.invoiceId });
+    const refund = await factory('refunds', gymA, { paymentId: payment.id });
+    const read = await db.forGym(gymA, async tx => ({
+      invoice: (await tx.select().from(invoices).where(eq(invoices.id, sale.invoiceId)))[0],
+      attempt: (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.id, attempt.id)))[0],
+      refund: (await tx.select().from(refunds).where(eq(refunds.id, refund.id)))[0],
+      sale: (await tx.select().from(classPackSales).where(eq(classPackSales.id, sale.id)))[0],
+    }));
+    expect(read.invoice).toMatchObject({ dunningStartedAt: null, dunningRetryDays: null, retriesStoppedAt: null, firstRefundedAt: null });
+    expect(read.attempt).toMatchObject({ reservedMode: null, reservedJobId: null });
+    expect(read.refund).toMatchObject({ releasedMissing: null, missingFoundAt: null, missingFoundFailedAt: null,
+      missingFailedBeforeFoundAt: null, releaseCorrectedAt: null, reversedAt: null, staffRequestedAt: null, duplicateReservedAt: null,
+      legacyAppReservation: false });
+    expect(read.sale).toMatchObject({ creditsNotGrantedAt: null });
+
+    const at = new Date('2026-02-01T00:00:00Z');
+    const [invoice] = await db.forGym(gymA, tx => tx.update(invoices).set({ dunningStartedAt: at, dunningRetryDays: [3, 7, 14],
+      retriesStoppedAt: at, firstRefundedAt: at }).where(eq(invoices.id, sale.invoiceId)).returning());
+    expect(invoice).toMatchObject({ dunningRetryDays: [3, 7, 14], dunningStartedAt: at });
+    await expect(db.forGym(gymA, tx => tx.update(invoices).set({ dunningRetryDays: { days: 3 } as unknown as number[] })
+      .where(eq(invoices.id, sale.invoiceId)))).rejects.toMatchObject(rejected('23514'));
+    const [updatedRefund] = await db.forGym(gymA, tx => tx.update(refunds).set({ releasedMissing: true, reversedAt: at,
+      legacyAppReservation: true }).where(eq(refunds.id, refund.id)).returning());
+    expect(updatedRefund).toMatchObject({ releasedMissing: true, reversedAt: at, legacyAppReservation: true });
+    const [updatedSale] = await db.forGym(gymA, tx => tx.update(classPackSales).set({ creditsNotGrantedAt: at })
+      .where(eq(classPackSales.id, sale.id)).returning());
+    expect(updatedSale).toMatchObject({ creditsNotGrantedAt: at });
+  });
+
+  it('records an attempt\'s reservation when the attempt is inserted, and never changes it', async () => {
+    const invoice = await factory('invoices', gymA), jobId = uuidv7();
+    const retry = await factory('paymentAttempts', gymA, { invoiceId: invoice.id, reservedMode: 'retry', reservedJobId: jobId });
+    expect(retry).toMatchObject({ reservedMode: 'retry', reservedJobId: jobId });
+    await expect(factory('paymentAttempts', gymA, { attemptNumber: 2, status: 'failed', reservedMode: 'staff', reservedJobId: jobId }))
+      .rejects.toMatchObject(rejected('23514'));
+    await expect(factory('paymentAttempts', gymA, { attemptNumber: 2, status: 'failed', reservedMode: 'manual' }))
+      .rejects.toMatchObject(rejected('23514'));
+    for (const values of [{ reservedMode: 'staff' }, { reservedJobId: null }])
+      await expect(db.forGym(gymA, tx => tx.update(paymentAttempts).set(values).where(eq(paymentAttempts.id, retry.id))))
+        .rejects.toMatchObject(rejected('42501'));
+  });
+});

@@ -185,4 +185,9 @@ import and export pipeline are in `apps/server/src/areas/imports/pipeline.md` an
 the mapper notes next to it.
 
 `payment_methods.csv` includes the method type, bank name and Stripe mandate ID
-when present. `payment_attempts.csv` includes when a bank debit started processing.
+when present. `payment_attempts.csv` includes when a bank debit started processing
+and how the attempt was started (automatically, by a retry or by staff).
+`invoices.csv` includes when dunning started, its retry days, when automatic
+retries stopped and when the first refund succeeded; `refunds.csv` and
+`class_pack_sales.csv` include their billing markers. Each of these columns is
+empty while billing hasn't recorded that state.

@@ -5,6 +5,7 @@ import type { AppliedMembershipDiscount } from '@plaingym/shared/contracts';
 import { base, choice, currencyCheck, gymCurrency, instant, ref, revision, revisionCheck, scoped } from './common.js';
 import { households, members } from './members.js';
 import { authUser } from './auth.js';
+import { auditEvents } from './activity.js';
 /** rate_millionths is the rate in millionths of the taxable amount: 99_750 = 9.975%. */
 export const taxRates = pgTable('tax_rates', {
   ...base(), name: text('name').notNull(), rateMillionths: integer('rate_millionths').notNull(),
@@ -148,6 +149,12 @@ export const invoices = pgTable('invoices', {
   paidAt: instant('paid_at'), checkoutSessionId: text('checkout_session_id'),
   checkoutExpiresAt: instant('checkout_expires_at'), needsReview: boolean('needs_review').notNull().default(false),
   disputeId: text('dispute_id'), disputeStatus: text('dispute_status'),
+  // Dunning state, null on invoices that never entered dunning: when it started, the retry days counted from that
+  // start (null on a started invoice means the original [3, 7]), and when automatic retries stopped.
+  dunningStartedAt: instant('dunning_started_at'), dunningRetryDays: jsonb('dunning_retry_days').$type<number[]>(),
+  retriesStoppedAt: instant('retries_stopped_at'),
+  /** When the invoice's first refund succeeded; null until then. */
+  firstRefundedAt: instant('first_refunded_at'),
 }, (t) => [...scoped('invoices', t), ref('invoices_household_fk', t.gymId, t.householdId, households),
   gymCurrency('invoices_currency_fk', t),
   unique('invoices_gym_household_id_key').on(t.gymId, t.householdId, t.id),
@@ -160,6 +167,7 @@ export const invoices = pgTable('invoices', {
   check('invoices_number_check', sql`(${t.status} = 'draft' and ${t.number} is null) or (${t.status} <> 'draft' and ${t.number} is not null and ${t.number} > 0)`),
   currencyCheck('invoices_currency_check', t.currency), check('invoices_amount_check', sql`${t.amountCents} >= 0`),
   check('invoices_period_check', sql`${t.kind} <> 'cycle' or (${t.periodStartsOn} is not null and ${t.periodEndsOn} is not null and ${t.periodEndsOn} > ${t.periodStartsOn})`),
+  check('invoices_dunning_retry_days_check', sql`${t.dunningRetryDays} is null or jsonb_typeof(${t.dunningRetryDays}) = 'array'`),
 ]).enableRLS();
 /** One row per gym; allocation upserts and increments it, so concurrent issuers serialize on the row lock. */
 export const invoiceSequences = pgTable('invoice_sequences', {
@@ -221,12 +229,17 @@ export const paymentAttempts = pgTable('payment_attempts', {
   paymentIntentId: text('payment_intent_id'), status: text('status').notNull().default('pending'),
   declineCode: text('decline_code'), error: text('error'), resolvedAt: instant('resolved_at'),
   processingAt: instant('processing_at'),
+  // Who reserved the attempt: the runner's own run (`automatic`), a retry job (`retry`, with the job's ID when it has
+  // one) or staff (`staff`). Null on attempts reserved before these columns.
+  reservedMode: text('reserved_mode'), reservedJobId: uuid('reserved_job_id'),
 }, (t) => [...scoped('payment_attempts', t),
   foreignKey({ name: 'payment_attempts_invoice_fk', columns: [t.gymId, t.invoiceId, t.currency], foreignColumns: [invoices.gymId, invoices.id, invoices.currency] }),
   unique('payment_attempts_number_key').on(t.gymId, t.invoiceId, t.attemptNumber),
   unique('payment_attempts_intent_key').on(t.gymId, t.paymentIntentId),
   uniqueIndex('payment_attempts_unresolved_key').on(t.gymId, t.invoiceId).where(sql`${t.status} in ('pending', 'processing')`),
   choice('payment_attempts_status_check', t.status, ['pending', 'processing', 'succeeded', 'failed', 'requires_action']),
+  choice('payment_attempts_reserved_mode_check', t.reservedMode, ['automatic', 'retry', 'staff']),
+  check('payment_attempts_reserved_job_check', sql`${t.reservedJobId} is null or ${t.reservedMode} = 'retry'`),
   check('payment_attempts_processing_check', sql`${t.status} <> 'processing' or ${t.processingAt} is not null`),
   currencyCheck('payment_attempts_currency_check', t.currency),
   check('payment_attempts_amount_check', sql`${t.amountCents} >= 0 and ${t.attemptNumber} > 0`),
@@ -253,6 +266,15 @@ export const refunds = pgTable('refunds', {
   reason: text('reason'), resolvedAt: instant('resolved_at'),
   /** Set when the app created this reservation to send its row ID on the processor refund; null on rows from before the column. */
   taggedAt: instant('tagged_at'),
+  // Provenance and once-only markers, null (or false) until recorded: whether the refund's failure released a missing
+  // follow-up, when a missing refund was found, its found refund's failure, a failure recorded before it was found,
+  // the corrected release, the reversal, the staff request, and the duplicate-payment reservation.
+  releasedMissing: boolean('released_missing'), missingFoundAt: instant('missing_found_at'),
+  missingFoundFailedAt: instant('missing_found_failed_at'), missingFailedBeforeFoundAt: instant('missing_failed_before_found_at'),
+  releaseCorrectedAt: instant('release_corrected_at'), reversedAt: instant('reversed_at'),
+  staffRequestedAt: instant('staff_requested_at'), duplicateReservedAt: instant('duplicate_reserved_at'),
+  /** True for an untagged reservation the app created (recorded pending with no processor ID), not an external refund. */
+  legacyAppReservation: boolean('legacy_app_reservation').notNull().default(false),
 }, (t) => [...scoped('refunds', t),
   foreignKey({ name: 'refunds_payment_fk', columns: [t.gymId, t.paymentId, t.currency], foreignColumns: [payments.gymId, payments.id, payments.currency] }),
   unique('refunds_processor_key').on(t.gymId, t.processorId),
@@ -282,6 +304,71 @@ export const billingTransitionEffects = pgTable('billing_transition_effects', {
     ['receipt', 'activate_memberships', 'reverse_credits', 'dunning', 'retry', 'refund_duplicate', 'staff_notice']),
   check('billing_transition_effects_work_check', sql`jsonb_typeof(${t.work}) = 'object'`),
   check('billing_transition_effects_resets_check', sql`${t.recoveryResets} >= 0`)]).enableRLS();
+const paymentIntentKinds = ['processing', 'late', 'review'] as const;
+/**
+ * An invoice's payment intent history: a `processing` row per intent that moved the invoice to processing (with its
+ * per-invoice `sequence`), a `late` row per intent that began processing after the invoice was settled (per Stripe
+ * test-mode generation, `stripe_test_switch_id`, null in live mode), and a `review` row per Checkout debit staff
+ * must review (per `review_reason`). `resolved_at` and `resolved_code` record the intent's final outcome.
+ */
+export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
+  ...base(), invoiceId: uuid('invoice_id').notNull(), paymentIntentId: text('payment_intent_id').notNull(),
+  kind: text('kind', { enum: paymentIntentKinds }).notNull(), sequence: integer('sequence'),
+  stripeTestSwitchId: text('stripe_test_switch_id'), reviewReason: text('review_reason'),
+  resolvedAt: instant('resolved_at'), resolvedCode: text('resolved_code'), recordedAt: instant('recorded_at').notNull(),
+}, (t) => [...scoped('invoice_payment_intents', t),
+  ref('invoice_payment_intents_invoice_fk', t.gymId, t.invoiceId, invoices),
+  uniqueIndex('invoice_payment_intents_processing_key').on(t.gymId, t.invoiceId, t.paymentIntentId)
+    .where(sql`${t.kind} = 'processing'`),
+  uniqueIndex('invoice_payment_intents_late_key').on(t.gymId, t.invoiceId, t.paymentIntentId, t.stripeTestSwitchId)
+    .where(sql`${t.kind} = 'late' and ${t.stripeTestSwitchId} is not null`),
+  uniqueIndex('invoice_payment_intents_late_live_key').on(t.gymId, t.invoiceId, t.paymentIntentId)
+    .where(sql`${t.kind} = 'late' and ${t.stripeTestSwitchId} is null`),
+  uniqueIndex('invoice_payment_intents_review_key').on(t.gymId, t.invoiceId, t.paymentIntentId, t.reviewReason)
+    .where(sql`${t.kind} = 'review'`),
+  index('invoice_payment_intents_open_idx').on(t.gymId, t.kind, t.recordedAt).where(sql`${t.resolvedAt} is null`),
+  choice('invoice_payment_intents_kind_check', t.kind, paymentIntentKinds),
+  choice('invoice_payment_intents_review_reason_check', t.reviewReason, ['customer_mismatch', 'pending', 'attempt_resolved']),
+  check('invoice_payment_intents_review_check', sql`(${t.kind} = 'review') = (${t.reviewReason} is not null)`),
+  check('invoice_payment_intents_sequence_check', sql`${t.sequence} is null or ${t.sequence} > 0`),
+  check('invoice_payment_intents_resolved_check', sql`${t.resolvedCode} is null or ${t.resolvedAt} is not null`),
+]).enableRLS();
+/**
+ * A household's bank method that was never saved as a payment method, by its processor ID: when it was revoked (and
+ * the invoice whose failed debit revoked it), when its collection was skipped (with the mandate and SetupIntent IDs
+ * the skip recorded), and when the deferred collection finished, with its outcome.
+ */
+export const unsavedPaymentMethods = pgTable('unsaved_payment_methods', {
+  ...base(), householdId: uuid('household_id').notNull(), processorId: text('processor_id').notNull(),
+  revokedAt: instant('revoked_at'), revokedInvoiceId: uuid('revoked_invoice_id'),
+  skippedAt: instant('skipped_at'), skipMandateId: text('skip_mandate_id'), skipSetupId: text('skip_setup_id'),
+  collectionCompletedAt: instant('collection_completed_at'), collectionOutcome: text('collection_outcome'),
+}, (t) => [...scoped('unsaved_payment_methods', t),
+  ref('unsaved_payment_methods_household_fk', t.gymId, t.householdId, households),
+  foreignKey({ name: 'unsaved_payment_methods_invoice_fk', columns: [t.gymId, t.householdId, t.revokedInvoiceId],
+    foreignColumns: [invoices.gymId, invoices.householdId, invoices.id] }),
+  unique('unsaved_payment_methods_processor_key').on(t.gymId, t.householdId, t.processorId),
+  choice('unsaved_payment_methods_outcome_check', t.collectionOutcome, ['completed', 'abandoned', 'unlinked']),
+  check('unsaved_payment_methods_collection_check', sql`(${t.collectionOutcome} is null) = (${t.collectionCompletedAt} is null)`),
+  check('unsaved_payment_methods_revoked_check', sql`${t.revokedInvoiceId} is null or ${t.revokedAt} is not null`),
+]).enableRLS();
+/**
+ * Webhook dispatch recovery for one of the gym's `stripe_events` rows (`event_id` is that row's ID): automatic resets
+ * since the last exhaustion, the latest reset's own time and its commit stamp, the open exhaustion, and the stamp of
+ * the latest dispatch audit (each stamp at least 1 ms after the one before, under the event's row lock).
+ */
+export const stripeEventRecovery = pgTable('stripe_event_recovery', {
+  ...base(), eventId: uuid('event_id').notNull(), resets: integer('resets').notNull().default(0),
+  lastResetAt: instant('last_reset_at'), lastResetStamp: instant('last_reset_stamp'), exhaustedAt: instant('exhausted_at'),
+  lastDispatchStamp: instant('last_dispatch_stamp'),
+}, (t) => [...scoped('stripe_event_recovery', t), unique('stripe_event_recovery_event_key').on(t.gymId, t.eventId),
+  check('stripe_event_recovery_resets_check', sql`${t.resets} >= 0`)]).enableRLS();
+/** One row per completed database restore in the gym, naming the restore's `restore.completed` audit row. */
+export const gymRestores = pgTable('gym_restores', {
+  ...base(), restoreAuditId: uuid('restore_audit_id').notNull(), completedAt: instant('completed_at').notNull(),
+}, (t) => [...scoped('gym_restores', t), ref('gym_restores_audit_fk', t.gymId, t.restoreAuditId, auditEvents),
+  unique('gym_restores_audit_key').on(t.gymId, t.restoreAuditId),
+  index('gym_restores_completed_idx').on(t.gymId, t.completedAt)]).enableRLS();
 
 export const classPacks = pgTable('class_packs', {
   ...base(), name: text('name').notNull(), amountCents: integer('amount_cents').notNull(),
@@ -302,6 +389,8 @@ export const classPackSales = pgTable('class_pack_sales', {
   ...base(), invoiceId: uuid('invoice_id').notNull(), householdId: uuid('household_id').notNull(),
   memberId: uuid('member_id').notNull(), packId: uuid('pack_id').notNull(),
   credits: integer('credits').notNull(), expiryDays: integer('expiry_days'),
+  /** When the sale was marked as one whose credits were not granted; null otherwise. */
+  creditsNotGrantedAt: instant('credits_not_granted_at'),
 }, (t) => [...scoped('class_pack_sales', t),
   foreignKey({ name: 'class_pack_sales_invoice_fk', columns: [t.gymId, t.householdId, t.invoiceId],
     foreignColumns: [invoices.gymId, invoices.householdId, invoices.id] }),
