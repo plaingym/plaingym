@@ -230,7 +230,7 @@ export async function currentReservation(tx: Transaction, householdId: string) {
 }
 
 /** What an unlink leaves of a household's creation: a new generation, with no reservation, attempt or hold in it. */
-const newGeneration = {
+export const newGeneration = {
   reservationId: null, requestHash: null, reservedAt: null, attemptId: null, attemptAt: null, releasedAttemptId: null,
   ambiguousAt: null, ambiguousReservationId: null, heldReservationId: null,
 } as const;

@@ -70,6 +70,34 @@ keeps, so the switch still finds every household that ever reserved); a retry se
 changed-details hold markers (`areas/links/campaigns.README.md`). The row goes
 with its household (`forgetHouseholdCustomers`).
 
+An earlier release that runs after the upgrade (a rollback and a second upgrade, or
+its process still running during an update) writes only the audit rows. Two steps of
+the audit catch-up (`customers.catchup.ts`; `areas/health/README.md`) then bring the
+tables up to date:
+
+* **Links and imports** (`stripe_customer_links`). Each `billing.customer.linked`,
+  `link_campaign.customer_matched` or `billing.customer.adopted` audit naming a
+  customer adds its missing `household_stripe_customers` row or fills that row's empty
+  link or adoption. Each `payment_method.created` audit (only the people import writes
+  one) adds the missing `payment_method_imports` row, so a later switch to live keeps
+  that card. The switch doesn't run the catch-up itself: one saved before the step has
+  run still revokes the card. What is already there stays.
+* **Creations** (`stripe_customer_creations`). For each household an unlink,
+  reservation, retry, release, ambiguity or hold audit names, the step works out the
+  row from all of the household's such audits, as the migration that first filled it
+  did, and writes it under the household's row lock only when it differs. The
+  generation is the unlink audit's own ID, so the next creation uses the same
+  idempotency key and request hash the earlier release would. A generation,
+  reservation or attempt gives way only to an audit that is later both by
+  `created_at` and by ID: `created_at` is set before a writer waits for the lock, so
+  alone it can put two writers in the wrong order. `occurred_at`, which other steps
+  compare, isn't used for this: a switch to live takes it before it writes its unlinks.
+  An earlier release's unlink also ends a reservation this release made in the old
+  generation before the step ran; a creation then in flight isn't linked and starts
+  again under the new key. `last_reserved_at` only moves forward.
+
+Neither step adds a row for a deleted household or payment method.
+
 The service first reads the household in a short gym-scoped transaction. Existing
 IDs return immediately, even without configured Stripe or payer details. Missing
 email or a blank name fails without reserving. It resolves the provider outside
