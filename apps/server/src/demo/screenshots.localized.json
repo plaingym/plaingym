@@ -8,7 +8,7 @@
         "members-pt-br-light-2x-c4d86ebf5298dc3e.webp"
       ],
       "dark": [
-        "members-pt-br-dark-1x-136ffa680cbf41ac.webp",
+        "members-pt-br-dark-1x-9c4b88ffb599974d.webp",
         "members-pt-br-dark-2x-4b2551152ecc5f78.webp"
       ]
     },
@@ -28,31 +28,31 @@
       "width": 1280,
       "height": 900,
       "light": [
-        "schedule-pt-br-light-1x-d12c9aa387ac270b.webp",
-        "schedule-pt-br-light-2x-71179bfa77b7af0e.webp"
+        "schedule-pt-br-light-1x-98810eae17192781.webp",
+        "schedule-pt-br-light-2x-00b3e64ed0cb4e52.webp"
       ],
       "dark": [
-        "schedule-pt-br-dark-1x-1e37543313403eaf.webp",
-        "schedule-pt-br-dark-2x-f543f5c842efe122.webp"
+        "schedule-pt-br-dark-1x-2fbc96cfdfd94567.webp",
+        "schedule-pt-br-dark-2x-e59c8dfeedead2fb.webp"
       ]
     },
     "kiosk": {
       "width": 768,
       "height": 900,
       "light": [
-        "kiosk-pt-br-light-1x-389a1c4da7a71060.webp",
-        "kiosk-pt-br-light-2x-d2feaf5c5fd8abc2.webp"
+        "kiosk-pt-br-light-1x-08753ce098e67689.webp",
+        "kiosk-pt-br-light-2x-127b1837e896e026.webp"
       ],
       "dark": [
-        "kiosk-pt-br-dark-1x-f3c96fc56cbe7483.webp",
-        "kiosk-pt-br-dark-2x-81b528dcea1962a8.webp"
+        "kiosk-pt-br-dark-1x-579166a26a0c1bf2.webp",
+        "kiosk-pt-br-dark-2x-e161da717031602d.webp"
       ]
     },
     "displays": {
       "width": 1280,
       "height": 720,
       "light": [
-        "displays-pt-br-light-1x-479d2dea703294ef.webp",
+        "displays-pt-br-light-1x-ffd8b7be9703bda4.webp",
         "displays-pt-br-light-2x-55c5fe23cda88776.webp"
       ],
       "dark": [
@@ -112,12 +112,12 @@
       "width": 1280,
       "height": 900,
       "light": [
-        "reports-pt-br-light-1x-823bd6e0fce77f50.webp",
-        "reports-pt-br-light-2x-6a3b426ddfd250bd.webp"
+        "reports-pt-br-light-1x-70a0edec65aba274.webp",
+        "reports-pt-br-light-2x-95267ee87f15f5c9.webp"
       ],
       "dark": [
-        "reports-pt-br-dark-1x-41452965d12f867e.webp",
-        "reports-pt-br-dark-2x-8bb39c7b419ae14f.webp"
+        "reports-pt-br-dark-1x-dfa7359ec65d231d.webp",
+        "reports-pt-br-dark-2x-0728128011677c7d.webp"
       ]
     },
     "server": {

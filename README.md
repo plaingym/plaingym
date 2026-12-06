@@ -16,10 +16,10 @@ Run your gym on your terms, with your data on your own server.</p>
 </div>
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-73ffe7d32971ce1d.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-ac8044c009b0a7c9.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-bd798669d02339f3.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-73ffe7d32971ce1d.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
 </picture>
 </a>
 </p>
@@ -49,10 +49,10 @@ Families, contact details and member records in one place. One payer per househo
 statuses, tags, photos, emergency contacts and staff-only medical notes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-73ffe7d32971ce1d.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-ac8044c009b0a7c9.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-dc08e7d90a98e1b4.webp" alt="A member profile with household details" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-bd798669d02339f3.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-73ffe7d32971ce1d.webp" alt="A member profile with household details" width="100%">
 </picture>
 </a>
 </p>
@@ -78,10 +78,10 @@ own, a cancellation cutoff, and attendance taken by coaches. Coaches can ask for
 and take each other's classes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/schedule-light-2x-5ea8645d677f2dab.webp">
+<a href="apps/server/src/demo/screenshots/schedule-light-2x-a4657e80f7cc2ba8.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-46e6753515bb09ff.webp">
-  <img src="apps/server/src/demo/screenshots/schedule-light-2x-5ea8645d677f2dab.webp" alt="A weekly class schedule" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-7256a0643cd3cb88.webp">
+  <img src="apps/server/src/demo/screenshots/schedule-light-2x-a4657e80f7cc2ba8.webp" alt="A weekly class schedule" width="100%">
 </picture>
 </a>
 </p>
@@ -107,10 +107,10 @@ A leads board with sources and conversion, member activity, revenue by plan,
 attendance by program and class tag, classes taught by each coach, and member emails.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/reports-light-2x-c78b02567c6f6e87.webp">
+<a href="apps/server/src/demo/screenshots/reports-light-2x-094325756fe873b8.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-7e907a3c1207c301.webp">
-  <img src="apps/server/src/demo/screenshots/reports-light-2x-c78b02567c6f6e87.webp" alt="Membership and attendance reports" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-5ba9777e9775dd3e.webp">
+  <img src="apps/server/src/demo/screenshots/reports-light-2x-094325756fe873b8.webp" alt="Membership and attendance reports" width="100%">
 </picture>
 </a>
 </p>
@@ -163,10 +163,10 @@ A tablet at the front desk. Members check in with a name and PIN or a QR code,
 families together. Payment issues stay off the shared screen.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/kiosk-light-2x-8b70121b3f6612ab.webp">
+<a href="apps/server/src/demo/screenshots/kiosk-light-2x-716d70d0d4a3da1e.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-2947100ad80491b8.webp">
-  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-8b70121b3f6612ab.webp" alt="The tablet check-in screen" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-1438a324d1037bdd.webp">
+  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-716d70d0d4a3da1e.webp" alt="The tablet check-in screen" width="100%">
 </picture>
 </a>
 </p>

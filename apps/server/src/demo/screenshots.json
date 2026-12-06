@@ -3,12 +3,12 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "members-light-1x-1ecccb14a2184f7a.webp",
-      "members-light-2x-dc08e7d90a98e1b4.webp"
+      "members-light-1x-6dd8cbf21797b71a.webp",
+      "members-light-2x-73ffe7d32971ce1d.webp"
     ],
     "dark": [
-      "members-dark-1x-fc1743f7fa3e4a25.webp",
-      "members-dark-2x-ac8044c009b0a7c9.webp"
+      "members-dark-1x-e4ed6eea052b4754.webp",
+      "members-dark-2x-bd798669d02339f3.webp"
     ]
   },
   "ranks": {
@@ -27,24 +27,24 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "schedule-light-1x-a60f5c0a6958e5a8.webp",
-      "schedule-light-2x-5ea8645d677f2dab.webp"
+      "schedule-light-1x-9d31158364266ed1.webp",
+      "schedule-light-2x-a4657e80f7cc2ba8.webp"
     ],
     "dark": [
-      "schedule-dark-1x-287f3f61694c97c8.webp",
-      "schedule-dark-2x-46e6753515bb09ff.webp"
+      "schedule-dark-1x-588edff3361aac04.webp",
+      "schedule-dark-2x-7256a0643cd3cb88.webp"
     ]
   },
   "kiosk": {
     "width": 768,
     "height": 900,
     "light": [
-      "kiosk-light-1x-a589ba1ae75cc2fc.webp",
-      "kiosk-light-2x-8b70121b3f6612ab.webp"
+      "kiosk-light-1x-6a80c5a2adfdabf8.webp",
+      "kiosk-light-2x-716d70d0d4a3da1e.webp"
     ],
     "dark": [
-      "kiosk-dark-1x-dd160b40d16f092e.webp",
-      "kiosk-dark-2x-2947100ad80491b8.webp"
+      "kiosk-dark-1x-eafb953a396fecce.webp",
+      "kiosk-dark-2x-1438a324d1037bdd.webp"
     ]
   },
   "displays": {
@@ -111,12 +111,12 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "reports-light-1x-d3b5310f5808694f.webp",
-      "reports-light-2x-c78b02567c6f6e87.webp"
+      "reports-light-1x-a9110beec42d6ada.webp",
+      "reports-light-2x-094325756fe873b8.webp"
     ],
     "dark": [
-      "reports-dark-1x-39068be1769fb461.webp",
-      "reports-dark-2x-7e907a3c1207c301.webp"
+      "reports-dark-1x-d571dbb61e149c55.webp",
+      "reports-dark-2x-5ba9777e9775dd3e.webp"
     ]
   },
   "server": {

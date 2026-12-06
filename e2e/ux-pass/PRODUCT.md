@@ -24,9 +24,16 @@ refreshes the product page's committed sets.
 Before each language's pictures, the capture saves it as the capture gym's own language
 (**Settings → Gym details**, language and region; the gym's country and currency stay), so
 every screen reads in it, the kiosk and the gym displays included, which ignore a
-visitor's choice. The seeded data stays as it is. Each language but English is pictured in
-a Chromium started in it (`--lang`), so the browser's own month and date fields read in it
-too. The capture checks each page's `lang` and finds controls by that language's messages.
+visitor's choice. The seeded data stays as it is. Each language is pictured in a Chromium
+started in it (`--lang`), so the browser's own month and date fields read in it too. The
+capture checks each page's `lang` and finds controls by that language's messages.
+The English pictures' fields read in the US form whatever the workstation's regional
+settings. `--lang=en-US` alone doesn't do that on Windows, where Chromium words the fields
+of any English tag by the workstation's regional format, so that browser also runs the
+Blink feature `LangAttributeAwareFormControlUI`, and before each picture the capture gives
+every date and time field `lang="en_US"` and builds it again. It checks the fields' text,
+on a sample page before the first English picture and then on every pictured page, and
+fails if a Chromium update stops this working. No machine setting needs changing.
 An unmaintained or unknown tag is refused with the list, before anything is built.
 
 `product.mjs` sets `CAPTURE_CLOCK_INSTANT` to the most recent Monday 12:00 UTC

@@ -65,10 +65,11 @@ test('capture the seeded product screens in both themes and densities, in each l
     for (const language of languages) {
       await useLanguage(owner, language);
       // A browser words its own month and date fields in the language it was started in, which a page's locale doesn't
-      // change, so every language but English gets a browser of its own.
-      let speaker = browser;
-      if (language !== 'en') started.push(speaker = await playwright.chromium.launch(
-        { ...launchOptions, channel, headless, args: [...launchOptions.args ?? [], '--lang=' + language] }));
+      // change, so every language gets a browser of its own.
+      const speaker = await playwright.chromium.launch({ ...launchOptions, channel, headless,
+        args: [...launchOptions.args ?? [], ...language === 'en' ? englishArgs : ['--lang=' + language]] });
+      started.push(speaker);
+      if (language === 'en') await checkUsDates(speaker);
       const manifest: Manifest = {};
       sets.set(language, manifest);
       // English file names carry no tag; another language's name it after the screen.
@@ -123,6 +124,9 @@ test('capture the seeded product screens in both themes and densities, in each l
               await page.evaluate(() => scrollBy(0, -120));
               if (promotion) await expect(ready).toBeInViewport();
             }
+            if (language === 'en') {
+              for (const field of await usDateFields(page)) expect(field, `${key} date field`).not.toMatch(/\d{4}-\d\d|yyyy-mm|,/);
+            }
             // Freeze client time before navigation; the container clock fixes the seed and server labels too.
             const bytes = await webp(await page.screenshot({ animations: 'disabled', caret: 'hide' }));
             expect(bytes.length, `${language} ${key} WebP budget`).toBeLessThan(200_000);
@@ -149,6 +153,55 @@ test('capture the seeded product screens in both themes and densities, in each l
     await encoderContext.close();
   }
 });
+
+/**
+ * The English pictures' browser. `--lang` alone isn't enough: on Windows, Chromium words the date fields of any English
+ * tag by the workstation's regional format. With this Blink feature a field follows its own `lang`, which `usDateFields`
+ * sets.
+ */
+const englishArgs = ['--lang=en-US', '--enable-blink-features=LangAttributeAwareFormControlUI'];
+
+/**
+ * Words the page's native date and time fields in the US form, whatever the workstation's regional settings, and returns
+ * the text each shows. The underscore in `en_US` matters: Windows doesn't take it for the workstation's own language,
+ * so no regional format of that language replaces the US one.
+ */
+async function usDateFields(page: Page): Promise<string[]> {
+  const fields = 'input[type="date"], input[type="month"], input[type="datetime-local"], input[type="time"]';
+  await page.locator(fields).evaluateAll(inputs => {
+    for (const input of inputs as HTMLInputElement[]) {
+      input.lang = 'en_US';
+      // A field already drawn keeps its wording until it is built again; its value stays.
+      const type = input.type;
+      input.type = 'text';
+      input.type = type;
+    }
+  });
+  // A native field's text sits in the browser's own shadow tree, which only the debugging protocol reads.
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { root } = await session.send('DOM.getDocument', { depth: -1, pierce: true });
+    type Node = typeof root;
+    const children = (node: Node) => [...node.shadowRoots ?? [], ...node.children ?? []];
+    const text = (node: Node): string => node.nodeName === '#text' ? node.nodeValue : children(node).map(text).join('');
+    const found = (node: Node): string[] => {
+      if (node.nodeName !== 'INPUT') return children(node).flatMap(found);
+      const type = node.attributes?.[node.attributes.indexOf('type') + 1] ?? '';
+      return ['date', 'month', 'datetime-local', 'time'].includes(type) ? [text(node)] : [];
+    };
+    return found(root);
+  } finally { await session.detach(); }
+}
+
+/** Fails the run before any English picture if the browser can't word a date and a month the US way. */
+async function checkUsDates(browser: Browser) {
+  const context = await browser.newContext({ locale: 'en-US' });
+  try {
+    const page = await context.newPage();
+    await page.setContent('<html lang="en"><body><input type="date" value="1988-08-31"><input type="month" value="2025-12">');
+    expect((await usDateFields(page)).map(field => field.replace(/\s/g, ''))).toEqual(['08/31/1988', 'December2025']);
+  } finally { await context.close(); }
+}
 
 /** Sets the capture gym's own language, which every screen follows, the kiosk and the gym's displays included. */
 async function useLanguage(owner: Owner, language: string) {
