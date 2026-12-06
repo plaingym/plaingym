@@ -78,7 +78,8 @@ computed through shared time helpers in the gym's timezone; null expiry never
 expires. A backdated manual payment therefore never grants credits that have
 already expired. A grant marks the buyer's lead `won` (`leads/stages.ts`), as a
 membership that starts does. A sale whose member was erased before it was paid
-grants nothing: it audits `billing.credits.not_granted` once and queues a
+grants nothing: it sets the sale's `credits_not_granted_at` and audits
+`billing.credits.not_granted` once (a replay sees the field set) and queues a
 `credits_not_granted` staff notice naming the invoice and the credits, so staff can
 refund the payer.
 

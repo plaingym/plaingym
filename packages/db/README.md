@@ -323,9 +323,10 @@ reviewed backfill copies each existing intake audit whose `after.requestId` is a
 and isn't erased, keeping the audit's ID and time as the row's (so repeated requests find the same member in the same
 order as before); a request ID is stored as a `uuid`, so it no longer depends on letter case. No other row changes.
 
-Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing writes or reads them
-yet apart from `stripe_event_recovery` (`0063`, below), `signed_link_sessions` (`0064`, below) and
-`unsaved_payment_methods` (`0070`, below), and every existing row reads as before (each new column null, or false for
+Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing wrote or read them
+when it was added (later migrations below name the ones the app now uses: `stripe_event_recovery` in `0063`,
+`signed_link_sessions` in `0064` and `unsaved_payment_methods` in `0070`), and every existing row reads as before (each
+new column null, or false for
 `refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
 
 * `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
@@ -466,6 +467,12 @@ invoice of the same household), its first `billing.payment_method.incomplete_ban
 text `mandateId` and `setupId`) and its first `billing.payment_method.deferred_collection_completed`
 (`collection_completed_at`; `collection_outcome` is the audit's `abandoned` or `unlinked`, else `completed`). An audit
 naming no household of its own gym is skipped. The audit rows stay unchanged.
+
+Migration `0071_billing_markers.sql` changes data only. The app now keeps a released refund's notice correction in
+`refunds.release_corrected_at` and an erased member's ungranted pack credits in `class_pack_sales.credits_not_granted_at`,
+which earlier releases read from the `billing.refund.release_corrected` and `billing.credits.not_granted` audit rows.
+The migration fills each field still null from the first such audit row naming that refund or sale in the same gym;
+the audit rows stay unchanged.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

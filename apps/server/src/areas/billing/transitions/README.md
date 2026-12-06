@@ -571,7 +571,8 @@ automatic duplicate-payment refund completes its effect without retrying the ref
 
 A refund that names a tagged reservation released before it had a processor ID and later succeeds is recorded
 as an external refund. `notice: 'refund_arrived'` tells staff it reached Stripe,
-correcting the release notice once; a durable audit marker deduplicates this follow-up.
+correcting the release notice once; the released row's `release_corrected_at`, set under the invoice lock
+beside the `billing.refund.release_corrected` audit, deduplicates this follow-up, on webhook replay too.
 A terminal invoice never moves for failed, action-needed and cancellation outcomes.
 An attempt already resolved on it stays as recorded. An attempt still pending, processing or action-needed
 (a charge that crossed a manual payment, say) is closed, so reconciliation stops

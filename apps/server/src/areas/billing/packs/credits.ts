@@ -5,7 +5,7 @@ import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
 import type { CatalogSettingsOptions } from '../catalog.js';
-import { audit, effect, hasCreditReversal, lockInvoice, recorded, systemContext as system } from '../transitions/store.js';
+import { audit, effect, hasCreditReversal, lockInvoice, systemContext as system } from '../transitions/store.js';
 import { markLeadWon } from '../../leads/stages.js';
 import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { insertCreditMovements, lockMemberCredits } from './ledger.js';
@@ -30,7 +30,8 @@ export function createPackCredits(options: CatalogSettingsOptions & PromotionNot
         if (!invoice.paidAt) throw new Error('Paid pack invoice has no payment time');
         // A member erased before the pack was paid can't use credits: staff are told, once, so they can refund the payer.
         if (member.anonymizedAt) {
-          if (await recorded(tx, creditsNotGranted, sale.id)) return;
+          if (sale.creditsNotGrantedAt !== null) return;
+          await tx.update(classPackSales).set({ creditsNotGrantedAt: clock.now() }).where(eq(classPackSales.id, sale.id));
           await audit(tx, system(gymId), clock, creditsNotGranted, 'class_pack_sale', sale.id, { invoiceId: invoice.id, credits: sale.credits });
           await effect(tx, system(gymId), clock, { kind: 'staff_notice', notice: 'credits_not_granted', invoiceId: invoice.id });
           return;

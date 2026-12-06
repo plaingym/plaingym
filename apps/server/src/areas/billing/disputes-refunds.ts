@@ -11,7 +11,7 @@ import type { InvoiceTransitions, ProcessorRefundTransition } from '../../core/i
 import type { ChargeOutcome, Dispute, Payments, Refund } from '../../infra/payments/index.js';
 import type { BillingAlerts } from './alerts/index.js';
 import { stripeWriteCurrent, stripeWriteScope } from './stripe-writes.js';
-import { audit, effect, lockInvoice, recorded } from './transitions/store.js';
+import { audit, effect, lockInvoice } from './transitions/store.js';
 
 type Payment = typeof payments.$inferSelect;
 type Succeeded = Extract<ChargeOutcome, { status: 'succeeded' }>;
@@ -105,7 +105,8 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       if (!released || released.paymentId !== payment.id || released.status !== 'failed' || released.processorId !== null
         || released.taggedAt === null || released.amountCents !== value.amount || released.currency !== currency
         || !external || external.status !== 'succeeded' || external.paymentId !== payment.id
-        || await recorded(tx, 'billing.refund.release_corrected', released.id)) return;
+        || released.releaseCorrectedAt !== null) return;
+      await tx.update(refunds).set({ releaseCorrectedAt: clock.now() }).where(eq(refunds.id, released.id));
       await audit(tx, system(gymId), clock, 'billing.refund.release_corrected', 'refund', released.id, { processorId: value.id });
       await effect(tx, system(gymId), clock, { kind: 'staff_notice', notice: 'refund_arrived', invoiceId: payment.invoiceId,
         paymentId: payment.id, refundId: external.id });

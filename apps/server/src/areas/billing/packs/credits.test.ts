@@ -284,6 +284,20 @@ describe('class pack invoice effects', () => {
     expect(notices).toHaveLength(1);
     await f.run('staff_notice');
     expect(f.effectOptions.notifications.staffNotice).toHaveBeenCalledWith(expect.objectContaining({ reason: 'credits_not_granted', credits: 10 }));
+    const [sale] = await db.forGym(f.gymId, tx => tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, f.invoice.id)));
+    expect(sale!.creditsNotGrantedAt).toBeInstanceOf(Date);
+  });
+
+  it('records nothing for a sale already marked as not granted, as an upgrade leaves it', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, f.member.id)));
+    await db.forGym(f.gymId, tx => tx.update(classPackSales).set({ creditsNotGrantedAt: f.clock.now() }).where(eq(classPackSales.invoiceId, f.invoice.id)));
+    await f.transitions.manualPayment(f.context, f.manual);
+    await f.run('activate_memberships');
+    await f.credits.grant(f.gymId, f.invoice.id);
+    expect(await f.ledger()).toEqual([]);
+    expect(await f.audits('billing.credits.not_granted')).toEqual([]);
+    expect((await f.work('staff_notice')).filter(row => row.work.notice === 'credits_not_granted')).toEqual([]);
   });
 
   it('names the credits a full refund reversed in the notice when that refund later fails', async () => {

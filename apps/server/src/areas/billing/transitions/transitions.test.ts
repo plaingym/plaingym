@@ -803,6 +803,14 @@ describe('invoice transitions with real PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.refunds.filter(row => row.processorId === value.id)).toMatchObject([{ status: 'succeeded', amountCents: 3000 }]);
     expect(await readEffectWork(db.forGym, f.gymId)).toContainEqual(expect.objectContaining({ notice: 'refund_arrived' }));
+    // The correction is a field on the released row: a webhook replay records and notifies nothing more.
+    expect(rows.refunds.find(row => row.id === refundId)?.releaseCorrectedAt).toBeInstanceOf(Date);
+    const count = async (state: typeof rows) => ({
+      corrections: state.audits.filter(row => row.action === 'billing.refund.release_corrected').length,
+      notices: (await readEffectWork(db.forGym, f.gymId, { notice: 'refund_arrived' })).length });
+    expect(await count(rows)).toEqual({ corrections: 1, notices: 1 });
+    expect(await writer.refund(f.gymId, payment, value, f.provider)).toBe(true);
+    expect(await count(await f.read())).toEqual({ corrections: 1, notices: 1 });
   });
   it.each([false, true])('settles a lapsed tagged duplicate with a naming refund: %s, without sending money', async sent => {
     const f = await fixture(); await succeed(f); await f.transitions.manualPayment(f.context, f.manual);
