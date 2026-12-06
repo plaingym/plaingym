@@ -451,6 +451,12 @@ no schema change). From this release the app keeps each follow-up's recovery and
 recorded since then are the newer state. It writes only rows whose values change, and running it again changes nothing.
 Staff retries and dismissals still write their audit rows afterwards, as history nothing reads.
 
+Migration `0069_payment_accepted_resync.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema change).
+From this release the app reads a payment's acceptance from `payments.accepted` alone, not from its
+`billing.payment.recorded` audit row. It sets `accepted = false` for every payment, recorded since `0057` took the
+default, whose audit in the same gym says `accepted: false`. Only a payment still marked accepted changes, so running it
+again changes nothing, and the audit rows are left as they are.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

@@ -36,8 +36,6 @@ export function buildRevenueReport(data: RevenueData, boundaries: readonly Repor
     const rows = linesByInvoice.get(row.line.invoiceId) ?? [];
     rows.push(row); linesByInvoice.set(row.line.invoiceId, rows);
   }
-  const rejected = new Set(data.markers.filter(row => row.after !== null && typeof row.after === 'object'
-    && 'accepted' in row.after && row.after.accepted === false).map(row => row.paymentId));
   const partsByPayment = new Map<string, ReturnType<typeof allocatePayment>>();
   const groups = new Map<string, Group>([['unapplied', unapplied]]);
   for (const row of data.lines) groups.set(row.line.id, groupFor(row));
@@ -46,7 +44,7 @@ export function buildRevenueReport(data: RevenueData, boundaries: readonly Repor
     if (!parts) {
       const lines = linesByInvoice.get(row.payment.invoiceId) ?? [];
       parts = allocatePayment(row.payment.amountCents, row.invoiceAmount,
-        lines.map(({ line }) => ({ id: line.id, amount: line.amountCents })), !rejected.has(row.payment.id));
+        lines.map(({ line }) => ({ id: line.id, amount: line.amountCents })), row.payment.accepted);
       partsByPayment.set(row.payment.id, parts);
     }
     return parts;

@@ -289,7 +289,7 @@ resolved gym's rows through `forGym` and forced RLS, including program names;
 responses carry `Cache-Control: no-store`. `GET /api/reports/revenue`
 requires `reports.revenue` (owners and admins) before validation. Combining
 coach and front desk roles cannot grant revenue access. Its
-payments, refunds, invoice lines, payment audit markers and current catalog names
+payments, refunds, invoice lines and current catalog names
 are read in one `forGym` transaction, with no billing writes.
 
 `integrations.manage` covers Stripe, SMTP, SMS and backups: the setup wizard, and

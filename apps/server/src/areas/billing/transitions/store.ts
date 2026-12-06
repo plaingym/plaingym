@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, gte } from 'drizzle-orm';
-import { auditEvents, billingTransitionEffects as effects, invoices, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects as effects, invoices, payments, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { notFound } from '../../../core/interfaces/common.js';
@@ -65,10 +65,11 @@ export async function audit(tx: Transaction, context: MutationContext, clock: Cl
 export async function recorded(tx: Transaction, action: string, targetId: string) {
   return (await tx.select().from(auditEvents).where(and(eq(auditEvents.action, action), eq(auditEvents.targetId, targetId))))[0];
 }
+/** Whether the payment settled its invoice; false for an excess payment refunded as a duplicate. */
 export async function accepted(tx: Transaction, paymentId: string): Promise<boolean> {
-  const event = await recorded(tx, paymentRecorded, paymentId);
-  // Payments from an older release are normal payments unless explicitly identified as duplicates.
-  return (event?.after as { accepted?: boolean } | undefined)?.accepted !== false;
+  const [payment] = await tx.select({ accepted: payments.accepted }).from(payments).where(eq(payments.id, paymentId));
+  // A payment that doesn't exist was never a duplicate.
+  return payment?.accepted !== false;
 }
 /** Records follow-up work in the transition's transaction, so it commits with the transition or not at all. */
 export async function effect(tx: Transaction, context: MutationContext, clock: Clock, work: TransitionEffect,

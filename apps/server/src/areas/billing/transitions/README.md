@@ -225,9 +225,14 @@ commit together. Each instruction (an effect) is a row of `billing_transition_ef
 under its effect ID, inserted by `effect()` in the transition's own transaction, because
 the frozen Jobs interface cannot enqueue in a transaction: a transition that rolls back
 leaves no effect. The row keeps when the effect was created, published and completed.
-An explicit `accepted` marker in the payment audit distinguishes an excess card
-payment from the invoice's settlement. Legacy payments without that marker count
-as accepted.
+The `accepted` field on the payment distinguishes an excess card payment from
+the invoice's settlement: `recordPayment` sets it false only for an excess
+payment on an invoice that is already paid or void, and every other payment
+insert keeps the default, true. `accepted()` reads that field. The
+`billing.payment.recorded` audit row keeps the same value as history that
+nothing reads (a source-scan test fails when server code reads it), and a
+migration set the field false for each payment whose audit says it was not
+accepted.
 
 `effect-rows.ts` reads and writes the rows on a caller's `forGym` transaction: insert,
 read, list unpublished rows in a window, mark published, completed or dismissed (each
@@ -240,8 +245,9 @@ recomputed their recovery and dismissal state from the audit records
 (`packages/db/README.md`). Older audit records stay as history: no server code reads a
 `billing.transition.effect.*` audit action, which `effects.audit-reads.test.ts` checks.
 Staff Retry and Dismiss still write their audit record as history of the staff action.
-Payment acceptance is still read from the payment audit. Audit retention must preserve
-those payment records, and the refund audits that credit reversal and refund
+Payment acceptance is read from `payments.accepted`, which a later migration re-synced
+from the payment audit records. Audit retention must preserve the refund audits that
+credit reversal and refund
 provenance read.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,

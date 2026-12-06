@@ -97,7 +97,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       const inserted = await tx.insert(payments).values({ id: request.paymentId, gymId: context.gymId,
         invoiceId: invoice.id, method, amountCents: request.amountCents, currency: request.currency,
         paymentIntentId: card ? request.paymentIntentId : null, chargeId: card ? request.chargeId : null,
-        reference: card ? null : request.reference ?? null, paidAt: new Date(request.paidAt), createdAt: clock.now() })
+        reference: card ? null : request.reference ?? null, paidAt: new Date(request.paidAt), accepted: isAccepted,
+        createdAt: clock.now() })
         .onConflictDoNothing().returning();
       if (!inserted.length) conflict('Payment identity already recorded');
       await audit(tx, context, clock, paymentRecorded, 'payment', request.paymentId,

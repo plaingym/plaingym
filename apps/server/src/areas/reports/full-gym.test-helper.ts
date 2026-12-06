@@ -71,8 +71,6 @@ export async function buildFullReportGym(database: { forGym: typeof forGym }, cu
     { id: uuidv7(), gymId, householdId: person.householdId, invoiceId, currency,
       kind: 'tax', description: 'Tax', taxRateId: tax.id, taxRateMillionths: 100000, taxInclusive: false, amountCents: 1000 });
     receipts.push({ id: paymentId, gymId, invoiceId, currency, method: 'cash', amountCents: 11000, paidAt });
-    events.push({ id: uuidv7(), gymId, actorKind: 'system', action: 'billing.payment.recorded', targetType: 'payment',
-      targetId: paymentId, occurredAt: paidAt, after: { accepted: true } });
     if (refunded) returns.push({ id: uuidv7(), gymId, paymentId, currency, status: 'succeeded', amountCents: 1100,
       resolvedAt: at(addDays(date, 14), '12:00') });
   }

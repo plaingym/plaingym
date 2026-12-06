@@ -13,6 +13,8 @@ const database = useUpgradeTestDatabase('0056_private_credit_booking_grant', { a
 const atTable = useUpgradeTestDatabase('0057_billing_transition_effects', { applySecurity: true });
 /** An install whose app recorded follow-ups in the table, but their recovery and dismissal only as audit rows. */
 const beforeRecovery = useUpgradeTestDatabase('0067_billing_transition_effects_resync', { applySecurity: true });
+/** An install that has the `payments.accepted` column, whose app still recorded a duplicate payment only in its audit row. */
+const atColumn = useUpgradeTestDatabase('0057_billing_transition_effects', { applySecurity: true });
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 12, minute));
 const effect = 'billing.transition.effect.';
 
@@ -177,8 +179,9 @@ it('copies the follow-ups recorded only as audit rows after the table was added,
   ]);
   expect(await atTable.forGym(otherGymId, tx => tx.select().from(billingTransitionEffects))).toEqual([]);
 
-  // Forget this migration and the recovery re-sync after it, so the migrator runs both a second time.
-  expect(await runAgainFrom(atTable.maintenanceUrl, 'billing_transition_effects_resync')).toBe(2);
+  // Run this migration and the recovery re-sync after it a second time.
+  await rerunMigration(atTable.maintenanceUrl, 'billing_transition_effects_resync');
+  await rerunMigration(atTable.maintenanceUrl, 'billing_transition_effects_recovery_resync');
   expect(await read()).toEqual(rows);
 });
 
@@ -249,29 +252,64 @@ it('re-syncs recovery and dismissal recorded only as audit rows after the table 
   expect(await select(and(isNotNull(effects.publishedAt), isNull(effects.exhaustedAt), unfinished)))
     .toEqual([ids.reset, ids.staffRetried, ids.untouched].sort());
 
-  expect(await runAgainFrom(beforeRecovery.maintenanceUrl, 'billing_transition_effects_recovery_resync')).toBe(1);
+  await rerunMigration(beforeRecovery.maintenanceUrl, 'billing_transition_effects_recovery_resync');
   expect(await read()).toEqual(rows);
 });
 
-/**
- * Forgets the applied migrations from the one whose tag ends with `name` onward, runs the migrator again and checks it
- * applied the same migrations; returns how many ran a second time.
- */
-async function runAgainFrom(url: string, name: string) {
-  const journal = JSON.parse(readFileSync(new URL('./migrations/meta/_journal.json', import.meta.url), 'utf8')) as
-    { entries: { tag: string; when: number }[] };
-  const from = journal.entries.find(entry => entry.tag.endsWith(`_${name}`))!.when;
-  const applied = async () => {
-    const connection = openConnection(url, 1);
-    try { return Array.from(await connection.sql`select hash, created_at from drizzle.__drizzle_migrations order by created_at`); }
-    finally { await connection.close(); }
+it('marks a duplicate payment recorded after the column was added as not accepted, and running it again changes nothing', async () => {
+  const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), invoiceId = uuidv7();
+  const paymentIds = { settled: uuidv7(), duplicate: uuidv7(), unmarked: uuidv7(), foreignMark: uuidv7() };
+  const maintenance = openConnection(atColumn.maintenanceUrl, 1);
+  const audit = async (gym: string, targetId: string, after: unknown, minute: number) => {
+    await maintenance.sql`insert into audit_events (id, gym_id, actor_kind, action, target_type, target_id, after, occurred_at)
+      values (${uuidv7()}, ${gym}, 'system', 'billing.payment.recorded', 'payment', ${targetId}, ${JSON.stringify(after)}::jsonb,
+      ${at(minute).toISOString()}::timestamptz)`;
   };
-  const before = await applied();
+  try {
+    for (const id of [gymId, otherGymId]) await maintenance.sql`insert into gyms (id, name, slug, currency) values (${id}, 'Gym', ${id}, 'USD')`;
+    await maintenance.sql`insert into households (id, gym_id, name) values (${householdId}, ${gymId}, 'Family')`;
+    await maintenance.sql`insert into invoices (id, gym_id, household_id, kind, status, number, due_on, amount_cents, currency)
+      values (${invoiceId}, ${gymId}, ${householdId}, 'one_off', 'paid', 1, '2026-11-01', 5000, 'USD')`;
+    // The app at this release writes the audit row only: every payment keeps the column's default.
+    for (const [id, minute] of Object.values(paymentIds).map((id, index) => [id, index] as const))
+      await maintenance.sql`insert into payments (id, gym_id, invoice_id, method, amount_cents, currency, paid_at)
+        values (${id}, ${gymId}, ${invoiceId}, 'card', 5000, 'USD', ${at(minute).toISOString()}::timestamptz)`;
+    const recorded = (accepted?: boolean) => ({ invoiceId, method: 'card', amountCents: 5000, currency: 'USD',
+      ...(accepted === undefined ? {} : { accepted }) });
+    await audit(gymId, paymentIds.settled, recorded(true), 0);
+    await audit(gymId, paymentIds.duplicate, recorded(false), 1);
+    await audit(gymId, paymentIds.unmarked, recorded(), 2);
+    // Another gym's audit row naming this payment changes nothing.
+    await audit(otherGymId, paymentIds.foreignMark, recorded(false), 3);
+  } finally { await maintenance.close(); }
+  const auditCount = await atColumn.forGym(gymId, tx => tx.select().from(auditEvents)).then(rows => rows.length);
+
+  await migrateDatabase(atColumn.maintenanceUrl);
+
+  const read = async () => {
+    const accepted = new Map((await atColumn.forGym(gymId, tx => tx.select().from(payments))).map(row => [row.id, row.accepted]));
+    return Object.fromEntries(Object.entries(paymentIds).map(([name, id]) => [name, accepted.get(id)]));
+  };
+  const expected = { settled: true, duplicate: false, unmarked: true, foreignMark: true };
+  expect(await read()).toEqual(expected);
+  // The audit rows stay as they were.
+  expect(await atColumn.forGym(gymId, tx => tx.select().from(auditEvents)).then(rows => rows.length)).toBe(auditCount);
+
+  await rerunMigration(atColumn.maintenanceUrl, 'payment_accepted_resync');
+  expect(await read()).toEqual(expected);
+});
+
+/**
+ * Runs the SQL of the migration whose tag ends with `name` a second time, on the install that already applied it. The
+ * migrator only runs migrations newer than the last one applied, so a migration that isn't the newest can't be run
+ * again through it, and the migrations that came after it needn't be able to run twice.
+ */
+async function rerunMigration(url: string, name: string) {
+  const journal = JSON.parse(readFileSync(new URL('./migrations/meta/_journal.json', import.meta.url), 'utf8')) as
+    { entries: { tag: string }[] };
+  const tag = journal.entries.find(entry => entry.tag.endsWith(`_${name}`))!.tag;
+  const statements = readFileSync(new URL(`./migrations/${tag}.sql`, import.meta.url), 'utf8').split('--> statement-breakpoint');
   const connection = openConnection(url, 1);
-  try { await connection.sql`delete from drizzle.__drizzle_migrations where created_at >= ${from}`; }
+  try { for (const statement of statements) await connection.sql.unsafe(statement); }
   finally { await connection.close(); }
-  const forgotten = before.length - (await applied()).length;
-  await migrateDatabase(url);
-  expect(await applied()).toEqual(before);
-  return forgotten;
 }

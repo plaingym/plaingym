@@ -6,7 +6,7 @@ import { sql } from 'drizzle-orm';
 import { auditEvents, chargeTypes, classPacks, classPackSales, invoiceLineItems, invoices, memberships, payments, plans, refunds, taxRates,
   type Transaction } from '@plaingym/db';
 
-/** Four bounded statements, regardless of month, payment or line count; all names remain under RLS. */
+/** Three bounded statements, regardless of month, payment or line count; all names remain under RLS. */
 export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date, endsAt: Date) {
   const reversalJoin = and(eq(auditEvents.gymId, refunds.gymId), eq(auditEvents.targetId, refunds.id),
     eq(auditEvents.targetType, 'refund'), eq(auditEvents.action, 'billing.refund.reversed'));
@@ -40,7 +40,6 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
   // statement keeps both the bind count and indexed lookups independent of the number of IDs.
   const touched = [...received, ...returned];
   const invoiceIds = '{' + [...new Set(touched.map(row => row.payment.invoiceId))].join(',') + '}';
-  const paymentIds = '{' + [...new Set(touched.map(row => row.payment.id))].join(',') + '}';
   const lines = await tx.select({ line: invoiceLineItems, planId: plans.id, planName: plans.name,
     chargeName: chargeTypes.name, taxName: taxRates.name, packId: classPacks.id, packName: classPacks.name }).from(invoiceLineItems)
     .leftJoin(memberships, and(eq(memberships.gymId, invoiceLineItems.gymId), eq(memberships.id, invoiceLineItems.membershipId)))
@@ -54,9 +53,6 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
       eq(invoiceLineItems.kind, 'charge'), isNull(invoiceLineItems.chargeTypeId)))
     .leftJoin(classPacks, and(eq(classPacks.gymId, classPackSales.gymId), eq(classPacks.id, classPackSales.packId)))
     .where(and(eq(invoiceLineItems.gymId, gymId), sql`${invoiceLineItems.invoiceId} = any(${invoiceIds}::uuid[])`));
-  const markers = await tx.select({ paymentId: auditEvents.targetId, after: auditEvents.after }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'billing.payment.recorded'), eq(auditEvents.targetType, 'payment'),
-      sql`${auditEvents.targetId} = any(${paymentIds}::uuid[])`));
-  return { received, returned, lines, markers };
+  return { received, returned, lines };
 }
 export type RevenueData = Awaited<ReturnType<typeof readRevenue>>;

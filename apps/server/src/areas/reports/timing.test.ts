@@ -26,7 +26,7 @@ const reports = [
     get: (context: ReportContext, query: ReportRangeQuery) => createAttendanceReportService(scope).get(context, { ...query, granularity: 'month' }),
   }) },
   { name: 'members', statements: 1, create: createMembersReportService },
-  { name: 'revenue', statements: 4, create: createRevenueReportService },
+  { name: 'revenue', statements: 3, create: createRevenueReportService },
   // The viewer is the first gym's coach login; roles alone decide between every coach and only that login's own.
   { name: 'coaching-owner', statements: 1, create: (scope: typeof database.forGym) => ({
     get: (context: ReportContext, query: ReportRangeQuery) => createCoachingReportService({ scope })
@@ -141,7 +141,7 @@ it('uses revenue time indexes for a selective month and reuses touched IDs witho
   expect(refundHistory?.['Index Cond']).toMatch(/payment_id = ANY/);
   expect(measured.plans.slice(2).flatMap(plan => nodes(plan.Plan))
     .some(node => node['Relation Name'] === 'payments' || node['Relation Name'] === 'refunds')).toBe(false);
-  expect(measured.reportStatements).toHaveLength(4);
+  expect(measured.reportStatements).toHaveLength(3);
   expect(Math.max(...measured.parameterCounts)).toBeLessThan(100);
 }, 60_000);
 
@@ -186,12 +186,9 @@ it('reads only the requested gym rows for a 24-month range, with known nonempty 
   expect(billing.received).toHaveLength(gym.counts.payments);
   expect(billing.returned).toHaveLength(gym.counts.refunds);
   expect(billing.lines).toHaveLength(gym.counts.invoiceLines);
-  expect(billing.markers).toHaveLength(gym.counts.payments);
   expect(billing.received.every(row => row.payment.gymId === gym.gymId && row.payment.currency === 'USD')).toBe(true);
   expect(billing.returned.every(row => row.payment.gymId === gym.gymId && row.refund.gymId === gym.gymId)).toBe(true);
   expect(billing.lines.every(row => row.line.gymId === gym.gymId)).toBe(true);
-  const paymentIds = new Set(billing.received.map(row => row.payment.id));
-  expect(billing.markers.every(row => paymentIds.has(row.paymentId))).toBe(true);
   const visits = await database.forGym(gym.gymId, tx => attendanceAggregate(tx, gym.gymId, boundaries));
   expect(visits.filter(row => !row.total && row.checkIns).every(row => row.programId === gym.programId)).toBe(true);
   expect(visits.filter(row => row.total).reduce((sum, row) => sum + row.checkIns, 0)).toBe(gym.counts.attendances);

@@ -167,7 +167,7 @@ Stripe is called; the request records `billing.refund.sent` once Stripe answers 
 Duplicate reservations carry a `billing.refund.duplicate_reserved` audit marker;
 a staff reason literally equal to `duplicate_payment` remains an ordinary staff refund.
 Older duplicate rows are recognized by their reason, absence of a staff-request audit,
-and the payment's explicit duplicate marker. Staff leave these rows to the worker
+and the payment's `accepted` field being false. Staff leave these rows to the worker
 and answer `pending_refund`, even after the retry window.
 Settlement waits until 23 hours **plus a five-minute clock-skew margin** after creation;
 the staff send cutoff stays at 23 hours. This covers app clocks differing by up to

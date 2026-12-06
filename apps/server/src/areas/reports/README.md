@@ -130,9 +130,9 @@ Discounts remain negative. Excess over the invoice amount is **Unapplied**.
 Current billing transitions require an exact invoice amount; the report also
 handles excess receipts already present in storage.
 Billing transitions mark unaccepted duplicate card receipts with
-`accepted: false` in the payment audit event: their entire received amount is
-Unapplied until a successful refund reverses it. Older payments without that
-explicit marker are treated as accepted, matching billing transitions. An empty
+`accepted = false` on the payment: their entire received amount is
+Unapplied until a successful refund reverses it. The report reads the field
+from the payment rows it already selects, matching billing transitions. An empty
 or zero-amount invoice also leaves its receipt Unapplied. Refunds are allocated
 over their own payment's allocated parts, including discounts and Unapplied,
 with the same exact integer rule. For each payment, successes and reversals are
@@ -161,11 +161,11 @@ net`, including signed discount refunds; groups add exactly to monthly totals.
 
 `revenue.allocation.ts` uses BigInt products and signed floor/remainder arithmetic
 internally, returning safe integer minor units. `createRevenueReportService`
-reuses the shared local-month boundaries. `revenue.query.ts` performs four
+reuses the shared local-month boundaries. `revenue.query.ts` performs three
 statements in one short `forGym` call: received payments, refund histories with
 their payments and reversal snapshots, touched invoice lines joined to current
-catalog names, and payment acceptance audit markers. Touched lines and markers
-use the IDs from the first two reads as bound UUID arrays, so bind counts stay
+catalog names. Payment acceptance is a column of the payments the first two reads
+return. Touched lines use the IDs from those reads as bound UUID arrays, so bind counts stay
 fixed as payment counts grow without re-reading payment history. The refund
 candidate subquery unions the indexed success range with reversal audit events;
 an `ARRAY` InitPlan supplies payment IDs for indexed refund-history lookups.
@@ -217,7 +217,7 @@ The attendance, members and revenue reports, and the coaching report for an owne
 and for a coach, each run over December alone, all twelve months of 2025, and
 January 2024 through December 2025 (24 months, including an empty preceding
 year), with the equally sized second gym present. Tests assert 1 attendance, 1
-members and 4 revenue statements and 1 coaching statement for each viewer, plus
+members and 3 revenue statements and 1 coaching statement for each viewer, plus
 BEGIN, gym context and COMMIT, and a generous **15 s** bound per service call.
 They compare each 24-month result before and after adding the second gym, check
 the underlying readers' rows, IDs and known totals, and check each coaching
@@ -257,7 +257,7 @@ dedicated 24-month weekly attendance plan check, which verifies an equality join
 on bucket numbers rather than visit-time inequalities, and a one-month revenue
 plan check. The latter requires indexed payment and refund time bounds and
 payment-ID lookups for cumulative refund history, and verifies that the lines
-and markers statements do not scan payments or refunds again. It builds a separate
+statement does not scan payments or refunds again. It builds a separate
 gym with the same fixture and 5,000 additional one-minor-unit refunds in an older
 month: small refund tables can legitimately favor a sequential history scan.
 For a baseline run,

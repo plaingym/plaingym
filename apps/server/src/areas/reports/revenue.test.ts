@@ -194,7 +194,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     await simplePayment(jpy, 7, '2026-03-04T12:00:00Z');
     const get = (f: Fixture) => database.forGym(f.gymId, tx => readRevenue(tx, f.gymId, new Date('2026-02-01Z'), new Date('2026-06-01Z')));
     const a = await get(usd), b = await get(jpy);
-    const result = buildRevenueReport({ received: [...a.received, ...b.received], returned: [], lines: [...a.lines, ...b.lines], markers: [] }, reportBuckets(query, usd));
+    const result = buildRevenueReport({ received: [...a.received, ...b.received], returned: [], lines: [...a.lines, ...b.lines] }, reportBuckets(query, usd));
     expect(result.map(row => [row.currency, row.buckets[1]!.totals.payments])).toEqual([['JPY', 7], ['USD', 101]]);
     expect(result).toHaveLength(2);
   });
@@ -329,7 +329,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
   it.each([{ from: '2024-11', to: '2026-11' }, { from: '2026-04', to: '2026-03' }, { from: '2026-12', to: '2026-12' }])('rejects invalid and future month ranges: %j', async input => {
     const f = await fixture(); expect((await app(f).request(url(input))).status).toBe(400);
   });
-  it('runs exactly four report statements in one scope for empty and populated 24-month reports', async () => {
+  it('runs exactly three report statements in one scope for empty and populated 24-month reports', async () => {
     const f = await fixture();
     const measure = (input: RevenueReportQuery) => measureReportStatements(database.appUrl, scope => createRevenueReportService(scope).get(f, input));
     const short = await measure({ from: '2026-03', to: '2026-03' });
@@ -338,8 +338,8 @@ describe('revenue report with real PostgreSQL and RLS', () => {
       gymId: f.gymId, invoiceId: bill.id, amountCents: 7, currency: 'USD', method: 'cash', paidAt: new Date('2026-03-04T12:00:00Z'),
     }))));
     const long = await measure({ from: '2024-12', to: '2026-11' });
-    expect(short.reportStatements).toHaveLength(4); expect(long.reportStatements).toHaveLength(4);
-    expect(short.statements).toHaveLength(7); expect(long.statements).toHaveLength(7);
+    expect(short.reportStatements).toHaveLength(3); expect(long.reportStatements).toHaveLength(3);
+    expect(short.statements).toHaveLength(6); expect(long.statements).toHaveLength(6);
     expect(long.parameterCounts).toEqual(short.parameterCounts);
     expect(Math.max(...long.parameterCounts)).toBeLessThan(100);
     expect(long.result.data.currencies[0]!.buckets.reduce((sum, bucket) => sum + bucket.totals.payments, 0)).toBe(1050);
