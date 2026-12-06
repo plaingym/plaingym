@@ -223,7 +223,10 @@ shows the generic "Already done" page.
 
 **Webhook-only completion:** Checkout and its setup/payment intent carry `linkId`.
 Each Checkout start keeps its session in `signed_link_sessions` under that
-immutable link ID, beside its start audit. After the payment/card writer commits, webhook dispatch awaits
+immutable link ID, beside its start audit. A session that only has a start audit (an
+earlier release started it after the upgrade that added the table) gets its row from
+the audit catch-up (`areas/billing/signed-link-sessions.catchup.ts`), under the link
+that started it first and only while that link exists. After the payment/card writer commits, webhook dispatch awaits
 the same `complete` check used by browser return, before marking the event
 processed. Setup/payment-intent events find their Checkout only through this
 persisted association. Completion never infers a link from a customer, email,

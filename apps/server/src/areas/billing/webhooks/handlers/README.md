@@ -110,7 +110,10 @@ revoked as unusable before it was saved is never saved: its row's `revoked_at`
 says so. Every write of the row happens under the household row lock, and
 the revocation, skip and completion reads use the row, not the audit log (the
 default-change check below still reads audits); an upgrade copies the rows from the
-earlier releases' audits (`packages/db` README, `0070`). A payment Checkout still
+earlier releases' audits (`packages/db` README, `0070`). What an earlier release
+audits after that upgrade is added by the audit catch-up (`../methods.catchup.ts`;
+`areas/health/README.md`, Audit catch-up): a missing row is inserted, and an
+existing one only gains a revocation, skip or completion it lacks. A payment Checkout still
 uses its pay link and starts a join's memberships. Replaying a Checkout does not
 pay twice.
 

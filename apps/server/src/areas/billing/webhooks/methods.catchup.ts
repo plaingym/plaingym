@@ -1,5 +1,77 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { and, asc, eq, inArray } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Reviewed upsert of gym-owned unsaved method rows from the gym's own audit rows, used inside forGym only.
+import { sql } from 'drizzle-orm';
+import { auditEvents, households, invoices } from '@plaingym/db';
 import type { AuditCatchupStep } from '../../../core/audit-catchup.js';
+import { holdGymSettings } from '../../settings/settings.js';
 
-/** Unsaved bank methods' revocations, skips and collections. Reads no audit rows yet. */
-export const unsavedMethodsCatchup: AuditCatchupStep = { key: 'unsaved_payment_methods', actions: [], async apply() {} };
+const revoked = 'billing.payment_method.unsaved_revoked', skipped = 'billing.payment_method.incomplete_bank_skipped',
+  completed = 'billing.payment_method.deferred_collection_completed';
+
+/**
+ * Unsaved bank methods' revocations, skips and collections, by the rule of migration `0070_unsaved_payment_methods`: the
+ * first audit of each kind for a household and method. A method without a row gets one. An existing row only gains a
+ * kind it doesn't have, with everything that kind records: a revocation its invoice, a skip its mandate and setup, a
+ * completion its outcome.
+ */
+export const unsavedMethodsCatchup: AuditCatchupStep = {
+  key: 'unsaved_payment_methods',
+  actions: [revoked, skipped, completed],
+  async apply(tx, gymId, rows) {
+    const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))];
+    if (!named.length) return;
+    // Lock order: gym settings, invoices, households, as a bank debit's revocation takes them. A row's foreign key locks
+    // the invoice it names, so those are locked before the households.
+    await holdGymSettings(tx, gymId);
+    const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+      eq(auditEvents.action, revoked), inArray(auditEvents.targetId, named)));
+    const invoiceIds = [...new Set(revocations.map(({ after }) => (after as { invoiceId?: unknown } | null)?.invoiceId)
+      .filter(id => typeof id === 'string'))];
+    if (invoiceIds.length) await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId),
+      inArray(invoices.householdId, named), inArray(sql`${invoices.id}::text`, invoiceIds))).orderBy(asc(invoices.id)).for('key share');
+    const householdIds = (await tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId),
+      inArray(households.id, named))).orderBy(asc(households.id)).for('update')).map(row => row.id);
+    if (!householdIds.length) return;
+    // eslint-disable-next-line database/system-tables -- Names only audit_events, invoices and unsaved_payment_methods, all gym-owned, with every value bound.
+    await tx.execute(sql`
+      with found as (
+        select a.id, a.target_id as household_id, a.after ->> 'paymentMethodId' as processor_id, a.action, a.after, a.occurred_at
+        from audit_events a
+        where a.gym_id = ${gymId} and a.target_type = 'household' and a.target_id in ${householdIds}
+          and a.action in (${revoked}, ${skipped}, ${completed}) and jsonb_typeof(a.after -> 'paymentMethodId') = 'string'
+      ), firsts as (
+        select distinct on (household_id, processor_id, action) *
+        from found
+        order by household_id, processor_id, action, occurred_at, id
+      ), methods as (
+        select household_id, processor_id, (array_agg(id order by occurred_at, id))[1] as id
+        from found
+        group by household_id, processor_id
+      )
+      insert into unsaved_payment_methods as kept (id, gym_id, household_id, processor_id, revoked_at, revoked_invoice_id,
+        skipped_at, skip_mandate_id, skip_setup_id, collection_completed_at, collection_outcome)
+      select m.id, ${gymId}::uuid, m.household_id, m.processor_id, r.occurred_at, i.id, s.occurred_at,
+        case when jsonb_typeof(s.after -> 'mandateId') = 'string' then s.after ->> 'mandateId' end,
+        case when jsonb_typeof(s.after -> 'setupId') = 'string' then s.after ->> 'setupId' end,
+        c.occurred_at,
+        case when c.id is null then null
+          when c.after ->> 'outcome' in ('abandoned', 'unlinked') then c.after ->> 'outcome' else 'completed' end
+      from methods m
+      left join firsts r on r.household_id = m.household_id and r.processor_id = m.processor_id and r.action = ${revoked}
+      left join invoices i on i.gym_id = ${gymId} and i.household_id = r.household_id and i.id::text = r.after ->> 'invoiceId'
+      left join firsts s on s.household_id = m.household_id and s.processor_id = m.processor_id and s.action = ${skipped}
+      left join firsts c on c.household_id = m.household_id and c.processor_id = m.processor_id and c.action = ${completed}
+      on conflict (gym_id, household_id, processor_id) do update set
+        revoked_at = coalesce(kept.revoked_at, excluded.revoked_at),
+        revoked_invoice_id = case when kept.revoked_at is null then excluded.revoked_invoice_id else kept.revoked_invoice_id end,
+        skipped_at = coalesce(kept.skipped_at, excluded.skipped_at),
+        skip_mandate_id = case when kept.skipped_at is null then excluded.skip_mandate_id else kept.skip_mandate_id end,
+        skip_setup_id = case when kept.skipped_at is null then excluded.skip_setup_id else kept.skip_setup_id end,
+        collection_completed_at = coalesce(kept.collection_completed_at, excluded.collection_completed_at),
+        collection_outcome = coalesce(kept.collection_outcome, excluded.collection_outcome)
+      where (kept.revoked_at is null and excluded.revoked_at is not null)
+        or (kept.skipped_at is null and excluded.skipped_at is not null)
+        or (kept.collection_completed_at is null and excluded.collection_completed_at is not null)`);
+  },
+};

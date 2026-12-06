@@ -20,7 +20,8 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   minutes.
 - An unsaved bank method's revocation, skip and completed collection are now kept in a table of their own. The upgrade
   fills it from the earlier audit records. A method revoked, skipped or collected while you are rolled back to the
-  previous minor release is missing from the table once you upgrade again, so a revoked method can be saved again.
+  previous minor release is caught up within 15 minutes of upgrading again; until then a revoked method can be saved
+  again, and one saved by then stays saved.
 - Whether a payment settled its invoice or was an excess refunded as a duplicate is now the payment's own `accepted`
   field, which billing and the revenue report read instead of the payment's audit row. The upgrade fills the field
   from each payment's audit row. A duplicate card payment recorded after rolling back to the previous minor release

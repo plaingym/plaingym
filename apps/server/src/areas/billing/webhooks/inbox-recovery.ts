@@ -49,6 +49,13 @@ export function webhookRecoveryPage(tx: Transaction, gymId: string, cursor?: str
     .orderBy(asc(candidates.id)).limit(100);
 }
 
+/** Locks the gym's stored events among `eventIds`, in ID order, and returns their IDs (`recovery.catchup.ts`). */
+export async function lockStoredEvents(tx: Transaction, gymId: string, eventIds: string[]): Promise<string[]> {
+  const rows = await tx.select({ id: stripeEvents.id }).from(stripeEvents)
+    .where(and(eq(stripeEvents.gymId, gymId), inArray(stripeEvents.id, eventIds))).orderBy(asc(stripeEvents.id)).for('update');
+  return rows.map(row => row.id);
+}
+
 /** The event's recovery state, read under its row lock; an event never reset or exhausted has none yet. */
 async function recoveryState(tx: Transaction, gymId: string, eventId: string): Promise<RecoveryState> {
   const [row] = await tx.select({

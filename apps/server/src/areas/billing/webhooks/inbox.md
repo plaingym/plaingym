@@ -53,7 +53,7 @@ failed before its handler recorded a time); either way the marker stays.
 Each event's recovery state is a `stripe_event_recovery` row (gym-scoped, keyed by
 the stored event's row ID), written under the event's row lock in the same
 transaction as each reset or exhaustion audit; the audits stay as history and
-recovery never reads them. The row holds the resets since the latest exhaustion
+the sweep and redeliveries never read them. The row holds the resets since the latest exhaustion
 (all of them before the first one), the latest of those resets' own time and its
 stamp, the latest exhaustion's stamp, and the latest dispatch audit's stamp. The
 latest reset is the last one written, since every writer holds the row lock. A
@@ -64,7 +64,11 @@ a later failure's time, and an earlier reset from a clock ahead doesn't count
 against a later one. The upgrade that added the row copied it from each stored
 event's audits: resets at or after the latest exhaustion audit, the latest of them
 by `occurred_at` and then audit ID (its `after.at`, else its `occurred_at`), and the
-latest stamp. A fresh handler failure keeps the time
+latest stamp. An earlier release that runs after that upgrade writes only the
+audits, so the audit catch-up (`recovery.catchup.ts`; `areas/health/README.md`,
+Audit catch-up) rebuilds the row by the same rule, under the event's row lock,
+when a dispatch audit is stamped after the row's latest stamp. A fresh handler
+failure keeps the time
 `dispatch` wrote. When the latest reset came from a process whose clock lags
 the one that recorded the handler failure, its time can predate that failure,
 so a reset dispatch that then fails before its handler leaves the older
