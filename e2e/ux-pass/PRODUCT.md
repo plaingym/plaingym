@@ -81,7 +81,10 @@ only seeded people and data belong here, never tokens, QR credentials or device
 registration screens. The waiver uses a new seeded signer; no bearer URL is pictured.
 Each file must be under 200,000 bytes. Sizes also go in `e2e/coverage/product-capture.json`.
 Billing uses the plan catalog: invoice sequence numbers can vary with concurrent
-seed work. The ranks screen is scrolled to promotion readiness and progress.
+seed work. The ranks screen is scrolled to promotion readiness and progress. Its
+promotion list is opened on the program and target rank that show a member ready for
+promotion soonest, because the order of the seeded members can differ between runs; the
+run fails if no ready member is in the picture.
 
 The runner removes its stack with `down --volumes --remove-orphans` and removes its
 unique capture image unless `E2E_IMAGE` supplied it. Cleanup has a two-minute timeout.
@@ -98,9 +101,7 @@ This captures the same screens from a sample gym of that demo flavour (the flavo
 described in `apps/server/src/demo/README.md`). The capture's demo runs only that flavour
 (`DEMO_FLAVOURS`), and the pictures come from a private copy of it, seeded as its
 showcase is. A flavour without ranks has no `ranks` screen, so its set has ten. In the
-others, the `ranks` screen opens its promotion list on the program and target rank that
-show a member ready for promotion soonest (the product page's own set keeps the list's
-first ones); the run fails if no ready member is in the picture.
+others, the `ranks` screen is opened and checked as in the product page's own set.
 
 Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,
 `screenshots.json`, `screenshots.localized.json` and `product-capture.json` (sizes). The

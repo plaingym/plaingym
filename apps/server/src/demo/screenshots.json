@@ -7,7 +7,7 @@
       "members-light-2x-fdcbd04034aa6e74.webp"
     ],
     "dark": [
-      "members-dark-1x-ee8474d03be72e25.webp",
+      "members-dark-1x-de084f43a74198b2.webp",
       "members-dark-2x-c25525814129b0a1.webp"
     ]
   },
@@ -15,23 +15,23 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "ranks-light-1x-9a923b00320cf08d.webp",
-      "ranks-light-2x-c780e66e952bcf61.webp"
+      "ranks-light-1x-9a12d30c70e1d06d.webp",
+      "ranks-light-2x-60c6ff5e460ab38c.webp"
     ],
     "dark": [
-      "ranks-dark-1x-04f9fd3aef524c7f.webp",
-      "ranks-dark-2x-4c2cb2c7a67b5baa.webp"
+      "ranks-dark-1x-b4ad8d0a1f938f97.webp",
+      "ranks-dark-2x-9359acea18ff9ca4.webp"
     ]
   },
   "schedule": {
     "width": 1280,
     "height": 900,
     "light": [
-      "schedule-light-1x-0e8f1a162d99f8a0.webp",
+      "schedule-light-1x-6c76906e5d2b3bde.webp",
       "schedule-light-2x-2fc86e73c3dd02df.webp"
     ],
     "dark": [
-      "schedule-dark-1x-4bf731e842ad09a6.webp",
+      "schedule-dark-1x-5cb6fa53bdbbec9a.webp",
       "schedule-dark-2x-4e3cc7c8e3bc9a41.webp"
     ]
   },
@@ -75,7 +75,7 @@
     "width": 1280,
     "height": 900,
     "light": [
-      "billing-light-1x-9e42fd6164b206d5.webp",
+      "billing-light-1x-a1da49ac23639083.webp",
       "billing-light-2x-49c1924d1896e325.webp"
     ],
     "dark": [

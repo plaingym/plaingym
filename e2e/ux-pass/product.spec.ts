@@ -29,15 +29,14 @@ test('capture the seeded product screens in both themes and densities, in each l
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
   let keys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'];
-  // The product page's own set keeps the promotion list as it opens.
-  let promotion: PromotionChoice | undefined;
   if (flavour) {
     const seeded = (await owner.json<{ data: { flavour: string; ranks: boolean } }>('/api/demo/flavours')).data;
     expect(seeded.flavour).toBe(flavour);
     // A gym without ranks has no promotion screen to picture.
     if (!seeded.ranks) keys = keys.filter(key => key !== 'ranks');
-    else promotion = await readyPromotion(owner);
   }
+  // The seeded members' order differs between runs, so the promotion list as it opens may show nobody ready.
+  const promotion = keys.includes('ranks') ? await readyPromotion(owner) : undefined;
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
   const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
   expect(member).toBeDefined();
@@ -112,17 +111,15 @@ test('capture the seeded product screens in both themes and densities, in each l
               const text = (name: string) => message(language, 'ranks/ranks', name);
               await page.getByLabel(text('readyOnly'), { exact: true }).uncheck();
               const ready = page.getByRole('checkbox', { name: new RegExp(` — ${literal(text('eligible'))} `) }).first();
-              if (promotion) {
-                // By role: each label wraps its list, so the label's text holds the options too.
-                await page.getByRole('combobox', { name: text('program'), exact: true }).selectOption(promotion.programId);
-                await page.getByRole('combobox', { name: text('targetRank'), exact: true }).selectOption(promotion.rankId);
-                await expect(ready).toBeEnabled();
-                await page.waitForLoadState('networkidle');
-              }
+              // By role: each label wraps its list, so the label's text holds the options too.
+              await page.getByRole('combobox', { name: text('program'), exact: true }).selectOption(promotion!.programId);
+              await page.getByRole('combobox', { name: text('targetRank'), exact: true }).selectOption(promotion!.rankId);
+              await expect(ready).toBeEnabled();
+              await page.waitForLoadState('networkidle');
               await settle(page);
               await page.getByRole('heading', { name: text('ready'), exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
               await page.evaluate(() => scrollBy(0, -120));
-              if (promotion) await expect(ready).toBeInViewport();
+              await expect(ready).toBeInViewport();
             }
             if (language === 'en') {
               for (const field of await usDateFields(page)) expect(field, `${key} date field`).not.toMatch(/\d{4}-\d\d|yyyy-mm|,/);
