@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests inspect jobs and edit settings in their isolated PostgreSQL database.
-import { auditEvents, gyms, households, invoices, jobs, members, paymentMethods, signedLinks, smsDeliveries, uuidv7 } from '@plaingym/db';
+import { gyms, households, invoices, jobs, members, paymentMethods, signedLinks, smsDeliveries, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
@@ -24,7 +24,8 @@ import { createTransitionEffects } from './effects.js';
 import { createTransitionJobs } from './transitions.jobs.js';
 import { createTransitionNotifications } from './notifications.js';
 import { createTransitionSmsNotifications, type BillingSmsOptions } from './notifications.sms.js';
-import { effect, effectCompleted, snapshot } from './store.js';
+import { effect, snapshot } from './store.js';
+import { readEffectEvents } from './effects.test-helper.js';
 
 const db = useTestDatabase(), make = createFactories(db), scope = db.forGym;
 const phone = '+12025550123', fallback = '+12025550199', origin = 'https://gym.example.invalid';
@@ -445,7 +446,7 @@ it.each(['cap_reached', 'no_provider'] as const)('completes a real queued receip
   expect(await queue.runNext()).toBe(true);
   expect(await queue.runNext()).toBe(false);
   expect(await scope(f.gymId, tx => tx.select().from(jobs))).toMatchObject([{ status: 'succeeded', attempts: 1 }]);
-  expect(await scope(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, effectCompleted)))).toHaveLength(1);
+  expect(await readEffectEvents(scope, f.gymId, 'completed')).toHaveLength(1);
   expect(await f.rows()).toMatchObject([{ commandResult: { suppression: reason } }]);
   expect(f.email.messages).toHaveLength(1); expect(f.text.messages).toEqual([]);
   f.clock.advance(24 * 3600_000);

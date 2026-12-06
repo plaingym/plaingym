@@ -7,7 +7,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 
 const db = useTestDatabase(), factory = createFactories(db);
 it('installs the generated action/target index while preserving tenant-isolated audit reads', async () => {
-  const gym = uuidv7(), other = uuidv7(), targetId = uuidv7(), action = 'billing.transition.effect.created';
+  const gym = uuidv7(), other = uuidv7(), targetId = uuidv7(), action = 'billing.invoice.refunded';
   await factory('gyms', gym); await factory('gyms', other);
   await factory('auditEvents', gym, { action, targetId }); await factory('auditEvents', other, { action, targetId });
   const rows = await db.forGym(gym, tx => tx.select().from(auditEvents).where(and(eq(auditEvents.action, action), eq(auditEvents.targetId, targetId))));

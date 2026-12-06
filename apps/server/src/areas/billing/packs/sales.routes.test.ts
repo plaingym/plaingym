@@ -14,7 +14,7 @@ import { TestClock } from '../../../core/clock.js';
 import { authorize } from '../../staff/auth.permissions.js';
 import { createGymSettingsAccessor } from '../../settings/settings.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
-import { effectCreated } from '../transitions/store.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
 import { createPackSalesService } from './sales.js';
 import { configurePackSales, createPackSalesRoutes } from './sales.handlers.js';
 
@@ -131,8 +131,8 @@ describe('pack sale route and transaction', () => {
       expect(rows.audits.filter(row => row.action === 'billing.invoice.settled_zero')).toMatchObject([
         { targetId: invoice.id, actorUserId: f.user.id, occurredAt: clock.now() },
       ]);
-      expect(rows.audits.filter(row => row.action === effectCreated)).toMatchObject([
-        { after: { kind: 'activate_memberships', invoiceId: invoice.id } },
+      expect(await readEffects(db.forGym, f.gymId)).toMatchObject([
+        { work: { kind: 'activate_memberships', invoiceId: invoice.id } },
       ]);
       expect(afterCommit).toHaveBeenCalledTimes(mode === 'publishing' ? 1 : 0);
       if (mode === 'publishing') {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isDeepStrictEqual } from 'node:util';
 import { beforeAll, expect, inject, it } from 'vitest';
 import { and, asc, count, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Read transaction-local statistics from the disposable test database.
@@ -11,9 +12,14 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
 import type { ProcessorRefundTransition } from '../../../core/interfaces/invoice-transitions.js';
 import { createInvoiceTransitions } from './index.js';
-import { effectCreated, missingFailedBeforeFound, missingFound, missingFoundFailed, systemContext } from './store.js';
+import { missingFailedBeforeFound, missingFound, missingFoundFailed, systemContext, type TransitionEffect } from './store.js';
+import { readEffects, seedEffect, seedEffects } from './effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
+type Notice = NonNullable<TransitionEffect['notice']>;
+/** The gym's effects whose instruction is exactly this one. */
+const exactNotices = async (gymId: string, work: TransitionEffect) =>
+  (await readEffects(db.forGym, gymId, { notice: work.notice })).filter(effect => isDeepStrictEqual(effect.work, work));
 const refundRecorded = 'billing.refund.recorded', refundReversed = 'billing.refund.reversed';
 const refundProvenance = 'billing.refund.provenance';
 
@@ -36,9 +42,7 @@ async function fixture() {
   const events = (action: string, targetId: string) => db.forGym(gymId, tx => tx.select().from(auditEvents)
     .where(and(eq(auditEvents.action, action), eq(auditEvents.targetId, targetId)))
     .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id)));
-  const notice = (name: string, refundId: string) => db.forGym(gymId, tx => tx.select().from(auditEvents)
-    .where(and(eq(auditEvents.action, effectCreated),
-      eq(auditEvents.after, { kind: 'staff_notice', notice: name, invoiceId, paymentId, refundId }))));
+  const notice = (name: Notice, refundId: string) => exactNotices(gymId, { kind: 'staff_notice', notice: name, invoiceId, paymentId, refundId });
   return { gymId, household, clock, context, report, apply, events, notice };
 }
 
@@ -57,10 +61,7 @@ beforeAll(async () => {
   const { gymId, household, clock } = measured;
   const { id: invoiceId } = await factory('invoices', gymId, { householdId: household.id });
   for (let batch = 0; batch < 20; batch++) {
-    await db.forGym(gymId, tx => tx.insert(auditEvents).values(Array.from({ length: 1000 }, () => ({
-      id: uuidv7(), gymId, action: effectCreated, targetType: 'invoice_effect', targetId: uuidv7(),
-      actorKind: 'system', occurredAt: clock.now(), after: { kind: 'receipt', invoiceId },
-    }))));
+    await seedEffects(db.forGym, gymId, Array.from({ length: 1000 }, () => ({ kind: 'receipt' as const, invoiceId })), clock.now());
   }
   const admin = openConnection(databaseUrl(inject('testDatabase').adminUrl, db.name), 1);
   try { await admin.sql`analyze audit_events`; } finally { await admin.close(); }
@@ -129,9 +130,8 @@ async function legacyFailure(processorId: string, releasedMissing: boolean,
   await factory('refunds', gymId, { id: request.refundId, ...after });
   await factory('auditEvents', gymId, { action: refundRecorded, targetType: 'refund', targetId: request.refundId,
     after, occurredAt: resolvedAt });
-  if (releasedMissing) await factory('auditEvents', gymId, { action: effectCreated, targetType: 'invoice_effect', occurredAt: resolvedAt,
-    after: { kind: 'staff_notice', notice: 'refund_missing', invoiceId: request.invoiceId, paymentId: request.paymentId,
-      refundId: request.refundId } });
+  if (releasedMissing) await seedEffect(db.forGym, gymId, { kind: 'staff_notice', notice: 'refund_missing', invoiceId: request.invoiceId,
+    paymentId: request.paymentId, refundId: request.refundId }, { at: resolvedAt });
   return request;
 }
 
@@ -190,9 +190,7 @@ async function paidInvoice(name: string, number = 2) {
     chargeId, amountCents: 10000, currency: 'USD', paidAt: clock.now().toISOString(), method: 'card' });
   const refund = (id: string, amount: number, status: ProcessorRefundTransition['processorRefund']['status']):
   ProcessorRefundTransition['processorRefund'] => ({ id, amount, status, chargeId, currency: 'usd', metadata: { gymId } });
-  const notice = (name: string, refundId: string) => db.forGym(gymId, tx => tx.select().from(auditEvents)
-    .where(and(eq(auditEvents.action, effectCreated),
-      eq(auditEvents.after, { kind: 'staff_notice', notice: name, invoiceId, paymentId, refundId }))));
+  const notice = (name: Notice, refundId: string) => exactNotices(gymId, { kind: 'staff_notice', notice: name, invoiceId, paymentId, refundId });
   return { invoiceId, paymentId, refund, notice };
 }
 
@@ -234,8 +232,7 @@ async function legacyRow(invoiceId: string, paymentId: string, processorId: stri
   const after = { paymentId, processorId, amountCents, currency: 'USD', status: 'failed', resolvedAt };
   await factory('refunds', gymId, { id: refundId, ...after });
   await factory('auditEvents', gymId, { action: refundRecorded, targetType: 'refund', targetId: refundId, after, occurredAt: resolvedAt });
-  await factory('auditEvents', gymId, { action: effectCreated, targetType: 'invoice_effect', occurredAt: resolvedAt,
-    after: { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId } });
+  await seedEffect(db.forGym, gymId, { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId }, { at: resolvedAt });
   return refundId;
 }
 
@@ -389,7 +386,7 @@ it('links the missing notice from the failure audit and records false on ordinar
   const [pending, release] = await events(refundRecorded, missing.refundId);
   expect(pending?.after).toMatchObject({ status: 'pending' });
   expect(pending?.after).not.toHaveProperty('releasedMissing');
-  expect(release?.after).toMatchObject({ status: 'failed', releasedMissing: true, missingEffectId: missingNotices[0]!.targetId });
+  expect(release?.after).toMatchObject({ status: 'failed', releasedMissing: true, missingEffectId: missingNotices[0]!.id });
   await apply(report('re_missing', 2000, 'succeeded'));
   expect(await events(missingFound, missing.refundId)).toHaveLength(1);
   expect(await events(refundProvenance, missing.refundId)).toHaveLength(0);

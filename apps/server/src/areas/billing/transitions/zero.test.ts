@@ -7,7 +7,8 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
 import { FakeInvoiceTransitions } from '../../../core/interfaces/invoice-transitions.js';
 import { createInvoiceTransitions } from './index.js';
-import { snapshot, effectCreated } from './store.js';
+import { snapshot } from './store.js';
+import { readEffectWork } from './effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 async function fixture(status = 'open', amountCents = 0) {
@@ -27,8 +28,8 @@ it.each(['open', 'past_due'])('settles %s zero invoices atomically and ignores c
     expect((await tx.select().from(invoices))[0]).toMatchObject({ status: 'paid', paidAt: f.clock.now() });
     const events = await tx.select().from(auditEvents);
     expect(events.filter(row => row.action === 'billing.invoice.settled_zero')).toHaveLength(1);
-    expect(events.filter(row => row.action === effectCreated).map(row => row.after)).toEqual([{ kind: 'activate_memberships', invoiceId: f.invoice.id }]);
   });
+  expect(await readEffectWork(db.forGym, f.gymId)).toEqual([{ kind: 'activate_memberships', invoiceId: f.invoice.id }]);
   const fake = new FakeInvoiceTransitions([{ gymId: f.gymId, invoice: snapshot(f.invoice) }], [], f.clock);
   expect(await fake.settleZero(f.context, request)).toEqual(result.find(item => item.outcome === 'applied'));
   expect((await fake.settleZero(f.context, request)).outcome).toBe('ignored');

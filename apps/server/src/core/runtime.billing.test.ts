@@ -12,6 +12,7 @@ import { demoStripeEnv, useDemoRuntime } from './runtime.fixture.test-helper.js'
 // After the runtime helper, which loads the OpenAPI extension of Zod before the route modules this one imports.
 import { reportChargeFailures } from '../areas/billing/runner/failures.js';
 import { checkoutReviewAction } from '../areas/billing/runner/reconciliation.js';
+import { readEffects } from '../areas/billing/transitions/effects.test-helper.js';
 
 const app = useDemoRuntime({ sandbox: true }), { database, factory } = app;
 
@@ -94,13 +95,12 @@ it('collects assigned invoices, retries a declined cycle, serves staff billing, 
       expect.objectContaining({ id: 'stripe_webhooks', status: 'healthy', details: expect.objectContaining({ failed: 0, pending: 0 }) }),
       expect.objectContaining({ id: 'last_charge_run', status: 'healthy', details: expect.objectContaining({ result: 'succeeded', lastCompletedAt: testClock.now().toISOString() }) }),
     ]));
-    const retry = (await database.forGym(sandbox.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.transition.effect.created'))))
-      .find(event => (event.after as { kind?: string; invoiceId?: string; retryDay?: number })?.kind === 'retry'
-        && (event.after as { invoiceId: string }).invoiceId === cycle.id && (event.after as { retryDay: number }).retryDay === 3);
+    const retry = (await readEffects(database.forGym, sandbox.gymId, { kind: 'retry', invoiceId: cycle.id }))
+      .find(effect => effect.work.retryDay === 3);
     expect(retry).toBeDefined();
     testClock.set('2028-03-04T12:00:00Z');
     await database.forGym(sandbox.gymId, tx => tx.update(paymentMethods).set({ processorId: 'pm_4242' }).where(eq(paymentMethods.id, card.id)));
-    await run('billing.transitions.effect', { effectId: retry!.targetId });
+    await run('billing.transitions.effect', { effectId: retry!.id });
     expect((await read()).find(invoice => invoice.id === cycle.id)!.status).toBe('paid');
     expect(await database.forGym(sandbox.gymId, tx => tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, cycle.id)))).toHaveLength(2);
     // A failed provider call cannot turn the already-committed assignment into an API error.

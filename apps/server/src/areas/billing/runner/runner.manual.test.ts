@@ -7,7 +7,7 @@ import { FakeJobs } from '../../../infra/jobs/index.js';
 import { createMembershipService } from '../memberships.js';
 import { createTransitionEffects } from '../transitions/effects.js';
 import type { TransitionNotifications } from '../transitions/notifications.js';
-import { effectCreated, type TransitionEffect } from '../transitions/store.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
 import { createChargeRunner } from './index.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
@@ -258,12 +258,11 @@ describe('households that pay at the gym, with PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'paid' });
     expect(rows.attempts).toEqual([]); expect(rows.payments).toEqual([]);
-    const effect = rows.audits.find(row => row.action === effectCreated
-      && (row.after as TransitionEffect).kind === 'activate_memberships' && (row.after as TransitionEffect).invoiceId === bill.id)!;
+    const [effect] = await readEffects(db.forGym, f.gymId, { kind: 'activate_memberships', invoiceId: bill.id });
     const effects = createTransitionEffects({ ...f.serviceOptions, jobs: new FakeJobs(f.clock), transitions: f.transitions,
       memberships: createMembershipService(f.serviceOptions), async payments() { return f.provider; },
       notifications: {} as TransitionNotifications, retry: vi.fn() });
-    await effects.run(effect.targetId, f.context);
+    await effects.run(effect!.id, f.context);
     const [membership] = await db.forGym(f.gymId, tx => tx.select().from(memberships).where(eq(memberships.id, f.membership.id)));
     expect(membership).toMatchObject({ status: 'active' });
   });

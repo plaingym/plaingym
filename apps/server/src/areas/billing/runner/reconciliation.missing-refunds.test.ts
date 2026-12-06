@@ -9,7 +9,7 @@ import { openConnection } from '@plaingym/db/client';
 import { databaseUrl, useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../core/clock.js';
-import { effectCreated } from '../transitions/store.js';
+import { seedEffect, seedEffects } from '../transitions/effects.test-helper.js';
 import { recordMissingRefundProvenance, releasedAsMissing } from './reconciliation.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
@@ -61,8 +61,8 @@ async function failedRefund(processorId: string, { flag, provenance, notice }:
   await factory('auditEvents', gymId, { action: 'billing.refund.recorded', targetType: 'refund', targetId: refundId, after, occurredAt });
   if (provenance !== undefined) await factory('auditEvents', gymId, { action: 'billing.refund.provenance', targetType: 'refund',
     targetId: refundId, after: { releasedMissing: provenance }, occurredAt });
-  if (notice) await factory('auditEvents', gymId, { action: effectCreated, targetType: 'invoice_effect', occurredAt,
-    after: { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId } });
+  if (notice) await seedEffect(db.forGym, gymId, { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId },
+    { at: occurredAt });
   return refundId;
 }
 
@@ -74,10 +74,7 @@ beforeAll(async () => {
   ({ id: invoiceId } = await factory('invoices', gymId, { householdId: household.id, status: 'open', number: 1, currency: 'USD' }));
   ({ id: paymentId } = await factory('payments', gymId, { invoiceId, currency: 'USD', method: 'card' }));
   for (let batch = 0; batch < 20; batch++) {
-    await db.forGym(gymId, tx => tx.insert(auditEvents).values(Array.from({ length: 1000 }, () => ({
-      id: uuidv7(), gymId, action: effectCreated, targetType: 'invoice_effect', targetId: uuidv7(),
-      actorKind: 'system', occurredAt, after: { kind: 'receipt', invoiceId },
-    }))));
+    await seedEffects(db.forGym, gymId, Array.from({ length: 1000 }, () => ({ kind: 'receipt' as const, invoiceId })), occurredAt);
   }
   const admin = openConnection(databaseUrl(inject('testDatabase').adminUrl, db.name), 1);
   try { await admin.sql`analyze audit_events`; } finally { await admin.close(); }
@@ -118,8 +115,8 @@ describe('the restore check\'s missing processor refunds, over a long effect his
     const refundId = await failedRefund('re_other_gym', {});
     const otherGym = uuidv7();
     await factory('gyms', otherGym);
-    await factory('auditEvents', otherGym, { action: effectCreated, targetType: 'invoice_effect', occurredAt,
-      after: { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId } });
+    await seedEffect(db.forGym, otherGym, { kind: 'staff_notice', notice: 'refund_missing', invoiceId, paymentId, refundId },
+      { at: occurredAt });
     expect((await released(['re_other_gym'])).released).toEqual([]);
   });
 

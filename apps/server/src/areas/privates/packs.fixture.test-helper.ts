@@ -11,7 +11,8 @@ import { createMembershipService } from '../billing/memberships.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { createTransitionEffects } from '../billing/transitions/effects.js';
 import type { StaffNotice, TransitionNotice } from '../billing/transitions/notifications.js';
-import { effectCreated, type TransitionEffect } from '../billing/transitions/store.js';
+import type { TransitionEffect } from '../billing/transitions/store.js';
+import { readEffects, type EffectFilter } from '../billing/transitions/effects.test-helper.js';
 import { privatesFixture } from './fixture.test-helper.js';
 import { createPrivatePackCredits } from './packs.credits.js';
 import { createPrivatePackSalesService } from './packs.sales.js';
@@ -46,9 +47,10 @@ export async function packsFixture(database: Database, options: { timezone?: str
   const job = { jobId: uuidv7(), gymId: f.gymId, timezone, clock, attempt: 1 };
   /** Runs every recorded effect of a kind, as the effect job would. */
   async function run(kind: TransitionEffect['kind']) {
-    const rows = await database.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, effectCreated)));
-    for (const row of rows.filter(row => (row.after as TransitionEffect).kind === kind)) await effects.run(row.targetId, job);
+    for (const row of await readEffects(database.forGym, f.gymId, { kind })) await effects.run(row.id, job);
   }
+  /** The gym's recorded effects, in the order they were created. */
+  const recordedEffects = (filter: EffectFilter = {}) => readEffects(database.forGym, f.gymId, filter);
   const sell = (input: { memberId?: string; dueOn?: string } = {}) =>
     sales.sell(context, pack.id, { memberId: input.memberId ?? f.member.id, dueOn: input.dueOn ?? '2027-03-01' });
   const pay = (invoiceId: string, amount: number, paidAt = clock.now().toISOString(), paymentId = uuidv7()) =>
@@ -60,6 +62,6 @@ export async function packsFixture(database: Database, options: { timezone?: str
   const classLedger = () => database.forGym(f.gymId, tx => tx.select().from(classCreditEntries));
   const audits = (action: string) => database.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
   return { ...f, clock, settings, pack, tax, user, context, base, transitions, credits, sales, effects, notifications, afterInvoicePaid, run, sell, pay,
-    refund, ledger, classLedger, audits };
+    refund, ledger, classLedger, audits, recordedEffects };
 }
 export type PacksFixture = Awaited<ReturnType<typeof packsFixture>>;

@@ -8,6 +8,7 @@ import { createChargeRunner } from './index.js';
 import { createRunnerJobs } from './runner.jobs.js';
 import { createBillingStanding } from '../kiosk-standing.js';
 import { useRunnerFixture } from './runner.fixture.test-helper.js';
+import { readEffects, readEffectWork } from '../transitions/effects.test-helper.js';
 
 const { db, factory, fixture, invoice, checkout, oneOff } = useRunnerFixture();
 
@@ -29,8 +30,9 @@ describe('runner review regression cases with PostgreSQL', () => {
     // The member never had a chance to pay: no decline, dunning or retries, and the kiosk still lets them in.
     expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'confirm_abandoned' });
     expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
-    expect(rows.audits.filter(row => row.action === 'billing.invoice.dunning_started' || row.action === 'billing.invoice.payment_failed'
-      || row.action === 'billing.transition.effect.created')).toEqual([]);
+    expect(rows.audits.filter(row => row.action === 'billing.invoice.dunning_started' || row.action === 'billing.invoice.payment_failed'))
+      .toEqual([]);
+    expect(await readEffects(db.forGym, f.gymId)).toEqual([]);
     expect(await createBillingStanding(db.forGym).check({ gymId: f.gymId, memberId: f.member.id, clock: f.clock })).toEqual({ status: 'ok' });
     // The next daily run collects it once the household is chargeable again.
     await db.forGym(f.gymId, async tx => {
@@ -189,8 +191,7 @@ describe('runner review regression cases with PostgreSQL', () => {
     f.provider.respondNextConfirmation('declined');
     expect(await f.runner.charge(f.gymId, bill.id, request)).toEqual({ status: 'failed' });
     expect((await f.read()).invoices[0]!.status).toBe('open');
-    const effects = (await f.read()).audits.filter(row => row.action === 'billing.transition.effect.created')
-      .map(row => row.after as { kind: string; staffCharge?: boolean });
+    const effects = await readEffectWork(db.forGym, f.gymId);
     expect(effects.filter(e => e.kind === 'dunning')).toMatchObject([{ staffCharge: true }]);
     expect(effects.filter(e => e.kind === 'retry')).toEqual([]);
     expect(await f.runner.charge(f.gymId, bill.id, request)).toEqual({ status: 'succeeded' });

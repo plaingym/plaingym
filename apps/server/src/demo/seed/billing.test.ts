@@ -7,6 +7,7 @@ import { localDate } from '@plaingym/shared/time';
 import { billingSeed, demoPlans } from './billing.js';
 import { demoHouseholds } from './members.js';
 import { fixture, snapshot as rowsOf } from './billing.fixture.test-helper.js';
+import { readEffectWork } from '../../areas/billing/transitions/effects.test-helper.js';
 
 const db = useTestDatabase();
 const snapshot = (gymId: string) => rowsOf(db, gymId);
@@ -44,7 +45,7 @@ describe('demo billing seed', { timeout: 90_000 }, () => {
         return result;
       }) });
     await expect(interrupted.run(f.context)).rejects.toBe(crash);
-    const rows = await snapshot(f.gymId), today = localDate(f.clock.now(), f.context.timezone);
+    const rows = await snapshot(f.gymId), effects = await readEffectWork(db.forGym, f.gymId), today = localDate(f.clock.now(), f.context.timezone);
     expect(today).toBe('2026-10-25');
     expect(rows.plans.map(row => row.name).sort()).toEqual(demoPlans.map(row => row.name).sort());
     expect(rows.memberships).toHaveLength(demoHouseholds.flatMap(home => home.members).length);
@@ -88,8 +89,7 @@ describe('demo billing seed', { timeout: 90_000 }, () => {
       expect(invoice.amountCents).toBe(48000);
       expect(rows.lines.filter(row => row.invoiceId === invoice.id)).toHaveLength(4);
     }
-    const retryDays = rows.audit.filter(row => row.action === 'billing.transition.effect.created')
-      .map(row => row.after as { kind: string; retryDay?: number }).filter(work => work.kind === 'retry').map(work => work.retryDay).sort();
+    const retryDays = effects.filter(work => work.kind === 'retry').map(work => work.retryDay).sort();
     expect(retryDays).toEqual([3, 3, 7, 7]);
     expect(f.gateway.createCustomer).toHaveBeenCalledTimes(17);
     for (const call of f.gateway.createCustomer.mock.calls) expect(call[0]).toMatchObject({

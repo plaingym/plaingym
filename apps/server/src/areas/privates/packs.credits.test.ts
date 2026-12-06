@@ -4,8 +4,8 @@ import { eq } from 'drizzle-orm';
 import { invoices, leads, members, privateBookings, privateLessonPackSales, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { drawCredits, lockMemberCredits, usableLots } from '../billing/packs/ledger.js';
-import { effectDismissed } from '../billing/transitions/effects.js';
-import { audit, effectCreated, lockInvoice, systemContext, type TransitionEffect } from '../billing/transitions/store.js';
+import { seedEffectEvent } from '../billing/transitions/effects.test-helper.js';
+import { lockInvoice } from '../billing/transitions/store.js';
 import { lockMemberPrivateCredits, privateCreditReturnWithheld, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
 import { packsFixture, type PacksFixture } from './packs.fixture.test-helper.js';
 import { createPrivatePackCredits, privateCreditsNotGranted, privateCreditsReinstated, privateCreditsReversed, privateCreditsWithheldReturned,
@@ -107,9 +107,8 @@ describe('private lesson pack credits', () => {
     await f.pay(invoice.id, invoice.amountCents);
     await f.run('activate_memberships');
     await f.credits.grant(f.gymId, invoice.id);
-    const notices = async () => (await f.audits(effectCreated))
-      .filter(row => (row.after as TransitionEffect).notice === 'private_credits_not_granted');
-    expect(await notices()).toMatchObject([{ after: { kind: 'staff_notice', invoiceId: invoice.id } }]);
+    const notices = () => f.recordedEffects({ notice: 'private_credits_not_granted' });
+    expect(await notices()).toMatchObject([{ work: { kind: 'staff_notice', invoiceId: invoice.id } }]);
     await f.run('staff_notice');
     await f.run('staff_notice');
     await f.credits.grant(f.gymId, invoice.id);
@@ -284,10 +283,10 @@ describe('private lesson pack credits', () => {
     await f.transitions.refund(f.context, { ...refund, status: 'failed' });
     expect(await status(f, invoice.id)).toBe('paid');
     // Staff dismissed the notice before its effect ever ran.
-    const failed = (await f.audits(effectCreated)).filter(row => (row.after as TransitionEffect).notice === 'refund_failed');
+    const failed = await f.recordedEffects({ notice: 'refund_failed' });
     expect(failed).toHaveLength(1);
-    await database.forGym(f.gymId, tx => audit(tx, systemContext(f.gymId), f.clock, effectDismissed, 'invoice_effect', failed[0]!.targetId,
-      { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' }));
+    await seedEffectEvent(database.forGym, f.gymId, failed[0]!.id, 'dismissed',
+      { at: f.clock.now(), after: { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' } });
     await f.run('staff_notice');
     expect(await balance(f)).toBe(0);
     expect(await database.forGym(f.gymId, tx => reinstateCandidates(tx, f.clock.now()))).toMatchObject({ due: [expect.any(String)] });
@@ -506,10 +505,10 @@ describe('private lesson pack credits', () => {
     expect(await database.forGym(f.gymId, tx => reinstateCandidates(tx, f.clock.now()))).toEqual({ last: undefined, due: [] });
     f.clock.advance(60_000);
     await f.transitions.refund(f.context, { ...refund, status: 'failed' });
-    const failed = (await f.audits(effectCreated)).filter(row => (row.after as TransitionEffect).notice === 'refund_failed');
+    const failed = await f.recordedEffects({ notice: 'refund_failed' });
     expect(failed).toHaveLength(1);
-    await database.forGym(f.gymId, tx => audit(tx, systemContext(f.gymId), f.clock, effectDismissed, 'invoice_effect', failed[0]!.targetId,
-      { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' }));
+    await seedEffectEvent(database.forGym, f.gymId, failed[0]!.id, 'dismissed',
+      { at: f.clock.now(), after: { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' } });
     await f.run('staff_notice');
     expect((await f.ledger()).filter(row => row.kind === 'return')).toEqual([]);
     const [sale] = await database.forGym(f.gymId, tx => tx.select().from(privateLessonPackSales)
@@ -540,10 +539,10 @@ describe('private lesson pack credits', () => {
     f.clock.advance(60_000);
     await f.transitions.refund(f.context, { ...refund, status: 'failed' });
     expect(await status(f, invoice.id)).toBe('paid');
-    const failed = (await f.audits(effectCreated)).filter(row => (row.after as TransitionEffect).notice === 'refund_failed');
+    const failed = await f.recordedEffects({ notice: 'refund_failed' });
     expect(failed).toHaveLength(1);
-    await database.forGym(f.gymId, tx => audit(tx, systemContext(f.gymId), f.clock, effectDismissed, 'invoice_effect', failed[0]!.targetId,
-      { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' }));
+    await seedEffectEvent(database.forGym, f.gymId, failed[0]!.id, 'dismissed',
+      { at: f.clock.now(), after: { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' } });
     await f.run('staff_notice');
     expect(await f.ledger()).toEqual([]);
     expect(await database.forGym(f.gymId, tx => grantCandidates(tx))).toMatchObject({ due: [invoice.id] });

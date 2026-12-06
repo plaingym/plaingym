@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { paymentMethods } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createBillingStanding } from '../kiosk-standing.js';
-import { effectCreated, type TransitionEffect } from '../transitions/store.js';
+import { readEffectWork } from '../transitions/effects.test-helper.js';
 import { clearJobs, workflowFixture, type Workflow } from './workflow-fixture.js';
 
 const db = useTestDatabase(), standing = createBillingStanding(db.forGym);
@@ -39,8 +39,7 @@ async function selfCancel(f: Workflow, path: Path) {
   expect(f.transport.objects.get(intentId)!.status).toBe('canceled');
   return intentId;
 }
-const effects = (state: Awaited<ReturnType<Workflow['read']>>) =>
-  state.audits.filter(row => row.action === effectCreated).map(row => (row.after as TransitionEffect).kind);
+const effects = async (f: Workflow) => (await readEffectWork(db.forGym, f.gymId)).map(work => work.kind);
 
 describe('the runner cancelling its own unconfirmed charge', () => {
   it.each(['card removed after create', 'billing paused mid-charge', 'confirm never reached Stripe'] as const)(
@@ -52,7 +51,7 @@ describe('the runner cancelling its own unconfirmed charge', () => {
       expect(state.attempts).toMatchObject([{ status: 'failed', declineCode: 'confirm_abandoned', paymentIntentId: intentId }]);
       expect(state.audits.some(row => row.action === 'billing.invoice.dunning_started' || row.action === 'billing.invoice.payment_failed'))
         .toBe(false);
-      expect(effects(state)).toEqual([]);
+      expect(await effects(f)).toEqual([]);
       expect(state.jobs.filter(job => job.status === 'pending')).toEqual([]);
       expect(f.email.messages).toEqual([]);
       expect(await standing.check({ gymId: f.gymId, memberId: f.member.id, clock: f.clock })).toEqual({ status: 'ok' });
@@ -64,7 +63,7 @@ describe('the runner cancelling its own unconfirmed charge', () => {
       expect(after.invoices).toMatchObject([{ status: 'paid' }]);
       expect(after.attempts.map(row => row.status)).toEqual(['failed', 'succeeded']);
       expect(after.payments).toHaveLength(1);
-      expect(effects(after).sort()).toEqual(['activate_memberships', 'receipt']);
+      expect((await effects(f)).sort()).toEqual(['activate_memberships', 'receipt']);
       expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: expect.stringContaining('Receipt') }]);
       expect(await standing.check({ gymId: f.gymId, memberId: f.member.id, clock: f.clock })).toEqual({ status: 'ok' });
     });
@@ -90,14 +89,14 @@ describe('the runner cancelling its own unconfirmed charge', () => {
     state = await f.read();
     expect(state.invoices[0]!.status).toBe('paid');
     expect(state.attempts.map(row => row.status)).toEqual(['failed', 'failed', 'succeeded']);
-    expect(effects(state).filter(kind => kind === 'dunning')).toHaveLength(1);
+    expect((await effects(f)).filter(kind => kind === 'dunning')).toHaveLength(1);
   });
 
   it('cancelling an action-needed charge before a retry is still a decline, and daily runs leave it to the retry days', async () => {
     const f = await workflowFixture(db, { card: 'pm_3184' }); await f.runJob('billing.runner.daily');
     const [first] = (await f.read()).attempts;
     expect(first).toMatchObject({ status: 'requires_action', declineCode: 'authentication_required' });
-    expect(effects(await f.read()).filter(kind => kind === 'dunning')).toHaveLength(1);
+    expect((await effects(f)).filter(kind => kind === 'dunning')).toHaveLength(1);
     const charges = vi.spyOn(f.provider, 'createCharge');
     f.clock.set('2028-03-02T17:00:00Z'); await f.runJob('billing.runner.daily');
     expect(charges).not.toHaveBeenCalled();
@@ -111,7 +110,7 @@ describe('the runner cancelling its own unconfirmed charge', () => {
     // The cancellation closes the attempt as intent_canceled without queueing a second dunning notice for it.
     expect(state.audits.filter(row => row.action === 'billing.attempt.resolved' && row.targetId === first!.id)
       .map(row => row.after)).toContainEqual({ status: 'failed', declineCode: 'intent_canceled' });
-    expect(effects(state).filter(kind => kind === 'dunning')).toHaveLength(2);
-    expect(effects(state).filter(kind => kind === 'retry')).toHaveLength(2);
+    expect((await effects(f)).filter(kind => kind === 'dunning')).toHaveLength(2);
+    expect((await effects(f)).filter(kind => kind === 'retry')).toHaveLength(2);
   });
 });

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { vi } from 'vitest';
-import { and, eq } from 'drizzle-orm';
-import { auditEvents, uuidv7 } from '@plaingym/db';
+import { eq } from 'drizzle-orm';
+import { uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Isolated test queue rows simulate retention and inspect atomic recovery writes.
 import { jobs } from '@plaingym/db';
 import { PostgresJobs } from '../../../infra/jobs/index.js';
 import { createMembershipService } from '../memberships.js';
 import { useRunnerFixture } from '../runner/runner.fixture.test-helper.js';
-import { createTransitionEffects, effectJob, effectRecoveryExhausted } from './effects.js';
-import { effectCreated, effectPublished, type TransitionEffect } from './store.js';
+import { createTransitionEffects, effectJob } from './effects.js';
+import { readEffectEvents, seedEffect, seedEffectEvent, type EffectEvent } from './effects.test-helper.js';
+import type { TransitionEffect } from './store.js';
 
 export function useExhaustedFixture() {
   const { db, factory, fixture: runner, invoice } = useRunnerFixture();
@@ -21,23 +22,24 @@ export function useExhaustedFixture() {
     const effects = createTransitionEffects(options);
     queue.handle(effectJob, (payload, context) => effects.run((payload as { effectId: string }).effectId, context));
     const context = { gymId: f.gymId, actor: { kind: 'user' as const, userId: user.id } };
-    const audit = (action: string, id: string, after: unknown = {}) => factory('auditEvents', f.gymId,
-      { action, targetType: 'invoice_effect', targetId: id, after, occurredAt: f.clock.now() });
+    /** Records one event for an effect at the fixture's current time. */
+    const event = (name: EffectEvent, id: string, after: unknown = {}) => seedEffectEvent(db.forGym, f.gymId, id, name,
+      { at: f.clock.now(), after });
     const create = async (kind: TransitionEffect['kind'] = 'receipt', extra: Partial<TransitionEffect> = {}, exhausted = true) => {
       const id = uuidv7(), work = { invoiceId: bill.id, kind, ...extra };
-      await audit(effectCreated, id, work); await audit(effectPublished, id);
+      await seedEffect(db.forGym, f.gymId, work, { id, at: f.clock.now(), publishedAt: f.clock.now() });
       const queued = await queue.enqueue(effectJob, { effectId: id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
       // Represent a retained job that has used up all its queue attempts, without spending twelve attempts in every route test.
       await db.forGym(f.gymId, tx => tx.update(jobs).set({ status: 'failed', attempts: 1, runAt: f.clock.now() }).where(eq(jobs.id, queued.jobId)));
-      if (exhausted) await audit(effectRecoveryExhausted, id, { ...work, resets: 5, jobId: queued.jobId });
+      if (exhausted) await event('recovery_exhausted', id, { ...work, resets: 5, jobId: queued.jobId });
       return id;
     };
     const rows = () => db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, effectJob)));
     const removeJobs = () => db.forGym(f.gymId, tx => tx.delete(jobs));
-    const audits = (action: string, id: string) => db.forGym(f.gymId, tx => tx.select().from(auditEvents)
-      .where(and(eq(auditEvents.action, action), eq(auditEvents.targetId, id))));
+    /** One effect's history of an event. */
+    const events = (name: EffectEvent, id: string) => readEffectEvents(db.forGym, f.gymId, name, id);
     const drain = async () => { for (let n = 0; n < 20; n++) if (!await queue.runNext()) return; throw new Error('Queue did not drain'); };
-    return { ...f, jobContext: f.context, bill, user, queue, options, effects, context, audit, create, rows, removeJobs, audits, drain };
+    return { ...f, jobContext: f.context, bill, user, queue, options, effects, context, event, create, rows, removeJobs, events, drain };
   }
   return { db, factory, fixture };
 }

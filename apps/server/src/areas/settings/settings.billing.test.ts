@@ -24,7 +24,8 @@ import type { JobContext } from '../../infra/jobs/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakeEmail } from '../../infra/email/index.js';
 import { FakePayments } from '../../infra/payments/index.js';
-import { effect, effectCreated } from '../billing/transitions/store.js';
+import { effect } from '../billing/transitions/store.js';
+import { readEffects } from '../billing/transitions/effects.test-helper.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
 const origin = 'https://settings.example.test';
@@ -129,10 +130,9 @@ describe('billing retry rules through real PostgreSQL and application compositio
       { attemptId: failure.attemptId, retryDays: [3, 7] }, { attemptId: secondFailure.attemptId, retryDays: [1, 4, 14, 28] },
     ]);
     expect(f.email.messages).toHaveLength(3); // one for each distinct failed attempt, including the retry
-    const retryEffects = events.filter(row => row.action === effectCreated && (row.after as { kind: string }).kind === 'retry');
-    const chosen = retryEffects.filter(row => (row.after as { invoiceId: string }).invoiceId === second.id);
-    expect(chosen.map(row => (row.after as { retryDay: number }).retryDay).sort((a, b) => a - b)).toEqual([1, 4, 14, 28]);
-    expect(f.jobs.jobs.filter(job => chosen.some(row => row.targetId === (job.payload as { effectId: string }).effectId))
+    const chosen = await readEffects(database.forGym, f.context.gymId, { kind: 'retry', invoiceId: second.id });
+    expect(chosen.map(row => row.work.retryDay!).sort((a, b) => a - b)).toEqual([1, 4, 14, 28]);
+    expect(f.jobs.jobs.filter(job => chosen.some(row => row.id === (job.payload as { effectId: string }).effectId))
       .map(job => job.runAt.toISOString()).sort()).toEqual(['2028-03-14T16:00:00.000Z', '2028-03-17T16:00:00.000Z', '2028-03-27T16:00:00.000Z', '2028-04-10T16:00:00.000Z']);
   });
   it('snapshots before publishing, even if settings change before effects are queued', async () => {

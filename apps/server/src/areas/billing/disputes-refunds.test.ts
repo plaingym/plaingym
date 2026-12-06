@@ -22,6 +22,7 @@ import { createInvoiceTransitions } from './transitions/index.js';
 import type { WebhookHandler } from './webhooks/inbox.js';
 import { registerBillingWebhookHandlers } from './webhooks/handlers/index.js';
 import { processorRefundId } from './disputes-refunds.js';
+import { readEffects, readEffectWork } from './transitions/effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 async function fixture() {
@@ -100,8 +101,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     await f.webhook('refund.updated', { kind: 'refund', id: refund.id });
     const rows = await f.read();
     expect(rows.refunds).toMatchObject([{ id: refundId, processorId: refund.id, status: 'canceled' }]);
-    expect(rows.audits.filter(row => row.action === 'billing.transition.effect.created'
-      && (row.after as { notice?: string }).notice === 'refund_canceled')).toHaveLength(1);
+    expect(await readEffects(db.forGym, f.gymId, { notice: 'refund_canceled' })).toHaveLength(1);
   });
   it('raises the owner alert for a dispute found during restore once, under the webhook path key', async () => {
     const f = await fixture(), intentId = await charged(f);
@@ -223,7 +223,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     expect(rows.refunds.map(row => [row.processorId, row.status]).sort()).toEqual([[first.id, 'succeeded'], [second.id, 'failed']].sort());
     expect(rows.invoice.status).toBe('partially_refunded');
     expect(rows.audits.filter(row => row.action === 'billing.refund.reversed')).toMatchObject([{ targetId: processorRefundId(f.gymId, second.id) }]);
-    expect(rows.audits.filter(row => row.action === 'billing.transition.effect.created').map(row => row.after))
+    expect(await readEffectWork(db.forGym, f.gymId))
       .toContainEqual(expect.objectContaining({ kind: 'staff_notice', notice: 'refund_failed', refundId: processorRefundId(f.gymId, second.id) }));
     // The first refund fails as well: nothing is refunded any more.
     vi.mocked(f.provider.readPaymentObject).mockImplementation(async reference => {
@@ -244,9 +244,8 @@ describe('one dispute and refund writer for webhooks and restore', () => {
         ? { status: 'found', value: { kind: 'refund', object: { ...found.value.object, status } } } : found;
     });
   }
-  const refundNotices = (rows: Awaited<ReturnType<Fixture['read']>>) => rows.audits
-    .filter(row => row.action === 'billing.transition.effect.created' && (row.after as { notice?: string }).notice === 'refund_failed')
-    .map(row => (row.after as { refundId: string }).refundId);
+  const refundNotices = async (f: Fixture) => (await readEffects(db.forGym, f.gymId, { notice: 'refund_failed' }))
+    .map(effect => effect.work.refundId);
   it.each(['webhook', 'restore'] as const)('queues one staff notice for a refund first recorded as failed from the %s path', async first => {
     const f = await fixture(), intentId = await charged(f);
     const refund = await f.provider.refund({ chargeId: intentId, amount: 2000, idempotencyKey: 'dashboard_refund' });
@@ -259,7 +258,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     expect(rows.refunds).toEqual([expect.objectContaining({ id: processorRefundId(f.gymId, refund.id), processorId: refund.id,
       status: 'failed' })]);
     expect(rows.invoice.status).toBe('paid');
-    expect(refundNotices(rows)).toEqual([processorRefundId(f.gymId, refund.id)]);
+    expect(await refundNotices(f)).toEqual([processorRefundId(f.gymId, refund.id)]);
     expect(rows.audits.filter(row => row.action === 'billing.refund.reversed')).toEqual([]);
   });
   it('queues one staff notice when a pending refund fails, however often the failure is replayed', async () => {
@@ -269,7 +268,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     report(f, statuses);
     await f.webhook('refund.created', { kind: 'refund', id: refund.id });
     expect((await f.read()).refunds).toEqual([expect.objectContaining({ status: 'pending' })]);
-    expect(refundNotices(await f.read())).toEqual([]);
+    expect(await refundNotices(f)).toEqual([]);
     statuses.set(refund.id, 'failed');
     await f.webhook('refund.failed', { kind: 'refund', id: refund.id });
     await f.webhook('refund.failed', { kind: 'refund', id: refund.id });
@@ -278,7 +277,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     const rows = await f.read();
     expect(rows.refunds).toEqual([expect.objectContaining({ processorId: refund.id, status: 'failed' })]);
     expect(rows.invoice.status).toBe('paid');
-    expect(refundNotices(rows)).toEqual([processorRefundId(f.gymId, refund.id)]);
+    expect(await refundNotices(f)).toEqual([processorRefundId(f.gymId, refund.id)]);
   });
   it('leaves a dispute of a payment a switch to live marked as test unrecorded, and restore never reads one', async () => {
     const f = await fixture(), intentId = await charged(f);
@@ -440,8 +439,7 @@ describe('matching a processor refund to a refund reservation', () => {
     expect(await row(f, older)).toMatchObject({ status: 'pending', processorId: null });
     expect(await row(f, newer)).toMatchObject({ status: 'failed', processorId: null });
     expect(await row(f, processorRefundId(f.gymId, refund.id))).toMatchObject({ status: 'succeeded', amountCents: 4000 });
-    const effects = (await f.read()).audits.filter(audit => audit.action === 'billing.transition.effect.created');
-    expect(effects.filter(audit => (audit.after as { kind?: string }).kind === 'staff_notice')).toEqual([]);
+    expect(await readEffects(db.forGym, f.gymId, { kind: 'staff_notice' })).toEqual([]);
   });
   it('releases an unmarked reservation too when a refund naming another reservation leaves it no room', async () => {
     const f = await fixture(), intentId = await charged(f), legacy = await reserve(f, 8000, false);

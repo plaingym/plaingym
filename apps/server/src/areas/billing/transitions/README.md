@@ -587,3 +587,7 @@ The runtime supplies the gym’s mail transport and resolves owner and admin ema
 Tests compose the real membership service, notification helper,
 signed-link service and job registrations with FakePayments/FakeJobs/FakeEmail
 against PostgreSQL, plus recorded synthetic Stripe fixtures through StripePayments.
+Tests read and seed effects only through `effects.test-helper.ts` (an effect's work,
+its created, published, completed and dismissed times, resets, open exhaustion and
+last staff retry, and the history of its events), never through the audit rows
+that store them, so a change of storage changes that helper alone.

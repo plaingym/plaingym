@@ -2,10 +2,10 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
-import { effectCreated } from '../transitions/store.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
-const { fixture } = useRunnerFixture();
+const { db, fixture } = useRunnerFixture();
 
 /**
  * A paid 10000 card payment with a pending 2000 refund whose processor ID the fake doesn't hold, so Stripe answers that
@@ -26,8 +26,7 @@ async function paidWithMissingRefund() {
   const external = (amount: number) => f.provider.refund({ chargeId: intentId, amount, idempotencyKey: 'external' });
   return { f, payment, refundId, snapshotAt, external, context, base };
 }
-const missingNotices = async (f: Fixture) => (await f.read()).audits
-  .filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_missing');
+const missingNotices = (f: Fixture) => readEffects(db.forGym, f.gymId, { notice: 'refund_missing' });
 const gone = { kind: 'refund', id: 're_gone', reason: 'manual_resolution_required' };
 
 describe('a restore check that reads a stored refund Stripe reports missing', () => {
@@ -42,7 +41,7 @@ describe('a restore check that reads a stored refund Stripe reports missing', ()
     expect(rows.refunds.find(row => row.processorId === outside.id)).toMatchObject({ status: 'succeeded', amountCents: 9000 });
     const notices = await missingNotices(f);
     expect(notices).toHaveLength(1);
-    expect(notices[0]!.after).toEqual({ kind: 'staff_notice', notice: 'refund_missing', invoiceId: payment.invoiceId,
+    expect(notices[0]!.work).toEqual({ kind: 'staff_notice', notice: 'refund_missing', invoiceId: payment.invoiceId,
       paymentId: payment.id, refundId });
   });
   it('keeps the issue while the refund is still pending', async () => {
@@ -81,8 +80,7 @@ describe('a restore check that reads a stored refund Stripe reports missing', ()
     expect(result.issues).toContainEqual(gone);
     const rows = await f.read();
     expect(rows.refunds.find(row => row.id === refundId)).toMatchObject({ status: 'failed' });
-    expect(rows.audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_failed'))
-      .toHaveLength(1);
+    expect(await readEffects(db.forGym, f.gymId, { notice: 'refund_failed' })).toHaveLength(1);
     expect(await missingNotices(f)).toEqual([]);
   });
 });

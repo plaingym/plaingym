@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 // eslint-disable-next-line database/system-tables -- One test holds a settings save open and reads backend PIDs to verify the failure waits for it.
-import { and, asc, eq, gte, notInArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row the way a settings save does.
 import { auditEvents, gyms, households, invoiceLineItems, invoices, members, memberships, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -27,7 +27,8 @@ import { createTransitionEffects } from './effects.js';
 import { createTransitionJobs } from './transitions.jobs.js';
 import { createTransitionNotifications } from './notifications.js';
 import { applyChargeOutcome } from './outcomes.js';
-import { effectCreated, effectCompleted, effectPublished, type TransitionEffect } from './store.js';
+import type { TransitionEffect } from './store.js';
+import { readEffectEvents, readEffects, readEffectWork, seedEffect, seedEffectEvent, type EffectFilter } from './effects.test-helper.js';
 import { refundRetryWindowMs, refundSettleSkewMs } from './lapsed-refunds.js';
 import { invoiceTransitionsContract } from '../../../core/interfaces/invoice-transitions.contract.js';
 import type { InvoiceEffect } from '../../../core/interfaces/invoice-transitions.js';
@@ -35,6 +36,8 @@ import { registerBillingWebhookHandlers } from '../webhooks/handlers/index.js';
 import type { WebhookHandler } from '../webhooks/inbox.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
+const gymEffects = (f: { gymId: string }, filter: EffectFilter = {}) => readEffects(db.forGym, f.gymId, filter);
+type Notice = NonNullable<TransitionEffect['notice']>;
 it.each([[32, 'CAD'], [1255, 'KWD']] as const)('sends manual payment guidance for %s %s without minting pay links', async (amountCents, currency) => {
   const f = await fixture('cycle', currency);
   for (const actionRequired of [false, true]) await f.notifications.dunning({ gymId: f.gymId, generation: uuidv7(),
@@ -167,7 +170,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await Promise.all([failed.transitions.cardFailed(failed.context, failed.failure),
       failed.transitions.cardFailed(failed.context, failed.failure)])).map(r => r.outcome).sort()).toEqual(['applied', 'ignored']);
     expect(stateEvents(await failed.read())).toHaveLength(1);
-    expect((await failed.read()).audits.filter(a => a.action === effectCreated)).toHaveLength(3);
+    expect(await gymEffects(failed)).toHaveLength(3);
   });
   it.each([
     { code: 'authentication_required' },
@@ -208,7 +211,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'requires_action' })).outcome).toBe('ignored');
     const after = await f.read();
     expect(after.invoice).toEqual(before.invoice);
-    expect(after.audits.filter(a => a.action === effectCreated)).toHaveLength(3);
+    expect(await gymEffects(f)).toHaveLength(3);
     expect(after.attempts.find(a => a.id === f.attempt.id)!.status).toBe('requires_action');
     await f.drain(); expect(f.email.messages).toEqual([]);
   });
@@ -219,13 +222,13 @@ describe('invoice transitions with real PostgreSQL', () => {
       action: 'billing.runner.reserved', targetType: 'payment_attempt', targetId: attemptId,
       after: { invoiceId: f.invoice.id, attemptNumber, mode }, occurredAt: f.clock.now() }));
   }
-  const created = async (f: Fixture) => (await f.read()).audits.filter(a => a.action === effectCreated).map(a => a.after as TransitionEffect);
+  const created = (f: Fixture) => readEffectWork(db.forGym, f.gymId);
   it('keeps a past-due assignment invoice past due and notified when a later card retry declines', async () => {
     const f = await fixture('one_off');
     await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'past_due' }).where(eq(invoices.id, f.invoice.id)));
     await reserve(f, f.attempt.id, 1, 'retry');
     expect((await f.transitions.cardFailed(f.context, f.failure)).invoice.status).toBe('past_due');
-    expect((await f.read()).audits.filter(a => a.action === effectCreated && (a.after as InvoiceEffect).kind === 'dunning')).toHaveLength(1);
+    expect(await gymEffects(f, { kind: 'dunning' })).toHaveLength(1);
     await f.drain();
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Payment needed for invoice 1' }]);
     expect((await f.read()).invoice.status).toBe('past_due');
@@ -238,7 +241,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'insufficient_funds' })).invoice.status).toBe('past_due');
     const { audits } = await f.read();
     expect(audits.filter(a => a.action === 'billing.invoice.retries_stopped')).toHaveLength(0);
-    expect(audits.filter(a => a.action === effectCreated && (a.after as { kind: string }).kind === 'retry').length).toBeGreaterThan(0);
+    expect((await gymEffects(f, { kind: 'retry' })).length).toBeGreaterThan(0);
   });
   it('keeps paid final while closing a still-pending attempt on failure', async () => {
     const f = await fixture(); await f.transitions.manualPayment(f.context, f.manual);
@@ -248,7 +251,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const before = await f.read();
     await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'requires_action' });
     expect(await f.read()).toEqual(before);
-    expect((await f.read()).audits.filter(a => a.action === effectCreated)).toHaveLength(2);
+    expect(await gymEffects(f)).toHaveLength(2);
   });
   it('never downgrades a paid invoice for a later attempt or an old created/pending snapshot', async () => {
     const f = await fixture(); await f.transitions.cardSucceeded(f.context, f.success);
@@ -267,7 +270,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     if (outcome === 'canceled') await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'requires_action' });
     await f.transitions.cardFailed(f.context, { ...f.failure, outcome }); await f.drain();
     expect((await f.read()).invoice.status).toBe('open'); expect(f.jobs.jobs).toEqual([]); expect(f.email.messages).toEqual([]);
-    expect((await f.read()).audits.filter(a => a.action === effectCreated)).toEqual([]);
+    expect(await gymEffects(f)).toEqual([]);
   });
   describe('a saved method the processor no longer has', () => {
     async function unusable() {
@@ -299,7 +302,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(rows.invoice.status).toBe('past_due');
       expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
       expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toHaveLength(1);
-      expect(rows.audits.filter(a => a.action === effectCreated && (a.after as TransitionEffect).kind === 'dunning')).toHaveLength(1);
+      expect(await gymEffects(f, { kind: 'dunning' })).toHaveLength(1);
       expect((await methods())[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
     });
     const states = {
@@ -320,7 +323,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(rows.attempts.find(a => a.id === f.attempt.id)).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
       expect(rows.invoice).toEqual(before);
       expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toHaveLength(1);
-      expect(rows.audits.filter(a => a.action === effectCreated)).toEqual([]);
+      expect(await gymEffects(f)).toEqual([]);
       const saved = await methods();
       expect(saved.find(m => m.processorId === 'pm_test')).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
       expect(saved.find(m => m.processorId === 'pm_second')).toMatchObject({ revokedAt: null, isDefault: true });
@@ -345,7 +348,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(rows.audits.filter(a => a.action === 'billing.runner.create_abandoned'))
         .toMatchObject([{ targetType: 'payment_attempt', targetId: f.attempt.id, after: { invoiceId: f.invoice.id } }]);
       expect(rows.audits.filter(a => ['billing.payment_method.revoked', 'billing.payment_method.unsaved_revoked', 'billing.attempt.resolved',
-        effectCreated, 'billing.invoice.payment_failed'].includes(a.action))).toEqual([]);
+        'billing.invoice.payment_failed'].includes(a.action))).toEqual([]);
+      expect(await gymEffects(f)).toEqual([]);
       expect(rows.invoice).toEqual(before.invoice);
       expect(await methods()).toEqual(saved);
       expect(await f.transitions.cardFailed(f.context, request)).toMatchObject({ outcome: 'ignored' });
@@ -392,7 +396,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       const rows = await f.read();
       expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null });
       expect(rows.audits.filter(a => a.action === 'billing.payment_method.revoked')).toHaveLength(1);
-      expect(rows.audits.filter(a => a.action === 'billing.runner.create_abandoned' || a.action === effectCreated)).toEqual([]);
+      expect(rows.audits.filter(a => a.action === 'billing.runner.create_abandoned')).toEqual([]);
+      expect(await gymEffects(f)).toEqual([]);
       expect(rows.invoice).toEqual(before);
       expect((await methods())[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
     }
@@ -460,7 +465,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       const rows = await f.read();
       expect(rows.invoice.status).toBe('open');
       expect(rows.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'create_abandoned' });
-      expect(rows.audits.filter(a => ['billing.attempt.resolved', 'billing.payment_method.revoked', effectCreated].includes(a.action))).toEqual([]);
+      expect(rows.audits.filter(a => ['billing.attempt.resolved', 'billing.payment_method.revoked'].includes(a.action))).toEqual([]);
+      expect(await gymEffects(f)).toEqual([]);
       expect((await methods())[0]).toMatchObject({ revokedAt: null, isDefault: true });
     });
     it('still records one unsaved bank debit revocation for a bank code with no saved row', async () => {
@@ -534,9 +540,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       const f = await declined();
       await f.transitions.voidInvoice(f.context, { invoiceId: f.invoice.id, reason: 'Unpaid invoice' }); await f.drain();
       expect(notices(f)).toEqual([]);
-      const rows = await f.read();
-      const dunning = rows.audits.find(a => a.action === effectCreated && (a.after as InvoiceEffect).kind === 'dunning')!;
-      expect(rows.audits.filter(a => a.action === effectCompleted && a.targetId === dunning.targetId)).toHaveLength(1);
+      const [dunning] = await gymEffects(f, { kind: 'dunning' });
+      expect(await readEffectEvents(db.forGym, f.gymId, 'completed', dunning!.id)).toHaveLength(1);
       expect(f.jobs.jobs.filter(job => job.status === 'failed' || job.status === 'queued' && job.runAt <= f.clock.now())).toEqual([]);
     });
     it('sends only the receipt when the invoice is paid before the notice runs', async () => {
@@ -626,7 +631,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const f = await fixture(); await f.transitions.cardFailed(f.context, f.failure);
     const second = await factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, attemptNumber: 2, paymentIntentId: 'pi_second' });
     await f.drain();
-    const before = await f.read(), sent = f.email.messages.length;
+    const before = await f.read(), sent = f.email.messages.length, effectsBefore = await gymEffects(f);
     const canceled = { ...f.failure, attemptId: second.id, paymentIntentId: 'pi_second', outcome: 'canceled' as const };
     expect(await f.transitions.cardFailed(f.context, canceled)).toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
     // Replays, and any later outcome for the cancelled intent, are ignored.
@@ -637,8 +642,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect(after.invoice).toEqual(before.invoice);
     expect(after.attempts.find(row => row.id === second.id)).toMatchObject({ status: 'failed', declineCode: 'confirm_abandoned',
       resolvedAt: f.clock.now() });
-    const effects = (rows: typeof after) => rows.audits.filter(row => row.action === effectCreated).length;
-    expect(effects(after)).toBe(effects(before));
+    expect((await gymEffects(f)).length).toBe(effectsBefore.length);
     expect(after.audits.filter(row => row.action === 'billing.attempt.resolved' && row.targetId === second.id)).toHaveLength(1);
     expect(f.email.messages.slice(sent)).toEqual([]);
   });
@@ -647,12 +651,11 @@ describe('invoice transitions with real PostgreSQL', () => {
     const f = await fixture(mode === 'cycle' ? 'cycle' : 'one_off');
     if (mode === 'past_due_assignment')
       await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'past_due' }).where(eq(invoices.id, f.invoice.id)));
-    const effectsOf = (rows: Awaited<ReturnType<Fixture['read']>>, kind: TransitionEffect['kind']) =>
-      rows.audits.filter(row => row.action === effectCreated && (row.after as TransitionEffect).kind === kind);
+    const effectsOf = (kind: TransitionEffect['kind']) => gymEffects(f, { kind });
     expect(await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'requires_action' }))
       .toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
     await f.drain();
-    expect(effectsOf(await f.read(), 'dunning')).toHaveLength(1);
+    expect(await effectsOf('dunning')).toHaveLength(1);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Authentication needed for invoice 1' }]);
     expect(await f.transitions.cardFailed(f.context, { ...f.failure, outcome: 'canceled' }))
       .toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
@@ -661,8 +664,8 @@ describe('invoice transitions with real PostgreSQL', () => {
     const after = await f.read();
     expect(after.invoice.status).toBe('past_due');
     expect(after.attempts[0]).toMatchObject({ status: 'failed', declineCode: 'intent_canceled' });
-    expect(effectsOf(after, 'dunning')).toHaveLength(1);
-    expect(effectsOf(after, 'retry')).toHaveLength(2);
+    expect(await effectsOf('dunning')).toHaveLength(1);
+    expect(await effectsOf('retry')).toHaveLength(2);
     expect(after.audits.filter(row => row.action === 'billing.invoice.dunning_started')).toHaveLength(1);
     expect(f.email.messages).toHaveLength(1);
   });
@@ -678,8 +681,8 @@ describe('invoice transitions with real PostgreSQL', () => {
     const after = await f.read();
     expect(after.invoice.status).toBe('past_due');
     expect(after.attempts[0]).toMatchObject({ status: 'failed', declineCode: outcome === 'canceled' ? 'intent_canceled' : null });
-    expect(after.audits.filter(row => row.action === effectCreated && (row.after as TransitionEffect).kind === 'dunning')).toHaveLength(1);
-    expect(after.audits.filter(row => row.action === effectCreated && (row.after as TransitionEffect).kind === 'retry')).toHaveLength(2);
+    expect(await gymEffects(f, { kind: 'dunning' })).toHaveLength(1);
+    expect(await gymEffects(f, { kind: 'retry' })).toHaveLength(2);
     expect(after.audits.filter(row => row.action === 'billing.invoice.dunning_started')).toHaveLength(1);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Payment needed for invoice 1' }]);
   });
@@ -842,8 +845,8 @@ describe('invoice transitions with real PostgreSQL', () => {
     const own = await f.provider.refund({ chargeId: f.success.paymentIntentId, amount: 10000, idempotencyKey: 'lost', reservationId: reservation!.id });
     vi.spyOn(f.provider, 'listRefunds').mockResolvedValue([own, { ...own, id: 're_ambiguous' }]);
     const sent = vi.spyOn(f.provider, 'refund'); f.clock.advance(23 * 3600_000 + refundSettleSkewMs);
-    const work = (await f.read()).audits.find(row => row.action === effectCreated && (row.after as { kind?: string }).kind === 'refund_duplicate')!;
-    await expect(f.effects.run(work.targetId, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock }))
+    const [work] = await gymEffects(f, { kind: 'refund_duplicate' });
+    await expect(f.effects.run(work!.id, {jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock }))
       .rejects.toThrow('Ambiguous');
     expect(sent).not.toHaveBeenCalled(); expect((await f.read()).refunds[0]!.status).toBe('pending');
   });
@@ -853,8 +856,8 @@ describe('invoice transitions with real PostgreSQL', () => {
     await db.forGym(f.gymId, tx => tx.update(refunds).set({ taggedAt: null }));
     const sent = vi.spyOn(f.provider, 'refund'), listed = vi.spyOn(f.provider, 'listRefunds'), feed = vi.spyOn(f.provider, 'listChangesSince');
     f.clock.advance(23 * 3600_000 + refundSettleSkewMs);
-    const work = (await f.read()).audits.find(row => row.action === effectCreated && (row.after as { kind?: string }).kind === 'refund_duplicate')!;
-    await expect(f.effects.run(work.targetId, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock }))
+    const [work] = await gymEffects(f, { kind: 'refund_duplicate' });
+    await expect(f.effects.run(work!.id, {jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock }))
       .rejects.toThrow('Refund idempotency window elapsed');
     expect(sent).not.toHaveBeenCalled(); expect(listed).not.toHaveBeenCalled(); expect(feed).toHaveBeenCalled();
     expect((await f.read()).refunds[0]!.status).toBe('pending');
@@ -993,9 +996,7 @@ describe('invoice transitions with real PostgreSQL', () => {
   const failedNotice = (cents: number) => ({ to: 'staff@example.invalid', subject: 'Refund failed for invoice 1',
     text: `A refund of ${formatMinorUnits(cents, 'CAD')} for invoice 1 failed, so the payer did not receive it. `
       + 'Check the payment and its refunds in billing, and refund the payer another way only if they are still owed.' });
-  const refundNotices = (rows: Awaited<ReturnType<Fixture['read']>>) => rows.audits
-    .filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_failed')
-    .map(row => (row.after as { refundId: string }).refundId);
+  const refundNotices = async (f: Fixture) => (await gymEffects(f, { notice: 'refund_failed' })).map(effect => effect.work.refundId);
   it('keeps a reservation and its audits unchanged when an external refund exceeds the payment', async () => {
     const f = await fixture(); await succeed(f); await f.transitions.cardSucceeded(f.context, f.success);
     const payment = (await f.read()).payments[0]!, refundId = uuidv7();
@@ -1081,12 +1082,12 @@ describe('invoice transitions with real PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.refunds.find(row => row.id === missingId)).toMatchObject({ status: 'failed', processorId: 're_unreadable' });
     expect(rows.refunds.find(row => row.processorId === external.id)).toMatchObject({ status: 'succeeded', amountCents: 9000 });
-    const notices = rows.audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_missing');
+    const notices = await gymEffects(f, { notice: 'refund_missing' });
     expect(notices).toHaveLength(1);
-    expect(notices[0]!.after).toMatchObject({ kind: 'staff_notice', refundId: missingId, paymentId: payment.id });
+    expect(notices[0]!.work).toMatchObject({ kind: 'staff_notice', refundId: missingId, paymentId: payment.id });
     const job = { gymId: f.gymId, timezone: 'UTC', clock: f.clock, jobId: uuidv7(), attempt: 1 };
     f.email.respondNext(new DeliveryError('not_accepted', 'SMTP unavailable'));
-    await expect(f.effects.run(notices[0]!.targetId, job)).rejects.toThrow('SMTP unavailable');
+    await expect(f.effects.run(notices[0]!.id, job)).rejects.toThrow('SMTP unavailable');
 
     // Stripe later reports that refund succeeded: the release stands, and staff hear about it once.
     const found = { ...external, id: 're_unreadable', amount: 2000, status: 'succeeded' as const };
@@ -1099,20 +1100,21 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(after.invoice).toEqual(rows.invoice);
       expect(after.audits.filter(row => row.action === 'billing.refund.missing_found')).toMatchObject([{ targetId: missingId,
         after: { processorId: 're_unreadable', amountCents: 2000, currency: 'CAD' } }]);
-      const foundNotices = after.audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_found');
+      const foundNotices = await gymEffects(f, { notice: 'refund_found' }), effectsAfter = await gymEffects(f);
       expect(foundNotices).toHaveLength(1);
-      expect(foundNotices[0]!.after).toMatchObject({ kind: 'staff_notice', refundId: missingId, paymentId: payment.id });
+      expect(foundNotices[0]!.work).toMatchObject({ kind: 'staff_notice', refundId: missingId, paymentId: payment.id });
       // Identifiers only: no amount, email or other field.
       expect(lines.map(line => JSON.parse(line) as Record<string, unknown>)).toEqual([{ time: expect.any(String),
         level: 'warn', event: 'billing.refunds.missing_found', gymId: f.gymId, invoiceId: f.invoice.id, refundId: missingId }]);
       // A replay adds no audit, effect or log line.
       expect(await writer.refund(f.gymId, payment, found, f.provider)).toBe(true);
       expect(await f.read()).toEqual(after);
+      expect(await gymEffects(f)).toEqual(effectsAfter);
       expect(lines).toHaveLength(1);
-      await f.effects.run(foundNotices[0]!.targetId, { ...job, jobId: uuidv7() });
-      await f.effects.run(notices[0]!.targetId, { ...job, attempt: 2 });
+      await f.effects.run(foundNotices[0]!.id, { ...job, jobId: uuidv7() });
+      await f.effects.run(notices[0]!.id, { ...job, attempt: 2 });
       expect(f.email.messages.map(message => message.subject)).toEqual(['Refund for invoice 1 was found in Stripe']);
-      expect((await f.read()).audits.filter(row => row.action === effectCompleted && row.targetId === notices[0]!.targetId)).toHaveLength(1);
+      expect(await readEffectEvents(db.forGym, f.gymId, 'completed', notices[0]!.id)).toHaveLength(1);
     } finally { setLogSink(previous); }
   });
   describe('a refund released as missing that Stripe reports failed', () => {
@@ -1126,8 +1128,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(await writer.refund(f.gymId, payment, external, f.provider)).toBe(true);
       const found = { ...external, id: 're_unreadable', amount: 2000, status: 'succeeded' as const };
       const report = (status: 'succeeded' | 'failed' | 'canceled') => writer.refund(f.gymId, payment, { ...found, status }, f.provider);
-      const notices = async (notice: string) => (await f.read()).audits
-        .filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === notice);
+      const notices = (notice: Notice) => gymEffects(f, { notice });
       const job = () => ({ gymId: f.gymId, timezone: 'UTC', clock: f.clock, jobId: uuidv7(), attempt: 1 });
       const staffSubjects = () => f.email.messages.filter(message => message.to === 'staff@example.invalid').map(message => message.subject);
       /** Reads the processor report, then waits before the locked write until `release` is called. */
@@ -1151,8 +1152,8 @@ describe('invoice transitions with real PostgreSQL', () => {
     it('tells staff once after the found notice was delivered, and leaves the invoice and refund rows unchanged', async () => {
       const { f, payment, missingId, report, notices, job, staffSubjects } = await released();
       expect(await report('succeeded')).toBe(true);
-      await f.effects.run((await notices('refund_found'))[0]!.targetId, job());
-      const before = await f.read();
+      await f.effects.run((await notices('refund_found'))[0]!.id, job());
+      const before = await f.read(), effectsBefore = await gymEffects(f);
       const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
       try {
         expect(await report('failed')).toBe(true);
@@ -1167,12 +1168,15 @@ describe('invoice transitions with real PostgreSQL', () => {
         after: { processorId: 're_unreadable', amountCents: 2000, currency: 'CAD' } }]);
       const followUp = await notices('refund_found_failed');
       expect(followUp).toHaveLength(1);
-      expect(followUp[0]!.after).toEqual({ kind: 'staff_notice', notice: 'refund_found_failed', invoiceId: f.invoice.id,
+      expect(followUp[0]!.work).toEqual({ kind: 'staff_notice', notice: 'refund_found_failed', invoiceId: f.invoice.id,
         paymentId: payment.id, refundId: missingId });
       // Only the follow-up and its audit are new.
-      expect(after.audits.filter(row => !before.audits.some(old => old.id === row.id)).map(row => row.action).sort())
-        .toEqual(['billing.refund.missing_found_failed', effectCreated]);
-      await f.effects.run(followUp[0]!.targetId, job());
+      const effectsAfter = await gymEffects(f), effectIds = new Set(effectsAfter.map(effect => effect.id));
+      expect(after.audits.filter(row => !before.audits.some(old => old.id === row.id) && !effectIds.has(row.targetId))
+        .map(row => row.action)).toEqual(['billing.refund.missing_found_failed']);
+      expect(effectsAfter.slice(0, effectsBefore.length)).toEqual(effectsBefore);
+      expect(effectsAfter.slice(effectsBefore.length)).toMatchObject([{ id: followUp[0]!.id, publishedAt: null, completedAt: null }]);
+      await f.effects.run(followUp[0]!.id, job());
       expect(staffSubjects()).toEqual(['Refund for invoice 1 was found in Stripe', 'Refund for invoice 1 failed in Stripe']);
       expect(f.email.messages.at(-1)!.text).toContain('Stripe now reports the refund of');
     });
@@ -1182,15 +1186,15 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(await report('failed')).toBe(true);
       const [missing] = await notices('refund_missing'), [found] = await notices('refund_found');
       const [followUp] = await notices('refund_found_failed');
-      for (const effect of [found!, followUp!, missing!]) await f.effects.run(effect.targetId, job());
+      for (const effect of [found!, followUp!, missing!]) await f.effects.run(effect.id, job());
       expect(staffSubjects()).toEqual(['Refund for invoice 1 failed in Stripe']);
       const settled = await f.read();
       for (const effect of [found!, followUp!, missing!])
-        expect(settled.audits.filter(row => row.action === effectCompleted && row.targetId === effect.targetId)).toHaveLength(1);
+        expect(await readEffectEvents(db.forGym, f.gymId, 'completed', effect.id)).toHaveLength(1);
       // A replayed failure adds no audit or effect, and running the work again sends nothing more.
       expect(await report('failed')).toBe(true);
       expect(await f.read()).toEqual(settled);
-      for (const effect of [found!, followUp!, missing!]) await f.effects.run(effect.targetId, { ...job(), attempt: 2 });
+      for (const effect of [found!, followUp!, missing!]) await f.effects.run(effect.id, { ...job(), attempt: 2 });
       expect(staffSubjects()).toEqual(['Refund for invoice 1 failed in Stripe']);
       expect(followUps(await f.read())).toHaveLength(1);
     });
@@ -1229,8 +1233,8 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(after.refunds).toEqual(releasedRows.refunds);
       // The release's own notice still goes out, once.
       const [missing] = await notices('refund_missing');
-      await f.effects.run(missing!.targetId, job());
-      await f.effects.run(missing!.targetId, { ...job(), attempt: 2 });
+      await f.effects.run(missing!.id, job());
+      await f.effects.run(missing!.id, { ...job(), attempt: 2 });
       expect(staffSubjects()).toEqual(["Refund for invoice 1 wasn't found in Stripe"]);
       // Replaying both reports adds no audit or effect.
       const settled = await f.read();
@@ -1275,7 +1279,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(await notices('refund_found')).toHaveLength(1);
       expect(await notices('refund_found_failed')).toHaveLength(1);
       // The queued found notice is skipped; only the follow-up reaches staff.
-      for (const effect of [found!, followUp!]) await f.effects.run(effect.targetId, job());
+      for (const effect of [found!, followUp!]) await f.effects.run(effect.id, job());
       expect(staffSubjects()).toEqual(['Refund for invoice 1 failed in Stripe']);
     });
     it.each([false, true])('keeps a failure read while recording another refund ahead of a later success (other refund already recorded: %s)',
@@ -1318,14 +1322,13 @@ describe('invoice transitions with real PostgreSQL', () => {
         expect(await f.read()).toEqual(recordedRows);
         expect(foundAudits(recordedRows)).toEqual([]);
         expect(followUps(recordedRows)).toEqual([]);
-        const notices = async (notice: string) => (await f.read()).audits
-          .filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === notice);
+        const notices = (notice: Notice) => gymEffects(f, { notice });
         expect(await notices('refund_found')).toEqual([]);
         expect(await notices('refund_found_failed')).toEqual([]);
         // The release's own notice is still sent, once.
         const [missing] = await notices('refund_missing');
         const job = { gymId: f.gymId, timezone: 'UTC', clock: f.clock, jobId: uuidv7(), attempt: 1 };
-        await f.effects.run(missing!.targetId, job);
+        await f.effects.run(missing!.id, job);
         const staffSubjects = () => f.email.messages.filter(message => message.to === 'staff@example.invalid').map(message => message.subject);
         expect(staffSubjects()).toEqual(["Refund for invoice 1 wasn't found in Stripe"]);
         // Replaying every report adds no audit or effect.
@@ -1380,7 +1383,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.refunds.find(row => row.processorId === external.id)).toMatchObject({ status: 'succeeded', amountCents: 3000 });
     expect(rows.refunds.find(row => row.id === unsentId)).toMatchObject({ status: 'failed' });
-    expect(rows.audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_missing')).toEqual([]);
+    expect(await gymEffects(f, { notice: 'refund_missing' })).toEqual([]);
   });
   it.each([true, false])('rechecks a processor row linked after the reads, with room for the external refund: %s', async fits => {
     const f = await fixture(); await succeed(f); await f.transitions.cardSucceeded(f.context, f.success);
@@ -1416,8 +1419,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await f.read()).refunds).toMatchObject([{ processorId: external.id, status: 'canceled' }]);
   });
   describe('a released duplicate-payment reservation', () => {
-    const releasedNotices = (rows: Awaited<ReturnType<Fixture['read']>>) => rows.audits
-      .filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'duplicate_released');
+    const releasedNotices = (f: Fixture) => gymEffects(f, { notice: 'duplicate_released' });
     const staffEmails = (f: Fixture) => f.email.messages.filter(m => m.subject.includes("wasn't refunded automatically"));
     /** A duplicate payment of 100.00, and the dashboard refund a webhook delivers before the worker runs. */
     async function dashboardRefund(f: Fixture, amount: number, status: 'pending' | 'succeeded') {
@@ -1441,7 +1443,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(staffEmails(f)).toHaveLength(1);
       expect(staffEmails(f)[0]).toMatchObject({ to: 'staff@example.invalid' });
       expect(staffEmails(f)[0]!.text).toContain(`${formatMinorUnits(5000, 'CAD')} of that payment isn't recorded as refunded yet`);
-      expect(releasedNotices(await f.read())).toHaveLength(1);
+      expect(await releasedNotices(f)).toHaveLength(1);
     });
     it('names the whole payment when the pending dashboard refund that released it is canceled', async () => {
       const f = await fixture(), { deliver } = await dashboardRefund(f, 10000, 'pending');
@@ -1453,7 +1455,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     it('sends no notice when a dashboard refund of the whole payment succeeded', async () => {
       const f = await fixture(); await dashboardRefund(f, 10000, 'succeeded');
       await f.drain(); await settle(f);
-      expect(releasedNotices(await f.read())).toHaveLength(1);
+      expect(await releasedNotices(f)).toHaveLength(1);
       expect(staffEmails(f)).toEqual([]);
     });
   });
@@ -1474,7 +1476,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     await f.drain(); await f.drain();
     const rows = await f.read();
     expect(rows.refunds.map(row => [row.processorId, row.status]).sort()).toEqual([['re_failed', 'failed'], ['re_reserved', 'failed']]);
-    expect(refundNotices(rows).sort()).toEqual([reserved.refundId, failed.refundId].sort());
+    expect((await refundNotices(f)).sort()).toEqual([reserved.refundId, failed.refundId].sort());
     expect(rows.audits.filter(row => row.action === 'billing.refund.reversed')).toEqual([]);
     expect(f.email.messages.slice(sent).sort((a, b) => a.text.localeCompare(b.text)))
       .toMatchObject([failedNotice(2000), failedNotice(3000)]);
@@ -1484,7 +1486,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect((await cash.transitions.refund(cash.context, { invoiceId: cash.invoice.id, paymentId: cash.manual.paymentId,
       refundId: uuidv7(), amountCents: 1000, currency: 'CAD', status: 'failed' })).outcome).toBe('applied');
     await cash.drain();
-    expect(refundNotices(await cash.read())).toEqual([]);
+    expect(await refundNotices(cash)).toEqual([]);
     expect(cash.email.messages).toHaveLength(staff);
   });
   it('tells staff once about a reservation the app releases after its window, and not about one released inside it', async () => {
@@ -1504,8 +1506,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       text: `A refund of ${formatMinorUnits(3000, 'CAD')} for invoice 1 was requested in billing, but the request never reached Stripe, `
         + "so it was cancelled and the payer hasn't received it from this request. Check the payment in Stripe and in billing, "
         + 'and refund the payer again only if they are still owed.' }]);
-    expect((await f.read()).audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_released')
-      .map(row => (row.after as { refundId: string }).refundId)).toEqual([lapsed.refundId]);
+    expect((await gymEffects(f, { notice: 'refund_released' })).map(effect => effect.work.refundId)).toEqual([lapsed.refundId]);
   });
   it('notifies staff only for the canceled refund the app created and releases both amounts', async () => {
     const f = await fixture(); await f.transitions.cardSucceeded(f.context, f.success); await f.drain();
@@ -1527,11 +1528,10 @@ describe('invoice transitions with real PostgreSQL', () => {
       .toEqual([['re_canceled', 'canceled', f.clock.now()], ['re_reserved', 'canceled', f.clock.now()]]);
     expect(rows.audits.filter(row => row.action === 'billing.refund.recorded' && (row.after as { status: string }).status === 'canceled')
       .map(row => row.targetId).sort()).toEqual([reserved.refundId, canceled.refundId].sort());
-    expect(refundNotices(rows)).toEqual([]);
+    expect(await refundNotices(f)).toEqual([]);
     expect(f.email.messages.slice(sent)).toMatchObject([{ to: 'staff@example.invalid', subject: 'Refund canceled for invoice 1',
       text: expect.stringContaining(formatMinorUnits(6000, 'CAD')) }]);
-    expect(rows.audits.filter(row => row.action === effectCreated && (row.after as { notice?: string }).notice === 'refund_canceled')
-      .map(row => (row.after as { refundId: string }).refundId)).toEqual([reserved.refundId]);
+    expect((await gymEffects(f, { notice: 'refund_canceled' })).map(effect => effect.work.refundId)).toEqual([reserved.refundId]);
     expect(rows.invoice.status).toBe('paid');
     // Both amounts are released: the whole payment can still be refunded.
     expect((await f.transitions.refund(f.context, { ...base, refundId: uuidv7(), processorId: 're_full', amountCents: 10000,
@@ -1547,7 +1547,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.refunds).toMatchObject([{ status: 'canceled', reason: 'duplicate_payment', processorId: expect.stringMatching(/^re_/) }]);
     expect(rows.invoice).toEqual(before);
-    expect(refundNotices(rows)).toEqual([]);
+    expect(await refundNotices(f)).toEqual([]);
     expect(f.jobs.jobs.filter(job => job.status !== 'completed')).toEqual([]);
     expect(f.email.messages.slice(sent).map(m => m.subject)).toEqual(['Duplicate payment for invoice 1', 'Refund canceled for invoice 1']);
   });
@@ -1561,7 +1561,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     const rows = await f.read();
     expect(rows.refunds).toMatchObject([{ status: 'failed', reason: 'duplicate_payment', processorId: expect.stringMatching(/^re_/) }]);
     expect(rows.invoice).toEqual(before);
-    expect(refundNotices(rows)).toEqual([rows.refunds[0]!.id]);
+    expect(await refundNotices(f)).toEqual([rows.refunds[0]!.id]);
     expect(f.jobs.jobs.filter(job => job.status !== 'completed')).toEqual([]);
     expect(f.email.messages.slice(sent).map(m => m.subject).sort())
       .toEqual(['Duplicate payment for invoice 1', 'Refund failed for invoice 1']);
@@ -1584,7 +1584,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     expect(f.jobs.jobs.filter(job => job.status !== 'completed')).toEqual([]);
     const rows = await f.read();
     expect(rows.refunds).toMatchObject([{ id: reservation!.id, status: 'failed', processorId: processorRefund.id }]);
-    expect(refundNotices(rows)).toEqual([reservation!.id]);
+    expect(await refundNotices(f)).toEqual([reservation!.id]);
     expect(f.email.messages.filter(m => m.subject === 'Refund failed for invoice 1')).toHaveLength(1);
   });
   it("never notifies another gym's staff about a gym's failed refund", async () => {
@@ -1596,15 +1596,14 @@ describe('invoice transitions with real PostgreSQL', () => {
     // Another gym can't record a refund against this gym's payment.
     await expect(stranger.transitions.refund(stranger.context, failed)).rejects.toMatchObject({ code: 'not_found' });
     await f.transitions.refund(f.context, failed);
-    const [effectId] = (await f.read()).audits.filter(row => row.action === effectCreated
-      && (row.after as { notice?: string }).notice === 'refund_failed').map(row => row.targetId);
+    const [effectId] = (await gymEffects(f, { notice: 'refund_failed' })).map(effect => effect.id);
     // Nor run this gym's notice work.
     await expect(stranger.effects.run(effectId!, { jobId: 'job_cross', gymId: stranger.gymId, timezone: 'America/Los_Angeles',
       attempt: 1, clock: stranger.clock })).rejects.toMatchObject({ code: 'not_found' });
     const strangerSent = stranger.email.messages.length, sent = f.email.messages.length;
     await f.drain(); await stranger.drain();
     expect(stranger.email.messages).toHaveLength(strangerSent);
-    expect(refundNotices(await stranger.read())).toEqual([]);
+    expect(await refundNotices(stranger)).toEqual([]);
     expect(f.email.messages.slice(sent)).toMatchObject([failedNotice(2000)]);
   });
   it('ignores unknown/pending provider outcomes and rejects cross-gym outcome metadata', async () => {
@@ -1665,12 +1664,12 @@ describe('invoice transitions with real PostgreSQL', () => {
   });
   it('recovers committed effects after a process/queue outage and retries failed email delivery', async () => {
     const f = await fixture(); await f.transitions.cardSucceeded(f.context, f.success);
-    expect((await f.read()).audits.filter(a => a.action === effectCreated)).toHaveLength(2);
+    expect(await gymEffects(f)).toHaveLength(2);
     f.email.respondNext(new DeliveryError('not_accepted', 'SMTP unavailable')); await f.drain();
     expect(f.email.messages).toEqual([]); expect((await f.read()).invoice.status).toBe('paid');
     f.clock.set('2028-03-10T17:00:02Z'); await f.drain();
     expect(f.email.messages).toHaveLength(1);
-    const work = (await f.read()).audits.filter(a => a.action === effectCompleted);
+    const work = await readEffectEvents(db.forGym, f.gymId, 'completed');
     expect(work).toHaveLength(2);
   });
   it('retries only on days 3/7, emails every failed attempt, and leaves an unpaid invoice past_due after the last retry', async () => {
@@ -1738,8 +1737,8 @@ describe('invoice transitions with real PostgreSQL', () => {
   });
   it('never lets another gym run an effect', async () => {
     const f = await fixture(), stranger = await fixture(); await f.transitions.cardSucceeded(f.context, f.success);
-    const event = (await f.read()).audits.find(a => a.action === effectCreated)!;
-    await expect(f.effects.run(event.targetId, { gymId: stranger.gymId, jobId: uuidv7(), timezone: 'UTC', attempt: 1, clock: f.clock }))
+    const [event] = await gymEffects(f);
+    await expect(f.effects.run(event!.id, {gymId: stranger.gymId, jobId: uuidv7(), timezone: 'UTC', attempt: 1, clock: f.clock }))
       .rejects.toMatchObject({ code: 'not_found' });
   });
   it('publishes effects right after commit, and a failed publish neither fails the transition nor loses work', async () => {
@@ -1781,31 +1780,25 @@ describe('invoice transitions with real PostgreSQL', () => {
     for (let i = 0; i < 125; i++) {
       const targetId = uuidv7();
       const occurredAt = new Date(since.getTime() + Math.floor((124 - i) / 2) * 60_000);
-      await factory('auditEvents', f.gymId, { targetId, action: effectCreated, occurredAt,
-        after: { kind: 'receipt', invoiceId: f.invoice.id } });
-      if (i < 5) await factory('auditEvents', f.gymId, { targetId, action: effectPublished, occurredAt });
-      else eligible.push(targetId);
+      await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.invoice.id },
+        { id: targetId, at: occurredAt, publishedAt: i < 5 ? occurredAt : undefined });
+      if (i >= 5) eligible.push(targetId);
       // Another gym's published marker must never suppress this gym's effect.
-      await factory('auditEvents', stranger.gymId, { targetId, action: effectPublished, occurredAt });
+      await seedEffectEvent(db.forGym, stranger.gymId, targetId, 'published', { at: occurredAt });
     }
-    await factory('auditEvents', f.gymId, { action: effectCreated, occurredAt: new Date(since.getTime() - 1),
-      after: { kind: 'receipt', invoiceId: f.invoice.id } });
+    await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.invoice.id }, { at: new Date(since.getTime() - 1) });
     await factory('auditEvents', f.gymId, { action: 'unrelated.event', occurredAt: f.clock.now() });
     await stranger.transitions.cardFailed(stranger.context, stranger.failure);
-    // The old ID-ordered query is the eligibility oracle, before publishing changes the audit history.
-    const old = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(and(
-      eq(auditEvents.action, effectCreated), gte(auditEvents.occurredAt, since), notInArray(auditEvents.targetId,
-        tx.select({ id: auditEvents.targetId }).from(auditEvents)
-          .where(and(eq(auditEvents.action, effectPublished), gte(auditEvents.occurredAt, since))))))
-      .orderBy(asc(auditEvents.id)));
-    expect(old.map(row => row.targetId).sort()).toEqual(eligible.sort());
-    const chronological = [...old].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id.localeCompare(b.id));
+    // The effects created in the window and not yet published, in ID order, are the eligibility oracle.
+    const old = (await gymEffects(f)).filter(effect => effect.createdAt >= since && !effect.publishedAt);
+    expect(old.map(row => row.id).sort()).toEqual(eligible.sort());
+    const chronological = [...old].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
     const enqueue = vi.spyOn(f.jobs, 'enqueue');
     expect(await f.effects.publish(f.gymId)).toBe(100);
     expect(await f.effects.publish(f.gymId)).toBe(20);
     expect(await f.effects.publish(f.gymId)).toBe(0);
     expect(enqueue.mock.calls.map(call => (call[1] as { effectId: string }).effectId))
-      .toEqual(chronological.map(row => row.targetId));
+      .toEqual(chronological.map(row => row.id));
     expect(enqueue.mock.calls.every(call => call[2].gymId === f.gymId)).toBe(true);
   });
 });
@@ -1845,7 +1838,7 @@ invoiceTransitionsContract('invoice transitions with real PostgreSQL', async opt
     async read() {
       const rows = await f.read(), attempt = rows.attempts.find(row => row.id === f.attempt.id)!;
       return { invoice: rows.invoice.status, attempt: { status: attempt.status, declineCode: attempt.declineCode },
-        effects: rows.audits.filter(row => row.action === effectCreated).map(row => (row.after as InvoiceEffect).kind).sort(),
+        effects: (await gymEffects(f)).map(effect => effect.work.kind as InvoiceEffect['kind']).sort(),
         refunds: rows.refunds.map(row => ({ invoiceId: f.invoice.id, paymentId: row.paymentId, refundId: row.id,
           amountCents: row.amountCents, currency: row.currency, status: refundStatusSchema.parse(row.status),
           ...(row.processorId === null ? {} : { processorId: row.processorId }) }))

@@ -25,7 +25,7 @@ import { composeBillingWebhooks } from '../billing/webhooks/handlers/composition
 import { createMembershipService } from '../billing/memberships.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { createTransitionEffects } from '../billing/transitions/effects.js';
-import { effectCreated, type TransitionEffect } from '../billing/transitions/store.js';
+import { readEffects } from '../billing/transitions/effects.test-helper.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { createPortalAuthorization, isPortalRoute } from '../portal/auth.permissions.js';
 import { createPortalBillingService } from '../portal/billing.js';
@@ -83,9 +83,9 @@ async function fixture(gym: { billingEnabled?: boolean; currency?: string } = {}
       expect(response.status).toBe(200);
       await inbox.dispatch({ eventId, replay: n > 0 }, { gymId: f.gymId, clock, timezone: 'UTC', attempt: 1, jobId: uuidv7() });
     }
-    const rows = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, effectCreated)));
+    const rows = await readEffects(db.forGym, f.gymId, { kind: 'activate_memberships' });
     for (let n = 0; n < (replay ? 2 : 1); n++)
-      for (const row of rows.filter(row => (row.after as TransitionEffect).kind === 'activate_memberships')) await effects.run(row.targetId, job);
+      for (const row of rows) await effects.run(row.id, job);
   }
   function app(principal: Principal, modules: ReadonlySet<string> = new Set(['privates'])) {
     return rememberPortalApp(createApp({ clock, skipSetup: true, origin: 'http://localhost', contributions: { routes: mounted },

@@ -4,7 +4,6 @@ import { uuidv7 } from '@plaingym/db';
 import { exhaustedEffectsResponseSchema, healthContracts } from '@plaingym/shared/contracts';
 import { createApp } from '../../core/app.js';
 import { authorize } from '../staff/auth.permissions.js';
-import { effectDismissed, effectStaffRetried } from '../billing/transitions/effects.js';
 import { useExhaustedFixture } from '../billing/transitions/exhausted.fixture.test-helper.js';
 import { createStatusProviders } from './status.providers.js';
 import { createEffectFailureRoutes } from './effect-failures.routes.js';
@@ -29,8 +28,8 @@ it.each(roles)('requires settings.manage for all three effect routes: %s', async
     if (allowed) expect(response.headers.get('cache-control')).toBe('no-store');
     if (allowed && action === 'listEffectFailures') expect(exhaustedEffectsResponseSchema.parse(await response.json()).data).toHaveLength(2);
   }
-  expect(await f.audits(effectStaffRetried, retryId)).toHaveLength(allowed ? 1 : 0);
-  expect(await f.audits(effectDismissed, dismissId)).toHaveLength(allowed ? 1 : 0);
+  expect(await f.events('staff_retried', retryId)).toHaveLength(allowed ? 1 : 0);
+  expect(await f.events('dismissed', dismissId)).toHaveLength(allowed ? 1 : 0);
 });
 it('keeps the list gym-scoped and returns 404 for both actions on foreign and unknown effects', async () => {
   const f = await fixture(), foreign = await fixture(), id = await foreign.create();

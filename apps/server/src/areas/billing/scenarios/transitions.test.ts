@@ -18,7 +18,8 @@ import { createInvoiceTransitions } from '../transitions/index.js';
 import { createTransitionEffects, effectJob } from '../transitions/effects.js';
 import { createTransitionNotifications } from '../transitions/notifications.js';
 import { createTransitionJobs } from '../transitions/transitions.jobs.js';
-import { effectCompleted, effectCreated, effectPublished, paymentRecorded, type TransitionEffect } from '../transitions/store.js';
+import { paymentRecorded, type TransitionEffect } from '../transitions/store.js';
+import { readEffectEvents, readEffects, type EffectEvent } from '../transitions/effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 // This file has its own database; workers must not claim a previous scenario's queued work.
@@ -85,17 +86,17 @@ async function fixture(kind: InvoiceSnapshot['kind'] = 'cycle', paid = false) {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type State = Awaited<ReturnType<Fixture['read']>>;
-function expectWork(state: State, kinds: TransitionEffect['kind'][], completed = false) {
-  const created = state.audits.filter(row => row.action === effectCreated);
-  expect(created.map(row => (row.after as TransitionEffect).kind).sort()).toEqual([...kinds].sort());
-  expect(state.audits.filter(row => row.action === effectPublished).map(row => row.targetId).sort())
-    .toEqual(created.map(row => row.targetId).sort());
+async function expectWork(f: Fixture, state: State, kinds: TransitionEffect['kind'][], completed = false) {
+  const created = await readEffects(db.forGym, f.context.gymId);
+  const events = async (event: EffectEvent) => (await readEffectEvents(db.forGym, f.context.gymId, event)).map(row => row.effectId).sort();
+  expect(created.map(row => row.work.kind).sort()).toEqual([...kinds].sort());
+  expect(await events('published')).toEqual(created.map(row => row.id).sort());
   expect(state.jobs).toHaveLength(kinds.length);
   for (const row of created) expect(state.jobs).toContainEqual(expect.objectContaining({ name: effectJob,
-    status: completed && (row.after as TransitionEffect).kind !== 'retry' ? 'succeeded' : 'pending',
-    payload: { version: 1, timezone: 'America/Vancouver', value: { effectId: row.targetId } } }));
-  if (completed) expect(state.audits.filter(row => row.action === effectCompleted).map(row => row.targetId).sort())
-    .toEqual(created.filter(row => (row.after as TransitionEffect).kind !== 'retry').map(row => row.targetId).sort());
+    status: completed && row.work.kind !== 'retry' ? 'succeeded' : 'pending',
+    payload: { version: 1, timezone: 'America/Vancouver', value: { effectId: row.id } } }));
+  if (completed) expect(await events('completed'))
+    .toEqual(created.filter(row => row.work.kind !== 'retry').map(row => row.id).sort());
 }
 function expectActivation(f: Fixture, state: State) {
   expect(state.membership).toMatchObject({ status: 'active', revision: f.membership.revision + 1 });
@@ -113,7 +114,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     const state = await f.read();
     expect(state.payments).toMatchObject([{ id: f.success.paymentId, paymentIntentId: f.success.paymentIntentId,
       chargeId: f.success.chargeId, amountCents: f.invoice.amountCents }]);
-    expectWork(state, ['receipt', 'activate_memberships']);
+    await expectWork(f, state, ['receipt', 'activate_memberships']);
     expect(state.audits.filter(row => row.action === paymentRecorded)).toHaveLength(1);
     expect(state.audits.filter(row => row.action === 'billing.invoice.paid')).toHaveLength(1);
     expect(state.attempts).toMatchObject([{ status: 'succeeded' }]);
@@ -125,7 +126,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Receipt for invoice 1' }]);
     const after = await f.read();
     expectActivation(f, after);
-    expectWork(after, ['receipt', 'activate_memberships'], true);
+    await expectWork(f, after, ['receipt', 'activate_memberships'], true);
   });
 
   it('serializes concurrent caller successes into one payment, receipt and membership activation', async () => {
@@ -135,14 +136,14 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     const state = await f.read();
     expect(state.payments).toMatchObject([{ id: requests[results.findIndex(result => result.outcome === 'applied')]!.paymentId }]);
     expect(state.invoice.status).toBe('paid');
-    expectWork(state, ['receipt', 'activate_memberships']);
+    await expectWork(f, state, ['receipt', 'activate_memberships']);
     expect(await f.drain()).toBe(2);
     await Promise.all(requests.map(request => f.transitions.cardSucceeded(f.context, request)));
     expect(await f.drain()).toBe(0);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: 'Receipt for invoice 1' }]);
     const after = await f.read();
     expectActivation(f, after);
-    expectWork(after, ['receipt', 'activate_memberships'], true);
+    await expectWork(f, after, ['receipt', 'activate_memberships'], true);
   });
 
   it.each(['failed', 'requires_action'] as const)('deduplicates a cycle %s result and requests dunning once', async outcome => {
@@ -150,7 +151,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(await f.transitions.cardFailed(f.context, failure)).toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
     expect(await f.transitions.cardFailed(f.context, failure)).toMatchObject({ outcome: 'ignored' });
     const state = await f.read();
-    expectWork(state, ['dunning', 'retry', 'retry']);
+    await expectWork(f, state, ['dunning', 'retry', 'retry']);
     expect(state.jobs.map(job => job.runAt).sort((a, b) => a.getTime() - b.getTime())).toEqual([
       f.clock.now(), zonedInstant('2028-03-04', '09:00', 'America/Vancouver', { gap: 'shift' }),
       zonedInstant('2028-03-08', '09:00', 'America/Vancouver', { gap: 'shift' }),
@@ -163,7 +164,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(await f.drain()).toBe(0);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid',
       subject: outcome === 'requires_action' ? 'Authentication needed for invoice 1' : 'Payment needed for invoice 1' }]);
-    expectWork(await f.read(), ['dunning', 'retry', 'retry'], true);
+    await expectWork(f, await f.read(), ['dunning', 'retry', 'retry'], true);
     expect(f.retry).not.toHaveBeenCalled();
   });
 
@@ -175,7 +176,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     const state = await f.read();
     expect(state.invoice.status).toBe('open');
     expect(state.attempts).toMatchObject([{ status: outcome }]);
-    expectWork(state, []);
+    await expectWork(f, state, []);
     expect(state.payments).toEqual([]);
   });
 
@@ -185,7 +186,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     f.clock.set('2028-03-15T19:00:00Z');
     expect(await f.transitions.cardFailed(f.context, { ...f.failure, outcome })).toMatchObject({ outcome: 'ignored', invoice: { status: 'paid', paidAt: f.success.paidAt } });
     const state = await f.read();
-    expectWork(state, ['receipt', 'activate_memberships']);
+    await expectWork(f, state, ['receipt', 'activate_memberships']);
     expect(state.invoice).toMatchObject({ status: 'paid', paidAt: new Date(f.success.paidAt) });
     expect(state.attempts).toMatchObject([{ status: 'succeeded' }]);
   });
@@ -204,7 +205,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(before.invoice.status).toBe('paid');
     expect(before.payments).toMatchObject([{ paymentIntentId: 'pi_retry' }]);
     expect(before.attempts).toMatchObject([{ status: 'failed' }, { status: 'succeeded' }]);
-    expectWork(before, ['dunning', 'retry', 'retry', 'receipt', 'activate_memberships']);
+    await expectWork(f, before, ['dunning', 'retry', 'retry', 'receipt', 'activate_memberships']);
   });
 
   it('applies a success after a failure without allowing failure replay to downgrade it', async () => {
@@ -215,7 +216,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     const state = await f.read();
     expect(state.invoice.status).toBe('paid');
     expect(state.payments).toHaveLength(1);
-    expectWork(state, ['dunning', 'retry', 'retry', 'receipt', 'activate_memberships']);
+    await expectWork(f, state, ['dunning', 'retry', 'retry', 'receipt', 'activate_memberships']);
   });
 
   it.each([
@@ -229,7 +230,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     const state = await f.read();
     expect(state.payments).toEqual([]);
     expect(state.attempts).toMatchObject([{ status: 'failed', declineCode: code }]);
-    expectWork(state, [...work]);
+    await expectWork(f, state, [...work]);
   });
 
   it.each(['cash', 'check'] as const)('records %s once and reserves a refund for a late Checkout payment without paying twice', async method => {
@@ -257,7 +258,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     ]));
     expect(state.refunds).toMatchObject([{ paymentId: f.success.paymentId, amountCents: 10_000, status: 'pending', reason: 'duplicate_payment' }]);
     expect(state.invoice.status).toBe('paid');
-    expectWork(state, ['receipt', 'activate_memberships', 'refund_duplicate', 'staff_notice']);
+    await expectWork(f, state, ['receipt', 'activate_memberships', 'refund_duplicate', 'staff_notice']);
     const refund = vi.spyOn(f.provider, 'refund');
     expect(await f.drain()).toBe(4);
     await f.transitions.manualPayment(f.context, manual);
@@ -275,7 +276,7 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(after.refunds).toMatchObject([{ paymentId: f.success.paymentId, amountCents: f.invoice.amountCents, status: 'succeeded' }]);
     expect(after.invoice.status).toBe('paid');
     expectActivation(f, after);
-    expectWork(after, ['receipt', 'activate_memberships', 'refund_duplicate', 'staff_notice'], true);
+    await expectWork(f, after, ['receipt', 'activate_memberships', 'refund_duplicate', 'staff_notice'], true);
   });
 
   it.each(['card success', 'restored payment'] as const)('reserves partial then full refunds once and ignores late pending snapshots: %s', async origin => {
@@ -301,9 +302,9 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(state.audits.filter(row => row.action === 'billing.refund.recorded')).toHaveLength(3);
     expect(state.audits.filter(row => row.action === 'billing.invoice.refunded')).toHaveLength(2);
     expect(state.audits.filter(row => row.action === paymentRecorded)).toHaveLength(origin === 'card success' ? 1 : 0);
-    expectWork(state, origin === 'card success' ? ['receipt', 'activate_memberships'] : []);
+    await expectWork(f, state, origin === 'card success' ? ['receipt', 'activate_memberships'] : []);
     expect(await f.drain()).toBe(origin === 'card success' ? 2 : 0);
-    expectWork(await f.read(), origin === 'card success' ? ['receipt', 'activate_memberships'] : [], true);
+    await expectWork(f, await f.read(), origin === 'card success' ? ['receipt', 'activate_memberships'] : [], true);
   });
 
   it.each(['card success', 'restored payment'] as const)('a failed refund leaves the invoice paid and releases its reservation: %s', async origin => {
@@ -326,6 +327,6 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
     expect(state.payments).toHaveLength(1);
     expect(state.audits.filter(row => row.action === 'billing.refund.recorded')).toHaveLength(3);
     expect(state.audits.filter(row => row.action === paymentRecorded)).toHaveLength(origin === 'card success' ? 1 : 0);
-    expectWork(state, origin === 'card success' ? ['receipt', 'activate_memberships'] : []);
+    await expectWork(f, state, origin === 'card success' ? ['receipt', 'activate_memberships'] : []);
   });
 });

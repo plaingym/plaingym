@@ -6,7 +6,7 @@ import { zonedInstant } from '@plaingym/shared/time';
 import { createServerRegistry } from '../../../core/registry.js';
 import { PostgresJobs } from '../../../infra/jobs/index.js';
 import { clearJobs, workflowFixture, type Workflow } from '../scenarios/workflow-fixture.js';
-import { effectCreated, type TransitionEffect } from '../transitions/store.js';
+import { readEffectWork } from '../transitions/effects.test-helper.js';
 import { createTransitionJobs } from '../transitions/transitions.jobs.js';
 import { createWebhookInboxJobs } from '../webhooks/inbox.jobs.js';
 import { dailyRunJob, retryJob } from './index.js';
@@ -56,9 +56,8 @@ async function holdDaily(f: Workflow, queue: PostgresJobs, charged: boolean) {
       expect(row.lockedUntil!.getTime()).toBeGreaterThan(f.clock.now().getTime());
     } };
 }
-const effects = (state: Awaited<ReturnType<Workflow['read']>>, invoiceId: string) => state.audits
-  .filter(row => row.action === effectCreated && (row.after as TransitionEffect).invoiceId === invoiceId)
-  .map(row => (row.after as TransitionEffect).kind).sort();
+const effects = async (f: Workflow, invoiceId: string) => (await readEffectWork(db.forGym, f.gymId, { invoiceId }))
+  .map(work => work.kind).sort();
 
 describe('billing jobs beside a daily run of the same gym', () => {
   it.each([{ charged: false, when: 'before Stripe confirms' }, { charged: true, when: 'after Stripe charged the card' }])(
@@ -88,7 +87,7 @@ describe('billing jobs beside a daily run of the same gym', () => {
         expect(state.invoices).toMatchObject([{ status: 'open' }]);
         expect(state.attempts).toMatchObject([{ status: 'failed', declineCode: 'confirm_abandoned' }]);
         expect(state.payments).toEqual([]);
-        expect(effects(state, state.invoices[0]!.id)).toEqual([]);
+        expect(await effects(f, state.invoices[0]!.id)).toEqual([]);
         // The next daily run collects it.
         f.clock.set('2028-03-02T17:00:00Z');
         await queue.enqueue(dailyRunJob, {}, { ...gymJob(f), idempotencyKey: 'next day' }); await drain(queue);
@@ -159,7 +158,7 @@ describe('billing jobs beside a daily run of the same gym', () => {
     expect(state.payments).toHaveLength(1);
     expect(state.attempts).toMatchObject([{ status: 'succeeded' }]);
     // The run's late confirmation is the same payment: it queues no second receipt or activation.
-    expect(effects(state, invoice!.id)).toEqual(['activate_memberships', 'receipt']);
+    expect(await effects(f, invoice!.id)).toEqual(['activate_memberships', 'receipt']);
     expect(f.email.messages).toMatchObject([{ to: 'payer@example.invalid', subject: expect.stringContaining('Receipt') }]);
     expect(state.jobs.find(job => job.name === dailyRunJob)!.status).toBe('succeeded');
   });

@@ -16,6 +16,7 @@ import { generateCycle } from './store.js';
 import { createMembersService } from '../../members/members.js';
 import { FakeJobs } from '../../../infra/jobs/index.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
+import { readEffects, readEffectWork } from '../transitions/effects.test-helper.js';
 
 const { db, factory, fixture, invoice, oneOff } = useRunnerFixture();
 
@@ -306,8 +307,8 @@ describe('charge runner with PostgreSQL', () => {
     }
     const methods = (f: Fixture) => db.forGym(f.gymId, tx => tx.select().from(paymentMethods).where(eq(paymentMethods.householdId, f.home.id)));
     const actions = (rows: Awaited<ReturnType<Fixture['read']>>, action: string) => rows.audits.filter(row => row.action === action);
-    const dunning = (rows: Awaited<ReturnType<Fixture['read']>>) => actions(rows, 'billing.transition.effect.created')
-      .map(row => row.after as { kind: string; staffCharge?: true }).filter(effect => effect.kind === 'dunning');
+    const dunning = (f: Fixture) => readEffectWork(db.forGym, f.gymId, { kind: 'dunning' });
+    const effects = (f: Fixture) => readEffects(db.forGym, f.gymId);
     async function failedOnce(f: Fixture, invoiceId: string, processorId: string) {
       const rows = await f.read();
       expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null, resolvedAt: f.clock.now() }]);
@@ -315,7 +316,7 @@ describe('charge runner with PostgreSQL', () => {
       expect((await methods(f)).find(row => row.processorId === processorId)).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
       for (const action of ['billing.payment_method.revoked', 'billing.invoice.payment_failed', 'billing.invoice.dunning_started'])
         expect(actions(rows, action)).toHaveLength(1);
-      expect(dunning(rows)).toHaveLength(1);
+      expect(await dunning(f)).toHaveLength(1);
       return rows;
     }
     it('fails the attempt once, revokes the card and starts dunning, then never charges it again', async () => {
@@ -356,7 +357,7 @@ describe('charge runner with PostgreSQL', () => {
       expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'method_unusable', paymentIntentId: null }]);
       expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
       expect((await methods(f))[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
-      expect(dunning(rows)).toEqual([expect.objectContaining({ staffCharge: true })]);
+      expect(await dunning(f)).toEqual([expect.objectContaining({ staffCharge: true })]);
     });
     it('treats a detached bank account as a decline, without stopping retries', async () => {
       const f = await fixture({ currency: 'USD' }), bill = await invoice(f);
@@ -414,7 +415,7 @@ describe('charge runner with PostgreSQL', () => {
       expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'create_abandoned', paymentIntentId: null, resolvedAt: f.clock.now() }]);
       expect(actions(rows, 'billing.runner.create_abandoned')).toHaveLength(1);
       expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
-      expect(actions(rows, 'billing.transition.effect.created')).toEqual([]);
+      expect(await effects(f)).toEqual([]);
       expect(actions(rows, 'billing.invoice.payment_failed')).toEqual([]);
       expect(actions(rows, 'billing.payment_method.revoked')).toEqual([]);
       if (change !== 'card_revoked') expect((await methods(f))[0]).toMatchObject({ revokedAt: null, isDefault: true });
@@ -435,7 +436,7 @@ describe('charge runner with PostgreSQL', () => {
       expect((await methods(f))[0]).toMatchObject({ revokedAt: f.clock.now(), isDefault: false });
       expect(actions(rows, 'billing.payment_method.revoked')).toHaveLength(1);
       expect(actions(rows, 'billing.invoice.payment_failed')).toEqual([]);
-      expect(dunning(rows)).toEqual([]);
+      expect(await dunning(f)).toEqual([]);
     });
     it('answers a lost reservation when a reconciler closed the attempt during the read', async () => {
       const f = await fixture(), bill = await invoice(f);
@@ -450,7 +451,7 @@ describe('charge runner with PostgreSQL', () => {
       expect(rows.attempts).toMatchObject([{ status: 'failed', declineCode: 'create_abandoned' }]);
       expect(rows.invoices.find(row => row.id === bill.id)).toMatchObject({ status: 'open' });
       expect((await methods(f))[0]).toMatchObject({ revokedAt: null, isDefault: true });
-      expect(actions(rows, 'billing.transition.effect.created')).toEqual([]);
+      expect(await effects(f)).toEqual([]);
     });
     it('leaves a create that fails for another reason pending, with nothing revoked or queued', async () => {
       const f = await fixture(), bill = await invoice(f);
@@ -459,7 +460,7 @@ describe('charge runner with PostgreSQL', () => {
       const rows = await f.read();
       expect(rows.attempts).toMatchObject([{ status: 'pending', paymentIntentId: null, resolvedAt: null }]);
       expect((await methods(f))[0]).toMatchObject({ revokedAt: null, isDefault: true });
-      expect(actions(rows, 'billing.transition.effect.created')).toEqual([]);
+      expect(await effects(f)).toEqual([]);
       expect(actions(rows, 'billing.payment_method.revoked')).toEqual([]);
     });
   });

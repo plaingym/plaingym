@@ -12,7 +12,8 @@ import { createMembershipService } from '../memberships.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { createTransitionEffects } from '../transitions/effects.js';
 import { applyChargeOutcome } from '../transitions/outcomes.js';
-import { effectCompleted, effectCreated, hasCreditReversal, type TransitionEffect } from '../transitions/store.js';
+import { hasCreditReversal, type TransitionEffect } from '../transitions/store.js';
+import { readEffectEvents, readEffects, seedEffect } from '../transitions/effects.test-helper.js';
 import { createTransitionJobs } from '../transitions/transitions.jobs.js';
 import { createPackCredits } from './credits.js';
 import { isPackHolder, returnCredit } from './ledger.js';
@@ -34,15 +35,15 @@ async function fixture(amountCents = 10000, expiryDays: number | null = 3, paidA
   const effects = createTransitionEffects(effectOptions), credits = createPackCredits(options);
   const job = { jobId: uuidv7(), gymId, timezone, clock, attempt: 1 };
   const manual = { invoiceId: invoice.id, paymentId: uuidv7(), amountCents, currency: 'CAD', paidAt, method: 'cash' as const };
-  const work = async (kind: TransitionEffect['kind']) => (await db.forGym(gymId, tx => tx.select().from(auditEvents)
-    .where(eq(auditEvents.action, effectCreated)))).filter(row => (row.after as TransitionEffect).kind === kind);
-  const run = async (kind: TransitionEffect['kind']) => { for (const row of await work(kind)) await effects.run(row.targetId, job); };
+  const work = (kind: TransitionEffect['kind']) => readEffects(db.forGym, gymId, { kind });
+  const run = async (kind: TransitionEffect['kind']) => { for (const row of await work(kind)) await effects.run(row.id, job); };
+  const completed = () => readEffectEvents(db.forGym, gymId, 'completed');
   const ledger = () => db.forGym(gymId, tx => tx.select().from(classCreditEntries).where(eq(classCreditEntries.memberId, member.id)));
   const audits = (action: string) => db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
   const refund = (amount = amountCents) => ({ invoiceId: invoice.id, paymentId: manual.paymentId,
     refundId: uuidv7(), amountCents: amount, currency: 'CAD', status: 'succeeded' as const });
   return { gymId, clock, context, member, pack, invoice, options, transitions, provider, effectOptions, effects, credits,
-    job, manual, work, run, ledger, audits, refund, afterInvoicePaid };
+    job, manual, work, run, completed, ledger, audits, refund, afterInvoicePaid };
 }
 
 describe('class pack invoice effects', () => {
@@ -51,8 +52,7 @@ describe('class pack invoice effects', () => {
     await f.transitions.manualPayment(f.context, f.manual);
     // The invoice audit supplies only the indexed time bound; its human-readable snapshot is not consulted.
     await factory('auditEvents', f.gymId, { action: 'billing.invoice.refunded', targetId: f.invoice.id, after: {}, occurredAt: f.clock.now() });
-    await factory('auditEvents', f.gymId, { action: effectCreated,
-      after: { kind: 'reverse_credits', invoiceId: f.invoice.id }, occurredAt: f.clock.now() });
+    await seedEffect(db.forGym, f.gymId, { kind: 'reverse_credits', invoiceId: f.invoice.id }, { at: f.clock.now() });
     await f.run('activate_memberships');
     expect(await f.ledger()).toEqual([]);
   });
@@ -60,8 +60,8 @@ describe('class pack invoice effects', () => {
     const f = await fixture();
     await f.transitions.manualPayment(f.context, f.manual);
     // An older command with the same payload lies outside the invoice's refund history.
-    await factory('auditEvents', f.gymId, { action: effectCreated,
-      after: { kind: 'reverse_credits', invoiceId: f.invoice.id }, occurredAt: new Date('2020-01-01T00:00:00Z') });
+    await seedEffect(db.forGym, f.gymId, { kind: 'reverse_credits', invoiceId: f.invoice.id },
+      { at: new Date('2020-01-01T00:00:00Z') });
     expect(await db.forGym(f.gymId, tx => hasCreditReversal(tx, f.invoice.id))).toBe(false);
     await f.run('activate_memberships');
     expect(await f.ledger()).toMatchObject([{ kind: 'grant', credits: f.pack.credits }]);
@@ -161,12 +161,12 @@ describe('class pack invoice effects', () => {
     f.afterInvoicePaid.mockRejectedValueOnce(new Error('crash after grant'));
     await expect(f.run('activate_memberships')).rejects.toThrow('crash after grant');
     expect(await f.ledger()).toHaveLength(1);
-    expect(await f.audits(effectCompleted)).toHaveLength(0);
+    expect(await f.completed()).toHaveLength(0);
     const restarted = createTransitionEffects(f.effectOptions), [work] = await f.work('activate_memberships');
-    await restarted.run(work!.targetId, f.job);
+    await restarted.run(work!.id, f.job);
     expect(await f.ledger()).toHaveLength(1);
     expect(await f.audits('billing.credits.granted')).toHaveLength(1);
-    expect(await f.audits(effectCompleted)).toHaveLength(1);
+    expect(await f.completed()).toHaveLength(1);
   });
 
   it('partial refunds preserve credits; a full refund reverses eight unused credits after two uses exactly once', async () => {
@@ -194,7 +194,7 @@ describe('class pack invoice effects', () => {
     const kinds = order === 'grant first' ? ['activate_memberships', 'reverse_credits'] as const : ['reverse_credits', 'activate_memberships'] as const;
     for (const kind of kinds) await f.run(kind);
     expect(await f.ledger()).toEqual([]);
-    expect(await f.audits(effectCompleted)).toHaveLength(2);
+    expect(await f.completed()).toHaveLength(2);
   });
 
   it.each([false, true])('a full refund that later fails never restores credits (grant already ran: %s)', async activated => {
@@ -219,7 +219,7 @@ describe('class pack invoice effects', () => {
       kind: 'expire', credits: -10, lotId: grant!.id }));
     await f.transitions.refund(f.context, f.refund()); await f.run('reverse_credits');
     expect(await f.ledger()).toHaveLength(2);
-    expect(await f.audits(effectCompleted)).toHaveLength(2);
+    expect(await f.completed()).toHaveLength(2);
     expect(await f.audits('billing.credits.reversed')).toHaveLength(0);
   });
 
@@ -280,7 +280,7 @@ describe('class pack invoice effects', () => {
     await f.credits.grant(f.gymId, f.invoice.id);
     expect(await f.ledger()).toEqual([]);
     expect(await f.audits('billing.credits.not_granted')).toMatchObject([{ targetType: 'class_pack_sale', after: { invoiceId: f.invoice.id, credits: 10 } }]);
-    const notices = (await f.work('staff_notice')).filter(row => (row.after as TransitionEffect).notice === 'credits_not_granted');
+    const notices = (await f.work('staff_notice')).filter(row => row.work.notice === 'credits_not_granted');
     expect(notices).toHaveLength(1);
     await f.run('staff_notice');
     expect(f.effectOptions.notifications.staffNotice).toHaveBeenCalledWith(expect.objectContaining({ reason: 'credits_not_granted', credits: 10 }));

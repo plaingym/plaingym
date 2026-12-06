@@ -14,7 +14,7 @@ import { createMembershipService } from '../billing/memberships.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { createTransitionEffects } from '../billing/transitions/effects.js';
 import { createTransitionNotifications } from '../billing/transitions/notifications.js';
-import { effectCreated, type TransitionEffect } from '../billing/transitions/store.js';
+import { readEffects } from '../billing/transitions/effects.test-helper.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { advanceLeadOnCheckIn, markLeadWon } from './stages.js';
 import { measureReportStatements } from '../reports/statements.test-helper.js';
@@ -312,8 +312,7 @@ describe('automatic lead stages in real PostgreSQL transactions', () => {
     const transitions = createInvoiceTransitions(f.options);
     await transitions.manualPayment(f.context, { invoiceId: invoice.id, paymentId: uuidv7(), method: 'cash',
       amountCents: invoice.amountCents, currency: invoice.currency, paidAt: clock.now().toISOString() });
-    const [event] = (await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, effectCreated))))
-      .filter(row => (row.after as TransitionEffect).kind === 'activate_memberships');
+    const [event] = await readEffects(db.forGym, f.gymId, { kind: 'activate_memberships' });
     expect(event).toBeDefined();
     const afterInvoicePaid = vi.fn().mockRejectedValueOnce(new Error('crash after activation')).mockResolvedValue(undefined);
     const effects = createTransitionEffects({ ...f.options, transitions, memberships: f.memberships, jobs: new FakeJobs(clock),
@@ -321,9 +320,9 @@ describe('automatic lead stages in real PostgreSQL transactions', () => {
       notifications: createTransitionNotifications({ ...f.options,
         async prepare() { return { email: new FakeEmail(), origin: 'https://gym.example.invalid' }; }, async staffRecipients() { return []; } }) });
     const context = { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock };
-    await expect(effects.run(event!.targetId, context)).rejects.toThrow('crash after activation');
-    await effects.run(event!.targetId, { ...context, attempt: 2 });
-    await effects.run(event!.targetId, { ...context, attempt: 3 });
+    await expect(effects.run(event!.id, context)).rejects.toThrow('crash after activation');
+    await effects.run(event!.id, { ...context, attempt: 2 });
+    await effects.run(event!.id, { ...context, attempt: 3 });
     expect((await f.memberships.get(f.gymId, assigned.membership.id)).status).toBe('active');
     const rows = await f.rows();
     expect(rows.leads[0]).toMatchObject({ stage: 'won', wonAt: clock.now() });

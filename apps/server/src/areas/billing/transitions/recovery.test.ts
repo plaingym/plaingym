@@ -12,10 +12,10 @@ import { createMembershipService } from '../memberships.js';
 import { useRunnerFixture } from '../runner/runner.fixture.test-helper.js';
 import { createWebhookInbox } from '../webhooks/inbox.js';
 import { composeBillingWebhooks } from '../webhooks/handlers/composition.js';
-import { createTransitionEffects, effectJob, effectRecoveryDelayMs, effectRecoveryExhausted,
-  effectRecoveryLimit, effectRetried } from './effects.js';
+import { createTransitionEffects, effectJob, effectRecoveryDelayMs, effectRecoveryLimit } from './effects.js';
+import { readEffectEvents, readEffects, seedEffect, seedEffectEvent, type EffectEvent } from './effects.test-helper.js';
 import { createTransitionJobs } from './transitions.jobs.js';
-import { effectCompleted, effectCreated, effectPublished, type TransitionEffect } from './store.js';
+import type { TransitionEffect } from './store.js';
 
 const { db, factory, fixture: runnerFixture, invoice } = useRunnerFixture();
 beforeEach(async () => { await db.forSystem(tx => tx.delete(jobs)); });
@@ -35,8 +35,8 @@ async function fixture(acknowledgementFails = false) {
     if (acknowledgementFails && job.id === effectJob) throw new Error('Acknowledgement unavailable');
   });
   const audits = (action: string) => db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
-  const work = async (kind: TransitionEffect['kind']) => (await audits(effectCreated))
-    .filter(row => (row.after as TransitionEffect).kind === kind);
+  const work = (kind: TransitionEffect['kind']) => readEffects(db.forGym, f.gymId, { kind });
+  const events = (name: EffectEvent) => readEffectEvents(db.forGym, f.gymId, name);
   const drain = async () => {
     for (let n = 0; n < 50; n++) if (!await queue.runNext()) return;
     throw new Error('Queue did not drain');
@@ -54,7 +54,7 @@ async function fixture(acknowledgementFails = false) {
     await effects.publish(f.gymId);
   };
   const sweep = () => createTransitionJobs(build).find(job => job.id === 'billing.transitions.publish')!.handler({}, f.context);
-  return { ...f, bill, queue, lifecycle, options, build, effects, work, audits, drain, exhaust, pay, sweep, afterInvoicePaid };
+  return { ...f, bill, queue, lifecycle, options, build, effects, work, events, audits, drain, exhaust, pay, sweep, afterInvoicePaid };
 }
 
 it.each(['activation', 'paid hook'] as const)('recovers twelve failed attempts at %s, activating and granting credits once', async stage => {
@@ -66,8 +66,8 @@ it.each(['activation', 'paid hook'] as const)('recovers twelve failed attempts a
   else f.afterInvoicePaid.mockRejectedValue(new Error('Paid hook unavailable'));
   await f.pay(); await f.exhaust();
   const [work] = await f.work('activate_memberships');
-  const [failed] = await f.queue.failedJobs(effectJob, [work!.targetId], { gymId: f.gymId });
-  expect(failed).toBeDefined(); expect(await f.audits(effectCompleted)).toHaveLength(1); // Receipt only.
+  const [failed] = await f.queue.failedJobs(effectJob, [work!.id], { gymId: f.gymId });
+  expect(failed).toBeDefined(); expect(await f.events('completed')).toHaveLength(1); // Receipt only.
   expect((await f.read()).memberships[0]!.status).toBe(stage === 'activation' ? 'pending' : 'active');
   if (stage === 'activation') activate.mockRestore();
   f.afterInvoicePaid.mockResolvedValue();
@@ -77,13 +77,13 @@ it.each(['activation', 'paid hook'] as const)('recovers twelve failed attempts a
   const resets = await Promise.all([f.build().recoverFailed(f.gymId), f.build().recoverFailed(f.gymId)]);
   expect(resets.reduce((sum, result) => sum + result.recovered, 0)).toBe(1);
   const enqueue = vi.spyOn(f.queue, 'enqueue');
-  await f.drain(); await f.sweep(); await f.effects.run(work!.targetId, f.context);
+  await f.drain(); await f.sweep(); await f.effects.run(work!.id, f.context);
   expect(enqueue).not.toHaveBeenCalled();
   expect((await f.read()).memberships[0]!.status).toBe('active');
   expect(await f.audits('billing.membership.activated')).toHaveLength(1);
   const credits = await db.forGym(f.gymId, tx => tx.select().from(classCreditEntries));
   expect(credits).toMatchObject([{ kind: 'grant', credits: 10 }]);
-  expect(await f.audits(effectRetried)).toMatchObject([{ after: { jobId: failed!.jobId, delayMs: effectRecoveryDelayMs } }]);
+  expect(await f.events('retried')).toMatchObject([{ after: { jobId: failed!.jobId, delayMs: effectRecoveryDelayMs } }]);
   expect(await new PostgresJobStatsQuery(db).get(f.gymId)).toMatchObject({ failed: 0, succeeded: 2 });
 });
 
@@ -95,11 +95,11 @@ it('a recovered retry still respects a retry window already consumed while its j
   await f.effects.publish(f.gymId); await f.drain();
   f.clock.set('2028-03-04T09:00:00Z'); await f.exhaust();
   // Both day-three and day-seven effects exist; database row order does not identify the due one.
-  const work = (await f.work('retry')).find(row => (row.after as TransitionEffect).retryDay === 3);
-  const later = (await f.work('retry')).find(row => (row.after as TransitionEffect).retryDay === 7);
+  const work = (await f.work('retry')).find(row => row.work.retryDay === 3);
+  const later = (await f.work('retry')).find(row => row.work.retryDay === 7);
   expect(work).toBeDefined(); expect(later).toBeDefined();
-  expect(await f.queue.failedJobs(effectJob, [work!.targetId], { gymId: f.gymId })).toHaveLength(1);
-  expect(await f.queue.failedJobs(effectJob, [later!.targetId], { gymId: f.gymId })).toHaveLength(0);
+  expect(await f.queue.failedJobs(effectJob, [work!.id], { gymId: f.gymId })).toHaveLength(1);
+  expect(await f.queue.failedJobs(effectJob, [later!.id], { gymId: f.gymId })).toHaveLength(0);
   // Another collection consumed day three. Recovered work must not charge a second time in that window.
   f.provider.respondNextConfirmation('declined'); await f.runner.retry(f.bill.id, f.context);
   expect((await f.read()).attempts).toHaveLength(2);
@@ -107,7 +107,7 @@ it('a recovered retry still respects a retry window already consumed while its j
   f.clock.advance(effectRecoveryDelayMs); await f.sweep(); await f.drain();
   expect((await f.read()).attempts).toHaveLength(2);
   expect((await f.read()).invoices[0]!.status).toBe('past_due');
-  expect((await f.audits(effectCompleted)).some(row => row.targetId === work!.targetId)).toBe(true);
+  expect((await f.events('completed')).some(row => row.effectId === work!.id)).toBe(true);
 });
 
 it('backs off across restarts, stops at its limit, and leaves the failure visible to Health', async () => {
@@ -115,18 +115,18 @@ it('backs off across restarts, stops at its limit, and leaves the failure visibl
   f.options.notifications.receipt.mockRejectedValue(new Error('Delivery unavailable'));
   await f.pay(); await f.exhaust();
   const [work] = await f.work('receipt');
-  const [original] = await f.queue.failedJobs(effectJob, [work!.targetId], { gymId: f.gymId });
+  const [original] = await f.queue.failedJobs(effectJob, [work!.id], { gymId: f.gymId });
   for (let reset = 0; reset < effectRecoveryLimit; reset++) {
     const delay = effectRecoveryDelayMs * 2 ** reset;
     f.clock.advance(delay - 1);
     expect(await f.build().recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
     f.clock.advance(1); await f.sweep(); await f.exhaust();
-    expect(await f.queue.failedJobs(effectJob, [work!.targetId], { gymId: f.gymId })).toMatchObject([{ jobId: original!.jobId }]);
+    expect(await f.queue.failedJobs(effectJob, [work!.id], { gymId: f.gymId })).toMatchObject([{ jobId: original!.jobId }]);
   }
   f.clock.advance(31 * 86_400_000); // Recovery must still inspect work beyond the publication window.
   await Promise.all([f.sweep(), f.sweep()]);
-  expect(await f.audits(effectRetried)).toHaveLength(effectRecoveryLimit);
-  expect(await f.audits(effectRecoveryExhausted)).toMatchObject([{ targetId: work!.targetId,
+  expect(await f.events('retried')).toHaveLength(effectRecoveryLimit);
+  expect(await f.events('recovery_exhausted')).toMatchObject([{ effectId: work!.id,
     after: { kind: 'receipt', jobId: original!.jobId, resets: effectRecoveryLimit } }]);
   const lookup = vi.spyOn(f.queue, 'failedJobs');
   expect(await f.build().recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
@@ -140,7 +140,7 @@ it('leaves a completed effect alone even when its queue acknowledgement failed t
   expect(await f.build().recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
   expect(f.afterInvoicePaid).toHaveBeenCalledTimes(1);
   expect(f.options.notifications.receipt).toHaveBeenCalledTimes(1);
-  expect(await f.audits(effectRetried)).toEqual([]);
+  expect(await f.events('retried')).toEqual([]);
 });
 
 it('logs one effect recovery failure and continues with the other failed effects', async () => {
@@ -168,15 +168,12 @@ it('pages old work, keeps gym scope, and ignores unpublished, missing, pending a
   const old = new Date(f.clock.now().getTime() - 31 * 86_400_000), ids: string[] = [];
   for (let n = 0; n < 105; n++) {
     const id = uuidv7(); ids.push(id);
-    await factory('auditEvents', f.gymId, { action: effectCreated, targetId: id, occurredAt: old,
-      after: { kind: 'receipt', invoiceId: f.bill.id } });
-    if (n !== 0) await factory('auditEvents', f.gymId, { action: effectPublished, targetId: id, occurredAt: old });
+    await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.bill.id },
+      { id, at: old, publishedAt: n !== 0 ? old : undefined });
   }
-  await factory('auditEvents', f.gymId, { action: effectCompleted, targetId: ids[1]! });
-  const foreignId = uuidv7();
-  await factory('auditEvents', foreign.gymId, { action: effectCreated, targetId: foreignId, occurredAt: old,
-    after: { kind: 'receipt', invoiceId: foreign.bill.id } });
-  await factory('auditEvents', foreign.gymId, { action: effectPublished, targetId: foreignId, occurredAt: old });
+  await seedEffectEvent(db.forGym, f.gymId, ids[1]!, 'completed');
+  const foreignId = await seedEffect(db.forGym, foreign.gymId, { kind: 'receipt', invoiceId: foreign.bill.id },
+    { at: old, publishedAt: old });
   queue.handle(effectJob, async () => { throw new Error('Unavailable'); });
   for (const [gymId, id] of [[f.gymId, ids[0]!], [f.gymId, ids[1]!], [f.gymId, ids[104]!], [foreign.gymId, foreignId]] as const)
     await queue.enqueue(effectJob, { effectId: id }, { gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
@@ -195,7 +192,7 @@ it('pages old work, keeps gym scope, and ignores unpublished, missing, pending a
   expect(lookup.mock.calls.filter(call => !call[3]).map(call => call[1].length)).toEqual([100, 3]);
   expect(queue.jobs.filter(job => job.status === 'queued')).toHaveLength(2);
   expect(queue.jobs).toHaveLength(5);
-  expect(await foreign.audits(effectRetried)).toEqual([]);
+  expect(await foreign.events('retried')).toEqual([]);
 });
 
 it('recovers failed jobs even if zero settlement and publication both fail', async () => {
@@ -210,5 +207,5 @@ it('recovers failed jobs even if zero settlement and publication both fail', asy
   vi.spyOn(effects, 'settleZeroInvoices').mockRejectedValue(new Error('Settlement unavailable'));
   vi.spyOn(effects, 'publish').mockRejectedValue(new Error('Publication unavailable'));
   await expect(createTransitionJobs(() => effects)[0]!.handler({}, f.context)).rejects.toThrow('Publication unavailable');
-  expect(await f.audits(effectRetried)).toHaveLength(1);
+  expect(await f.events('retried')).toHaveLength(1);
 });

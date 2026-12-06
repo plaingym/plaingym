@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { auditEvents, gyms, households, invoices, paymentMethods } from '@plaingym/db';
+import { gyms, households, invoices, paymentMethods } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
 import { createGymSettingsAccessor } from '../areas/settings/settings.js';
 import { createWebhookInbox } from '../areas/billing/webhooks/inbox.js';
 import { effectJob } from '../areas/billing/transitions/effects.js';
 import { composeBillingWebhooks } from '../areas/billing/webhooks/handlers/composition.js';
-import type { TransitionEffect } from '../areas/billing/transitions/store.js';
+import { readEffects } from '../areas/billing/transitions/effects.test-helper.js';
 import { createSeedCommand } from './seed-cli.js';
 import { fixture } from './billing.fixture.test-helper.js';
 
@@ -39,10 +38,9 @@ it('creates a sandbox through the composed seeds with paid/past-due invoices, ca
     prepare: async () => { throw new Error('No delivery while publishing effects'); }, staffRecipients: async () => [] });
   // The production runtime's existing publisher converts durable seed effects into ordinary jobs.
   await billing.effects.publish(gymId);
-  const effects = await db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.transition.effect.created')));
-  const retries = effects.filter(row => (row.after as TransitionEffect).kind === 'retry');
-  expect(retries.map(row => (row.after as TransitionEffect).retryDay).sort()).toEqual([3, 3, 7, 7]);
-  const retryIds = new Map(retries.map(row => [row.targetId, (row.after as TransitionEffect).retryDay]));
+  const retries = await readEffects(db.forGym, gymId, { kind: 'retry' });
+  expect(retries.map(row => row.work.retryDay).sort()).toEqual([3, 3, 7, 7]);
+  const retryIds = new Map(retries.map(row => [row.id, row.work.retryDay]));
   const ran: number[] = [];
   queue.handle(effectJob, async payload => {
     const day = retryIds.get((payload as { effectId: string }).effectId);

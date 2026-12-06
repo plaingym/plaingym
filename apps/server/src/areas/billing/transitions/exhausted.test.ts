@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
-import { countExhaustedEffects, createTransitionEffects, effectDismissed, effectJob, effectRecoveryDelayMs, effectRecoveryExhausted,
-  effectRecoveryLimit, effectRetried, effectStaffRetried } from './effects.js';
+import { countExhaustedEffects, createTransitionEffects, effectJob, effectRecoveryDelayMs,
+  effectRecoveryLimit } from './effects.js';
 import * as store from './store.js';
-import { effectCompleted, effectCreated, type TransitionEffect } from './store.js';
+import { readEffects, seedEffectEvent } from './effects.test-helper.js';
 import { useExhaustedFixture } from './exhausted.fixture.test-helper.js';
 
-const { db, factory, fixture } = useExhaustedFixture();
+const { db, fixture } = useExhaustedFixture();
 it('lists exhausted work oldest first after queue retention, without exposing another gym', async () => {
   const f = await fixture(), foreign = await fixture(), first = await f.create();
   await foreign.create(); f.clock.advance(1000);
@@ -33,21 +33,21 @@ it.each([false, true])('retries old work once when its original job was deleted:
   await f.effects.run(id, f.jobContext);
   expect(f.options.notifications.receipt).toHaveBeenCalledTimes(1);
   await expect(f.effects.retryEffect(f.context, id)).rejects.toMatchObject({ code: 'conflict' });
-  expect(await f.audits(effectStaffRetried, id)).toMatchObject([{ actorKind: 'user', actorUserId: f.user.id }]);
+  expect(await f.events('staff_retried', id)).toMatchObject([{ actorKind: 'user', actorUserId: f.user.id }]);
 });
 it.each([false, true])('serializes two concurrent staff retries into one job and one audit, deleted: %s', async deleted => {
   const f = await fixture(), id = await f.create();
   if (deleted) await f.removeJobs();
   const results = await Promise.all([f.effects.retryEffect(f.context, id), f.effects.retryEffect(f.context, id)]);
   expect(results.filter(row => row.changed)).toHaveLength(1);
-  expect(await f.rows()).toHaveLength(1); expect(await f.audits(effectStaffRetried, id)).toHaveLength(1);
+  expect(await f.rows()).toHaveLength(1); expect(await f.events('staff_retried', id)).toHaveLength(1);
   await f.drain(); expect(f.options.notifications.receipt).toHaveBeenCalledTimes(1);
 });
 it('starts a new five-reset budget after each staff retry, then lists a new exhaustion', async () => {
   const f = await fixture(), id = await f.create();
   f.options.notifications.receipt.mockRejectedValue(new Error('Mail unavailable'));
   // Earlier recovery resets must not spend the staff retry's new budget.
-  for (let n = 0; n < effectRecoveryLimit; n++) await f.audit(effectRetried, id);
+  for (let n = 0; n < effectRecoveryLimit; n++) await f.event('retried', id);
   await f.effects.retryEffect(f.context, id); await f.drain();
   for (let n = 0; n < effectRecoveryLimit; n++) {
     f.clock.advance(effectRecoveryDelayMs * 2 ** n);
@@ -56,7 +56,7 @@ it('starts a new five-reset budget after each staff retry, then lists a new exha
   }
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
   expect(await f.effects.recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 1 });
-  expect(await f.audits(effectRecoveryExhausted, id)).toHaveLength(2);
+  expect(await f.events('recovery_exhausted', id)).toHaveLength(2);
   expect(await f.effects.exhaustedEffects(f.gymId)).toMatchObject([{ effectId: id, exhaustedAt: f.clock.now().toISOString() }]);
   await f.effects.retryEffect(f.context, id); f.options.notifications.receipt.mockResolvedValue(); await f.drain();
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
@@ -65,15 +65,13 @@ it('closes the referenced exhaustion and counts resets even when the audit IDs s
   const f = await fixture(), id = await f.create('receipt', {}, false);
   const exhaustedId = uuidv7(4_000_000_000_000);
   for (let n = 0; n < effectRecoveryLimit; n++)
-    await factory('auditEvents', f.gymId, { id: uuidv7(4_000_000_000_000), action: effectRetried,
-      targetId: id, occurredAt: f.clock.now() });
-  await factory('auditEvents', f.gymId, { id: exhaustedId, action: effectRecoveryExhausted,
-    targetId: id, occurredAt: f.clock.now() });
+    await seedEffectEvent(db.forGym, f.gymId, id, 'retried', { id: uuidv7(4_000_000_000_000), at: f.clock.now() });
+  await seedEffectEvent(db.forGym, f.gymId, id, 'recovery_exhausted', { id: exhaustedId, at: f.clock.now() });
   expect(await countExhaustedEffects(f.gymId, db.forGym)).toBe(1);
 
   f.clock.advance(1);
   expect(await f.effects.retryEffect(f.context, id)).toEqual({ changed: true });
-  const [staffRetry] = await f.audits(effectStaffRetried, id);
+  const [staffRetry] = await f.events('staff_retried', id);
   expect(staffRetry!.id < exhaustedId).toBe(true);
   expect(staffRetry!.after).toMatchObject({ exhaustedId });
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
@@ -85,7 +83,7 @@ it('closes the referenced exhaustion and counts resets even when the audit IDs s
   // Simulate the first reset from a worker whose UUID clock lags even the staff process.
   const earlierId = uuidv7(1_000_000_000_000);
   expect(earlierId < staffRetry!.id).toBe(true);
-  await factory('auditEvents', f.gymId, { id: earlierId, action: effectRetried, targetId: id, occurredAt: f.clock.now() });
+  await seedEffectEvent(db.forGym, f.gymId, id, 'retried', { id: earlierId, at: f.clock.now() });
   f.options.notifications.receipt.mockRejectedValue(new Error('Mail unavailable'));
   await f.drain();
   const delayMs = effectRecoveryDelayMs * 2;
@@ -93,7 +91,7 @@ it('closes the referenced exhaustion and counts resets even when the audit IDs s
   expect(await f.effects.recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
   f.clock.advance(1);
   expect(await f.effects.recoverFailed(f.gymId)).toEqual({ recovered: 1, exhausted: 0 });
-  const resets = await f.audits(effectRetried, id);
+  const resets = await f.events('retried', id);
   expect(resets).toHaveLength(effectRecoveryLimit + 2);
   expect(resets).toContainEqual(expect.objectContaining({ after: expect.objectContaining({ delayMs }) }));
   f.options.notifications.receipt.mockResolvedValue();
@@ -128,7 +126,7 @@ it('dismisses durably and only acknowledges the retained failed job', async () =
   await expect(f.effects.retryEffect(f.context, id)).rejects.toMatchObject({ code: 'conflict' });
   await expect(f.effects.dismissEffect(f.context, id)).rejects.toMatchObject({ code: 'conflict' });
   expect(await f.rows()).toEqual(acknowledged);
-  expect(await f.audits(effectDismissed, id)).toMatchObject([{ actorKind: 'user', actorUserId: f.user.id,
+  expect(await f.events('dismissed', id)).toMatchObject([{ actorKind: 'user', actorUserId: f.user.id,
     after: { invoiceId: f.bill.id, kind: 'receipt', reason: 'handled_by_hand' } }]);
   await f.effects.run(id, { gymId: f.gymId, timezone: 'UTC', clock: f.clock, jobId: before[0]!.id, attempt: 1 });
   expect(f.options.notifications.receipt).not.toHaveBeenCalled();
@@ -138,7 +136,7 @@ it('records dismissal after retention has removed the failed job', async () => {
   await f.removeJobs();
   expect(await f.effects.dismissEffect(f.context, id)).toEqual({ changed: true });
   expect(await f.rows()).toEqual([]);
-  expect(await f.audits(effectDismissed, id)).toHaveLength(1);
+  expect(await f.events('dismissed', id)).toHaveLength(1);
 });
 it.each([false, true])('records dismissal without acknowledgment support, with recovery: %s', async hasRecovery => {
   const f = await fixture(), id = await f.create(), before = await f.rows();
@@ -151,14 +149,14 @@ it.each([false, true])('records dismissal without acknowledgment support, with r
   expect(await effects.dismissEffect(f.context, id)).toEqual({ changed: true });
   if (recovery) expect(recovery.failedJobs).not.toHaveBeenCalled();
   expect(await f.rows()).toEqual(before);
-  expect(await f.audits(effectDismissed, id)).toHaveLength(1);
+  expect(await f.events('dismissed', id)).toHaveLength(1);
 });
 it('rolls acknowledgment and the dismissal audit back together on a write failure', async () => {
   const f = await fixture(), id = await f.create(), before = await f.rows();
   const scope: typeof f.options.scope = (gymId, work) => f.options.scope(gymId, async tx => { await work(tx); throw new Error('Commit failed'); });
   await expect(createTransitionEffects({ ...f.options, scope }).dismissEffect(f.context, id)).rejects.toThrow('Commit failed');
   expect(await f.rows()).toEqual(before);
-  expect(await f.audits(effectDismissed, id)).toEqual([]);
+  expect(await f.events('dismissed', id)).toEqual([]);
   expect(await f.effects.exhaustedEffects(f.gymId)).toHaveLength(1);
 });
 it('rolls the queue reset and the staff audit back together on a write failure', async () => {
@@ -166,12 +164,12 @@ it('rolls the queue reset and the staff audit back together on a write failure',
   const scope: typeof f.options.scope = (gymId, work) => f.options.scope(gymId, async tx => { await work(tx); throw new Error('Commit failed'); });
   await expect(createTransitionEffects({ ...f.options, scope }).retryEffect(f.context, id)).rejects.toThrow('Commit failed');
   expect(await f.rows()).toEqual(before);
-  expect(await f.audits(effectStaffRetried, id)).toEqual([]);
+  expect(await f.events('staff_retried', id)).toEqual([]);
   expect(await f.effects.exhaustedEffects(f.gymId)).toHaveLength(1);
 });
 it('does not retry completed effects even when their jobs are gone', async () => {
   const f = await fixture(), id = await f.create();
-  await f.audit(effectCompleted, id); await f.removeJobs();
+  await f.event('completed', id); await f.removeJobs();
   await expect(f.effects.retryEffect(f.context, id)).rejects.toMatchObject({ code: 'conflict' });
   expect(await f.rows()).toEqual([]);
 });
@@ -184,13 +182,13 @@ it('queues one duplicate refund under concurrent staff retries, and reconciles r
   await f.provider.confirmCharge(intent.id, { idempotencyKey: 'duplicate-confirm' });
   await f.transitions.cardSucceeded(f.context, { method: 'card', invoiceId: f.bill.id, paymentId: uuidv7(), paymentIntentId: intent.id,
     chargeId: 'ch_' + intent.id, amountCents: f.bill.amountCents, currency: f.bill.currency, paidAt: f.clock.now().toISOString() });
-  const original = (await f.read()).audits.find(row => row.action === effectCreated && (row.after as TransitionEffect).kind === 'refund_duplicate')!;
-  const id = await f.create('refund_duplicate', original.after as TransitionEffect);
+  const [original] = await readEffects(db.forGym, f.gymId, { kind: 'refund_duplicate' });
+  const id = await f.create('refund_duplicate', original!.work);
   expect(await f.effects.exhaustedEffects(f.gymId)).toMatchObject([{ effectId: id, refund: { amountCents: f.bill.amountCents, currency: f.bill.currency } }]);
   const refund = vi.spyOn(f.provider, 'refund');
   await Promise.all([f.effects.retryEffect(f.context, id), f.effects.retryEffect(f.context, id)]);
-  await f.drain(); await f.effects.run(original.targetId, f.jobContext);
+  await f.drain(); await f.effects.run(original!.id, f.jobContext);
   expect(refund).toHaveBeenCalledTimes(1);
   expect((await f.read()).refunds).toMatchObject([{ status: 'succeeded', amountCents: f.bill.amountCents }]);
-  expect(await f.audits(effectStaffRetried, id)).toHaveLength(1);
+  expect(await f.events('staff_retried', id)).toHaveLength(1);
 });

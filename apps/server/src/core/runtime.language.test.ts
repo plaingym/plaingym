@@ -8,6 +8,7 @@ import { clock } from './clock.js';
 import { appCookieName } from './cookies.js';
 import { languageCookie, signInChoiceCookie } from './language.js';
 import { useDemoRuntime } from './runtime.fixture.test-helper.js';
+import { seedEffect } from '../areas/billing/transitions/effects.test-helper.js';
 
 const app = useDemoRuntime({ sandbox: true }), { database, factory } = app;
 const languageSet = /(?:^|,\s*)(?:__Host-)?lang=en\b/;
@@ -160,9 +161,7 @@ it('sends a billing notice to each staff member in their own language through th
   await factory('staffProfiles', gymId, { userId: user.id, displayName: 'Reader', language: 'pt-BR' });
   const home = await factory('households', gymId);
   const invoice = await factory('invoices', gymId, { householdId: home.id, status: 'paid', number: 9101 });
-  const effectId = uuidv7();
-  await factory('auditEvents', gymId, { action: 'billing.transition.effect.created', targetType: 'invoice_effect',
-    targetId: effectId, after: { kind: 'staff_notice', invoiceId: invoice.id } });
+  const effectId = await seedEffect(database.forGym, gymId, { kind: 'staff_notice', invoiceId: invoice.id });
 
   await app.handlers.get('billing.transitions.effect')!({ effectId }, { gymId, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 });
 

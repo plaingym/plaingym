@@ -37,6 +37,7 @@ import { detachJob } from './payments.mutations.js';
 import { createCustomerCardImportJobs, customerCardImportJob, customerCardRestartLimit } from './customer-card-import.js';
 import { stripeTestClearedAction } from './stripe-writes.js';
 import { refundSending, refundSendLeaseMs, refundSent, refundSettleSkewMs } from './transitions/lapsed-refunds.js';
+import { readEffectWork } from './transitions/effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test';
 async function fixture(currency: 'USD' | 'CAD' | 'GBP' | 'EUR' = 'USD') {
@@ -1478,9 +1479,9 @@ describe('one-off collection and payment durability', () => {
     f.clock.advance(23 * 3600_000 + refundSettleSkewMs);
     const [job] = createLapsedRefundJobs({ scope: db.forGym, clock: f.clock, transitions: f.options.transitions, payments: async () => f.provider });
     await job!.handler({}, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
-    const notices = (await db.forGym(f.gymId, tx => tx.select().from(auditEvents))).filter(row => row.action === 'billing.transition.effect.created');
-    expect(notices.map(row => row.after)).toContainEqual(expect.objectContaining({ notice: 'refund_released' }));
-    expect(notices.map(row => row.after)).not.toContainEqual(expect.objectContaining({ notice: 'duplicate_released' }));
+    const notices = await readEffectWork(db.forGym, f.gymId);
+    expect(notices).toContainEqual(expect.objectContaining({ notice: 'refund_released' }));
+    expect(notices).not.toContainEqual(expect.objectContaining({ notice: 'duplicate_released' }));
   });
   it('waits through the skew margin when the settling process is ahead of a staff sender', async () => {
     const f = await fixture(), { payment, refundId } = await lapsedReservation(f);
@@ -1580,9 +1581,8 @@ describe('one-off collection and payment durability', () => {
     // Both rows are on one payment, whose refunds are listed once.
     expect(listed).toHaveBeenCalledTimes(1);
   });
-  const releasedNotices = async (f: Fixture) => (await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
-    .where(eq(auditEvents.action, 'billing.transition.effect.created'))))
-    .filter(row => (row.after as { notice?: string }).notice === 'refund_released').map(row => (row.after as { refundId: string }).refundId);
+  const releasedNotices = async (f: Fixture) => (await readEffectWork(db.forGym, f.gymId, { notice: 'refund_released' }))
+    .map(work => work.refundId);
   it('tells staff when the scheduled job releases a staff refund, but not when a staff request settles it', async () => {
     const f = await fixture(), { payment, refundId } = await lapsedReservation(f);
     const run = scheduleLapsed(f); await run(); await run();
@@ -1854,8 +1854,7 @@ describe('one-off collection and payment durability', () => {
     const attempt = await f.service.charge(f.context, f.invoice.id);
     expect(attempt.status).toBe(outcome === 'declined' ? 'failed' : 'requires_action');
     expect((await f.service.getInvoice(f.gymId, f.invoice.id)).invoice.status).toBe('open');
-    const effects = (await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.transition.effect.created'))))
-      .map(e => e.after as { kind: string; staffCharge?: boolean });
+    const effects = await readEffectWork(db.forGym, f.gymId);
     expect(effects.filter(e => e.kind === 'dunning')).toMatchObject([{ staffCharge: true }]);
     expect(effects.filter(e => e.kind === 'retry')).toEqual([]);
   });

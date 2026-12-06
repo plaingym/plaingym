@@ -6,6 +6,7 @@ import { uuidv7 } from '@plaingym/db';
 import { zonedInstant } from '@plaingym/shared/time';
 import { createSettingsService } from '../../settings/settings.js';
 import { clearJobs, workflowFixture } from './workflow-fixture.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
 
 const db = useTestDatabase();
 beforeEach(() => clearJobs(db));
@@ -44,15 +45,13 @@ describe('billing workflows through services, signed webhooks and PostgreSQL job
     const emailsAfterSuccess = f.email.messages.length;
     const day7 = zonedInstant('2028-05-08', '09:00', f.timezone, { gap: 'shift' })!;
     const beforeRetry = await f.read();
-    const effect = beforeRetry.audits.find(a => a.action === 'billing.transition.effect.created'
-      && (a.after as { kind?: string; invoiceId?: string; retryDay?: number })?.kind === 'retry'
-      && (a.after as { invoiceId?: string })?.invoiceId === due.id
-      && (a.after as { retryDay?: number })?.retryDay === 7);
+    const effect = (await readEffects(db.forGym, f.gymId, { kind: 'retry', invoiceId: due.id }))
+      .find(row => row.work.retryDay === 7);
     expect(effect).toBeDefined();
     const retry = beforeRetry.jobs.filter(j => j.name === 'billing.transitions.effect'
-      && (j.payload as { value: { effectId?: string } }).value.effectId === effect!.targetId);
+      && (j.payload as { value: { effectId?: string } }).value.effectId === effect!.id);
     expect(retry).toMatchObject([{ status: 'pending', attempts: 0, runAt: day7,
-      payload: { value: { effectId: effect!.targetId } } }]);
+      payload: { value: { effectId: effect!.id } } }]);
     f.clock.set('2028-05-08T16:00:00Z'); await f.drain();
     const afterRetry = await f.read();
     expect(afterRetry.attempts.filter(a => a.invoiceId === due.id)).toHaveLength(2);
