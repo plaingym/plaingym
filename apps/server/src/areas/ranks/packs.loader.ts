@@ -4,6 +4,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, contentPackSchema, type ContentPack } from '@plaingym/shared';
 
+/** A pack's name and summary in `language`: its translation when it has one, else the English text (a summary defaults to the name). */
+export function packText(pack: ContentPack, language: string): { readonly name: string; readonly summary: string } {
+  const translated = Object.hasOwn(pack.translations ?? {}, language) ? pack.translations?.[language] : undefined;
+  return translated ?? { name: pack.name, summary: pack.summary ?? pack.name };
+}
+
 /** Read all definitions before returning any, so an invalid catalog fails closed. */
 export async function loadContentPacks(directory?: string): Promise<readonly ContentPack[]> {
   directory ||= process.env.PACKS_DIR || undefined;

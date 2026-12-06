@@ -4,6 +4,12 @@
   "id": "bjj",
   "name": "Brazilian Jiu-Jitsu",
   "summary": "Adult and youth belt progressions, gi and no-gi programs, and class tags.",
+  "translations": {
+    "pt-BR": {
+      "name": "Jiu-Jitsu Brasileiro",
+      "summary": "Graduações de faixas para adultos e jovens, programas com kimono e sem kimono e etiquetas de aula."
+    }
+  },
   "rankSystems": [
     {
       "id": "bjj-adult",

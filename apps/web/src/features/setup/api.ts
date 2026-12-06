@@ -48,7 +48,9 @@ export function createSetupClient(fetcher: typeof fetch = fetch) {
       return parseResponse(contract.response, await response.json()).data as ReturnType<typeof setupContracts[K]['response']['parse']>['data'];
     },
     async catalog() {
-      const response = await fetcher(ranksContracts.catalog.path, { credentials: 'same-origin', redirect: 'error' });
+      const response = await fetcher(ranksContracts.catalog.path, {
+        credentials: 'same-origin', redirect: 'error', headers: { 'X-Setup-Language': pageLanguage() },
+      });
       if (!response.ok) throw await refusalError(response, 'request_failed');
       return parseResponse(ranksContracts.catalog.response, await response.json()).data;
     },

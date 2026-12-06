@@ -42,7 +42,13 @@ function start(step = 0, completedSteps = Array.from({ length: step }, (_, i) =>
       if (name.endsWith('start')) currentStep = 1;
       return Response.json({ data: status() });
     }
-    if (name.endsWith('/catalog')) return Response.json({ data: [{ id: 'bjj', name: 'Brazilian Jiu-Jitsu', version: 1, summary: 'Programs and belt colors' }] });
+    if (name.endsWith('/catalog')) {
+      // Like the server, the catalog answers in the language the wizard names in its header.
+      const portuguese = new Headers(options?.headers).get('X-Setup-Language') === 'pt-BR';
+      return Response.json({ data: [portuguese
+        ? { id: 'bjj', name: 'Jiu-Jitsu Brasileiro', version: 1, summary: 'Programas e cores de faixa' }
+        : { id: 'bjj', name: 'Brazilian Jiu-Jitsu', version: 1, summary: 'Programs and belt colors' }] });
+    }
     if (name.endsWith('/owner')) { currentStep = 2; return Response.json({ data: { userId: '019a0af0-9c00-7000-8000-000000000001' } }); }
     if (name.endsWith('/gym')) { currentStep = 3; revision++; return Response.json({ data: { ...body, revision } }); }
     if (name.endsWith('/packs')) { currentStep = 4; revision++; return Response.json({ data: { currentStep, completedSteps: [0, 1, 2, 3], completed: false, revision } }); }
@@ -398,6 +404,16 @@ describe('setup wizard', () => {
     await screen.findByText('Use the built-in website');
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/packs');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ revision: 1, packs: [{ packId: 'bjj', version: 1 }] });
+  });
+  it('asks for the pack catalog in the wizard\'s language and shows the pack names it answers', async () => {
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      const { fetcher } = start(3);
+      await screen.findByRole('checkbox', { name: /Jiu-Jitsu Brasileiro/ });
+      expect(screen.getByText('Programas e cores de faixa')).toBeDefined();
+      const call = fetcher.mock.calls.find(([path]) => String(path).endsWith('/catalog'));
+      expect(new Headers(call?.[1]?.headers).get('X-Setup-Language')).toBe('pt-BR');
+    } finally { await loadLanguage('en', null); }
   });
   it('explains relay delivery and permits skipping SMTP without erasing fallback settings', async () => {
     const { fetcher } = start(5);

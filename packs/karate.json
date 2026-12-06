@@ -4,6 +4,12 @@
   "id": "karate",
   "summary": "Kyu and dan ranks, suggested Karate programs, and class tags.",
   "name": "Karate",
+  "translations": {
+    "pt-BR": {
+      "name": "Karatê",
+      "summary": "Graduações kyu e dan, programas de karatê sugeridos e etiquetas de aula."
+    }
+  },
   "rankSystems": [
     {
       "id": "karate-north-american",

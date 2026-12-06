@@ -4,6 +4,12 @@
   "id": "muay-thai",
   "summary": "Muay Thai programs and class tags without a prescribed ranking system.",
   "name": "Muay Thai",
+  "translations": {
+    "pt-BR": {
+      "name": "Muay Thai",
+      "summary": "Programas de muay thai e etiquetas de aula, sem um sistema de graduação definido."
+    }
+  },
   "rankSystems": [],
   "programs": [
     {

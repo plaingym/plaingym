@@ -5,6 +5,20 @@ These v1 JSON files provide editable starting points for rank systems, programs,
 class tags, and round timers. They contain original data assembled from public grading facts and
 common round formats; they include no technique syllabus, promotion requirements, or copied curriculum.
 
+A pack's `name` and `summary` are English. A pack may also carry them in other
+languages as `translations`, an object keyed by a language tag listed in
+`locales/languages.json` (not `en`), each entry holding a non-empty `name` and
+`summary`: `"translations": { "pt-BR": { "name": "...", "summary": "..." } }`. The
+setup wizard's pack list reads the catalog (`GET /api/content-packs/catalog`), which
+answers in the language named by the `X-Setup-Language` header the wizard sends (the
+catalog is served before any gym or sign-in, so it has no other language to read), and
+falls back to the English text for a language the pack has no entry for or when no
+listed language is named. Other screens (such as the timer presets in **Settings →
+Timers**) show the English name. Translations change only
+that text: pack IDs and everything a pack applies stay the same, and the names of
+its ranks, programs and tags are not translated. The shipped packs have `pt-BR`
+text, following `locales/pt-BR/GLOSSARY.md`.
+
 A pack may list `timerPresets`, ready-made round timers staff can start a new timer
 from in **Settings → Timers**. Each has an `id` unique in its pack, a `name`, the
 number of `rounds`, and in seconds `roundSeconds` (10 to 3600), `restSeconds` (0 to

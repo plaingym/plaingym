@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { loadContentPacks } from './packs.loader.js';
+import { loadContentPacks, packText } from './packs.loader.js';
 
 const directories: string[] = [];
 async function catalog(files: Record<string, unknown>) {
@@ -89,6 +89,28 @@ describe('content pack disk loader', () => {
     ['an unknown field', [{ ...preset, sound: 'bell' }]],
   ])('refuses a pack whose preset has %s', async (_case, timerPresets) => {
     await expect(loadContentPacks(await catalog({ 'invalid.json': { ...definition, timerPresets } }))).rejects.toThrow();
+  });
+  it('loads a pack with and without pt-BR text, and finds each language\'s name and summary', async () => {
+    const translations = { 'pt-BR': { name: 'Exemplo', summary: 'Um exemplo.' } };
+    const [plain, translated] = await loadContentPacks(await catalog({
+      'a.json': definition, 'b.json': { ...definition, id: 'translated', summary: 'An example.', translations },
+    }));
+    expect(plain!.translations).toBeUndefined();
+    expect(packText(plain!, 'pt-BR')).toEqual({ name: 'Example', summary: 'Example' });
+    expect(packText(translated!, 'pt-BR')).toEqual({ name: 'Exemplo', summary: 'Um exemplo.' });
+    expect(packText(translated!, 'en')).toEqual({ name: 'Example', summary: 'An example.' });
+    expect(packText(translated!, 'constructor')).toEqual({ name: 'Example', summary: 'An example.' });
+  });
+  it.each([
+    { 'pt-BR': { name: '', summary: 'Um exemplo.' } },
+    { 'pt-BR': { name: 'Exemplo', summary: '  ' } },
+    { 'pt-BR': { name: 'Exemplo' } },
+    { 'pt-BR': { name: 'Exemplo', summary: 'Um exemplo.', extra: 'x' } },
+    { 'xx-YY': { name: 'Exemplo', summary: 'Um exemplo.' } },
+    { 'pt-br': { name: 'Exemplo', summary: 'Um exemplo.' } },
+    { en: { name: 'Example', summary: 'An example.' } },
+  ])('refuses a bad language tag or empty or missing text: %j', async (translations) => {
+    await expect(loadContentPacks(await catalog({ 'invalid.json': { ...definition, translations } }))).rejects.toThrow();
   });
   it('rejects malformed JSON and duplicate pack identities', async () => {
     const directory = await catalog({ 'a.json': definition });

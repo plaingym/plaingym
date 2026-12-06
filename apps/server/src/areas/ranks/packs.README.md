@@ -20,7 +20,10 @@ packs and apply a submitted definition, as specified by `ranksContracts`.
 Public `GET /api/content-packs/catalog` lists shipped `id`, `name`, `version`,
 and `summary` values without reading gym data. The wizard can use it before a
 gym exists. An optional v1 `summary` supplies display text; older definitions
-without it use their name. Every shipped definition has a summary.
+without it use their name. Every shipped definition has a summary. A pack may carry
+`translations` (a language tag listed in `locales/languages.json` to a non-empty
+`name` and `summary`); the catalog answers a pack's text in the language the wizard
+names in `X-Setup-Language`, else in English (`packText` in `packs.loader.ts`).
 
 Each application runs in one gym transaction. A unique installation row and row
 lock serialize simultaneous applications of the same pack. Entity UUIDs retain

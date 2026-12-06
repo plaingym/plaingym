@@ -3,7 +3,9 @@ import { AppError, type ContentPack } from '@plaingym/shared';
 import { ranksContracts, contentPackCatalogEntrySchema } from '@plaingym/shared/contracts';
 import { route } from '../../core/registry.js';
 import { createContentPackService } from './packs.js';
-import { loadContentPacks } from './packs.loader.js';
+import { currentLanguage } from '../../core/context-locale.js';
+import { inWizardLanguage, wizardLanguageHeader } from '../setup/setup.language.js';
+import { loadContentPacks, packText } from './packs.loader.js';
 
 export function createContentPackRoutes(service = createContentPackService(), load: () => Promise<readonly ContentPack[]> = loadContentPacks) {
   const list = ranksContracts.listPacks, apply = ranksContracts.applyPack, catalog = ranksContracts.catalog;
@@ -12,8 +14,11 @@ export function createContentPackRoutes(service = createContentPackService(), lo
       responses: { 200: { description: 'Shipped content pack catalog', content: { 'application/json': { schema: catalog.response } } } },
     }, async (c) => {
       const packs = await load();
+      // The setup wizard names its language in a header before the gym holds one; any other request reads its own.
+      const language = inWizardLanguage(c.req.header(wizardLanguageHeader), currentLanguage);
+      c.header('Vary', wizardLanguageHeader, { append: true });
       return c.json({ data: packs.map((pack) => contentPackCatalogEntrySchema.parse({
-        id: pack.id, name: pack.name, version: pack.version, summary: pack.summary ?? pack.name,
+        id: pack.id, version: pack.version, ...packText(pack, language),
       })) }, 200);
     }),
     route({ ...list, request: { query: list.query },

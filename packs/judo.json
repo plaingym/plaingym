@@ -4,6 +4,12 @@
   "id": "judo",
   "summary": "Kyu and dan ranks, suggested Judo programs, and class tags.",
   "name": "Judo",
+  "translations": {
+    "pt-BR": {
+      "name": "Judô",
+      "summary": "Graduações kyu e dan, programas de judô sugeridos e etiquetas de aula."
+    }
+  },
   "rankSystems": [
     {
       "id": "judo-canada",
