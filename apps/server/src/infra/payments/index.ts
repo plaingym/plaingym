@@ -436,6 +436,8 @@ export class FakePayments implements Payments {
     readonly webhookSecret = 'fake-webhook-secret',
     readonly idempotencyWindowMs = 86_400_000,
   ) {}
+  /** Continue numbering new objects from `last`, so a second fake in one gym doesn't repeat IDs the first one issued. */
+  startIdsAfter(last: number): void { this.#nextId = last; }
   respondNextConfirmation(result: Confirmation | { error: unknown }): void {
     this.#confirmation = result;
   }

@@ -440,6 +440,7 @@ describe('signed-link audit regressions with real PostgreSQL', () => {
       const session = await f.finish(opened.id), otherId = '00000000-0000-7000-8000-999999999999';
       if (mismatch !== 'association') await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system',
         action: 'billing.checkout.started', targetType: 'signed_link', targetId: f.linkId, after: { sessionId: session.id }, occurredAt: f.clock.now() }));
+      if (mismatch !== 'association') await factory('signedLinkSessions', f.gymId, { linkId: f.linkId, sessionId: session.id, kind: 'checkout', startedAt: f.clock.now() });
       if (stripe && f.transport.objects.has(session.id)) {
         const object = f.transport.objects.get(session.id)!;
         object.status = 'open'; object.metadata = { gym_id: mismatch === 'gym' ? otherId : f.gymId,
@@ -713,6 +714,7 @@ describe('signed-link webhook completion with real PostgreSQL', () => {
     f.fake.recordSetup({ ...foreignSetup, metadata: { gymId: f.gymId, linkId: other.link.id } });
     await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
       targetType: 'signed_link', targetId: other.link.id, after: { sessionId: session.id }, occurredAt: f.clock.now() }));
+    // The session is kept for the first link only, so another link's audit naming it associates nothing.
     await expect(f.dispatch(await f.deliver({ ...session, setupId: foreignSetup.id }, 'setup_intent.succeeded'))).rejects.toThrow(/association|mismatch/);
     expect(await f.used()).toHaveLength(0);
     expect((await f.links.get(f.gymId, other.link.id)).usedAt).toBeNull();

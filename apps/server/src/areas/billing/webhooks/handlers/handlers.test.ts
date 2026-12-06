@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, invoices, paymentAttempts, paymentMethods, payments, refunds, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../../core/clock.js';
@@ -76,6 +76,16 @@ function refund(f: Fixture, id = 're_dashboard', amount = 2500, status = 'succee
 function setup(f: Fixture, id = 'seti_new', method = 'pm_3155') {
   f.transport.objects.set(id, { id, object: 'setup_intent', customer: 'cus_fixture', status: 'succeeded',
     payment_method: method, metadata: { gym_id: f.gymId } });
+}
+/** A link starts a Checkout session: the start audit and the kept session row, as the start writes them. */
+async function startSession(f: Fixture, linkId: string, sessionId: string, kind: 'checkout' | 'card_setup' = 'card_setup') {
+  const [existing] = await db.forGym(f.gymId, tx => tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.id, linkId)));
+  if (!existing) await factory('signedLinks', f.gymId, { id: linkId, householdId: f.household.id });
+  await db.forGym(f.gymId, async tx => {
+    await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: `billing.${kind === 'checkout' ? 'checkout' : 'card_setup'}.started`,
+      targetType: 'signed_link', targetId: linkId, after: { sessionId }, occurredAt: f.clock.now() });
+  });
+  await factory('signedLinkSessions', f.gymId, { linkId, sessionId, kind, startedAt: f.clock.now() });
 }
 // The existing adapter tapes cover intents/refunds; synthetic current objects supply additional lifecycle states.
 async function recordedIntent(f: Fixture, card: string) {
@@ -585,8 +595,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.get(setupRef.id)!.metadata = metadata;
     f.transport.objects.set(checkoutRef.id, { id: checkoutRef.id, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutRef.id }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutRef.id);
     const method = f.transport.objects.get(id)!;
     method.us_bank_account = { last4: null };
     await f.run(skipEvent, skipEvent === 'setup_intent.succeeded' ? setupRef : checkoutRef);
@@ -669,8 +678,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.get(bank.setupRef.id)!.metadata = metadata;
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutId }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutId);
     const completions = async () => (await f.read()).audits
       .filter(row => row.action === 'billing.payment_method.deferred_collection_completed');
 
@@ -711,8 +719,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.get(bank.setupRef.id)!.metadata = metadata;
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutId }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutId);
     await Promise.all([f.run('payment_method.updated', bank.update), f.run('payment_method.updated', bank.update)]);
     const { methods, audits } = await f.read();
     expect(methods).toMatchObject([{ processorId: bank.id, last4: '6789', isDefault: true }]);
@@ -727,8 +734,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.get(bank.setupRef.id)!.metadata = metadata;
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutId }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutId);
     await f.run('payment_method.updated', bank.update);
     expect(complete).toHaveBeenCalledExactlyOnceWith(f.gymId, linkId, checkoutId);
     const requests = f.transport.requests.length;
@@ -749,8 +755,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     setupIntent.metadata = metadata;
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutId }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutId);
     const completions = async () => (await f.read()).audits
       .filter(row => row.action === 'billing.payment_method.deferred_collection_completed');
     setupIntent.status = 'processing';
@@ -836,8 +841,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
       const bank = await skippedBank(f);
       f.transport.objects.get(bank.setupRef.id)!.metadata = { gym_id: f.gymId, link_id: linkId };
       if (mode === 'unknown_start_session') {
-        await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-          targetType: 'signed_link', targetId: linkId, after: { sessionId: 'cs_missing' }, occurredAt: f.clock.now() }));
+        await startSession(f, linkId, 'cs_missing');
       }
       const lines: string[] = [], previous = setLogSink(line => lines.push(line));
       try {
@@ -873,8 +877,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.get(bank.setupRef.id)!.metadata = metadata;
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: checkoutId }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, checkoutId);
     const completions = async () => (await f.read()).audits
       .filter(row => row.action === 'billing.payment_method.deferred_collection_completed');
 
@@ -909,8 +912,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     f.transport.objects.set(checkoutId, { id: checkoutId, object: 'checkout.session', mode: 'setup', status: 'complete',
       setup_intent: bank.setupRef.id, customer: 'cus_fixture', metadata });
     for (const sessionId of ['cs_missing', checkoutId])
-      await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.card_setup.started',
-        targetType: 'signed_link', targetId: linkId, after: { sessionId }, occurredAt: f.clock.now() }));
+      await startSession(f, linkId, sessionId);
     const lines: string[] = [], previous = setLogSink(line => lines.push(line));
     try {
       await f.run('payment_method.updated', bank.update);
@@ -934,6 +936,35 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).constructor).toBe(Error);
     expect((caught as Error).message).toBe('Checkout link association is unresolved');
+    expect(complete).not.toHaveBeenCalled();
+  });
+  it('completes a link from its kept session alone, with no start audit', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockResolvedValue(undefined);
+    const f = await fixture('cycle', undefined, complete), linkId = uuidv7();
+    const session = await f.provider.createCheckout({ mode: 'setup', customerId: 'cus_fixture', linkId,
+      successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: true, idempotencyKey: 'setup-kept' });
+    f.transport.completeCheckout(session.id);
+    await factory('signedLinks', f.gymId, { id: linkId, householdId: f.household.id });
+    await factory('signedLinkSessions', f.gymId, { linkId, sessionId: session.id, kind: 'card_setup', startedAt: f.clock.now() });
+    await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });
+    expect(complete).toHaveBeenCalledExactlyOnceWith(f.gymId, linkId, session.id);
+  });
+  it('does not complete a link from a session another gym kept under the same ID', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockResolvedValue(undefined);
+    const f = await fixture('cycle', undefined, complete), linkId = uuidv7(), otherGymId = uuidv7();
+    const session = await f.provider.createCheckout({ mode: 'setup', customerId: 'cus_fixture', linkId,
+      successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: true, idempotencyKey: 'setup-foreign' });
+    f.transport.completeCheckout(session.id);
+    await factory('signedLinks', f.gymId, { id: linkId, householdId: f.household.id });
+    await factory('gyms', otherGymId, { currency: 'USD' });
+    const otherHousehold = await factory('households', otherGymId, {});
+    const otherLinkId = uuidv7();
+    await factory('signedLinks', otherGymId, { id: otherLinkId, householdId: otherHousehold.id });
+    await factory('signedLinkSessions', otherGymId, { linkId: otherLinkId, sessionId: session.id, kind: 'card_setup', startedAt: f.clock.now() });
+    await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id }))
+      .rejects.toThrow('Checkout link association is unresolved');
     expect(complete).not.toHaveBeenCalled();
   });
   it('keeps the newer collected card on reverse delivery, replay, and concurrent collection', async () => {
@@ -1013,8 +1044,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
       amount: 10000, currency: 'usd', bankDebit: { type: 'us_bank_account' }, saveForOffSession: true, linkId,
       idempotencyKey: 'deferred-bank-checkout', successUrl: 'https://gym.invalid/ok', cancelUrl: 'https://gym.invalid/cancel' });
     const intent = f.transport.completeCheckout(session.id, { method: 'us_bank_account' });
-    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.checkout.started',
-      targetType: 'signed_link', targetId: linkId, after: { sessionId: session.id }, occurredAt: f.clock.now() }));
+    await startSession(f, linkId, session.id, 'checkout');
     const method = f.transport.objects.get(id)!;
     method.us_bank_account = { last4: null };
     await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });

@@ -222,8 +222,8 @@ other way, including after a Checkout this browser started and abandoned, a used
 shows the generic "Already done" page.
 
 **Webhook-only completion:** Checkout and its setup/payment intent carry `linkId`.
-The existing Checkout-start audits target that immutable link ID and store
-`{ sessionId }`. After the payment/card writer commits, webhook dispatch awaits
+Each Checkout start keeps its session in `signed_link_sessions` under that
+immutable link ID, beside its start audit. After the payment/card writer commits, webhook dispatch awaits
 the same `complete` check used by browser return, before marking the event
 processed. Setup/payment-intent events find their Checkout only through this
 persisted association. Completion never infers a link from a customer, email,

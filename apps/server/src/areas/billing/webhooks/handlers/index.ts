@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, or } from 'drizzle-orm';
-import { auditEvents, forGym, households, invoices, paymentAttempts, payments, uuidv7 } from '@plaingym/db';
+import { forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../../core/clock.js';
 import { logWarn } from '../../../../core/log.js';
@@ -52,12 +52,10 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     const linkId = metadata.linkId;
     if (!linkId || !options.afterCheckoutRecorded) return { status: 'done' }; // Checkouts issued without link metadata retain their existing behavior.
     if (metadata.gymId !== gymId) return { status: 'unlinked', reason: 'Checkout link gym mismatch' };
-    // Only the exact link's persisted Checkout-start association may locate a session.
-    const starts = await scope(gymId, tx => tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-      eq(auditEvents.gymId, gymId), eq(auditEvents.targetType, 'signed_link'), eq(auditEvents.targetId, linkId),
-      or(eq(auditEvents.action, 'billing.checkout.started'), eq(auditEvents.action, 'billing.card_setup.started')))));
-    const ids = new Set(starts.flatMap(({ after }) => after !== null && typeof after === 'object'
-      && 'sessionId' in after && typeof after.sessionId === 'string' ? [after.sessionId] : []));
+    // Only the exact link's recorded Checkout sessions may locate a session.
+    const starts = await scope(gymId, tx => tx.select({ sessionId: signedLinkSessions.sessionId }).from(signedLinkSessions)
+      .where(and(eq(signedLinkSessions.gymId, gymId), eq(signedLinkSessions.linkId, linkId))));
+    const ids = new Set(starts.map(({ sessionId }) => sessionId));
     let unresolved = false;
     for (const id of ids) {
       if (checkout && id !== checkout.id) continue;

@@ -76,7 +76,10 @@ provider. The gym lock and switch-audit comparison run inside each transaction,
 so a switch after matching but before a payment, refund or card write still skips
 that test event. The signed-link completion hook (`afterCheckoutRecorded`) runs
 after the payment or card is recorded, through its own service, and writes no
-Stripe reference. Stripe calls remain outside transactions.
+Stripe reference. It finds the link's Checkout only among the sessions the link's
+starts kept in `signed_link_sessions`, not in the start audits, so another gym's link
+or session finds nothing; the shared completion check it then calls still matches the
+session against the link's start audits, which every start still writes. Stripe calls remain outside transactions.
 Payment Checkout collects only when `session.savesCard` is true. A session
 that needs to save its method remains retryable after its payment commits if
 the method has not attached. When the provider confirms the bank method

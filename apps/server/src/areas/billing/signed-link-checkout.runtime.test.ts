@@ -141,6 +141,7 @@ it('routes all browser link actions and webhook completion through startRuntime 
     // A real browser return repairs a missed setup webhook, while unsigned waivers keep
     // onboarding active and the server-rendered page shows the recovered card.
     const recoveryProvider = new FakePayments(gymId, clock, secret);
+    recoveryProvider.startIdsAfter(2000); // Stripe never repeats a session ID, and the gym keeps each link's sessions by ID.
     recoveryProvider.seedCustomer({ id: 'cus_recovery', email: 'recovery@example.test' });
     provider = recoveryProvider;
     const recoveryHousehold = await factory('households', gymId, { stripeCustomerId: 'cus_recovery' });

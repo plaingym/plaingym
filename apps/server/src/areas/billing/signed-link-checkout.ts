@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, signedLinks, signedLinkSessions, uuidv7, writeAudit } from '@plaingym/db';
 import type { Transaction } from '@plaingym/db';
 import { AppError, createTranslator, type Clock } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
@@ -80,6 +80,10 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     gymId, actorKind: 'system', action, targetType: 'signed_link', targetId: id,
     before: null, after, occurredAt: clock.now(),
   });
+  /** Keeps the Checkout session a link started, beside its start audit; a session already kept stays as it was. */
+  const keepSession = (tx: Transaction, gymId: string, linkId: string, sessionId: string, kind: 'checkout' | 'card_setup') =>
+    tx.insert(signedLinkSessions).values({ id: uuidv7(clock.now().getTime()), gymId, linkId, sessionId, kind, startedAt: clock.now() })
+      .onConflictDoNothing({ target: [signedLinkSessions.gymId, signedLinkSessions.sessionId] });
   type Household = { id: string; stripeCustomerId: string | null };
   /**
    * The link's latest card setup session, unless it was made for another customer than the household's current one (its
@@ -217,6 +221,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         if (current !== prepared.sessionId) throw new AppError('conflict', 'Card setup changed');
         await audit(tx, gymId, 'billing.card_setup.started', linkId, { sessionId: session.id, customerId,
           ...(reservation ? { expiresAt: reservation.expiresAt.toISOString() } : {}) });
+        await keepSession(tx, gymId, linkId, session.id, 'card_setup');
       });
       // A POST retry can contain Stripe's original open response after expiry/completion.
       // Retrieve the persisted session on the next iteration before exposing its URL.
@@ -384,6 +389,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           if (!invoice.checkoutSessionId) {
             await tx.update(invoices).set({ checkoutSessionId: session.id }).where(eq(invoices.id, invoice.id));
             await audit(tx, gymId, 'billing.checkout.started', sessionLinkId, { sessionId: session.id });
+            await keepSession(tx, gymId, sessionLinkId, session.id, 'checkout');
           }
         }
       });
