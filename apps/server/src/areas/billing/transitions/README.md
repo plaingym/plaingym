@@ -225,10 +225,19 @@ commit together. Work is written as append-only `billing.transition.effect.*`
 audit records because the frozen Jobs interface cannot enqueue in a transaction.
 An explicit `accepted` marker in the payment audit distinguishes an excess card
 payment from the invoice's settlement. Legacy payments without that marker count
-as accepted. TODO: replace these audit records with a dedicated effect table
-and payment attribution field. The action/target audit index accelerates
-these lookups; it does not replace the audit-row outbox. Audit retention must
-preserve these records until the dedicated storage migration exists.
+as accepted. The action/target audit index accelerates these lookups; it does not
+replace the audit-row outbox. Audit retention must preserve these records.
+
+The dedicated storage exists beside them: `billing_transition_effects`, one row per
+instruction under its effect ID, and `payments.accepted`, both filled from these audit
+records by their migration (`packages/db/README.md`). `effect-rows.ts` reads and writes
+the rows on a caller's `forGym` transaction: insert, read, list unpublished rows in a
+window, mark published, completed or dismissed (each once), count a reset, open an
+exhaustion, close it by a staff retry (which restarts the reset count), list open
+exhaustions and find an invoice's effect by its exact instruction. The transitions,
+publisher, recovery, Health and refunds still use the audit records and nothing calls
+`effect-rows.ts` yet, so rows and `accepted` values written after the migration are
+only in the audit records.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
 MembershipLifecycle, a per-gym Payments resolver, notifications and a retry

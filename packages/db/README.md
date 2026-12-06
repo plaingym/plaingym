@@ -297,6 +297,22 @@ It replaces `private_credit_entries_source_check` with a wider one and adds the 
 `private_credit_entries_grant_booking_key` on `(gym_id, booking_id)` for grants, so a booking gets at most one. A
 sale still has exactly one grant, and every other kind keeps its source. It changes no existing row.
 
+Migration `0057_billing_transition_effects.sql` adds billing's follow-up table, `billing_transition_effects` (gym-owned,
+forced row-level security), and `payments.accepted` (not null, default true). An effect row holds one instruction an
+invoice transition committed: its ID (the effect job's payload and idempotency key), its invoice in the same gym, its
+`kind` (one of the seven effect kinds), the instruction as `work` (a JSON object), `created_at` (the transition's time)
+and nullable `published_at`, `completed_at`, `dismissed_at`, `exhausted_at` (the open recovery exhaustion) and
+`staff_retried_at`, plus `recovery_resets` (automatic resets since the last staff retry). Partial indexes serve the
+unpublished rows by `(gym_id, created_at)`, published unfinished rows by `(gym_id, id)` and open exhaustions by
+`(gym_id, exhausted_at)`; `(gym_id, invoice_id)` serves an invoice's effects. The migration copies every
+`billing.transition.effect.created` audit row into the table under its `target_id`, taking each first
+`published`, `completed` and `dismissed` audit time, the last `staff_retried` time, the `retried` audits after it as
+the reset count, and the last `recovery_exhausted` time that no `staff_retried` audit names as its `exhaustedId`. An
+instruction whose invoice is missing from its gym, or whose kind is unknown, could never run and is not copied. A
+payment whose `billing.payment.recorded` audit says `accepted: false` gets `accepted = false`; every other payment
+stays accepted. The audit rows are left as they are. `accepted` is included in gym exports; the effect rows, which
+drive this install's jobs, are not.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

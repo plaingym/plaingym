@@ -236,6 +236,8 @@ export const payments = pgTable('payments', {
   amountCents: integer('amount_cents').notNull(), currency: text('currency').notNull(),
   paymentIntentId: text('payment_intent_id'), chargeId: text('charge_id'), reference: text('reference'),
   paidAt: instant('paid_at').notNull(),
+  /** False for an excess payment on an invoice that was already settled or void; it is refunded as a duplicate. */
+  accepted: boolean('accepted').notNull().default(true),
 }, (t) => [...scoped('payments', t),
   foreignKey({ name: 'payments_invoice_fk', columns: [t.gymId, t.invoiceId, t.currency], foreignColumns: [invoices.gymId, invoices.id, invoices.currency] }),
   unique('payments_gym_id_currency_key').on(t.gymId, t.id, t.currency),
@@ -258,6 +260,28 @@ export const refunds = pgTable('refunds', {
   index('refunds_gym_resolved_at_idx').on(t.gymId, t.resolvedAt),
   choice('refunds_status_check', t.status, ['pending', 'succeeded', 'failed', 'canceled']),
   currencyCheck('refunds_currency_check', t.currency), check('refunds_amount_check', sql`${t.amountCents} > 0`)]).enableRLS();
+/**
+ * Follow-up work an invoice transition committed: one row per instruction, whose ID is also its job's payload and
+ * idempotency key. `created_at` is the transition's time (retry days count from it). `exhausted_at` is the open
+ * recovery exhaustion, cleared by a staff retry; `recovery_resets` counts automatic resets since the last staff retry.
+ */
+export const billingTransitionEffects = pgTable('billing_transition_effects', {
+  ...base(), invoiceId: uuid('invoice_id').notNull(), kind: text('kind').notNull(), work: jsonb('work').notNull(),
+  publishedAt: instant('published_at'), completedAt: instant('completed_at'), dismissedAt: instant('dismissed_at'),
+  exhaustedAt: instant('exhausted_at'), staffRetriedAt: instant('staff_retried_at'),
+  recoveryResets: integer('recovery_resets').notNull().default(0),
+}, (t) => [...scoped('billing_transition_effects', t),
+  ref('billing_transition_effects_invoice_fk', t.gymId, t.invoiceId, invoices),
+  index('billing_transition_effects_unpublished_idx').on(t.gymId, t.createdAt).where(sql`${t.publishedAt} is null`),
+  index('billing_transition_effects_open_idx').on(t.gymId, t.id)
+    .where(sql`${t.publishedAt} is not null and ${t.completedAt} is null and ${t.dismissedAt} is null`),
+  index('billing_transition_effects_exhausted_idx').on(t.gymId, t.exhaustedAt)
+    .where(sql`${t.exhaustedAt} is not null and ${t.completedAt} is null and ${t.dismissedAt} is null`),
+  index('billing_transition_effects_invoice_idx').on(t.gymId, t.invoiceId),
+  choice('billing_transition_effects_kind_check', t.kind,
+    ['receipt', 'activate_memberships', 'reverse_credits', 'dunning', 'retry', 'refund_duplicate', 'staff_notice']),
+  check('billing_transition_effects_work_check', sql`jsonb_typeof(${t.work}) = 'object'`),
+  check('billing_transition_effects_resets_check', sql`${t.recoveryResets} >= 0`)]).enableRLS();
 
 export const classPacks = pgTable('class_packs', {
   ...base(), name: text('name').notNull(), amountCents: integer('amount_cents').notNull(),

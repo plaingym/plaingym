@@ -55,6 +55,7 @@ const defaults = {
   paymentAttempts: () => ({ attemptNumber: 1, amountCents: 10000, savedPaymentMethod: 'pm_test', stripeCustomerId: 'cus_test' }),
   payments: () => ({ method: 'cash', amountCents: 10000, paidAt: date }),
   refunds: () => ({ amountCents: 1000 }),
+  billingTransitionEffects: () => ({ kind: 'receipt', work: { kind: 'receipt' } }),
   waiverTemplates: () => ({ name: uuidv7(), version: 1, body: 'I agree.' }),
   waiverSignatures: () => ({ snapshot, snapshotHash: createHash('sha256').update(snapshot).digest('hex'),
     signatureImageKey: 'test/signature.png', signatureImageHash: 'a'.repeat(64), signedAt: date, ipAddress: '127.0.0.1' }),

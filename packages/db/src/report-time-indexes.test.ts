@@ -11,7 +11,8 @@ const database = useUpgradeTestDatabase('0027_class_packs', { applySecurity: tru
 const factory = createFactories(database);
 
 it('adds only the report time indexes to populated tables, preserving rows and gym isolation', async () => {
-  const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), memberId = uuidv7(), invoiceId = uuidv7();
+  const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), memberId = uuidv7(), invoiceId = uuidv7(), paymentId = uuidv7();
+  const instant = new Date('2025-06-01T12:00:00Z');
   const seed = openConnection(database.maintenanceUrl, 1);
   try {
     // Historical SQL omits columns added after this fixture's starting migration.
@@ -19,14 +20,17 @@ it('adds only the report time indexes to populated tables, preserving rows and g
     await seed.sql`insert into households (id, gym_id, name) values (${householdId}, ${gymId}, 'Household')`;
     await seed.sql`insert into members (id, gym_id, household_id, first_name, last_name) values (${memberId}, ${gymId}, ${householdId}, 'Test', 'Member')`;
     await seed.sql`insert into invoices (id, gym_id, household_id, kind, due_on, amount_cents, currency) values (${invoiceId}, ${gymId}, ${householdId}, 'one_off', '2025-06-01', 10000, 'USD')`;
+    await seed.sql`insert into payments (id, gym_id, invoice_id, method, amount_cents, currency, paid_at)
+      values (${paymentId}, ${gymId}, ${invoiceId}, 'cash', 10000, 'USD', ${instant.toISOString()}::timestamptz)`;
   } finally { await seed.close(); }
-  const instant = new Date('2025-06-01T12:00:00Z');
   await factory('attendances', gymId, { memberId, occurredAt: instant });
-  const payment = await factory('payments', gymId, { invoiceId, paidAt: instant });
-  await factory('refunds', gymId, { paymentId: payment.id, status: 'succeeded', resolvedAt: instant });
-  await factory('refunds', gymId, { paymentId: payment.id, status: 'pending', resolvedAt: null });
+  await factory('refunds', gymId, { paymentId, status: 'succeeded', resolvedAt: instant });
+  await factory('refunds', gymId, { paymentId, status: 'pending', resolvedAt: null });
+  // Payment columns this fixture's starting migration already had.
+  const receipt = { id: payments.id, gymId: payments.gymId, createdAt: payments.createdAt, invoiceId: payments.invoiceId, method: payments.method,
+    amountCents: payments.amountCents, currency: payments.currency, paidAt: payments.paidAt };
   const read = (id: string) => database.forGym(id, async tx => ({ visits: await tx.select().from(attendances),
-    receipts: await tx.select().from(payments), returned: await tx.select().from(refunds).orderBy(refunds.id) }));
+    receipts: await tx.select(receipt).from(payments), returned: await tx.select().from(refunds).orderBy(refunds.id) }));
   const before = await read(gymId);
   const maintenance = openConnection(database.maintenanceUrl, 1);
   const indexes = () => maintenance.sql<{ indexname: string; indexdef: string }[]>`
