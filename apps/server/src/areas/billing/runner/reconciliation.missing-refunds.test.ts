@@ -56,14 +56,15 @@ const provenance = (refundId: string) => db.forGym(gymId, tx => tx.select().from
   .where(and(eq(auditEvents.action, 'billing.refund.provenance'), eq(auditEvents.targetId, refundId))));
 
 /** A failed processor refund on the gym's payment, with its failure audit and, as given, its provenance audit and its
- * `refund_missing` staff notice. */
+ * `refund_missing` staff notice. Its `released_missing` is what those audits record, as the transitions and the upgrade
+ * set it. */
 async function failedRefund(processorId: string, { flag, provenance, notice }:
 { flag?: boolean; provenance?: boolean; notice?: boolean }) {
   const refundId = uuidv7();
   const after = { paymentId, processorId, amountCents: 1000, currency: 'USD', status: 'failed', resolvedAt: occurredAt,
     ...(flag === undefined ? {} : { releasedMissing: flag }) };
   await factory('refunds', gymId, { id: refundId, paymentId, processorId, amountCents: 1000, currency: 'USD', status: 'failed',
-    resolvedAt: occurredAt });
+    resolvedAt: occurredAt, releasedMissing: flag ?? provenance ?? null });
   await factory('auditEvents', gymId, { action: 'billing.refund.recorded', targetType: 'refund', targetId: refundId, after, occurredAt });
   if (provenance !== undefined) await factory('auditEvents', gymId, { action: 'billing.refund.provenance', targetType: 'refund',
     targetId: refundId, after: { releasedMissing: provenance }, occurredAt });

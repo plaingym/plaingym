@@ -251,9 +251,11 @@ recomputed their recovery and dismissal state from the audit records
 `billing.transition.effect.*` audit action, which `effects.audit-reads.test.ts` checks.
 Staff Retry and Dismiss still write their audit record as history of the staff action.
 Payment acceptance is read from `payments.accepted`, which a later migration re-synced
-from the payment audit records. Audit retention must preserve the refund audits that
-credit reversal and refund
-provenance read.
+from the payment audit records. A refund's provenance and once-only markers are fields on
+its row, and the invoice's earliest refund time is `invoices.first_refunded_at`: each is set
+under the invoice lock beside its audit, which stays as history, and a migration filled them
+from older audits. Audit retention must still preserve the `billing.refund.reversed` audits that
+the revenue report and private lesson credits read.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
 MembershipLifecycle, a per-gym Payments resolver, notifications and a retry
@@ -351,11 +353,9 @@ transaction. It reverses only unused credits from that sale's lot. Partial refun
 queue no reversal. Both credit operations lock invoice then member and audit with
 the ledger write. A reversal still runs if the refund later fails and reopens the
 invoice; that failure never restores credits. A delayed grant after a full refund
-is suppressed by the durable reversal command, independently of the refund audit
-snapshot. Other invoices queue no credit reversal. See [class packs](../packs/README.md)
+is suppressed by the durable reversal command, independently of the refund audits. Other invoices queue no credit reversal. See [class packs](../packs/README.md)
 for expiry and replay rules.
-The lookup first finds the invoice's indexed `billing.invoice.refunded` audit time,
-then searches commands from that time onward; it never reads the audit snapshot's payload.
+The lookup reads the invoice's `first_refunded_at`, then searches commands from that time onward.
 
 Cycle failures enqueue dunning and one schedule per invoice. The first failure
 reads the gym's billing retry days (default `[3, 7]`) and saves them and its time on
@@ -434,12 +434,12 @@ staff notice naming the invoice and amount; a replayed webhook finds the row fai
 queues none. A missing row the external refund fits beside stays `pending`. A read that
 throws fails the whole write, so a network error never releases anything.
 
-New failure audits on the refund record `releasedMissing` and, for a release as missing,
-the notice's `missingEffectId`. Inside their write, success and verified failure reports check
-the found and failure-first markers before looking up provenance. They read the indexed refund audits
-for new failures; for an older failure, the first report searches for the matching
-`refund_missing` effect and records the answer as a `billing.refund.provenance` audit,
-which later reports read instead. A processor refund report first checks itself under
+A failure sets the refund's `released_missing`; its audit also records `releasedMissing` and, for a
+release as missing, the notice's `missingEffectId`. Inside their write, success and verified failure
+reports check the found and failure-first markers (`missing_found_at`, `missing_failed_before_found_at`)
+before `released_missing`. While that is null, on an older failure no audit classified, the first
+report searches for the matching `refund_missing` effect and records the answer in the field, beside
+a `billing.refund.provenance` audit; later reports read the field. A processor refund report first checks itself under
 the invoice lock (`provenanceNeeded`): a report for another payment, gym, currency or
 charge, or on a processing invoice, asks about no refund. Otherwise it asks only about
 the failed refunds it could reach: its own row, when it reports that row succeeded or
@@ -456,7 +456,7 @@ gets at most one provenance audit. The restore check uses the same reads
 
 A release as missing stands if Stripe later reports the released refund `succeeded`: the row stays `failed`
 and the invoice keeps its status and refunded total, even when the two refunds together
-exceed the payment. The first such report writes a `billing.refund.missing_found` audit,
+exceed the payment. The first such report sets `missing_found_at`, writes a `billing.refund.missing_found` audit,
 queues one `notice: 'refund_found'` staff notice naming the invoice and amount, and logs
 `billing.refunds.missing_found` at warn with the gym, invoice and refund row IDs. The report
 counts as handled (the transition answers `ignored`), so the webhook completes, and staff
@@ -464,23 +464,23 @@ reconcile the payment by hand; a replay writes, queues and logs nothing more. A 
 `refund_missing` notice checks for that success before delivery and skips the obsolete email.
 If Stripe then reports the same refund `failed`, the found notice's correction is no longer
 due. Billing still leaves the row `failed` and the invoice, its refunded total, reservations
-and credits as they are; the first such report writes a `billing.refund.missing_found_failed`
-audit, queues one `notice: 'refund_found_failed'` staff notice in the same transaction, and
+and credits as they are; the first such report sets `missing_found_failed_at`, writes a
+`billing.refund.missing_found_failed` audit, queues one `notice: 'refund_found_failed'` staff notice in the same transaction, and
 logs `billing.refunds.missing_found_failed` at warn with the gym, invoice and refund row IDs.
 Both of these warnings are logged after the transaction commits. A rolled-back transaction emits
 neither of them (`billing.refunds.unverified`, below, reports a refusal and is logged before it rolls back). The audit remains the durable record if the process exits before logging,
-and it prevents duplicate follow-ups and warnings on replay. A failure needs a `billing.refund.missing_found`
-audit to create the follow-up, and a cancellation never creates it.
+and the field prevents duplicate follow-ups and warnings on replay. A failure needs `missing_found_at`
+set to create the follow-up, and a cancellation never creates it.
 The webhook and reconciliation writers read Stripe before they take the invoice lock, so two
 reads of the same released refund can commit in either order. A verified `failed` report
-that commits before any `billing.refund.missing_found` audit confirms the release: the
-first one writes a `billing.refund.missing_failed_before_found` audit (`processorId`,
-`amountCents`, `currency`) under the invoice lock and answers `ignored`. It queues no
-notice and changes neither the row nor the invoice, reservations or credits, and the
+that commits while `missing_found_at` is null confirms the release: the
+first one sets `missing_failed_before_found_at` and writes a `billing.refund.missing_failed_before_found`
+audit (`processorId`, `amountCents`, `currency`) under the invoice lock and answers `ignored`. It queues no
+notice and changes nothing else on the row, nor the invoice, reservations or credits, and the
 release's own `refund_missing` notice still goes out. A later `succeeded` report for that
 refund, such as one Stripe returned before the failure but whose write commits after it,
-finds this audit and records nothing: no found audit, no `refund_found` notice and so no
-follow-up. Only the processor refund path writes this audit, and only for a row released
+finds that field set and records nothing: no found marker, no `refund_found` notice and so no
+follow-up. Only the processor refund path records this failure, and only for a row released
 as missing whose processor ID matches the report; a cancellation, a failure for an ordinary
 failed refund, and a plain `refund` call never do, and a replay adds nothing. A `failed`
 read in `pendingRefunds` counts as such a report too: a write for another refund may read a
@@ -488,11 +488,11 @@ row while it is still pending, and a concurrent external refund may release that
 missing before the write takes the lock. Under the lock, before its own write and on every
 path (including a report for a refund already recorded), the transition applies each read
 whose processor ID, amount, currency, gym and charge match a failed row: a released row
-with no found audit gets the failure-first audit above, one with a found audit gets the
+not marked found gets the failure-first marker above, one marked found gets the
 follow-up above, and any other failed row is left alone.
-When success commits first, it records the found audit and queues `refund_found`. The failure
-that commits after it records the follow-up audit and queues `refund_found_failed`. A queued
-`refund_found` notice checks under the invoice lock for the failure audit and skips its email.
+When success commits first, it marks the row found and queues `refund_found`. The failure
+that commits after it records the follow-up and queues `refund_found_failed`. A queued
+`refund_found` notice checks `missing_found_failed_at` under the invoice lock and skips its email.
 One already past that check may still reach staff, so
 the follow-up stands on its own: it names the invoice and amount, says Stripe now reports
 the refund failed and billing never changed the invoice, and asks every recipient to check
@@ -524,7 +524,7 @@ that a refund it reported as successful has failed (the stored refund has the sa
 processor ID), the refund moves from `succeeded` to `failed`, releasing its amount.
 The invoice status is recomputed from its remaining successful refunds (back to
 `paid` or `partially_refunded`) and audited as `billing.invoice.refund_reversed`;
-the refund change is audited as `billing.refund.reversed`. A refund without a
+the refund change sets `reversed_at` and is audited as `billing.refund.reversed`. A refund without a
 processor ID (a cash or check refund) never reverses, and a failed or canceled
 refund never moves again. A processor cancels a refund only before it completes,
 so a canceled report for a successful refund is ignored.

@@ -1175,6 +1175,10 @@ describe('invoice transitions with real PostgreSQL', () => {
     const markers = (rows: Awaited<ReturnType<Fixture['read']>>) =>
       rows.audits.filter(row => row.action === 'billing.refund.missing_failed_before_found');
     const foundAudits = (rows: Awaited<ReturnType<Fixture['read']>>) => rows.audits.filter(row => row.action === 'billing.refund.missing_found');
+    /** The refund rows by ID, with these once-only marker times set on one of them: nothing else on a row may change. */
+    const marked = (rows: Awaited<ReturnType<Fixture['read']>>, refundId?: string,
+      marker: Partial<Pick<typeof refunds.$inferSelect, 'missingFoundFailedAt' | 'missingFailedBeforeFoundAt'>> = {}) =>
+      rows.refunds.map(row => row.id === refundId ? { ...row, ...marker } : row).sort((a, b) => a.id.localeCompare(b.id));
 
     it('tells staff once after the found notice was delivered, and leaves the invoice and refund rows unchanged', async () => {
       const { f, payment, missingId, report, notices, job, staffSubjects } = await released();
@@ -1189,7 +1193,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       } finally { setLogSink(previous); }
       const after = await f.read();
       expect(after.invoice).toEqual(before.invoice);
-      expect(after.refunds).toEqual(before.refunds);
+      expect(marked(after)).toEqual(marked(before, missingId, { missingFoundFailedAt: f.clock.now() }));
       expect(after.refunds.find(row => row.id === missingId)).toMatchObject({ status: 'failed', processorId: 're_unreadable' });
       expect(followUps(after)).toMatchObject([{ targetType: 'refund', targetId: missingId,
         after: { processorId: 're_unreadable', amountCents: 2000, currency: 'CAD' } }]);
@@ -1257,7 +1261,7 @@ describe('invoice transitions with real PostgreSQL', () => {
       expect(await notices('refund_found')).toEqual([]);
       expect(await notices('refund_found_failed')).toEqual([]);
       expect(after.invoice).toEqual(releasedRows.invoice);
-      expect(after.refunds).toEqual(releasedRows.refunds);
+      expect(marked(after)).toEqual(marked(releasedRows, missingId, { missingFailedBeforeFoundAt: f.clock.now() }));
       // The release's own notice still goes out, once.
       const [missing] = await notices('refund_missing');
       await f.effects.run(missing!.id, job());
@@ -1849,13 +1853,9 @@ invoiceTransitionsContract('invoice transitions with real PostgreSQL', async opt
       await factory('refunds', f.gymId, { id: request.refundId, paymentId: request.paymentId, amountCents: request.amountCents,
         currency: request.currency, status: request.status, processorId: request.processorId ?? null,
         taggedAt: provenance === 'tagged' || request.tagged === true && request.status === 'pending' ? f.clock.now() : null,
-        createdAt: f.clock.now() });
-      if (provenance !== 'tagged' && provenance !== 'external') await factory('auditEvents', f.gymId, {
-        actorKind: 'system', targetType: 'refund', targetId: request.refundId,
-        action: provenance === 'requested' ? 'billing.refund.requested'
-          : provenance === 'duplicate' ? 'billing.refund.duplicate_reserved' : 'billing.refund.recorded',
-        after: provenance === 'original' ? { status: 'pending', processorId: null } : {},
-      });
+        staffRequestedAt: provenance === 'requested' ? f.clock.now() : null,
+        duplicateReservedAt: provenance === 'duplicate' ? f.clock.now() : null,
+        legacyAppReservation: provenance === 'original', createdAt: f.clock.now() });
     },
     advance(milliseconds) { f.clock.advance(milliseconds); },
     async staff() {

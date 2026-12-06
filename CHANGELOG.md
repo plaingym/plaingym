@@ -51,6 +51,14 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   in Stripe for bank debits started meanwhile on invoices already paid or void, which the hourly check doesn't look for
   either. Even then, a repeated Stripe event for a Checkout debit that failed meanwhile can send another failed-payment
   notice, and the dashboard's count of bank payments to check can miss a later debit on an invoice that had one meanwhile.
+- How a refund came about, what Stripe later reported about it and when an invoice was first refunded are now kept on
+  the refund and the invoice, filled by the upgrade from the earlier audit records. They are missing for refunds and
+  Stripe reports recorded while you are rolled back to the previous minor release. Once you upgrade again, staff may not
+  be told when Stripe cancels such a refund, or finds one that billing released as missing. About a refund reported found
+  meanwhile, they can be told a second time, and may not be told if it then fails; one Stripe reported failed meanwhile
+  can still be reported found. A duplicate payment's refund still pending from then counts as a staff refund: check it in
+  Stripe before refunding that payment. A class pack fully refunded meanwhile can still get its credits if that refund
+  then fails.
 
 ## [1.2.0] - 2026-12-05
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { auditEvents, classPackSales, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { classPackSales, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema, moneySchema, refundReleased } from '@plaingym/shared/contracts';
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
@@ -9,7 +9,7 @@ import type { RefundTransition, ProcessorRefundTransition, InvoiceTransitionResu
 import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
 import { accepted, audit, duplicateReservation, effect, missingFailedBeforeFound, missingFound, missingFoundFailed,
-  recorded, result, snapshot, type InvoiceRow, type TransitionEffect } from './store.js';
+  result, snapshot, type InvoiceRow, type TransitionEffect } from './store.js';
 
 export type RefundWarning = {
   event: 'billing.refunds.missing_found' | 'billing.refunds.missing_found_failed';
@@ -41,9 +41,10 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   // verified failure that has already committed is stale: it records nothing.
   if (previous?.status === 'failed' && previous.processorId !== null && previous.processorId === request.processorId
     && request.status === 'succeeded') {
-    if (await recorded(tx, missingFound, previous.id) || await recorded(tx, missingFailedBeforeFound, previous.id)
+    if (previous.missingFoundAt !== null || previous.missingFailedBeforeFoundAt !== null
       || !await releasedAsMissing(tx, context, clock, invoice.id, previous))
       return result('ignored', invoice);
+    await tx.update(refunds).set({ missingFoundAt: clock.now() }).where(eq(refunds.id, previous.id));
     await audit(tx, context, clock, missingFound, 'refund', previous.id,
       { processorId: previous.processorId, amountCents: previous.amountCents, currency: previous.currency });
     await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_found', invoiceId: invoice.id,
@@ -55,8 +56,9 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   // A failure after that success makes the found notice obsolete. The row and the invoice still stay as they are: the
   // first such report is recorded once with a follow-up for staff who may already have acted on the found notice.
   if (previous?.status === 'failed' && previous.processorId !== null && previous.processorId === request.processorId
-    && request.status === 'failed' && await recorded(tx, missingFound, previous.id)) {
-    if (await recorded(tx, missingFoundFailed, previous.id)) return result('ignored', invoice);
+    && request.status === 'failed' && previous.missingFoundAt !== null) {
+    if (previous.missingFoundFailedAt !== null) return result('ignored', invoice);
+    await tx.update(refunds).set({ missingFoundFailedAt: clock.now() }).where(eq(refunds.id, previous.id));
     await audit(tx, context, clock, missingFoundFailed, 'refund', previous.id,
       { processorId: previous.processorId, amountCents: previous.amountCents, currency: previous.currency });
     await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_found_failed', invoiceId: invoice.id,
@@ -70,10 +72,12 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   // the release's own missing notice stay as they are, and staff get no new notice.
   if (verified && previous?.status === 'failed' && previous.processorId !== null && previous.processorId === request.processorId
     && request.status === 'failed') {
-    if (await recorded(tx, missingFailedBeforeFound, previous.id)) return result('ignored', invoice);
-    if (await releasedAsMissing(tx, context, clock, invoice.id, previous))
+    if (previous.missingFailedBeforeFoundAt !== null) return result('ignored', invoice);
+    if (await releasedAsMissing(tx, context, clock, invoice.id, previous)) {
+      await tx.update(refunds).set({ missingFailedBeforeFoundAt: clock.now() }).where(eq(refunds.id, previous.id));
       await audit(tx, context, clock, missingFailedBeforeFound, 'refund', previous.id,
         { processorId: previous.processorId, amountCents: previous.amountCents, currency: previous.currency });
+    }
     return result('ignored', invoice);
   }
   if (previous && !reversed && (previous.status === request.status && (previous.processorId !== null || request.processorId === undefined)
@@ -88,22 +92,25 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   if (!refundReleased(request) && reserved + request.amountCents > payment.amountCents) conflict('Refund exceeds payment');
   const values = { status: request.status, processorId: request.processorId ?? null,
     resolvedAt: request.status === 'pending' ? null : clock.now() };
-  if (previous) await tx.update(refunds).set(values).where(eq(refunds.id, request.refundId));
+  const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;
+  const failure = request.status === 'failed' ? { releasedMissing: missingEffectId !== undefined } : {};
+  if (previous) await tx.update(refunds).set({ ...values, ...failure, ...(reversed ? { reversedAt: clock.now() } : {}) })
+    .where(eq(refunds.id, request.refundId));
   else {
-    const inserted = await tx.insert(refunds).values({ ...values, id: request.refundId, gymId: context.gymId,
+    const tagged = request.tagged && request.status === 'pending';
+    const inserted = await tx.insert(refunds).values({ ...values, ...failure, id: request.refundId, gymId: context.gymId,
       paymentId: request.paymentId, amountCents: request.amountCents, currency: request.currency, createdAt: clock.now(),
-      taggedAt: request.tagged && request.status === 'pending' ? clock.now() : null })
+      taggedAt: tagged ? clock.now() : null,
+      legacyAppReservation: !tagged && request.status === 'pending' && values.processorId === null })
       .onConflictDoNothing().returning();
     if (!inserted.length) conflict('Refund identity already recorded');
   }
-  const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;
-  const recordedRefund = { paymentId: payment.id, amountCents: request.amountCents, currency: request.currency, ...values,
-    ...(request.status === 'failed' ? { releasedMissing: missingEffectId !== undefined } : {}),
+  const recordedRefund = { paymentId: payment.id, amountCents: request.amountCents, currency: request.currency, ...values, ...failure,
     ...(missingEffectId === undefined ? {} : { missingEffectId }) };
   if (!reversed) await audit(tx, context, clock, 'billing.refund.recorded', 'refund', request.refundId, recordedRefund);
   else await audit(tx, context, clock, 'billing.refund.reversed', 'refund', request.refundId, recordedRefund,
     { status: 'succeeded', resolvedAt: previous?.resolvedAt ?? null });
-  // A local reservation or its original audit identifies an app-created refund. External pending rows also have
+  // A local reservation or its provenance fields identify an app-created refund. External pending rows also have
   // a previous row when canceled, so their existence alone must never trigger this notice. A pending row the processor
   // reported missing is released with its own notice and no other.
   if (missingEffectId !== undefined)
@@ -129,7 +136,10 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   for (const row of successful) if (await accepted(tx, row.payment.id)) total += row.refund.amountCents;
   const next = { ...invoice, status: total === 0 ? 'paid' : total >= invoice.amountCents ? 'refunded' : 'partially_refunded' };
   if (next.status !== invoice.status) {
-    await tx.update(invoices).set({ status: next.status }).where(eq(invoices.id, invoice.id));
+    // The earliest refund time bounds the credit reversal lookup, so a later refund from a slower clock moves it back. It
+    // is read before the reversal effect's own time below.
+    const at = clock.now(), first = !reversed && (invoice.firstRefundedAt === null || at < invoice.firstRefundedAt);
+    await tx.update(invoices).set({ status: next.status, ...(first ? { firstRefundedAt: at } : {}) }).where(eq(invoices.id, invoice.id));
     await audit(tx, context, clock, reversed ? 'billing.invoice.refund_reversed' : 'billing.invoice.refunded', 'invoice',
       invoice.id, snapshot(next), snapshot(invoice));
     if (next.status === 'refunded' && (await tx.select({ id: classPackSales.id }).from(classPackSales)
@@ -220,23 +230,13 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
 
 const refundProvenance = 'billing.refund.provenance';
 
-/** Whether the row's failure released it because the processor couldn't find the refund, as recorded: the row's own
- * failure audit, then for an older failure without that flag, its provenance audit. `null` when neither records it. Both
- * reads go through the audits' gym, action and target index. */
+/** Whether the refund's failure released it because the processor couldn't find the refund, as its `released_missing` field
+ * records. `null` for an older failure nothing has recorded yet. */
 export async function knownRefundRelease(tx: Transaction, gymId: string, row: Pick<typeof refunds.$inferSelect, 'id'>):
 Promise<boolean | null> {
-  const events = await tx.select({ after: auditEvents.after }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), inArray(auditEvents.action, ['billing.refund.recorded', 'billing.refund.reversed']),
-      eq(auditEvents.targetId, row.id)))
-    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id));
-  const failure = events.map(event => event.after as { status?: string; releasedMissing?: boolean } | null)
-    .find(after => after?.status === 'failed');
-  if (typeof failure?.releasedMissing === 'boolean') return failure.releasedMissing;
-  const [provenance] = await tx.select({ after: auditEvents.after }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, refundProvenance), eq(auditEvents.targetId, row.id)))
-    .limit(1);
-  const cached = (provenance?.after as { releasedMissing?: boolean } | null)?.releasedMissing;
-  return typeof cached === 'boolean' ? cached : null;
+  const [refund] = await tx.select({ releasedMissing: refunds.releasedMissing }).from(refunds)
+    .where(and(eq(refunds.gymId, gymId), eq(refunds.id, row.id)));
+  return refund?.releasedMissing ?? null;
 }
 
 /** Older failures record a release only in their `refund_missing` staff notice effect: search the invoice's effects for
@@ -282,34 +282,25 @@ export async function provenanceNeeded(tx: Transaction, context: MutationContext
     const current = input.pendingRefunds.find(refund => refund.id === row.processorId);
     return current?.status === 'failed' && sameRefund(current, row, payment, context.gymId);
   });
-  const needed: string[] = [];
-  for (const row of asked) {
-    if (await recorded(tx, missingFound, row.id) || await recorded(tx, missingFailedBeforeFound, row.id)) continue;
-    if (await knownRefundRelease(tx, context.gymId, row) === null) needed.push(row.processorId!);
-  }
-  return needed;
+  return asked.filter(row => row.missingFoundAt === null && row.missingFailedBeforeFoundAt === null && row.releasedMissing === null)
+    .map(row => row.processorId!);
 }
 
 /** Whether the row's failure released it because the processor couldn't find the refund: as recorded, or for an older
- * failure with no record, from a one-time effect search under the invoice lock whose answer is recorded as provenance. */
+ * failure with no record, from a one-time effect search whose answer is recorded as provenance. The caller read the row
+ * under the invoice lock. */
 async function releasedAsMissing(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string,
   row: typeof refunds.$inferSelect): Promise<boolean> {
-  const known = await knownRefundRelease(tx, row.gymId, row);
-  if (known !== null) return known;
+  if (row.releasedMissing !== null) return row.releasedMissing;
   const releasedMissing = await refundEffectSearch(tx, row.gymId, invoiceId, row);
+  await tx.update(refunds).set({ releasedMissing }).where(eq(refunds.id, row.id));
   await audit(tx, context, clock, refundProvenance, 'refund', row.id, { releasedMissing });
   return releasedMissing;
 }
 
+/** Untagged app reservations may already have been linked to a pending processor refund: `legacyAppReservation` tells them
+ * from external refunds first observed pending with a processor ID. */
 async function createdInApp(tx: Transaction, row: typeof refunds.$inferSelect): Promise<boolean> {
-  if (row.processorId === null || row.taggedAt !== null || await recorded(tx, 'billing.refund.requested', row.id)
-    || await duplicateReservation(tx, row)) return true;
-  // Legacy app reservations have no tag, and may already have been linked to a pending processor refund. Their
-  // original audit distinguishes them from external refunds first observed pending with a processor ID.
-  const events = await tx.select({ after: auditEvents.after }).from(auditEvents)
-    .where(and(eq(auditEvents.action, 'billing.refund.recorded'), eq(auditEvents.targetId, row.id)));
-  return events.some(event => {
-    const original = event.after as { status?: string; processorId?: string | null } | null;
-    return original?.status === 'pending' && original.processorId === null;
-  });
+  return row.processorId === null || row.taggedAt !== null || row.staffRequestedAt !== null || row.legacyAppReservation
+    || await duplicateReservation(tx, row);
 }

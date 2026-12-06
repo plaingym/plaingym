@@ -429,10 +429,9 @@ reported missing during a check no longer needs action once the same pass record
 its release as missing (the row `failed` with its `refund_missing` staff notice,
 when an external refund needs its room); one still pending, read uncertainly, or
 failed any other way stays in the report. The check reads the release from the
-refund's failure audit (`releasedMissing`), then its `billing.refund.provenance`
-audit. For an older failure with neither, it first searches the gym's effects for its
-`refund_missing` notice once and records the answer as that provenance audit, with the
-system actor, in a short transaction of its own under the invoice lock
+refund's `released_missing` field. For an older failure where it is still null, it first
+searches the gym's effects for its `refund_missing` notice once and records the answer in
+the field, beside a `billing.refund.provenance` audit with the system actor, in a short transaction of its own under the invoice lock
 (`recordMissingRefundProvenance`), so later passes read it. Enumeration errors fail
 the pass. There is no search-based outcome inference or automatic billing resume.
 Refunds and disputes are recorded by the writer shared with webhook processing

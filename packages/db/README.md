@@ -326,7 +326,7 @@ order as before); a request ID is stored as a `uuid`, so it no longer depends on
 Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing wrote or read them
 when it was added (later migrations below name the ones the app now uses: `stripe_event_recovery` in `0063`,
 `signed_link_sessions` in `0064`, `unsaved_payment_methods` in `0070`, `gym_restores` in `0072`,
-`invoice_payment_intents` in `0075`, and fields in `0071` and `0073`), and every
+`invoice_payment_intents` in `0075`, and fields in `0071`, `0073` and `0076`), and every
 existing row reads as before (each new column null, or false for `refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
 
 * `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
@@ -488,8 +488,8 @@ naming that row in the same gym; the audit rows stay unchanged.
   `billing.invoice.retries_stopped`. Billing now reads an invoice's retry schedule from these fields.
 * `payment_attempts.reserved_mode` and, for a retry, `reserved_job_id` come from `billing.runner.reserved`. Billing now
   reads who charged an attempt from them.
-* `refunds.duplicate_reserved_at` comes from `billing.refund.duplicate_reserved`. New duplicate reservations set it;
-  the app still recognizes them by the audit row.
+* `refunds.duplicate_reserved_at` comes from `billing.refund.duplicate_reserved`. New duplicate reservations set it,
+  and the app recognizes them by it.
 
 Migration `0074_stripe_switch_state.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema change).
 It fills `gym_stripe_states` and `invoice_dispute_records` from the audit rows that held that state before, read as
@@ -517,6 +517,19 @@ first audit on its invoice that names its `after.paymentIntentId`.
 An audit naming no intent or no invoice of its own gym is skipped, running it again changes nothing, and the audit rows
 stay unchanged. The dashboard's bank payment count still reads all four kinds of audit row, and the staff actions on a
 flagged debit the review ones.
+
+Migration `0076_refund_fields.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema change). It fills
+fields still empty from the audit rows naming that refund or invoice in the same gym, which stay unchanged; billing
+now classifies refunds by these fields.
+
+* `refunds.released_missing` is the newest failure audit's `releasedMissing` (`billing.refund.recorded` or
+  `billing.refund.reversed`), else the `billing.refund.provenance` audit's; null when neither has one.
+* `missing_found_at`, `missing_found_failed_at`, `missing_failed_before_found_at`, `reversed_at` and
+  `staff_requested_at` are the times of the first `billing.refund.missing_found`, `missing_found_failed`,
+  `missing_failed_before_found`, `reversed` and `requested` audits.
+* `legacy_app_reservation` is true for an untagged refund with a `billing.refund.recorded` audit that is pending with a
+  null processor ID.
+* `invoices.first_refunded_at` is the time of the first `billing.invoice.refunded` audit.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

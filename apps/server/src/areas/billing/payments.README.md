@@ -164,9 +164,10 @@ key would be new and Stripe would make a second refund; a request beside one ans
 `pending_refund`. The window is checked with the time read under the invoice lock, in
 the transaction that records the send (`billing.refund.sending`, with a `sendId`) before
 Stripe is called; the request records `billing.refund.sent` once Stripe answers or fails.
-Duplicate reservations carry a `billing.refund.duplicate_reserved` audit marker;
+Duplicate reservations have `duplicate_reserved_at` set, and a staff request sets
+`staff_requested_at` beside its `billing.refund.requested` audit;
 a staff reason literally equal to `duplicate_payment` remains an ordinary staff refund.
-Older duplicate rows are recognized by their reason, absence of a staff-request audit,
+Older duplicate rows are recognized by their reason, a null `staff_requested_at`,
 and the payment's `accepted` field being false. Staff leave these rows to the worker
 and answer `pending_refund`, even after the retry window.
 Settlement waits until 23 hours **plus a five-minute clock-skew margin** after creation;

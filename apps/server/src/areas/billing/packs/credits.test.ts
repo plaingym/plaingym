@@ -50,13 +50,21 @@ describe('class pack invoice effects', () => {
   it('suppresses a delayed grant from its durable reversal command without a refund audit snapshot', async () => {
     const f = await fixture();
     await f.transitions.manualPayment(f.context, f.manual);
-    // The invoice audit supplies only the indexed time bound; its human-readable snapshot is not consulted.
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.refunded', targetId: f.invoice.id, after: {}, occurredAt: f.clock.now() });
+    // The invoice's first refund time supplies only the time bound; no audit row is consulted.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ firstRefundedAt: f.clock.now() }).where(eq(invoices.id, f.invoice.id)));
     await seedEffect(db.forGym, f.gymId, { kind: 'reverse_credits', invoiceId: f.invoice.id }, { at: f.clock.now() });
     await f.run('activate_memberships');
     expect(await f.ledger()).toEqual([]);
   });
-  it('bounds reversal commands by the invoice refund audit, including across a long-delayed grant', async () => {
+  it('finds the reversal of a full refund recorded by a slower clock than the first partial refund', async () => {
+    const f = await fixture();
+    await f.transitions.manualPayment(f.context, f.manual);
+    await f.transitions.refund(f.context, f.refund(4000));
+    f.clock.advance(-60_000);
+    await f.transitions.refund(f.context, f.refund(6000));
+    expect(await db.forGym(f.gymId, tx => hasCreditReversal(tx, f.invoice.id))).toBe(true);
+  });
+  it('bounds reversal commands by the invoice\'s first refund, including across a long-delayed grant', async () => {
     const f = await fixture();
     await f.transitions.manualPayment(f.context, f.manual);
     // An older command with the same payload lies outside the invoice's refund history.

@@ -1484,6 +1484,20 @@ describe('one-off collection and payment durability', () => {
     expect(notices).toContainEqual(expect.objectContaining({ notice: 'refund_released' }));
     expect(notices).not.toContainEqual(expect.objectContaining({ notice: 'duplicate_released' }));
   });
+  it('keeps a staff refund named duplicate_payment a staff refund on a payment that was a duplicate', async () => {
+    const f = await fixture(); await f.service.charge(f.context, f.invoice.id);
+    const [payment] = (await f.service.getInvoice(f.gymId, f.invoice.id)).payments;
+    await db.forGym(f.gymId, tx => tx.update(payments).set({ accepted: false }).where(eq(payments.id, payment!.id)));
+    const input = { amountCents: 1000, currency: 'USD', reason: 'duplicate_payment' }, staffRequestedAt = f.clock.now();
+    f.provider.loseNextResponse('refund');
+    await expect(f.service.refund(f.context, payment!.id, input)).rejects.toThrow();
+    const [row] = await refundRows(payment!.id, f);
+    expect(row).toMatchObject({ status: 'pending', staffRequestedAt, duplicateReservedAt: null });
+    // Only the recorded staff request tells this row from an older unmarked duplicate, which staff can't retry.
+    f.clock.advance(1000);
+    expect(await f.service.refund(f.context, payment!.id, input)).toMatchObject({ id: row!.id, status: 'succeeded' });
+    expect(await refundRows(payment!.id, f)).toMatchObject([{ id: row!.id, staffRequestedAt }]);
+  });
   it('waits through the skew margin when the settling process is ahead of a staff sender', async () => {
     const f = await fixture(), { payment, refundId } = await lapsedReservation(f);
     // The worker is two seconds past its cutoff while the staff process is two seconds inside it.

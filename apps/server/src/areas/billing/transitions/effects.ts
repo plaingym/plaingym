@@ -22,8 +22,7 @@ import { createPrivatePackCredits, reinstatePrivateCredits } from '../../private
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
 import { listOpenExhaustions, listUnpublished, markCompleted, markDismissed, markPublished, readEffect, recordExhausted, recordReset,
   recordStaffRetry } from './effect-rows.js';
-import { abandonedAttempt, audit, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot, systemContext as system, terminal,
-  type TransitionEffect } from './store.js';
+import { abandonedAttempt, audit, lockInvoice, snapshot, systemContext as system, terminal, type TransitionEffect } from './store.js';
 
 export const effectJob = 'billing.transitions.effect';
 /** How far back the publisher looks. A publish normally follows its commit at once, or within the hour. */
@@ -224,13 +223,13 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         || work.notice === 'refund_arrived') && work.refundId
         ? (await tx.select().from(refunds).where(eq(refunds.id, work.refundId)))[0] : undefined;
       if (refund && refund.paymentId !== payment?.id) notFound();
-      const missingRefundFound = work.notice === 'refund_missing' && refund && await recorded(tx, missingFound, refund.id);
+      const missingRefundFound = work.notice === 'refund_missing' && refund?.missingFoundAt;
       // Read under the invoice lock, so a failure recorded before this point always retires the found notice.
-      const foundRefundFailed = work.notice === 'refund_found' && refund && await recorded(tx, missingFoundFailed, refund.id);
+      const foundRefundFailed = work.notice === 'refund_found' && refund?.missingFoundFailedAt;
       const refunded = work.notice === 'duplicate_released' && payment
         ? await tx.select({ amountCents: refunds.amountCents }).from(refunds).where(and(eq(refunds.paymentId, payment.id), eq(refunds.status, 'succeeded'))) : [];
       // A refund that failed after it was reported successful gets its own wording.
-      const reversed = refund ? Boolean(await recorded(tx, 'billing.refund.reversed', refund.id)) : false;
+      const reversed = Boolean(refund?.reversedAt);
       const attempt = work.attemptId ? (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.id, work.attemptId)))[0] : undefined;
       // An attempt abandoned before the card was charged never replaces the failure a member must hear about.
       const latestAttempt = (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id))

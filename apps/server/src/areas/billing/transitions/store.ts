@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gte } from 'drizzle-orm';
-import { auditEvents, billingTransitionEffects as effects, invoices, payments, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { and, eq, gte } from 'drizzle-orm';
+import { auditEvents, billingTransitionEffects as effects, invoices, payments, refunds, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { notFound } from '../../../core/interfaces/common.js';
@@ -76,21 +76,19 @@ export async function effect(tx: Transaction, context: MutationContext, clock: C
   id = uuidv7()): Promise<string> {
   return insertEffect(tx, context.gymId, work, clock.now(), id);
 }
-/** Durable reversal command, independent of the human-readable refund audit snapshot. */
+/** Durable reversal command, recorded at or after the invoice's first refund. */
 export async function hasCreditReversal(tx: Transaction, invoiceId: string) {
-  const [refunded] = await tx.select({ at: auditEvents.occurredAt }).from(auditEvents)
-    .where(and(eq(auditEvents.action, 'billing.invoice.refunded'), eq(auditEvents.targetId, invoiceId)))
-    .orderBy(asc(auditEvents.occurredAt)).limit(1);
-  if (!refunded) return false;
+  const [invoice] = await tx.select({ firstRefundedAt: invoices.firstRefundedAt }).from(invoices).where(eq(invoices.id, invoiceId));
+  if (!invoice?.firstRefundedAt) return false;
   const work: TransitionEffect = { kind: 'reverse_credits', invoiceId };
   // The transaction's gym scopes the lookup, as it does the invoice's own rows.
   return (await tx.select({ id: effects.id }).from(effects).where(and(eq(effects.invoiceId, invoiceId), eq(effects.kind, work.kind),
-    eq(effects.work, work), gte(effects.createdAt, refunded.at))).limit(1)).length > 0;
+    eq(effects.work, work), gte(effects.createdAt, invoice.firstRefundedAt))).limit(1)).length > 0;
 }
 /** New duplicate reservations have their own durable marker. Older rows predate it: only the worker can have set
- * this reason without a staff-request audit on a payment explicitly recorded as a duplicate. */
-export async function duplicateReservation(tx: Transaction, row: { id: string; paymentId: string; reason: string | null }) {
-  return Boolean(await recorded(tx, 'billing.refund.duplicate_reserved', row.id))
-    || row.reason === 'duplicate_payment' && !await recorded(tx, 'billing.refund.requested', row.id)
-      && !await accepted(tx, row.paymentId);
+ * this reason without a staff request on a payment explicitly recorded as a duplicate. */
+export async function duplicateReservation(tx: Transaction,
+  row: Pick<typeof refunds.$inferSelect, 'paymentId' | 'reason' | 'duplicateReservedAt' | 'staffRequestedAt'>) {
+  return row.duplicateReservedAt !== null
+    || row.reason === 'duplicate_payment' && row.staffRequestedAt === null && !await accepted(tx, row.paymentId);
 }

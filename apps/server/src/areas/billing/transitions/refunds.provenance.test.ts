@@ -4,7 +4,7 @@ import { beforeAll, expect, inject, it } from 'vitest';
 import { and, asc, count, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Read transaction-local statistics from the disposable test database.
 import { sql } from 'drizzle-orm';
-import { auditEvents, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, invoices, refunds, uuidv7, type Transaction } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- ANALYZE uses the disposable database's admin connection.
 import { openConnection } from '@plaingym/db/client';
 import { databaseUrl, useTestDatabase } from '@plaingym/db/testing/database';
@@ -177,7 +177,7 @@ it('finds a legacy release once, records provenance for older failures, and skip
     { targetType: 'refund', targetId: failedFirst.refundId, after: { releasedMissing: true } },
   ]);
 
-  // Later reports read the markers or the indexed provenance audit instead of scanning effects, and write no audits.
+  // Later reports read the refund's markers or recorded release instead of scanning effects, and write no audits.
   const auditCount = async () => (await db.forGym(gymId, tx => tx.select({ total: count() }).from(auditEvents)))[0]!.total;
   const before = await auditCount();
   expect(await measure(found)).toBeLessThanOrEqual(50);
@@ -235,8 +235,8 @@ it('keeps an older failure\'s provenance when the report then conflicts, so a re
   expect(await events(refundProvenance, legacyId)).toHaveLength(1);
 });
 
-/** An older failed refund on the payment: its failure audit has no `releasedMissing` flag and it has no provenance audit,
- * but its `refund_missing` staff notice shows it was released as missing. */
+/** An older failed refund on the payment: it has no `released_missing` value, as its failure audit had no flag and it has
+ * no provenance audit, but its `refund_missing` staff notice shows it was released as missing. */
 async function legacyRow(invoiceId: string, paymentId: string, processorId: string, amountCents: number) {
   const { gymId, clock } = measured;
   const refundId = uuidv7(), resolvedAt = clock.now();
@@ -298,9 +298,12 @@ it('records no provenance for a pending report on its own older failure or a mis
 
 /** An older failed refund like `legacyRow`'s that an earlier report already marked with this action, before provenance
  * audits existed. */
-async function markedLegacyRow(invoiceId: string, paymentId: string, processorId: string, action: string) {
+async function markedLegacyRow(invoiceId: string, paymentId: string, processorId: string,
+  action: typeof missingFound | typeof missingFailedBeforeFound) {
   const { gymId, clock } = measured;
   const refundId = await legacyRow(invoiceId, paymentId, processorId, 2000);
+  await db.forGym(gymId, tx => tx.update(refunds).set(action === missingFound ? { missingFoundAt: clock.now() }
+    : { missingFailedBeforeFoundAt: clock.now() }).where(eq(refunds.id, refundId)));
   await factory('auditEvents', gymId, { action, targetType: 'refund', targetId: refundId, occurredAt: clock.now(),
     after: { processorId, amountCents: 2000, currency: 'USD' } });
   return refundId;
@@ -427,4 +430,47 @@ it('links the missing notice from the failure audit and records false on ordinar
   expect(reversed?.after).not.toHaveProperty('missingEffectId');
   await apply(report('re_external', 9000, 'succeeded'));
   expect(await events(refundProvenance, external.refundId)).toHaveLength(0);
+});
+
+it('keeps each refund\'s release, markers, reversal and reservation, and the invoice\'s first refund, on their rows', async () => {
+  const f = await fixture(), { apply, clock, report, context } = f;
+  const row = async (id: string) => (await db.forGym(f.gymId, tx => tx.select().from(refunds).where(eq(refunds.id, id))))[0]!;
+  const none = { releasedMissing: null, missingFoundAt: null, missingFoundFailedAt: null, missingFailedBeforeFoundAt: null,
+    reversedAt: null, staffRequestedAt: null, legacyAppReservation: false };
+  const found = report('re_found', 2000, 'pending'), failedFirst = report('re_failed_first', 2000, 'pending');
+  await apply(found); await apply(failedFirst);
+  expect(await row(found.refundId)).toMatchObject(none);
+  clock.advance(1000);
+  const firstRefundedAt = clock.now(), external = report('re_external', 10000);
+  await apply({ ...external, missingRefunds: ['re_found', 're_failed_first'] });
+  expect(await row(found.refundId)).toMatchObject({ ...none, releasedMissing: true });
+  expect(await row(external.refundId)).toMatchObject(none);
+  clock.advance(1000);
+  const missingFoundAt = clock.now();
+  await apply(report('re_found', 2000, 'succeeded'));
+  await apply(report('re_failed_first', 2000, 'failed'));
+  expect(await row(failedFirst.refundId)).toMatchObject({ ...none, releasedMissing: true, missingFailedBeforeFoundAt: missingFoundAt });
+  clock.advance(1000);
+  const missingFoundFailedAt = clock.now();
+  await apply(report('re_found', 2000, 'failed'));
+  await apply(report('re_external', 10000, 'failed'));
+  clock.advance(1000);
+  // Replays change none of the recorded times.
+  for (const id of ['re_found', 're_failed_first']) for (const status of ['succeeded', 'failed'] as const) await apply(report(id, 2000, status));
+  expect(await row(found.refundId)).toMatchObject({ ...none, releasedMissing: true, missingFoundAt, missingFoundFailedAt });
+  expect(await row(failedFirst.refundId)).toMatchObject({ ...none, releasedMissing: true, missingFailedBeforeFoundAt: missingFoundAt });
+  expect(await row(external.refundId)).toMatchObject({ ...none, releasedMissing: false, reversedAt: missingFoundFailedAt });
+
+  // An untagged app reservation keeps its flag once linked to a processor refund; a tagged one needs none.
+  const transitions = createInvoiceTransitions({ scope: db.forGym, clock });
+  const reservation = { invoiceId: found.invoiceId, paymentId: found.paymentId, amountCents: 1000, currency: 'USD', status: 'pending' as const };
+  const untagged = uuidv7(), tagged = uuidv7();
+  await transitions.refund(context, { ...reservation, refundId: untagged });
+  await transitions.refund(context, { ...reservation, refundId: untagged, processorId: 're_untagged' });
+  await transitions.refund(context, { ...reservation, refundId: tagged, tagged: true });
+  expect(await row(untagged)).toMatchObject({ ...none, processorId: 're_untagged', legacyAppReservation: true });
+  expect(await row(tagged)).toMatchObject(none);
+  await apply(report('re_later', 1000));
+  const [invoice] = await db.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, found.invoiceId)));
+  expect(invoice).toMatchObject({ status: 'partially_refunded', firstRefundedAt });
 });

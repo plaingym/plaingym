@@ -307,7 +307,7 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
         // finish, or holds the lock first, and then this request finds the window passed.
         if (provider && pastRefundWindow(current, clock)) paymentConflict('refund_reconciliation', 'The pending refund needs reconciliation');
         if (current.reason === null) {
-          await tx.update(refunds).set({ reason: request.reason }).where(eq(refunds.id, refundId));
+          await tx.update(refunds).set({ reason: request.reason, staffRequestedAt: clock.now() }).where(eq(refunds.id, refundId));
           await catalogAudit(tx, context, clock, 'billing.refund.requested', 'refund', refundId, undefined,
             { paymentId, amountCents: request.amountCents, currency: request.currency });
         }
