@@ -144,7 +144,8 @@ dispute email links to `/admin/billing/invoices/<invoiceId>` on the gym's config
 The `billing.checkout-debits` dashboard count requires `billing.read`. It counts
 each invoice once when a reconciliation finding names a Checkout intent with no
 recorded payment. A processing invoice counts only a finding on its latest
-processing intent, while one with no processing audit counts any finding. An
+processing intent (the last `processing` row in `invoice_payment_intents`, as in the
+hourly sweep), while one with no such row counts any finding. An
 invoice not in processing needs a late processing audit for the same intent that
 the sweep has yet to resolve, except one from Stripe test mode cleared by a switch
 to live, which the sweep no longer reads. The widget is omitted when the count is

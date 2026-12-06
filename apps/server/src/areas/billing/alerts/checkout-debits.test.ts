@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { households, invoices, uuidv7 } from '@plaingym/db';
+import { createAuditCatchup } from '../../../core/audit-catchup.js';
+import { paymentIntentsCatchup } from '../transitions/intents.catchup.js';
 import { createCheckoutDebitReviewProvider } from './checkout-debits.js';
 import { checkoutReviewAction, lateProcessingResolved } from '../runner/reconciliation.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
@@ -141,12 +143,32 @@ describe('Checkout debit dashboard widget', () => {
     expect(await read(f)).toHaveProperty('count', 1);
   });
 
-  it('counts a processing invoice with a finding and no processing audit', async () => {
+  it('counts a flagged debit whose audit repeats a number an older release used', async () => {
+    // In the past, since a catch-up reads audit rows only up to the database's own time.
+    const f = await fixture({ currency: 'USD', now: '2026-03-01T17:00:00Z' });
+    const bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    // The older release numbered two debits that failed; the upgraded one starts again at 1.
+    for (const [paymentIntentId, sequence] of [['pi_older_first', 1], ['pi_older_second', 2]] as const) {
+      await factory('auditEvents', f.gymId, { action: 'billing.invoice.processing', targetType: 'invoice', targetId: bill.id,
+        after: { status: 'processing', paymentIntentId, sequence }, occurredAt: f.clock.now(), createdAt: f.clock.now() });
+      f.clock.advance(60_000);
+    }
+    await f.transitions.paymentProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_flagged' });
+    expect((await f.read()).audits.find(event => (event.after as { paymentIntentId?: string }).paymentIntentId === 'pi_flagged'))
+      .toMatchObject({ after: { sequence: 1 } });
+    await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
+      after: { reason: 'pending', paymentIntentId: 'pi_flagged' }, occurredAt: f.clock.now(), createdAt: f.clock.now() });
+    expect(await read(f)).toHaveProperty('count', 1);
+    await createAuditCatchup({ steps: () => [paymentIntentsCatchup], scope: db.forGym }).run(f.gymId);
+    expect(await read(f)).toHaveProperty('count', 1);
+  });
+
+  it('counts a processing invoice with a finding and no recorded processing debit', async () => {
     const f = await fixture({ currency: 'USD' });
     const bill = await invoice(f);
     await db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'processing' }).where(eq(invoices.id, bill.id)));
     await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
-      after: { reason: 'pending', paymentIntentId: 'pi_without_processing_audit' } });
+      after: { reason: 'pending', paymentIntentId: 'pi_without_processing_row' } });
     expect(await read(f)).toHaveProperty('count', 1);
   });
 

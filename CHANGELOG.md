@@ -49,14 +49,12 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   longer checked with Stripe or listed on the dashboard: look for it in Stripe. A test-mode dispute recorded meanwhile
   can be alerted as a live one when its invoice also has other payments.
 - The bank debits an invoice is or was waiting for are now kept in a table of their own, filled by the upgrade from the
-  earlier audit records. One that starts while you are rolled back to the previous minor release is missing from it once
-  you upgrade again. If one started in Checkout then settles, Stripe's webhook still records it, but the hourly check no
-  longer looks for it. If it fails, its invoice stays processing. If an earlier debit on the same invoice had failed, the
-  hourly check can take that one for the current debit and make the invoice payable again while the new one settles.
-  Before you upgrade again, wait until no invoice paid by bank debit in Checkout meanwhile is still processing, and look
-  in Stripe for bank debits started meanwhile on invoices already paid or void, which the hourly check doesn't look for
-  either. Even then, a repeated Stripe event for a Checkout debit that failed meanwhile can send another failed-payment
-  notice, and the dashboard's count of bank payments to check can miss a later debit on an invoice that had one meanwhile.
+  earlier audit records. Those that start, fail or need checking while you are rolled back to the previous minor release
+  are added in their order within 15 minutes of upgrading again. If you were rolled back for over 20 minutes, that happens
+  before billing's next job runs, the hourly check of unsettled debits included. After a shorter rollback, that check can
+  run first and take an earlier failed debit on the same invoice for the current one, which makes the invoice payable
+  again while the new debit settles. "Stop waiting for this bank debit" on the invoice can do the same, so don't use it
+  in the first 15 minutes after upgrading again.
 - How a refund came about, what Stripe later reported about it and when an invoice was first refunded are now kept on
   the refund and the invoice, filled by the upgrade from the earlier audit records. Refunds and Stripe reports recorded
   while you are rolled back to the previous minor release are caught up within 15 minutes of upgrading again. What

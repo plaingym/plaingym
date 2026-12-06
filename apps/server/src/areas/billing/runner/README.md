@@ -356,6 +356,16 @@ the invoice lock. Future sweeps skip that intent. The sweep also skips recorded
 payments and late rows from cleared Stripe test mode. It continues
 reading processing intents and settled intents with a customer mismatch.
 
+An earlier release writes only the audits. The audit catch-up
+(`areas/health/README.md`) runs before the hourly job when its last run is over 20
+minutes old, and its `payment_intents` step (`transitions/intents.catchup.ts`) adds the
+missing `processing`, `late` and `review` rows and fills in a `late` row's missing
+resolution, under the invoice lock. When it added a `processing` row to an invoice, or
+the invoice's numbers don't run from 1 without a gap or repeat, it then numbers that
+invoice's `processing` rows from 1 by `recorded_at` (rows recorded at the same instant
+keep the order of their numbers), since the two releases can give two debits the same
+`sequence`. The invoice itself doesn't change.
+
 Insufficient funds permits up to three failed bank attempts on the invoice;
 an abandoned attempt, or one cancelled before it was confirmed, doesn't count. An
 unusable account stops automatic retries and another active method can become default.
