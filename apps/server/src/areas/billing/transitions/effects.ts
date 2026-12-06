@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// eslint-disable-next-line database/system-tables -- Match linked IDs in gym-scoped audit JSON and bound reset history by audit time.
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, max, notExists, notInArray, sql, type SQL } from 'drizzle-orm';
-import { auditEvents, billingTransitionEffects as effects, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import { billingTransitionEffects as effects, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
   type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { ExhaustedEffect } from '@plaingym/shared/contracts';
@@ -22,7 +21,8 @@ import { createPackCredits } from '../packs/credits.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
-import { listUnpublished, markCompleted, markPublished, readEffect } from './effect-rows.js';
+import { listOpenExhaustions, listUnpublished, markCompleted, markDismissed, markPublished, readEffect, recordExhausted, recordReset,
+  recordStaffRetry } from './effect-rows.js';
 import { abandonedAttempt, audit, lockInvoice, missingFound, missingFoundFailed, recorded, snapshot, systemContext as system, terminal,
   type TransitionEffect } from './store.js';
 
@@ -32,54 +32,33 @@ export const publishWindowDays = 30;
 export const effectRecoveryDelayMs = 15 * 60_000, effectRecoveryLimit = 5;
 /** Queue attempts for one effect job, whether published or enqueued again by a staff Retry. */
 const effectMaxAttempts = 12;
-export const effectRetried = 'billing.transition.effect.retried';
-export const effectRecoveryExhausted = 'billing.transition.effect.recovery_exhausted';
+/** Staff actions stay audited as history of who did what; nothing reads these records back. */
 export const effectStaffRetried = 'billing.transition.effect.staff_retried';
 export const effectDismissed = 'billing.transition.effect.dismissed';
-function openExhaustions(tx: Transaction, gymId: string, effectId?: string) {
-  const exhausted = tx.select({ id: auditEvents.id, effectId: auditEvents.targetId, at: auditEvents.occurredAt })
-    .from(auditEvents).where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectRecoveryExhausted),
-      effectId ? eq(auditEvents.targetId, effectId) : undefined)).as('exhausted_effect');
-  const forEffect = (action: string, match?: SQL) => tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, action), eq(auditEvents.targetId, exhausted.effectId),
-    match));
-  const completed = tx.select({ id: effects.id }).from(effects).where(and(eq(effects.gymId, gymId), eq(effects.id, exhausted.effectId),
-    isNotNull(effects.completedAt)));
-  return tx.select({ id: exhausted.id, effectId: exhausted.effectId, exhaustedAt: exhausted.at }).from(exhausted).where(and(
-    notExists(completed), notExists(forEffect(effectDismissed)),
-    notExists(forEffect(effectStaffRetried, eq(sql`${auditEvents.after}->>'exhaustedId'`, sql`${exhausted.id}::text`)))))
-    .orderBy(asc(exhausted.at), asc(exhausted.id));
-}
-function recoveryHistory(tx: Transaction, gymId: string, effectId: string) {
-  const lastStaffRetry = tx.select({ at: max(auditEvents.occurredAt) }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectStaffRetried), eq(auditEvents.targetId, effectId)));
-  return tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectRetried), eq(auditEvents.targetId, effectId),
-    gt(auditEvents.occurredAt, sql`coalesce((${lastStaffRetry}), '-infinity'::timestamptz)`))).limit(effectRecoveryLimit);
-}
+/** An open exhaustion: recovery gave up, and no completion, dismissal or staff retry has closed it since. */
+const exhaustedOpen = () => and(isNotNull(effects.exhaustedAt), isNull(effects.completedAt), isNull(effects.dismissedAt));
 /** The Health tile's count: the open exhaustions alone, so the tile stays in error even if the list can't load. */
 export async function countExhaustedEffects(gymId: string, scope: typeof forGym = forGym): Promise<number> {
-  return scope(gymId, async tx => (await openExhaustions(tx, gymId)).length);
+  return scope(gymId, async tx => (await tx.select({ count: count() }).from(effects)
+    .where(and(eq(effects.gymId, gymId), exhaustedOpen())))[0]?.count ?? 0);
 }
-/** Independent of queue retention: Health reads the durable outbox, including arbitrarily old effects. */
+/** Independent of queue retention: Health reads the effect rows, including arbitrarily old effects. */
 export async function listExhaustedEffects(gymId: string, scope: typeof forGym = forGym): Promise<ExhaustedEffect[]> {
   return scope(gymId, async tx => {
-    const exhausted = await openExhaustions(tx, gymId);
+    const exhausted = await listOpenExhaustions(tx, gymId);
     if (!exhausted.length) return [];
-    const created = await tx.select({ id: effects.id, work: effects.work }).from(effects).where(and(eq(effects.gymId, gymId),
-      inArray(effects.id, exhausted.map(row => row.effectId))));
-    const work = new Map(created.map(row => [row.id, row.work as TransitionEffect]));
+    const work = new Map(exhausted.map(row => [row.id, row.work as TransitionEffect]));
     const bills = await tx.select().from(invoices).where(inArray(invoices.id, [...work.values()].map(row => row.invoiceId)));
     const byInvoice = new Map(bills.map(row => [row.id, row]));
     const paymentIds = [...work.values()].flatMap(row => row.kind === 'refund_duplicate' && row.paymentId ? [row.paymentId] : []);
     const paid = paymentIds.length ? await tx.select().from(payments).where(inArray(payments.id, paymentIds)) : [];
     return exhausted.map(row => {
-      const effect = work.get(row.effectId) ?? notFound(), bill = byInvoice.get(effect.invoiceId) ?? notFound();
+      const effect = work.get(row.id) ?? notFound(), bill = byInvoice.get(effect.invoiceId) ?? notFound();
       const payment = paid.find(payment => payment.id === effect.paymentId && payment.invoiceId === bill.id);
       if (effect.kind === 'refund_duplicate' && !payment) notFound();
-      return { effectId: row.effectId, invoiceId: bill.id, number: bill.number, kind: effect.kind,
+      return { effectId: row.id, invoiceId: bill.id, number: bill.number, kind: effect.kind,
         refund: effect.kind === 'refund_duplicate' && payment ? { amountCents: payment.amountCents, currency: payment.currency } : null,
-        exhaustedAt: row.exhaustedAt.toISOString() };
+        exhaustedAt: row.exhaustedAt!.toISOString() };
     });
   });
 }
@@ -104,47 +83,48 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const credits = createPackCredits({ scope, clock, settings: options.settings, promotionNotices: options.promotionNotices });
   const privatePacks = createPrivatePackCredits({ scope, clock, settings: options.settings });
-  /** The effect's work and its invoice locked, then whether it has finished, read under that lock (every writer takes it). */
+  /** The effect's invoice locked, then the effect's state read under that lock (every writer takes it). */
   async function lockedEffect(tx: Transaction, effectId: string) {
     const work = ((await readEffect(tx, effectId)) ?? notFound()).work as TransitionEffect;
     const invoice = await lockInvoice(tx, work.invoiceId);
-    const [row] = await tx.select({ completedAt: effects.completedAt }).from(effects).where(eq(effects.id, effectId));
-    return { work, invoice, completed: Boolean(row?.completedAt), dismissed: Boolean(await recorded(tx, effectDismissed, effectId)) };
-  }
-  async function effectState(tx: Transaction, gymId: string, effectId: string) {
-    const { work, completed, dismissed } = await lockedEffect(tx, effectId);
-    const [exhausted] = await openExhaustions(tx, gymId, effectId).limit(1);
-    return { work, completed, dismissed, exhausted };
+    const row = (await readEffect(tx, effectId)) ?? notFound();
+    const completed = row.completedAt !== null, dismissed = row.dismissedAt !== null;
+    return { work, invoice, completed, dismissed, resets: row.recoveryResets, staffRetried: row.staffRetriedAt !== null,
+      // A completed or dismissed effect has no open exhaustion, whatever its column still holds.
+      exhaustedAt: completed || dismissed ? null : row.exhaustedAt };
   }
   async function retryEffect(context: MutationContext, effectId: string) {
     const recovery = options.recovery;
     if (!recovery) conflict('Effect recovery is unavailable');
     const gym = await options.settings.get(context.gymId);
     return withJobTransaction(scope, context.gymId, async transaction => {
-      const { tx } = transaction, state = await effectState(tx, context.gymId, effectId);
+      const { tx } = transaction, state = await lockedEffect(tx, effectId);
       if (state.completed || state.dismissed) conflict('Effect is completed or dismissed');
-      if (!state.exhausted) {
-        if (await recorded(tx, effectStaffRetried, effectId)) return { changed: false };
+      if (!state.exhaustedAt) {
+        if (state.staffRetried) return { changed: false };
         conflict('Effect has not exhausted recovery');
       }
       const [failed] = await recovery.failedJobs(effectJob, [effectId], { gymId: context.gymId }, transaction);
       if (!failed || !await recovery.retryFailed(failed.jobId, { gymId: context.gymId, runAt: clock.now() }, transaction))
         await options.jobs.enqueue(effectJob, { effectId }, { gymId: context.gymId, timezone: gym.timezone,
         idempotencyKey: effectId, runAt: clock.now(), maxAttempts: effectMaxAttempts }, transaction);
-      await audit(tx, context, clock, effectStaffRetried, 'invoice_effect', effectId,
-        { invoiceId: state.work.invoiceId, kind: state.work.kind, exhaustedId: state.exhausted.id });
+      await recordStaffRetry(tx, effectId, clock.now());
+      // History only: the exhaustion this retry closed and the automatic resets it had used.
+      await audit(tx, context, clock, effectStaffRetried, 'invoice_effect', effectId, { invoiceId: state.work.invoiceId,
+        kind: state.work.kind, exhaustedAt: state.exhaustedAt.toISOString(), resets: state.resets });
       return { changed: true };
     });
   }
   async function dismissEffect(context: MutationContext, effectId: string) {
     const recovery = options.recovery;
     return withJobTransaction(scope, context.gymId, async transaction => {
-      const { tx } = transaction, state = await effectState(tx, context.gymId, effectId);
-      if (state.completed || state.dismissed || !state.exhausted) conflict('Effect is no longer exhausted');
+      const { tx } = transaction, state = await lockedEffect(tx, effectId);
+      if (state.completed || state.dismissed || !state.exhaustedAt) conflict('Effect is no longer exhausted');
       if (recovery?.acknowledgeFailed) {
         const [failed] = await recovery.failedJobs(effectJob, [effectId], { gymId: context.gymId }, transaction);
         if (failed) await recovery.acknowledgeFailed(failed.jobId, { gymId: context.gymId, at: clock.now() }, transaction);
       }
+      await markDismissed(tx, effectId, clock.now());
       await audit(tx, context, clock, effectDismissed, 'invoice_effect', effectId,
         { invoiceId: state.work.invoiceId, kind: state.work.kind, reason: 'handled_by_hand' });
       return { changed: true };
@@ -195,44 +175,31 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
     if (!recovery) return { recovered, exhausted };
     let cursor: string | undefined;
     for (;;) {
-      // Published, unfinished effects of any age, by ID on their partial index; the dismissal lookup uses the audit
-      // (gym_id, action, target_id) index.
-      const rows = await scope(gymId, tx => {
-        const dismissed = tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-          eq(auditEvents.gymId, gymId), eq(auditEvents.action, effectDismissed), eq(auditEvents.targetId, effects.id)));
-        const open = openExhaustions(tx, gymId).as('open_exhaustions');
-        return tx.select({ id: effects.id, effectId: effects.id })
-          .from(effects).where(and(eq(effects.gymId, gymId), cursor ? gt(effects.id, cursor) : undefined,
-            isNotNull(effects.publishedAt), isNull(effects.completedAt), isNull(effects.dismissedAt), notExists(dismissed),
-            notInArray(effects.id, tx.select({ effectId: open.effectId }).from(open))))
-          .orderBy(asc(effects.id)).limit(100);
-      });
+      // Published, unfinished effects of any age without an open exhaustion, by ID on their partial index.
+      const rows = await scope(gymId, tx => tx.select({ id: effects.id, resets: effects.recoveryResets })
+        .from(effects).where(and(eq(effects.gymId, gymId), cursor ? gt(effects.id, cursor) : undefined,
+          isNotNull(effects.publishedAt), isNull(effects.completedAt), isNull(effects.dismissedAt), isNull(effects.exhaustedAt)))
+        .orderBy(asc(effects.id)).limit(100));
       if (!rows.length) break;
-      for (const job of await recovery.failedJobs(effectJob, rows.map(row => row.effectId), { gymId })) {
+      const resets = new Map(rows.map(row => [row.id, row.resets]));
+      for (const job of await recovery.failedJobs(effectJob, rows.map(row => row.id), { gymId })) {
         const effectId = job.idempotencyKey;
         try {
-          // A spent budget can be exhausted immediately. Check it without locking the invoice while backoff is active.
-          if (clock.now().getTime() - job.failedAt.getTime() < effectRecoveryDelayMs) {
-            const history = await scope(gymId, tx => recoveryHistory(tx, gymId, effectId));
-            if (history.length < effectRecoveryLimit) continue;
-          }
+          // A spent budget can be exhausted immediately. Check it without locking the invoice while backoff is active;
+          // the transaction below rereads the count under the lock.
+          if (clock.now().getTime() - job.failedAt.getTime() < effectRecoveryDelayMs
+            && (resets.get(effectId) ?? 0) < effectRecoveryLimit) continue;
           const outcome = await withJobTransaction(scope, gymId, async transaction => {
-            const { tx } = transaction, state = await effectState(tx, gymId, effectId);
-            if (state.completed || state.dismissed || state.exhausted) return 'none';
+            const { tx } = transaction, state = await lockedEffect(tx, effectId);
+            if (state.completed || state.dismissed || state.exhaustedAt) return 'none';
             const [current] = await recovery.failedJobs(effectJob, [effectId], { gymId }, transaction);
             if (!current) return 'none';
-            const { work } = state;
-            const history = await recoveryHistory(tx, gymId, effectId);
-            if (history.length >= effectRecoveryLimit) {
-              await audit(tx, system(gymId), clock, effectRecoveryExhausted, 'invoice_effect', effectId,
-                { invoiceId: work.invoiceId, kind: work.kind, jobId: current.jobId, resets: history.length });
-              return 'exhausted';
-            }
-            const now = clock.now(), delayMs = effectRecoveryDelayMs * 2 ** history.length;
+            const now = clock.now();
+            if (state.resets >= effectRecoveryLimit) return await recordExhausted(tx, effectId, now) ? 'exhausted' : 'none';
+            const delayMs = effectRecoveryDelayMs * 2 ** state.resets;
             if (now.getTime() - current.failedAt.getTime() < delayMs) return 'none';
             if (!await recovery.retryFailed(current.jobId, { gymId, runAt: now }, transaction)) return 'none';
-            await audit(tx, system(gymId), clock, effectRetried, 'invoice_effect', effectId,
-              { invoiceId: work.invoiceId, jobId: current.jobId, delayMs });
+            await recordReset(tx, effectId);
             return 'recovered';
           });
           if (outcome === 'exhausted') exhausted++;

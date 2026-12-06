@@ -40,8 +40,9 @@ already has), dropped sooner when a backup or prune finishes or the destination 
 the backup runs change; pruning always reads the bucket itself.
 
 The Invoice effects tile (`invoice_effects`) stays in error while any invoice
-effect has exhausted automatic recovery. It reads durable audits rather than
-failed jobs, so queue retention cannot clear this warning. The list is oldest
+effect has exhausted automatic recovery. It reads the durable effect rows
+(`exhausted_at` set, neither completed nor dismissed) rather than failed jobs, so
+queue retention cannot clear this warning. The list is oldest
 exhaustion first and links each invoice, naming its effect kind, exhaustion time
 and duplicate-refund amount. `GET /api/health/effect-failures` reads the list;
 `POST /api/health/effect-failures/retry` and `.../dismiss` take `{ effectId }`.
@@ -52,7 +53,8 @@ return uncached responses. The runtime supplies the billing effects service with
 Both actions ask for confirmation. Retry names the effect's consequence and how
 long ago recovery was exhausted, including the amount for a duplicate card
 refund. It resets a retained failed job or queues a missing one under its original
-key, atomically with its staff audit under the invoice lock. An already queued
+key, atomically with the effect's recovery state and its staff audit under the
+invoice lock. An already queued
 retry does nothing; completed or dismissed effects return conflict. Retry starts
 a fresh five-reset automatic recovery budget, and a new exhaustion lists again.
 Dismiss records handled by hand, removes the effect from the list and stops its

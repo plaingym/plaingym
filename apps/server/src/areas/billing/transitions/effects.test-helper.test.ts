@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
+import { effectRecoveryDelayMs } from './effects.js';
 import { readEffectEvents, readEffects, readEffectWork, seedEffect, seedEffectEvent, seedEffects, type EffectRecord } from './effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
@@ -66,10 +67,14 @@ it('reads each state an effect moves through, and never another gym\'s events fo
   await seedEffectEvent(db.forGym, a.gymId, id, 'staff_retried', { at: at(6), after: { exhaustedId } });
   await seedEffectEvent(db.forGym, a.gymId, id, 'retried', { at: at(7), after: { delayMs: 7 } });
   expect(await read()).toMatchObject({ resets: 1, exhaustedAt: null, staffRetriedAt: at(6) });
+  // Resets keep their order and backoff within each budget, not their time; the effect has no job yet.
+  const reset = (delayMs: number) => [null, { invoiceId: a.first, jobId: null, delayMs }];
   expect((await readEffectEvents(db.forGym, a.gymId, 'retried', id)).map(event => [event.at, event.after]))
-    .toEqual([[at(2), { delayMs: 2 }], [at(3), { delayMs: 3 }], [at(7), { delayMs: 7 }]]);
+    .toEqual([reset(effectRecoveryDelayMs), reset(effectRecoveryDelayMs * 2), reset(effectRecoveryDelayMs)]);
   expect(await readEffectEvents(db.forGym, a.gymId, 'staff_retried')).toMatchObject([{ effectId: id, actorKind: 'system',
-    after: { exhaustedId } }]);
+    after: { exhaustedId, exhaustedAt: at(4).toISOString(), resets: 2 } }]);
+  expect(await readEffectEvents(db.forGym, a.gymId, 'recovery_exhausted', id)).toMatchObject([{ effectId: id, at: at(4),
+    after: { invoiceId: a.first, kind: 'receipt', jobId: null, resets: 2 } }]);
   expect(await readEffectEvents(db.forGym, b.gymId, 'retried', id)).toEqual([]);
 
   await seedEffectEvent(db.forGym, a.gymId, id, 'completed', { at: at(8) });

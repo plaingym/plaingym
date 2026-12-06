@@ -235,12 +235,13 @@ once), count a reset, open an exhaustion, close it by a staff retry (which resta
 reset count), list open exhaustions and find an invoice's effect by its exact
 instruction. The table and `payments.accepted` were first filled from the
 `billing.transition.effect.*` and payment audit records by their migration, and a later
-migration copied the effects recorded only as audit records in between
-(`packages/db/README.md`). Older audit records stay as history; nothing reads their
-`created`, `published` or `completed` actions. Recovery resets, exhaustions, staff
-retries and dismissals are still recorded and read as audit records, keyed by the
-effect ID, and payment acceptance is still read from the payment audit. Audit retention
-must preserve those records, and the refund audits that credit reversal and refund
+migration copied the effects recorded only as audit records in between, and a third
+recomputed their recovery and dismissal state from the audit records
+(`packages/db/README.md`). Older audit records stay as history: no server code reads a
+`billing.transition.effect.*` audit action, which `effects.audit-reads.test.ts` checks.
+Staff Retry and Dismiss still write their audit record as history of the staff action.
+Payment acceptance is still read from the payment audit. Audit retention must preserve
+those payment records, and the refund audits that credit reversal and refund
 provenance read.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
@@ -264,17 +265,17 @@ twelve attempts is reset in place, preserving its ID, payload and idempotency ke
 recovery never enqueues a second effect job. Recovery waits 15 minutes after the
 first failure, then 30, 60, 120 and 240 minutes after subsequent exhausted batches.
 Within the first 15 minutes the sweep skips the invoice lock and job reread if
-the effect still has resets left. The reset count survives process restarts in
-`billing.transition.effect.retried` audits. After five resets, recovery records
-`billing.transition.effect.recovery_exhausted` once per recovery budget. Health's
-Invoice effects tile and list read this durable audit, so they remain in error
-even after queue retention removes the failed job after 90 days. The sweep pages
-through published, uncompleted effects by ID on the table's partial index, and
-excludes dismissed and currently recovery-exhausted effects using correlated lookups on
-the `(gym_id, action, target_id)` audit index, so later sweeps do not lock an exhausted
-effect's invoice again. A per-effect error is logged safely and does not stop the
-remaining recoveries. Recovery rechecks the failed job under the invoice lock;
-the reset and its retry audit commit in one caller-owned job transaction. The
+the effect still has resets left. The reset count survives process restarts in the
+effect's `recovery_resets`. After five resets, recovery sets the effect's
+`exhausted_at` once per recovery budget. Health's Invoice effects tile and list read
+the effects with `exhausted_at` set that are neither completed nor dismissed, oldest
+exhaustion first, so they remain in error even after queue retention removes the
+failed job after 90 days. The sweep pages through published, uncompleted,
+undismissed effects without an open exhaustion by ID on the table's partial index, so
+later sweeps do not lock an exhausted effect's invoice again. A per-effect error is
+logged safely and does not stop the remaining recoveries. Recovery rechecks the
+failed job and the effect's state under the invoice lock; the job reset and the
+effect's reset count commit in one caller-owned job transaction. The
 handler checks completion and dismissal after taking that same invoice lock, and sets
 the effect's `completed_at` under it once the work has run.
 Recovered retry work
@@ -283,15 +284,16 @@ Settlement or publication failure does not stop this recovery pass.
 
 Owners and admins can Retry or Dismiss any exhausted effect from Health, however
 old it is. Retry uses that invoice lock and transaction to reset a retained failed
-job or enqueue a missing job under the original effect key, and writes
-`billing.transition.effect.staff_retried` with the staff actor and the ID of the
-exhaustion it closes. A concurrent Retry while already queued does nothing.
-Completed and dismissed effects refuse Retry.
-Each staff retry starts a fresh five-reset automatic recovery budget. Recovery
-counts reset audits whose occurrence time follows the staff retry. The list shows
-the effect again only after a new exhaustion. Dismiss writes
-`billing.transition.effect.dismissed` (handled by hand) with the staff actor
-and acknowledges the effect's retained failed job in the same transaction. The
+job or enqueue a missing job under the original effect key, clears the effect's
+`exhausted_at`, zeroes `recovery_resets` and sets `staff_retried_at`. It writes
+`billing.transition.effect.staff_retried` with the staff actor, the exhaustion's
+time and the resets it had used, as history. A concurrent Retry while already queued
+does nothing. Completed and dismissed effects refuse Retry.
+Each staff retry starts a fresh five-reset automatic recovery budget. The list shows
+the effect again only after a new exhaustion. Dismiss sets the effect's
+`dismissed_at`, writes `billing.transition.effect.dismissed` (handled by hand) with
+the staff actor as history, and acknowledges the effect's retained failed job in the
+same transaction. The
 failed-jobs tile stops counting the job, and retention deletes it on its usual
 schedule. A job whose effect was dismissed by a release that did not yet
 acknowledge jobs on Dismiss stays counted until retention deletes it or an owner

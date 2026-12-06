@@ -31,7 +31,8 @@ export function useExhaustedFixture() {
       const queued = await queue.enqueue(effectJob, { effectId: id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
       // Represent a retained job that has used up all its queue attempts, without spending twelve attempts in every route test.
       await db.forGym(f.gymId, tx => tx.update(jobs).set({ status: 'failed', attempts: 1, runAt: f.clock.now() }).where(eq(jobs.id, queued.jobId)));
-      if (exhausted) await event('recovery_exhausted', id, { ...work, resets: 5, jobId: queued.jobId });
+      // The open exhaustion is the effect row's state; its budget's resets aren't needed to list or retry it.
+      if (exhausted) await event('recovery_exhausted', id);
       return id;
     };
     const rows = () => db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, effectJob)));

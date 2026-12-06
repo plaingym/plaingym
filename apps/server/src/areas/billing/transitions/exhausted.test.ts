@@ -61,7 +61,7 @@ it('starts a new five-reset budget after each staff retry, then lists a new exha
   await f.effects.retryEffect(f.context, id); f.options.notifications.receipt.mockResolvedValue(); await f.drain();
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
 });
-it('closes the referenced exhaustion and counts resets even when the audit IDs sort out of order', async () => {
+it('closes the open exhaustion and counts resets from the staff retry, whatever order event IDs sort in', async () => {
   const f = await fixture(), id = await f.create('receipt', {}, false);
   const exhaustedId = uuidv7(4_000_000_000_000);
   for (let n = 0; n < effectRecoveryLimit; n++)
@@ -69,11 +69,11 @@ it('closes the referenced exhaustion and counts resets even when the audit IDs s
   await seedEffectEvent(db.forGym, f.gymId, id, 'recovery_exhausted', { id: exhaustedId, at: f.clock.now() });
   expect(await countExhaustedEffects(f.gymId, db.forGym)).toBe(1);
 
+  const exhaustedAt = f.clock.now();
   f.clock.advance(1);
   expect(await f.effects.retryEffect(f.context, id)).toEqual({ changed: true });
   const [staffRetry] = await f.events('staff_retried', id);
-  expect(staffRetry!.id < exhaustedId).toBe(true);
-  expect(staffRetry!.after).toMatchObject({ exhaustedId });
+  expect(staffRetry!.after).toMatchObject({ exhaustedAt: exhaustedAt.toISOString(), resets: effectRecoveryLimit });
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
   expect(await countExhaustedEffects(f.gymId, db.forGym)).toBe(0);
   expect(await f.effects.retryEffect(f.context, id)).toEqual({ changed: false });

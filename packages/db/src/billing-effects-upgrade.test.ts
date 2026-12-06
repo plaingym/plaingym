@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { asc } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { and, asc, isNotNull, isNull, type SQL } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { openConnection } from './client.js';
 import { uuidv7 } from './id.js';
@@ -10,6 +11,8 @@ import { useUpgradeTestDatabase } from './testing/database-upgrade.js';
 const database = useUpgradeTestDatabase('0056_private_credit_booking_grant', { applySecurity: true });
 /** An install at the table's own migration, whose app still recorded follow-ups only as audit rows. */
 const atTable = useUpgradeTestDatabase('0057_billing_transition_effects', { applySecurity: true });
+/** An install whose app recorded follow-ups in the table, but their recovery and dismissal only as audit rows. */
+const beforeRecovery = useUpgradeTestDatabase('0067_billing_transition_effects_resync', { applySecurity: true });
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 12, minute));
 const effect = 'billing.transition.effect.';
 
@@ -138,6 +141,7 @@ it('copies the follow-ups recorded only as audit rows after the table was added,
       ${JSON.stringify(work('dunning'))}::jsonb)`;
     await audit(gymId, 'created', ids.backfilled, work('receipt'), 1);
     for (const minute of [2, 3]) await audit(gymId, 'published', ids.backfilled, { invoiceId }, minute);
+    for (let reset = 0; reset < 5; reset++) await audit(gymId, 'retried', ids.backfilled, { invoiceId }, 3);
     await audit(gymId, 'recovery_exhausted', ids.backfilled, { invoiceId, kind: 'receipt' }, 4);
     await audit(gymId, 'created', ids.publishedLater, work('dunning'), 1);
     await audit(gymId, 'published', ids.publishedLater, { invoiceId }, 10);
@@ -173,20 +177,101 @@ it('copies the follow-ups recorded only as audit rows after the table was added,
   ]);
   expect(await atTable.forGym(otherGymId, tx => tx.select().from(billingTransitionEffects))).toEqual([]);
 
-  // Forget the newest applied migration, this one, so the migrator runs it a second time.
+  // Forget this migration and the recovery re-sync after it, so the migrator runs both a second time.
+  expect(await runAgainFrom(atTable.maintenanceUrl, 'billing_transition_effects_resync')).toBe(2);
+  expect(await read()).toEqual(rows);
+});
+
+it('re-syncs recovery and dismissal recorded only as audit rows after the table was added, and running it again changes nothing', async () => {
+  const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), invoiceId = uuidv7();
+  const ids = { reset: uuidv7(), exhausted: uuidv7(), staffRetried: uuidv7(), dismissed: uuidv7(), untouched: uuidv7() };
+  const maintenance = openConnection(beforeRecovery.maintenanceUrl, 1);
+  const audit = async (gym: string, action: string, targetId: string, after: unknown, minute: number, id = uuidv7()) => {
+    await maintenance.sql`insert into audit_events (id, gym_id, actor_kind, action, target_type, target_id, after, occurred_at)
+      values (${id}, ${gym}, 'system', ${effect + action}, 'invoice_effect', ${targetId}, ${JSON.stringify(after)}::jsonb,
+      ${at(minute).toISOString()}::timestamptz)`;
+    return id;
+  };
+  /** A published effect as the table's migration copied it, with the recovery state its audit rows held then. */
+  const copied = async (id: string, kind: string, state: { resets?: number; exhaustedAt?: number } = {}) => {
+    await maintenance.sql`insert into billing_transition_effects (id, gym_id, created_at, invoice_id, kind, work, published_at,
+      exhausted_at, recovery_resets) values (${id}, ${gymId}, ${at(0).toISOString()}::timestamptz, ${invoiceId}, ${kind},
+      ${JSON.stringify({ kind, invoiceId })}::jsonb, ${at(1).toISOString()}::timestamptz,
+      ${state.exhaustedAt === undefined ? null : at(state.exhaustedAt).toISOString()}::timestamptz, ${state.resets ?? 0})`;
+    for (let reset = 0; reset < (state.resets ?? 0); reset++) await audit(gymId, 'retried', id, { invoiceId }, 2);
+    return state.exhaustedAt === undefined ? undefined : audit(gymId, 'recovery_exhausted', id, { invoiceId, kind }, state.exhaustedAt);
+  };
+  try {
+    for (const id of [gymId, otherGymId]) await maintenance.sql`insert into gyms (id, name, slug, currency) values (${id}, 'Gym', ${id}, 'USD')`;
+    await maintenance.sql`insert into households (id, gym_id, name) values (${householdId}, ${gymId}, 'Family')`;
+    await maintenance.sql`insert into invoices (id, gym_id, household_id, kind, status, number, due_on, amount_cents, currency)
+      values (${invoiceId}, ${gymId}, ${householdId}, 'one_off', 'paid', 1, '2026-11-01', 5000, 'USD')`;
+    await copied(ids.reset, 'receipt', { resets: 1 });
+    await copied(ids.exhausted, 'dunning', { resets: 4 });
+    const closed = await copied(ids.staffRetried, 'staff_notice', { resets: 5, exhaustedAt: 5 });
+    await copied(ids.dismissed, 'retry', { resets: 5, exhaustedAt: 5 });
+    await copied(ids.untouched, 'reverse_credits');
+    // Recorded only as audit rows after the table's migration ran: a reset, an exhaustion, a staff retry (with a reset
+    // after it) and a dismissal.
+    await audit(gymId, 'retried', ids.reset, { invoiceId, delayMs: 1_800_000 }, 20);
+    await audit(gymId, 'retried', ids.exhausted, { invoiceId }, 20);
+    await audit(gymId, 'recovery_exhausted', ids.exhausted, { invoiceId, kind: 'dunning', resets: 5 }, 30);
+    await audit(gymId, 'staff_retried', ids.staffRetried, { invoiceId, kind: 'staff_notice', exhaustedId: closed }, 40);
+    await audit(gymId, 'retried', ids.staffRetried, { invoiceId }, 41);
+    await audit(gymId, 'dismissed', ids.dismissed, { invoiceId, kind: 'retry', reason: 'handled_by_hand' }, 50);
+    // Another gym's audit rows naming these effects change nothing.
+    await audit(otherGymId, 'dismissed', ids.untouched, { invoiceId }, 60);
+    await audit(otherGymId, 'recovery_exhausted', ids.reset, { invoiceId }, 60);
+  } finally { await maintenance.close(); }
+
+  await migrateDatabase(beforeRecovery.maintenanceUrl);
+
+  const effects = billingTransitionEffects;
+  const read = () => beforeRecovery.forGym(gymId, tx => tx.select({ id: effects.id, dismissedAt: effects.dismissedAt,
+    staffRetriedAt: effects.staffRetriedAt, exhaustedAt: effects.exhaustedAt, recoveryResets: effects.recoveryResets })
+    .from(effects).orderBy(asc(effects.id)));
+  const blank = { dismissedAt: null, staffRetriedAt: null, exhaustedAt: null, recoveryResets: 0 };
+  const rows = await read();
+  const byName = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, rows.find(row => row.id === id)]));
+  expect(rows).toHaveLength(5);
+  expect(byName).toEqual({
+    reset: { ...blank, id: ids.reset, recoveryResets: 2 },
+    exhausted: { ...blank, id: ids.exhausted, exhaustedAt: at(30), recoveryResets: 5 },
+    staffRetried: { ...blank, id: ids.staffRetried, staffRetriedAt: at(40), recoveryResets: 1 },
+    dismissed: { ...blank, id: ids.dismissed, dismissedAt: at(50), exhaustedAt: at(5), recoveryResets: 5 },
+    untouched: { ...blank, id: ids.untouched },
+  });
+  // Health lists the open exhaustion alone; recovery goes on with the published, unfinished effects without one.
+  const unfinished = and(isNull(effects.completedAt), isNull(effects.dismissedAt));
+  const select = (where: SQL | undefined) => beforeRecovery.forGym(gymId, tx => tx.select({ id: effects.id }).from(effects)
+    .where(where)).then(found => found.map(row => row.id).sort());
+  expect(await select(and(isNotNull(effects.exhaustedAt), unfinished))).toEqual([ids.exhausted]);
+  expect(await select(and(isNotNull(effects.publishedAt), isNull(effects.exhaustedAt), unfinished)))
+    .toEqual([ids.reset, ids.staffRetried, ids.untouched].sort());
+
+  expect(await runAgainFrom(beforeRecovery.maintenanceUrl, 'billing_transition_effects_recovery_resync')).toBe(1);
+  expect(await read()).toEqual(rows);
+});
+
+/**
+ * Forgets the applied migrations from the one whose tag ends with `name` onward, runs the migrator again and checks it
+ * applied the same migrations; returns how many ran a second time.
+ */
+async function runAgainFrom(url: string, name: string) {
+  const journal = JSON.parse(readFileSync(new URL('./migrations/meta/_journal.json', import.meta.url), 'utf8')) as
+    { entries: { tag: string; when: number }[] };
+  const from = journal.entries.find(entry => entry.tag.endsWith(`_${name}`))!.when;
   const applied = async () => {
-    const connection = openConnection(atTable.maintenanceUrl, 1);
+    const connection = openConnection(url, 1);
     try { return Array.from(await connection.sql`select hash, created_at from drizzle.__drizzle_migrations order by created_at`); }
     finally { await connection.close(); }
   };
   const before = await applied();
-  const again = openConnection(atTable.maintenanceUrl, 1);
-  try {
-    await again.sql`delete from drizzle.__drizzle_migrations
-      where created_at = (select max(created_at) from drizzle.__drizzle_migrations)`;
-  } finally { await again.close(); }
-  expect(await applied()).toHaveLength(before.length - 1);
-  await migrateDatabase(atTable.maintenanceUrl);
+  const connection = openConnection(url, 1);
+  try { await connection.sql`delete from drizzle.__drizzle_migrations where created_at >= ${from}`; }
+  finally { await connection.close(); }
+  const forgotten = before.length - (await applied()).length;
+  await migrateDatabase(url);
   expect(await applied()).toEqual(before);
-  expect(await read()).toEqual(rows);
-});
+  return forgotten;
+}

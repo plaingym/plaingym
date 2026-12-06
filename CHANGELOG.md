@@ -11,6 +11,12 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 - Billing now records its follow-up work in a table of its own. Rolling back to the previous minor release after this
   upgrade can lose the billing follow-ups recorded since the upgrade and not yet run: receipts, membership activations,
   failed-payment notices, payment retries, duplicate-payment refunds and staff notices.
+- Billing also keeps each follow-up's automatic recovery, its exhaustion, staff retries and dismissals in that table. A
+  rollback to the previous minor release also loses the recovery state recorded since the upgrade: Health stops listing
+  follow-ups whose recovery was exhausted since then and can list again one that a staff Retry closed since then, and
+  automatic recovery forgets the resets it counted since the upgrade. Dismissals are kept while rolled back. Once you
+  upgrade again, the exhaustions, staff retries and dismissals recorded while rolled back are not in the table:
+  automatic recovery can run again a follow-up that staff dismissed as handled by hand meanwhile.
 
 ## [1.2.0] - 2026-12-05
 

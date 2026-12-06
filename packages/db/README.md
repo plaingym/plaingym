@@ -444,6 +444,13 @@ per effect, invoice in the same gym, one of the seven kinds), and sets each row'
 from its first `published` and `completed` audit in the same gym where the row has none. A row already in the table
 keeps its values, and running it again changes nothing. Recovery and dismissal columns are left as they are.
 
+Migration `0068_billing_transition_effects_recovery_resync.sql` is reviewed data SQL (`drizzle-kit generate --custom`;
+no schema change). From this release the app keeps each follow-up's recovery and dismissal state in
+`billing_transition_effects` alone, so it recomputes every row's `dismissed_at`, `staff_retried_at`, `exhausted_at` and
+`recovery_resets` from its audit rows in the same gym by `0057`'s rules, overwriting what `0057` copied: the audit rows
+recorded since then are the newer state. It writes only rows whose values change, and running it again changes nothing.
+Staff retries and dismissals still write their audit rows afterwards, as history nothing reads.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
