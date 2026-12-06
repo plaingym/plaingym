@@ -2,26 +2,34 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "version": 1,
   "id": "muay-thai",
-  "summary": "Muay Thai programs and class tags without a prescribed ranking system.",
+  "summary": "An adult and a kids Muay Thai program and class tags, without a prescribed ranking system.",
   "name": "Muay Thai",
   "translations": {
     "pt-BR": {
       "name": "Muay Thai",
-      "summary": "Programas de muay thai e etiquetas de aula, sem um sistema de graduação definido."
+      "summary": "Um programa de muay thai adulto e um infantil e etiquetas de aula, sem um sistema de graduação definido."
     }
   },
   "rankSystems": [],
   "programs": [
     {
-      "id": "muay-thai-fundamentals",
-      "name": "Muay Thai Fundamentals"
+      "id": "muay-thai",
+      "name": "Muay Thai"
     },
     {
-      "id": "muay-thai-all-levels",
-      "name": "Muay Thai All Levels"
+      "id": "muay-thai-kids",
+      "name": "Kids Muay Thai"
     }
   ],
   "classTags": [
+    {
+      "id": "fundamentals",
+      "name": "Fundamentals"
+    },
+    {
+      "id": "all-levels",
+      "name": "All Levels"
+    },
     {
       "id": "pads",
       "name": "Pad Work"

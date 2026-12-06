@@ -131,6 +131,29 @@ describe('content pack application with Postgres RLS', () => {
     expect(systemRanks.find((row) => row.name === 'Beginner')).toMatchObject({ position: 2, color: '#ffffff', revision: 1 });
     expect(await service.apply(mutation(), definition)).toEqual(second);
   });
+  it('adds the programs a newer pack lacks and keeps those of the pack as first applied, with their ranks', async () => {
+    // The first pack has two programs on one belt system, as the martial arts packs did before they split adults and kids.
+    const first = pack('split');
+    first.programs = [{ id: 'fundamentals', name: 'Split Fundamentals', rankSystemId: 'system' }, { id: 'all-levels', name: 'Split All Levels', rankSystemId: 'system' }];
+    const applied = await service.apply(mutation(), first);
+    const before = await snapshot();
+    const newer = pack('split');
+    newer.rankSystems = [...newer.rankSystems, { id: 'kids', name: 'split kids system', ranks: [{ id: 'white', name: 'White', color: '#ffffff', subRanks: [] }] }];
+    newer.programs = [{ id: 'adult', name: 'Split', rankSystemId: 'system' }, { id: 'kids', name: 'Split Kids', rankSystemId: 'kids' }];
+    newer.classTags = [...newer.classTags, { id: 'fundamentals', name: 'Fundamentals' }, { id: 'all-levels', name: 'All Levels' }];
+    const second = await service.apply(mutation(), newer);
+    expect(second.installedPack.id).toBe(applied.installedPack.id);
+    const after = await snapshot();
+    for (const old of before.programs) expect(after.programs.find((row) => row.id === old.id), old.name).toEqual(old);
+    expect(after.programs.map((row) => row.name).filter((name) => name.startsWith('Split')).sort())
+      .toEqual(['Split', 'Split All Levels', 'Split Fundamentals', 'Split Kids']);
+    const added = after.programs.filter((row) => !before.programs.some((old) => old.id === row.id));
+    expect(added.find((row) => row.name === 'Split')!.rankSystemId).toBe(applied.rankSystems[0]!.id);
+    expect(added.find((row) => row.name === 'Split Kids')!.rankSystemId).not.toBe(applied.rankSystems[0]!.id);
+    // The belt system the old programs used keeps every rank, unchanged.
+    for (const rank of before.ranks) expect(after.ranks.find((row) => row.id === rank.id), rank.name).toEqual(rank);
+    expect(after.tags.map((row) => row.name)).toEqual(expect.arrayContaining(['All Levels', 'Fundamentals']));
+  });
   it('reuses shared class tags without changing their identity or revision', async () => {
     const definition = pack('shared-tags');
     const tag = await factory('classTags', gymA, { name: definition.classTags[0]!.name });

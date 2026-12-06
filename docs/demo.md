@@ -125,8 +125,9 @@ documents. Households, members, attendance patterns, billing and waivers are the
 flavour. The default flavour is `bjj`, the jiu-jitsu academy described above. `judo` (a judo club)
 and `karate` (a karate dojo) use their packs' kyu and dan ranks. `muay-thai` (a Muay Thai gym) and
 `functional-fitness` (a strength and conditioning gym with a teen class in place of kids classes)
-are gyms without ranks. In each of these four, the adult beginners' class is in the pack's
-fundamentals program (with ranks, in the all-levels program too).
+are gyms without ranks. In the first four, the adult classes are in the pack's adult program and the kids
+classes in its kids program (on its youth belts, where the pack has ranks), each tagged **Fundamentals** or
+**All Levels**; in `functional-fitness` the adult beginners' class is in the pack's beginners' program.
 
 `DEMO_FLAVOURS` (comma-separated flavour ids, the default first; unset, `bjj` alone) picks the
 flavours a demo runs. Each keeps its own ready pool (`DEMO_POOL_SIZE` for the default,

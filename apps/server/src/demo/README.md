@@ -412,20 +412,20 @@ requests, the website text and contact details, the private lesson descriptions,
 creed and rules sheet. Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
 the same in every flavour.
 
-A class belongs to its track's program unless its template names others (`programs`). Outside `bjj`, the adult
-beginners' class (**Fundamentals**, or **Foundations**) is in the pack's fundamentals program; in a flavour with ranks
-it is in the adult program too, so its visits count toward those grades. Sample members train by the class's track, and
-the one-click student, past the beginners' class, neither visits nor books it. A class in two programs counts in both,
-so a sample member visits it fewer times than a first grade asks for, another class of the week taking its place.
+A class belongs to its track's program unless its template names others (`programs`; the open session names none).
+In `bjj`, `judo`, `karate` and `muay-thai` the adult classes are in the pack's adult program and the kids classes in its
+kids program, and each class carries one level tag, **Fundamentals** or **All Levels**. The adult beginners' class
+is the **Fundamentals** class (in `functional-fitness`, **Foundations**, in the pack's own beginners' program). Sample
+members train by the class's track, and the one-click student, past the beginners' class, neither visits nor books it.
 
-`judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks, with the
-pack's fundamentals program for the children, and the same members are ready for promotion as in `bjj`. Every flavour
+`judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks for adults
+and the pack's junior kyu ranks for the children, and the same members are ready for promotion as in `bjj`. Every flavour
 creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`; a flavour may give one its own
 name), so their settings stay the pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
 of the flavour, checked against its file and compared with the default academy.
 
-Two flavours have no ranks, as their content packs have no rank system: `muay-thai` (a Muay Thai gym, with kids
-classes in the pack's fundamentals program and a gym creed) and `functional-fitness` (a strength and conditioning
+Two flavours have no ranks, as their content packs have no rank system: `muay-thai` (a Muay Thai gym, with an adult
+and a kids program and a gym creed) and `functional-fitness` (a strength and conditioning
 gym, where the households' children train in **Teen Strength**, the text document holds the gym rules and the rules
 sheet covers lifting safety). Their timers are the pack's presets, with **Tabata** added for Muay Thai, and both use
 the same website photo as `bjj`. Their tests seed a sandbox through `rankless-seed.test-helper.ts`.

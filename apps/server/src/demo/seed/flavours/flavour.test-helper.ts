@@ -22,6 +22,9 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
   const tags = new Set(pack.classTags.map((tag) => tag.name)), coaches: readonly string[] = demoStaff.map((row) => row.displayName);
   for (const item of flavour.templates) {
     for (const tag of item.tags) expect(tags.has(tag), `${item.name}: ${tag}`).toBe(true);
+    // A martial arts pack's class levels are class tags: each class has exactly one.
+    if (tags.has('Fundamentals'))
+      expect(item.tags.filter((tag) => tag === 'Fundamentals' || tag === 'All Levels'), item.name).toHaveLength(1);
     if (item.coach) expect(coaches).toContain(item.coach);
     expect(item.weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6), item.name).toBe(true);
     for (const name of classPrograms(flavour, item)) expect(program(name), `${item.name}: ${name}`).toBeDefined();

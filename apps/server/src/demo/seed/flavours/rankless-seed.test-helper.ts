@@ -14,7 +14,7 @@ import type { DemoFlavour } from './types.js';
 /** The sample households' children, by name. */
 export const demoChildren: readonly string[] = demoHouseholds.flatMap((home) => home.members).filter((member) => member.age < 18).map(memberKey);
 
-/** A flavour's beginners' class and the pack's fundamentals program it belongs to. */
+/** A flavour's beginners' class and the program it belongs to. */
 export interface BeginnersClass { readonly name: string; readonly program: string }
 
 /** Adults train in the beginners' class; the one-click student, past it, has neither a visit nor a booking there. */
@@ -38,7 +38,7 @@ export async function presetShapes(flavour: DemoFlavour) {
 
 /**
  * Seeds a sandbox of a flavour without ranks, through `runSeeds` as the demo service runs it, and checks what every such
- * flavour must give: no rank rows, the flavour's content, its beginners' class in the pack's fundamentals program, and
+ * flavour must give: no rank rows, the flavour's content, its beginners' class in the program the test names, and
  * the children training in its kids (or teen) class.
  */
 export async function expectRanklessSandbox(db: TestDatabase, flavour: DemoFlavour, beginners: BeginnersClass) {
@@ -63,8 +63,8 @@ export async function expectRanklessSandbox(db: TestDatabase, flavour: DemoFlavo
   for (const row of rows.profiles) expect({ rank: row.rank, bio: row.bio }).toEqual(flavour.staff[row.displayName as keyof DemoFlavour['staff']]);
   expect(rows.profiles).toHaveLength(Object.keys(flavour.staff).length);
 
-  // Every class of the weekly schedule is there, in its track's program; the beginners' class in the fundamentals one,
-  // and the open training session in none.
+  // Every class of the weekly schedule is there, in its track's program (the beginners' class in the program the test
+  // names), and the open training session in none.
   expect(rows.templates).toHaveLength(flavour.templates.reduce((total, item) => total + item.weekdays.length, 0));
   expect(rows.templates.filter((row) => row.name === beginners.name)).toHaveLength(3);
   const programName = new Map(rows.programs.map((row) => [row.id, row.name]));

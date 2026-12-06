@@ -9,14 +9,13 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Tachi-waza', 'Kata'], 'Jordan Lee',
-    { capacity: 24, programs: ['Judo Fundamentals', 'Judo All Levels'] }),
-  template('Ne-waza All Levels', [1, 3], '12:00', 60, 'adult', ['Ne-waza'], 'Sam Okafor'),
-  template('Tachi-waza All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Tachi-waza'], 'Ana Ribeiro', { capacity: 30 }),
-  template('Competition Randori', [2, 4], '19:30', 60, 'adult', ['Randori'], 'Sam Okafor'),
-  template('Kids Judo', [2, 4], '17:00', 45, 'kids', ['Tachi-waza'], 'Priya Nair', { capacity: 20 }),
-  template('Kids Judo', [6], '09:00', 45, 'kids', ['Ne-waza'], 'Priya Nair', { capacity: 20 }),
-  template('Open Mat', [6], '10:30', 120, 'adult', ['Randori'], null, { programs: [] }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Tachi-waza', 'Kata', 'Fundamentals'], 'Jordan Lee', { capacity: 24 }),
+  template('Ne-waza All Levels', [1, 3], '12:00', 60, 'adult', ['Ne-waza', 'All Levels'], 'Sam Okafor'),
+  template('Tachi-waza All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Tachi-waza', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
+  template('Competition Randori', [2, 4], '19:30', 60, 'adult', ['Randori', 'All Levels'], 'Sam Okafor'),
+  template('Kids Judo', [2, 4], '17:00', 45, 'kids', ['Tachi-waza', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Judo', [6], '09:00', 45, 'kids', ['Ne-waza', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Open Mat', [6], '10:30', 120, 'adult', ['Randori', 'All Levels'], null, { programs: [] }),
 ];
 
 /** The plus grades are the pack's sub-ranks of the kyu below them. */
@@ -44,7 +43,7 @@ const promotions: Readonly<Record<string, readonly DemoPromotion[]>> = {
   'Luis Ortega': [[kyu6, 0, 700], [kyu4, 0, 400]],
   'Marta Novak': [[kyu6, 0, 800], [kyu6, 1, 600]],
 };
-/** The adult and kids programs share one rank system, so they share one target. */
+/** The adult and kids programs have the same target on their own rank systems. */
 const criteria = { classes: 10, days: 65, perRank: false } as const;
 
 export const flavour: DemoFlavour = {
@@ -52,8 +51,7 @@ export const flavour: DemoFlavour = {
   pack: 'judo',
   gymName: 'Riverside Judo Club',
   ranks: true,
-  // The pack has no program for children; they train in its fundamentals program.
-  programs: { adult: 'Judo All Levels', kids: 'Judo Fundamentals' },
+  programs: { adult: 'Judo', kids: 'Kids Judo' },
   criteria: { adult: criteria, kids: criteria },
   templates,
   cancelledClass: 'Competition Randori',

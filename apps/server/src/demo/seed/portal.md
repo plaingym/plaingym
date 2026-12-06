@@ -23,8 +23,8 @@ code or invoice rows itself.
   time requirement; 8 of its 12 classes are done.
 * **Bookings.** The student's own login books the next two reservable classes
   that start at least three hours after seeding, ahead of the cancellation cutoff.
-  In a flavour whose beginners' class names its own programs, the student is past
-  it and neither visits nor books it.
+  The student is past the beginners' class (the one tagged Fundamentals, or in
+  programs of its own) and neither visits nor books it.
 * **Waitlist.** The first upcoming Competition Training that the mat seed left
   scheduled gets a capacity of three. Staff book the competition team (Marcus
   Rivera, Aisha Khan, Tobi Adeyemi) into it, and the student takes the first

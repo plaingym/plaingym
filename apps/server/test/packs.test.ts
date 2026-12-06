@@ -54,14 +54,18 @@ describe('bundled discipline content packs', () => {
   });
 
   it.each([
-    { id: 'judo', kyuCount: 6 },
-    { id: 'karate', kyuCount: 9 },
-  ] as const)('$id orders kyu downward and dan upward', async ({ id, kyuCount }) => {
+    { id: 'judo', kyuCount: 6, adult: 'judo-canada', youth: 'judo-canada-junior', youthDan: 1 },
+    { id: 'karate', kyuCount: 9, adult: 'karate-north-american', youth: 'karate-youth', youthDan: 0 },
+  ] as const)('$id orders kyu downward and dan upward, for adults and for kids', async ({ id, kyuCount, adult, youth, youthDan }) => {
     const pack = await loadPack(id);
-    expect(pack.rankSystems).toHaveLength(1);
+    expect(pack.rankSystems.map(system => system.id)).toEqual([adult, youth]);
+    const kyu = Array.from({ length: kyuCount }, (_, i) => 'kyu-' + (kyuCount - i));
     expect(pack.rankSystems[0]!.ranks.map(rank => rank.id)).toEqual([
-      ...Array.from({ length: kyuCount }, (_, i) => 'kyu-' + (kyuCount - i)),
-      ...Array.from({ length: 10 }, (_, i) => 'dan-' + (i + 1)),
+      ...kyu, ...Array.from({ length: 10 }, (_, i) => 'dan-' + (i + 1)),
+    ]);
+    // The kids' system has the same kyu ranks, and at most the first dan.
+    expect(pack.rankSystems[1]!.ranks.map(rank => rank.id)).toEqual([
+      ...kyu, ...Array.from({ length: youthDan }, (_, i) => 'dan-' + (i + 1)),
     ]);
   });
 

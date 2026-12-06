@@ -17,5 +17,5 @@ it("offers the pack's round preset first", async () => {
 });
 
 it('seeds a sandbox with no rank rows, its children in the kids classes', { timeout: 120_000 }, async () => {
-  await expectRanklessSandbox(db, flavour, { name: 'Fundamentals', program: 'Muay Thai Fundamentals' });
+  await expectRanklessSandbox(db, flavour, { name: 'Fundamentals', program: 'Muay Thai' });
 });

@@ -126,8 +126,6 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     // Members train by their class's track, not its programs, so they attend the same classes in every flavour.
     const trackOf = new Map(flavour.templates.map((item) => [item.name, item.track]));
     const past = sessions.filter((row) => trackOf.has(row.name) && row.status === 'scheduled' && Date.parse(row.startsAt) < now.getTime());
-    // A class in two programs counts toward the grades of both.
-    const twoPrograms = new Set(flavour.templates.filter((item) => (item.programs?.length ?? 0) > 1).map((item) => item.name));
     // Open training belongs to no program; only the members who come to it visit it.
     const openTraining = new Set(flavour.templates.filter((item) => !classPrograms(flavour, item).length).map((item) => item.name));
     await inBatches(roster, async ({ name, profile, member }) => {
@@ -142,14 +140,10 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
         const index = Math.floor((now.getTime() - Date.parse(row.startsAt)) / week);
         weeks.set(index, [...weeks.get(index) ?? [], row]);
       }
-      // A member visits a class in two programs fewer times than a first grade asks for, another class taking its place,
-      // so the same members are ready for promotion on whatever date the gym is seeded.
-      let spare = (flavour.criteria?.[profile.track].classes ?? 0) - 1;
       const visits = [...weeks.values()].flatMap((rows) => {
         const picked: ClassSession[] = [];
         for (const row of rows.sort((a, b) => hash(name + a.startsAt + a.name) - hash(name + b.startsAt + b.name))) {
           if (picked.length === profile.perWeek) break;
-          if (twoPrograms.has(row.name) && spare-- <= 0) continue;
           picked.push(row);
         }
         return picked;

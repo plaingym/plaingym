@@ -30,6 +30,20 @@ Ranks and sub-ranks appear in progression order. IDs are stable within each pack
 A rank's base grade means no stripe or degree; its sub-ranks represent subsequent
 stripes or degrees. Programs reference rank systems in the same pack.
 
+Each martial arts pack (BJJ, judo, karate and Muay Thai) ships two programs: an
+adult program and a kids program, each on its own rank system (Muay Thai has none).
+**Fundamentals** and **All Levels** are class tags in these packs, not programs: they
+describe a class's level, like **Gi** and **No-Gi**, so a member's belt is kept once,
+in their adult or kids program.
+
+A gym that applied one of these packs before keeps its programs, ranks, promotions
+and visits: applying the pack again adds only the records the gym lacks. The gym
+then sees the new adult and kids programs and the two new class tags next to the
+programs it already had (the former **Fundamentals** and **All Levels** programs,
+such as **Judo Fundamentals**), which stay as they were and can be deactivated or
+renamed. Reapplying fails with a name conflict if the gym already has a program of
+its own named like a new one, such as **Judo**.
+
 Each `color` is a representative display swatch, not an official color
 specification. Names retain the full description of multicolor belts because the
 v1 format stores one color per rank.
@@ -40,6 +54,7 @@ v1 format stores one color per rank.
   degrees before the separate coral and red belts. Youth stripe schemes vary,
   so the youth system supplies belt ranks without imposing a stripe scheme.
   The age labels describe the systems, not eligibility for every belt.
+  **BJJ** uses the adult system and **Kids BJJ** the youth one.
 - **Judo:** the kyu progression follows
   [Judo Canada's grading page](https://judocanada.org/grading/): white (6th kyu),
   yellow, orange, green, blue, and brown (1st kyu). Each "+" intermediate belt
@@ -47,13 +62,26 @@ v1 format stores one color per rank.
   colors follow the
   [IJF's belt history](https://www.ijf.org/news/show/the-belt-myth-and-reality-of-an-essential-symbol).
   Other federations use different kyu colors, so gyms can rename ranks and
-  change their colors after applying the pack.
+  change their colors after applying the pack. **Judo** uses this system and
+  **Kids Judo** uses the junior one, named for ages 15 and under. It follows the
+  [Judo Canada national kyu grading syllabus](https://judocanada.org/wp-content/uploads/2021/08/2021-06-25-National-Kyu-Grading-Syllabus-EN.pdf)
+  (June 2021), whose "Judo Canada junior kyu grade system" applies to judoka 15
+  years old and younger. It lists the same eleven kyu levels as the adult system
+  (6th kyu white through 1st kyu brown, with the "+" intermediate belts) and then
+  1st dan; the pack keeps them as the adult system does, with the "+" belts as
+  sub-ranks.
 - **Karate:** a generic starting point using a color order common in North
   American schools: white (9th kyu), yellow, orange, green, blue, purple, then
   brown for 3rd through 1st kyu, followed by ten black-belt dan grades. No single
   federation defines this sequence; karate associations and styles each set their
   own, so gyms can rename ranks and change their colors after applying the pack.
-- **Muay Thai:** this starting point has no rank system.
+  **Karate** uses this system. **Kids Karate** uses a kids' system (ages 4 to
+  15) with the same color order through 1st kyu and no dan grades: no federation
+  publishes one junior ladder for North American schools (junior systems vary by
+  association, many with extra half steps or stripes), so it stops at the kyu
+  belts and gyms add their own junior black belt or intermediate steps.
+- **Muay Thai:** this starting point has no rank system, and ships **Muay Thai**
+  and **Kids Muay Thai** programs.
   [Rajadamnern Stadium describes traditional and modern grading approaches](https://rajadamnern.com/blog/ranking-system-in-muay-thai/).
   Gyms using an association's Khan or armband scheme can configure their own grades.
 - **Functional fitness:** this starting point has no rank system. Programs and

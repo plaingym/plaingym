@@ -31,8 +31,8 @@ const sorted = (values: readonly string[]) => [...values].sort();
 /**
  * The tests of a flavour with ranks, named by its file: it resolves against its content pack, and a sandbox of it,
  * seeded the way the demo seeds one, holds its classes, ranks and timers and lines up with the default academy. Its
- * beginners' class is in the pack's fundamentals program and in the adult program. `crowded` is a seeding time at which
- * the pick of visits, taken as it falls, gives an adult enough beginners' classes for a first grade.
+ * beginners' class is in the adult program only, tagged Fundamentals. `crowded` is a second seeding time, at which the
+ * same members must be ready for promotion.
  */
 export function rankFlavourTests(flavour: DemoFlavour, file: string, beginners: BeginnersClass, crowded: string) {
   const db = useTestDatabase();
@@ -102,7 +102,8 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string, beginners: 
       [item.name, weekday, item.time, sorted(classPrograms(flavour, item)).join(', '), sorted(item.tags).join(', '), item.coach].join('|')))));
     const beginnersRows = rows.templates.filter((row) => row.name === beginners.name);
     expect(beginnersRows).toHaveLength(3);
-    for (const row of beginnersRows) expect(programsOf(row.id)).toEqual(sorted([beginners.program, flavour.programs.adult]));
+    for (const row of beginnersRows) expect(programsOf(row.id)).toEqual([beginners.program]);
+    expect(beginners.program).toBe(flavour.programs.adult);
     expect(rows.cancelled.map((row) => row.name)).toEqual([flavour.cancelledClass]);
     expect(rows.covers).toHaveLength(flavour.covers.length);
 
@@ -141,7 +142,7 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string, beginners: 
     expect((await gymText(gymId)).filter((row) => defaultWords.test(row))).toEqual([]);
   }, 180_000);
 
-  it('keeps the same members ready on a date whose pick favours the beginners\' class', async () => {
+  it('keeps the same members ready on another seeding date', async () => {
     const f = portalFixture(db, true, new TestClock(crowded));
     const { gymId } = await f.service.reserve(undefined, undefined, file);
     await f.service.prepare(gymId);

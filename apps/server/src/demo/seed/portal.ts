@@ -135,9 +135,11 @@ function studentParts(options: PortalSeedOptions) {
     const program = (await ranks.listPrograms(gymId, page)).data.find(row => row.name === flavour.programs.adult);
     if (!program || (flavour.ranks && !program.rankSystemId)) return;
     const sessions = await sessionsBetween(schedule, gymId, new Date(now.getTime() - 5 * 7 * day), new Date(now.getTime() + bookingHorizon));
-    // The student is past the beginners' classes (the ones a flavour places in programs of their own): a visit to one
-    // would put its program on their progress page too, offering them a first rank there.
-    const beginners = new Set(flavour.templates.filter(item => item.programs).map(item => item.name));
+    // The student is past the beginners' classes (the ones a flavour places in programs of their own, and the ones
+    // tagged Fundamentals): a visit to a class in a program of its own would put that program on their progress page
+    // too, offering them a first rank there.
+    const beginners = new Set(flavour.templates.filter(item => item.programs || item.tags.includes('Fundamentals'))
+      .map(item => item.name));
     const classes = sessions.filter(row => row.status === 'scheduled' && row.programIds.includes(program.id)
       && !beginners.has(row.name));
     await progress(scope, ranks, now, gymId, student.member.id,

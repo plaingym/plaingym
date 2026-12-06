@@ -9,13 +9,13 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open mat each week. */
 export const demoTemplates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Gi'], 'Jordan Lee', { capacity: 24 }),
-  template('No-Gi All Levels', [1, 3], '12:00', 60, 'adult', ['No-Gi'], 'Sam Okafor'),
-  template('Gi All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Gi'], 'Ana Ribeiro', { capacity: 30 }),
-  template('Competition Training', [2, 4], '19:30', 60, 'adult', ['Competition Training', 'No-Gi'], 'Sam Okafor'),
-  template('Kids BJJ', [2, 4], '17:00', 45, 'kids', ['Gi'], 'Priya Nair', { capacity: 20 }),
-  template('Kids BJJ', [6], '09:00', 45, 'kids', ['Gi'], 'Priya Nair', { capacity: 20 }),
-  template('Open Mat', [6], '10:30', 120, 'adult', ['Open Mat'], null, { programs: [] }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Gi', 'Fundamentals'], 'Jordan Lee', { capacity: 24 }),
+  template('No-Gi All Levels', [1, 3], '12:00', 60, 'adult', ['No-Gi', 'All Levels'], 'Sam Okafor'),
+  template('Gi All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Gi', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
+  template('Competition Training', [2, 4], '19:30', 60, 'adult', ['Competition Training', 'No-Gi', 'All Levels'], 'Sam Okafor'),
+  template('Kids BJJ', [2, 4], '17:00', 45, 'kids', ['Gi', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
+  template('Kids BJJ', [6], '09:00', 45, 'kids', ['Gi', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Open Mat', [6], '10:30', 120, 'adult', ['Open Mat', 'All Levels'], null, { programs: [] }),
 ];
 /** Promotion-ready with the criteria below: Marcus, Sofia, Tom, Ava, and Leo. */
 const promotions: Readonly<Record<string, readonly DemoPromotion[]>> = {
@@ -95,7 +95,7 @@ export const flavour: DemoFlavour = {
   pack: 'bjj',
   gymName: 'Demo academy',
   ranks: true,
-  programs: { adult: 'BJJ All Levels', kids: 'Kids BJJ' },
+  programs: { adult: 'BJJ', kids: 'Kids BJJ' },
   criteria: { adult: { classes: 12, days: 45, perRank: true }, kids: { classes: 10, days: 60, perRank: false } },
   templates: demoTemplates,
   cancelledClass: 'Competition Training',

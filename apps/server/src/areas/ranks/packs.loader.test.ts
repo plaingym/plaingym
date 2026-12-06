@@ -69,6 +69,26 @@ describe('content pack disk loader', () => {
       'functional-fitness': [['Tabata', 8, 20, 10, 10, 0], ['EMOM', 10, 60, 0, 10, 10], ['AMRAP 20', 1, 1200, 0, 10, 60]],
     });
   });
+  it('ships each martial arts pack with an adult and a kids program, and Fundamentals and All Levels as class tags', async () => {
+    vi.stubEnv('PACKS_DIR', '');
+    const packs = new Map((await loadContentPacks()).map((pack) => [pack.id, pack]));
+    const shipped = {
+      bjj: [['BJJ', 'bjj-adult'], ['Kids BJJ', 'bjj-youth']],
+      judo: [['Judo', 'judo-canada'], ['Kids Judo', 'judo-canada-junior']],
+      karate: [['Karate', 'karate-north-american'], ['Kids Karate', 'karate-youth']],
+      'muay-thai': [['Muay Thai', undefined], ['Kids Muay Thai', undefined]],
+    } as const;
+    for (const [id, expected] of Object.entries(shipped)) {
+      const pack = packs.get(id)!;
+      expect(pack.programs.map((program) => [program.name, program.rankSystemId]), id).toEqual(expected);
+      expect(pack.classTags.map((tag) => tag.name), id).toEqual(expect.arrayContaining(['Fundamentals', 'All Levels']));
+      // Each belt system belongs to one program, so the adult and the kids program never share belts.
+      for (const system of pack.rankSystems) expect(pack.programs.filter((program) => program.rankSystemId === system.id), system.id).toHaveLength(1);
+    }
+    expect(packs.get('muay-thai')!.rankSystems).toEqual([]);
+    // Class levels are tags, not programs; the functional fitness pack stays as it was.
+    expect(packs.get('functional-fitness')!.classTags.map((tag) => tag.name)).not.toContain('All Levels');
+  });
   it('loads a pack with presets at the timer bounds, and one without presets as before', async () => {
     const edges = [{ ...preset, id: 'longest', rounds: 50, roundSeconds: 3600, restSeconds: 600, prepSeconds: 60, warningSeconds: 60 },
       { ...preset, id: 'shortest', rounds: 1, roundSeconds: 10, restSeconds: 0, prepSeconds: 0, warningSeconds: 0 }];

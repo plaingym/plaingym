@@ -3,11 +3,11 @@
   "version": 1,
   "id": "bjj",
   "name": "Brazilian Jiu-Jitsu",
-  "summary": "Adult and youth belt progressions, gi and no-gi programs, and class tags.",
+  "summary": "Adult and youth belt progressions, an adult and a kids program, and class tags such as Gi, No-Gi, Fundamentals and All Levels.",
   "translations": {
     "pt-BR": {
       "name": "Jiu-Jitsu Brasileiro",
-      "summary": "Graduações de faixas para adultos e jovens, programas com kimono e sem kimono e etiquetas de aula."
+      "summary": "Graduações de faixas para adultos e jovens, um programa adulto e um infantil, e etiquetas de aula como Kimono, Sem kimono, Fundamentos e Todos os níveis."
     }
   },
   "rankSystems": [
@@ -245,13 +245,8 @@
   ],
   "programs": [
     {
-      "id": "bjj-fundamentals",
-      "name": "BJJ Fundamentals",
-      "rankSystemId": "bjj-adult"
-    },
-    {
-      "id": "bjj-all-levels",
-      "name": "BJJ All Levels",
+      "id": "bjj",
+      "name": "BJJ",
       "rankSystemId": "bjj-adult"
     },
     {
@@ -261,6 +256,14 @@
     }
   ],
   "classTags": [
+    {
+      "id": "fundamentals",
+      "name": "Fundamentals"
+    },
+    {
+      "id": "all-levels",
+      "name": "All Levels"
+    },
     {
       "id": "gi",
       "name": "Gi"

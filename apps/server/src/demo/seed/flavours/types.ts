@@ -16,9 +16,9 @@ export interface DemoClassTemplate {
   readonly tags: readonly string[];
   readonly coach: DemoCoach | null; readonly capacity: number | null;
   /**
-   * The pack programs the class belongs to, where its track's program alone doesn't fit: a beginners' class in the
-   * pack's fundamentals program (and, with ranks, in the adult program too, so its visits count toward those grades).
-   * None for the open training session, so its visits count toward no program's grades.
+   * The pack programs the class belongs to, where its track's program alone doesn't fit: a flavour whose pack has its
+   * own beginners' program puts the beginners' class there. None for the open training session, so its visits count
+   * toward no program's grades.
    */
   readonly programs?: readonly string[];
 }

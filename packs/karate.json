@@ -2,12 +2,12 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "version": 1,
   "id": "karate",
-  "summary": "Kyu and dan ranks, suggested Karate programs, and class tags.",
+  "summary": "Kyu and dan ranks, kids' kyu grades, an adult and a kids Karate program, and class tags.",
   "name": "Karate",
   "translations": {
     "pt-BR": {
       "name": "Karatê",
-      "summary": "Graduações kyu e dan, programas de karatê sugeridos e etiquetas de aula."
+      "summary": "Graduações kyu e dan, graduações kyu infantis, um programa de karatê adulto e um infantil, e etiquetas de aula."
     }
   },
   "rankSystems": [
@@ -130,21 +130,89 @@
           "subRanks": []
         }
       ]
+    },
+    {
+      "id": "karate-youth",
+      "name": "Karate (common North American kids' kyu, ages 4–15)",
+      "ranks": [
+        {
+          "id": "kyu-9",
+          "name": "9 kyu (white belt)",
+          "color": "#ffffff",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-8",
+          "name": "8 kyu (yellow belt)",
+          "color": "#ffff00",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-7",
+          "name": "7 kyu (orange belt)",
+          "color": "#ff8000",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-6",
+          "name": "6 kyu (green belt)",
+          "color": "#008000",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-5",
+          "name": "5 kyu (blue belt)",
+          "color": "#0000ff",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-4",
+          "name": "4 kyu (purple belt)",
+          "color": "#800080",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-3",
+          "name": "3 kyu (brown belt)",
+          "color": "#804000",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-2",
+          "name": "2 kyu (brown belt)",
+          "color": "#804000",
+          "subRanks": []
+        },
+        {
+          "id": "kyu-1",
+          "name": "1 kyu (brown belt)",
+          "color": "#804000",
+          "subRanks": []
+        }
+      ]
     }
   ],
   "programs": [
     {
-      "id": "karate-fundamentals",
-      "name": "Karate Fundamentals",
+      "id": "karate",
+      "name": "Karate",
       "rankSystemId": "karate-north-american"
     },
     {
-      "id": "karate-all-levels",
-      "name": "Karate All Levels",
-      "rankSystemId": "karate-north-american"
+      "id": "karate-kids",
+      "name": "Kids Karate",
+      "rankSystemId": "karate-youth"
     }
   ],
   "classTags": [
+    {
+      "id": "fundamentals",
+      "name": "Fundamentals"
+    },
+    {
+      "id": "all-levels",
+      "name": "All Levels"
+    },
     {
       "id": "kihon",
       "name": "Kihon"

@@ -3,5 +3,5 @@ import { describe } from 'vitest';
 import { flavour } from './karate.js';
 import { rankFlavourTests } from './rank-flavour.test-helper.js';
 
-describe('the karate dojo flavour', () => rankFlavourTests(flavour, 'karate', { name: 'Fundamentals', program: 'Karate Fundamentals' },
+describe('the karate dojo flavour', () => rankFlavourTests(flavour, 'karate', { name: 'Fundamentals', program: 'Karate' },
   '2027-04-07T03:00:00Z'));

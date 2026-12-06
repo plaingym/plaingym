@@ -2,12 +2,12 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "version": 1,
   "id": "judo",
-  "summary": "Kyu and dan ranks, suggested Judo programs, and class tags.",
+  "summary": "Kyu and dan ranks, junior kyu grades, an adult and a kids Judo program, and class tags.",
   "name": "Judo",
   "translations": {
     "pt-BR": {
       "name": "Judô",
-      "summary": "Graduações kyu e dan, programas de judô sugeridos e etiquetas de aula."
+      "summary": "Graduações kyu e dan, graduações kyu juvenis, um programa de judô adulto e um infantil, e etiquetas de aula."
     }
   },
   "rankSystems": [
@@ -137,21 +137,102 @@
           "subRanks": []
         }
       ]
+    },
+    {
+      "id": "judo-canada-junior",
+      "name": "Judo (Judo Canada junior kyu, ages 15 and under)",
+      "ranks": [
+        {
+          "id": "kyu-6",
+          "name": "6 kyu (white belt)",
+          "color": "#ffffff",
+          "subRanks": [
+            {
+              "id": "plus",
+              "name": "6+ kyu (white-yellow belt)"
+            }
+          ]
+        },
+        {
+          "id": "kyu-5",
+          "name": "5 kyu (yellow belt)",
+          "color": "#ffff00",
+          "subRanks": [
+            {
+              "id": "plus",
+              "name": "5+ kyu (yellow-orange belt)"
+            }
+          ]
+        },
+        {
+          "id": "kyu-4",
+          "name": "4 kyu (orange belt)",
+          "color": "#ff8000",
+          "subRanks": [
+            {
+              "id": "plus",
+              "name": "4+ kyu (orange-green belt)"
+            }
+          ]
+        },
+        {
+          "id": "kyu-3",
+          "name": "3 kyu (green belt)",
+          "color": "#008000",
+          "subRanks": [
+            {
+              "id": "plus",
+              "name": "3+ kyu (green-blue belt)"
+            }
+          ]
+        },
+        {
+          "id": "kyu-2",
+          "name": "2 kyu (blue belt)",
+          "color": "#0000ff",
+          "subRanks": [
+            {
+              "id": "plus",
+              "name": "2+ kyu (blue-brown belt)"
+            }
+          ]
+        },
+        {
+          "id": "kyu-1",
+          "name": "1 kyu (brown belt)",
+          "color": "#804000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-1",
+          "name": "1 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        }
+      ]
     }
   ],
   "programs": [
     {
-      "id": "judo-fundamentals",
-      "name": "Judo Fundamentals",
+      "id": "judo",
+      "name": "Judo",
       "rankSystemId": "judo-canada"
     },
     {
-      "id": "judo-all-levels",
-      "name": "Judo All Levels",
-      "rankSystemId": "judo-canada"
+      "id": "judo-kids",
+      "name": "Kids Judo",
+      "rankSystemId": "judo-canada-junior"
     }
   ],
   "classTags": [
+    {
+      "id": "fundamentals",
+      "name": "Fundamentals"
+    },
+    {
+      "id": "all-levels",
+      "name": "All Levels"
+    },
     {
       "id": "randori",
       "name": "Randori"

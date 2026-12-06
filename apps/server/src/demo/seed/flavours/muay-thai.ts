@@ -9,14 +9,13 @@ const template = (name: string, weekdays: readonly number[], time: string, minut
   ({ name, weekdays, time, minutes, track, tags, coach, capacity: null, ...extra });
 /** Eleven adult classes, three kids classes, and a Saturday open gym each week. */
 const templates: readonly DemoClassTemplate[] = [
-  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Pad Work'], 'Jordan Lee',
-    { capacity: 24, programs: ['Muay Thai Fundamentals'] }),
-  template('Lunchtime Pads and Bags', [1, 3], '12:00', 60, 'adult', ['Pad Work', 'Bag Work'], 'Sam Okafor'),
-  template('Muay Thai All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Pad Work', 'Clinch'], 'Ana Ribeiro', { capacity: 30 }),
-  template('Technical Sparring', [2, 4], '19:30', 60, 'adult', ['Sparring'], 'Sam Okafor'),
-  template('Kids Muay Thai', [2, 4], '17:00', 45, 'kids', ['Pad Work'], 'Priya Nair', { capacity: 20 }),
-  template('Kids Muay Thai', [6], '09:00', 45, 'kids', ['Pad Work'], 'Priya Nair', { capacity: 20 }),
-  template('Open Gym', [6], '10:30', 120, 'adult', ['Bag Work'], null, { programs: [] }),
+  template('Fundamentals', [1, 3, 5], '06:30', 60, 'adult', ['Pad Work', 'Fundamentals'], 'Jordan Lee', { capacity: 24 }),
+  template('Lunchtime Pads and Bags', [1, 3], '12:00', 60, 'adult', ['Pad Work', 'Bag Work', 'All Levels'], 'Sam Okafor'),
+  template('Muay Thai All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Pad Work', 'Clinch', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
+  template('Technical Sparring', [2, 4], '19:30', 60, 'adult', ['Sparring', 'All Levels'], 'Sam Okafor'),
+  template('Kids Muay Thai', [2, 4], '17:00', 45, 'kids', ['Pad Work', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Muay Thai', [6], '09:00', 45, 'kids', ['Pad Work', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Open Gym', [6], '10:30', 120, 'adult', ['Bag Work', 'All Levels'], null, { programs: [] }),
 ];
 
 export const flavour: DemoFlavour = {
@@ -24,8 +23,7 @@ export const flavour: DemoFlavour = {
   pack: 'muay-thai',
   gymName: 'Riverside Muay Thai',
   ranks: false,
-  // The pack has no program for children: the kids classes belong to its fundamentals program.
-  programs: { adult: 'Muay Thai All Levels', kids: 'Muay Thai Fundamentals' },
+  programs: { adult: 'Muay Thai', kids: 'Kids Muay Thai' },
   templates,
   cancelledClass: 'Technical Sparring',
   promotions: {},
