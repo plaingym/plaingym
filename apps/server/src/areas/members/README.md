@@ -377,7 +377,10 @@ customer is redacted: the daily check drops it once no redaction job for it is p
 identifiers and times. `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
 ended, the linked skip that released it and its resets; `erasure_billing_email_clears` each billing email clear an
 erasure queued, with its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
-rows the cleanup read before.
+rows the cleanup read before. An earlier release that runs after that upgrade (a rollback) writes only the audit rows;
+once the install upgrades again, the audit catch-up (`erasure.catchup.ts`, `areas/health/README.md`) adds what they say
+before the daily check reads the tables. It adds missing rows and fills in missing times, a job's end, newer linked
+skip and larger reset count, and never writes a customer ID to a row that exists, so a dropped one stays dropped.
 
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
 (`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one

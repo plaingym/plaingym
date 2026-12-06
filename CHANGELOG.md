@@ -61,6 +61,14 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   the refund and the invoice, filled by the upgrade from the earlier audit records. Refunds and Stripe reports recorded
   while you are rolled back to the previous minor release are caught up within 15 minutes of upgrading again. What
   billing did with such a refund before then isn't redone, such as a staff notice it didn't send.
+- Erasures and the unlinks of a household's Stripe customer, the once-only decisions about a signature image's deletion,
+  a gym's first staff password cleanup and a gym's deletion or suspension, and the request IDs of public private lesson
+  bookings are now kept in tables of their own, filled by the upgrade from the earlier audit records. Those that the
+  previous minor release records while you are rolled back to it are caught up within 15 minutes of upgrading again.
+  Until then the daily erasure check can miss such an erasure, a signature image deleted meanwhile can still be
+  claimed by a new signature, the staff password cleanup can run once more, and a repeated public booking can make a
+  second prospect. The catch-up redacts a customer again when it can't tell the order, so an erased member's customer
+  is never left unredacted.
 
 ## [1.2.0] - 2026-12-05
 

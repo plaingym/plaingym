@@ -87,6 +87,8 @@ The claim (its latest time) and the deletion decision (kept once made) are gym m
 (`waiver.signature_image.claimed`, `waiver.signature_image.deleted`), each with an audit row of the same name as
 history; the rules read only the markers, so a deleted image is never claimed again whatever happens to old audit
 rows. These markers contain only image UUIDs, with no signature bytes or personal data.
+A claim or deletion that an earlier release recorded only as an audit row (while an install was rolled back) becomes a
+marker through the audit catch-up (`areas/health/markers.catchup.ts`), within 15 minutes of upgrading again.
 Physical removal uses the existing backup-aware storage sweep.
 
 Demo downloads reuse one immutable PDF keyed by the signature image, keeping the

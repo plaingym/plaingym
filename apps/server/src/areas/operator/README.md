@@ -122,7 +122,9 @@ deletion start (set by `areas/settings/gym-delete.ts` when it marks a gym `delet
 and the latest suspend (set here), so the rule never reads the audit log; the
 `gym.deletion_started`, `gym.suspended` and `gym.resumed` audit rows stay as history.
 Before a resume decides, it runs the audit catch-up for a `suspended` gym
-(`areas/health/README.md`), whose own jobs don't run.
+(`areas/health/README.md`), whose own jobs don't run: a deletion start or suspend an
+earlier release recorded only as an audit row then has its marker
+(`areas/health/markers.catchup.ts`).
 Nothing else changes: sessions and links are kept, and tenant resolution and the job
 policy already refuse a gym that isn't `active`.
 
