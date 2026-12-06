@@ -81,7 +81,9 @@ membership that starts does. A sale whose member was erased before it was paid
 grants nothing: it sets the sale's `credits_not_granted_at` and audits
 `billing.credits.not_granted` once (a replay sees the field set) and queues a
 `credits_not_granted` staff notice naming the invoice and the credits, so staff can
-refund the payer.
+refund the payer. The audit catch-up fills that field, and the invoice's
+`first_refunded_at`, when an older release left only the audit
+(`transitions/refunds.catchup.ts`).
 
 A pack invoice's transition to fully refunded records `reverse_credits` in the same transaction.
 That effect locks invoice then member and reverses the lot's remaining balance

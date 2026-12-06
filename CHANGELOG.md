@@ -24,7 +24,7 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 - Whether a payment settled its invoice or was an excess refunded as a duplicate is now the payment's own `accepted`
   field, which billing and the revenue report read instead of the payment's audit row. The upgrade fills the field
   from each payment's audit row. A duplicate card payment recorded after rolling back to the previous minor release
-  counts as a settling payment once you upgrade again.
+  is caught up within 15 minutes of upgrading again; until then it can count as a settling payment.
 - Each restore is now also kept as a record of its own, which billing's check after a restore reads to find the latest
   restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
   after you roll back leaves no record, so once you upgrade again billing's check for it counts as replaced by an
@@ -53,13 +53,9 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   either. Even then, a repeated Stripe event for a Checkout debit that failed meanwhile can send another failed-payment
   notice, and the dashboard's count of bank payments to check can miss a later debit on an invoice that had one meanwhile.
 - How a refund came about, what Stripe later reported about it and when an invoice was first refunded are now kept on
-  the refund and the invoice, filled by the upgrade from the earlier audit records. They are missing for refunds and
-  Stripe reports recorded while you are rolled back to the previous minor release. Once you upgrade again, staff may not
-  be told when Stripe cancels such a refund, or finds one that billing released as missing. About a refund reported found
-  meanwhile, they can be told a second time, and may not be told if it then fails; one Stripe reported failed meanwhile
-  can still be reported found. A duplicate payment's refund still pending from then counts as a staff refund: check it in
-  Stripe before refunding that payment. A class pack fully refunded meanwhile can still get its credits if that refund
-  then fails.
+  the refund and the invoice, filled by the upgrade from the earlier audit records. Refunds and Stripe reports recorded
+  while you are rolled back to the previous minor release are caught up within 15 minutes of upgrading again. What
+  billing did with such a refund before then isn't redone, such as a staff notice it didn't send.
 
 ## [1.2.0] - 2026-12-05
 

@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Whether a payment settled its invoice is the `accepted` field on the payment. The `billing.payment.recorded`
- * audit row keeps the same value as history, and server code may write it but never read it back.
+ * audit row keeps the same value as history, and server code may write it but never read it back, except the audit
+ * catch-up's step, which sets the field for a payment an older release recorded.
  */
 const marker = /\bpaymentRecorded\b|['"`]billing\.payment\.recorded['"`]/g;
 const writing = /\baudit\(\s*[^,()]+,\s*[^,()]+,\s*[^,()]+,\s*$/;
@@ -33,11 +34,11 @@ describe('payment acceptance is not read from the audit trail', () => {
     "await audit(tx, context, clock, paymentRecorded, 'payment', request.paymentId, { accepted: isAccepted });",
     "// The 'billing.payment.recorded' audit row is history only.",
   ])('allows writing the audit row: %s', source => { expect(readsPaymentRecorded(source)).toBe(false); });
-  it('finds no server code reading the payment audit row', () => {
+  it('finds no server code reading the payment audit row but the catch-up step', () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const readers = globSync('**/*.{ts,tsx}', { cwd: root }).filter(file => !/\.(?:test|spec)\./.test(file))
       .filter(file => readsPaymentRecorded(readFileSync(new URL(file.replaceAll('\\', '/'), new URL('../../../', import.meta.url)), 'utf8')))
       .map(file => file.replaceAll('\\', '/'));
-    expect(readers).toEqual([]);
+    expect(readers).toEqual(['areas/billing/transitions/refunds.catchup.ts']);
   });
 });

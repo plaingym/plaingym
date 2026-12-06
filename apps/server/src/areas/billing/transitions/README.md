@@ -234,10 +234,11 @@ The `accepted` field on the payment distinguishes an excess card payment from
 the invoice's settlement: `recordPayment` sets it false only for an excess
 payment on an invoice that is already paid or void, and every other payment
 insert keeps the default, true. `accepted()` reads that field. The
-`billing.payment.recorded` audit row keeps the same value as history that
-nothing reads (a source-scan test fails when server code reads it), and a
+`billing.payment.recorded` audit row keeps the same value as history. Only the
+audit catch-up reads it (a source-scan test fails when other server code does): a
 migration set the field false for each payment whose audit says it was not
-accepted.
+accepted, and `refunds.catchup.ts` does the same for one an older release
+recorded later.
 
 `effect-rows.ts` reads and writes the rows on a caller's `forGym` transaction: insert,
 read, list unpublished rows in a window, mark published, completed or dismissed (each
@@ -276,6 +277,15 @@ its row, and the invoice's earliest refund time is `invoices.first_refunded_at`:
 under the invoice lock beside its audit, which stays as history, and a migration filled them
 from older audits. Audit retention must still preserve the `billing.refund.reversed` audits that
 the revenue report and private lesson credits read.
+
+After a rollback and a second upgrade, or while two releases share the database, an older release
+leaves this state only in its audits. The audit catch-up's `refunds` step (`refunds.catchup.ts`;
+[Audit catch-up](../../health/README.md#audit-catch-up)) then sets these fields, with a refund's
+`duplicate_reserved_at` and `release_corrected_at` and a pack sale's `credits_not_granted_at`, under the
+invoice lock. A payment only becomes not accepted, and the other fields are filled only while empty, with one
+exception: the newest failure audit with a `releasedMissing` flag replaces a different `released_missing`,
+since a report that came before the step can have stored a wrong `false`. A `billing.refund.provenance` audit
+only fills an empty one. The step sends nothing and undoes nothing done before it ran.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
 MembershipLifecycle, a per-gym Payments resolver, notifications and a retry
