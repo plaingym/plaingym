@@ -247,8 +247,28 @@ instruction. The table and `payments.accepted` were first filled from the
 `billing.transition.effect.*` and payment audit records by their migration, and a later
 migration copied the effects recorded only as audit records in between, and a third
 recomputed their recovery and dismissal state from the audit records
-(`packages/db/README.md`). Older audit records stay as history: no server code reads a
-`billing.transition.effect.*` audit action, which `effects.audit-reads.test.ts` checks.
+(`packages/db/README.md`). Older audit records stay as history: apart from the catch-up
+below, no server code reads a `billing.transition.effect.*` audit action, which
+`effects.audit-reads.test.ts` checks.
+
+An earlier release that runs after those migrations (a rollback and a second upgrade, or
+both releases during an update) records effects only as audit records.
+`effects.catchup.ts`, a step of the audit catch-up (`areas/health/README.md`), merges
+them into the table under the invoice lock, from each effect's whole audit history:
+
+* A missing effect is inserted with its published, completed and recovery state in one
+  statement, so a published one is never published again. One whose invoice is missing
+  from the gym, or whose kind is unknown, is left out.
+* `published_at`, `completed_at` and `dismissed_at` are filled only where null, and a
+  completed effect is never dismissed.
+* A staff retry later than `staff_retried_at` moves it, closes an exhaustion no later
+  than itself and restarts the reset count. Only an earlier release's retries count,
+  which name the `exhaustedId` they closed; this release's change the row themselves.
+* An exhaustion opens only on an unfinished effect with none open, when it is later than
+  `staff_retried_at` and no staff retry names it.
+* `recovery_resets` becomes the larger of the row's count and the audited resets since
+  the last staff retry, so recovery can allow a few more resets than five in total.
+
 Staff Retry and Dismiss still write their audit record as history of the staff action.
 Payment acceptance is read from `payments.accepted`, which a later migration re-synced
 from the payment audit records. A refund's provenance and once-only markers are fields on

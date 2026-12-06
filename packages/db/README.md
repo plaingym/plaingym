@@ -452,7 +452,8 @@ no schema change). From this release the app keeps each follow-up's recovery and
 `billing_transition_effects` alone, so it recomputes every row's `dismissed_at`, `staff_retried_at`, `exhausted_at` and
 `recovery_resets` from its audit rows in the same gym by `0057`'s rules, overwriting what `0057` copied: the audit rows
 recorded since then are the newer state. It writes only rows whose values change, and running it again changes nothing.
-Staff retries and dismissals still write their audit rows afterwards, as history nothing reads.
+Staff retries and dismissals still write their audit rows afterwards, as history. Effect audit rows an earlier release
+writes after these migrations are merged by the audit catch-up (`apps/server/src/areas/billing/transitions/README.md`).
 
 Migration `0069_payment_accepted_resync.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema change).
 From this release the app reads a payment's acceptance from `payments.accepted` alone, not from its

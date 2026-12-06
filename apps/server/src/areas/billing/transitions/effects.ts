@@ -30,7 +30,7 @@ export const publishWindowDays = 30;
 export const effectRecoveryDelayMs = 15 * 60_000, effectRecoveryLimit = 5;
 /** Queue attempts for one effect job, whether published or enqueued again by a staff Retry. */
 const effectMaxAttempts = 12;
-/** Staff actions stay audited as history of who did what; nothing reads these records back. */
+/** Staff actions stay audited as history of who did what; only the audit catch-up reads these records back. */
 export const effectStaffRetried = 'billing.transition.effect.staff_retried';
 export const effectDismissed = 'billing.transition.effect.dismissed';
 /** An open exhaustion: recovery gave up, and no completion, dismissal or staff retry has closed it since. */

@@ -7,8 +7,10 @@ import { describe, expect, it } from 'vitest';
  * Billing's follow-up state lives in `billing_transition_effects`; their audit rows are history only. Server code may
  * name a `billing.transition.effect.*` action only to declare it, import it, write it with `audit(...)` or name a log
  * event with `logError(...)`. Any other use (a `recorded(...)` lookup, an `eq`/`inArray` on an action column, raw SQL,
- * or a value passed on to one of those) counts as a read, so the check fails closed.
+ * or a value passed on to one of those) counts as a read, so the check fails closed. Only the catch-up of what an
+ * earlier release recorded reads them.
  */
+const catchup = 'areas/billing/transitions/effects.catchup.ts';
 const prefix = 'billing.transition.effect.';
 const allowedCallees = new Set(['audit', 'logError']);
 
@@ -93,14 +95,15 @@ describe('effect audit reads', () => {
     expect([...actionNames(sources)].sort()).toEqual(['effectDismissed', 'gone']);
     expect(effectAuditReads(sources[1]!, actionNames(sources))).toEqual(['await recorded(tx, gone, id);']);
   });
-  it('finds no server code outside tests that reads effect audit rows', () => {
+  it('finds no server code outside tests and the catch-up that reads effect audit rows', () => {
     const root = new URL('../../../', import.meta.url);
     const files = globSync('**/*.{ts,tsx}', { cwd: fileURLToPath(root) }).map(file => file.replaceAll('\\', '/'))
       .filter(file => !/\.(?:test|spec)\.|\.test-helper\.|(?:^|\/)testing\//.test(file));
     const sources = new Map(files.map(file => [file, readFileSync(new URL(file, root), 'utf8')]));
     const known = actionNames([...sources.values()]);
     expect([...known].sort()).toEqual(expect.arrayContaining(['effectDismissed', 'effectStaffRetried']));
-    const reads = [...sources].flatMap(([file, source]) => effectAuditReads(source, known).map(line => `${file}: ${line}`));
-    expect(reads).toEqual([]);
+    const reads = [...sources].flatMap(([file, source]) => effectAuditReads(source, known).map(line => ({ file, line })));
+    expect(reads.filter(read => read.file !== catchup)).toEqual([]);
+    expect(reads.some(read => read.file === catchup)).toBe(true);
   });
 });
