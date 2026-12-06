@@ -55,10 +55,13 @@ which uses the same rank-system ordering (`progression.ts`) and criterion provid
 as staff eligibility; attendance-based criteria count in the household's scope. The
 current rank, the next step and the history order come from one ordering, so equal
 promotion times can't make them disagree. `next` is `null` at the top rank and in
-inactive programs. Attended programs the member holds no rank in follow the ranked ones
-while they are active and their rank system has ranks, with `current: null`, `next` at
-the program's first rank, and that rank's criteria counted from when the member joined,
-as staff eligibility counts them. Programs the member neither holds a rank in nor
+inactive programs. A rank counts in every program on the same rank system, never across
+rank systems: in an active program, `current` is the highest rank the member holds in any
+program on that system and `next` is the rank above it, with its criteria counted from
+when that rank was given. Attended programs where the member holds no rank on the system
+follow the ranked ones while they are active and their rank system has ranks, with
+`current: null`, `next` at the program's first rank, and that rank's criteria counted from
+when the member joined, as staff eligibility counts them. Programs the member neither holds a rank in nor
 attended are not listed.
 The reference `programs` and `ranks` carry only names, colors and sub-rank names
 the gym stored. Promotion notes, the promoting coach and criterion configuration

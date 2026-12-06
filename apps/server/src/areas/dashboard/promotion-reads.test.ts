@@ -161,6 +161,75 @@ it('lists a ranked member for another program once and never for a later rank in
   expect((await service.eligibility(gymId, { programId: programA.id, rankId: whiteA.id, limit: 100, offset: 0 })).data).toHaveLength(2);
 });
 
+it('counts a rank in every program on its rank system, never across rank systems', async () => {
+  const gymId = uuidv7();
+  await factory('gyms', gymId);
+  const bjj = await factory('rankSystems', gymId), judo = await factory('rankSystems', gymId);
+  const open = [{ providerId: 'classes-since-promotion', config: { target: 0 } }];
+  const white = await factory('ranks', gymId, { name: 'White', rankSystemId: bjj.id, position: 0, criteria: open });
+  const blue = await factory('ranks', gymId, { name: 'Blue', rankSystemId: bjj.id, position: 1, criteria: open });
+  const purple = await factory('ranks', gymId, { name: 'Purple', rankSystemId: bjj.id, position: 2, criteria: open });
+  const judoWhite = await factory('ranks', gymId, { name: 'Judo white', rankSystemId: judo.id, position: 0, criteria: open });
+  // Two programs of the test's own on one rank system, and one on another.
+  const everyone = await factory('programs', gymId, { name: 'BJJ All levels', rankSystemId: bjj.id, active: true });
+  const basics = await factory('programs', gymId, { name: 'BJJ Fundamentals', rankSystemId: bjj.id, active: true });
+  const judoProgram = await factory('programs', gymId, { name: 'Judo', rankSystemId: judo.id, active: true });
+  const joined = new Date('2026-01-01Z');
+  const blueBelt = await factory('members', gymId, { firstName: 'Blue', lastName: 'Belt', status: 'active', createdAt: joined });
+  const topBelt = await factory('members', gymId, { firstName: 'Top', lastName: 'Belt', status: 'active', createdAt: joined });
+  for (const [member, rank] of [[blueBelt, blue], [topBelt, purple]] as const) {
+    await factory('memberRanks', gymId, { memberId: member.id, programId: basics.id, rankSystemId: bjj.id,
+      rankId: rank.id, subRank: 0, promotedAt: new Date('2026-09-01Z') });
+    for (const program of [everyone, basics, judoProgram]) await factory('attendances', gymId, {
+      memberId: member.id, programId: program.id, occurredAt: new Date('2026-10-01Z') });
+  }
+  const service = createRanksService({ scope: database.forGym, clock, criteria: createPromotionCriteria(createAttendanceQueries({ scope: database.forGym, clock })) });
+  const history = await database.forGym(gymId, tx => tx.select().from(memberRanks));
+  const progress = async (member: typeof blueBelt) => (await service.memberProgress(gymId, { memberId: member.id, dateOfBirth: member.dateOfBirth,
+    createdAt: member.createdAt, history, attendedProgramIds: [everyone.id, basics.id, judoProgram.id], attendanceScope: { kind: 'gym', gymId } })).programs;
+  // Blue in Fundamentals is blue in All levels too, with purple next; judo still starts at its first rank.
+  expect(await progress(blueBelt)).toEqual([
+    { id: everyone.id, name: everyone.name, current: { rankId: blue.id, subRank: 0 }, next: { rankId: purple.id, subRank: 0 } },
+    { id: basics.id, name: basics.name, current: { rankId: blue.id, subRank: 0 }, next: { rankId: purple.id, subRank: 0 } },
+    { id: judoProgram.id, name: judoProgram.name, current: null, next: { rankId: judoWhite.id, subRank: 0 } },
+  ]);
+  // The top rank of the system has no next step in any program on it.
+  expect((await progress(topBelt)).filter(program => program.id !== judoProgram.id))
+    .toEqual([expect.objectContaining({ current: { rankId: purple.id, subRank: 0 }, next: null }),
+      expect.objectContaining({ current: { rankId: purple.id, subRank: 0 }, next: null })]);
+  // Readiness never lists either member for white or blue, nor the top belt for a rank in the system it has finished.
+  const ready = await service.dashboardEligibility(gymId);
+  expect(ready.find(row => row.memberId === blueBelt.id)).toMatchObject({ programId: everyone.id, rankId: purple.id });
+  expect(ready.filter(row => [white.id, blue.id].includes(row.rankId))).toEqual([]);
+  expect(ready.find(row => row.memberId === topBelt.id)).toMatchObject({ programId: judoProgram.id, rankId: judoWhite.id });
+  expect(ready.filter(row => row.programId !== judoProgram.id && row.memberId === topBelt.id)).toEqual([]);
+});
+
+it('carries each program\'s latest rank across its rank system, not an older one a rank move put higher', async () => {
+  const gymId = uuidv7();
+  await factory('gyms', gymId);
+  const system = await factory('rankSystems', gymId);
+  const open = [{ providerId: 'classes-since-promotion', config: { target: 0 } }];
+  const first = await factory('ranks', gymId, { name: 'First', rankSystemId: system.id, position: 0, criteria: open });
+  const second = await factory('ranks', gymId, { name: 'Second', rankSystemId: system.id, position: 1, criteria: open });
+  const third = await factory('ranks', gymId, { name: 'Third', rankSystemId: system.id, position: 2, criteria: open });
+  const main = await factory('programs', gymId, { name: 'Main', rankSystemId: system.id, active: true });
+  const other = await factory('programs', gymId, { name: 'Other', rankSystemId: system.id, active: true });
+  const member = await factory('members', gymId, { firstName: 'Moved', lastName: 'Rank', status: 'active', createdAt: new Date('2026-01-01Z') });
+  for (const [rank, promotedAt] of [[first, '2026-08-01Z'], [second, '2026-09-01Z']] as const) await factory('memberRanks', gymId, {
+    memberId: member.id, programId: main.id, rankSystemId: system.id, rankId: rank.id, subRank: 0, promotedAt: new Date(promotedAt) });
+  await factory('attendances', gymId, { memberId: member.id, programId: other.id, occurredAt: new Date('2026-10-01Z') });
+  // Staff move the first rank above the others after it was given: the later promotion stays the program's rank.
+  await database.forGym(gymId, tx => tx.update(ranks).set({ position: 3 }).where(eq(ranks.id, first.id)));
+  const service = createRanksService({ scope: database.forGym, clock, criteria: createPromotionCriteria(createAttendanceQueries({ scope: database.forGym, clock })) });
+  const history = await database.forGym(gymId, tx => tx.select().from(memberRanks));
+  const progress = await service.memberProgress(gymId, { memberId: member.id, dateOfBirth: member.dateOfBirth, createdAt: member.createdAt,
+    history, attendedProgramIds: [main.id, other.id], attendanceScope: { kind: 'gym', gymId } });
+  const step = { current: { rankId: second.id, subRank: 0 }, next: { rankId: third.id, subRank: 0 } };
+  expect(progress.programs).toEqual([{ id: main.id, name: main.name, ...step }, { id: other.id, name: other.name, ...step }]);
+  expect(await service.dashboardEligibility(gymId)).toEqual([expect.objectContaining({ memberId: member.id, programId: main.id, rankId: third.id })]);
+});
+
 it('scopes each promotion window to its own lower bound and agrees with evaluate', async () => {
   const gymId = uuidv7(), until = '2026-04-01T00:00:00Z';
   await factory('gyms', gymId);

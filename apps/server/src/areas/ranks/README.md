@@ -63,14 +63,27 @@ system; the dashboard and portal progress answers carry it.
 Ready-only eligibility builds one batch for all its candidates before filtering
 and paginating, so it reads the same class counts as the dashboard.
 
+A rank counts in every program on its rank system, never across rank systems: a
+member's rank in an active program is the highest they hold in any program on that
+system, taking each program's current rank from its latest promotion (`highestHeld`
+over those, then `higherHeld` against the program's own rank), so a blue
+belt in one program is a blue belt in another on the same system and is never offered
+a lower rank there. The criteria count from when that highest rank was given. Stored
+promotions stay per program, and the history lists them as recorded. The dashboard and
+`memberProgress` apply this; the per-rank eligibility list for one program and rank
+still reads that program's own history.
+
 `memberProgress` applies the ordering to one member's history, supplied by the caller
 from its own scope. It returns each program's current rank, the next step and the
 history from that same ordering, so they can't disagree, and evaluates the next step's
 criteria in the caller's attendance scope. Inactive programs and the top rank have no
-next step. It covers the programs the member holds a rank in, then the programs the caller
-says they attended (`attendedProgramIds`) that are active and have ranks: for those the
-next step is the first rank, with its criteria counted from the member's `createdAt`, as
-eligibility counts them for a member with no history.
+next step, and an inactive program shows the rank stored in it. It covers the programs
+the member holds a rank in, then the programs the caller says they attended
+(`attendedProgramIds`) that are active and have ranks: for those the current rank is the
+one the member holds on that system in another program, if any, and the next step the
+rank above it; with none, the next step is the first rank, with its criteria counted from
+the member's `createdAt`, as eligibility counts them for a member with no history.
+Programs with a current rank come before those without.
 
 Every promotion locks its member and checks the current history in the same
 transaction as the history row and audit. Bulk requests preflight gym references

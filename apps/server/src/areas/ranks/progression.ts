@@ -11,6 +11,20 @@ export function promotionOrder(a: RankedPromotion, b: RankedPromotion) {
   return b.promotedAt.getTime() - a.promotedAt.getTime() || b.position - a.position || b.subRank - a.subRank
     || b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 }
+/**
+ * The highest of a member's promotions on one rank system, across every program on it: rank position, then
+ * sub-rank, then the earliest promotion time (when they first held it), then ID, so the pick never depends on input order.
+ */
+export function highestHeld<T extends RankedPromotion>(entries: readonly T[]): T | undefined {
+  return [...entries].sort((a, b) => b.position - a.position || b.subRank - a.subRank
+    || a.promotedAt.getTime() - b.promotedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+}
+/** The higher of a program's own current rank and the highest held on its rank system; the program's own wins a tie. */
+export function higherHeld<T extends Pick<RankedPromotion, 'rankId' | 'subRank' | 'position'>>(own: T | undefined, system: T | undefined) {
+  if (!own || !system) return own ?? system;
+  const above = system.position > own.position || (system.position === own.position && system.rankId === own.rankId && system.subRank > own.subRank);
+  return above ? system : own;
+}
 /** A member can still receive a rank unless they hold a later rank or this rank's last sub-rank. */
 export function canReceive(previous: Pick<RankedPromotion, 'rankId' | 'subRank' | 'position'> | undefined, target: RankStep) {
   return !previous || !(previous.position > target.position

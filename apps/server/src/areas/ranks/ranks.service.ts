@@ -21,7 +21,7 @@ import { createGymSettingsAccessor } from '../settings/settings.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { AttendanceScope } from '../../core/interfaces/attendance.js';
 import type { CriterionContext } from '../../core/interfaces/extensions.js';
-import { nextPromotion, promotionOrder } from './progression.js';
+import { highestHeld, higherHeld, nextPromotion, promotionOrder } from './progression.js';
 import { lockMemberForWrite, memberWriteScope } from '../members/member-write.js';
 
 type PromotionRow = typeof memberRanks.$inferSelect;
@@ -119,20 +119,30 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
           createdAt: members.createdAt, dateOfBirth: members.dateOfBirth }).from(members)
           .where(activeRoster(gymId));
         // Match promotionOrder in SQL; only the current step of each active member/program comes back.
-        const history = await tx.selectDistinctOn([memberRanks.programId, memberRanks.memberId], { promotion: memberRanks, position: ranks.position }).from(memberRanks)
+        // Every program on a shown rank system counts, active or not: a rank held in one counts in all of them.
+        const history = await tx.selectDistinctOn([memberRanks.programId, memberRanks.memberId], { promotion: memberRanks, position: ranks.position,
+          rankSystemId: ranks.rankSystemId }).from(memberRanks)
           .innerJoin(ranks, eq(memberRanks.rankId, ranks.id)).innerJoin(members, eq(memberRanks.memberId, members.id))
           .where(and(lte(memberRanks.promotedAt, now), activeRoster(gymId),
-            inArray(memberRanks.programId, programRows.map(program => program.id))))
+            inArray(ranks.rankSystemId, programRows.map(program => program.rankSystemId!))))
           .orderBy(asc(memberRanks.programId), asc(memberRanks.memberId), desc(memberRanks.promotedAt), desc(ranks.position),
             desc(memberRanks.subRank), desc(memberRanks.createdAt), desc(memberRanks.id));
         return { programRows, rankRows: rankRows.map(row => rankReadSchema.parse(present(row))), roster,
-          history: history.map(row => ({ ...ranked(row), programId: row.promotion.programId })) };
+          history: history.map(row => ({ ...ranked(row), programId: row.promotion.programId, rankSystemId: row.rankSystemId })) };
       });
       const latest = new Map(snapshot.history.map(entry => [entry.programId + ':' + entry.memberId, entry]));
+      // A member's rank on a rank system is the highest they hold in any program on it.
+      const onSystem = new Map<string, typeof snapshot.history>();
+      for (const entry of snapshot.history) {
+        const key = entry.rankSystemId + ':' + entry.memberId;
+        onSystem.set(key, [...(onSystem.get(key) ?? []), entry]);
+      }
       const candidates = snapshot.programRows.flatMap(program => {
         const ordered = snapshot.rankRows.filter(rank => rank.rankSystemId === program.rankSystemId);
         return snapshot.roster.flatMap(member => {
-          const previous = latest.get(program.id + ':' + member.id), target = nextPromotion(previous, ordered);
+          const previous = higherHeld(latest.get(program.id + ':' + member.id),
+              highestHeld(onSystem.get(program.rankSystemId + ':' + member.id) ?? [])),
+            target = nextPromotion(previous, ordered);
           // A rank with no criteria is not a promotion step the dashboard can report on: every member
           // would meet an empty list. The Ranks page still offers it so staff can award a first rank.
           if (!target || !target.rank.criteria.length) return [];
@@ -329,8 +339,10 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     },
     /**
      * One member's next step in each program they hold a rank in or have attended, using the same ordering and
-     * criteria as eligibility. An attended program they hold no rank in is shown only while it is active and its rank
-     * system has ranks, after the ranked ones, offering the first rank with its criteria counted from when the member joined.
+     * criteria as eligibility. A rank counts in every program on its rank system: a program's current rank is the highest
+     * the member holds in any program on that system, and only a higher rank is offered next. An attended program with no
+     * rank on its system is shown only while it is active and the system has ranks, after the ranked ones, offering the
+     * first rank with its criteria counted from when the member joined.
      * The caller supplies the member, history and attended programs from its own scope (the portal reads them through
      * forHousehold); this reads only those programs and their ranks, and criteria count attendance in the caller's scope.
      */
@@ -344,10 +356,8 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       const { timezone } = await settings.get(gymId);
       const snapshot = await scope(gymId, async (tx) => {
         // An attended program without a rank in it is offered only while it is active and has a rank system.
-        // Programs with a rank come first, then the others, each in name order.
         const programRows = programIds.length ? (await tx.select().from(programs).where(inArray(programs.id, programIds))
-          .orderBy(asc(programs.name), asc(programs.id))).filter((program) => held.has(program.id) || (program.active && program.rankSystemId))
-          .sort((a, b) => Number(!held.has(a.id)) - Number(!held.has(b.id))) : [];
+          .orderBy(asc(programs.name), asc(programs.id))).filter((program) => held.has(program.id) || (program.active && program.rankSystemId)) : [];
         const systemIds = [...new Set(programRows.flatMap((program) => program.rankSystemId ? [program.rankSystemId] : []))];
         // One read covers every shown system's ranks, the first ranks of unranked programs included.
         const rankRows = await tx.select().from(ranks).where(or(inArray(ranks.id, [...new Set(all.map((row) => row.rankId))]),
@@ -357,9 +367,28 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       const rankById = new Map(snapshot.rankRows.map((rank) => [rank.id, rank]));
       const order = (row: PromotionHistoryEntry) => ranked({ promotion: row, position: rankById.get(row.rankId)!.position });
       const referenced = new Set<string>(all.map((row) => row.rankId)), result = [], evaluatedCriteria = [];
-      for (const program of snapshot.programRows) {
-        const own = history.filter((row) => row.programId === program.id);
-        const latest = own.length ? own.map(order).sort(promotionOrder)[0]! : undefined;
+      // A program's own rank is its latest promotion, as eligibility and the dashboard read it.
+      const latestIn = new Map<string, ReturnType<typeof order>>();
+      for (const row of history) {
+        const entry = order(row), kept = latestIn.get(row.programId);
+        if (!kept || promotionOrder(entry, kept) < 0) latestIn.set(row.programId, entry);
+      }
+      // A rank counts in every program on its rank system: the member's rank there is the highest of those programs' own ranks.
+      const heldBySystem = new Map<string, ReturnType<typeof order>[]>();
+      for (const entry of latestIn.values()) {
+        const systemId = rankById.get(entry.rankId)!.rankSystemId;
+        heldBySystem.set(systemId, [...(heldBySystem.get(systemId) ?? []), entry]);
+      }
+      const current = (program: (typeof snapshot.programRows)[number]) => {
+        const latest = latestIn.get(program.id);
+        // An inactive program offers no promotion, so it keeps showing the rank stored in it.
+        return program.active && program.rankSystemId
+          ? higherHeld(latest, highestHeld(heldBySystem.get(program.rankSystemId) ?? [])) : latest;
+      };
+      // Programs with a rank (their own or their system's) come first, then the others, each in name order.
+      const shown = snapshot.programRows.map((program) => ({ program, latest: current(program) }))
+        .sort((a, b) => Number(!a.latest) - Number(!b.latest));
+      for (const { program, latest } of shown) {
         const systemRanks = snapshot.rankRows.filter((rank) => rank.rankSystemId === program.rankSystemId);
         // Inactive programs and programs without a rank system offer no promotion, as in eligibility.
         // Without a rank, the first rank comes next, as eligibility offers it to a member with no history.
