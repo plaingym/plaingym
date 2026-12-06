@@ -20,7 +20,7 @@ afterAll(async () => { await maintenance.close(); });
 describe('private lesson storage', () => {
   it('declares forced RLS on every new table and keeps the private ledger append-only', async () => {
     await applySecurity(maintenance.sql);
-    expect(await assertCatalog(db.app.sql)).toEqual({ tableCount: 92, tenantTableCount: 80 });
+    expect(await assertCatalog(db.app.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
     const entry = await factory('privateCreditEntries', gymA);
     for (const key of Object.keys(getTableColumns(privateCreditEntries)) as (keyof typeof entry)[]) {
       await expect(db.forGym(gymA, tx => tx.update(privateCreditEntries).set({ [key]: entry[key] })

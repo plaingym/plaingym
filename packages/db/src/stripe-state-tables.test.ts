@@ -23,7 +23,7 @@ const tables = [
 
 describe('Stripe state storage boundaries', () => {
   it('passes the live forced-RLS and composite-reference catalog check', async () => {
-    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 95, tenantTableCount: 83 });
+    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
   });
 
   it.each(tables)('keeps %s rows to their own gym', async (name, table) => {

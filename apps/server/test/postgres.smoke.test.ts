@@ -4,5 +4,5 @@ import { useTestDatabase } from '../../../packages/db/src/testing/database.js';
 import { assertCatalog } from '../../../packages/db/src/security/catalog.js';
 const database = useTestDatabase();
 it('validates the complete migrated catalog as the restricted app role', async () => {
-  expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 96, tenantTableCount: 84 });
+  expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
 });

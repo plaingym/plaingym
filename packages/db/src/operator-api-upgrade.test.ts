@@ -34,7 +34,7 @@ it('moves a gym a deletion left suspended to deleting, and keeps every other gym
     for (const status of ['suspended', 'deleting', 'active']) await maintenance.sql`update gyms set status = ${status} where id = ${active}`;
     await expect(maintenance.sql`update gyms set status = 'paused' where id = ${active}`)
       .rejects.toMatchObject({ constraint_name: 'gyms_status_check' });
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 96, tenantTableCount: 84 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
   } finally { await maintenance.close(); }
 });
 

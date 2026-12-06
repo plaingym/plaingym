@@ -32,6 +32,6 @@ it('turns private lessons off with the default rules and keeps existing gym sett
     expect(Array.from(await maintenance.sql`select source from leads where id = ${leadId}`)).toEqual([{ source: 'walk_in' }]);
     await maintenance.sql`update leads set source = 'private_lesson' where id = ${leadId}`;
     expect(Array.from(await maintenance.sql`select count(*)::int as count from private_bookings`)).toEqual([{ count: 0 }]);
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 96, tenantTableCount: 84 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
   } finally { await maintenance.close(); }
 });

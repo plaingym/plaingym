@@ -61,7 +61,7 @@ it('backfills each gym\'s markers from its audit rows, each with the ID of the r
     const expected = ['checkedFirst', 'startA', 'suspendA', 'claimX2', 'deleteY', 'startB2', 'deleteXinB', 'suspendC2'].map(marker);
     // This raw connection reads a timestamptz as text.
     expect(Array.from(rows, row => ({ ...row, set_at: new Date(row.set_at) })).sort(byId)).toEqual(expected.sort(byId));
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 91, tenantTableCount: 79 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
   } finally { await maintenance.close(); }
 });
 

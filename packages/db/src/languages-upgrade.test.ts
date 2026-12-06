@@ -29,6 +29,6 @@ it('keeps an upgraded gym in English with no country and the switcher on, and it
     for (const region of ['br', 'BRA', ''])
       await expect(maintenance.sql`update gyms set region = ${region} where id = ${gymId}`)
         .rejects.toMatchObject({ constraint_name: 'gyms_region_check' });
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 96, tenantTableCount: 84 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
   } finally { await maintenance.close(); }
 });
