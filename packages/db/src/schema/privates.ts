@@ -170,11 +170,14 @@ export const privateCreditEntries = pgTable('private_credit_entries', {
     (${t.kind} <> 'reverse' or ${t.credits} < 0) and (${t.kind} <> 'reinstate' or ${t.credits} > 0)`),
   check('private_credit_entries_lot_check', sql`(${t.lotId} is null) = (${t.kind} = 'grant')`),
   check('private_credit_entries_expiry_check', sql`${t.expiresAt} is null or ${t.lotId} is null`),
+  // A grant opens a lot for a paid sale, or one credit for a booking the gym cancelled after its credit's lot expired.
   check('private_credit_entries_source_check', sql`
     (${t.kind} in ('grant', 'reverse', 'reinstate') and ${t.saleId} is not null and ${t.bookingId} is null) or
+    (${t.kind} = 'grant' and ${t.bookingId} is not null and ${t.saleId} is null) or
     (${t.kind} in ('use', 'return') and ${t.bookingId} is not null and ${t.saleId} is null) or
     (${t.kind} = 'expire' and ${t.saleId} is null and ${t.bookingId} is null)`),
   uniqueIndex('private_credit_entries_grant_sale_key').on(t.gymId, t.saleId).where(sql`${t.kind} = 'grant'`),
+  uniqueIndex('private_credit_entries_grant_booking_key').on(t.gymId, t.bookingId).where(sql`${t.kind} = 'grant'`),
   // A sale can be reversed again after a reinstatement: it stands reversed while it has more `reverse` than `reinstate`
   // entries, counted under the invoice lock every writer takes.
   index('private_credit_entries_refund_sale_idx').on(t.gymId, t.saleId).where(sql`${t.kind} in ('reverse', 'reinstate')`),

@@ -291,6 +291,12 @@ null follows the gym's) for `members`, `staff_profiles` and `leads`. A language 
 app against `locales/languages.json`, not by the database, so a new pack needs no migration. Existing gyms read English
 with no country, and nothing else changes. The person columns are included in gym exports.
 
+Migration `0056_private_credit_booking_grant.sql` lets a `private_credit_entries` `grant` name a booking instead of a
+sale (a `booking_id` and no `sale_id`): the one fresh credit a gym cancellation gives for a credit whose lot had expired.
+It replaces `private_credit_entries_source_check` with a wider one and adds the unique
+`private_credit_entries_grant_booking_key` on `(gym_id, booking_id)` for grants, so a booking gets at most one. A
+sale still has exactly one grant, and every other kind keeps its source. It changes no existing row.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

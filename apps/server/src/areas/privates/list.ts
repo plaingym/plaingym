@@ -56,6 +56,7 @@ type StaffRow = Awaited<ReturnType<ReturnType<typeof staffBookingQuery>['where']
  * `reinstate` entries, as `saleReversal` reads one, or an invoice refunded in full), so cancelling keeps the credit.
  */
 async function creditFacts(tx: Transaction, rows: readonly StaffRow[]) {
+  // A lot a gym cancellation granted has no sale, so it never stands refunded.
   const spent = rows.filter(row => row.booking.payment === 'credit' && row.creditSaleId !== null);
   const kept = spent.filter(row => row.booking.status === 'cancelled' && row.booking.cancelReturned === false).map(row => row.booking.id);
   const sales = [...new Set(spent.filter(row => row.booking.status !== 'cancelled').map(row => row.creditSaleId!))];

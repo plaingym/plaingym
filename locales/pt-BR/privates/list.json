@@ -47,7 +47,7 @@
   "cancelByStaff": "Cancelar",
   "cancelByStaffHelp": "Valem as regras de cancelamento da própria reserva.",
   "cancelByGym": "A academia cancelou",
-  "cancelByGymHelp": "O crédito ou o pagamento sempre volta integralmente, a menos que o pacote do crédito tenha vencido ou sido reembolsado.",
+  "cancelByGymHelp": "O crédito ou o pagamento sempre volta integralmente, a menos que o pacote do crédito tenha sido reembolsado. Um crédito cujo pacote venceu volta como um crédito novo.",
   "confirmCancel": "Cancelar a aula",
   "keep": "Manter a aula",
   "close": "Fechar",

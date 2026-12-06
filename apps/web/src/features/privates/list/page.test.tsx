@@ -219,7 +219,8 @@ describe('private lessons list', () => {
   it('previews an expired credit, and reads it as expired after a reload', async () => {
     const expired = booking(1, { creditExpired: true, creditExpiresAt: new Date(now.getTime() - hours(1)).toISOString() });
     expect(cancelPreview(expired, 'staff', now)).toBe('expired');
-    expect(cancelPreview(expired, 'gym', now)).toBe('expired');
+    // The gym's cancellation grants a fresh credit in its place.
+    expect(cancelPreview(expired, 'gym', now)).toBe('returned');
     // After the cutoff with a late cancellation keeping it, the credit stays used either way.
     expect(cancelPreview(expired, 'staff', new Date(now.getTime() + hours(30)))).toBe('kept_credit');
     const client = fixture([expired]);

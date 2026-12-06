@@ -169,8 +169,9 @@ describe('a credit whose pack has expired', () => {
     expect([robin.id, kim.id, lasting.id, invoiced.id].map(id => byId(staffRows, id)?.creditExpired)).toEqual([true, true, false, false]);
     const portalRows = await read(await server(f, payer(f)).request('/api/portal/privates/bookings'));
     expect([robin.id, kim.id, lasting.id, invoiced.id].map(id => byId(portalRows, id)?.creditExpired)).toEqual([true, true, false, false]);
-    // Cancelled by staff and by the booker: the credit isn't returned, and the lists still say why after a reload.
-    const cancelled = await (await send(owner(), 'POST', `/api/privates/bookings/${robin.id}/cancel`, { by: 'gym', revision: robin.revision })).json();
+    // Cancelled by staff for the booker and by the booker: the credit isn't returned, and the lists still say why after
+    // a reload. (The gym's own cancellation would grant a fresh credit instead.)
+    const cancelled = await (await send(owner(), 'POST', `/api/privates/bookings/${robin.id}/cancel`, { by: 'staff', revision: robin.revision })).json();
     expect(cancelled).toMatchObject({ data: { outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false, creditExpired: true } } });
     const portalCancel = await (await send(server(f, payer(f)), 'POST', `/api/portal/privates/bookings/${kim.id}/cancel`, undefined, f.home.id)).json();
     expect(portalCancel).toMatchObject({ data: { outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false, creditExpired: true } } });
@@ -261,14 +262,18 @@ describe('a credit whose pack has expired', () => {
       return own;
     };
     expect(await compare()).toContainEqual([refunded.id, false, expiry.toISOString(), true]);
-    // The lots expire; one credit comes back before then, one is kept by a late cancellation, one by its refunded pack.
+    // The lots expire; one credit comes back before then, one is kept by a late cancellation, one by its refunded pack,
+    // one lapses, and the gym's cancellation of one more grants a fresh credit, so it reads as returned.
+    const granted = await f.creditBooking({ startsAt: new Date(lessonStart.getTime() + hours(168)), endsAt: new Date(lessonStart.getTime() + hours(169)) }, expiry);
     const actor = { kind: 'staff', userId: f.staffUser.id } as const;
     await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: returned.id, by: 'staff', actor });
     f.clock.set(new Date(lessonStart.getTime() - hours(2)));
-    for (const [booking, by] of [[late, 'staff'], [refunded, 'gym'], [lapsed, 'gym']] as const)
+    for (const [booking, by] of [[late, 'staff'], [refunded, 'gym'], [lapsed, 'staff'], [granted, 'gym']] as const)
       await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: booking.id, by, actor });
     const after = await compare();
     expect(after).toContainEqual([lapsed.id, true, expiry.toISOString(), false]);
+    expect(after).toContainEqual([granted.id, false, expiry.toISOString(), false]);
+    expect(await f.read.booking(granted.id)).toMatchObject({ cancelReturned: true });
     expect(after).toContainEqual([late.id, false, expiry.toISOString(), false]);
     expect(after).toContainEqual([refunded.id, false, expiry.toISOString(), false]);
     expect(after).toContainEqual([usable.id, false, null, false]);

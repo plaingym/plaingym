@@ -94,7 +94,7 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
         {!credits.data.data.entries.length && <p className="text-muted-foreground">{text('noEntries')}</p>}
         <ul className="space-y-3">{credits.data.data.entries.map(entry => <li key={entry.id} className="min-w-0 space-y-2 rounded-lg border p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
-            <p className="font-medium wrap-anywhere">{text('kind.' + entry.kind)} · {text('entryCount', { name: names.get(entry.lessonTypeId) ?? '',
+            <p className="font-medium wrap-anywhere">{text(entry.kind === 'grant' && !entry.saleId ? 'kind.cancelGrant' : 'kind.' + entry.kind)} · {text('entryCount', { name: names.get(entry.lessonTypeId) ?? '',
               count: formatCount(entry.credits) })}</p>
             <p className="text-sm text-muted-foreground">{date(entry.createdAt)}</p>
           </div>

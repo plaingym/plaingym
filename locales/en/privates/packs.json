@@ -43,6 +43,7 @@
   "ledger": "Credit history (newest first)",
   "noEntries": "No credit history yet.",
   "kind.grant": "Pack purchase",
+  "kind.cancelGrant": "New credit for a lesson the gym cancelled",
   "kind.use": "Lesson booked",
   "kind.return": "Credit returned",
   "kind.expire": "Expired",

@@ -43,6 +43,7 @@
   "ledger": "Histórico de créditos (mais recentes primeiro)",
   "noEntries": "Nenhum histórico de créditos ainda.",
   "kind.grant": "Compra de pacote",
+  "kind.cancelGrant": "Crédito novo por uma aula que a academia cancelou",
   "kind.use": "Aula reservada",
   "kind.return": "Crédito devolvido",
   "kind.expire": "Vencido",

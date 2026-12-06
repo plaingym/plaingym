@@ -13,7 +13,10 @@ import {
 } from './cancel.js';
 import { createPrivateCancelNotices } from './cancel.jobs.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
-import { usablePrivateLots } from './credits.js';
+import {
+  lockMemberPrivateCredits, privateCreditCancelGranted, returnPrivateCredit, spendPrivateCredit, usablePrivateLots,
+} from './credits.js';
+import { createPrivateCreditExpiry } from './packs.jobs.js';
 
 const db = useTestDatabase();
 const link = { kind: 'link' } as const;
@@ -263,6 +266,77 @@ describe('cancelling a private lesson', () => {
     expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: fresh.id, by: 'booker', actor: link })).outcome).toBe('returned');
     expect((await f.read.credits(fresh.id)).map(entry => entry.kind).sort()).toEqual(['return', 'use']);
     expect((await usable()).map(lot => lot.remaining)).toEqual([1]);
+  });
+  it('grants one fresh credit with the pack\'s expiry length when the gym cancels a credit whose pack has expired', async () => {
+    // The fixture's clock is 12:00 two days before the lesson; each credit's lot expires at 13:00 that day, from a
+    // 30-day pack. Each booking spends its own lot, so they are all made before any is cancelled.
+    const expiresAt = new Date(fixtureNow.getTime() + hours(1)), timezone = 'America/New_York';
+    const f = await cancelFixture(db, { timezone });
+    const first = await f.creditBooking({}, expiresAt, 30), raced = await f.creditBooking({ instructorId: f.otherInstructor.id }, expiresAt, 30);
+    const byStaff = await f.creditBooking({ startsAt: before(-hours(2)), endsAt: before(-hours(3)) }, expiresAt, 30);
+    const refunded = await f.creditBooking({ startsAt: before(-hours(4)), endsAt: before(-hours(5)) }, expiresAt, 30);
+    const [refundedUse] = await f.read.credits(refunded.id);
+    const [refundedLot] = await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, refundedUse!.lotId!)));
+    await f.factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1,
+      lotId: refundedLot!.id, saleId: refundedLot!.saleId });
+    const usable = () => db.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, f.type.id, f.clock.now()));
+    // 14:00 UTC is 09:00 on 8 March in New York; 30 days on is 7 April, whose midnight is 04:00 UTC (daylight time).
+    at(f, hours(46));
+    const freshExpiry = new Date('2027-04-07T04:00:00Z');
+    expect(await usable()).toEqual([]);
+
+    const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: first.id, by: 'gym', actor: staff(f) });
+    expect(result).toMatchObject({ outcome: 'returned', booking: { status: 'cancelled', cancelReturned: true } });
+    const grants = async (bookingId: string) => (await f.read.credits(bookingId)).filter(entry => entry.kind === 'grant');
+    const [fresh] = await grants(first.id);
+    expect(fresh).toMatchObject({ lessonTypeId: f.type.id, credits: 1, saleId: null, lotId: null, expiresAt: freshExpiry });
+    expect(await f.read.audits(privateCreditCancelGranted)).toMatchObject([{ targetId: fresh!.id, after: { bookingId: first.id, expiredLotId: expect.any(String) } }]);
+    expect(await f.read.audits(privateBookingCancelled)).toMatchObject([{ targetId: first.id, after: { by: 'gym', outcome: 'returned' } }]);
+
+    // Two returns racing for one booking grant once; a later cancellation finds it and grants nothing more.
+    const returnAsGym = () => db.forGym(f.gymId, tx => returnPrivateCredit(tx, { gymId: f.gymId, bookingId: raced.id, now: f.clock.now(), by: 'gym', timezone }));
+    expect(await Promise.all([returnAsGym(), returnAsGym()])).toEqual([true, true]);
+    expect(await grants(raced.id)).toHaveLength(1);
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: raced.id, by: 'gym', actor: staff(f) })).outcome).toBe('returned');
+    expect(await grants(raced.id)).toHaveLength(1);
+    expect(await f.read.audits(privateCreditCancelGranted)).toHaveLength(2);
+
+    // Staff cancelling for the booker give nothing back, as the booker's own cancellation; a refunded pack keeps it.
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: byStaff.id, by: 'staff', actor: staff(f) })).outcome).toBe('expired');
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: refunded.id, by: 'gym', actor: staff(f) })).outcome).toBe('kept');
+    expect((await f.read.credits(byStaff.id)).map(entry => entry.kind)).toEqual(['use']);
+    expect((await f.read.credits(refunded.id)).map(entry => entry.kind)).toEqual(['use']);
+
+    // The fresh lots pay a later lesson.
+    const freshLots = [fresh!.id, (await grants(raced.id))[0]!.id];
+    expect((await usable()).map(lot => [lot.id, lot.remaining]).sort()).toEqual(freshLots.map(id => [id, 1]).sort());
+    const later = await f.booking({ payment: 'credit', startsAt: new Date('2027-05-01T12:00:00Z'), endsAt: new Date('2027-05-01T13:00:00Z') });
+    const spent = await db.forGym(f.gymId, async tx => {
+      await lockMemberPrivateCredits(tx, f.member.id);
+      return spendPrivateCredit(tx, { gymId: f.gymId, memberId: f.member.id, lessonTypeId: f.type.id, bookingId: later.id, now: f.clock.now() });
+    });
+    if (spent.outcome !== 'spent') throw new Error('The fresh credit did not pay the lesson');
+    expect(freshLots).toContain(spent.entry.lotId);
+    const unspent = freshLots.find(id => id !== spent.entry.lotId)!;
+
+    // Once its time passes the expiry job expires the unspent one, and the gym cancelling the lesson its sibling paid
+    // grants again, with the 30 days of the pack the first lot came from.
+    f.clock.set(freshExpiry);
+    expect(await createPrivateCreditExpiry({ scope: db.forGym, clock: f.clock }).run(f.gymId)).toBe(1);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.kind, 'expire'))))
+      .toMatchObject([{ lotId: unspent, credits: -1 }]);
+    expect((await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: later.id, by: 'gym', actor: staff(f) })).outcome).toBe('returned');
+    // 04:00 UTC on 7 April is midnight in New York; 30 days on is 7 May.
+    expect(await grants(later.id)).toMatchObject([{ credits: 1, saleId: null, expiresAt: new Date('2027-05-07T04:00:00Z') }]);
+  });
+  it('grants an erased member no fresh credit when their erasure cancels a lesson whose pack has expired', async () => {
+    const f = await cancelFixture(db), row = await f.creditBooking({}, new Date(fixtureNow.getTime() + hours(1)), 30);
+    at(f, hours(46));
+    await db.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, f.member.id)));
+    const result = await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'gym', actor: staff(f), erasure: true });
+    expect(result).toMatchObject({ outcome: 'expired', booking: { status: 'cancelled', cancelReturned: false } });
+    expect((await f.read.credits(row.id)).map(entry => entry.kind)).toEqual(['use']);
+    expect(await f.read.audits(privateCreditCancelGranted)).toEqual([]);
   });
   it('refuses a held booking, a lesson that has ended, and a stale revision', async () => {
     const f = await cancelFixture(db);

@@ -71,10 +71,13 @@ export async function cancelFixture(db: Database, gym: Record<string, unknown> =
   const booking = (overrides: BookingOverrides = {}) => factory('privateBookings', gymId, { memberId: member.id, householdId: home.id,
     instructorId: instructor.id, lessonTypeId: type.id, startsAt: lessonStart, endsAt: new Date(lessonStart.getTime() + hours(1)),
     ruleCutoffHours: 24, ruleLateCancelKeeps: true, createdAt: fixtureNow, ...overrides });
-  /** A confirmed booking paid with the member's one private credit, from a lot that expires at `lotExpiresAt` (never by default). */
-  async function creditBooking(overrides: BookingOverrides = {}, lotExpiresAt: Date | null = null) {
+  /**
+   * A confirmed booking paid with the member's one private credit, from a lot that expires at `lotExpiresAt` (never by
+   * default), of a pack sold with `expiryDays` (none by default).
+   */
+  async function creditBooking(overrides: BookingOverrides = {}, lotExpiresAt: Date | null = null, expiryDays: number | null = null) {
     const memberId = overrides.memberId ?? member.id, householdId = overrides.householdId ?? home.id;
-    const sale = await factory('privateLessonPackSales', gymId, { memberId, householdId, lessonTypeId: type.id, lessons: 1 });
+    const sale = await factory('privateLessonPackSales', gymId, { memberId, householdId, lessonTypeId: type.id, lessons: 1, expiryDays });
     await factory('privateCreditEntries', gymId, { memberId, lessonTypeId: type.id, kind: 'grant', credits: 1, saleId: sale.id,
       expiresAt: lotExpiresAt, createdAt: fixtureNow });
     const row = await booking({ payment: 'credit', ...overrides });

@@ -3,6 +3,8 @@ import { and, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
 import { auditEvents, invoices, members, privateBookings, privateCreditEntries, privateLessonPackSales, uuidv7, writeAudit,
   type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
+import type { PrivateCancelledByKind } from '@plaingym/shared/contracts';
+import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { notFound } from '../../core/interfaces/common.js';
 
 // Only private_credit_entries is read here: a class credit never pays a private lesson, and a private credit never
@@ -91,20 +93,53 @@ async function returnWithheld(tx: Transaction, bookingId: string) {
     .where(and(eq(auditEvents.action, privateCreditReturnWithheld), eq(auditEvents.targetId, bookingId)))).length > 0;
 }
 
+/** Audited on the fresh one-credit lot a gym cancellation grants when the cancelled booking's credit lot had expired. */
+export const privateCreditCancelGranted = 'privates.credits.cancel_granted';
+
+/**
+ * Who cancelled, for returnPrivateCredit: the booker or staff for them (the booker by default), or the gym, with the
+ * gym's timezone for the expiry of a fresh credit.
+ */
+export type PrivateCreditReturnBy = { by?: Exclude<PrivateCancelledByKind, 'gym'> } | { by: 'gym'; timezone: string };
+
+const lotSource = (tx: Transaction, lotId: string) => tx.select({ saleId: privateCreditEntries.saleId, bookingId: privateCreditEntries.bookingId })
+  .from(privateCreditEntries).where(and(eq(privateCreditEntries.id, lotId), isNull(privateCreditEntries.lotId)));
+
+/**
+ * The expiry length in days of the pack a lot came from: its sale's, or, for a lot a gym cancellation granted, the pack
+ * of the lot the cancelled booking's credit came from. Null when the pack never expires.
+ */
+async function packExpiryDays(tx: Transaction, lotId: string): Promise<number | null> {
+  let [lot] = await lotSource(tx, lotId);
+  // Each granted lot names an earlier booking, so the chain ends at a sale.
+  while (lot && !lot.saleId && lot.bookingId) {
+    const [use] = await tx.select({ lotId: privateCreditEntries.lotId }).from(privateCreditEntries)
+      .where(and(eq(privateCreditEntries.bookingId, lot.bookingId), eq(privateCreditEntries.kind, 'use')));
+    [lot] = use?.lotId ? await lotSource(tx, use.lotId) : [];
+  }
+  if (!lot?.saleId) return null;
+  const [sale] = await tx.select({ expiryDays: privateLessonPackSales.expiryDays }).from(privateLessonPackSales)
+    .where(eq(privateLessonPackSales.id, lot.saleId));
+  return sale?.expiryDays ?? null;
+}
+
 /**
  * Returns the credit a booking spent to the lot it came from: true when it came back, false when that lot's sale was
  * reversed and not put back, or its invoice is refunded in full (a refund took the money back, so the credit stays
- * spent), `'expired'` when that lot has
- * expired at `now` (a credit given back to it could never be used, so nothing is written), and null when the booking
- * spent none. Call it holding lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second
- * call writes nothing and gives the first answer.
+ * spent), `'expired'` when that lot has expired at `now` and the booker cancelled (a credit given back to it could never
+ * be used, so nothing is written), and null when the booking spent none. When the gym cancelled and the lot has expired,
+ * it grants one fresh credit instead (an erased member's answer stays `'expired'`), of the same lesson type and tied to the booking (no sale), expiring after the
+ * pack's own expiry length counted from `now`'s local date, audited, and answers true. Call it holding
+ * lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second call writes
+ * nothing and gives the first answer.
  */
-export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date }): Promise<boolean | 'expired' | null> {
+export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date } & PrivateCreditReturnBy): Promise<boolean | 'expired' | null> {
   const moves = await tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.bookingId, input.bookingId));
   const use = moves.find(row => row.kind === 'use');
   if (!use) return null;
-  if (moves.some(row => row.kind === 'return')) return true;
-  const [lot] = await tx.select({ saleId: privateCreditEntries.saleId, expiresAt: privateCreditEntries.expiresAt }).from(privateCreditEntries)
+  if (moves.some(row => row.kind === 'return' || row.kind === 'grant')) return true;
+  const [lot] = await tx.select({ saleId: privateCreditEntries.saleId, expiresAt: privateCreditEntries.expiresAt,
+    lessonTypeId: privateCreditEntries.lessonTypeId }).from(privateCreditEntries)
     .where(and(eq(privateCreditEntries.id, use.lotId!), eq(privateCreditEntries.memberId, use.memberId), isNull(privateCreditEntries.lotId)));
   // A reversal put back after its refund failed no longer takes the money back, so the credit returns. While it stands,
   // or while the sale's invoice is refunded in full (a reversal that found nothing left writes no entry), the credit is
@@ -116,7 +151,23 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
     return false;
   }
   // Unusable from its exact expiry instant, as usablePrivateLots counts it, whether or not the expiry job has run.
-  if (lot?.expiresAt && lot.expiresAt <= input.now) return 'expired';
+  if (lot?.expiresAt && lot.expiresAt <= input.now) {
+    if (input.by !== 'gym') return 'expired';
+    // An erased member gets no new credits, as a pack's grant and reinstatement skip them.
+    const [member] = await tx.select({ anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, use.memberId));
+    if (member?.anonymizedAt) return 'expired';
+    // The gym caused the cancellation, so the member gets a credit they can use. It belongs to no sale: a later refund
+    // of the expired lot's pack doesn't take it back.
+    const days = await packExpiryDays(tx, use.lotId!);
+    const expiresAt = days === null ? null : localMidnight(addDays(localDate(input.now, input.timezone), days), input.timezone);
+    const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(input.now.getTime()), gymId: input.gymId,
+      memberId: use.memberId, lessonTypeId: lot.lessonTypeId, kind: 'grant', credits: 1, bookingId: input.bookingId, expiresAt,
+      createdAt: input.now }).onConflictDoNothing().returning();
+    if (entry) await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: privateCreditCancelGranted,
+      targetType: 'private_credit_entry', targetId: entry.id, after: { ...entry, expiredLotId: use.lotId },
+      occurredAt: input.now, createdAt: input.now });
+    return true;
+  }
   await tx.insert(privateCreditEntries).values({ id: uuidv7(input.now.getTime()), gymId: input.gymId, memberId: use.memberId,
     lessonTypeId: use.lessonTypeId, kind: 'return', credits: 1, lotId: use.lotId, bookingId: input.bookingId, createdAt: input.now })
     .onConflictDoNothing();

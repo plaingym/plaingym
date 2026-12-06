@@ -47,7 +47,7 @@
   "cancelByStaff": "Cancel",
   "cancelByStaffHelp": "The booking's own cancellation rules apply.",
   "cancelByGym": "The gym cancelled",
-  "cancelByGymHelp": "The credit or payment always comes back in full, unless the credit's pack has expired or was refunded.",
+  "cancelByGymHelp": "The credit or payment always comes back in full, unless the credit's pack was refunded. A credit whose pack has expired comes back as a new credit.",
   "confirmCancel": "Cancel the lesson",
   "keep": "Keep the lesson",
   "close": "Close",

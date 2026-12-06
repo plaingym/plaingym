@@ -137,11 +137,13 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       if (terms.refused) refuse(terms.refused);
       // Only a cancellation that will write needs the queue: a missing or refused booking answers as such first.
       const queue = jobs();
+      const { timezone } = await readPrivateLessonRules(tx, gymId);
       let outcome: PrivateCancelOutcome = 'kept', returned = false;
       if (terms.returns && booking.payment === 'credit') {
         // A booking that spent no credit has nothing to give back and is whole. A credit whose lot has expired isn't
-        // returned: it could never be used again.
-        const answer = await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now });
+        // returned to it, since it could never be used again: the gym's cancellation grants a fresh one instead, and the
+        // booker's gives none.
+        const answer = await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now, ...(by === 'gym' ? { by, timezone } : { by }) });
         returned = answer === true || answer === null;
         outcome = answer === 'expired' ? 'expired' : returned ? 'returned' : 'kept';
       } else if (terms.returns && invoice) {
@@ -152,7 +154,6 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         cancelReturned: returned, revision: booking.revision + 1, ...(booking.status === 'held' ? { holdExpiresAt: null } : {}) }).where(eq(privateBookings.id, booking.id)).returning();
       await writeAudit(tx, { gymId, ...auditOf(actor), action: privateBookingCancelled, targetType: 'private_booking', targetId: booking.id,
         before: { status: booking.status }, after: { status: 'cancelled', by, outcome }, occurredAt: now });
-      const { timezone } = await readPrivateLessonRules(tx, gymId);
       if (outcome === 'refunded') await commandRefund(transaction, cancelled!, timezone);
       if (outcome === 'voided' && invoice!.status !== 'void')
         await queue.enqueue(privateVoidJob, { bookingId: booking.id }, { gymId, timezone, idempotencyKey: privateVoidKey(booking.id), maxAttempts: 25 }, transaction);

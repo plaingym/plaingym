@@ -47,7 +47,11 @@ export const privatePackListResponseSchema = listResponseSchema(privatePackSchem
 export const sellPrivatePackRequestSchema = z.strictObject({ memberId: idSchema, dueOn: dateSchema });
 
 export const privateCreditsQuerySchema = paginationSchema;
-/** Grant and reverse entries carry their sale; use, return and expire entries name their lot, and so its sale's invoice. */
+/**
+ * Grant and reverse entries carry their sale, except a grant of one fresh credit for a lesson the gym cancelled after
+ * its credit's pack expired, which carries that booking and no sale; use, return and expire entries name their lot, and
+ * so its sale's invoice.
+ */
 export const privateCreditEntrySchema = z.strictObject({
   id: idSchema, memberId: idSchema, lessonTypeId: idSchema, kind: privateCreditKindSchema, credits: z.int(),
   lotId: idSchema.nullable(), saleId: idSchema.nullable(), bookingId: idSchema.nullable(), expiresAt: instantSchema.nullable(),

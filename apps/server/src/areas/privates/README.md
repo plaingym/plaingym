@@ -51,7 +51,13 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
   `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed or its
   invoice is `refunded` (and audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
-  expired, and `null` when the booking spent nothing. `saleReversal` says whether a sale stands reversed: more
+  expired and the booker or staff for them cancelled, and `null` when the booking spent nothing. When the gym cancelled
+  (`by: 'gym'`, with the gym's timezone) and the lot has expired, it writes one fresh `grant` of one credit instead,
+  tied to the booking and to no sale (one per booking by `private_credit_entries_grant_booking_key`), of the lot's
+  lesson type, expiring at local midnight `expiryDays` after the cancellation's local date (the pack's, following a
+  granted lot back to its sale; null never expires), audits `privates.credits.cancel_granted` and gives `true`. The
+  refunded-pack check on the old lot runs first, and an erased member gets no fresh credit (`'expired'`, as before). The fresh lot is spent, given back to and expired like a sale's lot;
+  it belongs to no sale, so a later refund of the old pack doesn't take it back. `saleReversal` says whether a sale stands reversed: more
   `reverse` than `reinstate` entries, read holding the member's credit lock, which every writer of them takes
   (after the invoice lock).
   Only this ledger is read: class credits never pay a private lesson.
@@ -110,7 +116,7 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   whose member isn't erased, with a standing reversal or a withheld credit not yet returned to an unexpired lot,
   which it puts back; then sales of such an invoice with no
   `grant`, no standing reversal and a member not erased, which it grants; lots past expiry with no `expire` entry and
-  credits left) and takes one short transaction per sale or member. A sale that throws is logged
+  credits left, a sale's or a gym cancellation's alike) and takes one short transaction per sale or member. A sale that throws is logged
   (`privates.packs.sweep_failed`) and skipped, so later sales and passes still run; the run then fails with the first
   error. A partial refund changes nothing.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
@@ -208,7 +214,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   before the start when `rule_late_cancel_keeps` is false. One transaction locks the invoice, the member and the booking;
   a portal actor's grant is checked again after the member lock, by the portal booking's check (`requirePortalStudent`;
   404 otherwise), except that a `cancelled` member's lessons can still be cancelled. Giving back: a credit through
-  `returnPrivateCredit` (`returned`, `kept` when its pack was refunded, or `expired` when its pack has expired); an unpaid invoice is voided after commit with
+  `returnPrivateCredit` (`returned`, `kept` when its pack was refunded, or `expired` when its pack has expired and the
+  booker or staff for them cancelled; the gym's cancellation of such a credit grants a fresh one, `returned`); an unpaid invoice is voided after commit with
   reason "Private lesson cancelled" (`voided`; job `privates.booking.void` retries it and refunds instead when the
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
   (`refunded`), which refunds each card or bank-debit payment's still unrefunded amount through the payment service

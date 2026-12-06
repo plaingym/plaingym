@@ -133,4 +133,22 @@ describe('private lesson storage', () => {
     expect((await db.forGym(gymA, tx => tx.select().from(privateLessonTypes).where(eq(privateLessonTypes.id, sale.lessonTypeId))))[0])
       .toMatchObject({ active: true, revision: 1 });
   });
+
+  it('lets a grant come from one cancelled booking instead of a sale, once per booking', async () => {
+    const sale = await factory('privateLessonPackSales', gymA);
+    const booking = await factory('privateBookings', gymA, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId });
+    const grant = { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, kind: 'grant', credits: 1, saleId: null, bookingId: booking.id };
+    const lot = await factory('privateCreditEntries', gymA, grant);
+    expect(lot).toMatchObject({ saleId: null, bookingId: booking.id, lotId: null });
+    await expect(factory('privateCreditEntries', gymA, grant)).rejects.toMatchObject(rejected('23505'));
+    // The sale's own grant is still one per sale, and a grant names a sale or a booking, never both or neither.
+    await factory('privateCreditEntries', gymA, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, saleId: sale.id, credits: 5 });
+    const other = await factory('privateBookings', gymA, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId });
+    for (const values of [{ ...grant, bookingId: other.id, saleId: sale.id }, { ...grant, bookingId: null }])
+      await expect(factory('privateCreditEntries', gymA, values)).rejects.toMatchObject(rejected('23514'));
+    // A use and a return of the same booking stay apart from its grant.
+    const move = { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: lot.id, bookingId: booking.id };
+    await factory('privateCreditEntries', gymA, { ...move, kind: 'use', credits: -1 });
+    await factory('privateCreditEntries', gymA, { ...move, kind: 'return', credits: 1 });
+  });
 });

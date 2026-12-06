@@ -47,7 +47,7 @@ export const creditExpiredAt = (creditExpiresAt: string | null, now: Date) => cr
 /**
  * What cancelling now as `by` would do, as the dialog shows it before asking; null when the server would refuse. A
  * credit the cancellation would give back stays used while its pack stands refunded (`withheld`), as the server checks
- * first, and doesn't come back once its lot has expired at `now`.
+ * first, and doesn't come back once its lot has expired at `now`, unless the gym cancels: that grants a fresh credit.
  */
 export function cancelPreview(booking: c.StaffPrivateBooking, by: c.PrivateCancelledByKind, now: Date): c.PrivateCancelEffect | 'withheld' | null {
   const decision = c.privateCancelDecision({ status: booking.status, startsAt: new Date(booking.startsAt), endsAt: new Date(booking.endsAt),
@@ -55,5 +55,5 @@ export function cancelPreview(booking: c.StaffPrivateBooking, by: c.PrivateCance
   if (decision.refused) return null;
   if (decision.returns && booking.payment === 'credit' && booking.creditWithheld) return 'withheld';
   return c.privateCancelEffect(c.privateCancelOutcomeFor(decision.returns, booking.payment, booking.invoiceStatus,
-    creditExpiredAt(booking.creditExpiresAt, now)), booking.payment, booking.invoiceStatus);
+    by !== 'gym' && creditExpiredAt(booking.creditExpiresAt, now)), booking.payment, booking.invoiceStatus);
 }

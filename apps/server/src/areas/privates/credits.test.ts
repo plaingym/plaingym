@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { privateBookings, privateCreditEntries, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { drawCredits, lacksClassEligibility, lockMemberCredits, usableLots } from '../billing/packs/ledger.js';
-import { lockMemberPrivateCredits, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
+import {
+  lockMemberPrivateCredits, returnPrivateCredit, spendPrivateCredit, usablePrivateLots, type PrivateCreditReturnBy,
+} from './credits.js';
 import { backendPid, privatesFixture, waitForWaiter } from './fixture.test-helper.js';
 
 const database = useTestDatabase();
@@ -26,10 +28,10 @@ function spend(f: Fixture, bookingId: string, lessonTypeId = f.type.id) {
     return spendPrivateCredit(tx, { gymId: f.gymId, memberId: f.member.id, lessonTypeId, bookingId, now });
   });
 }
-function giveBack(f: Fixture, bookingId: string, at = now) {
+function giveBack(f: Fixture, bookingId: string, at = now, by: PrivateCreditReturnBy = {}) {
   return database.forGym(f.gymId, async tx => {
     await lockMemberPrivateCredits(tx, f.member.id);
-    return returnPrivateCredit(tx, { gymId: f.gymId, bookingId, now: at });
+    return returnPrivateCredit(tx, { gymId: f.gymId, bookingId, now: at, ...by });
   });
 }
 const balance = async (f: Fixture, lessonTypeId = f.type.id, at = now) => (await database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, lessonTypeId, at)))
@@ -143,6 +145,26 @@ describe('private lesson credits', () => {
     expect(await balance(f, f.type.id, after)).toBe(1);
     // A credit already returned before its lot expired keeps its first answer.
     expect(await giveBack(f, early.id, after)).toBe(true);
+    // Staff cancelling for the booker answer the same.
+    expect(await giveBack(f, late.id, after, { by: 'staff' })).toBe('expired');
+  });
+  it('grants the gym\'s cancellation one fresh credit for an expired lot, which a later refund of its pack doesn\'t take back', async () => {
+    const f = await privatesFixture(database);
+    // The lot's pack never expires by its terms here (the sale has no expiry days), so the fresh credit doesn't either.
+    const expiresAt = new Date('2027-03-01T13:00:00Z'), after = new Date('2027-03-01T14:00:00Z');
+    const short = await lot(f, 1, { expiresAt });
+    const lesson = await booking(f);
+    await spend(f, lesson.id);
+    expect(await giveBack(f, lesson.id, after, { by: 'gym', timezone: 'UTC' })).toBe(true);
+    const [fresh] = (await ledger(f)).filter(row => row.kind === 'grant' && row.bookingId === lesson.id);
+    expect(fresh).toMatchObject({ credits: 1, saleId: null, expiresAt: null, lessonTypeId: f.type.id });
+    expect(await giveBack(f, lesson.id, after, { by: 'gym', timezone: 'UTC' })).toBe(true);
+    expect((await ledger(f)).filter(row => row.bookingId === lesson.id).map(row => row.kind).sort()).toEqual(['grant', 'use']);
+    // A full refund of the old pack reverses only the old lot.
+    await f.factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'reverse', credits: -1,
+      lotId: short.grant.id, saleId: short.sale.id });
+    expect(await database.forGym(f.gymId, tx => usablePrivateLots(tx, f.member.id, f.type.id, after)))
+      .toMatchObject([{ id: fresh!.id, remaining: 1 }]);
   });
 
   it('leaves class check-in and class eligibility as they were with private credits present', async () => {

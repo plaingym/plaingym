@@ -269,14 +269,18 @@ Only a booked lesson can be cancelled. A lesson waiting for its online payment i
 | :--- | :--- | :--- |
 | The student, from the portal | The cancellation cutoff | Comes back |
 | Owners, admins and front desk: **Cancel** | The end of the lesson | Comes back before the cutoff. After it, it's kept when a late cancellation keeps the payment; otherwise it comes back until the lesson starts |
-| Owners, admins and front desk: **The gym cancelled** | The end of the lesson | Always comes back, except a credit whose pack has expired or was refunded |
+| Owners, admins and front desk: **The gym cancelled** | The end of the lesson | Always comes back, except a credit whose pack was refunded. A credit whose pack has expired comes back as a new credit |
 
 The cutoff and whether a late cancellation keeps the payment are the ones the booking kept when it was made, never the
 gym's current rules. Coaches can't cancel.
 
 When it comes back, a credit goes back to the pack it came from, once (if that pack was refunded, the credit stays
 used; if that pack has expired, the credit isn't returned, and the cancel dialog, the answer, the student's email and
-the lists afterwards say so); an unpaid invoice is voided; a paid invoice's card and bank payments are refunded in full,
+the lists afterwards say so). When **The gym cancelled** a lesson whose credit's pack has expired, the student gets one
+new credit of the same lesson type instead, usable for the pack's own expiry length counted from the day of the
+cancellation (or without expiry when the pack had none); a later refund of the old pack doesn't take it back. A
+student's erasure, which cancels their lessons as the gym, gives them no new credit. An unpaid
+invoice is voided; a paid invoice's card and bank payments are refunded in full,
 once, to the payments that paid them, and a refund that fails is tried again until all of it is back. When staff had
 already refunded part of the card or bank payments before the cancellation, only what's left is refunded, and with no
 cash, check or other payment owed back the student's email says "What's left of your payment will be refunded."; when

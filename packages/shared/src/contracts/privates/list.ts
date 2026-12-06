@@ -52,7 +52,8 @@ export type PrivateBookingListQuery = z.input<typeof privateBookingListQuerySche
  * `creditWithheld` says the lot's sale stands refunded, so cancelling now keeps the credit (false once cancelled); and
  * `creditExpired` says the lot has expired: by now for a booking not cancelled, and for a cancelled one only when that
  * cancellation would have given the credit back (before its cutoff, or by the gym, with the pack not refunded) but the
- * lot had expired by then. All three are null or false for a booking that spent no credit.
+ * lot had expired by then and nothing came back (the gym's cancellation grants a fresh credit instead, except to an
+ * erased member, so it reads false). All three are null or false for a booking that spent no credit.
  */
 export const staffPrivateBookingSchema = privateBookingSchema.extend({
   payment: privatePaymentSchema,
@@ -82,15 +83,16 @@ export type StaffPrivateBooking = z.infer<typeof staffPrivateBookingSchema>;
 export const privateAttendanceRequestSchema = z.strictObject({ status: z.enum(['attended', 'no_show']), revision: revisionSchema });
 export type PrivateAttendanceRequest = z.infer<typeof privateAttendanceRequestSchema>;
 /**
- * `gym` is "the gym cancelled": the credit or payment always comes back in full, except a credit whose pack has expired
- * or was refunded.
+ * `gym` is "the gym cancelled": the credit or payment always comes back in full, except a credit whose pack was refunded.
+ * A credit whose pack has expired comes back as one fresh credit, with the pack's expiry length from the cancellation.
  */
 export const privateCancelRequestSchema = z.strictObject({ by: z.enum(['staff', 'gym']), revision: revisionSchema });
 export type PrivateCancelRequest = z.infer<typeof privateCancelRequestSchema>;
 /**
- * What a cancellation did: the credit came back (`returned`), the payment is refunded in full (`refunded`), the unpaid
- * invoice was cancelled (`voided`), nothing came back (`kept`), or the credit's pack had expired, so it wasn't returned
- * (`expired`). `cancelled` is the household view of a lesson another household paid for, and what a login that can't
+ * What a cancellation did: the credit came back (`returned`; for the gym's cancellation of a credit whose pack had
+ * expired, as one fresh credit), the payment is refunded in full (`refunded`), the unpaid invoice was cancelled
+ * (`voided`), nothing came back (`kept`), or the credit's pack had expired, so a cancellation by the booker or by staff
+ * for them didn't return it (`expired`). `cancelled` is the household view of a lesson another household paid for, and what a login that can't
  * read invoices (an adult member who isn't the payer) reads for a lesson an invoice paid: it says that the lesson is
  * cancelled, never how it was paid or whether the invoice was paid (for the paying household's login, the booking's
  * `cancelReturned` still says whether the payment came back; another household's reads null), so only the portal

@@ -95,7 +95,9 @@ export async function reinstateCandidates(tx: Transaction, now: Date, cursor?: s
 
 /**
  * A page of lots, after `cursor`, past their expiry at `cutoff` with no `expire` entry and with credits left, and their
- * members. A used-up lot drops out in the query; a credit given back to it later brings it back.
+ * members: a sale's lot, and a lot a gym cancellation granted (tied to a booking, no sale). A used-up lot drops out in
+ * the query; a credit given back to it later brings it back. The sale passes above find lots by their sale, so they
+ * never reach a cancellation's lot.
  */
 export async function expiryCandidates(tx: Transaction, cutoff: Date, cursor?: string) {
   const lots = await tx.select({ id: privateCreditEntries.id, memberId: privateCreditEntries.memberId })
