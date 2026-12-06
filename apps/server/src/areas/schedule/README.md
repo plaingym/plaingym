@@ -203,7 +203,12 @@ refused language is retried; a retry that reaches more writes another for those)
 the recipients' addresses once, and each message's delivery record keeps how many it was addressed
 to, so the audits count the people emailed even when staff join or leave before a retry; a job that finds the class cancelled or given another coach
 still writes that audit for an email an earlier attempt sent; a gym with no email settings, or
-nobody to send to, sends nothing, and a withdrawal sends nothing.
+nobody to send to, sends nothing, and a withdrawal sends nothing. A rollback to the previous minor
+within the retry window of a partly sent request notice can send one email twice, in English: that
+release ignores the job's languages, finds the plain key unsent and emails everyone in English, so
+a group already sent in its own language gets a second copy. When the English group was the one
+already sent, that release finds the plain key accepted and sends nothing more, so the other
+languages' groups are not emailed.
 
 In the session dialog a class with an open request shows, until it starts (a dialog open across the
 start drops it), a **Needs cover** badge beside its status,

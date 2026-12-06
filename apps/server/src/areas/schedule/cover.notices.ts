@@ -24,7 +24,11 @@ export type CoverNoticeKind = typeof coverNoticeKinds[number];
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
 export const coverNoticePayload = z.object({ requestId: idSchema, kind: z.enum(coverNoticeKinds),
   // A request email's languages as they were when cover was asked for: the gym's, and each staff user's own. Fixed with
-  // the job, so a retry groups the recipients as the first attempt did. Absent: everyone reads English.
+  // the job, so a retry groups the recipients as the first attempt did. Absent: everyone reads English. A rollback to the
+  // previous minor within a partly sent notice's retry window can send one email twice, in English: that release ignores
+  // this field, finds the plain key unsent and emails everyone in English, so a group already sent in its own language
+  // gets a second copy. If the English group was the one already sent, it finds the plain key accepted and sends nothing
+  // more, so the other groups are not emailed.
   languages: z.object({ gym: z.string(), staff: z.record(z.string(), z.string()) }).optional() });
 export type CoverNoticePayload = z.infer<typeof coverNoticePayload>;
 /**
