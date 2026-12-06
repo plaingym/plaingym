@@ -156,6 +156,11 @@ bootstraps its roles, and removes its containers and volume after the run. It
 starts only Postgres, not Mailpit. A test file belongs to the integration
 project when it uses the `@plaingym/db/testing` helpers.
 
+To run one file, start Vitest from the repository root: `npx vitest run apps/server/<file>`.
+Vitest started from `apps/server/` (for example `pnpm --filter @plaingym/server exec vitest run <file>`)
+stops at once with a message naming that command, because the database and locale setup load only
+from the root.
+
 To use an existing test server instead, set `TEST_DATABASE_URL` (the `app` role),
 with `TEST_MAINTENANCE_DATABASE_URL` and `TEST_DATABASE_ADMIN_URL`. CI supplies its
 service database this way. A missing or unreachable database fails the run; no
