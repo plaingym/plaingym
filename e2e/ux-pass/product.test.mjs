@@ -7,8 +7,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { buildInfo } from '../../scripts/release/version.mjs';
 import { productOverlay } from './product-stack.mjs';
-import { captureClockInstant, captureOptions, flavourIds, maintainedLanguages } from './product.mjs';
+import { captureBuildIdentity, captureClockInstant, captureOptions, flavourIds, maintainedLanguages } from './product.mjs';
+
+test('the capture builds its image as the plain release version, with the checkout\'s commit as its revision', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const identity = captureBuildIdentity();
+  // What the image build reads from that environment: no commit suffix, and nothing marking local changes.
+  assert.deepEqual(buildInfo(undefined, identity), { version, commit: identity.APP_BUILD_REVISION });
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.match(identity.APP_BUILD_REVISION, /^[a-f0-9]{40}$/);
+});
 
 test('the flavours are the seed folder\'s flavour files', () => {
   const ids = flavourIds();

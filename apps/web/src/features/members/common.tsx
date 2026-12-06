@@ -11,7 +11,8 @@ import { memberDeleteBlockedReason } from '@plaingym/shared/contracts';
 import { useDialogOperation } from '../../components/ui/dialog.js';
 export const text = (key: string) => t('members/members:' + key);
 export function Field({ name, value, onChange, type = 'text', required = false }: { name: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean }) {
-  return <Label className="grid gap-2">{text(name)}<Input type={type} value={value} required={required} onChange={(event) => onChange(event.target.value)}/></Label>;
+  // Beside a taller neighbour (the phone field), the label's grid cell stretches: its text and input stay at the top.
+  return <Label className="grid content-start gap-2">{text(name)}<Input type={type} value={value} required={required} onChange={(event) => onChange(event.target.value)}/></Label>;
 }
 export function ErrorMessage({ error }: { error: unknown }) {
   const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked' : error.status === 409 ? 'conflict' : 'failed';

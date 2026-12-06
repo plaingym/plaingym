@@ -4,48 +4,48 @@
       "width": 1280,
       "height": 900,
       "light": [
-        "members-pt-br-light-1x-bf1a5a2467792e18.webp",
-        "members-pt-br-light-2x-c4d86ebf5298dc3e.webp"
+        "members-pt-br-light-1x-d22c1b5828339418.webp",
+        "members-pt-br-light-2x-980771e29dd34a38.webp"
       ],
       "dark": [
-        "members-pt-br-dark-1x-9c4b88ffb599974d.webp",
-        "members-pt-br-dark-2x-4b2551152ecc5f78.webp"
+        "members-pt-br-dark-1x-a97e825c5466f1e3.webp",
+        "members-pt-br-dark-2x-b2086e5e69794278.webp"
       ]
     },
     "ranks": {
       "width": 1280,
       "height": 900,
       "light": [
-        "ranks-pt-br-light-1x-0a4531f3a0935f36.webp",
-        "ranks-pt-br-light-2x-687b1f3c920c92d4.webp"
+        "ranks-pt-br-light-1x-3797c679775b8fe7.webp",
+        "ranks-pt-br-light-2x-62adc404acecb0fe.webp"
       ],
       "dark": [
-        "ranks-pt-br-dark-1x-da9a0000c32b899b.webp",
-        "ranks-pt-br-dark-2x-13ce4121dae4a4a6.webp"
+        "ranks-pt-br-dark-1x-b47cdd1ffdcfef23.webp",
+        "ranks-pt-br-dark-2x-c3e74f250883e3f9.webp"
       ]
     },
     "schedule": {
       "width": 1280,
       "height": 900,
       "light": [
-        "schedule-pt-br-light-1x-98810eae17192781.webp",
-        "schedule-pt-br-light-2x-00b3e64ed0cb4e52.webp"
+        "schedule-pt-br-light-1x-93965b577593d2c9.webp",
+        "schedule-pt-br-light-2x-218288e1f3c0fd02.webp"
       ],
       "dark": [
-        "schedule-pt-br-dark-1x-2fbc96cfdfd94567.webp",
-        "schedule-pt-br-dark-2x-e59c8dfeedead2fb.webp"
+        "schedule-pt-br-dark-1x-319adb813e9c6f71.webp",
+        "schedule-pt-br-dark-2x-21ed585e7eac0020.webp"
       ]
     },
     "kiosk": {
       "width": 768,
       "height": 900,
       "light": [
-        "kiosk-pt-br-light-1x-08753ce098e67689.webp",
-        "kiosk-pt-br-light-2x-127b1837e896e026.webp"
+        "kiosk-pt-br-light-1x-f259e75ba1a139ff.webp",
+        "kiosk-pt-br-light-2x-994218e3b5c6de15.webp"
       ],
       "dark": [
-        "kiosk-pt-br-dark-1x-579166a26a0c1bf2.webp",
-        "kiosk-pt-br-dark-2x-e161da717031602d.webp"
+        "kiosk-pt-br-dark-1x-98ed51f55cae9d0b.webp",
+        "kiosk-pt-br-dark-2x-a27b0a6c13b82dc4.webp"
       ]
     },
     "displays": {

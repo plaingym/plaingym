@@ -95,6 +95,10 @@ it('lets staff set an existing member\'s language, and back to the gym\'s', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', { language: null, revision: 1 }));
 });
+it('keeps each field\'s label and control at the top of its cell, beside the taller phone field too', () => {
+  view(<MemberForm member={member} householdId={homeId}/>);
+  for (const name of ['First name', 'Last name', 'Email']) expect(screen.getByLabelText(name).closest('label')?.classList).toContain('content-start');
+});
 it('leaves the language out of a new member, who follows the gym\'s', async () => {
   view(<MemberForm householdId={homeId}/>);
   expect(screen.queryByLabelText('Language')).toBeNull();

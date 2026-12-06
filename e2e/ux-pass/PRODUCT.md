@@ -15,6 +15,11 @@ pass's Compose install, sandbox fixture, seed, sign-ins, screen inventory and
 settling helper. It runs only the product project and refuses CI execution.
 `E2E_IMAGE` can reuse an image built from the source being captured.
 
+The capture builds its image as the plain release version in `package.json` (the full commit stays the image's
+revision), so the pictured footers read as a release's, such as `v1.2.0`, and name no commit: a new commit alone
+doesn't change them. An image supplied by `E2E_IMAGE` shows whatever version it was built with, so build one for the
+committed sets the same way. Other images keep the version their own build gives them.
+
 One run pictures every screen once for each language pack `locales/languages.json` marks
 `maintained`: English, then each other one. `--language <tag>` pictures one of those
 alone (`node e2e/ux-pass/product.mjs --language pt-BR`). `--flavour <id>` captures another

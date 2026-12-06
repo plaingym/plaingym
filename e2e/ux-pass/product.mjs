@@ -2,6 +2,18 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { git, releasePattern } from '../../scripts/release/version.mjs';
+
+/**
+ * The build identity a capture gives its image: the plain release version, so the pictured footers name no commit and a
+ * new commit alone doesn't change them. A build from a checkout would otherwise name its own commit.
+ * @returns {{ APP_BUILD_VERSION: string, APP_BUILD_REVISION: string }}
+ */
+export function captureBuildIdentity() {
+  const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  if (!releasePattern.test(version)) throw new Error('package.json must contain a plain semantic version');
+  return { APP_BUILD_VERSION: version, APP_BUILD_REVISION: git(['rev-parse', 'HEAD']) };
+}
 
 /**
  * The most recent Monday 12:00 UTC at or before `now`: the capture's frozen clock, so the sample week
@@ -66,7 +78,7 @@ if (import.meta.main) {
     const child = spawn(process.execPath, ['e2e/run.mjs', '--config=ux-pass/product.config.ts'], {
       cwd: fileURLToPath(new URL('../../', import.meta.url)),
       // The flavour is set even when empty, so a value left in the shell never redirects a capture.
-      env: { ...process.env, DEMO_CAPTURE: '1', CAPTURE_CLOCK_INSTANT: captureClockInstant(new Date()),
+      env: { ...process.env, ...captureBuildIdentity(), DEMO_CAPTURE: '1', CAPTURE_CLOCK_INSTANT: captureClockInstant(new Date()),
         CAPTURE_FLAVOUR: flavour ?? '', CAPTURE_LANGUAGES: languages.join(',') },
       stdio: 'inherit', windowsHide: true,
     });
