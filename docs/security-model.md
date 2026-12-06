@@ -512,8 +512,9 @@ run of `staff.leftover_passwords` after the upgrade: while the gym signs in by
 login link, it removes the password of every admin, coach and front-desk login
 whose role was made before that run and signs those staff out of the gym once
 (audited as `auth.password_removed` by the system); the owner's password is never
-touched. The run is recorded (`auth.leftover_staff_passwords_checked`) whatever it
-removed, so it never runs again; in password mode, or in `multi` mode, it removes
+touched. The run is recorded as a gym marker outside the audit log
+(`auth.leftover_staff_passwords_checked`, with an audit row of the same name as history)
+whatever it removed, so it never runs again, also once old audit rows are gone; in password mode, or in `multi` mode, it removes
 nothing. A staff member whose password it removed signs in by login link, or a
 staff member with a higher role resets the password. In password
 mode a role granted to an existing account from the staff screen trusts that

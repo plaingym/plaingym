@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { eq } from 'drizzle-orm';
-import { gyms, uuidv7, writeAudit } from '@plaingym/db';
+import { gymMarkers, gyms, setGymMarkerLatest, uuidv7, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- Removing audit rows needs the maintenance role on the disposable database.
+import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createApp } from '../../core/app.js';
 import { TestClock } from '../../core/clock.js';
@@ -93,13 +95,25 @@ describe('suspend and resume', () => {
 });
 
 describe("resuming a gym whose deletion didn't finish", () => {
-  /** What an earlier release's deletion left when it failed partway: the gym marked `suspended`, and its start audited. */
+  /**
+   * What an earlier release's deletion left when it failed partway: the gym marked `suspended`, and its start audited,
+   * with the marker the upgrade backfills from that audit row.
+   */
   const startEarlierDeletion = (gym: TestGym, at: Date) => database.forGym(gym.id, async (tx) => {
     const [row] = await tx.select({ revision: gyms.revision }).from(gyms).where(eq(gyms.id, gym.id));
     await tx.update(gyms).set({ status: 'suspended', revision: row!.revision + 1, updatedAt: at }).where(eq(gyms.id, gym.id));
     await writeAudit(tx, { gymId: gym.id, actorKind: 'system', action: 'gym.deletion_started', targetType: 'gym', targetId: gym.id,
       occurredAt: at });
+    await setGymMarkerLatest(tx, { gymId: gym.id, key: 'gym.deletion_started', subjectId: gym.id, at });
   });
+  /** Removes the gym's deletion and suspend audit rows, as a retention sweep or a lost row could: the app itself never may. */
+  async function dropStatusAudits(gym: TestGym) {
+    const maintenance = openConnection(database.maintenanceUrl, 1);
+    try { await maintenance.sql`delete from audit_events where gym_id = ${gym.id} and action in ('gym.deletion_started', 'gym.suspended')`; }
+    finally { await maintenance.close(); }
+  }
+  const statusMarkers = (gym: TestGym) => database.forGym(gym.id, tx => tx.select({ key: gymMarkers.key, setAt: gymMarkers.setAt })
+    .from(gymMarkers).orderBy(gymMarkers.key));
   const refusal = "A gym whose deletion started can't be resumed. Delete it to finish.";
 
   it('answers 409 and changes nothing, from the API and the command, and deleting the gym is the way out', async () => {
@@ -163,6 +177,30 @@ describe("resuming a gym whose deletion didn't finish", () => {
     await startEarlierDeletion(a, api.clock.now());
     expect((await change(api, a, 'resume')).status).toBe(409);
     expect((await change(api, b, 'resume')).status).toBe(409);
+  });
+
+  it('decides from the gym\'s markers alone, with the deletion and suspend audit rows gone', async () => {
+    const { a, b } = await createTwoGyms(database), api = operatorTestApi(database);
+    api.clock.advance(60_000);
+    expect((await change(api, a, 'suspend')).status).toBe(200);
+    const suspendedAt = api.clock.now();
+    api.clock.advance(60_000);
+    await startEarlierDeletion(a, api.clock.now());
+    expect(await statusMarkers(a)).toEqual([{ key: 'gym.deletion_started', setAt: api.clock.now() }, { key: 'gym.suspended', setAt: suspendedAt }]);
+    await dropStatusAudits(a);
+    expect((await gymRows(database, a.id)).audits).toEqual([]);
+    expect((await change(api, a, 'resume')).status).toBe(409);
+
+    // A suspend after the start (the gym made active by hand) still allows a resume with every audit row gone.
+    await setStatus(a, 'active');
+    api.clock.advance(60_000);
+    expect((await change(api, a, 'suspend')).status).toBe(200);
+    await dropStatusAudits(a);
+    expect((await change(api, a, 'resume')).status).toBe(200);
+    // Gym B's markers say nothing about gym A, and gym A's none about gym B.
+    expect(await statusMarkers(b)).toEqual([]);
+    expect((await change(api, b, 'suspend')).status).toBe(200);
+    expect((await change(api, b, 'resume')).status).toBe(200);
   });
 });
 

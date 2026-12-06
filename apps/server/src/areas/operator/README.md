@@ -114,10 +114,13 @@ status, for code that answers a gym that isn't active differently.
 `active` to `suspended` (suspend) or back (resume), bumping the revision and
 `updated_at` and writing `gym.suspended` or `gym.resumed` by the `operator` actor in
 the same transaction. The status the gym already has is a no-op; a `deleting` gym is
-a 409 conflict. So is resuming a `suspended` gym whose latest `gym.deletion_started`
-audit row is at or after its latest `gym.suspended` one, or that has a
-`gym.deletion_started` row and no `gym.suspended` row: earlier releases
-marked a gym `suspended` while deleting it, so its uploads may be partly gone.
+a 409 conflict. So is resuming a `suspended` gym whose `gym.deletion_started`
+marker is at or after its `gym.suspended` one, or that has the first and not the
+second: earlier releases marked a gym `suspended` while deleting it, so its uploads
+may be partly gone. The markers are gym rows in `gym_markers` holding the latest
+deletion start (set by `areas/settings/gym-delete.ts` when it marks a gym `deleting`)
+and the latest suspend (set here), so the rule never reads the audit log; the
+`gym.deletion_started`, `gym.suspended` and `gym.resumed` audit rows stay as history.
 Nothing else changes: sessions and links are kept, and tenant resolution and the job
 policy already refuse a gym that isn't `active`.
 

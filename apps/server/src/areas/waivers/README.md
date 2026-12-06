@@ -82,8 +82,11 @@ Cleanup takes the same lock, checks for signatures and recent claims, then recor
 a durable deletion decision before calling storage outside the transaction.
 Signing rechecks this decision before insertion, so a cleanup that won the lock
 cannot leave a new signature pointing at a deleted image. A failed storage marker
-does not stop the run for the other images, and retries on the next run; abandoned signing claims expire after seven days. These
-audit markers contain only image UUIDs, with no signature bytes or personal data.
+does not stop the run for the other images, and retries on the next run; abandoned signing claims expire after seven days.
+The claim (its latest time) and the deletion decision (kept once made) are gym markers in `gym_markers`
+(`waiver.signature_image.claimed`, `waiver.signature_image.deleted`), each with an audit row of the same name as
+history; the rules read only the markers, so a deleted image is never claimed again whatever happens to old audit
+rows. These markers contain only image UUIDs, with no signature bytes or personal data.
 Physical removal uses the existing backup-aware storage sweep.
 
 Demo downloads reuse one immutable PDF keyed by the signature image, keeping the

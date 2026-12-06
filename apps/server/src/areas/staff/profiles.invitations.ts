@@ -2,7 +2,7 @@
 import { and, asc, eq, inArray, lt } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One transaction-scoped advisory lock for the leftover password cleanup.
 import { sql } from 'drizzle-orm';
-import { auditEvents, forGym, staffRoles, staffProfiles, writeAudit, type Transaction } from '@plaingym/db';
+import { forGym, readGymMarker, setGymMarkerOnce, staffRoles, staffProfiles, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { acceptStaffInvitationRequestSchema, staffRoleSchema, type AcceptStaffInvitationRequest, type InviteStaffRequest, type InviteStaffResponse } from '@plaingym/shared/contracts';
@@ -31,8 +31,9 @@ export function smtpMailer(smtp: SmtpResolver) {
     return config ? new SmtpEmail(config) : null;
   };
 }
-/** The gym audit that records the once-only leftover staff password cleanup. */
-const leftoverPasswordsChecked = 'auth.leftover_staff_passwords_checked';
+/** The gym marker (and the audit beside it) that records the once-only leftover staff password cleanup. */
+const leftoverPasswordsChecked = 'auth.leftover_staff_passwords_checked' as const;
+const checked = async (tx: Transaction, gymId: string) => (await readGymMarker(tx, leftoverPasswordsChecked, gymId)) !== undefined;
 export function createStaffInvitationService(options: StaffInvitationOptions) {
   const accounts = createAccountService(options.config, options.database), store = createInvitationStore(options.database);
   const scope = options.scope ?? forGym, deliveries = createEmailDeliveries({ scope });
@@ -107,14 +108,13 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
      * Once per gym: roles made before invitations and grants removed a leftover password keep the login's old one. On a
      * single-gym install outside password mode, removes the password of every non-owner staff login whose role predates
      * this run and ends its sessions in the gym; in password mode, or in `multi` mode, removes nothing. Either way it
-     * records the run with a gym audit, so a later run removes nothing. Returns how many passwords it removed.
+     * records the run with a gym marker (and a gym audit as history), so a later run removes nothing. Returns how many
+     * passwords it removed.
      */
     async removeLeftoverStaffPasswords(gymId: string, clock: Clock): Promise<number> {
       assertNoTransaction('staff.removeLeftoverStaffPasswords');
-      const checked = async (tx: Transaction) => (await tx.select({ id: auditEvents.id }).from(auditEvents)
-        .where(and(eq(auditEvents.action, leftoverPasswordsChecked), eq(auditEvents.targetId, gymId))).limit(1)).length > 0;
       // Every daily run after the first ends here: one read, no lock, and the gym's SMTP settings left unread.
-      if (await accounts.forGym(gymId, checked)) return 0;
+      if (await accounts.forGym(gymId, tx => checked(tx, gymId))) return 0;
       // Read before the transaction: the mode may read the gym's SMTP settings.
       const removing = await removesLeftoverPassword(gymId);
       return accounts.forGym(gymId, async tx => {
@@ -122,8 +122,10 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
         // the later one then sees the first one's marker.
         // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym ID bound as data.
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${leftoverPasswordsChecked + ':' + gymId}, 0))`);
-        if (await checked(tx)) return 0;
         const now = clock.now();
+        // The marker goes in first: its unique key lets one run per gym through even if the lock were ever bypassed,
+        // and a run that fails below rolls it back with everything else.
+        if (!await setGymMarkerOnce(tx, { gymId, key: leftoverPasswordsChecked, subjectId: gymId, at: now })) return 0;
         // A login holds one role per gym (`staff_roles_gym_user_key`), so an owner is never among these. Their rows stay
         // locked for this one run, so a role changed meanwhile waits for its password's removal.
         const roles = await tx.select({ userId: staffRoles.userId }).from(staffRoles)

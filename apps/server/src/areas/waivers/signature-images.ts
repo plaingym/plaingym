@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq } from 'drizzle-orm';
-import { auditEvents, forGym, members, waiverSignatures, writeAudit, type Transaction } from '@plaingym/db';
+import { and, eq } from 'drizzle-orm';
+import { forGym, members, readGymMarker, setGymMarkerLatest, setGymMarkerOnce, waiverSignatures, writeAudit, type Transaction } from '@plaingym/db';
 import { notFound } from '../../core/interfaces/common.js';
 import { logError } from '../../core/log.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { parseSignatureImageKey } from './signature-image-key.js';
 
 export const SIGNATURE_IMAGE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
-const claimed = 'waiver.signature_image.claimed', deleted = 'waiver.signature_image.deleted';
+const claimed = 'waiver.signature_image.claimed' as const, deleted = 'waiver.signature_image.deleted' as const;
 const targetType = 'waiver_signature_image';
 
 function imageId(gymId: string, memberId: string, key: string) {
@@ -15,13 +15,13 @@ function imageId(gymId: string, memberId: string, key: string) {
   if (!match || match.gymId !== gymId || match.memberId !== memberId) notFound();
   return match.imageId;
 }
-async function marker(tx: Transaction, id: string, action: string) {
-  const [row] = await tx.select({ occurredAt: auditEvents.occurredAt }).from(auditEvents)
-    .where(and(eq(auditEvents.targetType, targetType), eq(auditEvents.targetId, id), eq(auditEvents.action, action)))
-    .orderBy(desc(auditEvents.occurredAt)).limit(1);
-  return row;
-}
-async function record(tx: Transaction, gymId: string, id: string, action: string, now: Date) {
+/** The image's marker time: a deletion once decided, or its latest claim. */
+const marker = (tx: Transaction, id: string, action: typeof claimed | typeof deleted) => readGymMarker(tx, action, id);
+/** Sets the image's marker, with its audit row as history. A deletion keeps its first time; a claim moves to the latest. */
+async function record(tx: Transaction, gymId: string, id: string, action: typeof claimed | typeof deleted, now: Date) {
+  const set = { gymId, key: action, subjectId: id, at: now };
+  if (action === claimed) await setGymMarkerLatest(tx, set);
+  else await setGymMarkerOnce(tx, set);
   await writeAudit(tx, { gymId, actorKind: 'system', action, targetType, targetId: id, before: null, after: null, occurredAt: now });
 }
 /** Caller holds the member row lock. Deletion decisions survive storage failures and process restarts. */
@@ -58,7 +58,7 @@ export async function sweepSignatureImages(options: {
       }
       if (await marker(tx, id, deleted)) return true;
       const claim = await marker(tx, id, claimed);
-      if (claim && claim.occurredAt >= before) return false;
+      if (claim && claim >= before) return false;
       await record(tx, gymId, id, deleted, now);
       return true;
     });

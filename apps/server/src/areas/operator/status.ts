@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { auditActor, auditEvents, gyms, revisionGuard, assertRevised, writeAudit, type Transaction } from '@plaingym/db';
+import { and, eq } from 'drizzle-orm';
+import { auditActor, gyms, readGymMarker, revisionGuard, assertRevised, setGymMarkerLatest, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import type { OperatorServices } from './operator.js';
 
@@ -17,23 +17,22 @@ const transitions = {
 } as const;
 
 /**
- * Whether a deletion of a `suspended` gym started at or after its last suspend, or the gym has such a start and no suspend.
- * Earlier releases marked a gym `suspended` while deleting it, so one whose deletion failed partway may have lost
- * uploads and must not become `active` again.
+ * Whether a deletion of a `suspended` gym started at or after its last suspend, or the gym has such a start and no suspend,
+ * from the gym's markers of its latest deletion start and latest suspend. Earlier releases marked a gym `suspended` while
+ * deleting it, so one whose deletion failed partway may have lost uploads and must not become `active` again.
  */
 async function deletionStarted(tx: Transaction, gymId: string): Promise<boolean> {
-  const [last] = await tx.select({ action: auditEvents.action }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.targetId, gymId),
-      inArray(auditEvents.action, ['gym.deletion_started', 'gym.suspended'])))
-    // At the same instant the deletion's start sorts first: refusing keeps the gym as it is.
-    .orderBy(desc(auditEvents.occurredAt), asc(auditEvents.action)).limit(1);
-  return last?.action === 'gym.deletion_started';
+  const started = await readGymMarker(tx, 'gym.deletion_started', gymId);
+  const suspended = started && await readGymMarker(tx, 'gym.suspended', gymId);
+  // At the same instant the deletion's start counts as after the suspend: refusing keeps the gym as it is.
+  return started !== undefined && (suspended === undefined || started >= suspended);
 }
 
 /**
  * Changes a gym's status for the operator. The gym row is locked, so a concurrent deletion either sees the new revision
  * (and conflicts) or has already marked the gym `deleting` (and this answers 409). The same status again changes
- * nothing and writes no audit row. Only the gym's status, revision and `updated_at` change, with one audit row.
+ * nothing and writes no audit row. Only the gym's status, revision and `updated_at` change, with one audit row, and a
+ * suspend also moves the gym's `gym.suspended` marker to its time.
  */
 export function createGymStatusService(services: Pick<OperatorServices, 'scope' | 'clock'>) {
   return async (gymId: string, action: GymStatusAction): Promise<GymStatusResult> => {
@@ -53,6 +52,8 @@ export function createGymStatusService(services: Pick<OperatorServices, 'scope' 
         .where(and(eq(gyms.id, gymId), guard.matches)).returning({ revision: gyms.revision }));
       await writeAudit(tx, { gymId, ...auditActor({ kind: 'operator' }), action: transition.audit, targetType: 'gym', targetId: gymId,
         occurredAt: now });
+      // A resume compares the gym's latest suspend with its latest deletion start.
+      if (action === 'suspend') await setGymMarkerLatest(tx, { gymId, key: 'gym.suspended', subjectId: gymId, at: now });
       return { gymId, status: transition.to };
     });
   };

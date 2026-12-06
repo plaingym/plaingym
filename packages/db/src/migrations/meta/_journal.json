@@ -428,6 +428,13 @@
       "when": 1796561541304,
       "tag": "0061_erasure_redactions",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796561589544,
+      "tag": "0062_gym_markers",
+      "breakpoints": true
     }
   ]
 }

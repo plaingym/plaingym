@@ -188,7 +188,8 @@ gym ID 404. The command refuses a single-gym install.
 
 Resume also answers 409 `conflict` (`details.reason`: `deletion_started`) and
 changes nothing for a `suspended` gym whose deletion started at or after its last
-suspend (by the audit rows' times), or that has such a start and was never
+suspend (by the times the gym's records of its latest start and latest suspend
+hold, kept apart from the audit log), or that has such a start and was never
 suspended here. Earlier releases
 marked a gym `suspended` while deleting it, so a deletion that failed partway under
 one of them, on an install that had since returned to it, can leave a `suspended`
@@ -223,7 +224,7 @@ or uploads change. The body repeats the gym's slug as confirmation. It answers
 It works in this order:
 
 1. Mark the gym `deleting`, with a `gym.deletion_started` audit row whose actor is
-   `operator`. From here the gym is unreachable at its hostnames and runs no new jobs.
+   `operator` and the gym's record of its latest deletion start. From here the gym is unreachable at its hostnames and runs no new jobs.
 2. Wait for the gym's running jobs to finish.
 3. Remove its uploads.
 4. Delete its rows.

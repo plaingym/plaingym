@@ -389,6 +389,17 @@ with each outcome's time, `retired_at` and `resets`. The migration fills them fr
 marker naming one of them with its resets, end and newest releasing linked skip, and every queued billing email clear
 with its outcomes. The audit rows stay unchanged.
 
+Migration `0062_gym_markers.sql` adds the gym-owned `gym_markers` table (`src/schema/markers.ts`): one row per
+`(gym_id, key, subject_id)` with the time it was set (`set_at`), for rules that must hold whatever happens to old
+audit rows. Each key is named after the audit action written beside it, which stays as history:
+`auth.leftover_staff_passwords_checked`, `gym.deletion_started` and `gym.suspended` (each with the gym as its
+subject, checked by `gym_markers_gym_subject_check`), and `waiver.signature_image.claimed` and
+`waiver.signature_image.deleted` (a signature image's ID as subject). The app may change only `set_at` and never deletes
+a row; rows go with their gym. `readGymMarker`, `setGymMarkerOnce` (keeps the first time, and says whether this call
+set it) and `setGymMarkerLatest` (moves the time only forward) are the helpers. The migration backfills the markers
+from the audit rows, each taking the ID of the row it comes from: a gym's first password cleanup run, its latest
+deletion start and latest suspend, and each signature image's latest claim and first deletion.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -494,8 +505,8 @@ older one would then take a different lock.
 
 The security step never restores table-wide DML grants. It removes table and column
 UPDATE permissions on immutable records, then grants only the five mutable outcome
-columns on payment attempts and `reason` alone on class credit entries. Credit
-entries cannot be deleted by app. Audit events allow INSERT and SELECT only. Waiver
+columns on payment attempts, `reason` alone on class credit entries and `set_at`
+alone on gym markers. Credit entries and gym markers cannot be deleted by app. Audit events allow INSERT and SELECT only. Waiver
 signatures also allow DELETE, used only when a member's personal data is erased on
 request; they are never updated. Gym deletion still cascades these rows through the
 gym foreign key, because PostgreSQL runs cascades as the table owner (`maintenance`).
@@ -764,6 +775,7 @@ guaranteed order either.
 | erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it is left |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |
 | erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
+| gym_markers | Once-only decisions a gym's rules read back (a key, a subject and when it was set), apart from the audit log |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:

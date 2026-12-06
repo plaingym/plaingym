@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, members, uuidv7, waiverSignatures } from '@plaingym/db';
+import { auditEvents, gymMarkers, members, uuidv7, waiverSignatures } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- Removing audit rows needs the maintenance role on the disposable database.
+import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -12,7 +14,8 @@ import { FakeUploads } from '../../infra/storage/index.js';
 import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 import { createWaiversService } from './waivers.js';
 import { configureWaivers } from './waivers.routes.js';
-import { SIGNATURE_IMAGE_GRACE_MS, sweepSignatureImages } from './signature-images.js';
+import { checkSignatureImage, SIGNATURE_IMAGE_GRACE_MS, sweepSignatureImages } from './signature-images.js';
+import { parseSignatureImageKey } from './signature-image-key.js';
 import { SIGNATURE_IMAGE_SWEEP_JOB } from './waivers.jobs.js';
 
 const db = useTestDatabase(), factory = createFactories(db), png = demoSignaturePng();
@@ -30,6 +33,16 @@ async function fixture() {
   const sweep = () => sweepSignatureImages({ gymId, uploads, scope: db.forGym, now: clock.now() });
   return { gymId, member, clock, uploads, ctx, options, service, image, input, signing, sweep };
 }
+/** The gym's image markers, as its own transaction sees them. */
+const imageMarkers = (gymId: string) => db.forGym(gymId, tx => tx.select({ key: gymMarkers.key, subjectId: gymMarkers.subjectId,
+  setAt: gymMarkers.setAt }).from(gymMarkers).orderBy(gymMarkers.key));
+/** Removes the gym's signature image audit rows, as a retention sweep or a lost row could: the app itself never may. */
+async function dropImageAudits(gymId: string) {
+  const maintenance = openConnection(db.maintenanceUrl, 1);
+  try { await maintenance.sql`delete from audit_events where gym_id = ${gymId} and target_type = 'waiver_signature_image'`; }
+  finally { await maintenance.close(); }
+}
+const imageIdOf = (key: string) => parseSignatureImageKey(key)!.imageId;
 function gate() {
   let release!: () => void;
   const promise = new Promise<void>(resolve => { release = resolve; });
@@ -90,6 +103,47 @@ it('a committed deletion blocks signing even before storage is marked, and a fai
   const markers = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signature_image.deleted')));
   expect(markers).toHaveLength(1);
   expect(markers[0]).toMatchObject({ actorKind: 'system', before: null, after: null });
+  // The deletion's marker keeps the first decision's time.
+  expect(await imageMarkers(f.gymId)).toEqual([{ key: 'waiver.signature_image.deleted', subjectId: imageIdOf(f.image.signatureImageKey),
+    setAt: markers[0]!.occurredAt }]);
+});
+it('never lets a deleted image be claimed again, also with its audit rows gone', async () => {
+  const f = await fixture();
+  f.clock.advance(SIGNATURE_IMAGE_GRACE_MS + 1);
+  expect(await f.sweep()).toBe(1);
+  await dropImageAudits(f.gymId);
+  expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetType, 'waiver_signature_image')))).toEqual([]);
+  await expect(createWaiversService(f.options).sign(f.ctx, f.input, f.signing)).rejects.toMatchObject({ code: 'not_found' });
+  expect(await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).toEqual([]);
+  // No claim was recorded for the refused signing.
+  expect(await imageMarkers(f.gymId)).toEqual([{ key: 'waiver.signature_image.deleted', subjectId: imageIdOf(f.image.signatureImageKey), setAt: f.clock.now() }]);
+});
+it('keeps a recent claim protecting its image with the claim\'s audit row gone, and moves the claim only forward', async () => {
+  const f = await fixture(), key = f.image.signatureImageKey, id = imageIdOf(key);
+  f.clock.advance(SIGNATURE_IMAGE_GRACE_MS + 1);
+  const claimedAt = f.clock.now();
+  await db.forGym(f.gymId, tx => checkSignatureImage(tx, f.gymId, f.member.id, key, claimedAt));
+  // An earlier claim time never moves the marker back.
+  await db.forGym(f.gymId, tx => checkSignatureImage(tx, f.gymId, f.member.id, key, new Date(claimedAt.getTime() - 60_000)));
+  expect(await imageMarkers(f.gymId)).toEqual([{ key: 'waiver.signature_image.claimed', subjectId: id, setAt: claimedAt }]);
+  await dropImageAudits(f.gymId);
+  expect(await f.sweep()).toBe(0);
+  expect((await f.uploads.head(key))?.deletedAt).toBeUndefined();
+  // Once the claim is older than the grace period, the unsigned image goes.
+  f.clock.advance(SIGNATURE_IMAGE_GRACE_MS + 1);
+  expect(await f.sweep()).toBe(1);
+  expect((await f.uploads.head(key))?.deletedAt).toEqual(f.clock.now());
+});
+it('reads only its own gym\'s markers: another gym\'s deletion marker for the same image ID changes nothing', async () => {
+  const a = await fixture(), b = await fixture(), id = imageIdOf(a.image.signatureImageKey);
+  await factory('gymMarkers', b.gymId, { key: 'waiver.signature_image.deleted', subjectId: id, setAt: b.clock.now() });
+  // Gym A's transaction can't add a marker in gym B's name.
+  await expect(db.forGym(a.gymId, tx => tx.insert(gymMarkers).values({ gymId: b.gymId, key: 'waiver.signature_image.claimed', subjectId: id,
+    setAt: a.clock.now() }))).rejects.toThrow();
+  expect(await imageMarkers(a.gymId)).toEqual([]);
+  await expect(a.service.sign(a.ctx, a.input, a.signing)).resolves.toMatchObject({ signatureImageKey: a.image.signatureImageKey });
+  expect(await imageMarkers(a.gymId)).toEqual([{ key: 'waiver.signature_image.claimed', subjectId: id, setAt: a.clock.now() }]);
+  expect(await imageMarkers(b.gymId)).toEqual([{ key: 'waiver.signature_image.deleted', subjectId: id, setAt: b.clock.now() }]);
 });
 it('keeps marking the other images when one storage marker fails', async () => {
   const f = await fixture(), other = await f.service.uploadSignature(f.ctx, f.member.id, png);

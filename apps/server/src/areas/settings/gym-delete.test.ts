@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
-import { auditEvents, gyms, RevisionConflictError, uuidv7 } from '@plaingym/db';
+import { auditEvents, gymMarkers, gyms, RevisionConflictError, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, errorResponse } from '@plaingym/shared';
@@ -114,6 +114,10 @@ it('audits the operator as the actor, and a retry takes a deleting gym on from t
   const [deleting] = await database.forGym(gym.id, tx => tx.select().from(gyms));
   expect(deleting).toMatchObject({ status: 'deleting', revision: gym.revision + 1 });
   expect(await audits()).toEqual([{ actorKind: 'operator', actorUserId: null }]);
+  // The start is also the gym's marker, which the operator's resume reads (`operator/status.ts`).
+  const started = () => database.forGym(gym.id, tx => tx.select({ key: gymMarkers.key, subjectId: gymMarkers.subjectId, setAt: gymMarkers.setAt })
+    .from(gymMarkers));
+  expect(await started()).toEqual([{ key: 'gym.deletion_started', subjectId: gym.id, setAt: clock.now() }]);
   // Without a retry, the staff and demo deletes keep their revision check: the revision they read before the mark is stale.
   await expect(deletion.remove(gym.id, gym.revision)).rejects.toBeInstanceOf(RevisionConflictError);
   await expect(deletion.remove(gym.id, gym.revision, undefined, { actor: 'operator', retry: true })).rejects.toBeInstanceOf(RevisionConflictError);
@@ -121,6 +125,7 @@ it('audits the operator as the actor, and a retry takes a deleting gym on from t
   removeUploads.mockImplementationOnce(async () => {
     expect((await database.forGym(gym.id, tx => tx.select().from(gyms)))[0]).toEqual(deleting);
     expect(await audits()).toHaveLength(1);
+    expect(await started()).toHaveLength(1);
   });
   expect(await deletion.remove(gym.id, deleting!.revision, undefined, { actor: 'operator', retry: true })).toBe('removed');
   expect(removeUploads).toHaveBeenCalledTimes(2);

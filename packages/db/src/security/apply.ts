@@ -4,6 +4,8 @@ import type { Sql } from '../client.js';
 export const mutableColumns: Readonly<Record<string, readonly string[]>> = {
   payment_attempts: ['payment_intent_id', 'status', 'decline_code', 'error', 'resolved_at', 'processing_at'],
   class_credit_entries: ['reason'],
+  // A once-only marker is never deleted or moved to another key or subject; only a later claim moves its time.
+  gym_markers: ['set_at'],
 };
 export const appendOnlyTables = ['audit_events', 'waiver_signatures', 'class_credit_entries', 'private_credit_entries'] as const;
 /** Append-only rows the app may still delete: a signed waiver is never edited, but it is deleted
