@@ -348,8 +348,8 @@ describe('member deletion', () => {
       'private_lesson_pack_sales_household_fk', 'private_lesson_pack_sales_member_fk',
       // A public request's row goes with its member (the reference cascades).
       'public_requests_member_fk',
-      // Nothing writes the Stripe customer state yet; the code that first does must make deleteMember refuse or clear it.
-      'household_stripe_customers_household_fk', 'stripe_customer_creations_household_fk',
+      // Nothing writes the Stripe customer state or the unsaved payment methods yet; the code that first does must make deleteMember refuse or clear it.
+      'household_stripe_customers_household_fk', 'stripe_customer_creations_household_fk', 'unsaved_payment_methods_household_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
   });
