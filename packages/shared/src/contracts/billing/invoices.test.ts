@@ -2,7 +2,8 @@
 import { expect, it } from 'vitest';
 import { canStaff } from '@plaingym/shared';
 import { releaseInvoiceHoldContract as contract } from './invoices.js';
-import { invoiceLineItemSchema, invoiceListQuerySchema, releaseInvoiceProcessingContract, voidInvoiceContract } from './invoices.js';
+import { invoiceLineItemSchema, invoiceListQuerySchema, recordFlaggedDebitContract, releaseInvoiceProcessingContract,
+  voidInvoiceContract } from './invoices.js';
 
 const planId = '019a08bf-1234-7000-8000-000000000003';
 it('requires an audited reason for an owner or admin to void an invoice', () => {
@@ -74,4 +75,20 @@ it('limits stopping a bank-debit wait to owners and admins without a body', () =
   expect(releaseInvoiceProcessingContract.body.parse({})).toEqual({});
   expect(releaseInvoiceProcessingContract.body.safeParse({ paymentIntentId: 'pi_1' }).success).toBe(false);
   expect(releaseInvoiceProcessingContract.params.safeParse({ invoiceId: 'invalid' }).success).toBe(false);
+});
+
+it('limits recording a flagged bank debit to owners, with a check before the confirmed record', () => {
+  expect(recordFlaggedDebitContract.path).toBe('/api/billing/invoices/{invoiceId}/record-flagged-debit');
+  expect(recordFlaggedDebitContract.method).toBe('post');
+  for (const role of ['owner', 'admin', 'front_desk', 'coach'] as const)
+    expect(canStaff([role], recordFlaggedDebitContract.permission.capability)).toBe(role === 'owner');
+  expect(recordFlaggedDebitContract.body.parse({})).toEqual({});
+  const confirm = { paymentIntentId: 'pi_1', stripeCustomerId: 'cus_1' };
+  expect(recordFlaggedDebitContract.body.parse({ confirm })).toEqual({ confirm });
+  for (const body of [{ confirm: { paymentIntentId: 'pi_1' } }, { confirm: { ...confirm, amountCents: 100 } }, { paymentIntentId: 'pi_1' }])
+    expect(recordFlaggedDebitContract.body.safeParse(body).success).toBe(false);
+  const debit = { paymentIntentId: 'pi_1', amountCents: 5000, currency: 'USD', stripeCustomerId: 'cus_1',
+    householdCustomerId: null, settledAt: '2026-12-01T12:00:00.000Z' };
+  expect(recordFlaggedDebitContract.response.parse({ data: { debit, invoice: null } }).data.debit).toEqual(debit);
+  expect(recordFlaggedDebitContract.response.safeParse({ data: { debit: { ...debit, currency: 'usd' }, invoice: null } }).success).toBe(false);
 });

@@ -79,5 +79,6 @@ export function PacksTab({ memberId }: ExtensionViewProps) {
   if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()}/>;
   if (!memberId || !bootstrap.data || !canStaff(roles, 'billing.read')) return <Alert variant="error">{text('denied')}</Alert>;
   return <PackPanel key={bootstrap.data.gym.id + memberId} gymId={bootstrap.data.gym.id} memberId={memberId} timezone={bootstrap.data.gym.timezone}
-    access={{ record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send') }}/>;
+    access={{ record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send'),
+      settleDebit: canStaff(roles, 'integrations.manage') }}/>;
 }

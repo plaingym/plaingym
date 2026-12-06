@@ -1252,6 +1252,7 @@
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/charge", "permission": {"kind": "staff", "capability": "payments.record"}},
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/payments", "permission": {"kind": "staff", "capability": "payments.record"}},
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/receipt", "permission": {"kind": "staff", "capability": "payments.record"}},
+  {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/record-flagged-debit", "permission": {"kind": "staff", "capability": "integrations.manage"}},
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/release-hold", "permission": {"kind": "staff", "capability": "refunds.create"}},
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/release-processing", "permission": {"kind": "staff", "capability": "refunds.create"}},
   {"method": "POST", "path": "/api/billing/invoices/{invoiceId}/void", "permission": {"kind": "staff", "capability": "refunds.create"}},

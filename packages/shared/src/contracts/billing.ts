@@ -22,7 +22,8 @@ import {
 } from './billing/memberships.js';
 import {
   createOneOffInvoiceRequestSchema, invoiceDetailResponseSchema, invoiceListQuerySchema,
-  invoiceListResponseSchema, invoiceResponseSchema, releaseInvoiceHoldContract, releaseInvoiceProcessingContract, voidInvoiceContract,
+  invoiceListResponseSchema, invoiceResponseSchema, recordFlaggedDebitContract, releaseInvoiceHoldContract, releaseInvoiceProcessingContract,
+  voidInvoiceContract,
 } from './billing/invoices.js';
 import {
   billingEmptyRequestSchema, billingPaymentListQuerySchema, billingPaymentMethodListQuerySchema,
@@ -88,6 +89,7 @@ export const billingContracts = {
     params: billingClassPackParamsSchema, body: updateClassPackRequestSchema, response: classPackResponseSchema, successStatus: 200 },
   releaseInvoiceHold: releaseInvoiceHoldContract,
   releaseInvoiceProcessing: releaseInvoiceProcessingContract,
+  recordFlaggedDebit: recordFlaggedDebitContract,
   voidInvoice: voidInvoiceContract,
   listTaxRates: { method: 'get', path: '/api/billing/tax-rates', permission: read,
     query: billingTaxRateListQuerySchema, response: taxRateListResponseSchema, successStatus: 200 },

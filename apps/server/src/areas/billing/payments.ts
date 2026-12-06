@@ -13,7 +13,7 @@ import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { catalogAudit } from './catalog.js';
 import { calculateOneOffInvoice } from './invoicing/index.js';
-import { createInvoiceTransitions, type BillingInvoiceTransitions } from './transitions/index.js';
+import { createInvoiceTransitions, mismatchFlagged, type BillingInvoiceTransitions } from './transitions/index.js';
 import { releaseActionNeeded, releaseCheckout, type ChargeRunner } from './runner/index.js';
 import { checkoutReviewAction, createReconciliation } from './runner/reconciliation.js';
 import { processingIntents } from './transitions/bank.js';
@@ -116,6 +116,41 @@ export function createPaymentService(options: PaymentOptions = {}) {
   const providerFor = async (gymId: string) => await options.paymentsFor?.(gymId)
     ?? paymentUnavailable('payments_unavailable', 'Stripe is unavailable; existing card or Checkout payments must be resolved before recording cash');
   const reconciliation = createReconciliation({ scope, clock, settings, transitions, payments: providerFor });
+  /**
+   * Reads a flagged Checkout debit from Stripe, outside any transaction, as this gym's debit for this invoice. Refusals:
+   * no Stripe key saved is `debit_unconfigured`; a read Stripe refuses for a lasting reason, a rejected key included, is
+   * `debit_unreadable`; an outage (or a provider lookup that throws, which is logged) is `payments_unavailable`; an
+   * intent held for another gym, with no gym tag, or naming another invoice is `debit_mismatch`; an intent Stripe has no
+   * record of under the current key is `debit_unknown`.
+   */
+  async function readDebit(context: MutationContext, invoiceId: string, paymentIntentId: string, log: string,
+    readOptions?: { includeSuccessTime: true }): Promise<Exclude<ChargeOutcome, { status: 'unknown' }>> {
+    const unavailable = () => paymentUnavailable('payments_unavailable', 'Stripe is unavailable; check the bank debit again shortly');
+    let provider: Payments | null | undefined;
+    try { provider = await options.paymentsFor?.(context.gymId); }
+    catch (error) {
+      logError(log + '.provider_failed', { gymId: context.gymId, invoiceId }, error);
+      return unavailable();
+    }
+    if (!provider) paymentConflict('debit_unconfigured', 'No Stripe key is saved; the bank debit cannot be checked');
+    let current: ChargeOutcome;
+    const reference = { kind: 'charge', id: paymentIntentId } as const;
+    try { current = await (readOptions ? provider.findCharge(reference, readOptions) : provider.findCharge(reference)); }
+    catch (error) {
+      // A rejected or rolled key fails every read the same way until it is replaced, so it is no passing outage.
+      if (isProviderOutage(error) && !rejectedKey(error)) return unavailable();
+      logError(log + '.unreadable', { gymId: context.gymId, invoiceId }, error);
+      return paymentConflict('debit_unreadable', 'Stripe refused to read this debit with the current key');
+    }
+    if (current.status === 'unknown') {
+      if (current.notForGym) paymentConflict('debit_mismatch', "Stripe's record of this debit does not match this invoice");
+      paymentConflict('debit_unknown', 'Stripe has no record of this debit under the current key');
+    }
+    if (current.id !== paymentIntentId || current.metadata.gymId !== context.gymId
+      || (current.metadata.invoiceId !== undefined && current.metadata.invoiceId !== invoiceId))
+      paymentConflict('debit_mismatch', "Stripe's record of this debit does not match this invoice");
+    return current;
+  }
   async function getInvoice(gymId: string, id: string) {
     return scope(gymId, async tx => {
       const row = await loadInvoice(tx, id);
@@ -234,32 +269,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
         const household = await loadHousehold(tx, row.householdId);
         return { paymentIntentId: latest, customerId: household.stripeCustomerId };
       });
-      const unavailable = () => paymentUnavailable('payments_unavailable', 'Stripe is unavailable; check the bank debit again shortly');
-      const unreadable = (error: unknown) => {
-        logError('billing.processing_release.unreadable', { gymId: context.gymId, invoiceId }, error);
-        return paymentConflict('debit_unreadable', 'Stripe refused to read this debit with the current key');
-      };
-      let provider: Payments | null | undefined;
-      try { provider = await options.paymentsFor?.(context.gymId); }
-      catch (error) {
-        logError('billing.processing_release.provider_failed', { gymId: context.gymId, invoiceId }, error);
-        return unavailable();
-      }
-      if (!provider) paymentConflict('debit_unconfigured', 'No Stripe key is saved; the bank debit cannot be checked');
-      let current: ChargeOutcome;
-      try { current = await provider.findCharge({ kind: 'charge', id: paymentIntentId }); }
-      catch (error) {
-        // A rejected or rolled key fails every read the same way until it is replaced, so it is no passing outage.
-        if (isProviderOutage(error) && !rejectedKey(error)) return unavailable();
-        return unreadable(error);
-      }
-      if (current.status === 'unknown') {
-        if (current.notForGym) paymentConflict('debit_mismatch', "Stripe's record of this debit does not match this invoice");
-        paymentConflict('debit_unknown', 'Stripe has no record of this debit under the current key');
-      }
-      if (current.id !== paymentIntentId || current.metadata.gymId !== context.gymId
-        || (current.metadata.invoiceId !== undefined && current.metadata.invoiceId !== invoiceId))
-        paymentConflict('debit_mismatch', "Stripe's record of this debit does not match this invoice");
+      const current = await readDebit(context, invoiceId, paymentIntentId, 'billing.processing_release');
       switch (current.status) {
         case 'succeeded': return paymentConflict('debit_paid', 'Stripe reports this debit as paid');
         case 'processing': return paymentConflict('debit_processing', 'Stripe reports this debit as still processing');
@@ -278,6 +288,59 @@ export function createPaymentService(options: PaymentOptions = {}) {
         notProcessing();
       }
       return scope(context.gymId, async tx => presentInvoice(await loadInvoice(tx, invoiceId)));
+    },
+    /**
+     * The owner records a settled Checkout bank debit the sweep flagged because its Stripe customer isn't the household's.
+     * Every call reads the debit from Stripe after the click; a call without `confirm` only returns it, and one with
+     * `confirm` records it once, only when Stripe still names the payment and customer the owner checked. Refusals beyond
+     * `readDebit`'s: an invoice already paid is `already_paid`, one not processing is `not_processing`; a latest debit not
+     * flagged for a customer mismatch is `debit_not_flagged`; one Stripe reports still processing is `debit_processing`,
+     * open `debit_open`, failed or cancelled `debit_failed`; an amount or currency other than the invoice's is
+     * `debit_amount_mismatch`; a debit or customer other than the confirmed ones is `debit_changed`.
+     */
+    async recordFlaggedDebit(context: MutationContext, invoiceId: string, input: c.RecordFlaggedDebitRequest) {
+      const { confirm } = c.recordFlaggedDebitRequestSchema.parse(input);
+      const notFlagged = () => paymentConflict('debit_not_flagged', 'This bank debit has not been flagged for a customer mismatch');
+      const flagged = () => scope(context.gymId, async tx => {
+        const row = await loadInvoice(tx, invoiceId);
+        if (['paid', 'partially_refunded', 'refunded'].includes(row.status)) paymentConflict('already_paid', 'Invoice is already paid');
+        if (row.status !== 'processing') notProcessing();
+        const latest = (await processingIntents(tx, row.id)).at(-1);
+        if (latest === undefined || !await mismatchFlagged(tx, row.id, latest)) return notFlagged();
+        return { row, paymentIntentId: latest, household: await loadHousehold(tx, row.householdId) };
+      });
+      const { row, paymentIntentId, household } = await flagged();
+      const current = await readDebit(context, invoiceId, paymentIntentId, 'billing.flagged_debit', { includeSuccessTime: true });
+      switch (current.status) {
+        case 'succeeded': break;
+        case 'processing': return paymentConflict('debit_processing', 'Stripe reports this debit as still processing');
+        case 'pending': case 'action_required': return paymentConflict('debit_open', 'Stripe still shows this debit as open');
+        case 'failed': return paymentConflict('debit_failed', 'Stripe reports this debit as failed or cancelled');
+        default: { const exhaustive: never = current; return exhaustive; }
+      }
+      // A debit the sweep flagged for its customer names one; one that names none isn't that debit.
+      if (!current.customerId) paymentConflict('debit_mismatch', "Stripe's record of this debit does not match this invoice");
+      const currency = current.currency.toUpperCase();
+      if (current.amount !== row.amountCents || currency !== row.currency)
+        paymentConflict('debit_amount_mismatch', "Stripe's amount for this debit is not the invoice's");
+      const settledAt = current.succeededAt;
+      if (!settledAt || !Number.isFinite(settledAt.getTime()) || !current.latestChargeId)
+        paymentUnavailable('payments_unavailable', 'Stripe has not reported when this debit settled; check it again shortly');
+      const debit = c.flaggedDebitSchema.parse({ paymentIntentId, amountCents: current.amount, currency,
+        stripeCustomerId: current.customerId, householdCustomerId: household.stripeCustomerId, settledAt: settledAt.toISOString() });
+      if (!confirm) return { debit, invoice: null };
+      if (confirm.paymentIntentId !== paymentIntentId || confirm.stripeCustomerId !== current.customerId)
+        paymentConflict('debit_changed', 'Stripe reports another debit or customer than the one checked; check it again');
+      const recorded = await transitions.recordFlaggedDebit(context, { invoiceId, paymentId: uuidv7(), paymentIntentId,
+        chargeId: current.latestChargeId, amountCents: current.amount, currency, paidAt: debit.settledAt,
+        method: current.paymentMethodType && current.paymentMethodType !== 'card' ? 'bank_debit' : 'card',
+        stripeCustomerId: current.customerId });
+      // A webhook, a repeat or a new bank debit got there first: say which, as a fresh check would.
+      if (recorded.outcome !== 'applied') {
+        await flagged();
+        paymentConflict('debit_changed', 'This debit changed while it was being recorded; check it again');
+      }
+      return { debit, invoice: await scope(context.gymId, async tx => presentInvoice(await loadInvoice(tx, invoiceId))) };
     },
     async listInvoices(gymId: string, input: unknown) {
       const q = c.invoiceListQuerySchema.parse(input);

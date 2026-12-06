@@ -73,7 +73,8 @@ function HouseholdName({ gymId, householdId, client }: { gymId: string; househol
 function useInvoiceAccess() {
   const bootstrap = useBootstrap(), roles = bootstrap.data?.session?.roles ?? [];
   return { bootstrap, allowed: canStaff(roles, 'billing.read'), access: {
-    record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send')
+    record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send'),
+    settleDebit: canStaff(roles, 'integrations.manage'),
   }, custom: canStaff(roles, 'payments.custom'), catalog: canStaff(roles, 'plans.manage') };
 }
 export function InvoicePage({ invoiceId, refundOwed = false, onRefundOwedChange, client }: {

@@ -91,12 +91,21 @@ and any other open, clears the Checkout session fields and records
 settings lock before the invoice lock (the order of `processingFailed`) and, after
 the release, revokes that method with `revokeBankMethod`; an ignored release
 revokes nothing. It sends no notice, starts no dunning or retries and changes no
-payment, attempt or other saved method.
+payment, attempt or other saved method. `recordFlaggedDebit` is the owner's record
+of a settled Checkout debit the sweep flagged for a `customer_mismatch`, called
+after the payments service read the intent from Stripe as succeeded with the
+invoice's amount and currency. In one transaction under the invoice lock it is
+ignored unless the invoice is still processing that intent, the intent has a
+`customer_mismatch` finding and no charge-runner attempt; otherwise it records the
+payment as `cardSucceeded` does (in the same transaction) and adds one
+`billing.invoice.flagged_debit_recorded` audit naming the customer Stripe reports
+and the household's. A webhook for the intent that arrives later finds its payment
+and is ignored; one that recorded it first leaves this transition ignored.
 
 `createInvoiceTransitions({ scope?, clock?, paymentsFor? })` implements the frozen
 `InvoiceTransitions` interface. Its billing-local type, `BillingInvoiceTransitions`,
 widens `processingFailed` to accept every normalized Checkout failure code and
-adds `releaseProcessing`. Issued invoices are locked for every payment,
+adds `releaseProcessing` and `recordFlaggedDebit`. Issued invoices are locked for every payment,
 failure and refund. Processor intent/Charge IDs and local payment/refund UUIDs
 deduplicate commands. Reusing an identity with different money or ownership is
 a conflict. Payment timestamps can differ between a runner result and a webhook;

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { invoiceKindSchema, invoiceStatusSchema } from '../states.js';
 import {
-  amountCentsSchema, dateSchema, idSchema, instantSchema, listResponseSchema,
+  amountCentsSchema, currencySchema, dateSchema, idSchema, instantSchema, listResponseSchema,
   moneySchema, paginationSchema, taxRateMillionthsSchema,
 } from '../common.js';
 import { refinePriceStep } from './catalog.js';
@@ -144,6 +144,40 @@ export const releaseInvoiceProcessingContract = {
   permission: { kind: 'staff', capability: 'refunds.create' },
   params: z.strictObject({ invoiceId: idSchema }), body: z.strictObject({}),
   response: invoiceResponseSchema, successStatus: 200,
+} as const satisfies EndpointContract;
+const stripeObjectIdSchema = z.string().min(1).max(255);
+/**
+ * A check sends no `confirm` and records nothing. A record sends the payment and customer the check showed, and fails
+ * if Stripe's answer no longer names them.
+ */
+export const recordFlaggedDebitRequestSchema = z.strictObject({
+  confirm: z.strictObject({ paymentIntentId: stripeObjectIdSchema, stripeCustomerId: stripeObjectIdSchema }).optional(),
+});
+export type RecordFlaggedDebitRequest = z.input<typeof recordFlaggedDebitRequestSchema>;
+/** Stripe's settled payment as read for this request, beside the household's own Stripe customer it doesn't match. */
+export const flaggedDebitSchema = z.strictObject({
+  paymentIntentId: stripeObjectIdSchema,
+  amountCents: amountCentsSchema,
+  currency: currencySchema,
+  stripeCustomerId: stripeObjectIdSchema,
+  householdCustomerId: stripeObjectIdSchema.nullable(),
+  settledAt: instantSchema,
+});
+export type FlaggedDebit = z.infer<typeof flaggedDebitSchema>;
+/** `invoice` is the paid invoice after a record, null after a check. */
+export const recordFlaggedDebitResponseSchema = z.strictObject({
+  data: z.strictObject({ debit: flaggedDebitSchema, invoice: invoiceSchema.nullable() }),
+});
+/**
+ * The owner records a settled Checkout bank debit that the sweep left unrecorded because its Stripe customer doesn't
+ * match the household's. The server reads the payment from Stripe on every call and records it, once, only when Stripe
+ * reports it succeeded for this gym and invoice with the invoice's amount and currency.
+ */
+export const recordFlaggedDebitContract = {
+  method: 'post', path: '/api/billing/invoices/{invoiceId}/record-flagged-debit',
+  permission: { kind: 'staff', capability: 'integrations.manage' },
+  params: z.strictObject({ invoiceId: idSchema }), body: recordFlaggedDebitRequestSchema,
+  response: recordFlaggedDebitResponseSchema, successStatus: 200,
 } as const satisfies EndpointContract;
 export const invoiceDetailResponseSchema = z.strictObject({ data: invoiceDetailSchema });
 export const invoiceListResponseSchema = listResponseSchema(invoiceSchema);

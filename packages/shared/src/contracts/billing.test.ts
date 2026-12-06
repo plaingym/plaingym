@@ -334,10 +334,11 @@ describe('billing endpoint permissions', () => {
     'cancelMembership', 'switchMembershipPlan', 'cancelMembershipSwitch', 'previewMembershipSwitch', 'createRefund', 'releaseInvoiceHold', 'releaseInvoiceProcessing',
     'voidInvoice',
   ]);
+  const ownerOnly = new Set(['recordFlaggedDebit']);
   it.each(Object.entries(billingContracts))('covers allowed and denied staff roles for %s', (name, endpoint) => {
     for (const role of staffRoles) {
-      expect(canStaff([role], endpoint.permission.capability)).toBe(
-        role === 'owner' || role === 'admin' || (role === 'front_desk' && !managerOnly.has(name)),
+      expect(canStaff([role], endpoint.permission.capability)).toBe(role === 'owner' || (!ownerOnly.has(name)
+        && (role === 'admin' || (role === 'front_desk' && !managerOnly.has(name)))),
       );
     }
   });

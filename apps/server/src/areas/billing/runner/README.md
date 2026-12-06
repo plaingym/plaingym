@@ -328,7 +328,9 @@ Staff with billing access see the affected invoices in the dashboard's bank
 payment count. A restore still counts an unsettled invoice as unresolved.
 Owners and admins can stop waiting for a flagged debit (`release-processing`,
 `payments.README.md`) once Stripe reports it failed or cancelled; the invoice is then
-no longer processing, so the sweep and the count skip it.
+no longer processing, so the sweep and the count skip it. A `customer_mismatch` debit
+that settled stays unrecorded by the sweep; the owner can record it after checking it
+(`record-flagged-debit`, `payments.README.md`), which pays the invoice.
 
 When a Checkout debit starts processing on an already closed invoice, the
 transition records the intent in `billing.invoice.late_processing`. After ten

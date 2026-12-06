@@ -299,7 +299,11 @@ exception is a new backup key pair: its private key is returned once, in a
 `Cache-Control: no-store` answer, and never stored or audited. It also
 covers **Settings → Updates**, the switch and nightly window for automatic patch updates, and
 **Settings → Google sign-in** (with the wizard's Google page), whose client
-secret is never returned, logged or audited.
+secret is never returned, logged or audited. On an invoice it also gates
+recording a settled bank debit the hourly sweep left unrecorded because its
+Stripe customer isn't the household's: the server reads the payment from Stripe
+again and records it once, audited, only when it succeeded with the invoice's
+amount and currency.
 
 Removing gym SMTP settings counts a configured Google client for the gym as a
 remaining sign-in method; it does not check whether the owner's identity can use

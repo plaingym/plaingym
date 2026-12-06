@@ -82,7 +82,14 @@ can't be released here. After a release, or after a review hold is released, the
 page says so, and says when the household has no default payment method the
 billing run can charge (a failed debit on an unusable account removes that bank
 account, and a default that can't be the default doesn't count); when the method
-list can't be read, it says only that the release happened. Server routes enforce the same permissions. A
+list can't be read, it says only that the release happened. On the same invoice,
+owners (`integrations.manage`, the access's `settleDebit`) also see **Record this
+settled bank debit**: its dialog reads Stripe when it opens and shows the payment
+(intent ID, amount, the Stripe customer that paid, the household's Stripe customer
+and the settled time), with Confirm disabled until that read answers; Confirm
+records exactly that intent and customer, and the page then says the invoice is
+paid. A refusal of the read or the record shows its reason (a changed debit reads
+Stripe again); long Stripe IDs wrap on a phone. Server routes enforce the same permissions. A
 failed charge reports that the invoice remains open; unresolved outcomes tell
 staff to check the invoice before collecting another payment. A refund that
 comes back failed or canceled shows an error above the invoice saying nothing was

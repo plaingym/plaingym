@@ -21,8 +21,14 @@ import { LoadingState, ErrorState, EmptyState } from '../../../components/ui/sta
 import { CustomerCardImport } from './customer-cards.js';
 import { CardList } from './card-list.js';
 
-export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean }
-type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'voidInvoice' } | { kind: 'refund'; payment: Payment };
+/** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
+export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
+type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment };
+/** A record refusal's own wording where the release's would give the wrong advice. */
+const recordErrors: Record<string, string> = { debit_open: 'errors.record_debit_open', debit_unknown: 'errors.record_debit_unknown',
+  payments_unavailable: 'errors.record_unavailable' };
+const recordError = (error: unknown) => error instanceof InvoiceRequestError && recordErrors[error.reason]
+  ? text(recordErrors[error.reason]!) : invoiceError(error);
 export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClient, onCreditChange, showCardImport = true }: {
   gymId: string; invoiceId: string; access: InvoiceAccess; client?: InvoiceClient; onCreditChange?: () => void; showCardImport?: boolean;
 }) {
@@ -58,8 +64,12 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const household = useQuery({ queryKey: ['billing', gymId, 'household', homeId], queryFn: () => client.household(homeId!), enabled: !!homeId });
   const people = useQuery({ queryKey: ['billing', gymId, 'householdMembers', homeId], queryFn: () => client.householdMembers(homeId!), enabled: !!homeId && action?.kind === 'link' });
   const allCards = useQuery({ queryKey: ['billing', gymId, 'activeCards', homeId], queryFn: () => client.defaultMethod(homeId!), enabled: !!homeId });
+  // Stripe's payment as read when the dialog opens: outside the billing keys, so a save's refresh doesn't read Stripe again.
+  const debitKey = ['flaggedDebit', gymId, invoiceId];
+  const debitCheck = useQuery({ queryKey: debitKey, queryFn: async () => (await client.recordFlaggedDebit(invoiceId)).debit,
+    enabled: action?.kind === 'recordDebit', retry: false, staleTime: 0, gcTime: 0 });
   // The clicked button, not `document.activeElement`: Safari and Firefox on macOS don't focus a clicked button, which would leave the page body as the opener.
-  function open(next: Action, event: MouseEvent<HTMLElement>) { linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  function open(next: Action, event: MouseEvent<HTMLElement>) { if (next.kind === 'recordDebit') cache.removeQueries({ queryKey: debitKey }); linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -84,6 +94,14 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         // A debit that failed on an unusable bank account revokes that method, which may have been the only one.
         const left = homeId ? await client.defaultMethod(homeId).catch(() => undefined) : undefined;
         setMessage(text(left === 'chargeable' ? 'processingReleased' : left ? 'processingReleasedNoMethod' : 'processingReleasedNeutral'));
+      }
+      if (action.kind === 'recordDebit') {
+        // A failed re-read keeps the earlier answer as data: it is no longer Stripe's current one.
+        const checked = debitCheck.isError ? undefined : debitCheck.data;
+        if (!checked) return;
+        await client.recordFlaggedDebit(invoiceId, { paymentIntentId: checked.paymentIntentId, stripeCustomerId: checked.stripeCustomerId });
+        creditChanged = true;
+        setMessage(text('debitRecorded'));
       }
       if (action.kind === 'voidInvoice') {
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });
@@ -127,8 +145,11 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (action.kind !== 'link') { succeeded.current = true; setUnread(action.kind !== 'receipt' && cache.getQueryState(key)?.status === 'error'); setAction(null); }
     } catch (error) {
       if (error instanceof AmountInputError) { setError(text(error.reason === 'step' ? 'errors.refund_off_step' : 'errors.invalid_amount')); return; }
-      setError(action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
-        ? text('errors.release_unavailable') : invoiceError(error));
+      setError(action.kind === 'recordDebit' ? recordError(error)
+        : action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
+          ? text('errors.release_unavailable') : invoiceError(error));
+      // Stripe answered differently from the check shown: show its current answer to check again.
+      if (action.kind === 'recordDebit' && error instanceof InvoiceRequestError && error.reason === 'debit_changed') void debitCheck.refetch();
       await cache.invalidateQueries({ queryKey: key });
     } finally { setBusy(false); }
   }
@@ -160,6 +181,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
         {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
         {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'releaseProcessing' }, event)}>{text('releaseProcessing')}</Button>}
+        {invoice.status === 'processing' && access.settleDebit && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
         {collectible && access.refund && <Button variant="destructive" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>}
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
         {invoice.paidAt && <Button variant="outline" onClick={event => open({ kind: 'viewReceipt' }, event)}>{text('viewReceipt')}</Button>}
@@ -195,9 +217,19 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       {action.kind === 'viewReceipt' ? <Receipt data={data}/> : <form onSubmit={event => void submit(event)} onChangeCapture={() => setDraft(true)} className="space-y-4">
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <fieldset disabled={busy} className="space-y-4">
-          {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
+          {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && action.kind !== 'recordDebit' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
           {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp')}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
+          {action.kind === 'recordDebit' && <>
+            <p>{text('recordDebitHelp')}</p>
+            {debitCheck.isPending ? <LoadingState/> : debitCheck.data && !debitCheck.isError ? <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <div className="min-w-0"><dt>{text('debitPayment')}</dt><dd className="break-all font-mono text-sm">{debitCheck.data.paymentIntentId}</dd></div>
+              <div><dt>{text('amount')}</dt><dd>{money(debitCheck.data.amountCents, debitCheck.data.currency)}</dd></div>
+              <div className="min-w-0"><dt>{text('debitStripeCustomer')}</dt><dd className="break-all font-mono text-sm">{debitCheck.data.stripeCustomerId}</dd></div>
+              <div className="min-w-0"><dt>{text('debitHouseholdCustomer')}</dt><dd className="break-all font-mono text-sm">{debitCheck.data.householdCustomerId ?? text('debitNoCustomer')}</dd></div>
+              <div><dt>{text('debitSettledAt')}</dt><dd>{instantLabel(debitCheck.data.settledAt)}</dd></div>
+            </dl> : <ErrorState title={text('debitCheckFailed')} message={recordError(debitCheck.error)} onRetry={() => void debitCheck.refetch()}/>}
+          </>}
           {action.kind === 'cash' && <>
             <Label className="block">{text('method')}<Select name="method"><option value="cash">{text('cash')}</option><option value="check">{text('check')}</option></Select></Label>
             <Label className="block">{text('reference')}<Input name="reference"/></Label>
@@ -232,7 +264,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
             <p className="text-sm text-muted-foreground">{text('smsHelp')}</p>
           </>}
           {url ? <Label className="block">{text('linkReady')}<Input readOnly value={url} onFocus={event => event.target.select()}/></Label>
-            : <Button type="submit" className="w-full sm:w-auto">{text(busy ? 'saving' : uncertain ? 'sendAgain' : 'confirm')}</Button>}
+            : <Button type="submit" className="w-full sm:w-auto" disabled={action.kind === 'recordDebit' && (!debitCheck.data || debitCheck.isError || debitCheck.isFetching)}>{text(busy ? 'saving' : uncertain ? 'sendAgain' : 'confirm')}</Button>}
         </fieldset>
       </form>}
     </section>}

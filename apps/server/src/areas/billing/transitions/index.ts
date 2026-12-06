@@ -11,6 +11,7 @@ import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { bankAttemptsExhausted, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
 import { logError, logWarn } from '../../../core/log.js';
+import { checkoutReviewAction } from '../runner/reconciliation.js';
 import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
@@ -34,10 +35,27 @@ type CheckoutProcessingFailure = Omit<ProcessingFailure, 'code'> & { code: Check
  */
 export interface ProcessingRelease { invoiceId: string; paymentIntentId: string; code: CheckoutFailureCode; paymentMethodId?: string }
 export const processingReleased = 'billing.invoice.processing_released';
+/**
+ * The owner records a Checkout debit the sweep flagged for a customer mismatch, after the caller read it from Stripe as
+ * succeeded with the invoice's amount and currency. `stripeCustomerId` is the customer Stripe names, which the owner
+ * accepted in place of the household's.
+ */
+export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string }
+export const flaggedDebitRecorded = 'billing.invoice.flagged_debit_recorded';
 export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & {
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
+  recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
 };
+/** Whether the sweep flagged this intent for a customer mismatch; one flagged for another reason is not offered. */
+export async function mismatchFlagged(tx: Transaction, invoiceId: string, paymentIntentId: string) {
+  const findings = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
+    eq(auditEvents.targetType, 'invoice'), eq(auditEvents.targetId, invoiceId), eq(auditEvents.action, checkoutReviewAction)));
+  return findings.some(event => {
+    const after = event.after as { reason?: unknown; paymentIntentId?: unknown } | null;
+    return after?.reason === 'customer_mismatch' && after.paymentIntentId === paymentIntentId;
+  });
+}
 export function createInvoiceTransitions(options: TransitionOptions = {}): BillingInvoiceTransitions {
   const scope = stripeWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
   async function attempt(tx: Transaction, invoice: InvoiceRow, intentId: string | null, attemptId?: string) {
@@ -52,9 +70,10 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     if (row && (row.invoiceId !== invoice.id || row.paymentIntentId !== intentId)) notFound();
     return row;
   }
-  async function pay(context: MutationContext, request: CardSuccess | ManualPayment) {
+  /** `outer` records the payment in the caller's transaction, which may already hold the invoice lock. */
+  async function pay(context: MutationContext, request: CardSuccess | ManualPayment, outer?: Transaction) {
     idSchema.parse(request.paymentId); idSchema.parse(request.invoiceId); instant(request.paidAt);
-    return scope(context.gymId, async tx => {
+    const run = async (tx: Transaction) => {
       const invoice = await lockInvoice(tx, request.invoiceId);
       requireMoney(invoice, request);
       if (request.amountCents <= 0) conflict('Payment must be positive');
@@ -102,7 +121,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       await effect(tx, context, clock, { kind: 'activate_memberships', invoiceId: invoice.id, paymentId: request.paymentId });
       await effect(tx, context, clock, { kind: 'receipt', invoiceId: invoice.id, paymentId: request.paymentId });
       return result('applied', paid);
-    });
+    };
+    return outer ? run(outer) : scope(context.gymId, run);
   }
   /**
    * The invoice no longer collects with this attempt's customer and saved method: it needs review, a Checkout is open,
@@ -212,6 +232,28 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           { ...snapshot(next), paymentIntentId: request.paymentIntentId, code: request.code }, snapshot(invoice));
         if (unusable !== undefined) await revokeBankMethod(tx, context, clock, invoice, unusable);
         return result('applied', next);
+      });
+    },
+    // Records the payment as the webhook would have, once: a webhook or a repeat that recorded it first leaves the invoice
+    // no longer processing, and this is ignored. The extra audit names the customer the owner accepted.
+    async recordFlaggedDebit(context, request) {
+      idSchema.parse(request.invoiceId); idSchema.parse(request.paymentId); instant(request.paidAt);
+      const { stripeCustomerId, ...payment } = request;
+      return scope(context.gymId, async tx => {
+        const invoice = await lockInvoice(tx, request.invoiceId);
+        if (invoice.status !== 'processing' || (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId
+          || !await mismatchFlagged(tx, invoice.id, request.paymentIntentId)) return result('ignored', invoice);
+        // A Checkout debit the sweep flags for a customer mismatch has no charge-runner attempt; one that has gained one
+        // belongs to the runner.
+        if (await attempt(tx, invoice, request.paymentIntentId)) return result('ignored', invoice);
+        const [home] = await tx.select({ stripeCustomerId: households.stripeCustomerId }).from(households)
+          .where(eq(households.id, invoice.householdId));
+        const paid = await pay(context, payment, tx);
+        if (paid.outcome !== 'applied') return paid;
+        await audit(tx, context, clock, flaggedDebitRecorded, 'invoice', invoice.id, { paymentId: request.paymentId,
+          paymentIntentId: request.paymentIntentId, amountCents: request.amountCents, currency: request.currency,
+          reason: 'customer_mismatch', stripeCustomerId, householdCustomerId: home?.stripeCustomerId ?? null });
+        return paid;
       });
     },
     voidInvoice: createInvoiceVoid(scope, clock),
@@ -382,6 +424,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     paymentProcessing: (context, request) => published(context, service.paymentProcessing(context, request)),
     processingFailed: (context, request) => published(context, service.processingFailed(context, request)),
     releaseProcessing: (context, request) => published(context, service.releaseProcessing(context, request)),
+    recordFlaggedDebit: (context, request) => published(context, service.recordFlaggedDebit(context, request)),
     settleZero: (context, request) => published(context, service.settleZero(context, request)),
     cardSucceeded: (context, request) => published(context, service.cardSucceeded(context, request)),
     manualPayment: (context, request) => published(context, service.manualPayment(context, request)),

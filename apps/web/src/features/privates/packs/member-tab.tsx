@@ -131,5 +131,6 @@ export function PrivateCreditsTab({ memberId }: ExtensionViewProps) {
   const gym = bootstrap.data.gym;
   return <PrivateCreditsPanel key={gym.id + memberId} gymId={gym.id} memberId={memberId} timezone={gym.timezone}
     enabled={gym.enabledModules.includes('privates')}
-    access={{ record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send') }}/>;
+    access={{ record: canStaff(roles, 'payments.record'), refund: canStaff(roles, 'refunds.create'), links: canStaff(roles, 'links.send'),
+      settleDebit: canStaff(roles, 'integrations.manage') }}/>;
 }
