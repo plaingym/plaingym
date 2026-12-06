@@ -354,8 +354,8 @@ can never name another gym's invoice, household, link or audit row:
   (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at` and `last_dispatch_stamp`.
 * `signed_link_sessions`: one row per gym and Checkout `session_id`, naming its signed link (`link_id`, indexed) and
   its `kind` (`checkout` or `card_setup`), with `started_at`. Each Checkout start inserts its row beside its
-  `billing.checkout.started` or `billing.card_setup.started` audit, and webhook link completion reads a link's
-  rows. Migration `0064_link_sessions_backfill.sql` copies the sessions of the existing start audit rows that name a
+  `billing.checkout.started` or `billing.card_setup.started` audit. Webhook link completion reads a link's rows, and
+  the Payments settings and the test-to-live switch read each usable link's latest recent `card_setup` row. Migration `0064_link_sessions_backfill.sql` copies the sessions of the existing start audit rows that name a
   session: the earliest start of a session names its link, and a start whose link is gone is not copied. The audit
   rows are left as they are.
 * `gym_restores`: one row per completed restore, naming its `restore.completed` audit row (`restore_audit_id`,
