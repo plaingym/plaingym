@@ -2,7 +2,7 @@
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, databaseCode, forGym, gyms, households, invoiceDisputeRecords, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
-  signedLinks, stripeCustomerCreations, writeAudit, type Transaction } from '@plaingym/db';
+  signedLinks, signedLinkSessions, stripeCustomerCreations, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { gymProjection, presentGym } from './settings.js';
 import { backupDestinationSchema, type BackupsIntegration, type ConfirmBackupKeyRequest, type CreateBackupKeyRequest, type EmailIntegration,
@@ -159,16 +159,13 @@ export function createIntegrationsService(options: IntegrationsOptions) {
    */
   async function openSetups(tx: Transaction): Promise<string[]> {
     const now = clock.now();
-    const starts = await tx.select({ linkId: auditEvents.targetId, after: auditEvents.after }).from(auditEvents)
-      .innerJoin(signedLinks, eq(signedLinks.id, auditEvents.targetId)).where(and(eq(auditEvents.targetType, 'signed_link'),
-        eq(auditEvents.action, 'billing.card_setup.started'), gt(auditEvents.occurredAt, new Date(now.getTime() - checkoutLifetimeMs)),
+    const starts = await tx.select({ linkId: signedLinkSessions.linkId, sessionId: signedLinkSessions.sessionId }).from(signedLinkSessions)
+      .innerJoin(signedLinks, eq(signedLinks.id, signedLinkSessions.linkId)).where(and(eq(signedLinkSessions.kind, 'card_setup'),
+        gt(signedLinkSessions.startedAt, new Date(now.getTime() - checkoutLifetimeMs)),
         inArray(signedLinks.purpose, ['update_card', 'onboarding']), isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), gt(signedLinks.expiresAt, now)))
-      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id));
+      .orderBy(desc(signedLinkSessions.startedAt), desc(signedLinkSessions.id));
     const latest = new Map<string, string>();
-    for (const { linkId, after } of starts) {
-      const sessionId = (after as { sessionId?: unknown } | null)?.sessionId;
-      if (!latest.has(linkId) && typeof sessionId === 'string') latest.set(linkId, sessionId);
-    }
+    for (const { linkId, sessionId } of starts) if (!latest.has(linkId)) latest.set(linkId, sessionId);
     return [...latest.values()];
   }
   /** Processor payments a switch would mark as test. */

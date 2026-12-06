@@ -495,12 +495,15 @@ describe('Settings → Payments: test to live', () => {
     const link = await factory('signedLinks', gymC, { householdId: payer.id, purpose: 'update_card', expiresAt: new Date('2026-12-01T00:00:00Z') });
     const setup = await provider.createCheckout({ mode: 'setup', customerId: customer.id, linkId: link.id, successUrl: origin + '/l/return',
       cancelUrl: origin + '/l/return', saveForOffSession: true, idempotencyKey: 'setup:' + link.id });
-    await factory('auditEvents', gymC, { action: 'billing.card_setup.started', targetType: 'signed_link', targetId: link.id, after: { sessionId: setup.id },
-      occurredAt: new Date(clock.now().getTime() - 3600_000) });
+    await factory('signedLinkSessions', gymC, { linkId: link.id, sessionId: setup.id, kind: 'card_setup', startedAt: new Date(clock.now().getTime() - 3600_000) });
+    // The same link's earlier setup ended before this one started, so only the latest counts and is expired. Its row is
+    // written second, so its ID doesn't put it in start order.
+    await factory('signedLinkSessions', gymC, { linkId: link.id, sessionId: 'cs_test_earlier_setup', kind: 'card_setup',
+      startedAt: new Date(clock.now().getTime() - 2 * 3600_000) });
     // A card setup started more than 24 hours ago from a link that can still be used: Stripe expired its session already.
     const stale = await factory('signedLinks', gymC, { householdId: payer.id, purpose: 'update_card', expiresAt: new Date('2026-12-01T00:00:00Z') });
-    await factory('auditEvents', gymC, { action: 'billing.card_setup.started', targetType: 'signed_link', targetId: stale.id,
-      after: { sessionId: 'cs_test_expired_by_stripe' }, occurredAt: new Date(clock.now().getTime() - 25 * 3600_000) });
+    await factory('signedLinkSessions', gymC, { linkId: stale.id, sessionId: 'cs_test_expired_by_stripe', kind: 'card_setup',
+      startedAt: new Date(clock.now().getTime() - 25 * 3600_000) });
     // A paid invoice with its test card payment, a cash payment, and an action-needed attempt on a past-due invoice.
     // A paid invoice keeps its completed session's ID as history. Its open dispute is in the test account.
     const paid = await factory('invoices', gymC, { householdId: payer.id, status: 'paid', number: 2, checkoutSessionId: 'cs_completed',
