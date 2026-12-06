@@ -532,6 +532,12 @@ now classifies refunds by these fields.
   null processor ID.
 * `invoices.first_refunded_at` is the time of the first `billing.invoice.refunded` audit.
 
+Migration `0077_audit_catchup_marks.sql` adds the empty gym-owned `audit_catchup_marks` table (`src/schema/activity.ts`):
+one row per gym and catch-up step (`audit_catchup_marks_step_key`) with the `created_at` and ID the step has read the
+gym's audit rows up to (`apps/server/src/areas/health/README.md`, Audit catch-up). It also adds
+`audit_events_gym_created_idx` on `audit_events (gym_id, created_at, id)`, the order the catch-up reads in; building it
+blocks audit writes until it is done.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -908,6 +914,7 @@ guaranteed order either.
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |
 | erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
 | gym_markers | Once-only decisions a gym's rules read back (a key, a subject and when it was set), apart from the audit log |
+| audit_catchup_marks | How far each audit catch-up step has read the gym's audit rows |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:

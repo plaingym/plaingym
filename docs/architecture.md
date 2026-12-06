@@ -319,6 +319,11 @@ other jobs. Jobs are at-least-once, so every
 external effect uses an idempotency key. Cron schedules are evaluated per gym in
 the gym's timezone. Finished jobs are pruned on a retention schedule.
 
+A job every 15 minutes runs the audit catch-up: steps that fill tables from audit
+rows an earlier release wrote without them (after a rollback and a second
+upgrade). Billing's jobs run them first when they haven't run for 20 minutes
+(`areas/health/README.md`, Audit catch-up).
+
 Producers that need a job to commit with application writes use
 `withJobTransaction(forGym, gymId, callback)` and pass its caller transaction to
 `Jobs.enqueue` as the optional fourth argument. Enqueue uses that same gym-scoped

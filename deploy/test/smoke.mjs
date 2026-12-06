@@ -145,7 +145,7 @@ try {
   assert.equal(restoredValue('smoke_restore', migrations), applied, 'the restored database keeps every applied migration');
   sql('DROP DATABASE smoke_restore');
   const tableCount = Number(sql("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").trim());
-  const expectedTables = 106;
+  const expectedTables = 107;
   // Newer migrations may add tables while the previous image still runs on that schema.
   if (process.env.SMOKE_MIGRATE_IMAGE) assert.ok(tableCount >= expectedTables, `Expected at least ${expectedTables} public tables, got ${tableCount}`);
   else assert.equal(tableCount, expectedTables);

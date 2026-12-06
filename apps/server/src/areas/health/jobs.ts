@@ -7,6 +7,7 @@ import { jobs as part3 } from './stripe.jobs.js';
 import { jobs as part4 } from './charge-run.jobs.js';
 import { jobs as part5 } from './auto-update.jobs.js';
 import { jobs as part6 } from './updates.jobs.js';
+import { jobs as part7 } from './audit-catchup.jobs.js';
 
 export const jobs: readonly JobRegistration[] = [
   ...part0,
@@ -16,4 +17,5 @@ export const jobs: readonly JobRegistration[] = [
   ...part4,
   ...part5,
   ...part6,
+  ...part7,
 ];

@@ -24,3 +24,38 @@ The activity monitor retries failures every tick but logs each operation and err
 kind once per episode: an episode ends after five seconds without that failure,
 so a failure seen after such a gap logs again. Intermittent failures stay in the
 same log episode; leases remain durable.
+
+## Audit catch-up
+
+State that used to live only in audit rows now has tables and fields of its own,
+filled once by a migration. An earlier release that runs afterwards (a rollback
+and a second upgrade, or its process still running during an update) writes only
+the audit rows. The catch-up reads those rows and fills in what is missing.
+
+`core/audit-catchup.ts` is the engine and `audit-catchup.steps.ts` the ordered list
+of steps; each step lives beside the state it fills, in a `*.catchup.ts` file. A
+step names its audit actions and an `apply` that merges a page of their rows. A
+step that names no actions yet is skipped and gets no mark; while none does, the
+job and the calls below do nothing.
+
+* **Mark.** `audit_catchup_marks` holds, per gym and step, how far the step has
+  read the gym's audit rows by `created_at` and then ID (compared in SQL, to the
+  microsecond). With no mark a step reads the whole history once.
+* **Page.** One short transaction locks the mark, reads at most 500 audit rows of
+  any action, applies the step's own and moves the mark. Two runs at once take
+  turns, and a mark never moves back. A page that throws leaves its mark.
+* **Overlap.** `created_at` is when the row's transaction began or, from writers
+  that set it (billing's do), the app's time during it, so a run starts 10 minutes
+  before the mark to see rows committed behind it. A run reads up to its own start
+  and never marks past it. One transaction's rows can come out of order, so a step
+  whose result depends on order compares `occurred_at`, then ID.
+* **Job.** `health.audit_catchup` runs every 15 minutes in the batch lane. It does
+  nothing while every mark is under a minute old, so a backlog of missed runs
+  costs one. A failing step is logged (`audit_catchup.step_failed`), the others
+  still run, and then the job fails, so Health shows it.
+* **Before other work.** `ensureCaughtUp(gymId)` runs the steps when a mark is
+  missing or over 20 minutes old. Billing's transition, charge runner and webhook
+  jobs, go-live's restore check, the daily erasure check, the staff password
+  cleanup and the operator's resume call it first, outside any transaction. A
+  failure is logged and the caller goes on. Go-live's check and the resume are the
+  only web requests that call it; other jobs and requests rely on the 15-minute job.

@@ -36,7 +36,9 @@ async function fixture() {
   const composed = composeBillingWebhooks({ scope: db.forGym, clock, jobs, settings, inbox,
     async paymentsFor() { return provider; }, async prepare() { return { email, origin: 'https://gym.example.invalid' }; },
     async staffRecipients() { return ['owner@example.invalid']; } });
-  createServerRegistry({ jobs: [...createWebhookInboxJobs(inbox), ...createTransitionJobs(() => composed.effects)] })
+  // The app's own database isn't open here, and a catch-up that can't read it would log.
+  const caughtUp = async () => undefined;
+  createServerRegistry({ jobs: [...createWebhookInboxJobs(inbox, caughtUp), ...createTransitionJobs(() => composed.effects, caughtUp)] })
     .registerJobs(jobs, new Set());
   const handlers = new Map<string, WebhookHandler>();
   registerBillingWebhookHandlers({ register(type, handler) { handlers.set(type, handler); } },

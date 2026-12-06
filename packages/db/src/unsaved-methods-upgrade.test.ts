@@ -95,7 +95,7 @@ it('backfills each household\'s revoked, skipped and completed unsaved methods f
     expect(read).toEqual(expected);
     // The audit rows stay as history.
     expect((await maintenance.sql<{ count: string }[]>`select count(*) from audit_events`)[0]!.count).toBe(String(auditCount));
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 106, tenantTableCount: 94 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
   } finally { await maintenance.close(); }
 });
 

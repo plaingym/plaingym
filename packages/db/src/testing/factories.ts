@@ -72,6 +72,7 @@ const defaults = {
   backupRuns: () => ({ kind: 'manual', startedAt: date, objectPrefix: uuidv7() }),
   stripeEvents: () => ({ eventId: 'evt_' + uuidv7(), type: 'test.event', payload: {} }),
   auditEvents: () => ({ actorKind: 'system', action: 'test.created', targetType: 'test', targetId: uuidv7(), occurredAt: date }),
+  auditCatchupMarks: () => ({ step: 'test.' + uuidv7(), readCreatedAt: date, readId: uuidv7() }),
   emailOutbox: () => ({ recipient: 'test@example.test', subject: 'Test', html: '<p>Test</p>', text: 'Test', sentAt: date }),
   smsOutbox: () => ({ recipient: '+12025550123', body: 'Test', sentAt: date }),
   smsDeliveries: () => ({ key: 'test.delivery:' + uuidv7(), state: 'accepted', updatedAt: date }),
