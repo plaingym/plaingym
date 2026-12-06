@@ -11,6 +11,7 @@ import { createRunnerJobs } from './runner.jobs.js';
 import { createRestoreCheckLease } from '../../health/restore.billing-lease.js';
 import { createPaymentService } from '../payments.js';
 import { useRunnerFixture, gate, type Fixture } from './runner.fixture.test-helper.js';
+import { stripeAuditFactory } from '../stripe-state.test-helper.js';
 import { checkoutReviewAction, lateProcessingResolved } from './reconciliation.js';
 
 const { db, factory, fixture, invoice, checkout } = useRunnerFixture();
@@ -468,16 +469,16 @@ describe('post-restore reconciliation', () => {
       await tx.update(invoices).set({ disputeId: 'dp_mixed_test', disputeStatus: 'open' }).where(eq(invoices.id, bill.id));
       await tx.update(payments).set({ reference: stripeTestPaymentReference }).where(eq(payments.id, paid.id));
     });
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
       after: { disputeId: 'dp_mixed_test', paymentId: cash.id }, createdAt: new Date(f.clock.now().getTime() - 1000) });
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
       after: { disputeId: 'dp_mixed_test', paymentId: paid.id }, createdAt: f.clock.now() });
     f.clock.advance(10 * 86400000); await f.enable(false);
     const read = vi.spyOn(f.provider, 'readPaymentObject');
     expect((await f.runner.postRestore(f.gymId, f.clock.now())).readyForOwnerReview).toBe(true);
     expect(read).not.toHaveBeenCalledWith({ kind: 'dispute', id: 'dp_mixed_test' });
     // If a newer audit identifies the unmarked payment, the marked sibling no longer suppresses the dispute.
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: bill.id,
       after: { disputeId: 'dp_mixed_test', paymentId: cash.id }, createdAt: f.clock.now() });
     await f.runner.postRestore(f.gymId, f.clock.now());
     expect(read).toHaveBeenCalledWith({ kind: 'dispute', id: 'dp_mixed_test' });

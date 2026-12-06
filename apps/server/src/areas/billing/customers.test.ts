@@ -11,6 +11,7 @@ import { TestClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, FakePayments } from '../../infra/payments/index.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable, recordCustomerUnlinks } from './customers.js';
 import { stripeTestClearedAction } from './stripe-writes.js';
+import { writeStripeAudit } from './stripe-state.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 async function fixture() {
@@ -322,7 +323,7 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
       const made = await create(request);
       first = made.id;
       // The switch commits while Stripe answers; it never saw this household, so it wrote no unlink for it.
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: f.gymId, before: null, after: {}, occurredAt: f.clock.now() }));
       return made;
     });
@@ -343,7 +344,7 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
     const spy = vi.spyOn(f.provider, 'createCustomer').mockImplementationOnce(async request => {
       const made = await create(request);
       first = made.id;
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system',
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system',
         action: 'integrations.stripe_saved', targetType: 'gym', targetId: f.gymId,
         before: { mode: 'test', endpointId: 'we_old' },
         after: { mode: 'live', endpointId: 'we_new', endpointReused: false, testDataCleared: false },
@@ -365,7 +366,7 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
       const made = await create(request);
       first = made.id;
       // The audit the setup step's skip writes when it removes a stored key.
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system',
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system',
         action: 'setup.stripe_configured', targetType: 'gym', targetId: f.gymId, before: { mode: 'test' },
         after: { configured: false, mode: null, endpointId: null, endpointReused: false }, occurredAt: f.clock.now() }));
       return made;
@@ -384,9 +385,9 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
       const made = await create(request);
       first = made.id;
       await db.forGym(f.gymId, async tx => {
-        await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
+        await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
           targetType: 'gym', targetId: f.gymId, before: null, after: {}, occurredAt: f.clock.now() });
-        await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: 'integrations.stripe_saved',
+        await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'integrations.stripe_saved',
           targetType: 'gym', targetId: f.gymId,
           before: { mode: 'test', endpointId: 'we_old' },
           after: { mode: 'live', endpointId: 'we_new', endpointReused: false, testDataCleared: true },
@@ -412,7 +413,7 @@ describe('household Stripe customer reservations with PostgreSQL', () => {
         // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
         const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
         await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, f.gymId)).for('update');
-        await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
+        await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
           targetType: 'gym', targetId: f.gymId, before: null, after: {}, occurredAt: f.clock.now() });
         locked.resolve(pid); await release.promise;
       });

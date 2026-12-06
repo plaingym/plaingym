@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The stored preview key follows specific gym settings columns, which these tests update directly.
-import { gyms, uuidv7, writeAudit } from '@plaingym/db';
+import { gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { ImportPlanRequest } from '@plaingym/shared/contracts';
@@ -10,6 +10,7 @@ import { TestClock } from '../../core/clock.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
+import { writeStripeAudit } from '../billing/stripe-state.test-helper.js';
 import { createImportPipeline } from './pipeline.js';
 import { autoMatch, parseCsv } from './pipeline.csv.js';
 import { t } from './pipeline.messages.js';
@@ -87,7 +88,7 @@ async function setBankDebits(gymId: string, bankDebitsEnabled: boolean) {
 
 async function writeStripeSaved(gymId: string, beforeMode: 'test' | 'live', afterMode: 'test' | 'live') {
   await database.forGym(gymId, async (tx) => {
-    await writeAudit(tx, { gymId, actorKind: 'system', action: 'integrations.stripe_saved', targetType: 'gym', targetId: gymId,
+    await writeStripeAudit(tx, { gymId, actorKind: 'system', action: 'integrations.stripe_saved', targetType: 'gym', targetId: gymId,
       before: { mode: beforeMode }, after: { mode: afterMode }, occurredAt: clock.now() });
   });
 }

@@ -1,38 +1,70 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { and, desc, eq, or } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- Compare the saved and previous Stripe mode in the gym-scoped Payments save and setup Stripe step audits.
-import { sql } from 'drizzle-orm';
-import { auditEvents, type forGym, type Transaction } from '@plaingym/db';
+import { eq } from 'drizzle-orm';
+import { gymStripeStates, type forGym, type Transaction } from '@plaingym/db';
 import { holdGymSettings } from '../settings/settings.js';
 
 export const stripeTestClearedAction = 'integrations.stripe_test_cleared';
-/** One ordering for every reader of the gym's latest committed test-to-live switch. */
+type StripeMode = 'test' | 'live';
+export type StripeSwitchReason = 'stripe_test_cleared' | 'stripe_removed' | 'stripe_mode_changed';
+
+/**
+ * The gym's one `gym_stripe_states` row: the saved modes, the switch snapshot and the latest test-mode switch. Each is
+ * written beside its audit row, in the transaction that writes it and under the gym row lock every Stripe save and the
+ * switch hold, so a reader under that lock sees the last committed one. Every stored ID is that audit row's ID.
+ */
+async function stripeState(tx: Transaction, gymId: string) {
+  const [row] = await tx.select().from(gymStripeStates).where(eq(gymStripeStates.gymId, gymId));
+  return row;
+}
+type StripeStateChange = Partial<Omit<typeof gymStripeStates.$inferInsert, 'id' | 'gymId' | 'createdAt'>>;
+async function writeStripeState(tx: Transaction, gymId: string, change: StripeStateChange) {
+  await tx.insert(gymStripeStates).values({ gymId, ...change })
+    .onConflictDoUpdate({ target: gymStripeStates.gymId, set: change });
+}
+
+/** The gym's latest committed test-to-live switch: its audit row's ID and time. */
 export async function latestTestSwitch(tx: Transaction, gymId: string): Promise<{ id: string; occurredAt: Date } | null> {
-  const [row] = await tx.select({ id: auditEvents.id, occurredAt: auditEvents.occurredAt }).from(auditEvents)
-    .where(and(eq(auditEvents.action, stripeTestClearedAction), eq(auditEvents.targetType, 'gym'), eq(auditEvents.targetId, gymId)))
-    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1);
-  return row ?? null;
+  const row = await stripeState(tx, gymId);
+  return row?.testSwitchId && row.testSwitchedAt ? { id: row.testSwitchId, occurredAt: row.testSwitchedAt } : null;
 }
 export const latestTestSwitchId = async (tx: Transaction, gymId: string): Promise<string | null> => (await latestTestSwitch(tx, gymId))?.id ?? null;
 
-const stripeSavedAction = 'integrations.stripe_saved';
-const setupStripeAction = 'setup.stripe_configured';
 /**
  * The write guard's snapshot: the gym's latest test-data clear, the latest Payments save that changed the Stripe mode, or
- * the latest setup Stripe step save that changed or removed it (each audited in its save's transaction). A key read
+ * the latest setup Stripe step save that changed or removed it (each recorded in its save's transaction). A key read
  * before any of them is stale even when the save had nothing to clear. Cleared test data is still identified by
  * `latestTestSwitch` alone.
  */
 export async function stripeSwitchSnapshot(tx: Transaction, gymId: string): Promise<string | null> {
-  // `<>` on purpose: a first save (no earlier mode) leaves no key to be stale, since the gym had no provider before it.
-  // A setup save also counts a removal (no resulting mode); setup audits from before the step recorded `before` never count.
-  const [row] = await tx.select({ id: auditEvents.id }).from(auditEvents)
-    .where(and(eq(auditEvents.targetType, 'gym'), eq(auditEvents.targetId, gymId), or(eq(auditEvents.action, stripeTestClearedAction),
-      and(eq(auditEvents.action, stripeSavedAction), sql`${auditEvents.before}->>'mode' <> ${auditEvents.after}->>'mode'`),
-      and(eq(auditEvents.action, setupStripeAction), sql`${auditEvents.before}->>'mode' is not null and (${auditEvents.after}->>'mode' is null or ${auditEvents.before}->>'mode' <> ${auditEvents.after}->>'mode')`))))
-    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1);
-  return row?.id ?? null;
+  return (await stripeSwitch(tx, gymId))?.id ?? null;
+}
+/** The write guard's snapshot with why it was taken: test data cleared, Stripe removed, or its mode changed. */
+export async function stripeSwitch(tx: Transaction, gymId: string): Promise<{ id: string; reason: StripeSwitchReason } | null> {
+  const row = await stripeState(tx, gymId);
+  return row?.switchSnapshotId ? { id: row.switchSnapshotId, reason: row.switchSnapshotReason as StripeSwitchReason } : null;
+}
+/** The mode of the latest Stripe save that had one (setup's skip has none), or null when no save did. */
+export async function lastSavedStripeMode(tx: Transaction, gymId: string): Promise<StripeMode | null> {
+  return ((await stripeState(tx, gymId))?.lastSavedMode ?? null) as StripeMode | null;
+}
+
+/**
+ * Records a Stripe save (the Payments save or setup's Stripe step) beside its audit row, in the save's transaction under
+ * the gym row lock: its mode (null for a skip), and the switch snapshot when the save changed or removed an earlier
+ * mode. A first save (no earlier mode) moves no snapshot, since the gym had no key to be stale before it.
+ */
+export async function recordStripeSave(tx: Transaction, gymId: string, save: { auditId: string; before: StripeMode | null;
+  after: StripeMode | null; testDataCleared?: boolean }): Promise<void> {
+  const switched = save.before !== null && save.before !== save.after;
+  await writeStripeState(tx, gymId, { savedMode: save.after, ...(save.after ? { lastSavedMode: save.after } : {}),
+    ...(switched ? { switchSnapshotId: save.auditId, switchSnapshotReason: save.testDataCleared ? 'stripe_test_cleared'
+      : save.after === null ? 'stripe_removed' : 'stripe_mode_changed' } : {}) });
+}
+/** Records a test-to-live switch beside its audit row, in the switch's transaction under the gym row lock. */
+export async function recordTestSwitch(tx: Transaction, gymId: string, audit: { id: string; occurredAt: Date }): Promise<void> {
+  await writeStripeState(tx, gymId, { testSwitchId: audit.id, testSwitchedAt: audit.occurredAt, switchSnapshotId: audit.id,
+    switchSnapshotReason: 'stripe_test_cleared' });
 }
 
 /** Lock before any invoice/household locks, then compare the snapshot taken before resolving Stripe. */

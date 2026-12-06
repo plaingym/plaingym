@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
+import { auditEvents, gymStripeStates, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
@@ -193,6 +193,23 @@ it('audits the mode stored when each save locked the gym row and the mode it sav
     .where(eq(auditEvents.action, 'setup.stripe_configured')).orderBy(auditEvents.createdAt, auditEvents.id));
   expect(audits.map(({ before, after }) => ({ before, mode: (after as { mode: string | null }).mode }))).toEqual([
     { before: { mode: null }, mode: 'test' }, { before: { mode: 'test' }, mode: 'live' }, { before: { mode: 'live' }, mode: null }]);
+});
+it('records each save beside its audit: the saved modes, and a snapshot for a mode change or removal but not a first save', async () => {
+  const { id, context } = await newGym();
+  const state = async () => (await database.forGym(id, (tx) => tx.select().from(gymStripeStates)))[0];
+  const audits = () => database.forGym(id, (tx) => tx.select().from(auditEvents)
+    .where(eq(auditEvents.action, 'setup.stripe_configured')).orderBy(auditEvents.createdAt, auditEvents.id));
+  await service.configure(context, { choice: 'configure', revision: 1, restrictedKey: 'rk_test_STATEFIRST' });
+  expect(await state()).toMatchObject({ savedMode: 'test', lastSavedMode: 'test', switchSnapshotId: null, switchSnapshotReason: null });
+  await service.configure(context, { choice: 'configure', revision: 2, restrictedKey: 'rk_live_STATESECOND' });
+  const [, changed] = await audits();
+  expect(await state()).toMatchObject({ savedMode: 'live', lastSavedMode: 'live', switchSnapshotId: changed!.id,
+    switchSnapshotReason: 'stripe_mode_changed' });
+  await service.configure(context, { choice: 'skip', revision: 3 });
+  const [, , skipped] = await audits();
+  // A skip saves no mode; the latest saved mode stays for a later key to compare with.
+  expect(await state()).toMatchObject({ savedMode: null, lastSavedMode: 'live', switchSnapshotId: skipped!.id,
+    switchSnapshotReason: 'stripe_removed', testSwitchId: null });
 });
 it('deletes nothing when the revision changes while the new endpoint is registered', async () => {
   const { id, context } = await newGym(), apiKey = 'rk_test_RACEKEPT';

@@ -4,6 +4,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { FakePayments } from '../../infra/payments/index.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { createChargeRunner } from '../billing/runner/index.js';
+import { stripeAuditFactory } from '../billing/stripe-state.test-helper.js';
 import { configureChargeRunner, createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { createRestoreCheckLease } from './restore.billing-lease.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
@@ -19,7 +20,7 @@ export async function restoredBilling({ target, clock, gymId }: Pick<RestoreFixt
   const provider = new FakePayments(gymId, clock), queue = new PostgresJobs({ database: target, clock });
   provider.keyMode = 'test';
   // The restore fixture stores opaque test credentials; represent their saved mode for the billing gate too.
-  await createFactories(target)('auditEvents', gymId, { action: 'setup.stripe_configured', targetType: 'gym', targetId: gymId,
+  await stripeAuditFactory(target.forGym)(gymId, { action: 'setup.stripe_configured', targetType: 'gym', targetId: gymId,
     after: { configured: true, mode: 'test' } });
   const settings = createGymSettingsAccessor({ scope: target.forGym, clock });
   const runner = createChargeRunner({ scope: target.forGym, clock, settings, jobs: queue,

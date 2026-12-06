@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see a reservation wait on the gym row lock.
 import { eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test holds the gym row the way a settings save does.
-import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, type Transaction } from '@plaingym/db';
+import { gyms, households, invoices, paymentAttempts, paymentMethods, type Transaction } from '@plaingym/db';
 import type { SetupStripeRequest } from '@plaingym/shared/contracts';
 import { FakePayments } from '../../../infra/payments/index.js';
 import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
@@ -12,6 +12,7 @@ import { stripeProvisioner } from '../../../infra/payments/setup.js';
 import { createStripeStep } from '../../setup/stripe-step.js';
 import { stripeSwitchSnapshot, stripeTestClearedAction, stripeWriteCurrent, stripeWriteScope, StripeTestModeSwitched,
   withProviderWrites } from '../stripe-writes.js';
+import { writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createChargeRunner } from './index.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
@@ -41,7 +42,7 @@ describe('a charge run across a switch from Stripe test mode to live', () => {
   it('reserves nothing with a provider resolved before the switch, and charges with the provider resolved again', async () => {
     const f = await fixture(), bill = await invoice(f), create = vi.spyOn(f.provider, 'createCharge');
     const { runner, oldCalls, resolutions } = switchingRunner(f, async () => {
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values(switchAudit(f)));
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, switchAudit(f)));
     });
     expect(await runner.charge(f.gymId, bill.id)).toEqual({ status: 'succeeded' });
     expect(resolutions()).toBe(2);
@@ -61,7 +62,7 @@ describe('a charge run across a switch from Stripe test mode to live', () => {
         // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
         const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
         await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, f.gymId)).for('update');
-        await tx.insert(auditEvents).values(switchAudit(f));
+        await writeStripeAudit(tx, switchAudit(f));
         locked.resolve(pid); await release.promise;
       });
       await locked.promise;
@@ -93,7 +94,7 @@ describe('a charge run across a switch from Stripe test mode to live', () => {
   function switchedOnResolve(f: Fixture, clear: (tx: Transaction) => Promise<unknown>) {
     let resolved = 0;
     const runner = createChargeRunner({ ...f.serviceOptions, transitions: f.transitions, async payments() {
-      if (resolved++ === 0) await db.forGym(f.gymId, async tx => { await clear(tx); await tx.insert(auditEvents).values(switchAudit(f)); });
+      if (resolved++ === 0) await db.forGym(f.gymId, async tx => { await clear(tx); await writeStripeAudit(tx, switchAudit(f)); });
       return f.provider;
     } });
     return { runner, resolutions: () => resolved };
@@ -132,7 +133,7 @@ describe('a charge run across a switch from Stripe test mode to live', () => {
         await tx.update(households).set({ stripeCustomerId: null });
         await tx.update(paymentMethods).set({ revokedAt: f.clock.now(), isDefault: false });
         await tx.update(paymentAttempts).set({ status: 'failed', declineCode: 'test_cleared', resolvedAt: f.clock.now() });
-        await tx.insert(auditEvents).values(switchAudit(f));
+        await writeStripeAudit(tx, switchAudit(f));
       });
       return outcome;
     });
@@ -145,7 +146,7 @@ describe('a charge run across a switch from Stripe test mode to live', () => {
   });
   it('charges as before when no switch commits during the run', async () => {
     const f = await fixture(), bill = await invoice(f);
-    await db.forGym(f.gymId, tx => tx.insert(auditEvents).values(switchAudit(f)));
+    await db.forGym(f.gymId, tx => writeStripeAudit(tx, switchAudit(f)));
     const resolve = vi.fn(async () => f.provider);
     const runner = createChargeRunner({ ...f.serviceOptions, transitions: f.transitions, payments: resolve });
     expect(await runner.charge(f.gymId, bill.id)).toEqual({ status: 'succeeded' });
@@ -201,7 +202,7 @@ describe("a switch through the setup wizard's Stripe step", () => {
     const f = await fixture(), save = await setupStep(f);
     await save({ choice: 'configure', restrictedKey: 'rk_test_SETUPA' });
     const snapshot = await snapshotOf(f);
-    await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: 'setup.stripe_configured',
+    await db.forGym(f.gymId, tx => writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'setup.stripe_configured',
       targetType: 'gym', targetId: f.gymId, before: null, after: { configured: true, mode: 'live', endpointId: 'we_old', endpointReused: false },
       occurredAt: f.clock.now() }));
     expect(await snapshotOf(f)).toBe(snapshot);
@@ -250,7 +251,7 @@ describe('reconciliation across a switch from Stripe test mode to live', () => {
     const real = f.provider.findCharge.bind(f.provider);
     const find = vi.spyOn(f.provider, 'findCharge');
     if (switching) find.mockImplementationOnce(async (...args) => {
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values(switchAudit(f)));
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, switchAudit(f)));
       return real(...args);
     });
     const list = vi.spyOn(f.provider, 'listChangesSince');
@@ -272,7 +273,7 @@ describe('reconciliation across a switch from Stripe test mode to live', () => {
   it('publishes no issue for an unknown outcome read while a switch commits, and reads nothing more', async () => {
     const { f, find } = await twoPending(false);
     find.mockImplementationOnce(async reference => {
-      await db.forGym(f.gymId, tx => tx.insert(auditEvents).values(switchAudit(f)));
+      await db.forGym(f.gymId, tx => writeStripeAudit(tx, switchAudit(f)));
       return { status: 'unknown' as const, reference: { kind: 'charge' as const, id: reference.id } };
     });
     expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
@@ -286,7 +287,7 @@ describe('reconciliation across a switch from Stripe test mode to live', () => {
   });
   it('carries the snapshot for every provider that does not hold a live key', async () => {
     const f = await fixture(), guarded = stripeWriteScope(db.forGym);
-    await db.forGym(f.gymId, tx => tx.insert(auditEvents).values(switchAudit(f)));
+    await db.forGym(f.gymId, tx => writeStripeAudit(tx, switchAudit(f)));
     const work = () => guarded(f.gymId, async () => 'written');
     await expect(withProviderWrites({ keyMode: 'live' }, f.gymId, null, work)).resolves.toBe('written');
     await expect(withProviderWrites({ keyMode: 'test' }, f.gymId, null, work)).rejects.toBeInstanceOf(StripeTestModeSwitched);

@@ -7,9 +7,10 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { restorableDisputes } from '../runner/reconciliation.js';
+import { stripeAuditFactory } from '../stripe-state.test-helper.js';
 import { testModeDispute, unalertedDisputes } from './disputes.query.js';
 
-const db = useTestDatabase(), factory = createFactories(db);
+const db = useTestDatabase(), factory = createFactories(db), stripeAudit = stripeAuditFactory(db.forGym);
 const gymId = uuidv7();
 const ids: Record<'cleared' | 'testPayment' | 'livePayment' | 'allMarked' | 'oneUnmarked', string> =
   { cleared: '', testPayment: '', livePayment: '', allMarked: '', oneUnmarked: '' };
@@ -22,7 +23,7 @@ async function disputed(name: keyof typeof ids, marked: boolean[]) {
   const paymentIds: string[] = [];
   for (const test of marked) paymentIds.push((await factory('payments', gymId, { invoiceId: id, currency: 'USD', method: 'card',
     reference: test ? stripeTestPaymentReference : null })).id);
-  const audit = (after: Record<string, unknown>, createdAt: string) => factory('auditEvents', gymId, { action: 'billing.invoice.disputed',
+  const audit = (after: Record<string, unknown>, createdAt: string) => stripeAudit(gymId, { action: 'billing.invoice.disputed',
     targetType: 'invoice', targetId: id, after: { disputeId, ...after }, occurredAt: new Date(createdAt), createdAt: new Date(createdAt) });
   return { paymentIds, audit };
 }
@@ -61,18 +62,15 @@ it('marks the cleared dispute and those on test payments as test-mode, as before
 });
 
 type PlanNode = { 'Node Type': string; 'Relation Name'?: string; Plans?: PlanNode[] };
-function latestAuditLimits(node: PlanNode): number {
-  const own = node['Node Type'] === 'Limit' && node.Plans?.some(function overAudits(child): boolean {
-    return child['Relation Name'] === 'audit_events' || !!child.Plans?.some(overAudits);
-  }) ? 1 : 0;
-  return own + (node.Plans ?? []).reduce((sum, child) => sum + latestAuditLimits(child), 0);
-}
+const relations = (node: PlanNode): string[] =>
+  [...node['Relation Name'] ? [node['Relation Name']] : [], ...(node.Plans ?? []).flatMap(relations)];
 
-it('reads the latest dispute audit once per invoice in the restore check\'s query', async () => {
+it('reads the dispute records, not audit rows, in the restore check\'s query', async () => {
   const plan = await db.forGym(gymId, async tx => {
     // eslint-disable-next-line database/system-tables -- Explain the query the restore check runs.
     const [row] = await tx.execute<{ 'QUERY PLAN': { Plan: PlanNode }[] }>(sql`explain (format json) ${restorableDisputes(tx, gymId).getSQL()}`);
     return row!['QUERY PLAN'][0]!.Plan;
   });
-  expect(latestAuditLimits(plan)).toBe(1);
+  expect(relations(plan)).toContain('invoice_dispute_records');
+  expect(relations(plan)).not.toContain('audit_events');
 });

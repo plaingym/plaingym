@@ -108,7 +108,8 @@ switch from test to live, or while one was saving) is finished without its handl
 or any Stripe call, since the live key can't read a test object: it is marked
 processed with a `billing.webhook.test_event_skipped` audit (target: the stored
 event). An event stored without `livemode` counts as test mode when it arrived
-before the gym's latest `integrations.stripe_test_cleared` audit.
+before the gym's latest `integrations.stripe_test_cleared` audit (`latestTestSwitch`, kept in the gym's
+`gym_stripe_states` row).
 
 Dispatch reads the switch snapshot (`stripeSwitchSnapshot`: the latest test-data
 clear, the latest Payments save that changed the Stripe mode, or the latest setup

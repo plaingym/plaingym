@@ -367,7 +367,7 @@ own processor calls, webhooks, links and restores, are not.
 
 Migration `0060_stripe_state.sql` adds five empty gym-owned tables (`src/schema/stripe-state.ts`) for the state the
 app keeps about the gym's Stripe account (`0065` fills the customer links and imported cards, `0066` the customer
-creation state), and no existing row
+creation state, `0074` the gym's Stripe state and dispute records), and no existing row
 changes. Each has
 forced gym RLS and composite references to its parents in the same gym; every column is nullable unless named
 below, and every column ending in `_id` that names an event holds the ID of the `audit_events` row recording it.
@@ -489,6 +489,20 @@ naming that row in the same gym; the audit rows stay unchanged.
   reads who charged an attempt from them.
 * `refunds.duplicate_reserved_at` comes from `billing.refund.duplicate_reserved`. New duplicate reservations set it;
   the app still recognizes them by the audit row.
+
+Migration `0074_stripe_switch_state.sql` is reviewed data SQL (`drizzle-kit generate --custom`; no schema change).
+It fills `gym_stripe_states` and `invoice_dispute_records` from the audit rows that held that state before, read as
+the app read them; they stay as history, a row already in either table keeps its values, and running it again changes
+nothing. Each gym with an `integrations.stripe_saved`, `setup.stripe_configured` or `integrations.stripe_test_cleared`
+audit naming the gym itself gets one row (newest by `created_at`, then ID): `saved_mode` is the newest save's mode
+(null for a skip), `last_saved_mode` the newest save's that had one; `switch_snapshot_id` is the newest clear, Payments
+save whose mode differs from its `before.mode`, or setup save that had a `before.mode` and changed or removed it, with
+`switch_snapshot_reason` `stripe_test_cleared` (a clear, or a save that cleared test data), `stripe_removed` (a save
+with no resulting mode) or `stripe_mode_changed`; `test_switch_id` and `test_switched_at` are the newest clear and its
+time. Each invoice of the same gym and `after.disputeId` named by a `billing.invoice.disputed` audit gets one dispute
+record: `payment_id` from the newest such audit a switch didn't write (null when it names no payment of the same gym),
+and `test_closed_at` from the audit a switch wrote when it closed the dispute (`reason: 'stripe_test_cleared'`). Every
+stored ID is the audit row's own, so job payloads and rows that stored a switch ID still compare.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

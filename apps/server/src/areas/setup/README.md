@@ -73,6 +73,8 @@ references (below), so the billing write guard
 changed or removed a stored mode as a switch, as it does a mode-changing Payments
 save: billing work that read the snapshot before it writes nothing with the old key.
 A first save, a same-mode key rotation and a setup audit without `before` don't count.
+Each save records its mode, and the snapshot when it moves, in the gym's
+`gym_stripe_states` row beside its audit (`recordStripeSave`), in the same transaction.
 
 A restore can bring Stripe customers, cards and card payments into an unfinished
 wizard, so while the gym holds them the step checks a new key as the Payments save
@@ -81,9 +83,8 @@ does (`stripeReference`, `importedOnly` and `readsStripeReference` in
 `restrictedKey: ['mode_locked']`, and a same-mode key must read one of them, checked
 after the permission probe and before the endpoint is registered (otherwise a 400 with
 `account_locked`). The mode compared is the stored key's; with no key stored (after
-`skip`, or settings that can't be read) it is the latest saved key's, from the newest
-`setup.stripe_configured` or `integrations.stripe_saved` audit with a mode
-(`savedStripeMode`), while the gym holds the app's own references (customers it
+`skip`, or settings that can't be read) it is the latest saved key's, the newest
+setup or Payments save with a mode (`savedStripeMode`: `gym_stripe_states.last_saved_mode`), while the gym holds the app's own references (customers it
 linked, attempts, card payments or cards saved through Stripe); imported customer IDs
 and cards alone still need the read but lock no mode. Customers the app linked (a `household_stripe_customers` link
 row names them) always need the read, whatever is

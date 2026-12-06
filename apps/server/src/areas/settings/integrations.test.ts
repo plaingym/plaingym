@@ -2,7 +2,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { asc, desc, eq } from 'drizzle-orm';
-import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, stripeCustomerCreations, uuidv7, type Transaction }
+import { auditEvents, gymStripeStates, gyms, households, invoiceDisputeRecords, invoices, paymentAttempts, paymentMethods, payments,
+  stripeCustomerCreations, uuidv7, type Transaction }
   from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -628,6 +629,13 @@ describe('Settings → Payments: test to live', () => {
       .toEqual((await audits(gymC, 'billing.customer.unlinked')).map((audit) => [audit.targetId, audit.id, null,
         audit.targetId === creating.id ? reservation.occurredAt : null]).sort());
     expect((await audits(gymC, 'integrations.stripe_saved')).at(-1)).toMatchObject({ before: { mode: 'test' }, after: { mode: 'live', testDataCleared: true } });
+    // Beside its audits, under the gym row lock: the switch, then the save's snapshot (why: test data cleared), and the
+    // closed dispute's record, so it stays a test-mode one.
+    const [state] = await database.forGym(gymC, (tx) => tx.select().from(gymStripeStates));
+    expect(state).toMatchObject({ savedMode: 'live', lastSavedMode: 'live', testSwitchId: cleared!.id, testSwitchedAt: cleared!.occurredAt,
+      switchSnapshotId: (await audits(gymC, 'integrations.stripe_saved')).at(-1)!.id, switchSnapshotReason: 'stripe_test_cleared' });
+    expect(await database.forGym(gymC, (tx) => tx.select().from(invoiceDisputeRecords))).toMatchObject([
+      { invoiceId: paid.id, disputeId: 'dp_test', testClosedAt: clock.now() }]);
     // The test Checkout sessions can't complete, the action-needed intent is cancelled, and the old test endpoint is gone.
     expect(test.objects.get(payLink.id)).toMatchObject({ status: 'expired' });
     expect(test.objects.get(setup.id)).toMatchObject({ status: 'expired' });

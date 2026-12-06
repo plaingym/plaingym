@@ -36,10 +36,11 @@ import { createLapsedRefundJobs, createPaymentJobs, lapsedRefundJob } from './pa
 import { detachJob } from './payments.mutations.js';
 import { createCustomerCardImportJobs, customerCardImportJob, customerCardRestartLimit } from './customer-card-import.js';
 import { stripeTestClearedAction } from './stripe-writes.js';
+import { stripeAuditFactory } from './stripe-state.test-helper.js';
 import { refundSending, refundSendLeaseMs, refundSent, refundSettleSkewMs } from './transitions/lapsed-refunds.js';
 import { readEffectWork } from './transitions/effects.test-helper.js';
 
-const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test';
+const db = useTestDatabase(), factory = createFactories(db), stripeAudit = stripeAuditFactory(db.forGym), origin = 'https://gym.example.test';
 async function fixture(currency: 'USD' | 'CAD' | 'GBP' | 'EUR' = 'USD') {
   const gymId = uuidv7(), clock = new TestClock('2026-10-25T12:00:00Z');
   await factory('gyms', gymId, { currency, billingEnabled: true, memberEmailsEnabled: true });
@@ -857,13 +858,13 @@ describe('staff import of externally attached cards', () => {
   it('discards a queued import after test-mode data is cleared', async () => {
     const f = await fixture(); attached(f, 'pm_stale');
     await f.service.importCustomerCards(f.context, f.home.id);
-    await factory('auditEvents', f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
+    await stripeAudit(f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
     const list = vi.spyOn(f.provider, 'listCustomerCards');
     await f.jobs.runNext(); expect(list).not.toHaveBeenCalled(); expect(await rows(f)).toHaveLength(1);
   });
 
   describe('on a gym whose Payments save changed the Stripe mode without a clear', () => {
-    const modeChange = (f: Fixture) => factory('auditEvents', f.gymId, { action: 'integrations.stripe_saved', targetType: 'gym',
+    const modeChange = (f: Fixture) => stripeAudit(f.gymId, { action: 'integrations.stripe_saved', targetType: 'gym',
       targetId: f.gymId, before: { mode: 'test', endpointId: null }, after: { mode: 'live', endpointId: null } });
     const finished = async (f: Fixture) => (await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
       .where(eq(auditEvents.action, 'billing.card.import_finished')).orderBy(auditEvents.createdAt, auditEvents.id)))
@@ -898,7 +899,7 @@ describe('staff import of externally attached cards', () => {
       const f = await fixture(); attached(f, 'pm_stale');
       await modeChange(f);
       await oldRequest(f);
-      await factory('auditEvents', f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
+      await stripeAudit(f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
       const list = vi.spyOn(f.provider, 'listCustomerCards');
       await f.jobs.runNext();
       expect(list).not.toHaveBeenCalled();

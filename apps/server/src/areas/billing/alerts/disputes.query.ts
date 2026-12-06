@@ -1,38 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, not, notExists, or } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- The scoped Drizzle anti-join needs one isolated JSON text extraction to match the recorded dispute ID, and one derived row to read the latest dispute audit once.
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, ne, not, notExists, or, type SQL } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- The scoped Drizzle anti-join needs one isolated JSON text extraction to match the recorded dispute ID.
 import { sql } from 'drizzle-orm';
-import { auditEvents, invoices, payments, type Transaction } from '@plaingym/db';
+import { auditEvents, invoiceDisputeRecords, invoices, payments, type Transaction } from '@plaingym/db';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 
 /**
  * Called inside forGym, in a query on `invoices`: the invoice's dispute is a Stripe test-mode one, which the live account
- * never has. Either a switch from test to live closed it (its `billing.invoice.disputed` audit has `reason:
- * 'stripe_test_cleared'`), or its latest dispute audit names a payment a switch marked as test. For older audits without
- * a payment ID, every payment on the invoice must be marked. Alerts and restore share this condition.
+ * never has. Either a switch from test to live closed it (its `invoice_dispute_records` row has `test_closed_at`), or
+ * its record names the disputed payment and a switch marked that payment as test. For a dispute recorded without its
+ * payment (before the app kept it), every payment on the invoice must be marked. Alerts and restore share this condition.
  */
 export function testModeDispute(tx: Transaction, gymId: string) {
-  const closed = tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'billing.invoice.disputed'), eq(auditEvents.targetType, 'invoice'),
-    eq(auditEvents.targetId, invoices.id), eq(sql<string>`${auditEvents.after}->>'disputeId'`, invoices.disputeId),
-    eq(sql<string>`${auditEvents.after}->>'reason'`, 'stripe_test_cleared')));
+  const record = (condition: SQL) => tx.select({ id: invoiceDisputeRecords.id }).from(invoiceDisputeRecords).where(and(
+    eq(invoiceDisputeRecords.gymId, gymId), eq(invoiceDisputeRecords.invoiceId, invoices.id),
+    eq(invoiceDisputeRecords.disputeId, invoices.disputeId), condition));
+  const recordedTest = tx.select({ id: payments.id }).from(payments).where(and(eq(payments.invoiceId, invoices.id),
+    eq(payments.id, invoiceDisputeRecords.paymentId), eq(payments.reference, stripeTestPaymentReference)));
   const marked = tx.select({ id: payments.id }).from(payments)
     .where(and(eq(payments.invoiceId, invoices.id), eq(payments.reference, stripeTestPaymentReference)));
-  const recorded = tx.select({ paymentId: sql<string>`${auditEvents.after}->>'paymentId'` }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'billing.invoice.disputed'), eq(auditEvents.targetType, 'invoice'),
-    eq(auditEvents.targetId, invoices.id), eq(sql<string>`${auditEvents.after}->>'disputeId'`, invoices.disputeId)))
-    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1);
-  // The latest audit's payment ID is read once per invoice, as the one row of `latest` (null when it has none, or when
-  // the invoice has no dispute audit). `offset 0` keeps PostgreSQL from pulling the row up into the condition, which
-  // would copy the subquery into each use.
-  const latest = sql<string | null>`latest.payment_id`;
-  const recordedTest = tx.select({ id: payments.id }).from(payments).where(and(eq(payments.invoiceId, invoices.id),
-    eq(sql<string>`${payments.id}::text`, latest), eq(payments.reference, stripeTestPaymentReference)));
   const other = tx.select({ id: payments.id }).from(payments)
     .where(and(eq(payments.invoiceId, invoices.id), or(isNull(payments.reference), ne(payments.reference, stripeTestPaymentReference))));
-  const fromLatest = sql`(select 1 from (select ${recorded} as payment_id offset 0) latest
-    where ${or(exists(recordedTest), and(isNull(latest), exists(marked), notExists(other)))})`;
-  return or(exists(closed), exists(fromLatest))!;
+  return or(exists(record(or(isNotNull(invoiceDisputeRecords.testClosedAt), exists(recordedTest))!)),
+    and(notExists(record(isNotNull(invoiceDisputeRecords.paymentId))), exists(marked), notExists(other)))!;
 }
 
 /** Called inside forGym. The isolated SQL fragment only extracts the audit JSON's dispute identity. */

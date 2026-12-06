@@ -5,6 +5,7 @@ import { households, invoices, uuidv7 } from '@plaingym/db';
 import { createCheckoutDebitReviewProvider } from './checkout-debits.js';
 import { checkoutReviewAction, lateProcessingResolved } from '../runner/reconciliation.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
+import { stripeAuditFactory } from '../stripe-state.test-helper.js';
 import { useRunnerFixture, type Fixture } from '../runner/runner.fixture.test-helper.js';
 
 const { db, factory, fixture, invoice } = useRunnerFixture();
@@ -159,7 +160,7 @@ describe('Checkout debit dashboard widget', () => {
     });
     expect(await read(f)).toHaveProperty('count', 1);
 
-    await factory('auditEvents', f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId, after: {} });
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId, after: {} });
     expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
     expect(await read(f)).toBeNull();
   });

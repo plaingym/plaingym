@@ -23,6 +23,7 @@ import type { ObjectData } from '../../../infra/payments/transport.js';
 import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { createWebhookHealthQuery, createWebhookInbox, handlerFailureFields, testEventSkippedAction, webhookDispatchJob, type WebhookInbox } from './inbox.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
+import { writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createWebhookInboxJobs } from './inbox.jobs.js';
 import { resetRedeliveredDispatch } from './inbox-recovery.js';
 import { createWebhookInboxRoutes } from './inbox.routes.js';
@@ -642,7 +643,7 @@ it('finishes a test-mode event stored before a switch to live with an audit, wit
 it('treats an event stored without its mode as test-mode only when it arrived before the gym’s latest switch to live', async () => {
   await deliver(event('evt_before'));
   clock.advance(1000);
-  await database.forGym(gymA, (tx) => tx.insert(auditEvents).values({ gymId: gymA, actorKind: 'system', action: stripeTestClearedAction,
+  await database.forGym(gymA, (tx) => writeStripeAudit(tx, { gymId: gymA, actorKind: 'system', action: stripeTestClearedAction,
     targetType: 'gym', targetId: gymA, before: null, after: {}, occurredAt: clock.now() }));
   clock.advance(1000);
   await deliver(event('evt_after'));

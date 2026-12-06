@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { eq, or } from 'drizzle-orm';
-import { forGym, invoices, payments, refunds } from '@plaingym/db';
+import { forGym, invoiceDisputeRecords, invoices, payments, refunds } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { refundReleased, stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -135,6 +135,9 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       // The disputed payment is recorded with the dispute: restore skips one on a payment a switch to live marked as test.
       await audit(tx, system(gymId), clock, 'billing.invoice.disputed', 'invoice', invoice.id, { ...after, paymentId: payment.id },
         { disputeId: invoice.disputeId, disputeStatus: invoice.disputeStatus });
+      await tx.insert(invoiceDisputeRecords).values({ gymId, invoiceId: invoice.id, disputeId: value.id, paymentId: payment.id })
+        .onConflictDoUpdate({ target: [invoiceDisputeRecords.gymId, invoiceDisputeRecords.invoiceId, invoiceDisputeRecords.disputeId],
+          set: { paymentId: payment.id } });
       attached = invoice.disputeId === null;
       return 'recorded' as const;
     });

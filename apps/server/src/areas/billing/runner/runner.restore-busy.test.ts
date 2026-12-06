@@ -20,6 +20,7 @@ import { createGoLiveService } from '../../settings/go-live.js';
 import { createIntegrationsService } from '../../settings/integrations.js';
 import { createInvoiceTransitions, type BillingInvoiceTransitions } from '../transitions/index.js';
 import { latestTestSwitch, latestTestSwitchId, stripeSwitchSnapshot, stripeTestClearedAction, StripeTestModeSwitched } from '../stripe-writes.js';
+import { writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createChargeRunner, type ChargeRunner } from './index.js';
 import { createRunnerJobs } from './runner.jobs.js';
 import type { RestoreCheck } from './reconciliation.js';
@@ -124,7 +125,7 @@ async function restoredGym(stripe = false, stored = false) {
   provider.keyMode = 'test';
   if (stripe) {
     connected.set(gymId, provider);
-    await scope(gymId, tx => writeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId, action: 'integrations.stripe_saved',
+    await scope(gymId, tx => writeStripeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId, action: 'integrations.stripe_saved',
       targetType: 'gym', targetId: gymId, after: { mode: 'test' }, occurredAt: clock.now() }));
   }
   const context = (options?: { jobId?: string; attempt?: number }) =>
@@ -181,7 +182,7 @@ describe('a busy check’s follow-up and a test-to-live switch', () => {
     resolvers.set(g.gymId, async () => {
       const [gym] = await scope(g.gymId, tx => tx.select({ stripeConfig: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, g.gymId)));
       expect(gym?.stripeConfig).toBe('opaque-encrypted-configuration');
-      await scope(g.gymId, tx => tx.insert(auditEvents).values({ gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, before: null, after: {}, occurredAt: clock.now() }));
       return g.provider;
     });
@@ -205,7 +206,7 @@ describe('a busy check’s follow-up and a test-to-live switch', () => {
   it('queues one follow-up on the last attempt when a switch commits during listChangesSince, and the follow-up checks in the new mode', async () => {
     const g = await restoredGym(true), jobId = uuidv7();
     const list = vi.spyOn(g.provider, 'listChangesSince').mockImplementationOnce(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() }));
       return { changes: [], nextCursor: null };
     });
@@ -283,7 +284,7 @@ describe('a busy check’s follow-up and a switch during a read that changes not
     await factory('invoices', g.gymId, { status: 'open', number: 1, checkoutSessionId: 'cs_restored' });
     const read = vi.spyOn(g.provider, 'readPaymentObject'), list = vi.spyOn(g.provider, 'listChangesSince');
     const find = vi.spyOn(g.provider, 'findCharge');
-    const clear = () => scope(g.gymId, tx => tx.insert(auditEvents).values({ gymId: g.gymId, actorKind: 'system',
+    const clear = () => scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system',
       action: stripeTestClearedAction, targetType: 'gym', targetId: g.gymId, before: null, after: {}, occurredAt: clock.now() }));
     return { ...g, read, list, find, clear };
   }
@@ -343,7 +344,7 @@ describe('a busy check’s follow-up and a switch during a read that changes not
   it('queues a follow-up without publishing a provider error when the mode switches during a failed change-page read', async () => {
     const g = await restoredGym(true), jobId = uuidv7();
     const list = vi.spyOn(g.provider, 'listChangesSince').mockImplementationOnce(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() }));
       throw new Error('Stripe is unreachable');
     });
@@ -412,7 +413,7 @@ describe('a busy check’s follow-up with a live key and a Payments save back to
     // audit is recorded directly.
     spies.get('findCharge')!.mockImplementationOnce(async (...args: unknown[]) => {
       const outcome = await find(...args as Parameters<typeof find>);
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
         action: 'integrations.stripe_saved', targetType: 'gym', targetId: g.gymId,
         before: { mode: 'live', endpointId: null }, after: { mode: 'test', endpointId: null }, occurredAt: clock.now() }));
       return outcome;
@@ -616,7 +617,7 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
     const key2 = 'restore-check:' + g.gymId + ':after:' + jobId + ':2';
     const key3 = 'restore-check:' + g.gymId + ':after:' + jobId + ':3';
     vi.spyOn(g.provider, 'listChangesSince').mockImplementationOnce(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: f.pgClock.now() }));
       return { changes: [], nextCursor: null };
     });
@@ -632,7 +633,7 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
       const liveFirst = new FakePayments(g.gymId, f.pgClock);
       liveFirst.keyMode = 'live';
       connected.set(g.gymId, liveFirst);
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
         action: 'integrations.stripe_saved', targetType: 'gym', targetId: g.gymId, after: { mode: 'live' }, occurredAt: f.pgClock.now() }));
       f.pgClock.advance(60_000);
       expect(await f.queue.runNext()).toBe(true);
@@ -644,10 +645,10 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
       const testSecond = new FakePayments(g.gymId, f.pgClock);
       testSecond.keyMode = 'test';
       connected.set(g.gymId, testSecond);
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
         action: 'integrations.stripe_saved', targetType: 'gym', targetId: g.gymId, after: { mode: 'test' }, occurredAt: f.pgClock.now() }));
       vi.spyOn(testSecond, 'listChangesSince').mockImplementationOnce(async () => {
-        await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+        await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
           targetType: 'gym', targetId: g.gymId, occurredAt: f.pgClock.now() }));
         return { changes: [], nextCursor: null };
       });
@@ -663,7 +664,7 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
       const liveSecond = new FakePayments(g.gymId, f.pgClock);
       liveSecond.keyMode = 'live';
       connected.set(g.gymId, liveSecond);
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: g.userId,
         action: 'integrations.stripe_saved', targetType: 'gym', targetId: g.gymId, after: { mode: 'live' }, occurredAt: f.pgClock.now() }));
       f.pgClock.advance(60_000);
       expect(await f.queue.runNext()).toBe(true);
@@ -680,7 +681,7 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
     const f = pgFixture(), g = await restoredGym(true, true), jobId = uuidv7();
     const key3 = 'restore-check:' + g.gymId + ':after:' + jobId + ':3';
     vi.spyOn(g.provider, 'listChangesSince').mockImplementation(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: f.pgClock.now() }));
       return { changes: [], nextCursor: null };
     });

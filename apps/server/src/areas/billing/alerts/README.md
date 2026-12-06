@@ -92,11 +92,14 @@ The dispute query excludes invoices with a matching `billing.alert.dispute.sent`
 audit event (gym, invoice target type/ID and JSON dispute ID); the permanent queue
 key remains the final guard against concurrent scans. Resolved but unreported
 disputes remain eligible. A different dispute on the same invoice is eligible too.
-A Stripe test-mode dispute is never alerted (`testModeDispute` in `disputes.query.ts`):
-one a switch from test to live closed (its `billing.invoice.disputed` audit has
-`reason: 'stripe_test_cleared'`), or one whose latest matching dispute audit names a
-payment marked `Stripe test mode`, even beside cash or live payments. Only an audit
-without a payment ID falls back to requiring every invoice payment to be marked.
+A Stripe test-mode dispute is never alerted (`testModeDispute` in `disputes.query.ts`),
+read from the dispute's `invoice_dispute_records` row (one per invoice and dispute ID):
+one a switch from test to live closed (the switch sets its `test_closed_at` beside
+its `billing.invoice.disputed` audit with `reason: 'stripe_test_cleared'`), or one
+whose record names a payment marked `Stripe test mode`, even beside cash or live
+payments (the dispute writer records the disputed payment beside each dispute audit,
+under the invoice lock). Only a dispute recorded without its payment (copied from an
+audit that had none) falls back to requiring every invoice payment to be marked.
 Restore uses the same query. The scan leaves it out, and a send job queued
 or retrying before the switch finds it and sends nothing.
 

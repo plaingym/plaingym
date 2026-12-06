@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, or } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- Isolated JSON text extraction from audit rows: the saved Stripe mode.
-import { sql } from 'drizzle-orm';
-import { auditEvents, households, householdStripeCustomers, paymentAttempts, paymentMethodImports, paymentMethods, payments,
+import { and, desc, eq, exists, isNotNull, isNull, ne, notExists, or } from 'drizzle-orm';
+import { households, householdStripeCustomers, paymentAttempts, paymentMethodImports, paymentMethods, payments,
   type Transaction } from '@plaingym/db';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
-import { latestTestSwitchId } from '../billing/stripe-writes.js';
+import { lastSavedStripeMode, latestTestSwitchId } from '../billing/stripe-writes.js';
 import type { StripeConfig } from '../setup/stripe-step.js';
 
 /**
@@ -92,15 +90,10 @@ export const importedOnly = (config: StripeConfig | null, reference: { customers
  * The mode of the latest key saved for the gym (in setup or Settings → Payments), or null when none was. With no
  * settings stored (setup's skip removed them, or they can't be read) and the app's own references held, a key change
  * compares its mode with this one. Unlike go-live's `readSavedStripeMode` (the latest save's mode, none after a skip),
- * it passes over a skip's audit, whose mode is null.
+ * it passes over a skip, which saves no mode (`gym_stripe_states.last_saved_mode`).
  */
 export async function savedStripeMode(tx: Transaction, gymId: string): Promise<'test' | 'live' | null> {
-  const [row] = await tx.select({ mode: sql<string>`${auditEvents.after}->>'mode'` }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.targetType, 'gym'), eq(auditEvents.targetId, gymId),
-      inArray(auditEvents.action, ['integrations.stripe_saved', 'setup.stripe_configured']),
-      inArray(sql<string>`${auditEvents.after}->>'mode'`, ['test', 'live'])))
-    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1);
-  return row?.mode === 'test' || row?.mode === 'live' ? row.mode : null;
+  return lastSavedStripeMode(tx, gymId);
 }
 /**
  * Whether a key's transport can read an object the gym's current Stripe account created: a key for another account (or

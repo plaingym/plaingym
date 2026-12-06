@@ -14,10 +14,11 @@ import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
 import type { PaymentObjectReference } from '../../../infra/payments/index.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
+import { stripeAuditFactory, writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createWebhookInbox, testEventSkippedAction } from './inbox.js';
 import { billingWebhookTypes, registerBillingWebhookHandlers } from './handlers/index.js';
 
-const db = useTestDatabase(), factory = createFactories(db);
+const db = useTestDatabase(), factory = createFactories(db), stripeAudit = stripeAuditFactory(db.forGym);
 async function fixture(type: string, checkoutMode: 'payment' | 'setup' = 'payment') {
   const gymId = uuidv7(), clock = new TestClock('2026-11-02T12:00:00Z');
   await factory('gyms', gymId);
@@ -71,7 +72,7 @@ async function fixture(type: string, checkoutMode: 'payment' | 'setup' = 'paymen
       await tx.update(payments).set({ reference: stripeTestPaymentReference });
       await tx.update(paymentMethods).set({ revokedAt: clock.now(), isDefault: false });
       await tx.update(paymentAttempts).set({ status: 'failed', declineCode: 'test_cleared', resolvedAt: clock.now() });
-      await tx.insert(auditEvents).values({ gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await writeStripeAudit(tx, { gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: gymId, after: {}, occurredAt: clock.now() });
     });
   };
@@ -139,7 +140,7 @@ describe('webhook writes across a committed Stripe test-to-live switch', () => {
         // eslint-disable-next-line database/system-tables -- Read this test transaction's backend PID for the wait probe.
         const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
         await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, f.gymId)).for('update');
-        await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
+        await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: stripeTestClearedAction,
           targetType: 'gym', targetId: f.gymId, after: {}, occurredAt: f.clock.now() });
         locked.resolve(pid); await release.promise;
       });
@@ -165,7 +166,7 @@ describe('webhook writes across a committed Stripe test-to-live switch', () => {
     const live = new StripePayments(f.gymId, { transport: f.transport, clock: f.clock, mode: 'live', webhookSecret: 'whsec_fixture' });
     const inbox = createWebhookInbox({ scope: db.forGym, system: db.forSystem, clock: f.clock, jobs: new FakeJobs(f.clock),
       gymSettings: { get: async () => ({ timezone: 'UTC' }) }, paymentsFor: async () => {
-        await factory('auditEvents', f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
+        await stripeAudit(f.gymId, { action: stripeTestClearedAction, targetType: 'gym', targetId: f.gymId });
         return live;
       } });
     registerBillingWebhookHandlers(inbox, { scope: db.forGym, clock: f.clock,

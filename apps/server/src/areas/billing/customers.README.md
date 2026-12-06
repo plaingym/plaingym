@@ -49,10 +49,11 @@ provider resolved before the switch committed, is abandoned the same way when th
 gym's switch snapshot changed meanwhile (`stripeSwitchSnapshot`: the latest
 `integrations.stripe_test_cleared` audit, the latest Payments save that changed
 the Stripe mode, or the latest setup Stripe step save that changed or removed a
-stored mode): the service
-writes the unlink audit itself (`reason: 'stripe_test_cleared'` after a clear,
-`'stripe_removed'` after a setup step `skip` removed the key, or
-`'stripe_mode_changed'` after any other of those saves), then starts once more. The lock and audit comparison
+stored mode, kept with why in the gym's `gym_stripe_states` row): the service
+writes the unlink audit itself with that reason (`stripeSwitch`: `'stripe_test_cleared'`
+after a clear or a save that cleared test data, `'stripe_removed'` after a setup step
+`skip` removed the key, or `'stripe_mode_changed'` after any other of those saves),
+then starts once more. The lock and audit comparison
 use `stripeWriteCurrent` in `stripe-writes.ts`, shared with the runner, refunds and
 webhook writes. Card setup starts record their customer, so a session made
 for an earlier customer is never reused (`signed-link-checkout.ts`).

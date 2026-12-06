@@ -82,7 +82,7 @@ export async function recordMissingRefundProvenance(scope: typeof forGym, clock:
 /**
  * The open disputes restore reads with the gym's key. One on a Stripe test-mode payment (marked by a switch to live) is in
  * the test account, which the live key can't read; the switch closed those it found. A dispute's own payment is recorded
- * with it (`paymentId` in its `billing.invoice.disputed` audit), so it is skipped when that payment is marked, whatever
+ * with it (`payment_id` in its `invoice_dispute_records` row), so it is skipped when that payment is marked, whatever
  * else paid the invoice. One recorded without it is skipped only when every payment on its invoice is marked. Exported for
  * its tests.
  */

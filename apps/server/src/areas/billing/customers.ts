@@ -4,11 +4,11 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { and, eq, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- An unlink upsert keeps each household's own generation with `excluded.generation_id`, on the gym-scoped creation table only.
 import { sql } from 'drizzle-orm';
-import { auditEvents, forGym, households, stripeCustomerCreations, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
+import { forGym, households, stripeCustomerCreations, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, type Payments } from '../../infra/payments/index.js';
-import { stripeSwitchSnapshot, stripeTestClearedAction, stripeWriteCurrent } from './stripe-writes.js';
+import { stripeSwitch, stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { customerAdoptedAction, recordCustomerAdoption, recordCustomerLink } from './customer-adoption.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 
@@ -122,17 +122,10 @@ export function createCustomersService(options: CustomersOptions) {
       // A switch committed after the provider was resolved, without seeing this creation (reserved after it looked):
       // the customer was made with the old key. Abandon the creation as the switch does, in a new generation.
       if (!current) {
-        const latest = await stripeSwitchSnapshot(tx, gymId);
-        const [event] = latest
-          ? await tx.select({ action: auditEvents.action, after: auditEvents.after }).from(auditEvents)
-            .where(eq(auditEvents.id, latest)).limit(1)
-          : [];
-        const cleared = event?.action === stripeTestClearedAction
-          || (event?.after as { testDataCleared?: unknown } | null)?.testDataCleared === true;
+        // Why the snapshot moved: test data cleared, the key removed (only setup's skip saves no mode), or its mode changed.
+        const latest = await stripeSwitch(tx, gymId);
         const abandoned = await audit(tx, gymId, householdId, customerUnlinkedAction, {
-          // Only setup's skip saves no mode: the key was removed, not changed.
-          customerId: null, reason: cleared ? 'stripe_test_cleared'
-            : (event?.after as { mode?: unknown } | null)?.mode === null ? 'stripe_removed' : 'stripe_mode_changed',
+          customerId: null, reason: latest?.reason ?? 'stripe_mode_changed',
         });
         await endErasedCustomerLinks(tx, gymId, [householdId], clock.now());
         await recordCustomerUnlinks(tx, gymId, [{ householdId, generationId: abandoned.id }]);

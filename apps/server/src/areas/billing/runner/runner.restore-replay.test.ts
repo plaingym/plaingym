@@ -13,6 +13,7 @@ import { createRestoreCheckLease } from '../../health/restore.billing-lease.js';
 import { createGymSettingsAccessor } from '../../settings/settings.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
+import { writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createChargeRunner } from './index.js';
 import { configureChargeRunner, createRunnerJobs, rerunRestoreReconciliation } from './runner.jobs.js';
 
@@ -108,7 +109,7 @@ describe('a retried attempt of the original restore job', () => {
     const testProvider = new FakePayments(g.gymId, clock);
     testProvider.keyMode = 'test';
     const list = vi.spyOn(testProvider, 'listChangesSince').mockImplementationOnce(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() }));
       return { changes: [], nextCursor: null };
     });
@@ -159,7 +160,7 @@ describe('the first attempt and the owner rerun', () => {
     const testProvider = new FakePayments(g.gymId, clock);
     testProvider.keyMode = 'test';
     const list = vi.spyOn(testProvider, 'listChangesSince').mockImplementationOnce(async () => {
-      await scope(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
+      await scope(g.gymId, tx => writeStripeAudit(tx, { gymId: g.gymId, actorKind: 'system', action: stripeTestClearedAction,
         targetType: 'gym', targetId: g.gymId, occurredAt: clock.now() }));
       return { changes: [], nextCursor: null };
     });

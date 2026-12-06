@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { auditEvents, databaseCode, forGym, gyms, households, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
+import { auditEvents, databaseCode, forGym, gyms, households, invoiceDisputeRecords, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
   signedLinks, stripeCustomerCreations, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { gymProjection, presentGym } from './settings.js';
@@ -28,7 +28,7 @@ import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/
 import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/customers.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
-import { stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
+import { recordStripeSave, recordTestSwitch, stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
 import { testCleared } from '../billing/transitions/store.js';
 import { importedOnly, linkedCustomer, readsStripeReference, savedStripeMode, stripeReference, testCards } from './integrations.query.js';
 import { encryptSmtpConfig, installSmtpFingerprint, readSmtpSchema, sendSmtpTest, smtpFromEnvironment, storedSmtpFromRequest, type SendSmtpTest } from './smtp.js';
@@ -47,7 +47,9 @@ export function checkIntegrationsEnvironment(mode: AuthConfig['tenancy'], env: N
 
 type Gym = typeof gyms.$inferSelect;
 export type IntegrationSave = (context: MutationContext, revision: number,
-  change: (gym: Gym, tx: Transaction) => Promise<{ set: Partial<Gym>; action: string; before: Record<string, unknown>; after: (gym: Gym) => Record<string, unknown> }>,
+  change: (gym: Gym, tx: Transaction) => Promise<{ set: Partial<Gym>; action: string; before: Record<string, unknown>; after: (gym: Gym) => Record<string, unknown>;
+    /** Records state kept beside the save's audit row, in the save's transaction under the gym row lock. */
+    recorded?: (tx: Transaction, audit: { id: string }) => Promise<void> }>,
   options?: { emailTestSent?: boolean }) => Promise<Gym>;
 /** A new destination and key waiting for the owner to prove they saved the private key. Kept in the gym's opaque settings. */
 // Read from the gym's settings: a newer release may store more keys, which this one ignores after a rollback.
@@ -321,6 +323,12 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         action: 'billing.invoice.disputed', targetType: 'invoice', targetId: row.id,
         before: { disputeId: row.disputeId, disputeStatus: row.disputeStatus },
         after: { disputeId: row.disputeId, disputeStatus: closedTestDispute, reason: 'stripe_test_cleared' }, occurredAt: now })));
+      // Each closed dispute stays a test-mode one: alerts and reconciliation pass over it.
+      for (let index = 0; index < disputed.length; index += 500)
+        await tx.insert(invoiceDisputeRecords).values(disputed.slice(index, index + 500).map((row) => ({ gymId, invoiceId: row.id,
+          disputeId: row.disputeId!, testClosedAt: now })))
+          .onConflictDoUpdate({ target: [invoiceDisputeRecords.gymId, invoiceDisputeRecords.invoiceId, invoiceDisputeRecords.disputeId],
+            set: { testClosedAt: now } });
     }
     await tx.select({ id: payments.id }).from(payments).where(unmarkedCardPayments)
       .orderBy(payments.id).for('update', { noWait: true });
@@ -329,10 +337,11 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     const checkouts = [...sessions.flatMap((row) => row.sessionId ? [row.sessionId] : []), ...setups];
     const cleared = { customers: linked.length, cards: cards.length, checkouts: checkouts.length, actionNeeded: actionNeeded.length,
       payments: marked.length, disputes: disputed.length };
-    await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId, action: testClearedAction, targetType: 'gym', targetId: gymId,
+    const switched = await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId, action: testClearedAction, targetType: 'gym', targetId: gymId,
       before: null, after: { ...cleared, keptImportedCustomers: kept?.n ?? 0, keptImportedCards: (unrevoked?.n ?? 0) - testCardIds.length,
         reservations: sessions.length, abandonedCreations: pending.length, paymentIds: marked.map((row) => row.id),
         disputedInvoiceIds: disputed.map((row) => row.id) }, occurredAt: now });
+    await recordTestSwitch(tx, gymId, switched);
     return { checkouts, intents: actionNeeded.flatMap((row) => row.intentId ? [row.intentId] : []) };
   }
   /**
@@ -436,8 +445,9 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       const guard = revisionGuard(gyms.revision, revision);
       const after = assertRevised(await tx.update(gyms).set({ ...plan.set, revision: guard.next, updatedAt: clock.now() })
         .where(and(eq(gyms.id, context.gymId), guard.matches)).returning());
-      await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId, action: plan.action, targetType: 'gym',
+      const audit = await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId, action: plan.action, targetType: 'gym',
         targetId: context.gymId, before: plan.before, after: { ...plan.after(after), revision: after.revision }, occurredAt: clock.now() });
+      await plan.recorded?.(tx, audit);
       if (options.emailTestSent) await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId,
         action: 'integrations.email_tested', targetType: 'gym', targetId: context.gymId, after: { test: 'sent' }, occurredAt: clock.now() });
       return after;
@@ -609,7 +619,9 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         return { set: { stripeConfig: encryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, JSON.stringify(config)),
           ...(paused ? { billingEnabled: false } : {}) }, action: 'integrations.stripe_saved',
           before: { mode: was?.mode ?? null, endpointId: was?.endpointId ?? null },
-          after: () => ({ mode: config.mode, endpointId: config.endpointId, endpointReused: reused, testDataCleared: switching }) };
+          after: () => ({ mode: config.mode, endpointId: config.endpointId, endpointReused: reused, testDataCleared: switching }),
+          recorded: (tx, audit) => recordStripeSave(tx, gymId, { auditId: audit.id, before: was?.mode ?? null, after: config.mode,
+            testDataCleared: switching }) };
       });
       await stripe.retireStale(gymId, origin, previous, config, reused);
       if (retire && previous) await retireTestObjects(gymId, previous, retire);

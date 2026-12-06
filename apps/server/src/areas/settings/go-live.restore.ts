@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, gt, inArray, ne } from 'drizzle-orm';
-import { auditEvents, gyms, writeAudit, type Transaction } from '@plaingym/db';
+import { and, desc, eq, gt, ne } from 'drizzle-orm';
+import { auditEvents, gymStripeStates, gyms, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import type { MutationContext } from '../../core/interfaces/common.js';
 
@@ -21,12 +21,13 @@ export async function readRestoreCheck(tx: Transaction) {
   return { restore, request, checked, report };
 }
 
-/** Both Stripe save paths audit the mode in the transaction that saves the encrypted credentials. */
+/**
+ * The latest Stripe save's mode, none after setup's skip. Both Stripe save paths record it in the transaction that saves
+ * the encrypted credentials. Called inside forGym: the gym's one `gym_stripe_states` row is the only one it can see.
+ */
 export async function readSavedStripeMode(tx: Transaction) {
-  const [saved] = await tx.select({ after: auditEvents.after }).from(auditEvents)
-    .where(inArray(auditEvents.action, ['integrations.stripe_saved', 'setup.stripe_configured']))
-    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(1);
-  const mode = (saved?.after as { mode?: unknown } | undefined)?.mode;
+  const [saved] = await tx.select({ mode: gymStripeStates.savedMode }).from(gymStripeStates).limit(1);
+  const mode = saved?.mode;
   return mode === 'test' || mode === 'live' ? mode : undefined;
 }
 

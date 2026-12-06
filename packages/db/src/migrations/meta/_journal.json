@@ -512,6 +512,13 @@
       "when": 1796571487784,
       "tag": "0073_dunning_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796571554080,
+      "tag": "0074_stripe_switch_state",
+      "breakpoints": true
     }
   ]
 }

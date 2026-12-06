@@ -23,6 +23,7 @@ import type { WebhookHandler } from './webhooks/inbox.js';
 import { registerBillingWebhookHandlers } from './webhooks/handlers/index.js';
 import { processorRefundId } from './disputes-refunds.js';
 import { readEffects, readEffectWork } from './transitions/effects.test-helper.js';
+import { writeStripeAudit } from './stripe-state.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 async function fixture() {
@@ -307,7 +308,7 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     // which restore re-reads whatever the invoice holds.)
     await db.forGym(f.gymId, async tx => {
       await tx.update(invoices).set({ disputeId: 'dp_test_account', disputeStatus: 'open' }).where(eq(invoices.id, paid!.invoiceId));
-      await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: 'billing.invoice.disputed', targetType: 'invoice',
+      await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.invoice.disputed', targetType: 'invoice',
         targetId: paid!.invoiceId, before: { disputeId: null, disputeStatus: null },
         after: { disputeId: 'dp_test_account', disputeStatus: 'open', paymentId: paid!.id }, occurredAt: new Date('2028-03-01T17:00:00Z') });
       await tx.update(payments).set({ reference: stripeTestPaymentReference }).where(eq(payments.id, paid!.id));

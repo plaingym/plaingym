@@ -10,6 +10,7 @@ import { logError, logInfo } from '../../core/log.js';
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import { StripePermissionError, stripeProvisioner } from '../../infra/payments/setup.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
+import { recordStripeSave } from '../billing/stripe-writes.js';
 import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
 import { setupError } from './setup.language.js';
@@ -157,9 +158,10 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
             completedSteps: [...new Set([...(state.setup.completedSteps ?? []), 6])].sort((a, b) => a - b) } },
           revision: guard.next, updatedAt: clock.now(),
         }).where(and(eq(gyms.id, context.gymId), guard.matches)).returning());
-        await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: context.actor.userId,
+        const audit = await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: context.actor.userId,
           action: 'setup.stripe_configured', targetType: 'gym', targetId: context.gymId, before: { mode: was?.mode ?? null },
           after: { configured: !!config, mode: config?.mode ?? null, endpointId: config?.endpointId ?? null, endpointReused: reused }, occurredAt: clock.now() });
+        await recordStripeSave(tx, context.gymId, { auditId: audit.id, before: was?.mode ?? null, after: config?.mode ?? null });
         return { configured: !!config, mode: config?.mode ?? null, webhookRegistered: !!config, revision: updated.revision };
       });
       await connection.retireStale(context.gymId, options.origin, previous, config, reused);

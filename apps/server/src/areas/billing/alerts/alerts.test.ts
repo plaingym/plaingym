@@ -29,6 +29,7 @@ import { createAttendanceQueries } from '../../attendance/attendance.js';
 import { configureDashboard } from '../../dashboard/dashboard.routes.js';
 import { createNotSeenRead } from '../../dashboard/not-seen.js';
 import { authorize } from '../../staff/auth.permissions.js';
+import { stripeAuditFactory, writeStripeAudit } from '../stripe-state.test-helper.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { registerBillingWebhookHandlers } from '../webhooks/handlers/index.js';
 import { createWebhookInbox } from '../webhooks/inbox.js';
@@ -289,7 +290,7 @@ describe('billing alerts with the real PostgreSQL queue and RLS', () => {
     // The switch commits before the queued alert runs: it closes the dispute, audited with its reason.
     await db.forGym(f.gymId, async tx => {
       await tx.update(invoices).set({ disputeStatus: 'closed' }).where(eq(invoices.id, invoice.id));
-      await tx.insert(auditEvents).values({ gymId: f.gymId, actorKind: 'system', action: 'billing.invoice.disputed', targetType: 'invoice',
+      await writeStripeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.invoice.disputed', targetType: 'invoice',
         targetId: invoice.id, before: { disputeId: 'dp_switch', disputeStatus: 'needs_response' },
         after: { disputeId: 'dp_switch', disputeStatus: 'closed', reason: 'stripe_test_cleared' }, occurredAt: f.clock.now() });
     });
@@ -316,9 +317,9 @@ describe('billing alerts with the real PostgreSQL queue and RLS', () => {
     const test = await factory('payments', f.gymId, { invoiceId: invoice.id, method: 'card', paymentIntentId: 'pi_final_test' });
     const cash = await factory('payments', f.gymId, { invoiceId: invoice.id, method: 'cash' });
     // An older audit naming cash must not beat the latest audit naming the disputed test card payment.
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: invoice.id,
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: invoice.id,
       after: { disputeId: 'dp_final_test', paymentId: cash.id }, createdAt: new Date(f.clock.now().getTime() - 1000) });
-    await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: invoice.id,
+    await stripeAuditFactory(db.forGym)(f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: invoice.id,
       after: { disputeId: 'dp_final_test', paymentId: test.id }, createdAt: f.clock.now() });
     const enqueue = vi.spyOn(f.queue, 'enqueue');
     await f.alerts.disputes(f.gymId);

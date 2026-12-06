@@ -34,6 +34,14 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   first failed meanwhile isn't retried automatically until another failed payment starts its schedule, so charge it
   from its page, and one whose retries a bank failure stopped meanwhile can be retried again. A charge still unfinished
   at that upgrade sends no failed-payment notice if it then fails on a one-time invoice.
+- The saved Stripe mode, the latest switch from test to live and which disputes are test-mode ones are now kept in
+  tables of their own, filled by the upgrade from the earlier audit records. A Stripe key saved, a switch made or a
+  dispute recorded while you are rolled back to the previous minor release is missing from them once you upgrade again.
+  If you changed the Stripe mode meanwhile, save the key again in Settings → Payments, so go-live compares the right
+  mode. After a switch from test to live made meanwhile, that save can be refused as another account's key until the
+  gym has a live customer or card payment, and a late bank debit recorded between that switch and the upgrade is no
+  longer checked with Stripe or listed on the dashboard: look for it in Stripe. A test-mode dispute recorded meanwhile
+  can be alerted as a live one when its invoice also has other payments.
 
 ## [1.2.0] - 2026-12-05
 

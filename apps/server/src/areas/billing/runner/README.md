@@ -204,7 +204,9 @@ wizard Stripe step save that changed or removed a stored mode
 (`setup.stripe_configured` with `before.mode` set), so a mode change with no test
 data to clear counts too; a same-mode key rotation, a first save and a setup audit
 without `before` don't. Cleared test data is still identified by the clear audit
-alone. If a switch committed in between, the provider may hold the
+alone. Both are kept in the gym's `gym_stripe_states` row as those audit rows' IDs
+(`switch_snapshot_id`, `test_switch_id`), each written beside its audit under the gym
+row lock the save holds, so job payloads and other rows that stored an ID still compare. If a switch committed in between, the provider may hold the
 old test key: nothing is reserved, and the charge starts again once with the
 provider resolved again (a second change skips with `collection_changed`). Before
 releasing an invoice's Checkout session or action-needed PaymentIntent, the charge
@@ -230,9 +232,8 @@ or a provider with no mode); the inbox never guards a live-mode event. The
 charge's own recheck and the reservation's comparison stay for a provider resolved
 after a switch committed: it holds the live key, so it runs outside the guard.
 Restore excludes test disputes with the same `testModeDispute` query as alerts:
-the latest matching dispute audit identifies its payment, with the invoice-level
-fallback used only when that audit has no payment ID. The query reads that latest
-audit once per invoice.
+the dispute's `invoice_dispute_records` row says whether a switch closed it and names
+its payment, with the invoice-level fallback used only when no payment is recorded.
 
 Each charge commits immutable amount, currency, customer and saved-method fields
 before adopting the stored customer or creating an unconfirmed PaymentIntent. A
@@ -406,8 +407,8 @@ of acknowledging the callback without its continuation.
 Restore refreshes stored unresolved intents, payment Checkout sessions on open or
 past-due invoices, pending refunds, and open disputes on any invoice by ID, except
 a dispute in Stripe's test mode, which the live key can't read: one whose own payment
-is marked `Stripe test mode` (the dispute writer records the disputed payment as
-`paymentId` in its `billing.invoice.disputed` audit), or, for one recorded without
+is marked `Stripe test mode` (the dispute writer records the disputed payment in the
+dispute's `invoice_dispute_records` row), or, for one recorded without
 it, one on an invoice paid only by marked payments. It reads
 only reference columns and does not sweep historical paid-invoice Checkouts.
 `Payments.listChangesSince` still discovers sessions changed since the snapshot,
