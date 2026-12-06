@@ -36,7 +36,11 @@ and both bundles. `bundles.mjs` collects the evidence on every run from the real
 builds: the server's esbuild metafile and every module and asset in the web
 build's output (written nowhere). Empty evidence fails closed. A dependency being
 declared as a devDependency alone does not grant the allowance. OFL-1.1 applies
-only to inventoried font files.
+only to inventoried font files. Unicode-3.0 applies only to the vendored Unicode
+CLDR country data (`packages/shared/src/countries.ts`, a `data` entry in
+`assets.json`); the check fails when that entry is missing or names another
+license, and never allows Unicode-3.0 for a package. Regenerating the country
+table changes the entry's hash and notice version.
 
 ## Headers and notices
 

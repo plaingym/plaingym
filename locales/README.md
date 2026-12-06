@@ -82,3 +82,7 @@ supplemental data by `node scripts/generate-countries.mjs` (the release and its 
 `scripts/countries.mjs`); country names come from `Intl.DisplayNames` in the reader's language. A country's default
 language is its first official language with a pack: that language in that country (`pt-BR` for Brazil), the bare
 language, or a pack of the same base language; English otherwise.
+
+The data is under the Unicode License v3, whose notice ships in `THIRD_PARTY_LICENSES`. A new CLDR release also updates
+the table's entry in `scripts/compliance/assets.json` (its version, SHA-256 and notice file under
+`scripts/compliance/notices/`); then `pnpm compliance --write` regenerates `THIRD_PARTY_LICENSES`.

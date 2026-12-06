@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { assertLicenseAllowed, licenseAllowed, noticeFiles, packageLicense, validateApprovals } from './license.mjs';
+import { CLDR_DATA_PATH, assertLicenseAllowed, licenseAllowed, noticeFiles, packageLicense, validateApprovals } from './license.mjs';
 import { trackedFiles } from './headers.mjs';
 
 export const sha256 = (value) => createHash('sha256').update(value).digest('hex');
@@ -93,6 +93,7 @@ export function inventory(root, bundles) {
   if (!packages.length) throw new Error('No installed dependencies; run pnpm install --frozen-lockfile first');
   const assets = json(join(root, 'scripts/compliance/assets.json'));
   const assetPaths = new Set(assets.map((asset) => asset.path));
+  assertCldrEntry(assets);
   for (const path of trackedFiles(root)) {
     if (/\.(?:ttf|otf|woff2?)$/i.test(path) && !assetPaths.has(path)) throw new Error(`Font missing from bundled asset inventory: ${path}`);
     if (/\/assets\//.test(path) && !/\.(?:md|txt)$/i.test(path) && !assetPaths.has(path)) throw new Error(`Bundled asset missing from inventory: ${path}`);
@@ -108,6 +109,13 @@ export function inventory(root, bundles) {
     if (!asset.noticeText) throw new Error(`Empty asset notice: ${asset.notice}`);
   }
   return { packages, assets };
+}
+
+// The country table is vendored Unicode CLDR data; its notice must ship in THIRD_PARTY_LICENSES.
+export function assertCldrEntry(assets) {
+  const entry = assets.find((asset) => asset.path === CLDR_DATA_PATH);
+  if (!entry) throw new Error(`Vendored CLDR data missing from asset inventory: ${CLDR_DATA_PATH}`);
+  if (entry.license !== 'Unicode-3.0' || entry.kind !== 'data') throw new Error(`Vendored CLDR data must be inventoried as Unicode-3.0 data: ${CLDR_DATA_PATH}`);
 }
 
 export function generateNotices({ packages, assets }) {

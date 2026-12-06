@@ -7,9 +7,10 @@ import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { hasHeader, headerSyntax, checkHeaders } from './headers.mjs';
-import { allowed, evaluate, licenseAllowed, noticeFiles, packageLicense, validateApprovals } from './license.mjs';
-import { generateNotices, graphPaths, json, sha256 } from './inventory.mjs';
+import { CLDR_DATA_PATH, allowed, evaluate, licenseAllowed, noticeFiles, packageLicense, validateApprovals } from './license.mjs';
+import { assertCldrEntry, generateNotices, graphPaths, json, sha256 } from './inventory.mjs';
 import { shellRequests } from '../check-shell-requests.mjs';
+import { cldrRelease } from '../countries.mjs';
 
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const cache = join(root, 'scripts/compliance/.cache');
@@ -1265,6 +1266,40 @@ test('graph inventory includes transitive and development packages; missing requ
   const tree = [{ path, devDependencies: { tool: { path: child } }, dependencies: { skipped: { from: 'other-platform', version: '1', path: join(path, 'absent') } } }];
   assert.throws(() => graphPaths(tree), /not installed/);
   assert.equal(graphPaths(tree, new Set(['other-platform@1'])).size, 2);
+});
+
+test('the CLDR country data is inventoried as Unicode-3.0 and its notice is generated', () => {
+  const assets = json(join(root, 'scripts/compliance/assets.json'));
+  assertCldrEntry(assets);
+  const entry = { ...assets.find((asset) => asset.path === CLDR_DATA_PATH) };
+  entry.noticeText = readFileSync(join(root, entry.notice), 'utf8').trim();
+  assert.match(generateNotices({ packages: [], assets: [entry] }), /Unicode CLDR 48\.0\.0[\s\S]*File: packages\/shared\/src\/countries\.ts[\s\S]*License: Unicode-3\.0[\s\S]*UNICODE LICENSE V3/);
+  assert.throws(() => assertCldrEntry(assets.filter((asset) => asset.path !== CLDR_DATA_PATH)), /missing from asset inventory/);
+  assert.throws(() => assertCldrEntry(assets.map((asset) => asset.path === CLDR_DATA_PATH ? { ...asset, license: 'MIT' } : asset)), /Unicode-3\.0/);
+});
+
+test('Unicode-3.0 covers only the vendored CLDR data file, never a package', () => {
+  const data = { name: 'cldr', path: CLDR_DATA_PATH, kind: 'data', license: 'Unicode-3.0' };
+  assert.ok(licenseAllowed(data));
+  assert.equal(licenseAllowed({ ...data, path: 'packages/shared/src/other.ts' }), false);
+  assert.equal(licenseAllowed({ ...data, kind: 'font' }), false);
+  assert.equal(licenseAllowed({ name: 'pkg', version: '1.0.0', license: 'Unicode-3.0', runtime: true, bundled: true }), false);
+  assert.equal(licenseAllowed({ name: 'pkg', version: '1.0.0', license: 'Unicode-3.0', runtime: false, bundled: false }), false);
+});
+
+test('the CLDR notice names the pinned release and repeats the license text of the country table', () => {
+  const entry = json(join(root, 'scripts/compliance/assets.json')).find((asset) => asset.path === CLDR_DATA_PATH);
+  for (const field of ['name', 'upstream', 'notice']) {
+    assert.ok(entry[field].includes(cldrRelease.version), `${field} names CLDR ${cldrRelease.version}`);
+  }
+  const header = readFileSync(join(root, CLDR_DATA_PATH), 'utf8').split(/\r?\n/);
+  const start = header.indexOf('// UNICODE LICENSE V3');
+  const end = header.indexOf('// SPDX-License-Identifier: Unicode-3.0');
+  assert.ok(start > 0 && end > start, 'the country table carries the Unicode license in its header');
+  const license = header.slice(start, end).map((line) => line.replace(/^\/\/ ?/, '')).join('\n').trim();
+  const notice = readFileSync(join(root, entry.notice), 'utf8').replace(/\r\n/g, '\n').trim();
+  assert.ok(notice.includes(`Unicode CLDR ${cldrRelease.version}`));
+  assert.ok(notice.endsWith(license), 'the notice repeats the license text of the country table header');
 });
 
 test('bundled font and supplemental upstream notices retain their provenance hashes', () => {

@@ -2,6 +2,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+// The one vendored data file the Unicode-3.0 approval covers (never a package).
+export const CLDR_DATA_PATH = 'packages/shared/src/countries.ts';
+
 export const allowed = new Set([
   'MIT', 'MIT-0', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', '0BSD',
   'MPL-2.0', 'CC0-1.0', 'Unlicense', 'BlueOak-1.0.0',
@@ -115,7 +118,8 @@ export function licenseAllowed(pkg, approvals = []) {
   if (buildOnly && approvals.some((entry) => entry.name === pkg.name && entry.version === pkg.version && entry.license === pkg.license)) return true;
   return evaluate(pkg.license, (identifier) => allowed.has(identifier)
     || (identifier === 'CC-BY-4.0' && pkg.buildTimeOnly === true && buildOnly)
-    || (identifier === 'OFL-1.1' && pkg.kind === 'font' && /\.(ttf|otf|woff2?)$/i.test(pkg.path)));
+    || (identifier === 'OFL-1.1' && pkg.kind === 'font' && /\.(ttf|otf|woff2?)$/i.test(pkg.path))
+    || (identifier === 'Unicode-3.0' && pkg.kind === 'data' && pkg.path === CLDR_DATA_PATH));
 }
 export function assertLicenseAllowed(pkg, approvals = []) {
   if (!licenseAllowed(pkg, approvals)) throw new Error(`Disallowed license: ${pkg.name}@${pkg.version}: ${pkg.license ?? 'UNKNOWN (no recognizable LICENSE)'}`);

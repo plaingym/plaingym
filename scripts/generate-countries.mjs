@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Writes packages/shared/src/countries.ts from the pinned CLDR release (scripts/countries.mjs): each file's SHA-256 must
 // match the pinned one. Run by hand to move to a new CLDR release: change the version and hashes, run
-// `node scripts/generate-countries.mjs`, and commit the table with them.
+// `node scripts/generate-countries.mjs`, update the table's entry in scripts/compliance/assets.json (version, SHA-256 and
+// notice file) and run `pnpm compliance --write`, then commit the table with them.
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { cldrRelease, cldrUrl, countriesSource, countryTable } from './countries.mjs';

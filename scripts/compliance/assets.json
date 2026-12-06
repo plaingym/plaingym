@@ -1,5 +1,14 @@
 [
   {
+    "path": "packages/shared/src/countries.ts",
+    "kind": "data",
+    "name": "Unicode CLDR 48.0.0 country, currency and language data",
+    "license": "Unicode-3.0",
+    "sha256": "546edf67213811e6436eee54fc103b3172b44124741fb3eff4707d76af521fdd",
+    "notice": "scripts/compliance/notices/unicode-cldr-48.0.0.txt",
+    "upstream": "https://github.com/unicode-org/cldr-json/tree/48.0.0"
+  },
+  {
     "path": "apps/server/src/assets/demo/display-poster.png",
     "kind": "image",
     "name": "Fictional demo academy poster",
