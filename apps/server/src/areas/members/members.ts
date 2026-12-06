@@ -3,7 +3,7 @@ import { escapeLike } from '../../lib/escape-like.js';
 // eslint-disable-next-line database/system-tables -- Reviewed `pinSet` expression over the imported households column, used inside forGym only.
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, waiverSignatures,
-  invoices, invoiceLineItems, membershipDiscounts, paymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
+  invoices, invoiceLineItems, membershipDiscounts, paymentMethods, unsavedPaymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
   announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, publicRequests, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -478,6 +478,8 @@ export function createMembersService(options: MembersOptions = {}) {
             || last && (await any(tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, home.id)).limit(1))
               || await any(tx.select({ id: privateBookings.id }).from(privateBookings).where(eq(privateBookings.householdId, home.id)).limit(1))
               || await any(tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.householdId, home.id)).limit(1))
+              // A bank method revoked or skipped before it was saved is billing state like a saved card.
+              || await any(tx.select({ id: unsavedPaymentMethods.id }).from(unsavedPaymentMethods).where(eq(unsavedPaymentMethods.householdId, home.id)).limit(1))
               || await any(tx.select({ id: households.id }).from(households).where(and(eq(households.id, home.id), isNotNull(households.stripeCustomerId)))));
           if (billed) throw new AppError('conflict', 'Members with billing records cannot be deleted', { reason: [c.memberDeleteBlockedReason] });
           // Each upcoming place is freed under its session's lock, in session order, like any other booking change.

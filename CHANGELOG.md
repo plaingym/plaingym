@@ -17,6 +17,9 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   automatic recovery forgets the resets it counted since the upgrade. Dismissals are kept while rolled back. Once you
   upgrade again, the exhaustions, staff retries and dismissals recorded while rolled back are not in the table:
   automatic recovery can run again a follow-up that staff dismissed as handled by hand meanwhile.
+- An unsaved bank method's revocation, skip and completed collection are now kept in a table of their own. The upgrade
+  fills it from the earlier audit records. A method revoked, skipped or collected while you are rolled back to the
+  previous minor release is missing from the table once you upgrade again, so a revoked method can be saved again.
 - Whether a payment settled its invoice or was an excess refunded as a duplicate is now the payment's own `accepted`
   field, which billing and the revenue report read instead of the payment's audit row. The upgrade fills the field
   from each payment's audit row. A duplicate card payment recorded after rolling back to the previous minor release

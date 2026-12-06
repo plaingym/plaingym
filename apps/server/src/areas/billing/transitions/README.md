@@ -74,9 +74,13 @@ returns to open. If staff charged its saved method (the runner's
 authentication, the payer still gets the failed-payment notice once (email, and
 a text where SMS is on and consented) with pay and update-card links; the
 invoice stays open and nothing retries. A closed account is revoked by its
-processor method ID and the household receives an update-method link. The
-transition records `billing.payment_method.unsaved_revoked` with the invoice ID
-and processor method ID when the household has no saved row for the account. The
+processor method ID and the household receives an update-method link. When the
+household has no saved row for the account, the transition sets `revoked_at` and
+the invoice on the household's `unsaved_payment_methods` row for that processor
+method ID, once, under the household row lock, and records
+`billing.payment_method.unsaved_revoked` with the invoice ID and processor method
+ID beside it as history; the webhook handlers read the row, so a later webhook
+never saves the account. The
 invoice's stopped-retry audit also cancels work already queued. `processingFailed`
 handles a reported failure or cancellation for the current processing Checkout
 intent. It records the normalized failure code in the invoice audit. For an

@@ -204,6 +204,18 @@ describe('core public pages through the production registrations', () => {
     expect(rows.audits.filter(a => a.action === 'public.drop_in.retained')).toHaveLength(2);
   });
 
+  it('keeps an abandoned admission whose household has an unsaved bank method record', async () => {
+    const f = await fixture(), admitted = await f.admit();
+    const memberId = admitted.waivers[0]!.signatureImageKey.split('/')[2]!;
+    const householdId = (await f.rows()).members.find(m => m.id === memberId)!.householdId;
+    await factory('unsavedPaymentMethods', f.gymId, { householdId, skippedAt: f.clock.now() });
+    f.clock.advance(dropInAdmissionWindowMs);
+    expect(await f.service.cleanup!.run(f.gymId)).toBe(0);
+    const rows = await f.rows();
+    expect(rows.members.filter(m => m.id === memberId)).toHaveLength(1);
+    expect(rows.audits.filter(a => a.action === 'public.drop_in.retained')).toHaveLength(1);
+  });
+
   it('retries interrupted image deletion after the durable claim and continues other admissions', async () => {
     const f = await fixture(), first = await f.admit(), second = await f.admit();
     const uploads = f.uploads.get(f.gymId)!, erase = vi.spyOn(uploads, 'markDeleted').mockRejectedValueOnce(new Error('storage unavailable'));

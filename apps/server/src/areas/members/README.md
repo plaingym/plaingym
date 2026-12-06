@@ -434,7 +434,8 @@ refused after that with a conflict whose `details.reason` is `billing_records` (
 (the `cancelled` status) or erasure applies then. The billing records are: a pack purchase or any class credit ledger
 entry for the member; a membership that has been invoiced (an invoice line references it) or has a discount applied;
 and, when the member is the household's last, any invoice of the household (so any payment, payment attempt or refund),
-any saved card on it (revoked ones too) or a Stripe customer ID. A household's card, customer and invoices don't block
+any saved card on it (revoked ones too), any record of a bank method it never saved (revoked or skipped) or a Stripe
+customer ID. A household's card, customer and invoices don't block
 deleting a member while another member stays in the household, since they stay with it. Everything else goes with the
 member in one transaction: memberships that were never invoiced, attendance and bookings, the check-in code, rank
 history and promotion notes, signed waivers, tag links, the lead and its contacts, announcement recipients and opt-outs

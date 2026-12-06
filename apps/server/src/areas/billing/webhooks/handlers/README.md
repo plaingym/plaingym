@@ -84,16 +84,21 @@ Payment Checkout collects only when `session.savesCard` is true. A session
 that needs to save its method remains retryable after its payment commits if
 the method has not attached. When the provider confirms the bank method
 belongs to the Checkout customer but has no usable last four digits, collection
-logs the gym and method IDs and records one skip audit per household and method,
-including the mandate ID and SetupIntent ID when available. Collection reads the
+logs the gym and method IDs and records one skip per household and method in
+the household's `unsaved_payment_methods` row (`skipped_at`, with the mandate ID
+and SetupIntent ID when available), writing a
+`billing.payment_method.incomplete_bank_skipped` audit beside the first skip as
+history. Collection reads the
 method once more after the skip commits to catch digits that arrived during the
 skip. A later payment-method update with usable digits finishes that household's
 collection and carries over the recorded mandate. Once the method is saved, an
 update also completes the recorded setup's card-update or onboarding link. That
-completion runs on each update until it finishes once, recorded by a
-`billing.payment_method.deferred_collection_completed` audit on the household
-(the method and SetupIntent IDs, plus `outcome: 'abandoned'` when the SetupIntent
-failed or `outcome: 'unlinked'` when the link's stored data can't complete it;
+completion runs on each update until it finishes once, recorded in the same row
+(`collection_completed_at` and `collection_outcome`: `completed`, `abandoned`
+when the SetupIntent failed, or `unlinked` when the link's stored data can't
+complete it) with a `billing.payment_method.deferred_collection_completed` audit
+on the household as history (the method and SetupIntent IDs, plus the outcome
+when abandoned or unlinked;
 each terminal outcome is also logged once as a
 `billing.payment_method.deferred_collection_ended` warning). A thrown read, an
 unresolved SetupIntent, an incomplete Checkout session, or a link-completion
@@ -101,7 +106,11 @@ hook error writes none, so the retried update runs it again; a pending or
 action-required SetupIntent also leaves completion open, while later updates
 after any recorded completion make no SetupIntent or Checkout reads. A replayed
 update leaves the saved method and completed link unchanged. An account
-revoked as unusable before it was saved is never saved. A payment Checkout still
+revoked as unusable before it was saved is never saved: its row's `revoked_at`
+says so. Every write of the row happens under the household row lock, and
+the revocation, skip and completion reads use the row, not the audit log (the
+default-change check below still reads audits); an upgrade copies the rows from the
+earlier releases' audits (`packages/db` README, `0070`). A payment Checkout still
 uses its pay link and starts a join's memberships. Replaying a Checkout does not
 pay twice.
 
@@ -126,7 +135,7 @@ is no collection audit watermark or payment-history lookup. Any collection of a
 skipped bank method (the update bringing its digits and any later setup or
 Checkout collection for it) first keeps any default chosen since the skip: when
 a `billing.card.default_changed` audit on one of the household's own methods was
-recorded at or after the skip audit, the current default stays and the bank
+recorded at or after the skip's time, the current default stays and the bank
 method is saved as non-default; otherwise, or when the household has no default,
 the processor-time rule applies. Reverse and concurrent
 deliveries converge on the newer method. Outside deferred collections,

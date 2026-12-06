@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, gte, inArray, ne } from 'drizzle-orm';
-import { auditEvents, forGym, households, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import { and, eq, gte, inArray, isNull, ne } from 'drizzle-orm';
+import { auditEvents, forGym, households, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { logInfo, logWarn } from '../../../../core/log.js';
 import type { PaymentMethod, Payments } from '../../../../infra/payments/index.js';
 import { holdGymSettings, readGymSettings } from '../../../settings/settings.js';
 import { defaultRefusal } from '../../payments.mutations.js';
-import { unsavedBankRevoked } from '../../transitions/bank.js';
 import { audit } from '../../transitions/store.js';
 
 /** Row locks serialize card changes per household; never re-enable a staff-revoked method. */
@@ -15,20 +14,15 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
   const system = (gymId: string) => ({ gymId, actor: { kind: 'system' as const } });
   const incompleteBankSkipped = 'billing.payment_method.incomplete_bank_skipped';
   const collectionCompleted = 'billing.payment_method.deferred_collection_completed';
-  // Callers hold the household row lock.
-  async function findIncompleteBankSkip(tx: Transaction, householdId: string, methodId: string) {
-    const rows = await tx.select({ after: auditEvents.after, occurredAt: auditEvents.occurredAt }).from(auditEvents).where(and(
-      eq(auditEvents.action, incompleteBankSkipped), eq(auditEvents.targetType, 'household'),
-      eq(auditEvents.targetId, householdId)));
-    const row = rows.find(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === methodId);
-    // The skip's time comes from the injected clock, as every default change's audit time does.
-    return row ? { ...row.after as { mandateId?: unknown; setupId?: unknown }, skippedAt: row.occurredAt } : undefined;
-  }
-  // Callers hold the household row lock.
-  async function collectionWasCompleted(tx: Transaction, householdId: string, methodId: string) {
-    const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-      eq(auditEvents.action, collectionCompleted), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, householdId)));
-    return rows.some(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === methodId);
+  const unsavedKey = [unsavedPaymentMethods.gymId, unsavedPaymentMethods.householdId, unsavedPaymentMethods.processorId];
+  /**
+   * The household's record of a bank method it hasn't saved: its revocation, its skip for missing digits (with the
+   * skip's mandate, setup and time) and its completed collection. Callers hold the household row lock, under which
+   * every write of the record happens.
+   */
+  async function readUnsaved(tx: Transaction, householdId: string, methodId: string) {
+    return (await tx.select().from(unsavedPaymentMethods).where(and(
+      eq(unsavedPaymentMethods.householdId, householdId), eq(unsavedPaymentMethods.processorId, methodId))))[0];
   }
   // Callers hold the household row lock.
   async function defaultChangedSince(tx: Transaction, householdId: string, since: Date) {
@@ -59,14 +53,14 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       const existing = (await tx.select().from(paymentMethods).where(eq(paymentMethods.processorId, method.id)).for('update'))[0];
       if (existing && existing.householdId !== household.id) throw new Error('Saved card household mismatch');
       if (existing?.revokedAt) return;
-      if (!existing && method.type !== 'card') {
-        const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-          eq(auditEvents.action, unsavedBankRevoked), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, household.id)));
-        if (revocations.some(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === method.id)) return;
-      }
-      const skipped = method.type !== 'card' ? await findIncompleteBankSkip(tx, household.id, method.id) : undefined;
+      const unsaved = method.type !== 'card' ? await readUnsaved(tx, household.id, method.id) : undefined;
+      // A bank method revoked before it was saved is never saved.
+      if (!existing && unsaved?.revokedAt) return;
+      // The skip's time comes from the injected clock, as every default change's audit time does.
+      const skipped = unsaved?.skippedAt
+        ? { mandateId: unsaved.skipMandateId, setupId: unsaved.skipSetupId, skippedAt: unsaved.skippedAt } : undefined;
       // The skipped setup's link completion runs until it records a completion or terminal outcome.
-      const collected = typeof skipped?.setupId === 'string' && !await collectionWasCompleted(tx, household.id, method.id)
+      const collected = typeof skipped?.setupId === 'string' && !unsaved?.collectionCompletedAt
         ? { setupId: skipped.setupId } : undefined;
       // An update can finish a bank collection previously skipped for missing digits.
       if (!collect && !existing) {
@@ -125,9 +119,13 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
         const household = (await tx.select({ id: households.id }).from(households)
           .where(eq(households.stripeCustomerId, customerId)).for('update'))[0];
         if (!household) return false;
-        if (!await findIncompleteBankSkip(tx, household.id, methodId))
-          await audit(tx, system(gymId), clock, incompleteBankSkipped, 'household', household.id,
-            { paymentMethodId: methodId, ...(mandateId ? { mandateId } : {}), ...(setupId ? { setupId } : {}) });
+        // The first skip keeps its mandate, setup and time; its audit is history.
+        const skip = { skippedAt: clock.now(), skipMandateId: mandateId ?? null, skipSetupId: setupId ?? null };
+        const [skipped] = await tx.insert(unsavedPaymentMethods).values({ id: uuidv7(), gymId, householdId: household.id,
+          processorId: methodId, ...skip }).onConflictDoUpdate({ target: unsavedKey, set: skip,
+          setWhere: isNull(unsavedPaymentMethods.skippedAt) }).returning({ id: unsavedPaymentMethods.id });
+        if (skipped) await audit(tx, system(gymId), clock, incompleteBankSkipped, 'household', household.id,
+          { paymentMethodId: methodId, ...(mandateId ? { mandateId } : {}), ...(setupId ? { setupId } : {}) });
         return true;
       });
       if (!hasHousehold) return;
@@ -158,7 +156,12 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       await holdGymSettings(tx, gymId);
       const household = (await tx.select({ id: households.id }).from(households)
         .where(eq(households.stripeCustomerId, customerId)).for('update'))[0];
-      if (!household || await collectionWasCompleted(tx, household.id, methodId)) return false;
+      if (!household) return false;
+      const completed = { collectionCompletedAt: clock.now(), collectionOutcome: outcome ?? 'completed' };
+      const [marked] = await tx.insert(unsavedPaymentMethods).values({ id: uuidv7(), gymId, householdId: household.id,
+        processorId: methodId, ...completed }).onConflictDoUpdate({ target: unsavedKey, set: completed,
+        setWhere: isNull(unsavedPaymentMethods.collectionCompletedAt) }).returning({ id: unsavedPaymentMethods.id });
+      if (!marked) return false;
       await audit(tx, system(gymId), clock, collectionCompleted, 'household', household.id,
         { paymentMethodId: methodId, setupId, ...(outcome ? { outcome } : {}) });
       return true;

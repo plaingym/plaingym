@@ -184,6 +184,7 @@ describe('member deletion', () => {
     }, true],
     ['a saved card with its last member', ({ home }) => factory('paymentMethods', gymA, { householdId: home.id }), true],
     ['a revoked card with its last member', ({ home }) => factory('paymentMethods', gymA, { householdId: home.id, revokedAt: clock.now() }), true],
+    ['an unsaved bank method with its last member', ({ home }) => factory('unsavedPaymentMethods', gymA, { householdId: home.id, skippedAt: clock.now() }), true],
     ['a Stripe customer with its last member', ({ home }) => database.forGym(gymA, (tx) =>
       tx.update(households).set({ stripeCustomerId: 'cus_' + uuidv7().replaceAll('-', '') }).where(eq(households.id, home.id))), true],
   ];
@@ -358,7 +359,7 @@ describe('member deletion', () => {
       'public_requests_member_fk',
       // A household's Stripe customer links and customer creation state go with it (`forgetHouseholdCustomers`).
       'household_stripe_customers_household_fk', 'stripe_customer_creations_household_fk',
-      // Nothing writes the unsaved payment methods yet; the code that first does must make deleteMember refuse or clear it.
+      // An unsaved bank method's record is a billing record: deleting the household's last member is refused.
       'unsaved_payment_methods_household_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());

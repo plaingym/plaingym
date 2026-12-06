@@ -324,7 +324,8 @@ and isn't erased, keeping the audit's ID and time as the row's (so repeated requ
 order as before); a request ID is stored as a `uuid`, so it no longer depends on letter case. No other row changes.
 
 Migration `0059_billing_state.sql` adds billing state columns and tables, schema only: nothing writes or reads them
-yet apart from `stripe_event_recovery` (`0063`, below) and `signed_link_sessions` (`0064`, below), and every existing row reads as before (each new column null, or false for
+yet apart from `stripe_event_recovery` (`0063`, below), `signed_link_sessions` (`0064`, below) and
+`unsaved_payment_methods` (`0070`, below), and every existing row reads as before (each new column null, or false for
 `refunds.legacy_app_reservation`). Timestamps are `timestamptz`.
 
 * `invoices`: `dunning_started_at`, `dunning_retry_days` (a JSON array of days counted from the dunning start; null on
@@ -456,6 +457,15 @@ From this release the app reads a payment's acceptance from `payments.accepted` 
 `billing.payment.recorded` audit row. It sets `accepted = false` for every payment, recorded since `0057` took the
 default, whose audit in the same gym says `accepted: false`. Only a payment still marked accepted changes, so running it
 again changes nothing, and the audit rows are left as they are.
+
+Migration `0070_unsaved_payment_methods.sql` is data only: it fills `unsaved_payment_methods` (from `0059`), which
+billing now reads and writes, from the household audit rows earlier releases kept instead. Each household and
+`after.paymentMethodId` (text only) gets one row under the ID of its first such audit, with the time of its first
+`billing.payment_method.unsaved_revoked` (`revoked_at`, and `revoked_invoice_id` while `after.invoiceId` names an
+invoice of the same household), its first `billing.payment_method.incomplete_bank_skipped` (`skipped_at`, with its
+text `mandateId` and `setupId`) and its first `billing.payment_method.deferred_collection_completed`
+(`collection_completed_at`; `collection_outcome` is the audit's `abandoned` or `unlinked`, else `completed`). An audit
+naming no household of its own gym is skipped. The audit rows stay unchanged.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

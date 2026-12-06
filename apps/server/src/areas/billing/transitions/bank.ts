@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, households, paymentAttempts, paymentMethods, type Transaction } from '@plaingym/db';
+import { auditEvents, households, paymentAttempts, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { holdGymSettings, readGymSettings } from '../../settings/settings.js';
@@ -45,14 +45,17 @@ export async function revokeBankMethod(tx: Transaction, context: MutationContext
     // A saved row may have already been revoked.
     const [saved] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
       eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, processorId)));
-    // A missing row has nothing to revoke, but its audit keeps a later webhook from saving the method again. With
-    // anyType the method's type is unknown; the webhook's save reads the audit only for a method that isn't a card.
+    // A missing row has nothing to revoke, but the household's unsaved method record keeps a later webhook from saving
+    // the method again; the audit beside its first revocation is history. With anyType the method's type is unknown;
+    // the webhook's save reads the revocation only for a method that isn't a card.
     if (saved) return;
-    const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
-      eq(auditEvents.action, unsavedBankRevoked), eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, invoice.householdId)));
-    if (!revocations.some(({ after }) => (after as { paymentMethodId?: unknown } | null)?.paymentMethodId === processorId))
-      await audit(tx, context, clock, unsavedBankRevoked, 'household', invoice.householdId,
-        { invoiceId: invoice.id, paymentMethodId: processorId });
+    const revocation = { revokedAt: clock.now(), revokedInvoiceId: invoice.id };
+    const [revoked] = await tx.insert(unsavedPaymentMethods).values({ id: uuidv7(), gymId: context.gymId,
+      householdId: invoice.householdId, processorId, ...revocation }).onConflictDoUpdate({
+      target: [unsavedPaymentMethods.gymId, unsavedPaymentMethods.householdId, unsavedPaymentMethods.processorId],
+      set: revocation, setWhere: isNull(unsavedPaymentMethods.revokedAt) }).returning({ id: unsavedPaymentMethods.id });
+    if (revoked) await audit(tx, context, clock, unsavedBankRevoked, 'household', invoice.householdId,
+      { invoiceId: invoice.id, paymentMethodId: processorId });
     return;
   }
   await audit(tx, context, clock, 'billing.payment_method.revoked', 'payment_method', removed.id, { invoiceId: invoice.id });

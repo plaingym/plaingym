@@ -675,7 +675,7 @@ describe('join admission cleanup', () => {
     expect((await f.uploads.head(removed[0]![0]!.signatureImageKey))!.deletedAt).toEqual(f.clock.now());
     expect(await f.join.cleanup.run(f.gymId, timezone)).toBe(0);
   });
-  it.each(['household edit', 'member edit', 'signed waiver', 'saved card', 'linked login', 'lead', 'private lesson', 'private lesson pack',
+  it.each(['household edit', 'member edit', 'signed waiver', 'saved card', 'unsaved bank method', 'linked login', 'lead', 'private lesson', 'private lesson pack',
     'private lesson paid by the household', 'active membership'])(
     'retains an admission protected by %s once and excludes it from later cleanup selection', async protection => {
       const f = await fixture(), people = [adult()], email = 'retained@example.invalid', images = await f.admit(people, email, f.plan.id);
@@ -688,6 +688,8 @@ describe('join admission cleanup', () => {
         await f.waivers.sign({ gymId: f.gymId, actor: { kind: 'system' } }, { ...images[0]![0]!, memberId: person.id, consent: true,
           signer: { kind: 'self', name: 'Avery Joiner' } }, { timezone, ipAddress: '127.0.0.1' });
       else if (protection === 'saved card') await factory('paymentMethods', f.gymId, { householdId: home!.id });
+      else if (protection === 'unsaved bank method')
+        await factory('unsavedPaymentMethods', f.gymId, { householdId: home!.id, skippedAt: f.clock.now() });
       else if (protection === 'linked login') {
         const user = await factory('authUser', f.gymId);
         await factory('householdUsers', f.gymId, { householdId: home!.id, userId: user.id, memberId: person.id, scope: 'payer' });

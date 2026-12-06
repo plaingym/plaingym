@@ -114,7 +114,8 @@ saving changes. Submission writes `public.join.submitting` under the household l
 before signing or assigning anything; that marker, a received/completed join, a
 signed waiver, staff edits, a lead row for a prospect (a staff edit or logged
 contact on the Leads screen, or a check-in), a discount staff applied to a
-membership, a linked login or a saved card protect the admission.
+membership, a linked login, a saved card or a record of a bank method the household
+never saved (revoked or skipped) protect the admission.
 Cleanup locks the same household and its resources. Its join-specific billing
 transition can void an associated open unpaid invoice only for an unsubmitted
 admission; a join issues its invoice only after submission has begun, so submitted
@@ -140,7 +141,8 @@ saving changes. It reads submissions in pages of 100, skipping completed, voided
 retained or stalled joins. An interrupted submission with no assigned memberships
 and no recorded discount reservation is marked `public.join.retained` without
 counting a void. Submissions interrupted before their first invoice are
-also checked: with no invoice, link, saved card, login or started membership, their
+also checked: with no invoice, link, saved card, unsaved bank method record, login
+or started membership, their
 pending memberships are cancelled and reserved uses returned once. An interrupted
 submission with other billing or access records is retained for staff.
 Before voiding, it asks the payment provider to confirm every Checkout

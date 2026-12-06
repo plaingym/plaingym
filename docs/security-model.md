@@ -1114,7 +1114,8 @@ or signed copies.
   and signature images, lead, logins and links, and their household with its last
   member. A member with billing records (a pack purchase or credit ledger entry, an
   invoiced or discounted membership, or, as the household's last member, any
-  household invoice, card or Stripe customer) can't be deleted: the gym cancels or
+  household invoice, card, record of an unsaved bank method or Stripe customer)
+  can't be deleted: the gym cancels or
   erases them instead, so the books never lose a record. The checks run under row
   locks on the member, household and memberships, so a charge or sale at the same
   moment either refuses the delete or fails with a conflict (409). A booking
