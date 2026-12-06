@@ -136,7 +136,7 @@ export function createWebhookInbox(options: {
       await options.jobs.enqueue(webhookDispatchJob, { eventId: event.id }, {
         gymId, timezone, idempotencyKey: row.id, maxAttempts: 10,
       });
-      // A redelivery also recovers a dispatch that used all its attempts; its audit counts toward the sweep's limit.
+      // A redelivery also recovers a dispatch that used all its attempts; its reset counts toward the sweep's limit.
       // Reset only this gym's failed original job; concurrent deliveries cannot reset queued or running work.
       if (options.recovery) await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id);
     },

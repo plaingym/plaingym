@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, expect, it, vi } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
-import { auditEvents, stripeEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, stripeEventRecovery, stripeEvents, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Each test owns this isolated database's queue rows.
 import { jobs } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -27,6 +27,9 @@ async function fixture(count: number, options: { error?: 'handler_failed' | null
     const resets = ids.flatMap(id => Array.from({ length: options.resets ?? 1 }, () => ({ gymId, actorKind: 'system',
       action: webhookDispatchRetried, targetType: 'stripe_event', targetId: id, after: {}, occurredAt: earlier })));
     if (resets.length) await tx.insert(auditEvents).values(resets);
+    // The recovery state those resets leave.
+    if (options.resets ?? 1) await tx.insert(stripeEventRecovery).values(ids.map(eventId => ({ gymId, eventId,
+      resets: options.resets ?? 1, lastResetAt: earlier, lastResetStamp: earlier, lastDispatchStamp: earlier })));
   });
   queue.handle(webhookDispatchJob, async () => { throw new Error('Unavailable'); });
   for (const id of ids)

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, max, not, notExists, or, type SQL, type SQLWrapper } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- A reset's own clock read comes from its gym-scoped audit JSON, used inside forGym only.
-import { sql } from 'drizzle-orm';
-import { auditEvents, forGym, stripeEvents, writeAudit, type Transaction } from '@plaingym/db';
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { forGym, stripeEventRecovery, stripeEvents, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { logError } from '../../../core/log.js';
@@ -16,39 +14,28 @@ export const webhookRecoveryDelayMs = 15 * 60_000, webhookRecoveryLimit = 5;
 type EventId = string | SQLWrapper;
 
 /**
- * A reset's time by the resetting process's own clock (`after.at`, the run time it set); resets audited without it
- * count by their stamp, which a skewed dispatch audit can have raised past that clock. Only the latest reset's own
- * time counts (`latestReset`): an earlier reset from a clock ahead never outweighs it.
+ * An event's dispatch recovery, kept in its `stripe_event_recovery` row and written under the event's row lock beside
+ * each dispatch audit (the audits stay as history). `resets` counts the resets since the latest exhaustion, or all of
+ * them before the first one. `lastResetAt` is the latest of those resets' own time: the run time the resetting process
+ * set by its own clock, which its stamp can follow a skewed earlier audit past. `lastDispatchStamp` is the latest
+ * dispatch audit's stamp.
  */
-const resetTime = sql<Date | string>`coalesce((${auditEvents.after}->>'at')::timestamptz, ${auditEvents.occurredAt})`;
+type RecoveryState = Pick<typeof stripeEventRecovery.$inferSelect,
+  'resets' | 'lastResetAt' | 'lastResetStamp' | 'exhaustedAt' | 'lastDispatchStamp'>;
+const noRecovery: RecoveryState = { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: null, lastDispatchStamp: null };
 
-function dispatchAudits(tx: Transaction, gymId: string, action: string, eventId: EventId, condition?: SQL) {
-  return tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, action), eq(auditEvents.targetId, eventId), condition));
+function recoveryOf(gymId: string, eventId: EventId) {
+  return and(eq(stripeEventRecovery.gymId, gymId), eq(stripeEventRecovery.eventId, eventId));
 }
 
-/** The time of the event's latest exhaustion audit; null before the first one. */
-function latestExhaustion(tx: Transaction, gymId: string, eventId: EventId) {
-  return tx.select({ at: max(auditEvents.occurredAt) }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, webhookDispatchRecoveryExhausted), eq(auditEvents.targetId, eventId)));
-}
+/** True for a recovery row exhausted with no reset since; false for a missing (left-joined) row. */
+const closedRecovery = and(isNotNull(stripeEventRecovery.exhaustedAt), eq(stripeEventRecovery.resets, 0))!;
+const isClosed = (state: RecoveryState) => state.exhaustedAt !== null && state.resets === 0;
 
-/** True for an audit row at or after the event's latest exhaustion audit, and for every row while it has none. */
-function sinceExhaustion(tx: Transaction, gymId: string, eventId: EventId): SQL {
-  return or(notExists(dispatchAudits(tx, gymId, webhookDispatchRecoveryExhausted, eventId)),
-    gte(auditEvents.occurredAt, latestExhaustion(tx, gymId, eventId)))!;
-}
-
-/** Automatic recovery is closed once an exhaustion audit has no reset at or after it; a redelivery's reset reopens it. */
+/** Automatic recovery is closed once the event is exhausted with no reset since; a redelivery's reset reopens it. */
 export function closedEvent(tx: Transaction, gymId: string, eventId: EventId): SQL {
-  return and(exists(dispatchAudits(tx, gymId, webhookDispatchRecoveryExhausted, eventId)),
-    notExists(dispatchAudits(tx, gymId, webhookDispatchRetried, eventId,
-      gte(auditEvents.occurredAt, latestExhaustion(tx, gymId, eventId)))))!;
-}
-
-/** The resets the limit counts: those at or after the latest exhaustion audit, or all of them before the first one. */
-function resetsSinceExhaustion(tx: Transaction, gymId: string, eventId: string) {
-  return dispatchAudits(tx, gymId, webhookDispatchRetried, eventId, sinceExhaustion(tx, gymId, eventId)).limit(webhookRecoveryLimit);
+  return exists(tx.select({ id: stripeEventRecovery.id }).from(stripeEventRecovery)
+    .where(and(recoveryOf(gymId, eventId), closedRecovery)));
 }
 
 export function webhookRecoveryPage(tx: Transaction, gymId: string, cursor?: string) {
@@ -62,53 +49,60 @@ export function webhookRecoveryPage(tx: Transaction, gymId: string, cursor?: str
     .orderBy(asc(candidates.id)).limit(100);
 }
 
-/**
- * The own time of the event's latest reset since exhaustion, by commit order: reset audits are stamped under the
- * event's row lock strictly after its latest dispatch audit, so the last by stamp is the last one written. Rows
- * written before that rule can tie; the ID, from each process's own clock, breaks the tie but may pick an earlier
- * reset from a clock ahead.
- */
-function latestReset(tx: Transaction, gymId: string, eventId: EventId) {
-  return tx.select({ at: resetTime }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId), eq(auditEvents.action, webhookDispatchRetried), eq(auditEvents.targetId, eventId),
-    sinceExhaustion(tx, gymId, eventId)))
-    .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(1);
+/** The event's recovery state, read under its row lock; an event never reset or exhausted has none yet. */
+async function recoveryState(tx: Transaction, gymId: string, eventId: string): Promise<RecoveryState> {
+  const [row] = await tx.select({
+    resets: stripeEventRecovery.resets, lastResetAt: stripeEventRecovery.lastResetAt,
+    lastResetStamp: stripeEventRecovery.lastResetStamp, exhaustedAt: stripeEventRecovery.exhaustedAt,
+    lastDispatchStamp: stripeEventRecovery.lastDispatchStamp,
+  }).from(stripeEventRecovery).where(recoveryOf(gymId, eventId));
+  return row ?? noRecovery;
 }
 
-/** Unlocked read of the open, unprocessed events among `eventIds`: their marker, reset count and latest reset since exhaustion. */
-function openEvents(tx: Transaction, gymId: string, eventIds: string[]) {
+/**
+ * Unlocked read of the open, unprocessed events among `eventIds`: their marker, resets since exhaustion (null when
+ * the event has no recovery row yet) and the latest reset's own time.
+ */
+export function openEvents(tx: Transaction, gymId: string, eventIds: string[]) {
   return tx.select({
     id: stripeEvents.id, error: stripeEvents.error, failedAt: stripeEvents.failedAt,
-    resets: count(auditEvents.id),
-    // A scalar subquery: its `audit_events` columns bind to its own FROM, not to the joined rows.
-    lastReset: sql<Date | string | null>`(${latestReset(tx, gymId, stripeEvents.id)})`,
+    resets: stripeEventRecovery.resets, lastReset: stripeEventRecovery.lastResetAt,
   })
     .from(stripeEvents)
-    .leftJoin(auditEvents, and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, webhookDispatchRetried),
-      eq(auditEvents.targetId, stripeEvents.id), sinceExhaustion(tx, gymId, stripeEvents.id)))
+    .leftJoin(stripeEventRecovery, recoveryOf(gymId, stripeEvents.id))
     .where(and(eq(stripeEvents.gymId, gymId), inArray(stripeEvents.id, eventIds), isNull(stripeEvents.processedAt),
-      not(closedEvent(tx, gymId, stripeEvents.id))))
-    .groupBy(stripeEvents.id, stripeEvents.error, stripeEvents.failedAt);
-}
-
-function toDate(value: Date | string | null | undefined): Date | null {
-  return value == null ? null : value instanceof Date ? value : new Date(value);
+      not(closedRecovery)));
 }
 
 /**
- * Stamps a dispatch audit under the event's row lock, at least 1 ms after the event's latest one, so its stamps
- * strictly increase in commit order across skewed process clocks (IDs come from each process's own clock).
+ * A dispatch audit's stamp: at least 1 ms after the event's latest one, so its stamps strictly increase in commit
+ * order across skewed process clocks (IDs come from each process's own clock).
  */
-async function dispatchStamp(tx: Transaction, gymId: string, eventId: string, now: Date): Promise<Date> {
-  const [latest] = await tx.select({ at: max(auditEvents.occurredAt) }).from(auditEvents).where(and(
-    eq(auditEvents.gymId, gymId),
-    inArray(auditEvents.action, [webhookDispatchRetried, webhookDispatchRecoveryExhausted]),
-    eq(auditEvents.targetId, eventId),
-  ));
-  const last = toDate(latest?.at);
-  if (!last) return now;
-  const floor = last.getTime() + 1;
+function dispatchStamp(state: RecoveryState, now: Date): Date {
+  if (!state.lastDispatchStamp) return now;
+  const floor = state.lastDispatchStamp.getTime() + 1;
   return now.getTime() >= floor ? now : new Date(floor);
+}
+
+/**
+ * Audits a reset (`now` is the run time it set) or an exhaustion and saves the event's recovery row in the same
+ * transaction, under the event's row lock. An exhaustion closes recovery and restarts the count; each reset reopens it.
+ */
+async function recordDispatch(
+  tx: Transaction, gymId: string, eventId: string, state: RecoveryState, now: Date,
+  kind: 'reset' | 'exhausted', after: Record<string, unknown>,
+): Promise<RecoveryState> {
+  const stamp = dispatchStamp(state, now);
+  await writeAudit(tx, {
+    gymId, actorKind: 'system', action: kind === 'reset' ? webhookDispatchRetried : webhookDispatchRecoveryExhausted,
+    targetType: 'stripe_event', targetId: eventId, after, occurredAt: stamp,
+  });
+  const next: RecoveryState = kind === 'reset'
+    ? { ...state, resets: state.resets + 1, lastResetAt: now, lastResetStamp: stamp, lastDispatchStamp: stamp }
+    : { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: stamp, lastDispatchStamp: stamp };
+  await tx.insert(stripeEventRecovery).values({ gymId, eventId, ...next })
+    .onConflictDoUpdate({ target: [stripeEventRecovery.gymId, stripeEventRecovery.eventId], set: next });
+  return next;
 }
 
 /** Resets failed original dispatch jobs for a redelivered event and audits each reset under the event's row lock. */
@@ -124,14 +118,11 @@ export function resetRedeliveredDispatch(
     // A replay that processed the event before this lock leaves its failed original job alone, as the sweep does.
     if (!row) return 0;
     const now = options.clock.now();
-    let reset = 0;
+    let reset = 0, state: RecoveryState | undefined;
     for (const failed of await options.recovery.failedJobs(options.job, [eventId], { gymId }, transaction)) {
       if (!await options.recovery.retryFailed(failed.jobId, { gymId, runAt: now }, transaction)) continue;
-      await writeAudit(tx, {
-        gymId, actorKind: 'system', action: webhookDispatchRetried, targetType: 'stripe_event',
-        targetId: eventId, after: { jobId: failed.jobId, at: now.toISOString() },
-        occurredAt: await dispatchStamp(tx, gymId, eventId, now),
-      });
+      state = await recordDispatch(tx, gymId, eventId, state ?? await recoveryState(tx, gymId, eventId), now, 'reset',
+        { jobId: failed.jobId, at: now.toISOString() });
       reset++;
     }
     return reset;
@@ -178,8 +169,8 @@ export function createWebhookInboxRecovery(options: { job: string; scope?: typeo
       for (const job of failed) {
         const eventId = job.idempotencyKey, seen = open.get(eventId);
         if (!seen) continue;
-        const resets = Math.min(seen.resets, webhookRecoveryLimit);
-        if (!markerUpdate({ ...seen, lastReset: toDate(seen.lastReset) }, job.failedAt) && resets < webhookRecoveryLimit
+        const resets = Math.min(seen.resets ?? 0, webhookRecoveryLimit);
+        if (!markerUpdate(seen, job.failedAt) && resets < webhookRecoveryLimit
           && checkedAt - job.failedAt.getTime() < webhookRecoveryDelayMs * 2 ** resets) continue;
         try {
           const outcome = await withJobTransaction(scope, gymId, async transaction => {
@@ -188,31 +179,27 @@ export function createWebhookInboxRecovery(options: { job: string; scope?: typeo
             // Serialize sweeps of this event, then recheck in a new statement that sees what they committed.
             const [row] = await tx.select({ error: stripeEvents.error, failedAt: stripeEvents.failedAt }).from(stripeEvents)
               .where(event).for('update');
-            if (!row || (await tx.select({ id: stripeEvents.id }).from(stripeEvents)
-              .where(and(event, closedEvent(tx, gymId, eventId)))).length) return;
-            // A redelivery waits for this row lock, so dispatch audits commit in lock order.
+            if (!row) return;
+            const state = await recoveryState(tx, gymId, eventId);
+            if (isClosed(state)) return;
+            // A redelivery waits for this row lock, so dispatch audits and the recovery row commit in lock order.
             const now = clock.now();
             const [current] = await recovery.failedJobs(options.job, [eventId], { gymId }, transaction);
             if (!current) return;
-            const [reset] = await latestReset(tx, gymId, eventId);
-            const update = markerUpdate({ ...row, lastReset: toDate(reset?.at) }, current.failedAt);
+            const update = markerUpdate({ ...row, lastReset: state.lastResetAt }, current.failedAt);
             if (update === 'dispatch_failed')
               await tx.update(stripeEvents).set({ error: 'dispatch_failed', failedAt: current.failedAt }).where(event);
             else if (update === 'failed_at')
               await tx.update(stripeEvents).set({ failedAt: current.failedAt }).where(event);
-            const resets = (await resetsSinceExhaustion(tx, gymId, eventId)).length;
+            const resets = Math.min(state.resets, webhookRecoveryLimit);
             if (resets >= webhookRecoveryLimit) {
-              await writeAudit(tx, { gymId, actorKind: 'system', action: webhookDispatchRecoveryExhausted, targetType: 'stripe_event',
-                targetId: eventId, after: { jobId: current.jobId, resets },
-                occurredAt: await dispatchStamp(tx, gymId, eventId, now) });
+              await recordDispatch(tx, gymId, eventId, state, now, 'exhausted', { jobId: current.jobId, resets });
               return 'exhausted';
             }
             const delayMs = webhookRecoveryDelayMs * 2 ** resets;
             if (now.getTime() - current.failedAt.getTime() < delayMs) return;
             if (!await recovery.retryFailed(current.jobId, { gymId, runAt: now }, transaction)) return;
-            await writeAudit(tx, { gymId, actorKind: 'system', action: webhookDispatchRetried, targetType: 'stripe_event',
-              targetId: eventId, after: { jobId: current.jobId, delayMs, at: now.toISOString() },
-              occurredAt: await dispatchStamp(tx, gymId, eventId, now) });
+            await recordDispatch(tx, gymId, eventId, state, now, 'reset', { jobId: current.jobId, delayMs, at: now.toISOString() });
             return 'recovered';
           });
           if (outcome === 'exhausted') exhausted++;

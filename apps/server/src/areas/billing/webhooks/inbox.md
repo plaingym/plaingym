@@ -48,27 +48,32 @@ When a reset dispatch fails again, the next sweep moves `failed_at` to the
 job's latest failure on `dispatch_failed` rows. On `handler_failed` rows it
 moves it only when `failed_at` is missing, or older than both the job's failure
 and the latest reset's time since the last exhaustion (the reset dispatch
-failed before its handler recorded a time); either way the marker stays. The
-latest reset is the last reset audit by `occurred_at`: reset audits are stamped
-under the event's row lock at least 1 ms after its latest dispatch audit, so
-that order is the order they committed in. Reset audits written before that
-rule can share a stamp; the audit ID breaks the tie, but it comes from each
-process's own clock, so among those older rows an earlier reset from a clock
-ahead can still count as the latest. A reset's time is the resetting process's
-own clock read, the run time it set, which its audit records as `after.at`; a reset
-audited without it counts by its `occurred_at`. A reset's `occurred_at` can be
-raised past that clock to follow an earlier dispatch audit, so comparing against
-it could move a later failure's time, and an earlier reset from a clock ahead
-doesn't count against a later one. A fresh handler failure keeps the time
+failed before its handler recorded a time); either way the marker stays.
+
+Each event's recovery state is a `stripe_event_recovery` row (gym-scoped, keyed by
+the stored event's row ID), written under the event's row lock in the same
+transaction as each reset or exhaustion audit; the audits stay as history and
+recovery never reads them. The row holds the resets since the latest exhaustion
+(all of them before the first one), the latest of those resets' own time and its
+stamp, the latest exhaustion's stamp, and the latest dispatch audit's stamp. The
+latest reset is the last one written, since every writer holds the row lock. A
+reset's time is the resetting process's own clock read, the run time it set, which
+its audit also records as `after.at`. A reset's `occurred_at` can be raised past
+that clock to follow an earlier dispatch audit, so comparing against it could move
+a later failure's time, and an earlier reset from a clock ahead doesn't count
+against a later one. The upgrade that added the row copied it from each stored
+event's audits: resets at or after the latest exhaustion audit, the latest of them
+by `occurred_at` and then audit ID (its `after.at`, else its `occurred_at`), and the
+latest stamp. A fresh handler failure keeps the time
 `dispatch` wrote. When the latest reset came from a process whose clock lags
 the one that recorded the handler failure, its time can predate that failure,
 so a reset dispatch that then fails before its handler leaves the older
 `failed_at` in place.
 It waits 15 minutes after an exhausted batch, then 30, 60, 120 and 240 minutes
-after subsequent batches. The same `billing.webhook.dispatch_retried` audits
-count resets across restarts, including those triggered by redelivery. The
-next terminal failure after five audited resets records one
-`billing.webhook.dispatch_recovery_exhausted` audit. Later sweeps exclude the
+after subsequent batches. The recovery row counts resets across restarts,
+including those triggered by redelivery. The next terminal failure after five
+resets records one `billing.webhook.dispatch_recovery_exhausted` audit and marks
+the row exhausted with its count back at zero. Later sweeps exclude the
 event before the queue lookup until a redelivery resets it (below), and it remains visible in Health for staff replay or redelivery. The sweep decides the cooldown from an unlocked read
 and takes the event's row lock only when it may reset, mark or exhaust it; under that lock
 (shared with redeliveries) it rechecks everything and commits each reset or exhaustion with its audit. It safely logs a failed pre-check
@@ -79,8 +84,8 @@ dispatches are rare, and staff replay or a redelivery still recovers them.
 The sweep uses the inbox supplied by `configureWebhookInboxJobs`.
 
 A redelivery after exhaustion reopens automatic recovery. The sweep counts
-only resets at or after the latest exhaustion audit, and the redelivery's own
-reset is the first of them, so the sweep resets the event up to four more times,
+only resets since the latest exhaustion, and the redelivery's own reset is the
+first of them, so the sweep resets the event up to four more times,
 after 30, 60, 120 and 240 minutes, before the next terminal failure records a new
 exhaustion audit. Every dispatch audit (a reset from a redelivery or the sweep, or
 an exhaustion) is written under the event's `stripe_events` row lock and stamped

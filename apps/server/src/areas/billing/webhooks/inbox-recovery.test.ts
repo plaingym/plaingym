@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, expect, it, vi } from 'vitest';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- EXPLAIN inspects the production query on the disposable database.
 import { sql } from 'drizzle-orm';
-import { auditEvents, stripeEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, stripeEventRecovery, stripeEvents, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Each test owns this isolated database's queue rows.
 import { jobs } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- ANALYZE needs the table owner on the disposable database.
@@ -18,7 +18,7 @@ import { FakePayments, type PaymentEvent } from '../../../infra/payments/index.j
 import { jobs as billingJobs } from '../jobs.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from './inbox.jobs.js';
 import { createWebhookHealthQuery, createWebhookInbox, webhookDispatchJob } from './inbox.js';
-import { resetRedeliveredDispatch, webhookDispatchRecoveryExhausted, webhookDispatchRetried, webhookRecoveryDelayMs,
+import { closedEvent, openEvents, resetRedeliveredDispatch, webhookDispatchRecoveryExhausted, webhookDispatchRetried, webhookRecoveryDelayMs,
   webhookRecoveryLimit, webhookRecoveryPage } from './inbox-recovery.js';
 import { webhookRecoveryJob } from './inbox-recovery.jobs.js';
 
@@ -49,6 +49,31 @@ async function fixture(scope: typeof db.forGym = db.forGym) {
     }
   };
   return { gymId, clock, queue, options, build, inbox, handler, deliver, stored, audits, exhaust };
+}
+
+/**
+ * Inserts dispatch audits as an earlier release wrote them, then saves the event's recovery row as the upgrade copies
+ * it from all of the event's dispatch audits: resets at or after the latest exhaustion, the latest of them by stamp
+ * (its own `after.at`, else its stamp), and the latest stamp.
+ */
+async function seedDispatchAudits(gymId: string, eventId: string,
+  rows: { action: string; occurredAt: Date; after?: Record<string, unknown> }[]) {
+  await db.forGym(gymId, async tx => {
+    await tx.insert(auditEvents).values(rows.map(row => ({ gymId, actorKind: 'system' as const, targetType: 'stripe_event',
+      targetId: eventId, ...row, after: row.after ?? {} })));
+    const audits = await tx.select().from(auditEvents).where(and(eq(auditEvents.targetId, eventId),
+      inArray(auditEvents.action, [webhookDispatchRetried, webhookDispatchRecoveryExhausted]))).orderBy(asc(auditEvents.id));
+    const time = (audit: { occurredAt: Date }) => audit.occurredAt.getTime();
+    const exhaustedAt = Math.max(-Infinity, ...audits.filter(audit => audit.action === webhookDispatchRecoveryExhausted).map(time));
+    const resets = audits.filter(audit => audit.action === webhookDispatchRetried && time(audit) >= exhaustedAt);
+    const latest = resets.reduce<typeof resets[number] | undefined>((last, audit) => !last || time(audit) >= time(last) ? audit : last, undefined);
+    const ownAt = (latest?.after as { at?: string } | undefined)?.at;
+    const state = { resets: resets.length, lastResetAt: latest ? (ownAt ? new Date(ownAt) : latest.occurredAt) : null,
+      lastResetStamp: latest?.occurredAt ?? null, exhaustedAt: Number.isFinite(exhaustedAt) ? new Date(exhaustedAt) : null,
+      lastDispatchStamp: new Date(Math.max(...audits.map(time))) };
+    await tx.insert(stripeEventRecovery).values({ gymId, eventId, ...state })
+      .onConflictDoUpdate({ target: [stripeEventRecovery.gymId, stripeEventRecovery.eventId], set: state });
+  });
 }
 
 it('the registered hourly sweep recovers ten failed dispatches without a redelivery and dispatches once', async () => {
@@ -146,6 +171,58 @@ it('reopens automatic recovery after a redelivery resets an exhausted dispatch',
   expect(lookup).not.toHaveBeenCalled();
   expect(await paged()).not.toContain(saved.id);
   expect(await f.audits()).toHaveLength(2 * webhookRecoveryLimit);
+});
+
+it('keeps an exhausted event closed until a redelivery resets it, counting and timing only the resets since', async () => {
+  const f = await fixture(); f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver(); await f.exhaust();
+  const saved = await f.stored(), sweep = () => f.build().recoverFailed(f.gymId);
+  // What the sweep reads: whether recovery is closed, and an open event's resets and latest reset time.
+  const state = async () => db.forGym(f.gymId, async tx => {
+    const closed = (await tx.select({ id: stripeEvents.id }).from(stripeEvents)
+      .where(and(eq(stripeEvents.id, saved.id), closedEvent(tx, f.gymId, saved.id)))).length > 0;
+    const [open] = await openEvents(tx, f.gymId, [saved.id]);
+    return { closed, open: open ? { resets: Number(open.resets ?? 0), lastReset: open.lastReset == null ? null : new Date(open.lastReset) } : null };
+  });
+  expect(await state()).toEqual({ closed: false, open: { resets: 0, lastReset: null } });
+  f.clock.advance(60_000);
+  await f.deliver();
+  expect(await state()).toEqual({ closed: false, open: { resets: 1, lastReset: f.clock.now() } });
+  for (let reset = 1; reset < webhookRecoveryLimit; reset++) {
+    await f.exhaust();
+    f.clock.advance(webhookRecoveryDelayMs * 2 ** reset);
+    expect(await sweep()).toEqual({ recovered: 1, exhausted: 0 });
+    expect(await state()).toEqual({ closed: false, open: { resets: reset + 1, lastReset: f.clock.now() } });
+  }
+  await f.exhaust();
+  expect(await sweep()).toEqual({ recovered: 0, exhausted: 1 });
+  expect(await state()).toEqual({ closed: true, open: null });
+  // Neither later sweeps nor a failed staff replay reopen it.
+  f.clock.advance(100 * 86_400_000);
+  expect(await sweep()).toEqual({ recovered: 0, exhausted: 0 });
+  await expect(f.inbox.dispatch({ eventId: saved.eventId, replay: true },
+    { gymId: f.gymId, timezone: 'UTC', clock: f.clock, jobId: uuidv7(), attempt: 1 })).rejects.toThrow('Unavailable');
+  expect(await sweep()).toEqual({ recovered: 0, exhausted: 0 });
+  expect(await state()).toEqual({ closed: true, open: null });
+  // A redelivery from a clock behind the exhaustion reopens it: one reset since, timed by that process's own clock.
+  const behind = new TestClock(new Date(f.clock.now().getTime() - 10 * 60_000));
+  const skewedProvider = new FakePayments(f.gymId, behind);
+  const body = new TextEncoder().encode(JSON.stringify({
+    id: saved.eventId, gymId: f.gymId, type: 'payment_intent.succeeded', objectId: 'pi_fixture', objectKind: 'charge',
+  }));
+  await createWebhookInbox({ ...f.options, clock: behind, paymentsFor: async () => skewedProvider })
+    .receive(f.gymId, body, skewedProvider.signWebhook(body));
+  expect(await state()).toEqual({ closed: false, open: { resets: 1, lastReset: behind.now() } });
+  await f.exhaust();
+  f.clock.advance(2 * webhookRecoveryDelayMs);
+  expect(await sweep()).toEqual({ recovered: 1, exhausted: 0 });
+  expect(await state()).toEqual({ closed: false, open: { resets: 2, lastReset: f.clock.now() } });
+  // Every dispatch audit is stamped after the one written before it.
+  const stamps = (await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
+    .where(inArray(auditEvents.action, [webhookDispatchRetried, webhookDispatchRecoveryExhausted])).orderBy(asc(auditEvents.id))))
+    .map(audit => audit.occurredAt.getTime());
+  expect(stamps).toHaveLength(2 * webhookRecoveryLimit - 2);
+  expect(stamps.every((stamp, index) => index === 0 || stamp > stamps[index - 1]!)).toBe(true);
 });
 
 it('marks and recovers a terminal dispatch whose stored-event reads failed before the marker path', async () => {
@@ -253,16 +330,11 @@ it('moves a handler_failed row’s failure time only when it predates the latest
   const queue = new PostgresJobs({ database: db, clock: f.clock });
   const id = uuidv7(), resetAt = new Date(f.clock.now().getTime() - 60_000);
   const afterReset = new Date(f.clock.now().getTime() - 3);
-  await db.forGym(f.gymId, async tx => {
-    await tx.insert(stripeEvents).values({
-      id, gymId: f.gymId, eventId: 'evt_' + id, type: 'payment_intent.succeeded',
-      payload: {}, receivedAt: resetAt, error: 'handler_failed', failedAt: afterReset,
-    });
-    await tx.insert(auditEvents).values({
-      gymId: f.gymId, actorKind: 'system', action: webhookDispatchRetried,
-      targetType: 'stripe_event', targetId: id, after: {}, occurredAt: resetAt,
-    });
-  });
+  await db.forGym(f.gymId, tx => tx.insert(stripeEvents).values({
+    id, gymId: f.gymId, eventId: 'evt_' + id, type: 'payment_intent.succeeded',
+    payload: {}, receivedAt: resetAt, error: 'handler_failed', failedAt: afterReset,
+  }));
+  await seedDispatchAudits(f.gymId, id, [{ action: webhookDispatchRetried, occurredAt: resetAt }]);
   queue.handle(webhookDispatchJob, async () => { throw new Error('Unavailable'); });
   await queue.enqueue(webhookDispatchJob, { eventId: 'evt_' + id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
   expect(await queue.runNext()).toBe(true);
@@ -298,10 +370,8 @@ it('keeps a handler failure recorded after a reset whose stamp a clock ahead rai
   await f.deliver(); await f.exhaust();
   const saved = await f.stored(), [failed] = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
   const resetAt = f.clock.now(), ahead = new Date(resetAt.getTime() + 10 * 60_000);
-  await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({
-    gymId: f.gymId, actorKind: 'system', action: webhookDispatchRecoveryExhausted,
-    targetType: 'stripe_event', targetId: saved.id, after: { jobId: failed!.jobId, resets: webhookRecoveryLimit }, occurredAt: ahead,
-  }));
+  await seedDispatchAudits(f.gymId, saved.id, [{ action: webhookDispatchRecoveryExhausted, occurredAt: ahead,
+    after: { jobId: failed!.jobId, resets: webhookRecoveryLimit } }]);
   expect(await resetRedeliveredDispatch({ job: webhookDispatchJob, scope: db.forGym, clock: f.clock, recovery: f.queue },
     f.gymId, saved.id)).toBe(1);
   // The stamp follows the exhaustion audit by 1 ms; the reset's own clock read stays in the audit.
@@ -429,18 +499,14 @@ it('reopens recovery when a redelivery reset ties the exhaustion time and keeps 
   const id = uuidv7(), exhaustedAt = f.clock.now();
   await factory('stripeEvents', f.gymId, { id, eventId: 'evt_' + id, type: 'payment_intent.succeeded',
     payload: {}, receivedAt: exhaustedAt, error: 'handler_failed', failedAt: exhaustedAt });
-  await db.forGym(f.gymId, tx => tx.insert(auditEvents).values([
-    { gymId: f.gymId, actorKind: 'system', action: webhookDispatchRecoveryExhausted,
-      targetType: 'stripe_event', targetId: id, after: { resets: webhookRecoveryLimit }, occurredAt: exhaustedAt },
-    { gymId: f.gymId, actorKind: 'system', action: webhookDispatchRetried,
-      targetType: 'stripe_event', targetId: id, after: {}, occurredAt: new Date(exhaustedAt.getTime() - 1) },
-  ]));
+  // Audits from an earlier release, stamped without the strict order, as the upgrade copies them.
+  await seedDispatchAudits(f.gymId, id, [
+    { action: webhookDispatchRecoveryExhausted, occurredAt: exhaustedAt, after: { resets: webhookRecoveryLimit } },
+    { action: webhookDispatchRetried, occurredAt: new Date(exhaustedAt.getTime() - 1) },
+  ]);
   const paged = async () => (await db.forGym(f.gymId, tx => webhookRecoveryPage(tx, f.gymId))).map(row => row.id);
   expect(await paged()).not.toContain(id);
-  await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({
-    gymId: f.gymId, actorKind: 'system', action: webhookDispatchRetried,
-    targetType: 'stripe_event', targetId: id, after: {}, occurredAt: exhaustedAt,
-  }));
+  await seedDispatchAudits(f.gymId, id, [{ action: webhookDispatchRetried, occurredAt: exhaustedAt }]);
   expect(await paged()).toContain(id);
   queue.handle(webhookDispatchJob, async () => { throw new Error('Unavailable'); });
   await queue.enqueue(webhookDispatchJob, { eventId: 'evt_' + id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
@@ -459,11 +525,8 @@ it('reopens recovery when a redelivery arrives from a process whose clock is beh
   const saved = await f.stored(), [failed] = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
   expect(failed).toBeDefined();
   const exhaustedAt = f.clock.now();
-  await db.forGym(f.gymId, tx => tx.insert(auditEvents).values({
-    gymId: f.gymId, actorKind: 'system', action: webhookDispatchRecoveryExhausted,
-    targetType: 'stripe_event', targetId: saved.id, after: { jobId: failed!.jobId, resets: webhookRecoveryLimit },
-    occurredAt: exhaustedAt,
-  }));
+  await seedDispatchAudits(f.gymId, saved.id, [{ action: webhookDispatchRecoveryExhausted, occurredAt: exhaustedAt,
+    after: { jobId: failed!.jobId, resets: webhookRecoveryLimit } }]);
   const paged = async () => (await db.forGym(f.gymId, tx => webhookRecoveryPage(tx, f.gymId))).map(row => row.id);
   expect(await paged()).not.toContain(saved.id);
   const behind = new TestClock(new Date(exhaustedAt.getTime() - 10 * 60_000));
@@ -489,17 +552,13 @@ it('stamps an exhaustion audit 1 ms after resets written by a clock ahead of the
   const f = await fixture(); f.handler.mockRejectedValue(new Error('Unavailable'));
   const now = f.clock.now(), ahead = new Date(now.getTime() + 10 * 60_000);
   const id = uuidv7(), eventId = 'evt_' + id;
-  await db.forGym(f.gymId, async tx => {
-    await tx.insert(stripeEvents).values({
-      id, gymId: f.gymId, eventId, type: 'payment_intent.succeeded',
-      payload: { id: eventId, gymId: f.gymId, type: 'payment_intent.succeeded', objectId: 'pi_fixture', objectKind: 'charge' },
-      receivedAt: now, error: 'handler_failed', failedAt: now,
-    });
-    await tx.insert(auditEvents).values(Array.from({ length: webhookRecoveryLimit }, () => ({
-      gymId: f.gymId, actorKind: 'system', action: webhookDispatchRetried,
-      targetType: 'stripe_event', targetId: id, after: {}, occurredAt: ahead,
-    })));
-  });
+  await db.forGym(f.gymId, tx => tx.insert(stripeEvents).values({
+    id, gymId: f.gymId, eventId, type: 'payment_intent.succeeded',
+    payload: { id: eventId, gymId: f.gymId, type: 'payment_intent.succeeded', objectId: 'pi_fixture', objectKind: 'charge' },
+    receivedAt: now, error: 'handler_failed', failedAt: now,
+  }));
+  await seedDispatchAudits(f.gymId, id, Array.from({ length: webhookRecoveryLimit },
+    () => ({ action: webhookDispatchRetried, occurredAt: ahead })));
   await f.queue.enqueue(webhookDispatchJob, { eventId }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: id, maxAttempts: 1 });
   expect(await f.queue.runNext()).toBe(true);
   expect(await f.build().recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 1 });
