@@ -223,6 +223,10 @@ sign-in, and the audit log records each change without the client ID or secret.
 Turning it off asks you to confirm first and is refused while Google is your only
 way to sign in. When `.env` sets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, the
 section says so and offers no form: see [Google sign-in](configuration.md#google-sign-in).
+Google links to an existing login only through a verified email address, and
+without email (SMTP) set up a password login stays unverified. To let such a login
+use Google, set up SMTP and sign in once with an email link; Google links from then on
+(details: [Google sign-in](configuration.md#google-sign-in)).
 
 ## Stripe
 

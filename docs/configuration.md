@@ -228,7 +228,9 @@ links and passwords use: nobody gets a new login through Google. The first Googl
 sign-in joins the login whose email is the Google account's address, and only when
 both addresses are verified: Google's, and the login's own (an email link verifies
 it). A login set up with a password on an install without email has an unverified
-address, so it can't use Google. The app stores no Google tokens. To turn Google
+address, so it can't use Google: the sign-in page says the Google account can't sign in here yet.
+To let it use Google, set up SMTP and sign in once with an email link; Google links
+from then on. The same goes for a password login created before email was set up. The app stores no Google tokens. To turn Google
 sign-in off, use **Turn off Google sign-in** in Settings for a client entered in the
 app (it asks you to confirm first, and is refused while Google is your only way to
 sign in), or remove both variables and restart; people then sign in another way.
