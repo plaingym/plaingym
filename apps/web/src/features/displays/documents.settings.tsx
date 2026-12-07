@@ -14,6 +14,7 @@ import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
+import { useDemoMode } from '../demo/notice.js';
 import { prepareImage } from '../website/images.js';
 import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
@@ -135,9 +136,10 @@ function DocumentForm({ document, onSaved, onClose }: { document: DisplayDocumen
 
 /**
  * The gym's display documents in Settings → Gym displays: text, PDF and image, in order, each with its address and QR
- * code while the display link is on. Staff add, edit, reorder and delete them here.
+ * code (no code on the shared demo) while the display link is on. Staff add, edit, reorder and delete them here.
  */
 export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
+  const showcase = useDemoMode() === 'showcase';
   const [documents, setDocuments] = useState<DisplayDocument[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
@@ -156,7 +158,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
    */
   const reload = useCallback(async () => {
     try { setDocuments(await load()); return true; }
-    catch { setMessage({ error: true, text: text('error'), retry: true }); return false; }
+    catch { setMessage({ error: true, text: text('loadFailed'), retry: true }); return false; }
   }, [load]);
   useEffect(() => {
     let active = true;
@@ -164,7 +166,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
       if (!active) return;
       setDocuments(next);
       if (attempt > 0) focusIfLost(heading.current);
-    }).catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: attempt === 0, retry: true }); })
+    }).catch(() => { if (active) setMessage({ error: true, text: text('loadFailed'), opening: attempt === 0, retry: true }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [load, attempt]);
@@ -204,7 +206,8 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
   return <section className="min-w-0 space-y-3" aria-labelledby="display-documents-title">
     <h3 id="display-documents-title" ref={heading} tabIndex={-1} className="font-semibold">{text('title')}</h3>
     <p>{text('help')}</p>
-    <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>
+    {/* The hint says to scan the PDF's code. */}
+    {!showcase && <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>}
     {!token && <p className="text-sm">{text('linkOff')}</p>}
     <DisplayAlert message={message} onRetry={retry}/>
     {!documents && !message && <p role="status">{text('loading')}</p>}
@@ -225,9 +228,9 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
               <Button variant="outline" disabled={busy || index === documents.length - 1} aria-label={text('moveDown', { title: document.title })} onClick={() => move(index, 1)}>↓</Button>
             </div>
           </div>
-          {token && (qrs.get(document.id)
+          {token && !showcase && qrs.get(document.id)
             ? <img src={qrs.get(document.id)} alt={text('qrAlt', { title: document.title })} className="h-auto w-full max-w-40 bg-white"/>
-            : null)}
+            : null}
         </li>)}
       </ul>
       <Button disabled={busy || full} onClick={() => setEditing('new')}>{text('add')}</Button>

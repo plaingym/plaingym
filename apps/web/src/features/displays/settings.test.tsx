@@ -13,6 +13,8 @@ import { GymDisplaysSettings } from './settings.js';
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
+const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined }));
+vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode }));
 function render(content: ReactNode = <GymDisplaysSettings/>) {
   const services = ({ signInWithPassword: async () => {}, requestMagicLink: async () => {}, signOut: async () => {}, loadBootstrap: async () => ({
     gym: { id: 'gym', name: 'Gym', timezone: 'America/Los_Angeles', currency: 'USD', enabledModules: [] },
@@ -29,7 +31,7 @@ const first = 'A'.repeat(43), second = 'B'.repeat(42) + '_';
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
 const state = (token: string | null, revision: number) => ({ data: { link: token ? { token, createdAt: '2026-12-02T18:00:00Z' } : null, revision } });
 const link = (token: string) => window.location.origin + '/display/' + token;
-beforeEach(() => { client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
+beforeEach(() => { demo.mode = undefined; client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('a settings link above Gym displays', () => {
@@ -51,7 +53,7 @@ describe('a settings link above Gym displays', () => {
       expect(document.activeElement?.id).toBe('linked');
       scrolled.length = 0;
       await act(async () => { fail(); await vi.advanceTimersByTimeAsync(100); });
-      expect(screen.getByRole('alert').textContent).toContain('The request failed');
+      expect(screen.getByRole('alert').textContent).toContain('could not be loaded.');
       expect(document.activeElement?.id).toBe('linked');
       expect(scrolled).toEqual([]);
     } finally { HTMLElement.prototype.scrollIntoView = original; }
@@ -70,6 +72,25 @@ describe('settings sections for gym displays and timers', () => {
     expect(visible('coach')).not.toContain('settingsSections.displays.link');
     expect(visible('front_desk')).not.toContain('settingsSections.timers.settings');
     expect(visible('front_desk')).not.toContain('settingsSections.displays.link');
+  });
+});
+
+describe('the QR codes in a demo', () => {
+  it.each(['showcase', 'sandbox'] as const)('are offered only on a private copy; the links stay (%s)', async (mode) => {
+    demo.mode = mode;
+    const creed = { id: '01936f3e-0000-7000-8000-000000000001', title: 'Our creed', kind: 'text', body: 'Show up.', file: null, position: 0, revision: 1,
+      createdAt: '2026-12-02T18:00:00.000Z' };
+    client.GET.mockImplementation(async (path: string) => reply(200, path === '/api/displays/link' ? state(first, 1)
+      : path === '/api/displays/leaderboard' ? { data: { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 1 } } : { data: [creed] }));
+    render();
+    for (const address of [link(first), link(first) + '/leaderboard', link(first) + '/documents/' + creed.id]) {
+      expect((await screen.findByText(address)).tagName).toBe('CODE');
+    }
+    for (const name of ['Open display', 'Open leaderboard', 'Open']) expect(screen.getByRole('link', { name })).toBeDefined();
+    const codes = mode === 'sandbox' ? ['QR code of the display link', 'QR code of the leaderboard page', 'QR code of Our creed'] : [];
+    expect(screen.queryAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(codes);
+    // Nothing on the showcase tells of a code that isn't there.
+    expect(screen.queryAllByText(/QR code/)).toHaveLength(mode === 'sandbox' ? 1 : 0);
   });
 });
 
@@ -221,7 +242,7 @@ describe('the display link', () => {
   it('shows a safe error when the link cannot load', async () => {
     client.GET.mockRejectedValue(new Error('private details'));
     render();
-    expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
+    expect((await screen.findByRole('alert')).textContent).toBe('The display link could not be loaded.Try again');
     expect(document.body.textContent).not.toContain('private details');
   });
 });

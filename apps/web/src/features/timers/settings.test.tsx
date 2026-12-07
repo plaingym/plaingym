@@ -9,6 +9,8 @@ import { formatClock, formatMinutes, parseClock, sampleClock } from './clock.js'
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
+const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined }));
+vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode }));
 
 const key = 'k'.repeat(22), start = Date.parse('2026-12-02T18:00:00Z');
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status, headers: new Headers() }, data, error: status >= 300 ? data : undefined });
@@ -44,6 +46,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(start);
   server = [timer()];
+  demo.mode = undefined;
   for (const mock of Object.values(client)) mock.mockReset();
   client.GET.mockImplementation(reads);
 });
@@ -82,6 +85,13 @@ describe('the timers list', () => {
     expect(within(card).getByText('Ready')).toBeDefined();
     expect(within(card).getByRole('link', { name: 'Open timer' }).getAttribute('href')).toBe(window.location.origin + '/timer/' + key);
   });
+  it.each(['showcase', 'sandbox'] as const)('offers a timer\'s QR code in a demo only on a private copy; the link stays (%s)', async (mode) => {
+    demo.mode = mode;
+    await show();
+    expect(screen.getByText(window.location.origin + '/timer/' + key)).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Open timer' })).toBeDefined();
+    expect(screen.queryAllByRole('img')).toHaveLength(mode === 'sandbox' ? 1 : 0);
+  });
   it('says so when there are none, and when they cannot be loaded', async () => {
     server = [];
     await show();
@@ -108,6 +118,64 @@ describe('the timers list', () => {
     await clock(1_000);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('region', { name: 'Interval rounds' })).toBeDefined();
+  });
+  describe('a conflict while a refused read has to wait', () => {
+    const conflict = reply(409, { error: { code: 'conflict' } });
+    /** Shows the timers, then has the next read refused for a minute. */
+    async function waiting() {
+      const user = setup(); await show();
+      client.GET.mockResolvedValueOnce({ ...reply(429, { error: { code: 'rate_limited' } }),
+        response: { ok: false, status: 429, headers: new Headers({ 'Retry-After': '60' }) } });
+      await clock(1_000);
+      for (const method of [client.POST, client.PUT, client.DELETE]) method.mockResolvedValue(conflict);
+      return { user, reads: client.GET.mock.calls.length };
+    }
+    const button = (name: string) => screen.getByRole('button', { name });
+    const inDialog = (name: string) => within(screen.getByRole('dialog')).getByRole('button', { name });
+    it.each<[string, (user: ReturnType<typeof setup>) => Promise<void>]>([
+      ['a run action', async (user) => { await user.click(button('Start')); }],
+      ['a delete', async (user) => { await user.click(button('Delete')); await user.click(inDialog('Delete timer')); }],
+      ['a new public address', async (user) => { await user.click(button('New public address')); await user.click(inDialog('Make a new link')); }],
+      ['a save', async (user) => { await user.click(button('Edit')); await user.click(inDialog('Save')); }],
+    ])('does not say the timer was reloaded after %s, and reads only once the wait ends', async (_name, act) => {
+      const { user, reads: before } = await waiting();
+      await act(user);
+      await screen.findByText(/changed somewhere else, and what you see may be out of date/);
+      expect(screen.queryByText(/reloaded/)).toBeNull();
+      await clock(58_000);
+      expect(client.GET).toHaveBeenCalledTimes(before);
+      await clock(2_000);
+      expect(client.GET.mock.calls.length).toBeGreaterThan(before);
+    });
+    it('says the timer was reloaded again once reads are answered', async () => {
+      const { user } = await waiting();
+      await user.click(button('Start'));
+      await screen.findByText(/may be out of date/);
+      await clock(60_000);
+      await user.click(button('Start'));
+      expect(await screen.findByText(/has been reloaded/)).toBeDefined();
+      expect(screen.queryByText(/may be out of date/)).toBeNull();
+    });
+  });
+  it.each([['a run action', 'Start'], ['a save', 'Save']])('tells of a conflict after %s once its own read answers, not an earlier one\'s', async (_name, press) => {
+    const user = setup(); await show();
+    if (press === 'Save') await user.click(screen.getByRole('button', { name: 'Edit' }));
+    for (const method of [client.POST, client.PUT]) method.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
+    const answers: ((status: number) => void)[] = [];
+    client.GET.mockImplementation(() => new Promise((resolve) => { answers.push((status) => resolve(reply(status, listed(server)))); }));
+    const again = async () => { await user.click(screen.getByRole('button', { name: press })); await settle(); };
+    await again();
+    expect(answers).toHaveLength(1);
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    // The second press conflicts too, then the first one's read fails and the second one's is answered.
+    await again();
+    await act(async () => { answers[0]!(500); });
+    await settle();
+    expect(answers).toHaveLength(2);
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    await act(async () => { answers[1]!(200); });
+    expect(await screen.findByText(/changed somewhere else.*has been reloaded/)).toBeDefined();
+    expect(screen.queryByText(/what you see may be out of date/)).toBeNull();
   });
   it('turns the add button off at 50 timers', async () => {
     server = Array.from({ length: 50 }, (_, index) => timer({ id: `0198a2b1-0000-7000-8000-${String(index).padStart(12, '0')}`, name: `Timer ${index}`, publicKey: String(index).padStart(22, 'k') }));

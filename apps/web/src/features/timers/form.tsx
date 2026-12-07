@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoundTimerRequestSchema, roundTimerResponseSchema, type CreateRoundTimerRequest, type RoundTimer } from '@plaingym/shared/contracts';
 import { api, reasonsIn } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
@@ -40,8 +40,8 @@ export interface TimerFormProps {
   /** The timer being edited, or none for a new one. */
   readonly timer?: RoundTimer | undefined;
   readonly onSaved: (timer: RoundTimer) => void;
-  /** The timer changed elsewhere while this form was open: read the timers again. */
-  readonly onStale: () => void;
+  /** The timer changed elsewhere while this form was open: read the timers again. Answers whether they were. */
+  readonly onStale: () => Promise<boolean>;
   readonly onClose: () => void;
   /** A new timer's choice of ready-made settings, shown above the fields: `fill` puts them in the form, still unsaved. */
   readonly presets?: ((fill: (settings: CreateRoundTimerRequest) => void) => ReactNode) | undefined;
@@ -55,12 +55,15 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
   const [values, setValues] = useState(() => initial(timer));
   const [bad, setBad] = useState<Field[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'conflict' | 'limit' | 'error' | null>(null);
+  const [error, setError] = useState<'saveConflict' | 'saveConflictNotReloaded' | 'limit' | 'saveError' | null>(null);
+  /** Counts the saves, so a read asked for by an earlier one says nothing about a later one. */
+  const latest = useRef(0);
   const set = (field: Field) => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
   // A pick replaces the fields, so their marks go; a refused save stays told until the next one, as when typing.
   const fill = (settings: CreateRoundTimerRequest) => { setValues(valuesOf(settings)); setBad([]); };
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const turn = ++latest.current;
     const { settings, bad: invalid } = settingsOf(values);
     setBad(invalid); setError(null);
     if (!settings) return;
@@ -71,15 +74,15 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
         : await api.POST('/api/timers', { body: settings });
       if (result.response.ok) { onSaved(parseResponse(roundTimerResponseSchema, result.data).data); return; }
       if (result.response.status === 409) {
-        const limit = !timer && reasonsIn(result.error).includes('timer_limit');
-        setError(limit ? 'limit' : 'conflict');
-        if (!limit) onStale();
+        if (!timer && reasonsIn(result.error).includes('timer_limit')) { setError('limit'); return; }
+        // The message waits for the read, which it tells of; the form doesn't, and a later save drops it.
+        void onStale().then((reloaded) => { if (turn === latest.current) setError(reloaded ? 'saveConflict' : 'saveConflictNotReloaded'); });
         return;
       }
       // The shared demo refuses every write; its notice opens from the refusal itself.
       if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) { onClose(); return; }
       throw new Error();
-    } catch { setError('error'); }
+    } catch { setError('saveError'); }
     finally { setBusy(false); }
   }
   const field = (name: Field, label: string, props: { inputMode?: 'numeric' | 'text'; hint?: string; placeholder?: string } = {}) => <div className="space-y-1">
@@ -92,7 +95,7 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
   return <Dialog title={text(timer ? 'editTitle' : 'newTitle')} closeLabel={text('close')} onClose={onClose} dismissible={!busy}>
     <form className="space-y-3" onSubmit={(event) => void submit(event)} noValidate>
       {!timer && presets?.(fill)}
-      {error && <Alert variant="error" focusOnReveal>{text(error === 'conflict' ? 'saveConflict' : error === 'limit' ? 'limit' : 'saveError')}</Alert>}
+      {error && <Alert variant="error" focusOnReveal>{text(error)}</Alert>}
       {timer && <Alert>{text('editResets')}</Alert>}
       {field('name', text('fieldName'), { inputMode: 'text' })}
       {field('rounds', text('fieldRounds'), { hint: text('hintRounds') })}

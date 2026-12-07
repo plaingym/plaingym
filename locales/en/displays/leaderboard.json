@@ -68,6 +68,7 @@
   "saved": "Leaderboard settings saved.",
   "conflict": "The display settings were changed somewhere else. They have been reloaded.",
   "error": "The request failed. Try again.",
+  "loadFailed": "The leaderboard settings could not be loaded.",
   "loading": "Loading the leaderboard settings…",
   "linkOff": "Create the display link above to show the leaderboard on a screen.",
   "pageTitle": "Leaderboard page",

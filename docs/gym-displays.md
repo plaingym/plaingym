@@ -22,6 +22,9 @@ characters). A gym has at most one. In **Settings → Gym displays**:
   `changeTimerAddresses: true` on `POST /api/displays/link`; left out, no timer changes.
 * **Turn off** (after a confirmation) removes the link. Every display page is then not found.
 
+The shared demo's settings show the display, leaderboard, document and timer addresses without QR codes, as they stop
+working when the shared demo is replaced.
+
 ### Screens on an old link
 
 Wrong display link tokens count per gym and public address, and from the 11th in a minute every display page
@@ -239,7 +242,9 @@ Each read carries the server's time, and the panel counts from it as a timer scr
 timer's screens agree even when the browser's clock is off.
 These reads have their own limit of 720 a minute for each public address, room for ten open **Settings → Timers**
 screens on the same network, and don't count toward the app's general request limit. Past that limit, a screen keeps
-what it shows and waits as long as the answer's `Retry-After` says before it reads again.
+what it shows and waits as long as the answer's `Retry-After` says before it reads again. A change refused because the
+timer changed somewhere else reloads the timers; when they can't be read just then (during that wait, say), the message
+says that what you see may be out of date.
 The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
 settings resets its run to idle on every screen.
 

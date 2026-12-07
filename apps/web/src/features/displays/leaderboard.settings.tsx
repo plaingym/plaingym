@@ -8,6 +8,7 @@ import { qrDataUrl } from '../../lib/qr.js';
 import { parseResponse } from '../../lib/response.js';
 import { Button } from '../../components/ui/button.js';
 import { Label } from '../../components/ui/label.js';
+import { useDemoMode } from '../demo/notice.js';
 import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
@@ -21,7 +22,8 @@ const sameDraft = (a: Draft, b: Draft) =>
 /**
  * The leaderboard's settings in Gym displays: on or off, whether members under 18 show, with the hint on how a member
  * without a birth date counts, whether member photos show, with the hint on whose photo shows, and the board's style.
- * While the leaderboard is on and the display link exists, it shows the page's URL and QR code.
+ * While the leaderboard is on and the display link exists, it shows the page's URL and QR code (no code on the shared
+ * demo).
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
@@ -29,6 +31,7 @@ const sameDraft = (a: Draft, b: Draft) =>
  * only if what was saved didn't change.
  */
 export function LeaderboardDisplaySettings({ token, revision, onRevision }: DisplayPanelProps) {
+  const showcase = useDemoMode() === 'showcase';
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false, style: defaultLeaderboardStyle, showPhotos: true });
   const [busy, setBusy] = useState(true);
@@ -66,7 +69,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
       if (!active) return;
       const first = shown.current === null, own = asked.current;
       asked.current = false;
-      setMessage({ error: true, text: text('error'), opening: first && !own, retry: true });
+      setMessage({ error: true, text: text('loadFailed'), opening: first && !own, retry: true });
       if (first) setBusy(false);
     });
     return () => { active = false; };
@@ -146,7 +149,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
       {saved.enabled && !token && <p>{text('linkOff')}</p>}
       {url && <div className="space-y-2">
         <h4 className="font-semibold">{text('pageTitle')}</h4>
-        {qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-48 bg-white"/> : <p role="status">{text('qrFailed')}</p>}
+        {!showcase && (qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-48 bg-white"/> : <p role="status">{text('qrFailed')}</p>)}
         <code className="block break-all select-all">{url}</code>
         <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
       </div>}

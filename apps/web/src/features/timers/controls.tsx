@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { roundTimerResponseSchema, type RoundTimer, type TimerRunAction } from '@plaingym/shared/contracts';
 import { timerElapsedMs, timerPhaseAt, type TimerRunState } from '@plaingym/shared/timer-phase';
 import { api, reasonsIn } from '../../lib/api.js';
@@ -29,8 +29,8 @@ export interface TimerControlsProps {
   readonly clockOffset: number;
   /** The timer as the server answered a run action. */
   readonly onChanged: (timer: RoundTimer) => void;
-  /** The run moved on elsewhere: read the timers again. */
-  readonly onStale: () => void;
+  /** The run moved on elsewhere: read the timers again. Answers whether they were, as a read can be refused or have to wait. */
+  readonly onStale: () => Promise<boolean>;
 }
 
 /**
@@ -42,7 +42,9 @@ export function TimerControls({ timer, clockOffset, onChanged, onStale }: TimerC
   const [now, setNow] = useState(() => Date.now());
   const [local, setLocal] = useState<TimerRunState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'runConflict' | 'runNotReady' | 'runError' | null>(null);
+  const [error, setError] = useState<'runConflict' | 'conflictNotReloaded' | 'runNotReady' | 'runError' | null>(null);
+  /** Counts the presses, so a read asked for by an earlier one says nothing about a later one. */
+  const latest = useRef(0);
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(interval);
@@ -51,6 +53,7 @@ export function TimerControls({ timer, clockOffset, onChanged, onStale }: TimerC
   const phase = timerPhaseAt(timer, run, now + (local ? 0 : clockOffset));
   const finished = phase.phase === 'finished';
   async function act(action: TimerRunAction) {
+    const turn = ++latest.current;
     setError(null);
     if (local) { setLocal(localRun(timer, local, action, Date.now())); return; }
     setBusy(true);
@@ -63,8 +66,10 @@ export function TimerControls({ timer, clockOffset, onChanged, onStale }: TimerC
       }
       if (result.response.status === 409) {
         // `run_state` is the server not yet counting the run as this screen does, such as a Start just before the end.
-        setError(reasonsIn(result.error).includes('run_state') ? 'runNotReady' : 'runConflict');
-        onStale();
+        const notReady = reasonsIn(result.error).includes('run_state');
+        if (notReady) setError('runNotReady');
+        // The message of a conflict waits for the read, which it tells of; the buttons don't, and a later press drops it.
+        void onStale().then((reloaded) => { if (!notReady && turn === latest.current) setError(reloaded ? 'runConflict' : 'conflictNotReloaded'); });
         return;
       }
       throw new Error();

@@ -3,7 +3,8 @@
 /**
  * A message of Gym displays or one of its panels. `opening` marks the failure of the read a panel makes as it appears:
  * nobody asked for it, so it is announced but leaves focus and the page where they are. Other errors take focus.
- * `retry` marks a failed read that the message offers to repeat.
+ * `retry` marks a failed read that the message offers to repeat; its text (`loadFailed`) tells only of the read, as the
+ * change before it may have been saved, and leaves "Try again" to the button.
  */
 export interface DisplayMessage { readonly error: boolean; readonly text: string; readonly opening?: boolean; readonly retry?: boolean }
 

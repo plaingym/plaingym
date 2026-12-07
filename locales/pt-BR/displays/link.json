@@ -28,6 +28,7 @@
   "removed": "Link de exibição desativado.",
   "conflict": "O link de exibição foi alterado em outro lugar. Ele foi recarregado.",
   "error": "A solicitação falhou. Tente de novo.",
+  "loadFailed": "Não foi possível carregar o link de exibição.",
   "loading": "Carregando o link de exibição…",
   "hubTitle": "Tela da academia",
   "hubEmpty": "Nada para mostrar ainda",

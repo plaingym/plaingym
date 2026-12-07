@@ -145,6 +145,9 @@ test('the showcase timer runs only on the screen that starts it, and says so', a
   await page.getByRole('button', { name: 'Sign in as owner', exact: true }).click();
   await page.waitForURL(showcase + '/admin');
   const panel = await timerPanel(page, showcase);
+  // As on the start page, the showcase offers no code of an address that stops working when it is replaced.
+  await expect(panel.getByRole('link', { name: 'Open timer', exact: true })).toBeVisible();
+  await expect(panel.getByRole('img')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Start', exact: true }).click();
   // Every refused write offers a private copy; the countdown runs behind the offer.
   const offer = page.getByRole('dialog', { name: 'Shared demo', exact: true });

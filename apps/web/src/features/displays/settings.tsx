@@ -10,6 +10,7 @@ import { parseResponse } from '../../lib/response.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { CheckboxField } from '../../components/ui/select.js';
+import { useDemoMode } from '../demo/notice.js';
 import { DocumentsDisplaySettings } from './documents.settings.js';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
 import { DisplayAlert, focusIfLost } from './message.js';
@@ -21,9 +22,11 @@ type Change = 'create' | 'regenerate' | 'off';
 /**
  * Settings → Gym displays: the display link with its URL and QR code, Regenerate (after a confirm, as every screen's
  * old link stops) and Turn off, then the leaderboard and documents panels. When the gym has timers, the Regenerate
- * confirm can also change their public addresses; the box starts unticked each time.
+ * confirm can also change their public addresses; the box starts unticked each time. The shared demo shows no QR
+ * codes here or in the panels: its addresses stop working when its gym is replaced.
  */
 export function GymDisplaysSettings() {
+  const showcase = useDemoMode() === 'showcase';
   const { instantLabel } = useGymTime();
   const [state, setState] = useState<DisplayLinkState | null>(null);
   const [busy, setBusy] = useState(true);
@@ -46,7 +49,7 @@ export function GymDisplaysSettings() {
       if (!active) return;
       setState(next);
       if (attempt > 0) focusIfLost(heading.current);
-    }).catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: attempt === 0, retry: true }); })
+    }).catch(() => { if (active) setMessage({ error: true, text: text('loadFailed'), opening: attempt === 0, retry: true }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [load, attempt]);
@@ -110,7 +113,7 @@ export function GymDisplaysSettings() {
         <Button disabled={busy} onClick={() => void change('create')}>{text('create')}</Button>
       </>}
       {state.link && <>
-        {qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-64 bg-white"/> : <p role="status">{text('qrFailed')}</p>}
+        {!showcase && (qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-64 bg-white"/> : <p role="status">{text('qrFailed')}</p>)}
         <code className="block break-all select-all">{url}</code>
         <p className="text-sm text-muted-foreground">{text('since', { date: instantLabel(state.link.createdAt) })}</p>
         <div className="flex flex-wrap gap-2">

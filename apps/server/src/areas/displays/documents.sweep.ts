@@ -3,6 +3,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { displayDocuments, forGym } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
+import { logError } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import { documentFilePrefix, documentFileSweepAge, type DisplayDocumentUploads } from './documents.js';
 
@@ -35,12 +36,14 @@ export function createDocumentFileSweep(options: DocumentFileSweepOptions = {}) 
       if (!old.length) return 0;
       const named = new Set((await scope(gymId, (tx) => tx.select({ key: displayDocuments.fileKey }).from(displayDocuments)
         .where(and(eq(displayDocuments.gymId, gymId), isNotNull(displayDocuments.fileKey))))).map((row) => row.key));
-      let marked = 0;
+      let marked = 0, failure: unknown;
       for (const info of old) {
         if (named.has(info.key)) continue;
-        await uploads.markDeleted(info.key);
-        marked++;
+        // One failed mark doesn't stop the others; the next run tries it again.
+        try { await uploads.markDeleted(info.key); marked++; }
+        catch (error) { failure ??= error; logError('displays.document.mark_failed', { gymId }, error); }
       }
+      if (failure) throw failure;
       return marked;
     },
   };

@@ -29,7 +29,9 @@ another app process, from its first refused wrong token on; the limit in `docs/s
 token is never logged, audited or put in an error.
 
 `hub.routes.ts` serves the hub, `GET /display/{token}`: the gym's name and the tiles of every provider in
-`routes.ts`'s `tileProviders`, in their `order`, or "Nothing to show yet". `hub.page.ts` holds the page and
+`routes.ts`'s `tileProviders`, in their `order`, or "Nothing to show yet". Once every tile is read it checks the token
+again and answers 404 if the link has changed, so a request on the old link that overlaps a Regenerate never gets the
+timers' new keys. `hub.page.ts` holds the page and
 `displayLayout`, the shared shell of every display page (strict CSP from `displayPageDirectives`, the public
 stylesheet, the source code link).
 
@@ -123,7 +125,8 @@ commits (`releaseFiles`). The service needs the gym's file storage, passed once 
 clock given to `configureDisplayDocuments`): it lists `<gymId>/displays/documents/`, and marks deleted each file
 older than `documentFileSweepAge` (24 hours) that no document names, so such a file goes within two days. The hour
 between the two ages is why it can read the names without the lock: no transaction naming a file can last that long.
-Marking twice changes nothing.
+Marking twice changes nothing. A file storage won't mark is logged (`displays.document.mark_failed`) and the others are
+still marked; the run then fails with the first error.
 
 `documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
 up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, which answers

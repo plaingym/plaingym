@@ -186,7 +186,7 @@ describe('the documents panel', () => {
   it('announces a list that cannot load and leaves focus where it is', async () => {
     client.GET.mockResolvedValue(reply(500));
     panel();
-    expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
+    expect((await screen.findByRole('alert')).textContent).toBe('The documents could not be loaded.Try again');
     expect(document.activeElement).toBe(document.body);
   });
   it('offers Try again for a list that cannot load, by keyboard, and moves focus to a failure of that', async () => {
@@ -217,7 +217,7 @@ describe('the documents panel', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the document' }));
     await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
     await waitFor(() => expect((screen.getAllByRole('button', { name: 'Edit' })[0] as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByRole('alert').textContent).toContain('The request failed');
+    expect(screen.getByRole('alert').textContent).toBe('The documents could not be loaded.Try again');
     expect(screen.queryByText(claim)).toBeNull();
   });
   it('offers Try again after a change whose reread fails, which reads the list and sends nothing again', async () => {
@@ -246,7 +246,7 @@ describe('the documents panel', () => {
     const user = userEvent.setup(); panel();
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
+    expect((await screen.findByRole('alert')).textContent).toBe('The documents could not be loaded.Try again');
     expect(client.GET).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(claim)).toBeNull();
   });

@@ -28,6 +28,7 @@
   "removed": "Display link turned off.",
   "conflict": "The display link was changed somewhere else. It has been reloaded.",
   "error": "The request failed. Try again.",
+  "loadFailed": "The display link could not be loaded.",
   "loading": "Loading the display link…",
   "hubTitle": "Gym display",
   "hubEmpty": "Nothing to show yet",

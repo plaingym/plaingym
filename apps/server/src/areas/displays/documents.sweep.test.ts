@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
+import { setLogSink } from '../../core/log.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { createDisplayDocumentService, documentFilePrefix, documentFileSweepAge } from './documents.js';
 import { createDocumentFileSweep, createDocumentFileSweepJobs, DOCUMENT_FILE_SWEEP_JOB } from './documents.sweep.js';
@@ -46,6 +47,25 @@ describe('the document file sweep', () => {
     expect(theirs.key.startsWith(documentFilePrefix(b.gymId))).toBe(true);
     // A repeated run finds nothing more to do.
     expect(await sweeper.sweep(a.gymId)).toBe(0);
+  });
+  it('marks the other files when marks fail, throws the first error, and marks those on the next run', async () => {
+    const g = await gym(), uploads = store(g.gymId);
+    const files = [await service.uploadFile(g.context, jpeg()), await service.uploadFile(g.context, jpeg()), await service.uploadFile(g.context, jpeg())];
+    const named = await service.uploadFile(g.context, jpeg());
+    await service.create(g.context, { kind: 'image', title: 'Poster', file: { key: named.key, hash: named.hash } });
+    clock.set(new Date(clock.now().getTime() + documentFileSweepAge));
+    const unnamed = (await uploads.list(documentFilePrefix(g.gymId))).map((info) => info.key).filter((key) => key !== named.key);
+    expect([...unnamed].sort()).toEqual(files.map((file) => file.key).sort());
+    const refused = unnamed.slice(0, 2), mark = vi.spyOn(uploads, 'markDeleted');
+    for (const key of refused) mark.mockRejectedValueOnce(new Error('refused ' + key));
+    const lines: string[] = [], previous = setLogSink((line) => { lines.push(line); });
+    try { await expect(sweeper.sweep(g.gymId)).rejects.toThrow('refused ' + refused[0]); }
+    finally { setLogSink(previous); mark.mockRestore(); }
+    expect(lines.filter((line) => line.includes('displays.document.mark_failed'))).toHaveLength(2);
+    expect(await Promise.all(unnamed.map((key) => deleted(g.gymId, key)))).toEqual([false, false, true]);
+    expect(await sweeper.sweep(g.gymId)).toBe(2);
+    expect(await Promise.all(unnamed.map((key) => deleted(g.gymId, key)))).toEqual([true, true, true]);
+    expect(await deleted(g.gymId, named.key)).toBe(false);
   });
   it('does nothing without file storage', async () => {
     const g = await gym();

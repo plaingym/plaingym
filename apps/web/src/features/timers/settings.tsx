@@ -12,6 +12,7 @@ import { Button, nameWrapClass, nameWrapMarker } from '../../components/ui/butto
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
+import { useDemoMode } from '../demo/notice.js';
 import { formatClock, sampleClock, type ClockSample } from './clock.js';
 import { TimerControls } from './controls.js';
 import { TimerForm } from './form.js';
@@ -36,17 +37,18 @@ export function TimersSettings() {
   const [deleting, setDeleting] = useState<RoundTimer | null>(null);
   const [moving, setMoving] = useState<RoundTimer | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
-  const reading = useRef<Promise<void> | null>(null);
+  const reading = useRef<Promise<boolean> | null>(null);
   /** Counts this screen's own changes: a list asked for before one would undo it on screen. */
   const writes = useRef(0);
   /** The server's time from recent reads, which corrects this browser's clock as a timer screen does. */
   const samples = useRef<readonly ClockSample[]>([]);
   /** The wait a refused read was told to keep (429 with `Retry-After`): when it began and how long it lasts. */
   const pause = useRef({ from: 0, ms: 0 });
+  /** Whether the timers were read and shown: false for a read that was skipped, refused, failed or out of date. */
   const load = useCallback(async () => {
     const waited = Date.now() - pause.current.from;
     // A clock set back since the refusal ends the wait rather than stretching it.
-    if (waited >= 0 && waited < pause.current.ms) return;
+    if (waited >= 0 && waited < pause.current.ms) return false;
     const asked = writes.current;
     try {
       const sentAt = Date.now();
@@ -55,22 +57,26 @@ export function TimersSettings() {
       // Too many reads from this address is no failure: keep what is shown and ask again once the wait is over.
       if (result.response.status === 429) {
         pause.current = { from: receivedAt, ms: Math.max(1, Number(result.response.headers.get('Retry-After')) || 5) * 1000 };
-        return;
+        return false;
       }
       if (!result.response.ok) throw new Error();
       const { data: next, serverTime } = parseResponse(roundTimerListResponseSchema, result.data);
       const sampled = sampleClock(samples.current, serverTime, sentAt, receivedAt);
       samples.current = sampled.samples;
       setOffset(sampled.offset);
-      if (asked !== writes.current) return;
+      if (asked !== writes.current) return false;
       setTimers((current) => next.map((timer) => { const held = current?.find((entry) => entry.id === timer.id); return held ? newer(held, timer) : timer; }));
       setFailed(false);
-    } catch { setFailed(true); }
+      return true;
+    } catch { setFailed(true); return false; }
   }, []);
   /** Reads the timers, sharing a read already on its way. */
   const read = useCallback(() => reading.current ??= load().finally(() => { reading.current = null; }), [load]);
-  /** A read asked for after this call: one already on its way may have left before the change. */
-  const reread = useCallback(async () => { await reading.current; await read(); }, [read]);
+  /**
+   * A read asked for after this call: one already on its way may have left before the change. Answers as `load` does,
+   * so a conflict says the timer was reloaded only when it was.
+   */
+  const reread = useCallback(async () => { await reading.current; return read(); }, [read]);
   useEffect(() => {
     void read();
     const interval = setInterval(() => { if (document.visibilityState !== 'hidden') void read(); }, pollMs);
@@ -85,7 +91,7 @@ export function TimersSettings() {
     setDeleting(null); setMessage(null);
     try {
       const result = await api.DELETE('/api/timers/{id}', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
-      if (result.response.status === 409) { await reread(); setMessage({ error: true, text: text('deleteConflict') }); return; }
+      if (result.response.status === 409) { setMessage({ error: true, text: text(await reread() ? 'deleteConflict' : 'conflictNotReloaded') }); return; }
       if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
       if (!result.response.ok) throw new Error();
       writes.current++;
@@ -98,7 +104,7 @@ export function TimersSettings() {
     setMoving(null); setMessage(null);
     try {
       const result = await api.POST('/api/timers/{id}/public-key', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
-      if (result.response.status === 409) { await reread(); setMessage({ error: true, text: text('newAddressConflict') }); return; }
+      if (result.response.status === 409) { setMessage({ error: true, text: text(await reread() ? 'newAddressConflict' : 'conflictNotReloaded') }); return; }
       if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
       if (!result.response.ok) throw new Error();
       replace(parseResponse(roundTimerResponseSchema, result.data).data);
@@ -117,9 +123,9 @@ export function TimersSettings() {
       {full && <p className="text-sm text-muted-foreground">{text('limit')}</p>}
     </div>}
     {timers?.length === 0 && <p>{text('empty')}</p>}
-    {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={() => void reread()}
+    {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={reread}
       onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} onNewAddress={() => setMoving(timer)} />)}
-    {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={() => void reread()}
+    {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={reread}
       onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }}
       presets={(fill) => <PresetPicker onPick={fill} />} />}
     {deleting && <Dialog title={text('deleteTitle')} closeLabel={text('close')} onClose={() => setDeleting(null)}>
@@ -192,12 +198,13 @@ interface CardProps {
   readonly timer: RoundTimer;
   readonly clockOffset: number;
   readonly onChanged: (timer: RoundTimer) => void;
-  readonly onStale: () => void;
+  readonly onStale: () => Promise<boolean>;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onNewAddress: () => void;
 }
 function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, onNewAddress }: CardProps) {
+  const showcase = useDemoMode() === 'showcase';
   const url = window.location.origin + timerPath(timer.publicKey);
   const qr = useMemo(() => { try { return qrDataUrl(url); } catch { return ''; } }, [url]);
   const [copied, setCopied] = useState(false);
@@ -224,7 +231,8 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, o
     <div className="space-y-2">
       <p className="text-sm font-medium">{text('publicLink')}</p>
       <code className="block break-all select-all text-sm">{url}</code>
-      {qr && <img src={qr} alt={text('qrAlt', { name: timer.name })} className="h-auto w-full max-w-40 bg-white"/>}
+      {/* The shared demo's links stop working when its gym is replaced, so it offers no code to scan. */}
+      {qr && !showcase && <img src={qr} alt={text('qrAlt', { name: timer.name })} className="h-auto w-full max-w-40 bg-white"/>}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
         <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>

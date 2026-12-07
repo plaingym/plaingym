@@ -152,7 +152,7 @@ describe('the leaderboard settings panel', () => {
   it('shows an error when the settings cannot load, leaving focus where it is', async () => {
     client.GET.mockResolvedValue(reply(500));
     render(<LeaderboardDisplaySettings token={token} revision={0} onRevision={() => {}}/>);
-    expect((await screen.findByRole('alert')).textContent).toContain('The request failed. Try again.');
+    expect((await screen.findByRole('alert')).textContent).toBe('The leaderboard settings could not be loaded.Try again');
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(document.activeElement).toBe(document.body);
   });

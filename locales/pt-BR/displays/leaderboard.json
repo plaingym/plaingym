@@ -68,6 +68,7 @@
   "saved": "Configurações do ranking salvas.",
   "conflict": "As configurações de exibição foram alteradas em outro lugar. Elas foram recarregadas.",
   "error": "A solicitação falhou. Tente de novo.",
+  "loadFailed": "Não foi possível carregar as configurações do ranking.",
   "loading": "Carregando as configurações do ranking…",
   "linkOff": "Crie o link de exibição acima para mostrar o ranking em uma tela.",
   "pageTitle": "Página do ranking",

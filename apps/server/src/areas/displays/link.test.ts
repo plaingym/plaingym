@@ -14,9 +14,10 @@ import { setLogSink } from '../../core/log.js';
 import { TestClock } from '../../core/clock.js';
 import type { SharedRateLimitStore } from '../../core/rate-limit.js';
 import { authorize } from '../staff/auth.permissions.js';
+import { createTimerScreens } from '../timers/screen.js';
 import { createTimerScreenRoutes } from '../timers/screen.routes.js';
 import { createTimerService, newTimerKey } from '../timers/service.js';
-import { createDisplayTimerRoutes } from './timers.routes.js';
+import { createDisplayTimerRoutes, createTimerTiles } from './timers.routes.js';
 import { createHubRoutes } from './hub.routes.js';
 import { createDisplayLinkRoutes } from './link.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware, displayLinkFailureKey } from './link.js';
@@ -307,6 +308,27 @@ describe('regenerating with the timers\' addresses', () => {
     expect(rows.filter((row) => row.action === 'timer.public_key_changed').map((row) => row.actorUserId)).toEqual([g.user.id, g.user.id]);
     const secrets = [token, fresh, ...before.map((timer) => timer.publicKey), ...after.map((timer) => timer.publicKey)];
     for (const text of [JSON.stringify(rows), ...logs]) for (const secret of secrets) expect(text).not.toContain(secret);
+  });
+  it('never answers the old link\'s hub with the new keys when the change lands while a tile is read', async () => {
+    const { g, token, revision, before } = await withTimers(), real = createTimerTiles(createTimerScreens({ scope: db.forGym, clock }));
+    let changed = false;
+    const during: DisplayTileProvider = { ...real, async tiles(tileContext) {
+      if (!changed) { changed = true; await service.create(context(g), { revision, changeTimerAddresses: true }); }
+      return real.tiles(tileContext);
+    } };
+    const app = server(g, { kind: 'anonymous' }, { providers: [during] });
+    const response = await hub(app, token), body = await response.text();
+    expect(changed).toBe(true);
+    expect(response.status).toBe(404);
+    const after = await timers.list(g.gymId), fresh = (await service.read(g.gymId)).link!.token;
+    for (const [index, timer] of after.entries()) {
+      expect(timer.publicKey).not.toBe(before[index]!.publicKey);
+      expect(body).not.toContain(timer.publicKey);
+    }
+    // The new link's hub shows them.
+    const page = await hub(app, fresh), html = await page.text();
+    expect(page.status).toBe(200);
+    for (const timer of after) expect(html).toContain(timer.publicKey);
   });
   it.each([['left out', {}], ['false', { changeTimerAddresses: false }]])('changes no timer when the choice is %s', async (_name, choice) => {
     const { g, token, revision, before } = await withTimers(), app = screensOf(g);

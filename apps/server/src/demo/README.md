@@ -306,8 +306,8 @@ flavour's text creed; `bjj`: the student creed) and **Round timer** (its first t
 `bjj`: **BJJ rounds**), each as a link under a label that names no discipline. A private
 copy adds a QR code of the same address to each
 and says that the owner can start the timer from a phone. The showcase offers no codes,
-on either card: the daily and new-week swaps move its hostname to another gym with
-another display link, so a tablet left on the old gym's page would find it gone at its
+on either card or in **Settings → Gym displays** and **Settings → Timers** (their links
+stay): the daily and new-week swaps move its hostname to another gym with another display link, so a tablet left on the old gym's page would find it gone at its
 next read. The menu's **Leaderboard**, **Gym display** and **Round timer** lead to the
 leaderboard, the first page and that first timer.
 

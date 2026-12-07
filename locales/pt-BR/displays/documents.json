@@ -5,6 +5,7 @@
   "pdfHint": "Alguns navegadores de TV não mostram PDF. Se um PDF não abrir na sua tela, leia o QR code dele com um celular, ou adicione o texto ou uma imagem no lugar.",
   "linkOff": "Ative o link de exibição acima para obter o endereço e o QR code de cada documento.",
   "empty": "Nenhum documento ainda.",
+  "loadFailed": "Não foi possível carregar os documentos.",
   "loading": "Carregando os documentos…",
   "count": "{count} de {limit} documentos",
   "add": "Adicionar documento",

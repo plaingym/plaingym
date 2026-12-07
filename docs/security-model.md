@@ -425,7 +425,9 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   read it; regenerate it after such an exposure.
 * **Only its own gym, only while current.** A request's gym comes from its host as for every tenant route, and
   the path's token must be that gym's current token, compared in constant time. Any other token (a regenerated or
-  removed one, another gym's, a malformed one) is a 404 that names nothing, from the moment the link changes.
+  removed one, another gym's, a malformed one) is a 404 that names nothing, from the moment the link changes. The
+  hub checks the token again after reading its tiles, so a request on the old link that overlaps a regenerate is
+  never answered with the timers' new keys.
 * **Limited guessing.** Wrong tokens count per gym and client address, in memory and in the shared rate-limit
   store, so every app process sees them: from the 11th in a minute, every display request from that address
   answers 429 (with `Retry-After`) until the minute ends. In the app process that counted them the right token
