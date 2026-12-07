@@ -205,6 +205,46 @@ it('counts a rank in every program on its rank system, never across rank systems
   expect(ready.filter(row => row.programId !== judoProgram.id && row.memberId === topBelt.id)).toEqual([]);
 });
 
+it('offers no rank below one held elsewhere on the system and names the members the dashboard does', async () => {
+  const gymId = uuidv7();
+  await factory('gyms', gymId);
+  const adults = await factory('rankSystems', gymId), kids = await factory('rankSystems', gymId);
+  const open = [{ providerId: 'classes-since-promotion', config: { target: 0 } }];
+  const white = await factory('ranks', gymId, { name: 'White', rankSystemId: adults.id, position: 0, criteria: open });
+  const blue = await factory('ranks', gymId, { name: 'Blue', rankSystemId: adults.id, position: 1, criteria: open,
+    subRanks: [{ id: 'one', name: 'One' }] });
+  const purple = await factory('ranks', gymId, { name: 'Purple', rankSystemId: adults.id, position: 2,
+    criteria: [{ providerId: 'classes-since-promotion', config: { target: 2 } }] });
+  const kidsWhite = await factory('ranks', gymId, { name: 'Kids white', rankSystemId: kids.id, position: 0, criteria: open });
+  const everyone = await factory('programs', gymId, { name: 'All levels', rankSystemId: adults.id, active: true });
+  // A rank given in a program that has since closed still counts.
+  const closed = await factory('programs', gymId, { name: 'Closed', rankSystemId: adults.id, active: false });
+  const youth = await factory('programs', gymId, { name: 'Youth', rankSystemId: kids.id, active: true });
+  const member = (lastName: string) => factory('members', gymId, { firstName: 'Belt', lastName, status: 'active', createdAt: new Date('2026-01-01Z') });
+  const ready = await member('Ready'), waiting = await member('Waiting'), striped = await member('Striped');
+  for (const [holder, subRank] of [[ready, 1], [waiting, 1], [striped, 0]] as const) await factory('memberRanks', gymId, {
+    memberId: holder.id, programId: closed.id, rankSystemId: adults.id, rankId: blue.id, subRank, promotedAt: new Date('2026-09-01Z') });
+  // One class before blue was given counts for nothing; only the member with two since then is ready for purple.
+  for (const [holder, dates] of [[ready, ['2026-08-01Z', '2026-10-01Z', '2026-10-02Z']], [waiting, ['2026-08-01Z', '2026-10-01Z']]] as const)
+    for (const occurredAt of dates) await factory('attendances', gymId, { memberId: holder.id, programId: everyone.id, occurredAt: new Date(occurredAt) });
+  const service = createRanksService({ scope: database.forGym, clock, criteria: createPromotionCriteria(createAttendanceQueries({ scope: database.forGym, clock })) });
+  const list = async (programId: string, rankId: string) => (await service.eligibility(gymId, { programId, rankId, limit: 100, offset: 0 })).data;
+  const ids = (rows: { memberId: string }[]) => rows.map(row => row.memberId).sort();
+  expect(await list(everyone.id, white.id)).toEqual([]);
+  // Only the member without blue's stripe can still receive blue, as that stripe.
+  expect(await list(everyone.id, blue.id)).toEqual([expect.objectContaining({ memberId: striped.id, subRank: 1 })]);
+  const forPurple = await list(everyone.id, purple.id);
+  expect(forPurple.find(row => row.memberId === ready.id)).toMatchObject({ eligible: true, criteria: [{ current: 2, target: 2 }] });
+  expect(forPurple.find(row => row.memberId === waiting.id)).toMatchObject({ eligible: false, criteria: [{ current: 1, target: 2 }] });
+  // The other rank system is untouched: every member starts at its first rank.
+  expect(ids(await list(youth.id, kidsWhite.id))).toEqual(ids([ready, waiting, striped].map(row => ({ memberId: row.id }))));
+  const dashboard = await service.dashboardEligibility(gymId);
+  const onDashboard = (rankId: string) => ids(dashboard.filter(row => row.programId === everyone.id && row.rankId === rankId));
+  expect(onDashboard(purple.id)).toEqual([ready.id]);
+  expect(ids(forPurple.filter(row => row.eligible))).toEqual(onDashboard(purple.id));
+  expect(onDashboard(blue.id)).toEqual([striped.id]);
+});
+
 it('carries each program\'s latest rank across its rank system, not an older one a rank move put higher', async () => {
   const gymId = uuidv7();
   await factory('gyms', gymId);
@@ -228,6 +268,11 @@ it('carries each program\'s latest rank across its rank system, not an older one
   const step = { current: { rankId: second.id, subRank: 0 }, next: { rankId: third.id, subRank: 0 } };
   expect(progress.programs).toEqual([{ id: main.id, name: main.name, ...step }, { id: other.id, name: other.name, ...step }]);
   expect(await service.dashboardEligibility(gymId)).toEqual([expect.objectContaining({ memberId: member.id, programId: main.id, rankId: third.id })]);
+  for (const program of [main, other]) {
+    const query = { programId: program.id, limit: 100, offset: 0 };
+    expect((await service.eligibility(gymId, { ...query, rankId: second.id })).data).toEqual([]);
+    expect((await service.eligibility(gymId, { ...query, rankId: third.id })).data).toHaveLength(1);
+  }
 });
 
 it('scopes each promotion window to its own lower bound and agrees with evaluate', async () => {

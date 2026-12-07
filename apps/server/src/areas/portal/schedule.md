@@ -66,7 +66,7 @@ attended are not listed.
 The reference `programs` and `ranks` carry only names, colors and sub-rank names
 the gym stored. Promotion notes, the promoting coach and criterion configuration
 are never returned.
-`hasRankedPrograms` says whether the gym has any active program with a rank system,
+`hasRankedPrograms` says whether the gym has any active program whose rank system has ranks,
 whatever this member has done. The progress page words itself by it: a member with
 no ranked program or promotion reads that rank progress will show after training in
 a ranked program, and in a gym without one nothing mentions ranks.

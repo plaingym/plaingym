@@ -103,7 +103,7 @@ describe('portal progress', () => {
     expect(grown.history).toEqual([]);
     expect(grown.criteria).toEqual([]);
   });
-  it('says whether the gym itself has an active program with a rank system, with or without visits', async () => {
+  it('says whether the gym itself has an active program whose rank system has ranks, with or without visits', async () => {
     const f = await portalFixture(factory), foreign = await portalFixture(factory);
     // Another gym's ranked programs must not count.
     await ranked(foreign);
@@ -115,9 +115,13 @@ describe('portal progress', () => {
     const both = async () => [(await progress(f, f.principal('payer'), f.child.id)).data, (await progress(f, f.principal('adult'), f.grown.id)).data];
     const nothing = { history: [], programs: [], ranks: [], criteria: [] };
     expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false }, { ...nothing, hasRankedPrograms: false }]);
-    // An active ranked program that neither member attends: the gym has ranks, they have no progress yet.
-    await factory('programs', f.gymId, { name: 'Ranked', rankSystemId: system.id });
-    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: true }, { ...nothing, hasRankedPrograms: true }]);
+    // An active program on a rank system with no ranks yet, attended or not, shows nothing about ranks.
+    const empty = await factory('programs', f.gymId, { name: 'Ranked', rankSystemId: system.id });
+    await factory('attendances', f.gymId, { memberId: f.child.id, programId: empty.id, occurredAt: new Date('2026-03-02T18:00:00Z') });
+    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false }, { ...nothing, hasRankedPrograms: false }]);
+    // With a rank, the gym has ranks; the adult, who never attended, has no progress yet.
+    await factory('ranks', f.gymId, { rankSystemId: system.id });
+    expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ ...nothing, hasRankedPrograms: true });
   });
   it("evaluates a first rank's criteria from when the member joined, as the staff eligibility screen does", async () => {
     const f = await portalFixture(factory);

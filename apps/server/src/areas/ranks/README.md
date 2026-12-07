@@ -27,8 +27,9 @@ Closing or cancelling an edited rank asks before discarding any changed field,
 including its name, position, color, sub-ranks and criterion targets.
 
 Eligibility uses active, non-anonymized members. Attendance and elapsed time start
-at the most recent promotion in the selected program, or the member's creation
-time before their first promotion. Each sub-rank promotion resets those counters.
+at the promotion that gave the member their current rank in the selected program (the
+highest on its rank system, below), or the member's creation time while they hold
+none there. Each sub-rank promotion resets those counters.
 `classes-since-promotion` counts the visits attributed to the program: through the
 visit's own program or its session's program links. Open training without a
 program counts toward none; a gym that wants it counted links its open training
@@ -40,26 +41,27 @@ History records both the rank and program's shared rank system.
 promotion (`promotionOrder`: promotion time, then rank position, sub-rank, creation
 time and ID), whether a member can still receive a rank (`canReceive`), the sub-rank
 it would award (`nextSubRank`) and the next step (`nextPromotion`, the current rank's
-next sub-rank first). Eligibility, the promotion check, the promotion list and
-`memberProgress` all sort promotions in application code with `promotionOrder`; none
-orders them in SQL. The promotion check reads the member's history in that program
+next sub-rank first). The promotion check, the promotion list and `memberProgress`
+sort promotions in application code with `promotionOrder`; eligibility and the
+dashboard order them in SQL by the same rules. The promotion check reads the member's history in that program
 after locking the member row, then sorts it.
 
 Eligibility uses `nextPromotion` for its requested rank; member progress and the
 dashboard use it across the program's ranks, including when no previous rank
 exists. A next step whose rank has no criteria counts as eligible in `eligibility`
 and `memberProgress` (so staff can award a first rank in bulk), but the dashboard
-leaves it out, and never falls through to a later rank in that program. The dashboard reads latest promotions with `DISTINCT ON`, ordered by the
-same date, position, sub-rank, creation and ID rules, joining the active roster
-instead of binding every member ID. It consumes those rows without sorting again.
-Its criterion registry supports an optional local `prepareBatch` provider hook;
+leaves it out, and never falls through to a later rank in that program. Eligibility and the
+dashboard share one read of the latest promotions (`DISTINCT ON`, ordered by the
+same date, position, sub-rank, creation and ID rules), joining the active roster
+instead of binding every member ID. They consume those rows without sorting again.
+The criterion registry supports an optional local `prepareBatch` provider hook;
 providers without a hook retain their normal evaluator and all validation. A
 batch read must use the gym attendance scope and the same `until` as every
 context's clock; `prepareBatch` refuses any other context before a provider runs.
 The classes provider batches through the shared attendance predicate in
 `attendance/promotion.query.ts`, rather than a dashboard-specific counting rule.
-`hasRankedPrograms(gymId)` says whether the gym has any active program with a rank
-system; the dashboard and portal progress answers carry it.
+`hasRankedPrograms(gymId)` says whether the gym has any active program whose rank
+system has ranks; the dashboard and portal progress answers carry it.
 Ready-only eligibility builds one batch for all its candidates before filtering
 and paginating, so it reads the same class counts as the dashboard.
 
@@ -69,9 +71,9 @@ system, taking each program's current rank from its latest promotion (`highestHe
 over those, then `higherHeld` against the program's own rank), so a blue
 belt in one program is a blue belt in another on the same system and is never offered
 a lower rank there. The criteria count from when that highest rank was given. Stored
-promotions stay per program, and the history lists them as recorded. The dashboard and
-`memberProgress` apply this; the per-rank eligibility list for one program and rank
-still reads that program's own history.
+promotions stay per program, and the history lists them as recorded. Eligibility, the
+dashboard and `memberProgress` apply this. The promotion check compares only with the
+program's own history, so staff can still record any rank there that it allows.
 
 `memberProgress` applies the ordering to one member's history, supplied by the caller
 from its own scope. It returns each program's current rank, the next step and the
@@ -89,7 +91,7 @@ Every promotion locks its member and checks the current history in the same
 transaction as the history row and audit. Bulk requests preflight gym references
 and then commit one member at a time. If a later member fails, earlier promotions
 remain saved; reload history before retrying. Duplicate or backward promotions
-are rejected, including concurrent requests.
+within one program are rejected, including concurrent requests.
 
 Rank edits use revisions. Content packs seed missing records and preserve the
 gym's names, colors, order, sub-ranks, and criteria when reapplied.

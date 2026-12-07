@@ -33,6 +33,34 @@ const ranked = (row: { promotion: PromotionHistoryEntry; position: number }) => 
 });
 const activeRoster = (gymId: string) => and(eq(members.gymId, gymId), eq(members.status, 'active'), isNull(members.anonymizedAt));
 
+/**
+ * The latest promotion of each active member in every program on these rank systems, active or not: a rank held in
+ * one counts in all of them. Matches promotionOrder in SQL, so only each program's current step comes back.
+ */
+async function latestOnSystems(tx: Transaction, gymId: string, systemIds: string[], now: Date) {
+  const rows = await tx.selectDistinctOn([memberRanks.programId, memberRanks.memberId], { promotion: memberRanks, position: ranks.position,
+    rankSystemId: ranks.rankSystemId }).from(memberRanks)
+    .innerJoin(ranks, eq(memberRanks.rankId, ranks.id)).innerJoin(members, eq(memberRanks.memberId, members.id))
+    .where(and(lte(memberRanks.promotedAt, now), activeRoster(gymId), inArray(ranks.rankSystemId, systemIds)))
+    .orderBy(asc(memberRanks.programId), asc(memberRanks.memberId), desc(memberRanks.promotedAt), desc(ranks.position),
+      desc(memberRanks.subRank), desc(memberRanks.createdAt), desc(memberRanks.id));
+  return rows.map(row => ({ ...ranked(row), programId: row.promotion.programId, rankSystemId: row.rankSystemId }));
+}
+/**
+ * A member's current rank in a program, from latestOnSystems' rows: the program's own, or a higher one they hold in
+ * another program on its rank system.
+ */
+function currentRanks(history: Awaited<ReturnType<typeof latestOnSystems>>) {
+  const latest = new Map(history.map(entry => [entry.programId + ':' + entry.memberId, entry]));
+  const onSystem = new Map<string, typeof history>();
+  for (const entry of history) {
+    const key = entry.rankSystemId + ':' + entry.memberId;
+    onSystem.set(key, [...(onSystem.get(key) ?? []), entry]);
+  }
+  return (programId: string, rankSystemId: string, memberId: string) => higherHeld(latest.get(programId + ':' + memberId),
+    highestHeld(onSystem.get(rankSystemId + ':' + memberId) ?? []));
+}
+
 const present = <T extends { createdAt: Date }>(row: T) => ({ ...row, createdAt: row.createdAt.toISOString() });
 const presentPromotion = (row: typeof memberRanks.$inferSelect) => promotionSchema.parse({
   ...present(row), promotedAt: row.promotedAt.toISOString(),
@@ -101,10 +129,11 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     return result;
   }
   return {
-    /** Whether the gym has any active program with a rank system. */
+    /** Whether the gym has any active program whose rank system has ranks. */
     async hasRankedPrograms(gymId: string) {
       const rows = await scope(gymId, tx => tx.select({ id: programs.id }).from(programs)
-        .where(and(eq(programs.gymId, gymId), eq(programs.active, true), isNotNull(programs.rankSystemId))).limit(1));
+        .innerJoin(ranks, and(eq(ranks.gymId, programs.gymId), eq(ranks.rankSystemId, programs.rankSystemId)))
+        .where(and(eq(programs.gymId, gymId), eq(programs.active, true))).limit(1));
       return rows.length > 0;
     },
     /** Batch the dashboard's next-step criteria without paginating or re-reading each member's history. */
@@ -118,30 +147,14 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
         const roster = await tx.select({ id: members.id, firstName: members.firstName, lastName: members.lastName,
           createdAt: members.createdAt, dateOfBirth: members.dateOfBirth }).from(members)
           .where(activeRoster(gymId));
-        // Match promotionOrder in SQL; only the current step of each active member/program comes back.
-        // Every program on a shown rank system counts, active or not: a rank held in one counts in all of them.
-        const history = await tx.selectDistinctOn([memberRanks.programId, memberRanks.memberId], { promotion: memberRanks, position: ranks.position,
-          rankSystemId: ranks.rankSystemId }).from(memberRanks)
-          .innerJoin(ranks, eq(memberRanks.rankId, ranks.id)).innerJoin(members, eq(memberRanks.memberId, members.id))
-          .where(and(lte(memberRanks.promotedAt, now), activeRoster(gymId),
-            inArray(ranks.rankSystemId, programRows.map(program => program.rankSystemId!))))
-          .orderBy(asc(memberRanks.programId), asc(memberRanks.memberId), desc(memberRanks.promotedAt), desc(ranks.position),
-            desc(memberRanks.subRank), desc(memberRanks.createdAt), desc(memberRanks.id));
-        return { programRows, rankRows: rankRows.map(row => rankReadSchema.parse(present(row))), roster,
-          history: history.map(row => ({ ...ranked(row), programId: row.promotion.programId, rankSystemId: row.rankSystemId })) };
+        const history = await latestOnSystems(tx, gymId, programRows.map(program => program.rankSystemId!), now);
+        return { programRows, rankRows: rankRows.map(row => rankReadSchema.parse(present(row))), roster, history };
       });
-      const latest = new Map(snapshot.history.map(entry => [entry.programId + ':' + entry.memberId, entry]));
-      // A member's rank on a rank system is the highest they hold in any program on it.
-      const onSystem = new Map<string, typeof snapshot.history>();
-      for (const entry of snapshot.history) {
-        const key = entry.rankSystemId + ':' + entry.memberId;
-        onSystem.set(key, [...(onSystem.get(key) ?? []), entry]);
-      }
+      const current = currentRanks(snapshot.history);
       const candidates = snapshot.programRows.flatMap(program => {
         const ordered = snapshot.rankRows.filter(rank => rank.rankSystemId === program.rankSystemId);
         return snapshot.roster.flatMap(member => {
-          const previous = higherHeld(latest.get(program.id + ':' + member.id),
-              highestHeld(onSystem.get(program.rankSystemId + ':' + member.id) ?? [])),
+          const previous = current(program.id, program.rankSystemId!, member.id),
             target = nextPromotion(previous, ordered);
           // A rank with no criteria is not a promotion step the dashboard can report on: every member
           // would meet an empty list. The Ranks page still offers it so staff can award a first rank.
@@ -300,18 +313,15 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
         const roster = await tx.select({ id: members.id, createdAt: members.createdAt, dateOfBirth: members.dateOfBirth })
           .from(members).where(activeRoster(gymId))
           .orderBy(asc(members.id));
-        const history = await tx.select({ promotion: memberRanks, position: ranks.position }).from(memberRanks)
-          .innerJoin(ranks, eq(memberRanks.rankId, ranks.id))
-          .where(and(eq(memberRanks.programId, query.programId), lte(memberRanks.promotedAt, now)));
-        return { program, rank, roster, history: history.map(ranked).sort(promotionOrder) };
+        const history = await latestOnSystems(tx, gymId, [rank.rankSystemId], now);
+        return { program, rank, roster, history };
       });
       // Providers can call other services. Never evaluate them inside the snapshot transaction.
       const results: PromotionEligibility[] = [];
       if (!snapshot.program.active) return page(results, query);
-      const latest = new Map<string, (typeof snapshot.history)[number]>();
-      for (const entry of snapshot.history) if (!latest.has(entry.memberId)) latest.set(entry.memberId, entry);
+      const current = currentRanks(snapshot.history);
       const candidates = snapshot.roster.flatMap(member => {
-        const previous = latest.get(member.id), target = nextPromotion(previous, [snapshot.rank]);
+        const previous = current(snapshot.program.id, snapshot.rank.rankSystemId, member.id), target = nextPromotion(previous, [snapshot.rank]);
         if (!target) return [];
         const context: CriterionContext = { attendanceScope: { kind: 'gym', gymId }, gymId, memberId: member.id,
           programId: snapshot.program.id, rankId: snapshot.rank.id,
