@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { invoices, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- Switches the billing flag as the pauses outside the go-live switch do.
+import { gyms, invoices, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createApp } from '../../core/app.js';
@@ -22,8 +23,9 @@ import { setLogSink } from '../../core/log.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const pending = "The first daily charge run hasn't happened yet.", overdue = 'The daily charge run is overdue: none has been recorded.';
-async function fixture(enabled = true, createdAt = new Date('2026-01-01T00:00:00Z')) {
-  const gymId = uuidv7(); await factory('gyms', gymId, { billingEnabled: enabled, createdAt });
+const nextPending = "The next daily charge run hasn't happened yet.";
+async function fixture(enabled = true, createdAt = new Date('2026-01-01T00:00:00Z'), timezone = 'UTC') {
+  const gymId = uuidv7(); await factory('gyms', gymId, { billingEnabled: enabled, createdAt, timezone });
   const clock = new TestClock('2026-10-26T12:00:00Z');
   const settings = createGymSettingsAccessor({ scope: db.forGym, clock });
   const options = { scope: db.forGym, clock, settings, jobs: new FakeJobs(clock) };
@@ -81,11 +83,72 @@ describe('durable daily charge-run health', () => {
   }
   it.each(['succeeded', 'failed'] as const)('gives the next run 26 hours after billing is turned on again, whatever the %s run before the pause', async (run) => {
     const f = await resumed(run);
-    expect(await f.read()).toMatchObject({ status: 'healthy', message: pending, details: { result: run } });
+    // The gym has run before, so it is the next run that is waited for, not the first.
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: nextPending, details: { result: run } });
     f.clock.advance(25 * 3_600_000);
-    expect(await f.read()).toMatchObject({ status: 'healthy', message: pending });
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: nextPending });
     f.clock.advance(3_600_000);
     expect(await f.read()).toMatchObject({ status: 'warning', message: stalled, details: { result: run } });
+  });
+  /** A Tokyo gym (09:00 there is 00:00 UTC) that records one run at 13:00 UTC, with billing on. */
+  async function tokyo(run: 'succeeded' | 'failed') {
+    const f = await fixture(false, undefined, 'Asia/Tokyo');
+    await switches(f, { billingEnabled: true });
+    f.clock.advance(3_600_000);
+    await monitorChargeRunner({ ...f.runner, async daily() { if (run === 'failed') throw new Error('stopped'); return succeed; } }, f.options)
+      .daily(f.gymId).catch(() => undefined);
+    return f;
+  }
+  async function pause(f: Awaited<ReturnType<typeof fixture>>, hours: number) {
+    await switches(f, { billingEnabled: false });
+    f.clock.advance(hours * 3_600_000);
+    await switches(f, { billingEnabled: true });
+  }
+  it('keeps a failed run after a pause in which no daily run was due', async () => {
+    const f = await tokyo('failed');
+    await pause(f, 10);
+    expect(await f.read()).toMatchObject({ status: 'error', details: { result: 'failed' } });
+  });
+  it('gives the next run its time after a short pause that skipped a daily run', async () => {
+    const f = await tokyo('failed');
+    // 13:00 to 01:00 UTC covers 09:00 in the gym.
+    await pause(f, 12);
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: nextPending, details: { result: 'failed' } });
+    // A later pause that skips nothing doesn't bring the old failure back.
+    f.clock.advance(3_600_000);
+    await pause(f, 1);
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: nextPending });
+  });
+  it('keeps the overdue warning after a skipped run through a later pause that skipped none', async () => {
+    const f = await tokyo('failed');
+    await pause(f, 12);
+    f.clock.advance(30 * 3_600_000);
+    expect(await f.read()).toMatchObject({ status: 'warning', message: stalled });
+    await pause(f, 1);
+    expect(await f.read()).toMatchObject({ status: 'warning', message: stalled });
+  });
+  it('keeps an overdue run after a pause in which no daily run was due', async () => {
+    const f = await tokyo('succeeded');
+    f.clock.advance(48 * 3_600_000);
+    await pause(f, 1);
+    expect(await f.read()).toMatchObject({ status: 'warning', message: stalled, details: { result: 'succeeded' } });
+  });
+  it.each([
+    ['settings.go_live.billing_paused_for_stripe', 'error', undefined],
+    // A restored database can't say which runs happened since its snapshot.
+    ['restore.completed', 'healthy', nextPending],
+  ] as const)('reads a short pause recorded as %s', async (action, status, message) => {
+    const f = await tokyo('failed');
+    const record = (name: string, billingEnabled: boolean) => db.forGym(f.gymId, async tx => {
+      await tx.update(gyms).set({ billingEnabled }).where(eq(gyms.id, f.gymId));
+      await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: name, targetType: 'gym', targetId: f.gymId,
+        ...(name === 'restore.completed' ? {} : { before: { billingEnabled: !billingEnabled } }), after: { billingEnabled }, occurredAt: f.clock.now() });
+    });
+    f.clock.advance(3_600_000);
+    await record(action, false);
+    f.clock.advance(3_600_000);
+    await record('settings.go_live.updated', true);
+    expect(await f.read()).toMatchObject({ status, ...(message ? { message } : {}), details: { result: 'failed' } });
   });
   it('reports a run that fails after billing is turned on again, and then its age', async () => {
     const f = await resumed('succeeded');

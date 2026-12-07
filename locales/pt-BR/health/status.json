@@ -159,7 +159,7 @@
   "result.skipped": "Ignorada",
   "failures.title": "Cobranças com falha",
   "failures.loading": "Carregando cobranças com falha…",
-  "failures.loadFailed": "Não foi possível carregar as cobranças com falha. Atualize para tentar de novo.",
+  "failures.loadFailed": "Não foi possível carregar as cobranças com falha.",
   "failures.run": "Rodada de cobrança de {day}",
   "failures.invoice": "Fatura nº {number}",
   "failures.invoiceUnnumbered": "Fatura ainda sem número",

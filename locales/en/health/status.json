@@ -159,7 +159,7 @@
   "result.skipped": "Skipped",
   "failures.title": "Failed charges",
   "failures.loading": "Loading failed charges…",
-  "failures.loadFailed": "Unable to load the failed charges. Refresh to try again.",
+  "failures.loadFailed": "Unable to load the failed charges.",
   "failures.run": "Charge run of {day}",
   "failures.invoice": "Invoice #{number}",
   "failures.invoiceUnnumbered": "Invoice not numbered yet",

@@ -3,7 +3,7 @@
   "title": "Efeitos que precisam de atenção",
   "serverUnavailable": "A recuperação de efeitos de faturas não está disponível",
   "loading": "Carregando efeitos de faturas…",
-  "loadFailed": "Não foi possível carregar os efeitos de faturas. Atualize para tentar de novo.",
+  "loadFailed": "Não foi possível carregar os efeitos de faturas.",
   "unread": "Não foi possível recarregar os efeitos de faturas",
   "unreadHelp": "A lista pode estar desatualizada, então as ações ficam ocultas até ela carregar.",
   "invoice": "Fatura nº {number}",

@@ -10,6 +10,8 @@ import { Button } from '../../components/ui/button.js';
 import { Alert } from '../../components/ui/alert.js';
 import { CheckboxField } from '../../components/ui/select.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { ErrorState } from '../../components/ui/states.js';
+import { healthReadSignal } from './read-limit.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('health/backups:' + key, values);
 /** A failed manual backup names a destination cause the owner can fix; any other failure keeps the general text. */
@@ -24,7 +26,7 @@ export function BackupActions({ gymId, owner, onConfirmed }: { gymId: string; ow
   // Retain the ID across an uncertain response: retrying the same click must not take another snapshot.
   const [requestId, setRequestId] = useState<string | null>(null);
   const query = useQuery({ queryKey: key, retry: false, queryFn: async ({ signal }) => {
-    const result = await api.GET(backupControlContracts.get.path, { signal, cache: 'no-store' });
+    const result = await api.GET(backupControlContracts.get.path, { signal: healthReadSignal(signal), cache: 'no-store' });
     if (!result.response.ok) throw new Error('Backup state failed');
     return parseResponse(backupControlResponseSchema, result.data).data;
   }, refetchInterval: query => ['queued', 'running'].includes(query.state.data?.manual?.status ?? '') ? 2_000 : 60_000 });
@@ -46,7 +48,7 @@ export function BackupActions({ gymId, owner, onConfirmed }: { gymId: string; ow
     setConfirming(null); onConfirmed?.();
   }, onSettled: refresh });
   if (query.isPending) return <p role="status" data-loading className="text-sm">{label('loading')}</p>;
-  if (!query.data) return <p role="status" className="text-sm">{label('loadFailed')}</p>;
+  if (!query.data) return <ErrorState title={label('loadFailed')} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" />;
   const state = query.data;
   if (!state.available) return null;
   const busy = now.isPending || ['queued', 'running'].includes(state.manual?.status ?? '');

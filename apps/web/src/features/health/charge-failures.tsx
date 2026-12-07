@@ -6,6 +6,7 @@ import { chargeFailuresResponseSchema, dismissChargeFailuresResponseSchema, heal
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { calendarDateLabel } from '../../lib/instant.js';
+import { healthReadSignal } from './read-limit.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
@@ -21,7 +22,7 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
   const cache = useQueryClient(), [confirming, setConfirming] = useState<readonly string[] | null>(null);
   // Under the health query's key, so one invalidation refreshes the tiles and this list together.
   const query = useQuery({ queryKey: ['health', gymId, 'charge-failures'], queryFn: async ({ signal }) => {
-    const result = await api.GET(healthContracts.listChargeFailures.path, { signal, cache: 'no-store' });
+    const result = await api.GET(healthContracts.listChargeFailures.path, { signal: healthReadSignal(signal), cache: 'no-store' });
     if (!result.response.ok) throw new Error('Charge failures failed');
     return parseResponse(chargeFailuresResponseSchema, result.data).data;
   }, refetchInterval: 60_000, enabled: reporting });
@@ -54,7 +55,7 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
   useEffect(() => { if (!reporting) { reset(); setConfirming(null); } }, [reporting, reset]);
   if (!reporting) return null;
   if (query.isPending) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
-  if (!query.data) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
+  if (!query.data) return <ErrorState title={label('loadFailed')} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" />;
   // A read that failed over a list already held keeps the list, but nothing is dismissed from it until a read works.
   const stale = query.isError;
   if (!reports.length && !stale) return null;

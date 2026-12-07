@@ -4,6 +4,7 @@
   "disabled": "Automatic billing is paused.",
   "first_run_pending": "The first daily charge run hasn't happened yet.",
   "first_run_overdue": "The daily charge run is overdue: none has been recorded.",
+  "next_run_pending": "The next daily charge run hasn't happened yet.",
   "running": "The daily charge run is in progress.",
   "succeeded": "The last daily charge run completed.",
   "failed": "The daily charge run needs attention.",

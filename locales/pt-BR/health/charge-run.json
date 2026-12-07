@@ -4,6 +4,7 @@
   "disabled": "A cobrança automática está pausada.",
   "first_run_pending": "A primeira rodada diária de cobrança ainda não aconteceu.",
   "first_run_overdue": "A rodada diária de cobrança está atrasada: nenhuma foi registrada.",
+  "next_run_pending": "A próxima rodada diária de cobrança ainda não aconteceu.",
   "running": "A rodada diária de cobrança está em andamento.",
   "succeeded": "A última rodada diária de cobrança foi concluída.",
   "failed": "A rodada diária de cobrança precisa de atenção.",

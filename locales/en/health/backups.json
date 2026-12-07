@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Backup actions",
   "loading": "Loading backup actions…",
-  "loadFailed": "Unable to check backup actions. Refresh to try again.",
+  "loadFailed": "Unable to check backup actions.",
   "hold": "Backup pruning is on hold after this restore. New snapshots continue, but none are pruned until the owner confirms the old server is gone.",
   "ownerOnly": "Ask the owner to confirm after the old server is shut down.",
   "review": "Confirm the old server is gone",

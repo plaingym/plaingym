@@ -141,37 +141,92 @@ describe('health page', () => {
     fireEvent.click(retryRead());
     await waitFor(() => expect(screen.queryByText(readFailed)).toBeNull());
   });
-  /** Makes the health read hang until `giveUp` ends the time limit the page put on it, as an unanswered fetch would. */
-  function silentHealthRead() {
+  /** Makes one read hang until `giveUp` ends the time limit the page put on it, as an unanswered fetch would. */
+  function silentRead(hung = '/api/health') {
     const limit = new AbortController(), timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
     const served = GET.getMockImplementation() as (path: string) => Promise<unknown>;
-    GET.mockImplementation((path: string, options: { signal: AbortSignal }) => path !== '/api/health' ? served(path)
+    GET.mockImplementation((path: string, options: { signal: AbortSignal }) => path !== hung ? served(path)
       : new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason))));
     return { timeout, giveUp: () => act(async () => { limit.abort(new DOMException('timed out', 'TimeoutError')); }), restore: () => { timeout.mockRestore(); GET.mockImplementation(served); } };
   }
   const refresh = () => screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
-  it('gives up on a first read that never answers', async () => {
-    const silent = silentHealthRead();
+  /** Whether Refresh says it is off. It is never `disabled`, which would drop the keyboard focus. */
+  const reading = () => { expect(refresh().disabled).toBe(false); return refresh().getAttribute('aria-disabled') === 'true'; };
+  it('keeps the focus on Refresh through a read and a poll, and ignores a press while one runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       start();
-      expect(refresh().disabled).toBe(true);
+      await screen.findByRole('heading', { name: 'Email' });
+      const served = GET.getMockImplementation() as (path: string) => Promise<unknown>;
+      let answer!: () => Promise<void>;
+      GET.mockImplementation((path: string) => path !== '/api/health' ? served(path)
+        : new Promise(resolve => { answer = () => act(async () => { resolve(await served(path)); }); }));
+      const button = refresh();
+      act(() => button.focus());
+      fireEvent.click(button);
+      await waitFor(() => expect(reading()).toBe(true));
+      const calls = healthCalls();
+      fireEvent.click(button);
+      expect(healthCalls()).toBe(calls);
+      expect(document.activeElement).toBe(button);
+      await answer();
+      await waitFor(() => expect(reading()).toBe(false));
+      expect(document.activeElement).toBe(button);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(healthCalls()).toBe(calls + 1);
+      expect(reading()).toBe(true);
+      expect(document.activeElement).toBe(button);
+      await answer();
+      await waitFor(() => expect(reading()).toBe(false));
+      expect(document.activeElement).toBe(button);
+    } finally { vi.useRealTimers(); }
+  });
+  it('gives up on a first read that never answers', async () => {
+    const silent = silentRead();
+    try {
+      start();
+      expect(reading()).toBe(true);
       expect(silent.timeout).toHaveBeenCalledWith(15_000);
       await silent.giveUp();
       expect((await screen.findByRole('alert')).textContent).toContain('Unable to load system health');
-      expect(refresh().disabled).toBe(false);
+      expect(reading()).toBe(false);
     } finally { silent.restore(); }
   });
   it('gives up on a later read that never answers, and says the tiles are old', async () => {
     start();
     await screen.findByRole('heading', { name: 'Email' });
-    const silent = silentHealthRead();
+    const silent = silentRead();
     try {
       fireEvent.click(refresh());
-      await waitFor(() => expect(refresh().disabled).toBe(true));
+      await waitFor(() => expect(reading()).toBe(true));
       await silent.giveUp();
       await screen.findByText(readFailed);
-      expect(refresh().disabled).toBe(false);
+      expect(reading()).toBe(false);
       expect(screen.getByRole('heading', { name: 'Email' })).toBeDefined();
+    } finally { silent.restore(); }
+  });
+  it.each([
+    ['/api/health/charge-failures', 'Loading failed charges…', 'Unable to load the failed charges.'],
+    ['/api/health/effect-failures', 'Loading invoice effects…', 'Invoice effects could not be loaded.'],
+    ['/api/health/backups', 'Loading backup actions…', 'Unable to check backup actions.'],
+  ])('gives up on a read of %s that never answers, and offers it again', async (path, loading, failed) => {
+    const failing = tiles().map(tile => tile.id === 'last_charge_run' || tile.id === 'invoice_effects' ? { ...tile, status: 'error' as const } : tile);
+    GET.mockImplementation(async (read: string) => ok(read === '/api/health' ? { data: { generatedAt: checkedAt, tiles: failing } }
+      : read === '/api/health/backups' ? { data: { available: true, configured: true, pruningHeld: false, revision: 1, manual: null } }
+      : { data: [] }));
+    const silent = silentRead(path);
+    try {
+      start();
+      await screen.findByText(loading);
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(silent.timeout).toHaveBeenCalledWith(15_000);
+      await silent.giveUp();
+      const alert = within((await screen.findByText(failed)).closest('[role="alert"]') as HTMLElement);
+      silent.restore();
+      const reads = () => GET.mock.calls.filter(([read]) => read === path).length, before = reads();
+      fireEvent.click(alert.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(screen.queryByText(failed)).toBeNull());
+      expect(reads()).toBe(before + 1);
     } finally { silent.restore(); }
   });
   describe('keyboard focus on the failed read\'s retry', () => {
@@ -226,7 +281,7 @@ describe('health page', () => {
       dropFocus();
       fireEvent.pointerDown(screen.getByRole('heading', { name: 'Email' }));
       await read.answer(works);
-      await waitFor(() => expect(refresh().disabled).toBe(false));
+      await waitFor(() => expect(reading()).toBe(false));
       expect(document.activeElement).toBe(document.body);
     });
   });

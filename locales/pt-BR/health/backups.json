@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Ações de backup",
   "loading": "Carregando ações de backup…",
-  "loadFailed": "Não foi possível verificar as ações de backup. Atualize para tentar de novo.",
+  "loadFailed": "Não foi possível verificar as ações de backup.",
   "hold": "A limpeza de backups está suspensa depois desta restauração. Novos snapshots continuam, mas nenhum é apagado até o proprietário confirmar que o servidor antigo foi desligado.",
   "ownerOnly": "Peça ao proprietário para confirmar depois que o servidor antigo for desligado.",
   "review": "Confirmar que o servidor antigo foi desligado",

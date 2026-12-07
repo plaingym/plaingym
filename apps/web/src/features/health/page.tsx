@@ -8,7 +8,7 @@ import { api } from '../../lib/api.js';
 import { displayLocale, t } from '../../lib/i18n.js';
 import { formatCount } from '../../lib/count.js';
 import { instantLabel } from '../../lib/instant.js';
-import { abortWithin } from '../settings/gym-settings.js';
+import { healthReadSignal } from './read-limit.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
@@ -20,8 +20,6 @@ import { BackupActions } from './backups.js';
 import { FailedJobsActions, parseHealthResponse, type ShownHealthTile } from './failed-jobs.js';
 
 const label = (key: string) => t('health/status:' + key);
-/** A read with no answer by then fails, well past the server's own 5 second limit on each tile. */
-const healthReadTimeoutMs = 15_000;
 /** A size in bytes in the largest unit that keeps it at 1 or more (decimal units, as disks are sold). */
 export function bytesLabel(bytes: number) {
   const units = ['B', 'kB', 'MB', 'GB', 'TB'];
@@ -114,7 +112,7 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
   // Refresh reads the tiles and the charge failure list together: both sit under this key.
   const cache = useQueryClient();
   const query = useQuery({ queryKey: ['health', gymId], queryFn: async ({ signal }) => {
-    const result = await api.GET(healthContracts.get.path, { signal: abortWithin(signal, healthReadTimeoutMs), cache: 'no-store' });
+    const result = await api.GET(healthContracts.get.path, { signal: healthReadSignal(signal), cache: 'no-store' });
     if (!result.response.ok) throw new Error('Health check failed');
     return parseHealthResponse(result.data);
   }, refetchInterval: 60_000 });
@@ -136,7 +134,9 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
   }, [query.isFetching, query.isError]);
   // Inside the admin shell's main, like every other admin page: one main landmark and the same header.
   return <Page>
-    <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" disabled={query.isFetching} onClick={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}>{label('refresh')}</Button>}/>
+    {/* Off through `aria-disabled` while a read runs: a disabled button would drop the keyboard focus, even on a 60 second poll. */}
+    <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" className="aria-disabled:cursor-default aria-disabled:opacity-50" aria-disabled={query.isFetching}
+      onClick={() => { if (!query.isFetching) void cache.invalidateQueries({ queryKey: ['health', gymId] }); }}>{label('refresh')}</Button>}/>
     {/* An exception to the rule that a failed background read shows nothing: this page says whether the server answers. */}
     {query.isError && query.data && <div ref={failure} onFocus={() => { retryHeld.current = true; }}><ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/></div>}
     {query.isPending ? <p role="status" data-loading>{label('loading')}</p> : !query.data ? <Alert variant="error">{label('loadFailed')}</Alert> : <HealthTiles tiles={query.data.tiles} timezone={timezone} extras={{

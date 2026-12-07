@@ -7,6 +7,7 @@ import { api } from '../../lib/api.js';
 import { displayLocale, t } from '../../lib/i18n.js';
 import { instantLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
+import { healthReadSignal } from './read-limit.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
@@ -25,7 +26,7 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
   const [confirming, setConfirming] = useState<{ action: 'retry' | 'dismiss'; effect: ExhaustedEffect } | null>(null);
   const query = useQuery({ queryKey: ['health', gymId, 'effect-failures'], enabled: reporting, refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
-      const result = await api.GET(healthContracts.listEffectFailures.path, { signal, cache: 'no-store' });
+      const result = await api.GET(healthContracts.listEffectFailures.path, { signal: healthReadSignal(signal), cache: 'no-store' });
       if (!result.response.ok) throw new Error('Invoice effects failed');
       return parseResponse(exhaustedEffectsResponseSchema, result.data).data;
     } });
@@ -40,7 +41,7 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
   const close = () => { reset(); setConfirming(null); };
   if (!reporting && !mutation.isPending) return null;
   if (query.isPending) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
-  if (!query.data) return <p role="status" className="mt-4 text-sm">{label('loadFailed')}</p>;
+  if (!query.data) return <ErrorState title={label('loadFailed')} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" />;
   // A read that failed over a list already held keeps the list, but nothing is retried or dismissed from it until a read works.
   const stale = query.isError;
   // The tile and the list refresh separately: a stale error tile shows nothing rather than an empty heading.
