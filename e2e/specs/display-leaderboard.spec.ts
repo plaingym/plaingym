@@ -26,12 +26,27 @@ async function setLeaderboard(owner: Client, values: Partial<Omit<Leaderboard, '
   await owner.json('/api/displays/leaderboard', 'PUT', { ...current, ...values });
 }
 
+/** The Monday of an instant's week in the gym's zone. */
+const weekOf = (instant: number, timezone: string) => mondayOf(localDate(instant, timezone));
+
 /** The first hour of this week in the gym's zone that is still in it, stepping back from `now`. */
 function weekBegan(now: number, timezone: string) {
-  const week = (instant: number) => mondayOf(localDate(instant, timezone));
   let first = now;
-  while (week(first - 3_600_000) === week(now)) first -= 3_600_000;
+  while (weekOf(first - 3_600_000, timezone) === weekOf(now, timezone)) first -= 3_600_000;
   return first;
+}
+
+/**
+ * Waits for the new week when this one would end within `limit`, the test's own time limit, which the wait adds to: a week
+ * that turned under the test would empty the board it filled.
+ */
+async function awaitWholeWeek(timezone: string, limit: number) {
+  const current = weekOf(Date.now(), timezone);
+  if (weekOf(Date.now() + limit, timezone) === current) return;
+  // A few seconds into the new week, in case the server's clock is behind this one.
+  const settled = 5_000;
+  test.setTimeout(2 * limit + 2 * settled);
+  await expect.poll(() => weekOf(Date.now() - settled, timezone), { timeout: limit + 2 * settled, intervals: [1_000] }).not.toBe(current);
 }
 
 /**
@@ -47,7 +62,9 @@ async function fillBoard(owner: Client, program: Program) {
     for (const session of classes) await canceller.json(`/api/schedule/sessions/${session.id}/cancel`, 'POST', { revision: session.revision });
   };
   try {
-    const now = Date.now() - 60_000, timezone = await gymTimezone(planner), first = weekBegan(now, timezone);
+    const timezone = await gymTimezone(planner), real = Date.now();
+    // A minute ago, but never before this week began: just after it did, a minute ago is still last week.
+    const now = Math.max(real - 60_000, weekBegan(real, timezone)), first = weekBegan(now, timezone);
     const ahead = Date.parse(addDays(localDate(now, timezone), 60) + 'T12:00:00Z');
     for (let index = 0; index < Math.max(...counts); index++) {
       const startsAt = ahead + index * day;
@@ -87,8 +104,10 @@ const verticalSize = (page: Page) => page.evaluate(async () => {
 });
 
 test('every leaderboard style fits ten places on a 1080p screen, and a phone without sideways scroll', async ({ browser, install }, info) => {
-  test.setTimeout(240_000);
+  const limit = 240_000;
+  test.setTimeout(limit);
   const owner = another(install.clients.owner);
+  await awaitWholeWeek(await gymTimezone(owner), limit);
   const linkBefore = await displayLink(owner), before = await leaderboard(owner);
   let emptyBoard: (() => Promise<void>) | undefined;
   const screen = await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true, reducedMotion: 'reduce',

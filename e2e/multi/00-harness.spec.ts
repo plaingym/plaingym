@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, addressAllocator, type Program, type Schema } from '../support.js';
 import { fakeStripe, stripeSecret } from '../portal.js';
-import { clearGymSteps, contextOf, createGym, gyms, stripeAs, stripeKeyOf } from './support.js';
-import { bodiesOf, passedOverCoverRequests, pathFor, queryOf, snapshotQuery, type Route } from './probe.js';
+import { clearGymSteps, contextOf, createGym, gyms, stripeAs, stripeKeyOf, type Context } from './support.js';
+import { bodiesOf, coverRequestOf, passedOverCoverRequests, pathFor, queryOf, snapshot, snapshotQuery, type Route } from './probe.js';
 
 test('client address blocks are disjoint and never wrap', () => {
   const main = addressAllocator(), worker = addressAllocator('0');
@@ -49,7 +49,7 @@ test('the sweep aims the cover actions at the cover class and a coach at a staff
     parameters: [{ name: 'coachId', in: 'query', required: false, schema: uuid }] } }, { target, optionalIds: true })).toBe('?coachId=staff-profile');
 });
 
-test('the sweep withdraws the cover classes it passes over, and a snapshot reads up to 100 classes', () => {
+test('the sweep picks the cover classes it passes over, and a snapshot asks a paged list for its most rows', () => {
   const now = Date.parse('2026-11-29T12:00:00Z'), name = 'Gym A cover class', at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
   const rows = [
     { id: 'soon', name, startsAt: at(30), coverRequest: { id: 'soon-request' } },
@@ -63,15 +63,50 @@ test('the sweep withdraws the cover classes it passes over, and a snapshot reads
 
   const parameter = (name: string, format: string, required = true) => ({ name, in: 'query', required, schema: { type: 'string', format } });
   const target = { ids: {}, secrets: [], checkinCode: '' };
-  const route = (path: string): Route => ({ method: 'GET', path, kind: 'staff', operation: { permission: { kind: 'staff' }, parameters: [
-    parameter('from', 'date-time'), parameter('until', 'date-time'), { name: 'limit', in: 'query', required: false, schema: { type: 'integer' } },
+  const optional = (name: string) => ({ name, in: 'query', required: false, schema: { type: 'integer' } });
+  const route = (...paging: string[]): Route => ({ method: 'GET', path: '/api/schedule/sessions', kind: 'staff', operation: { permission: { kind: 'staff' }, parameters: [
+    parameter('from', 'date-time'), parameter('until', 'date-time'), ...paging.map(optional),
   ] } });
-  const queryAt = (path: string) => Object.fromEntries(new URLSearchParams(snapshotQuery(route(path), { target, optionalIds: false, now }).slice(1)));
+  const queryAt = (listed: Route, offset?: number) =>
+    Object.fromEntries(new URLSearchParams(snapshotQuery(listed, { target, optionalIds: false, now }, offset).slice(1)));
   const range = { from: '2026-11-22T12:00:00.000Z', until: '2026-12-13T12:00:00.000Z' };
-  expect(queryAt('/api/schedule/sessions')).toEqual({ ...range, limit: '100' });
-  expect(queryAt('/api/members')).toEqual(range);
+  expect(queryAt(route('limit', 'offset'))).toEqual({ ...range, limit: '100', offset: '0' });
+  expect(queryAt(route('limit', 'offset'), 100)).toEqual({ ...range, limit: '100', offset: '100' });
+  // A list that pages some other way, or not at all, is read as it comes.
+  expect(queryAt(route('limit'))).toEqual(range);
   expect(snapshotQuery({ method: 'GET', path: '/api/programs', kind: 'staff', operation: { permission: { kind: 'staff' } } },
     { target, optionalIds: false, now })).toBe('');
+});
+
+test('a snapshot reads a list that pages by offset up to its total', async () => {
+  const records = Array.from({ length: 205 }, (_, index) => ({ id: 'member-' + String(index).padStart(3, '0'), revision: 1 }));
+  const asked: string[] = [];
+  const owner = { request: async (path: string) => {
+    asked.push(path);
+    const query = new URL(path, 'https://gym.invalid').searchParams;
+    const offset = Number(query.get('offset') ?? 0), limit = Number(query.get('limit') ?? 50);
+    return { status: 200, body: { data: records.slice(offset, offset + limit), pagination: { limit, offset, total: records.length } } };
+  } };
+  const route: Route = { method: 'GET', path: '/api/members', kind: 'staff', operation: { permission: { kind: 'staff' },
+    parameters: ['limit', 'offset'].map((name) => ({ name, in: 'query', required: false, schema: { type: 'integer' } })) } };
+  const rows = await snapshot({ owner } as unknown as Context, { ids: {}, secrets: [], checkinCode: '' }, [route], Date.now());
+  expect(rows).toEqual({ '/api/members': records.map((record) => [record.id, record.revision]) });
+  expect(asked).toEqual([0, 100, 200].map((offset) => `/api/members?limit=100&offset=${offset}`));
+});
+
+test('the sweep withdraws the request of a cover class within the hour and keeps the one further ahead', async () => {
+  const name = 'Gym A cover class', at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const classes = [
+    { id: 'later', name, startsAt: at(120), coverRequest: { id: 'later-request' } },
+    { id: 'soon', name, startsAt: at(30), coverRequest: { id: 'soon-request' } },
+  ];
+  const writes: unknown[][] = [];
+  const owner = { json: async (path: string, method = 'GET', body?: unknown) => {
+    if (method !== 'GET') writes.push([method, path, body]);
+    return { data: method === 'GET' ? classes : {} };
+  } };
+  expect(await coverRequestOf({ name: 'Gym A', owner } as unknown as Context, 'coach')).toEqual({ sessionId: 'later', requestId: 'later-request' });
+  expect(writes).toEqual([['POST', '/api/schedule/sessions/soon/cover-request/withdraw', { requestId: 'soon-request' }]]);
 });
 
 test('the fake Stripe rejects unissued keys without creating an account', async () => {

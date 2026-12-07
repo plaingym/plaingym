@@ -188,9 +188,10 @@ async function readFixtures(): Promise<Record<string, unknown>> {
 /** Chromium's console line for a blocked (or, report-only, reported) resource or inline code names the policy. */
 const cspViolation = /Content Security Policy/i;
 
-/** A URL or console line without what can carry a credential: signed-link and display link tokens, queries and fragments. */
+/** A URL or console line without what can carry a credential: signed-link and display link tokens, round timer keys,
+ * queries and fragments. */
 const redacted = (text: string) => text.replace(/\/l\/[A-Za-z0-9_-]{8,}/g, '/l/:token').replace(/\/display\/[A-Za-z0-9_-]{8,}/g, '/display/:token')
-  .replace(/[?#][^\s'"]*/g, '');
+  .replace(/\/timer\/[A-Za-z0-9_-]{8,}/g, '/timer/:key').replace(/[?#][^\s'"]*/g, '');
 interface CspGuard { readonly violations: string[]; watch(context: BrowserContext): void }
 
 /** Also used by specs that launch their own browser, such as the VM wizard. */

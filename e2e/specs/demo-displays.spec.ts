@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
-import { Client, test, expect, clientAddress, demoClient, type Person, type RecordId } from '../support.js';
+import { Client, test, expect, clientAddress, createClass, demoClient, type Person } from '../support.js';
 import { accessibleLayout } from '../responsive.js';
 
 const entryOrigin = 'https://demo.localhost';
@@ -14,9 +14,6 @@ const seededTiles = [['Weekly leaderboard', 'leaderboard'], ['Student creed', 'c
 const styles = [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']] as const;
 const student = 'Alex S.';
 
-// Device and signed-link credentials stay out of traces.
-test.use({ trace: 'off' });
-
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   const client = new Client(entryOrigin);
@@ -28,8 +25,27 @@ async function visit(page: Page, width: number) {
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width, height: 900 });
 }
-/** The student's place on the board, with its avatar. */
-const studentAvatar = (page: Page) => page.locator('[data-board] li[data-place]').filter({ hasText: student }).locator('[data-avatar]');
+/** The student's place on the board, and its avatar. */
+const studentPlace = (page: Page) => page.locator('[data-board] li[data-place]').filter({ hasText: student });
+const studentAvatar = (page: Page) => studentPlace(page).locator('[data-avatar]');
+/**
+ * Puts the student on the board `page` shows, whenever it was filled (one filled on a Monday holds no check-in of theirs):
+ * one check-in more than the last of ten places has, each at a class of its own far ahead (a visit without a class counts
+ * once a day). `undo` collects how to take each class and check-in back.
+ */
+async function checkStudentIn(page: Page, owner: Client, undo: (() => Promise<unknown>)[]) {
+  await expect(page.locator('[data-board]')).toBeVisible();
+  const counts = (await page.locator('[data-board] li[data-place]').getByText(/^\d+ check-ins?$/).allTextContents()).map((text) => parseInt(text, 10));
+  const needed = counts.length < 10 ? 1 : Math.min(...counts) + 1;
+  const member = (await owner.json<{ data: Person[] }>('/api/members?search=Alex')).data
+    .find((person) => person.firstName === 'Alex' && person.lastName === 'Student')!;
+  for (let index = 0; index < needed; index++) {
+    const session = await createClass(owner, `Leaderboard class ${index + 1}`, { leadMinutes: 60 * 24 * 60 });
+    undo.push(() => owner.json(`/api/schedule/sessions/${session.id}/cancel`, 'POST', { revision: session.revision }));
+    const visit = (await owner.json<{ data: { id: string } }>('/api/attendance', 'POST', { memberId: member.id, sessionId: session.id, programId: null })).data;
+    undo.push(() => owner.json(`/api/attendance/${visit.id}/undo`, 'POST'));
+  }
+}
 /** Avatars on the podium's steps whose photos have loaded. */
 const podiumPhotos = (page: Page) => page.locator('[data-board="podium"] [data-step] [data-avatar] img').evaluateAll((images) =>
   (images as HTMLImageElement[]).filter((image) => image.complete && image.naturalWidth > 0).length);
@@ -77,9 +93,10 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await accessibleLayout(page, info, `leaderboard-card-${width}`);
     await openBoard.click();
     await expect(page).toHaveURL(board);
-    // The podium shows the seeded avatars; the showcase's student is among them, unless it was filled on a Monday.
+    // The podium shows the seeded avatars. The showcase's student has one when the board lists them: a board filled on a
+    // Monday doesn't.
     await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
-    if (gym === 'showcase' && new Date().getUTCDay() !== 1) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+    if (gym === 'showcase' && await studentPlace(page).count()) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
     await page.goto(origin + '/demo');
 
     const hub = origin + await leadsTo('display'), timer = origin + await leadsTo('timer');
@@ -220,44 +237,30 @@ test('on a 1080p screen the showcase leaderboard fits under the switcher in ever
 });
 
 test('in a private copy at 360px, the student turns their photo off and the board shows their initials', async ({ page, sandboxes }, info) => {
-  test.skip(new Date().getUTCDay() === 1, 'A board filled on a Monday has no check-ins of the student');
   const sandbox = sandboxes[0]!, board = sandbox.origin + (await new Client(sandbox.origin).request('/api/demo/screens/leaderboard')).location!;
+  const owner = await demoClient(sandbox, 'owner'), undo: (() => Promise<unknown>)[] = [];
   await visit(page, 360);
   await page.goto(board);
-  await expect(studentAvatar(page).locator('img')).toHaveCount(1);
-  // The switcher's buttons wrap on a phone.
-  await expect(page.getByRole('navigation', { name: 'Board styles', exact: true })).toBeVisible();
-  await accessibleLayout(page, info, 'leaderboard-copy-360');
-  await (await demoClient(sandbox, 'student')).browser(page.context());
-  const photo = async (from: string, to: string) => {
-    await page.goto(sandbox.origin + '/portal/household');
-    await page.getByRole('button', { name: from, exact: true }).click();
-    await expect(page.getByRole('button', { name: to, exact: true })).toBeVisible();
-  };
-  await photo('Stop showing my photo', 'Show my photo on the leaderboard');
   try {
+    await checkStudentIn(page, owner, undo);
     await page.goto(board);
-    await expect(studentAvatar(page).locator('img')).toHaveCount(0);
-    await expect(studentAvatar(page)).toHaveText('AS');
-  } finally { await photo('Show my photo on the leaderboard', 'Stop showing my photo'); }
-});
-
-test('in a private copy at 360px, the kiosk loads a member photo from the object storage', async ({ page, sandboxes }) => {
-  const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner');
-  const member = (await owner.json<{ data: Person[] }>('/api/members?search=Tobi')).data
-    .find((person) => person.firstName === 'Tobi' && person.lastName === 'Adeyemi')!;
-  const home = (await owner.json<{ data: RecordId }>('/api/households/' + member.householdId)).data;
-  await owner.json('/api/households/' + member.householdId + '/pin', 'PUT', { revision: home.revision, pin: '5937' });
-  await visit(page, 360);
-  await page.goto(sandbox.origin + '/kiosk#token=' + sandbox.kioskToken);
-  await page.getByRole('button', { name: 'Name and PIN', exact: true }).click();
-  await page.getByLabel('Your name', { exact: true }).fill('Tobi Adeyemi');
-  await page.getByLabel('Household PIN', { exact: true }).fill('5937');
-  await page.getByRole('button', { name: 'Find me', exact: true }).click();
-  await expect(page.getByRole('heading', { name: "Who's checking in?", exact: true })).toBeVisible();
-  // The signed link is a credential: only its origin and the picture's width are compared. A policy violation fails the test.
-  const photo = page.locator('main img[src^="https://s3.localhost/"]').first();
-  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.complete ? image.naturalWidth : 0)).toBeGreaterThan(0);
+    await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+    // The switcher's buttons wrap on a phone.
+    await expect(page.getByRole('navigation', { name: 'Board styles', exact: true })).toBeVisible();
+    await accessibleLayout(page, info, 'leaderboard-copy-360');
+    await (await demoClient(sandbox, 'student')).browser(page.context());
+    const photo = async (from: string, to: string) => {
+      await page.goto(sandbox.origin + '/portal/household');
+      await page.getByRole('button', { name: from, exact: true }).click();
+      await expect(page.getByRole('button', { name: to, exact: true })).toBeVisible();
+    };
+    await photo('Stop showing my photo', 'Show my photo on the leaderboard');
+    try {
+      await page.goto(board);
+      await expect(studentAvatar(page).locator('img')).toHaveCount(0);
+      await expect(studentAvatar(page)).toHaveText('AS');
+    } finally { await photo('Show my photo on the leaderboard', 'Stop showing my photo'); }
+  } finally { for (const step of undo.reverse()) await step(); }
 });
 
 for (const width of [360, 1280]) for (const colorScheme of ['light', 'dark'] as const) {

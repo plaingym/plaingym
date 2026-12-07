@@ -310,7 +310,7 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   booking it made before while that lesson is still ahead). Each gym also holds one open cover request, on a
   class of its own, found again while that class is more than an hour ahead. Before that, the open request of
   each of its cover classes within the hour (an earlier run's, on the same stack) is withdrawn, so no class starts
-  with an open request between a slice's two snapshots, and the snapshots read up to 100 classes. The two cover
+  with an open request between a slice's two snapshots. The two cover
   actions name that class in their path. Only
   the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
@@ -335,7 +335,9 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   public reads use the same three-way partition. Every file checks that all six files exist and each sweeps its own group. Each file snapshots both gyms across the full route inventory.
   Both snapshots of a slice read the lists over the same date range, fixed before the first one, so a record an
   earlier run left on the same stack can't leave a range between them. Required dates under other names
-  (`through`) come from the same instant, and `multi/00-harness.spec.ts` checks the query it builds.
+  (`through`) come from the same instant. A snapshot reads a list that pages by `offset` page by page up to its
+  total, and a list that pages by a cursor at its first page. `multi/00-harness.spec.ts` checks the query it builds
+  and the paging.
   The sweep prepares four staff-issued signed-link purposes and a real announcement-issued unsubscribe token.
   Both unsubscribe operations receive that token on the other gym's hostname, in both directions. Every
   operation must have probe credentials and receive a foreign-host probe. Each slice has a 300-second timeout.
