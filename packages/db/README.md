@@ -911,7 +911,7 @@ guaranteed order either.
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
 | invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment, and when clearing test data closed them |
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
-| erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it is left |
+| erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it, or card detach of the household's revoked methods, is pending or running |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |
 | erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
 | gym_markers | Once-only decisions a gym's rules read back (a key, a subject and when it was set), apart from the audit log |
