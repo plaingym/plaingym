@@ -23,7 +23,8 @@ const screens = createTimerScreens({ scope: db.forGym, clock });
 async function gym(name = 'Harbour Gym', locale: { language?: string; region?: string } = {}) {
   const gymId = uuidv7(); await factory('gyms', gymId, { name, ...locale });
   const user = await factory('authUser', gymId);
-  const timer = await factory('roundTimers', gymId, { name: 'Intervals', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 0, warningSeconds: 0 });
+  const timer = await factory('roundTimers', gymId, { name: 'Intervals', rounds: 8, roundSeconds: 20, restSeconds: 10, prepSeconds: 0, warningSeconds: 0,
+    createdAt: new Date('2026-12-01T10:00:00Z') });
   const link = await links.create({ gymId, actor: { kind: 'user', userId: user.id as string } }, { revision: 0 });
   return { gymId, key: timer.publicKey as string, token: link.link!.token, locale };
 }
@@ -139,7 +140,7 @@ describe("the display link's run action", () => {
 describe("the timers' hub tiles", () => {
   it("shows a tile for each of the gym's own timers, linking its page under the link", async () => {
     const a = await gym(), b = await gym('Other Gym');
-    await factory('roundTimers', a.gymId, { name: 'Long rounds', rounds: 5, roundSeconds: 300, restSeconds: 60 });
+    await factory('roundTimers', a.gymId, { name: 'Long rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, createdAt: new Date('2026-12-01T11:00:00Z') });
     const html = await (await server(a).request(`/display/${a.token}`)).text();
     expect(html).toContain('Intervals');
     expect(html).toContain('8 × 0:20, rest 0:10');

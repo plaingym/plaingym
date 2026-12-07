@@ -41,12 +41,22 @@ export function TimersSettings() {
   const writes = useRef(0);
   /** The server's time from recent reads, which corrects this browser's clock as a timer screen does. */
   const samples = useRef<readonly ClockSample[]>([]);
+  /** The wait a refused read was told to keep (429 with `Retry-After`): when it began and how long it lasts. */
+  const pause = useRef({ from: 0, ms: 0 });
   const load = useCallback(async () => {
+    const waited = Date.now() - pause.current.from;
+    // A clock set back since the refusal ends the wait rather than stretching it.
+    if (waited >= 0 && waited < pause.current.ms) return;
     const asked = writes.current;
     try {
       const sentAt = Date.now();
       const result = await api.GET('/api/timers');
       const receivedAt = Date.now();
+      // Too many reads from this address is no failure: keep what is shown and ask again once the wait is over.
+      if (result.response.status === 429) {
+        pause.current = { from: receivedAt, ms: Math.max(1, Number(result.response.headers.get('Retry-After')) || 5) * 1000 };
+        return;
+      }
       if (!result.response.ok) throw new Error();
       const { data: next, serverTime } = parseResponse(roundTimerListResponseSchema, result.data);
       const sampled = sampleClock(samples.current, serverTime, sentAt, receivedAt);
@@ -208,8 +218,9 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, o
       <p className="text-sm text-muted-foreground">{summary}</p>
       <p className="text-sm">{text('totalLength', { time: formatClock(timerTotalSeconds(timer)) })}</p>
     </div>
-    {/* Keyed on the settings, so a save returns the panel to ready and drops a local countdown. */}
-    <TimerControls key={`${timer.id}:${timer.revision}`} timer={timer} clockOffset={clockOffset} onChanged={onChanged} onStale={onStale} />
+    {/* Keyed on the settings, not the revision: changed settings reset the panel, and a new public address leaves it alone. */}
+    <TimerControls key={JSON.stringify([timer.id, timer.name, timer.rounds, timer.roundSeconds, timer.restSeconds, timer.prepSeconds, timer.warningSeconds])}
+      timer={timer} clockOffset={clockOffset} onChanged={onChanged} onStale={onStale} />
     <div className="space-y-2">
       <p className="text-sm font-medium">{text('publicLink')}</p>
       <code className="block break-all select-all text-sm">{url}</code>

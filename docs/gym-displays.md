@@ -238,7 +238,8 @@ timers again every second while it is open, so a Pause on one admin shows on eve
 Each read carries the server's time, and the panel counts from it as a timer screen does, so the admin and the
 timer's screens agree even when the browser's clock is off.
 These reads have their own limit of 720 a minute for each public address, room for ten open **Settings → Timers**
-screens on the same network, and don't count toward the app's general request limit.
+screens on the same network, and don't count toward the app's general request limit. Past that limit, a screen keeps
+what it shows and waits as long as the answer's `Retry-After` says before it reads again.
 The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
 settings resets its run to idle on every screen.
 
@@ -255,8 +256,8 @@ Creating, editing, a new public address and deleting are audited (`timer.created
 read-only; the control panel then runs the countdown in that browser only and says so.
 
 **Add timer** opens the new-timer form with **Add from a preset** above its fields: the ready-made timers of every
-[content pack](../packs/README.md) that has some, grouped under the pack's name, with the packs the gym has applied
-first. Picking one fills the form (name, rounds, round length, rest, get-ready and warning); change anything and
+[content pack](../packs/README.md) that has some, grouped under the pack's name in your language, with the packs the
+gym has applied first. Picking one fills the form (name, rounds, round length, rest, get-ready and warning); change anything and
 **Save** to create the timer. Nothing is saved before that, and applying a content pack creates no timers.
 
 The staff API is `GET /api/timer-presets` (the presets by pack, each pack marked `applied` when the gym has applied

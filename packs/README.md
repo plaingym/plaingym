@@ -13,11 +13,12 @@ setup wizard's pack list reads the catalog (`GET /api/content-packs/catalog`), w
 answers in the language named by the `X-Setup-Language` header the wizard sends (the
 catalog is served before any gym or sign-in, so it has no other language to read), and
 falls back to the English text for a language the pack has no entry for or when no
-listed language is named. Other screens (such as the timer presets in **Settings →
-Timers**) show the English name. Translations change only
-that text: pack IDs and everything a pack applies stay the same, and the names of
-its ranks, programs and tags are not translated. The shipped packs have `pt-BR`
-text, following `locales/pt-BR/GLOSSARY.md`.
+listed language is named. The timer presets in **Settings → Timers** name and sort
+each pack in the request's language, with the same fallback to English; other screens
+show the English name. Translations change only that text: pack IDs and everything a
+pack applies stay the same, and the names of its ranks, programs, tags and timer
+presets are not translated. The shipped packs have `pt-BR` text, following
+`locales/pt-BR/GLOSSARY.md`.
 
 A pack may list `timerPresets`, ready-made round timers staff can start a new timer
 from in **Settings → Timers**. Each has an `id` unique in its pack, a `name`, the

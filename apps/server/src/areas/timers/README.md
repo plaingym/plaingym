@@ -16,7 +16,8 @@ change audited without a key; run actions go through `run.ts`. `replaceEveryTime
 audit for all of a gym's timers inside a caller's transaction, holding the creation lock and locking the rows in ID
 order (the display link's Regenerate uses it). `presets.ts` serves `GET /api/timer-presets`
 (`timers.manage`): the `timerPresets` of every content pack in the catalog, grouped by pack, the gym's applied packs
-first. They are read from the pack files, never stored.
+first, each pack named and sorted in the request's language (preset names stay as the pack file has them). They are
+read from the pack files, never stored.
 
 ## Runs
 

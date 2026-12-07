@@ -9,6 +9,7 @@ import { contentPackSchema, type ContentPack, type StaffRole } from '@plaingym/s
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry } from '../../core/registry.js';
 import { errorHandler } from '../../core/errors.js';
+import { createLanguageMiddleware } from '../../core/language.js';
 import { TestClock } from '../../core/clock.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createContentPackService } from '../ranks/packs.js';
@@ -31,12 +32,13 @@ type Gym = Awaited<ReturnType<typeof gym>>;
 const apply = (g: Gym, id: string) => createContentPackService({ scope: db.forGym, clock })
   .apply({ gymId: g.gymId, actor: { kind: 'user', userId: g.user.id } }, catalog.find((entry) => entry.id === id)!);
 const staff = (g: Gym, role: StaffRole): Principal => ({ kind: 'staff', gymId: g.gymId, userId: g.user.id, roles: [role] });
-function server(g: Gym, principal: Principal, service = presets) {
+function server(g: Gym, principal: Principal, service = presets, language?: string) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
-    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal, clock, requestId: 'preset-test' });
+    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set(), ...language ? { language } : {} }, principal, clock, requestId: 'preset-test' });
     await next();
   });
+  app.use('*', createLanguageMiddleware({ ownLanguage: async () => null }));
   app.onError(errorHandler);
   createServerRegistry({ routes: createTimerRoutes(createTimerService({ scope: db.forGym, clock }), service) }).mount(app, authorize, () => new Set());
   return app;
@@ -53,6 +55,17 @@ describe('timer presets', () => {
     await apply(g, 'zulu'); await apply(g, 'yankee');
     expect(order(await read(app))).toEqual([['yankee', true], ['zulu', true], ['alpha', false], ['mike', false]]);
     expect(await db.forGym(g.gymId, (tx) => tx.select().from(roundTimers))).toEqual([]);
+  });
+  it('names and sorts the packs in the request\'s language, keeping a pack without a translation in English', async () => {
+    const translated = (id: string, name: string, portuguese: string) => contentPackSchema.parse({ ...pack(id, name),
+      translations: { 'pt-BR': { name: portuguese, summary: portuguese } } });
+    // The Portuguese names sort the other way round from the English ones.
+    const service = createTimerPresetService({ scope: db.forGym,
+      load: async () => [translated('first', 'Alpha', 'Zebra'), translated('last', 'Zulu', 'Água'), pack('mike', 'Mike')] });
+    const g = await gym();
+    const names = async (language?: string) => (await read(server(g, staff(g, 'coach'), service, language))).map((group) => group.packName);
+    expect(await names('pt-BR')).toEqual(['Água', 'Mike', 'Zebra']);
+    expect(await names()).toEqual(['Alpha', 'Mike', 'Zulu']);
   });
   it('puts only this gym\'s applied packs first', async () => {
     const a = await gym(), b = await gym();

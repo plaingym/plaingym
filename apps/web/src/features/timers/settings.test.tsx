@@ -13,7 +13,7 @@ vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof impo
 const key = 'k'.repeat(22), start = Date.parse('2026-12-02T18:00:00Z');
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status, headers: new Headers() }, data, error: status >= 300 ? data : undefined });
 const idle = { status: 'idle', startedAt: null, elapsedMs: 0, revision: 1 } as const;
-const timer = (changes: Partial<RoundTimer> = {}): RoundTimer => ({ id: '0198a2b1-0000-7000-8000-000000000001', name: 'BJJ rounds', rounds: 5, roundSeconds: 300,
+const timer = (changes: Partial<RoundTimer> = {}): RoundTimer => ({ id: '0198a2b1-0000-7000-8000-000000000001', name: 'Interval rounds', rounds: 5, roundSeconds: 300,
   restSeconds: 60, prepSeconds: 10, warningSeconds: 30, publicKey: key, run: idle, revision: 1, createdAt: '2026-12-02T17:00:00.000Z', ...changes });
 let server: RoundTimer[];
 const presets: TimerPresetGroup[] = [
@@ -74,11 +74,11 @@ describe('clock text', () => {
 describe('the timers list', () => {
   it('shows each timer with its total length, public link and QR code', async () => {
     await show();
-    const card = screen.getByRole('region', { name: 'BJJ rounds' });
+    const card = screen.getByRole('region', { name: 'Interval rounds' });
     expect(within(card).getByText('5 rounds of 5:00, 1:00 rest between')).toBeDefined();
     expect(within(card).getByText('Total length 29:10')).toBeDefined();
     expect(within(card).getByText(window.location.origin + '/timer/' + key)).toBeDefined();
-    expect((within(card).getByAltText('QR code of the public link for BJJ rounds') as HTMLImageElement).src.startsWith('data:image/svg+xml')).toBe(true);
+    expect((within(card).getByAltText('QR code of the public link for Interval rounds') as HTMLImageElement).src.startsWith('data:image/svg+xml')).toBe(true);
     expect(within(card).getByText('Ready')).toBeDefined();
     expect(within(card).getByRole('link', { name: 'Open timer' }).getAttribute('href')).toBe(window.location.origin + '/timer/' + key);
   });
@@ -91,6 +91,23 @@ describe('the timers list', () => {
     await show();
     expect(screen.getByRole('alert').textContent).toContain('could not be loaded');
     expect(document.body.textContent).not.toContain('private details');
+  });
+  it('waits as long as a refused read says, without showing a failure', async () => {
+    const refused = { ...reply(429, { error: { code: 'rate_limited' } }), response: { ok: false, status: 429, headers: new Headers({ 'Retry-After': '5' }) } };
+    client.GET.mockResolvedValueOnce(refused);
+    await show();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await clock(4_000);
+    expect(client.GET).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await clock(1_000);
+    expect(client.GET).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('region', { name: 'Interval rounds' })).toBeDefined();
+    // A later refusal keeps the timers on screen and says nothing either.
+    client.GET.mockResolvedValueOnce(refused);
+    await clock(1_000);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Interval rounds' })).toBeDefined();
   });
   it('turns the add button off at 50 timers', async () => {
     server = Array.from({ length: 50 }, (_, index) => timer({ id: `0198a2b1-0000-7000-8000-${String(index).padStart(12, '0')}`, name: `Timer ${index}`, publicKey: String(index).padStart(22, 'k') }));
@@ -107,15 +124,15 @@ describe('creating and editing', () => {
     const user = setup(); await show();
     await user.click(screen.getByRole('button', { name: 'Add timer' }));
     const dialog = screen.getByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Name'), 'BJJ rounds');
+    await user.type(within(dialog).getByLabelText('Name'), 'Interval rounds');
     await user.type(within(dialog).getByLabelText('Rounds'), '5');
     await user.type(within(dialog).getByLabelText('Round length'), '5:00');
     await user.clear(within(dialog).getByLabelText('Rest between rounds')); await user.type(within(dialog).getByLabelText('Rest between rounds'), '1:00');
     await user.clear(within(dialog).getByLabelText('Get-ready countdown (seconds)')); await user.type(within(dialog).getByLabelText('Get-ready countdown (seconds)'), '10');
     await user.clear(within(dialog).getByLabelText(/^Warning before/)); await user.type(within(dialog).getByLabelText(/^Warning before/), '30');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(client.POST).toHaveBeenCalledWith('/api/timers', { body: { name: 'BJJ rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 } });
-    expect(await screen.findByText('Saved BJJ rounds.')).toBeDefined();
+    expect(client.POST).toHaveBeenCalledWith('/api/timers', { body: { name: 'Interval rounds', rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 30 } });
+    expect(await screen.findByText('Saved Interval rounds.')).toBeDefined();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Total length 29:10')).toBeDefined();
   });
@@ -175,9 +192,9 @@ describe('creating and editing', () => {
     await clock(1_000);
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete timer' }));
-    await screen.findByText('Deleted BJJ rounds.');
+    await screen.findByText('Deleted Interval rounds.');
     await act(async () => { answer(); });
-    expect(screen.queryByRole('region', { name: 'BJJ rounds' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Interval rounds' })).toBeNull();
   });
   it('deletes only after the confirm', async () => {
     client.DELETE.mockResolvedValue(reply(200, { data: { id: server[0]!.id } }));
@@ -188,8 +205,8 @@ describe('creating and editing', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete timer' }));
     expect(client.DELETE).toHaveBeenCalledWith('/api/timers/{id}', { params: { path: { id: server[0]!.id } }, body: { revision: 1 } });
-    expect(await screen.findByText('Deleted BJJ rounds.')).toBeDefined();
-    expect(screen.queryByRole('region', { name: 'BJJ rounds' })).toBeNull();
+    expect(await screen.findByText('Deleted Interval rounds.')).toBeDefined();
+    expect(screen.queryByRole('region', { name: 'Interval rounds' })).toBeNull();
   });
 });
 
@@ -206,8 +223,8 @@ describe('a new public address', () => {
     expect(client.POST).not.toHaveBeenCalled();
     await confirm(user);
     expect(client.POST).toHaveBeenCalledWith('/api/timers/{id}/public-key', { params: { path: { id: server[0]!.id } }, body: { revision: 1 } });
-    expect(await screen.findByText(/BJJ rounds has a new public link/)).toBeDefined();
-    const card = screen.getByRole('region', { name: 'BJJ rounds' });
+    expect(await screen.findByText(/Interval rounds has a new public link/)).toBeDefined();
+    const card = screen.getByRole('region', { name: 'Interval rounds' });
     expect(within(card).getByText(window.location.origin + '/timer/' + fresh)).toBeDefined();
     expect(within(card).queryByText(window.location.origin + '/timer/' + key)).toBeNull();
     expect(within(card).getByRole('link', { name: 'Open timer' }).getAttribute('href')).toBe(window.location.origin + '/timer/' + fresh);
@@ -315,6 +332,8 @@ describe('adding from a preset', () => {
     await user.type(field(dialog, 'Name'), 'Open mat'); await user.type(field(dialog, 'Rounds'), '3'); await user.type(field(dialog, 'Round length'), '2:00');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(client.POST).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Saved Interval rounds.')).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('shows no picker when no pack has presets', async () => {
     client.GET.mockImplementation(async (path: string) => path === '/api/timer-presets' ? reply(200, { data: [] }) : reads(path));
@@ -322,6 +341,7 @@ describe('adding from a preset', () => {
     await user.click(screen.getByRole('button', { name: 'Add timer' }));
     // The picker shows as loading until the empty list arrives.
     await waitFor(() => expect(within(screen.getByRole('dialog')).queryByLabelText('Add from a preset')).toBeNull());
+    expect(screen.queryByText(/presets could not be loaded/)).toBeNull();
   });
   it('is refused like any timer write on the read-only showcase', async () => {
     client.POST.mockResolvedValue(reply(403, showcase));
@@ -397,11 +417,26 @@ describe('the control panel', () => {
     expect(await screen.findByText('Ready')).toBeDefined();
     expect((screen.getByRole('button', { name: 'Reset' }) as HTMLButtonElement).disabled).toBe(true);
   });
+  it('keeps a run error through a new public address made elsewhere, and clears it when the settings change', async () => {
+    client.POST.mockResolvedValue(reply(500, { error: { code: 'internal' } }));
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    const error = (await screen.findByRole('alert')).textContent;
+    server = [timer({ publicKey: 'n'.repeat(22), revision: 2 })];
+    await clock(1_000);
+    expect(screen.getByText(window.location.origin + '/timer/' + 'n'.repeat(22))).toBeDefined();
+    expect(screen.getByRole('alert').textContent).toBe(error);
+    server = [timer({ publicKey: 'n'.repeat(22), rounds: 6, revision: 3, run: { ...idle, revision: 2 } })];
+    await clock(1_000);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
   it('reads the timers again when a run action finds the run moved on', async () => {
     client.POST.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
     const user = setup(); await show();
+    const before = client.GET.mock.calls.length;
     await user.click(screen.getByRole('button', { name: 'Start' }));
     expect(await screen.findByText(/changed somewhere else/)).toBeDefined();
+    expect(client.GET.mock.calls.length).toBeGreaterThan(before);
   });
   it('runs the countdown in this browser only where the demo refuses writes', async () => {
     client.POST.mockResolvedValue(reply(403, showcase));
