@@ -11,7 +11,7 @@ import { setLogSink } from '../../core/log.js';
 import { createServerRegistry } from '../../core/registry.js';
 import { createEmailDeliveries, DeliveryError, FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
-import { coverNoticeJob, coverNoticeKey, createCoverNotice, createCoverNoticeJobs, type CoverNotice } from './cover.notices.js';
+import { coverNoticeJob, coverNoticeKey, coverNoticeKinds, createCoverNotice, createCoverNoticeJobs, type CoverNotice, type CoverNoticeKind } from './cover.notices.js';
 import { createScheduleService } from './schedule.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
@@ -46,6 +46,7 @@ const accounts = {
   async staffLogins(gym: string, roles: readonly StaffRole[]) {
     assertNoTransaction('test.staffLogins');
     reads.push('staffLogins');
+    if (nobody) return [];
     const rows = everyone().filter(row => row.gymId === gym && row.email && row.role && roles.includes(row.role))
       .map(row => ({ userId: row.userId!, email: row.email! }));
     // The admin's address appears twice, the second time in another case and padded, as a second role could list it.
@@ -54,15 +55,22 @@ const accounts = {
   async userEmail(gym: string, userId: string) {
     assertNoTransaction('test.userEmail');
     reads.push('userEmail');
+    if (nobody) return null;
     return everyone().find(row => row.gymId === gym && row.userId === userId)?.email ?? null;
   },
 };
 /** Every address read, by method. */
 let reads: string[];
 let clock: TestClock, worker: FakeJobs, email: FakeEmail, mailer: boolean, notice: CoverNotice, service: ReturnType<typeof createScheduleService>;
+/** No login is left to send to. */
+let nobody: boolean;
+/** Runs before each of the notice's transactions, to break in between two of them. */
+let between: (() => Promise<void>) | undefined;
+const scope: typeof database.forGym = async (gym, work) => { await between?.(); return database.forGym(gym, work); };
 beforeEach(() => {
   clock = new TestClock('2026-03-01T00:00:00Z'); worker = new FakeJobs(clock); email = new FakeEmail(); mailer = true; reads = [];
-  notice = createCoverNotice({ jobs: worker, accounts, scope: database.forGym, clock,
+  nobody = false; between = undefined;
+  notice = createCoverNotice({ jobs: worker, accounts, scope, clock,
     prepare: async () => mailer ? { email, origin, gymName: 'Harbor Gym' } : null });
   createServerRegistry({ jobs: createCoverNoticeJobs(() => notice) }).registerJobs(worker, new Set());
   service = createScheduleService({ scope: database.forGym, clock, coverNotice: notice });
@@ -363,6 +371,111 @@ describe('the cover email', () => {
       expect(await sent(row.id)).toHaveLength(2);
       expect(email.messages).toHaveLength(messages + 2);
     }
+  });
+});
+
+describe('once the class has started', () => {
+  /** Every job runs; answers what it logged. */
+  async function logged() {
+    const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+    try { await drain(); } finally { setLogSink(previous); }
+    return lines.map(line => JSON.parse(line) as Record<string, unknown>);
+  }
+  const skipped = (requestId: string) => expect.objectContaining({ event: 'schedule.cover_notice_skipped', requestId, kind: 'covered', reason: 'session_started' });
+
+  it('sends no cover email when a swap gives the class back to the covering coach', async () => {
+    const row = await session(), { coverRequest } = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    const covered = await service.coverSession(as('coachB'), row.id, { requestId: coverRequest!.id });
+    const swapped = await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachC.profileId, revision: covered.revision });
+    await drain();
+    clock.set(startsAt);
+    await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachB.profileId, revision: swapped.revision });
+    expect(await logged()).toContainEqual(skipped(coverRequest!.id));
+    expect(email.messages.map(message => message.subject)).toEqual([expect.stringMatching(/^Cover needed/u)]);
+    expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested']);
+  });
+  it('sends no cover email when a swap covers a request nobody took', async () => {
+    const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
+    await drain();
+    clock.set(startsAt);
+    await service.changeSession(as('owner'), row.id, 'coach', { coachId: people.coachB.profileId, revision: asked.revision });
+    expect(await logged()).toContainEqual(skipped(asked.coverRequest!.id));
+    expect(email.messages.map(message => message.subject)).toEqual([expect.stringMatching(/^Cover needed/u)]);
+    expect((await sent(row.id)).map(audit => (audit.after as { kind: string }).kind)).toEqual(['requested']);
+  });
+});
+
+describe('an accepted email whose audit was lost', () => {
+  const context = () => ({ jobId: 'again', gymId, timezone: 'America/New_York', attempt: 2, clock });
+  /** Once the key's email is accepted, `then` runs before the notice's next transaction, which is its audit's. */
+  function onceAccepted(key: string, then: () => Promise<unknown>) {
+    between = async () => {
+      if (await createEmailDeliveries({ scope: database.forGym, clock }).state(gymId, key) !== 'accepted') return;
+      between = undefined;
+      await then();
+    };
+  }
+  /** Coach A asks and, for the cover email, coach B covers; its job is still to run. */
+  async function queued(kind: CoverNoticeKind) {
+    const row = await session(), asked = await service.requestCover(as('coachA'), row.id, {});
+    const requestId = asked.coverRequest!.id;
+    let { revision } = asked;
+    if (kind === 'covered') {
+      await drain();
+      ({ revision } = await service.coverSession(as('coachB'), row.id, { requestId }));
+    }
+    return { row, requestId, revision, key: coverNoticeKey(kind, requestId) };
+  }
+  /** The email is accepted, and the attempt dies before its audit. */
+  async function lost(kind: CoverNoticeKind) {
+    const notified = await queued(kind);
+    onceAccepted(notified.key, async () => { throw new Error('Died before the audit'); });
+    await drain();
+    expect(worker.jobs.at(-1)).toMatchObject({ status: 'queued', attempt: 1 });
+    expect(await audits(notified.row.id, kind)).toEqual([]);
+    return notified;
+  }
+  const audits = async (sessionId: string, kind: CoverNoticeKind) => (await sent(sessionId))
+    .map(audit => audit.after as { kind: string }).filter(after => after.kind === kind);
+  const expected = (kind: CoverNoticeKind, requestId: string) => [{ requestId, kind, recipients: kind === 'requested' ? 3 : 1 }];
+  const changes = {
+    'the request is withdrawn': ({ row, requestId }) => service.withdrawCover(as('coachA'), row.id, { requestId }),
+    'the class is cancelled': ({ row, revision }) => service.changeSession(as('owner'), row.id, 'cancel', { revision }),
+    'the class has started': async () => clock.set(startsAt),
+    'nobody is left to send to': async () => { nobody = true; },
+    'the gym has no email settings': async () => { mailer = false; },
+  } satisfies Record<string, (notified: Awaited<ReturnType<typeof queued>>) => Promise<unknown>>;
+
+  it.each<[CoverNoticeKind, keyof typeof changes]>([
+    ['requested', 'the request is withdrawn'], ['requested', 'the class is cancelled'], ['requested', 'the class has started'],
+    ['requested', 'nobody is left to send to'], ['requested', 'the gym has no email settings'],
+    // A cover email's cancelled class and changed coach are above.
+    ['covered', 'the class has started'], ['covered', 'nobody is left to send to'], ['covered', 'the gym has no email settings'],
+  ])('writes the audit of the %s email on a retry after %s', async (kind, change) => {
+    const notified = await lost(kind), messages = email.messages.length;
+    await changes[change](notified);
+    clock.advance(1000);
+    await drain();
+    expect(worker.jobs.at(-1)).toMatchObject({ status: 'completed', attempt: 2 });
+    expect(await audits(notified.row.id, kind)).toEqual(expected(kind, notified.requestId));
+    await notice.send({ requestId: notified.requestId, kind }, context());
+    expect(await audits(notified.row.id, kind)).toHaveLength(1);
+    expect(email.messages).toHaveLength(messages);
+  });
+  it.each(coverNoticeKinds)('writes one audit when a second %s job runs between the acceptance and the audit', async kind => {
+    const { row, requestId, key } = await queued(kind), messages = email.messages.length;
+    onceAccepted(key, () => notice.send({ requestId, kind }, context()));
+    await drain();
+    expect(between).toBeUndefined();
+    expect(await audits(row.id, kind)).toEqual(expected(kind, requestId));
+    expect(email.messages).toHaveLength(messages + 1);
+  });
+  it.each(coverNoticeKinds)('writes one audit when two %s jobs find it lost at once', async kind => {
+    const { row, requestId } = await lost(kind), messages = email.messages.length;
+    await Promise.all([notice.send({ requestId, kind }, context()), notice.send({ requestId, kind }, context())]);
+    expect(await audits(row.id, kind)).toEqual(expected(kind, requestId));
+    expect(email.messages).toHaveLength(messages);
   });
 });
 

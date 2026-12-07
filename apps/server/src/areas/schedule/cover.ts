@@ -156,9 +156,10 @@ export function createCoverService(deps: CoverDependencies) {
     },
     /**
      * After a swap or a full update under the session lock: a coach change to a profile other than the requesting
-     * coach's closes the open request as covered by the new coach, and emails the requesting coach. A change to no coach,
-     * or back to the requester, leaves it. A change to a coach who covered an earlier request of the session, when that
-     * request's cover email hasn't gone, queues it again (job key `…:swapped:<revision>`).
+     * coach's closes the open request as covered by the new coach, and queues the requesting coach's email. A change to
+     * no coach, or back to the requester, leaves it. A change to a coach who covered an earlier request of the session,
+     * when that request's cover email hasn't gone, queues it again (job key `…:swapped:<revision>`). The job sends
+     * nothing once the class has started.
      */
     async afterCoachChange(transaction: JobTransaction, context: MutationContext, before: SessionRow, after: SessionRow) {
       if (after.coachId === null || after.coachId === before.coachId) return;

@@ -87,7 +87,9 @@ async function requestLanguages(tx: JobTransaction['tx'], gymId: string): Promis
  * Cover request emails. A new request emails the gym's owners, admins and coaches other than the coach who asked, in one
  * message to all who read the same language; a cover emails the coach who asked. Each recipient reads it in their own
  * language, else the gym's. Each is sent at most once per request and language, through the gym's own email settings,
- * after the job rereads the request: one withdrawn or covered before its `requested` email goes sends nothing.
+ * after the job rereads the request: one withdrawn or covered before its `requested` email goes sends nothing, and
+ * neither email goes once the class has started. Every attempt first writes the audit of an accepted email that lacks it
+ * and whose recipient count is known.
  */
 export function createCoverNotice(options: CoverNoticeOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -153,7 +155,7 @@ export function createCoverNotice(options: CoverNoticeOptions) {
    * The `notice_sent` audit of the recipients of accepted messages that no earlier one counts: none for a repeated job,
    * the lost one after a crash, and the rest once a retry reaches another language's. Each delivery counts what was
    * stored with it; `unstored` gives the count of one accepted without it (by an earlier release). The session lock
-   * serializes them.
+   * serializes them. Answers whether any of the notice's messages has been accepted.
    */
   const audit = (gymId: string, sessionId: string, notice: CoverNoticePayload, unstored: ReadonlyMap<string, number>) => scope(gymId, async tx => {
     await tx.select({ id: classSessions.id }).from(classSessions).where(eq(classSessions.id, sessionId)).for('update');
@@ -169,9 +171,9 @@ export function createCoverNotice(options: CoverNoticeOptions) {
       const after = row.after as { requestId?: unknown; kind?: unknown; recipients?: unknown } | null;
       return after?.requestId === notice.requestId && after.kind === notice.kind ? total + Number(after.recipients) : total;
     }, 0);
-    if (reached <= counted) return;
-    await writeAudit(tx, { gymId, actorKind: 'system', action: coverNoticeSentAction, targetType: 'schedule', targetId: sessionId,
-      after: { requestId: notice.requestId, kind: notice.kind, recipients: reached - counted }, occurredAt: clock.now() });
+    if (reached > counted) await writeAudit(tx, { gymId, actorKind: 'system', action: coverNoticeSentAction, targetType: 'schedule',
+      targetId: sessionId, after: { requestId: notice.requestId, kind: notice.kind, recipients: reached - counted }, occurredAt: clock.now() });
+    return accepted.length > 0;
   });
 
   async function send(payload: unknown, context: JobContext) {
@@ -179,6 +181,12 @@ export function createCoverNotice(options: CoverNoticeOptions) {
     const found = await read(gymId, notice.requestId);
     if (!found) return;
     const { request, session, timezone, requester, coverer } = found;
+    // An earlier attempt's email may have been accepted and its audit lost: write it before anything here can return.
+    // A cover email has one recipient, so one accepted without a stored count reached one, and is never sent again. A
+    // request email without one is left to the audit after the send, which knows its groups.
+    const accepted = await audit(gymId, session.id, notice,
+      new Map(notice.kind === 'covered' ? [[coverNoticeKey('covered', notice.requestId), 1]] : []));
+    if (notice.kind === 'covered' && accepted) return;
     let to: string[], logins: Awaited<ReturnType<CoverNoticeOptions['accounts']['staffLogins']>> = [];
     if (notice.kind === 'requested') {
       // Only while someone can still take it: the request is open and its class is scheduled and hasn't started.
@@ -189,22 +197,13 @@ export function createCoverNotice(options: CoverNoticeOptions) {
       to = distinct(logins.map(login => login.email), own ? [own] : []);
     } else {
       if (request.status !== 'covered' || !coverer) return;
-      // An earlier attempt's email was accepted but its audit lost: write it, never send again (a cover email has one recipient).
-      const repaired = async () => {
-        if (await deliveries.state(gymId, coverNoticeKey('covered', notice.requestId)) !== 'accepted') return false;
-        await audit(gymId, session.id, notice, new Map([[coverNoticeKey('covered', notice.requestId), 1]]));
-        return true;
-      };
-      // A cancellation leaves the covered request as it is, so the class itself must still be on.
-      if (session.status !== 'scheduled') {
-        if (await repaired()) return;
-        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'session_cancelled' });
-        return;
-      }
-      // A swap after the cover gave the class to another coach: the email would name the wrong one.
-      if (session.coachId !== request.coveredBy) {
-        if (await repaired()) return;
-        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason: 'coach_changed' });
+      // A cancellation leaves the covered request as it is, so the class itself must still be on. A swap after the cover
+      // may have given it to another coach, and the email would name the wrong one. A started class needs no news of its
+      // cover, however late the swap or the retry that brought the email here.
+      const reason = session.status !== 'scheduled' ? 'session_cancelled' : session.coachId !== request.coveredBy ? 'coach_changed'
+        : session.startsAt <= context.clock.now() ? 'session_started' : null;
+      if (reason) {
+        logInfo('schedule.cover_notice_skipped', { gymId, requestId: notice.requestId, kind: notice.kind, reason });
         return;
       }
       const requesterEmail = requester?.userId ? await options.accounts.userEmail(gymId, requester.userId) : null;

@@ -187,10 +187,11 @@ language from their staff profile, else the gym's, as they were when cover was a
 job carries them, so a retry sends each group the same message once), with the class, its date and time in the gym's
 timezone, the note and a link to `/admin/schedule?session=<id>`, but only while the request is
 still open and the class scheduled and not started; a cover emails the requesting coach's login
-naming who covers it, but only while the class is still scheduled and its coach is still the one
-who covered it (one cancelled before the job runs sends nothing until a restore queues it again;
-one a swap or update gave to another coach sends nothing until a later swap or update gives the
-class back to the coach who covered it, which queues it again under the job key
+naming who covers it, but only while the class is still scheduled and not started and its coach is
+still the one who covered it, so nothing goes once the class has started, whether the swap, the
+update or the retry comes late (one cancelled before the job runs sends nothing until a restore
+queues it again; one a swap or update gave to another coach sends nothing until a later swap or
+update gives the class back to the coach who covered it, which queues it again under the job key
 `schedule.cover.covered:<request ID>:swapped:<session revision>` when it is the newest request that
 coach covered and that change doesn't itself cover an open request; a coach who asked gets no cover
 email for a class that passed on to a third coach before it went, by a swap, an update or the
@@ -201,14 +202,18 @@ than English `schedule.cover.requested:<request ID>:<language>`), through the gy
 settings, and writes `schedule.cover.notice_sent` with how many it reached (written before a
 refused language is retried; a retry that reaches more writes another for those). Each attempt reads
 the recipients' addresses once, and each message's delivery record keeps how many it was addressed
-to, so the audits count the people emailed even when staff join or leave before a retry; a job that finds the class cancelled or given another coach
-still writes that audit for an email an earlier attempt sent; a gym with no email settings, or
-nobody to send to, sends nothing, and a withdrawal sends nothing. A rollback to the previous minor
-within the retry window of a partly sent request notice can send one email twice, in English: that
-release ignores the job's languages, finds the plain key unsent and emails everyone in English, so
-a group already sent in its own language gets a second copy. When the English group was the one
-already sent, that release finds the plain key accepted and sends nothing more, so the other
-languages' groups are not emailed.
+to, so the audits count the people emailed even when staff join or leave before a retry. Every attempt
+first writes the audit an earlier one lost for an email that was accepted, whatever it does next: the
+request closed, the class cancelled, started or given another coach, nobody to send to or no email
+settings. The exception is a request email accepted without a stored count (by an earlier release):
+only an attempt that gets as far as sending knows how many it was addressed to, and counts it then.
+Both writes take the session lock and count only what no audit holds yet, so two jobs at once write
+it once. A gym with no email settings, or nobody to send to, sends nothing, and a withdrawal sends
+nothing. A rollback to the previous minor within the retry window of a partly sent request notice
+can send one email twice, in English: that release ignores the job's languages, finds the plain key
+unsent and emails everyone in English, so a group already sent in its own language gets a second
+copy. When the English group was the one already sent, that release finds the plain key accepted and
+sends nothing more, so the other languages' groups are not emailed.
 
 In the session dialog a class with an open request shows, until it starts (a dialog open across the
 start drops it), a **Needs cover** badge beside its status,
