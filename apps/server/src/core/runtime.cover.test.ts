@@ -22,9 +22,6 @@ it('asks for cover on a class through the runtime: the tile lists it and the que
   const startsAt = new Date(clock.now().getTime() + 3_600_000);
   const session = await factory('classSessions', sandbox.gymId, { name: 'Cover Runtime Class', coachId: coach.id,
     startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) });
-  // A session's response needs at least one program.
-  const program = await factory('programs', sandbox.gymId);
-  await factory('classSessionPrograms', sandbox.gymId, { sessionId: session.id, programId: program.id });
 
   const asked = await app.post(`/api/schedule/sessions/${session.id}/cover-request`, { note: 'Away that day' },
     sandbox.origin, { cookie });

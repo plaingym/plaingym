@@ -175,7 +175,7 @@ describe('signed-link presentation and return receipts', () => {
       for (let i = 0; i < 2; i++) await expect(broken()).rejects.toMatchObject({ code: 'unavailable' });
       expect(missing).toHaveBeenCalledTimes(1); expect(log).toHaveBeenCalledTimes(1);
       const line = log.mock.calls[0]![0];
-      expect(JSON.parse(line)).toMatchObject({ level: 'error', event: 'links.asset_unavailable', asset: 'links.js', error: { name: 'Error' } });
+      expect(JSON.parse(line)).toMatchObject({ level: 'error', event: 'public.asset_unavailable', asset: 'links.js', error: { name: 'Error' } });
       expect(line).not.toMatch(/SECRETPATH|postgres:|DBPASSWORD|rk_test_SECRETKEY/);
     } finally { setLogSink(previous); }
   });

@@ -8,8 +8,8 @@ import { logError } from '../../core/log.js';
 export function cachedLinkAsset(path: string, read = () => readFile(path, 'utf8')) {
   let cached: Promise<string> | undefined;
   return () => cached ??= read().catch((error: unknown) => {
-    logError('links.asset_unavailable', { asset: basename(path) }, error);
-    throw new AppError('unavailable', 'Signed-link assets are unavailable; build the assets and restart the server');
+    logError('public.asset_unavailable', { asset: basename(path) }, error);
+    throw new AppError('unavailable', 'Public page assets are unavailable; build the assets and restart the server');
   });
 }
 

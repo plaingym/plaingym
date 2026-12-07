@@ -1875,6 +1875,12 @@ describe('setup wizard restore progress', () => {
     const response = new Promise<Response>((resolve) => { send = resolve; });
     return { response, send };
   }
+  /** Holds the first restore poll for the test to answer; those the timer sends meanwhile stay unanswered. */
+  function heldPoll() {
+    const poll = later();
+    restorePolls = [() => poll.response, ...Array.from({ length: 60 }, () => () => later().response)];
+    return poll;
+  }
   /** Lets requests settle and the screen take their answers. */
   const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   const refocus = () => act(async () => {
@@ -1941,8 +1947,7 @@ describe('setup wizard restore progress', () => {
   });
   it('cancels a first status read still running when the restore has failed, and reads again', async () => {
     sessionStorage.setItem('setup.restore', restoreJob);
-    const first = later(), poll = later();
-    restorePolls = [() => poll.response];
+    const first = later(), poll = heldPoll();
     // Only the first read is held.
     statusAnswer = () => { statusAnswer = null; return first.response; };
     const { fetcher, query } = start(0);
@@ -1961,8 +1966,7 @@ describe('setup wizard restore progress', () => {
   });
   it('reads the status again when the restore poll fails, so a 404 read during the restore does not hide it', async () => {
     sessionStorage.setItem('setup.restore', restoreJob);
-    const poll = later();
-    restorePolls = [() => poll.response];
+    const poll = heldPoll();
     statusAnswer = gone;
     const { fetcher, query } = start(4);
     await waitFor(() => expect(query.getQueryState(['setup', 'status'])?.status).toBe('error'));
@@ -1977,8 +1981,7 @@ describe('setup wizard restore progress', () => {
   });
   it('shows the reload alert beside a restore failure when the status has never been read', async () => {
     sessionStorage.setItem('setup.restore', restoreJob);
-    const poll = later();
-    restorePolls = [() => poll.response];
+    const poll = heldPoll();
     statusAnswer = gone;
     const { query } = start(0);
     await waitFor(() => expect(query.getQueryState(['setup', 'status'])?.status).toBe('error'));

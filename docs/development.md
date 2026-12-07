@@ -130,8 +130,17 @@ Restart Chrome again. To discard the CA entirely, stop the proxy and run
 CA that must be trusted again.
 
 `pnpm build` creates `apps/server/dist/server.mjs` with its adjacent `assets/`
-and `apps/web/dist/`. Run the server with `pnpm --filter @plaingym/server start`
-and preview the web build with `pnpm --filter @plaingym/web preview`.
+and `apps/web/dist/`. The server started by `pnpm --filter @plaingym/server start`
+reads the public pages' stylesheet and browser scripts (`links.css`, `links.js`,
+`timer-screen.js`) from `apps/server/public/`, which `pnpm build` doesn't write, so
+build them first, and again after changing them:
+
+```sh
+node apps/server/src/public/links/styles.build.mjs apps/server/public
+pnpm --filter @plaingym/server start
+```
+
+Preview the web build with `pnpm --filter @plaingym/web preview`.
 Development runs the two apps separately.
 
 `pnpm dev:stop` stops PostgreSQL and Mailpit and keeps the database; `pnpm dev:up`
@@ -156,10 +165,10 @@ bootstraps its roles, and removes its containers and volume after the run. It
 starts only Postgres, not Mailpit. A test file belongs to the integration
 project when it uses the `@plaingym/db/testing` helpers.
 
-To run one file, start Vitest from the repository root: `npx vitest run apps/server/<file>`.
-Vitest started from `apps/server/` (for example `pnpm --filter @plaingym/server exec vitest run <file>`)
-stops at once with a message naming that command, because the database and locale setup load only
-from the root.
+To run one file, start Vitest from the repository root: `npx vitest run apps/server/<file>` or
+`npx vitest run apps/web/<file>`. Vitest started from `apps/server/` or `apps/web/` (for example
+`pnpm --filter @plaingym/server exec vitest run <file>`) stops at once with a message naming that
+command, because the test projects and their setup load only from the root.
 
 To use an existing test server instead, set `TEST_DATABASE_URL` (the `app` role),
 with `TEST_MAINTENANCE_DATABASE_URL` and `TEST_DATABASE_ADMIN_URL`. CI supplies its

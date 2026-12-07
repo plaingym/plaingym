@@ -9,7 +9,7 @@ export function developmentProxy(port: string, demoEntryHost?: string) {
   const target = `http://127.0.0.1:${port}`;
   const proxy: Record<string, { target: string; changeOrigin: boolean; bypass?: (request: IncomingMessage) => string | undefined }> = Object.fromEntries(
     ['/healthz', '/api', '/source', '^/public/(?:pages|displays|timers)/', '^/(?:display|timer)/', '^/l(?:[/?]|$)',
-      '^/(?:join|trial|drop-in)(?:[/?]|$)', '^/webhooks(?:[/?]|$)']
+      '^/(?:join|trial|drop-in|privates)(?:[/?]|$)', '^/staff-invitation(?:\\?|$)', '^/webhooks(?:[/?]|$)']
       .map(path => [path, { target, changeOrigin: false }]));
   if (demoEntryHost) {
     // Returning the URL hands the request back to Vite; returning nothing proxies it.

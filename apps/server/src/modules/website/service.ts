@@ -4,7 +4,7 @@ import { forGym, uuidv7, RevisionConflictError, classSessionPrograms, classSessi
   classTemplateTags, classTemplates, planTaxRates, plans, programs, staffProfiles, taxRates, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import type { GymAddress, GymBranding } from '@plaingym/shared/contracts';
-import { addDays, localDate, startOfWeek, weekday, localMidnight } from '@plaingym/shared/time';
+import { addDays, localDate, localTime, startOfWeek, weekday, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { Uploads } from '../../infra/storage/index.js';
@@ -106,9 +106,8 @@ async function readClasses(tx: Transaction, active: ReadonlySet<string>): Promis
     .sort((a, b) => weekOrder(a.weekday) - weekOrder(b.weekday) || a.localStartTime.localeCompare(b.localStartTime) || a.name.localeCompare(b.name));
 }
 
-/** `HH:MM` on the wall clock of `timezone`: display formatting of an instant the database already holds. */
-const wallClock = (instant: Date, timezone: string) =>
-  new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: timezone }).format(instant);
+/** `HH:MM` on the wall clock of `timezone`, as a template stores its start time. */
+const wallClock = (instant: Date, timezone: string) => localTime(instant, timezone).time.slice(0, 5);
 /**
  * This week's sessions (Monday to Sunday in the gym's zone) that differ from the weekly timetable as it stands now:
  * cancelled ones, ones without a template (added for one day, or left by a deleted template) and ones whose local

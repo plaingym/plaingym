@@ -303,7 +303,7 @@ describe('signed-link pages through production registrations', () => {
         stylesheet: cachedLinkAsset('links.css', read), browserScript: cachedLinkAsset('links.js', read) });
       for (const path of ['/l/styles.css', '/l/client.js']) for (let i = 0; i < 2; i++) {
         const response = await f.app().request(path); expect(response.status).toBe(503);
-        expect(await response.text()).toContain('Signed-link assets are unavailable');
+        expect(await response.text()).toContain('Public page assets are unavailable');
       }
       expect(log).toHaveBeenCalledTimes(2); expect(read).toHaveBeenCalledTimes(2);
     } finally { setLogSink(previous); }

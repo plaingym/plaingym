@@ -67,6 +67,19 @@ it('proxies signed pages, assets, returns and POSTs with sandbox authority, cook
   for (const path of ['/display', '/displays', '/displays/example', '/timer', '/timers', '/timers/example', '/admin/timers', '/public/timers', '/public/displays-other/x.js']) {
     expect((await get(path)).status).toBe(418);
   }
+  // The public private-lesson pages with their script, and the page a staff invitation link opens.
+  const pages = ['/privates', '/privates?service=sample', '/privates/client.js', '/privates/return', '/privates/cancel/sample',
+    '/staff-invitation', '/staff-invitation?token=sample'];
+  seen.length = 0;
+  for (const path of pages) expect(await get(path)).toMatchObject({ status: 200, text: 'server-rendered' });
+  await get('/privates/release', 'POST');
+  expect(seen).toEqual([...pages.map(url => ({ url, host: headers.host, cookie: headers.cookie, method: 'GET' })),
+    { url: '/privates/release', host: headers.host, cookie: headers.cookie, method: 'POST' }]);
+  // The web app's own private-lesson screens and look-alike paths stay on Vite.
+  for (const path of ['/admin/privates', '/portal/privates', '/portal/privates/book', '/privates-other', '/staff-invitations',
+    '/staff-invitation/sample', '/admin/staff-invitation']) {
+    expect((await get(path)).status, path).toBe(418);
+  }
 });
 it('sends only the demo entry host\'s root, /demo and page assets to the server', async () => {
   const seen: { url: string | undefined; host: string | undefined }[] = [];
