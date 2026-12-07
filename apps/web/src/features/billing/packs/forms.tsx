@@ -45,16 +45,13 @@ export function AdjustmentForm({ memberId, client, close, adjusted }: {
   memberId: string; client: PackClient; close(): void; adjusted(): void;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const inFlight = useRef(false), submissions = useRef(new Map<string, string>());
+  // One ID for as long as the form is open, whatever staff change between tries: a success closes the form, so after an
+  // uncertain response a retry answers the same adjustment, and one with other values is refused instead of adjusting twice.
+  const inFlight = useRef(false), [adjustmentId] = useState(() => crypto.randomUUID());
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (inFlight.current) return;
     const form = new FormData(event.currentTarget);
     const values = { memberId, credits: Number(form.get('credits')), reason: String(form.get('reason')).trim() };
-    const fingerprint = JSON.stringify(values);
-    // Values tried while this form is open keep their ID, so a retry after an uncertain response
-    // (also after trying other values in between) can't apply the same adjustment twice.
-    const adjustmentId = submissions.current.get(fingerprint) ?? crypto.randomUUID();
-    submissions.current.set(fingerprint, adjustmentId);
     const input = adjustClassCreditsRequestSchema.safeParse({ ...values, adjustmentId });
     if (!input.success) { setError(text('invalidAdjustment')); return; }
     inFlight.current = true; setBusy(true); setError('');

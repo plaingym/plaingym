@@ -169,16 +169,27 @@ it('blocks duplicate submissions and reuses the adjustment ID after an uncertain
   expect(vi.mocked(api.call).mock.calls[1]![1]).toEqual(first);
   expect(first).toMatchObject({ memberId: id(3), credits: 3, reason: 'Correction', adjustmentId: expect.any(String) });
 });
-it('keeps an adjustment ID for values retried after other values were tried', async () => {
-  const api = client(); vi.mocked(api.call).mockRejectedValue(new Error('Lost response'));
-  start(<AdjustmentForm memberId={id(3)} client={api} close={vi.fn()} adjusted={vi.fn()}/>);
-  field('Credit change', '5'); field('Reason', 'Correction'); const form = screen.getByLabelText('Reason').closest('form')!;
-  const settled = () => waitFor(() => { expect(form.querySelector('fieldset')!.disabled).toBe(false); screen.getByRole('alert'); });
-  fireEvent.submit(form); await settled();
-  field('Credit change', '4'); fireEvent.submit(form); await settled();
-  field('Credit change', '5'); fireEvent.submit(form); await settled(); expect(api.call).toHaveBeenCalledTimes(3);
-  const ids = vi.mocked(api.call).mock.calls.map(call => (call[1] as { adjustmentId: string }).adjustmentId);
-  expect(ids[2]).toBe(ids[0]); expect(ids[1]).not.toBe(ids[0]);
+const sentIds = (api: PackClient) => vi.mocked(api.call).mock.calls.map(call => (call[1] as { adjustmentId: string }).adjustmentId);
+it.each([['count', 'Credit change', '4'], ['reason', 'Reason', 'Other reason']])(
+  'keeps the adjustment ID when the %s changes after a lost response, and shows the reuse refusal', async (_name, label, value) => {
+    const api = client(); vi.mocked(api.call).mockRejectedValueOnce(new Error('Lost response'))
+      .mockRejectedValue(new ApiError(409, 'conflict', ['adjustment_id_reused']));
+    const adjusted = vi.fn(); start(<AdjustmentForm memberId={id(3)} client={api} close={vi.fn()} adjusted={adjusted}/>);
+    field('Credit change', '5'); field('Reason', 'Correction'); const form = screen.getByLabelText('Reason').closest('form')!;
+    fireEvent.submit(form); await waitFor(() => expect(form.querySelector('fieldset')!.disabled).toBe(false));
+    field(label, value); fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already used for different values'));
+    expect(api.call).toHaveBeenCalledTimes(2); expect(sentIds(api)[1]).toBe(sentIds(api)[0]); expect(adjusted).not.toHaveBeenCalled();
+  });
+it('sends a new adjustment ID when the form is opened again after a success', async () => {
+  const api = client(); vi.mocked(api.call).mockResolvedValue({} as never);
+  async function adjust() {
+    const adjusted = vi.fn(); const view = start(<AdjustmentForm memberId={id(3)} client={api} close={vi.fn()} adjusted={adjusted}/>);
+    field('Credit change', '2'); field('Reason', 'Correction'); fireEvent.submit(screen.getByLabelText('Reason').closest('form')!);
+    await waitFor(() => expect(adjusted).toHaveBeenCalledOnce()); view.unmount();
+  }
+  await adjust(); await adjust();
+  expect(sentIds(api)).toHaveLength(2); expect(sentIds(api)[1]).not.toBe(sentIds(api)[0]);
 });
 it('renders balance, lot expiry, history reason and an invoice action', async () => {
   const api = client(); start(<PackPanel gymId={id(1)} memberId={id(3)} timezone="America/Vancouver" access={{ record: false, links: false, refund: false }} client={api}/>);

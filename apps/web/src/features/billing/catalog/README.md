@@ -75,11 +75,14 @@ balance, remaining lots with expiry in the gym's timezone, and paged credit hist
 newest first. **Sell a pack** and **Adjust credits** require `payments.record`.
 Selling opens the existing invoice dialog, whose collection and refund actions
 keep their existing permissions. A sale adds credits only once paid. Adjustments
-require a reason; unchanged retries reuse the adjustment ID and server refusals
-stay inside the form. A sale, collection or refund refreshes the credit
-balance, then checks every two seconds for one minute so delayed effects appear.
-Viewing and closing an unchanged invoice starts no follow-up reads. The
-**Refresh credits** action also reloads the balance and current history page.
+require a reason, and server refusals stay inside the form. The form keeps one
+adjustment ID while it is open, so a retry after a lost response never applies a
+second adjustment: unchanged values answer with the first one, and a changed count
+or reason is refused once the first one was recorded. A sale, collection or refund
+refreshes the credit balance, then checks every two seconds for one minute so
+delayed effects appear. Viewing and closing an unchanged invoice starts no
+follow-up reads. The **Refresh credits** action also reloads the balance and
+current history page.
 
 Credit history supplies invoice IDs beside their display numbers. Clicking an
 invoice opens the existing dialog directly, without searching household invoices.
