@@ -11,6 +11,8 @@ import type { LeaderboardPhotoSource, WeeklyLeaderboard } from './leaderboard.js
  * just before the hour turns still loads its photos; the page reads the board every minute and gets fresh ones.
  */
 export const leaderboardPhotoWindowMs = 60 * 60 * 1000;
+/** The least time between two log lines about one gym's unreadable photos. */
+export const leaderboardPhotoWarnEveryMs = 5 * 60 * 1000;
 /** The types a member photo is stored as; a stored object of any other type is not served. */
 const photoTypes: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/webp']);
 /** The gym's uploads, which the photos are read from. */
@@ -44,8 +46,9 @@ export function leaderboardPhotoPaths(token: string, gymId: string, now: Date): 
  * rules, and the reference must be the photo of one of them, made this hour or the last under this display link:
  * once the member opts out, is hidden or erased, removes or replaces their photo or leaves the board, or the link is
  * replaced, it is not found. The stored object must still be there, under the member's own photo prefix in the gym's
- * uploads, and be an image. Storage that can't be reached or read answers not found too, with one log line naming the
- * gym and the error, never the link or the stored key.
+ * uploads, and be an image. Storage that can't be reached or read, midway through the object too, answers not found,
+ * with a log line (`displays.leaderboard.photo_unreadable`, at most one per gym in `leaderboardPhotoWarnEveryMs`) that
+ * names the gym and the error, never the link or the stored key.
  */
 export async function readLeaderboardPhoto(input: { query: WeeklyLeaderboard; uploadsFor: LeaderboardPhotoUploads; gymId: string;
   timezone: string; token: string; reference: string; includeMinors: boolean; now: Date }) {
@@ -59,20 +62,41 @@ export async function readLeaderboardPhoto(input: { query: WeeklyLeaderboard; up
   const source = found[0];
   // Only the member's own photos, as the member photo upload stores them, are ever read.
   if (!source || !source.photoKey.startsWith(`${gymId}/members/${source.memberId}/`)) return notFound();
-  const stored = await readStored(input.uploadsFor, gymId, source.photoKey);
+  const stored = await readStored(input.uploadsFor, gymId, source.photoKey, input.now);
   return stored ?? notFound();
 }
 
-/** The stored image at `key` in the gym's uploads, or null when it is gone, isn't an image or can't be read. */
-async function readStored(uploadsFor: LeaderboardPhotoUploads, gymId: string, key: string) {
+/**
+ * Whether a gym's storage failure is worth a log line: the first, and then one per `leaderboardPhotoWarnEveryMs`, since
+ * every screen asks for each photo again at every board read. It remembers at most `gyms` gyms, forgetting the one
+ * warned about longest ago.
+ */
+export function createPhotoWarningLimit(gyms = 1000): (gymId: string, now: Date) => boolean {
+  const warned = new Map<string, number>();
+  return (gymId, now) => {
+    const last = warned.get(gymId);
+    if (last !== undefined && Math.abs(now.getTime() - last) < leaderboardPhotoWarnEveryMs) return false;
+    warned.delete(gymId);
+    if (warned.size >= gyms) warned.delete(warned.keys().next().value!);
+    warned.set(gymId, now.getTime());
+    return true;
+  };
+}
+const warningDue = createPhotoWarningLimit();
+
+/**
+ * The stored image at `key` in the gym's uploads, or null when it is gone, isn't an image or can't be read. It is read
+ * whole before the answer starts (a member photo is at most 512 KiB), so a read that fails midway is caught here too.
+ */
+async function readStored(uploadsFor: LeaderboardPhotoUploads, gymId: string, key: string, now: Date) {
   try {
     const uploads = await uploadsFor(gymId), info = await uploads.head(key);
     if (!info || info.deletedAt || !photoTypes.has(info.contentType)) return null;
-    const body = await uploads.get(key);
-    return body ? { body, contentType: info.contentType, bytes: info.size } : null;
+    const stored = await uploads.get(key);
+    return stored ? { body: new Uint8Array(await new Response(stored).arrayBuffer()), contentType: info.contentType } : null;
   } catch (error) {
     // The page then shows the member's initials, as it does for a photo that is gone.
-    logWarn('displays.leaderboard.photo_unreadable', { gymId }, error);
+    if (warningDue(gymId, now)) logWarn('displays.leaderboard.photo_unreadable', { gymId }, error);
     return null;
   }
 }

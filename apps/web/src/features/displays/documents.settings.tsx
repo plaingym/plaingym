@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   displayDocumentFileResponseSchema, displayDocumentLimit, displayDocumentListResponseSchema, displayPagePath,
   type CreateDisplayDocumentRequest, type DisplayDocument, type DisplayDocumentKind,
@@ -15,6 +15,7 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
 import { prepareImage } from '../website/images.js';
+import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('displays/documents:' + key, values);
@@ -142,20 +143,33 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
   const [message, setMessage] = useState<DisplayMessage | null>(null);
   const [editing, setEditing] = useState<DisplayDocument | 'new' | null>(null);
   const [deleting, setDeleting] = useState<DisplayDocument | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/documents');
     if (!result.response.ok) throw new Error();
     return parseResponse(displayDocumentListResponseSchema, result.data).data;
   }, []);
+  /**
+   * Reads the list again after a change. False when it couldn't: that failure then stays as the panel's message, with
+   * Try again to repeat the read, never the change.
+   */
   const reload = useCallback(async () => {
-    try { setDocuments(await load()); } catch { setMessage({ error: true, text: text('error') }); }
+    try { setDocuments(await load()); return true; }
+    catch { setMessage({ error: true, text: text('error'), retry: true }); return false; }
   }, [load]);
   useEffect(() => {
     let active = true;
-    void load().then((next) => { if (active) setDocuments(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); });
+    void load().then((next) => {
+      if (!active) return;
+      setDocuments(next);
+      if (attempt > 0) focusIfLost(heading.current);
+    }).catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: attempt === 0, retry: true }); })
+      .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, attempt]);
+  // The list's own buttons wait for this read, so it can't answer over a change made after it started.
+  function retry() { setBusy(true); setMessage(null); setAttempt((count) => count + 1); }
   const qrs = useMemo(() => new Map((token ? documents ?? [] : []).map((document) => {
     try { return [document.id, qrDataUrl(documentUrl(token!, document))]; } catch { return [document.id, '']; }
   })), [documents, token]);
@@ -163,10 +177,12 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
     setBusy(true); setMessage(null);
     try {
       const result = await send();
-      if (stale(result.response.status)) { await reload(); setMessage({ error: true, text: text('conflict') }); return; }
+      if (stale(result.response.status)) {
+        if (await reload()) setMessage({ error: true, text: text('conflict') });
+        return;
+      }
       if (!result.response.ok) throw new Error();
-      await reload();
-      setMessage({ error: false, text: text(success) });
+      if (await reload()) setMessage({ error: false, text: text(success) });
     } catch { setMessage({ error: true, text: text('error') }); }
     finally { setBusy(false); }
   }
@@ -181,17 +197,16 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
     void run(() => api.DELETE('/api/displays/documents/{id}', { params: { path: { id: document.id } }, body: { revision: document.revision } }), 'deleted');
   }
   async function saved(conflict: boolean, note: string) {
-    setEditing(null);
-    await reload();
-    setMessage({ error: conflict, text: note });
+    setEditing(null); setMessage(null);
+    if (await reload()) setMessage({ error: conflict, text: note });
   }
   const full = (documents?.length ?? 0) >= displayDocumentLimit;
   return <section className="min-w-0 space-y-3" aria-labelledby="display-documents-title">
-    <h3 id="display-documents-title" className="font-semibold">{text('title')}</h3>
+    <h3 id="display-documents-title" ref={heading} tabIndex={-1} className="font-semibold">{text('title')}</h3>
     <p>{text('help')}</p>
     <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>
     {!token && <p className="text-sm">{text('linkOff')}</p>}
-    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    <DisplayAlert message={message} onRetry={retry}/>
     {!documents && !message && <p role="status">{text('loading')}</p>}
     {documents && <>
       <p className="text-sm text-muted-foreground">{text('count', { count: String(documents.length), limit: String(displayDocumentLimit) })}</p>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { displayLinkResponseSchema, displayPagePath, roundTimerListResponseSchema,
   type DisplayLinkState } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -7,12 +7,12 @@ import { t } from '../../lib/i18n.js';
 import { useGymTime } from '../../lib/instant.js';
 import { qrDataUrl } from '../../lib/qr.js';
 import { parseResponse } from '../../lib/response.js';
-import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { CheckboxField } from '../../components/ui/select.js';
 import { DocumentsDisplaySettings } from './documents.settings.js';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
+import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage } from './panel.js';
 
 const text = (key: string, values?: Record<string, string>) => t('displays/link:' + key, values);
@@ -33,6 +33,8 @@ export function GymDisplaysSettings() {
   const [offerTimers, setOfferTimers] = useState<boolean | null>(null);
   const [changeTimers, setChangeTimers] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/link');
     if (!result.response.ok) throw new Error();
@@ -40,11 +42,15 @@ export function GymDisplaysSettings() {
   }, []);
   useEffect(() => {
     let active = true;
-    void load().then((next) => { if (active) setState(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); })
+    void load().then((next) => {
+      if (!active) return;
+      setState(next);
+      if (attempt > 0) focusIfLost(heading.current);
+    }).catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: attempt === 0, retry: true }); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, attempt]);
+  function retry() { setBusy(true); setMessage(null); setAttempt((count) => count + 1); }
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 3_000);
@@ -93,9 +99,9 @@ export function GymDisplaysSettings() {
   }
   const onRevision = useCallback((revision: number) => setState((current) => current && { ...current, revision }), []);
   return <div className="min-w-0 space-y-4">
-    <h2 className="text-lg font-semibold">{text('title')}</h2>
+    <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">{text('title')}</h2>
     <p>{text('help')}</p>
-    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    <DisplayAlert message={message} onRetry={retry}/>
     {busy && !state && <p role="status">{text('loading')}</p>}
     {state && <div className="space-y-3">
       <h3 className="font-semibold">{text('linkTitle')}</h3>

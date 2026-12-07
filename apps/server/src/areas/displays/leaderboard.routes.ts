@@ -126,7 +126,7 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
         includeMinors: current.includeMinors, now: context.clock.now() });
       // The image is shown inside the page; opened on its own it can run nothing.
       setPolicy(c, ["default-src 'none'", 'sandbox', "frame-ancestors 'none'"]);
-      return c.body(file.body, 200, { 'Content-Type': file.contentType, 'Content-Length': String(file.bytes), 'X-Content-Type-Options': 'nosniff' });
+      return c.body(file.body, 200, { 'Content-Type': file.contentType, 'Content-Length': String(file.body.byteLength), 'X-Content-Type-Options': 'nosniff' });
     }),
     route({ method: 'get', path: displayRefreshScriptPath, permission: { kind: 'public' }, middleware: displayScriptHeaders,
       responses: { 200: { description: 'The script of a display page that refreshes itself' } } }, (c) => {

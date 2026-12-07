@@ -6,9 +6,9 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { qrDataUrl } from '../../lib/qr.js';
 import { parseResponse } from '../../lib/response.js';
-import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Label } from '../../components/ui/label.js';
+import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
 const text = (key: string) => t('displays/leaderboard:' + key);
@@ -25,8 +25,8 @@ const sameDraft = (a: Draft, b: Draft) =>
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
- * when the link's revision moves on without it, it reloads its settings, keeping unsaved changes only if they are
- * still what was saved.
+ * when the link's revision moves past it, it reloads its settings, with Save off until it has, keeping unsaved changes
+ * only if what was saved didn't change.
  */
 export function LeaderboardDisplaySettings({ token, revision, onRevision }: DisplayPanelProps) {
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
@@ -34,6 +34,10 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
   const shown = useRef<LeaderboardSettings | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  /** Set by Try again until its read answers. */
+  const asked = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/leaderboard');
     if (!result.response.ok) throw new Error();
@@ -43,24 +47,35 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     shown.current = next; setSaved(next);
     if (!keepDraft) setDraft(draftOf(next));
   }, []);
+  // The first read, and the read after the link's revision passes the shown one. A revision that moves while a read is
+  // under way starts another, so an answer from before the change is never shown.
   useEffect(() => {
-    let active = true;
-    void load().then((next) => { if (active) show(next); })
-      .catch(() => { if (active) setMessage({ error: true, text: text('error'), opening: true }); })
-      .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, [load, show]);
-  useEffect(() => {
-    if (!shown.current || shown.current.revision === revision) return;
+    if (shown.current && shown.current.revision >= revision) return;
     let active = true;
     void load().then((next) => {
       if (!active) return;
-      const before = shown.current, same = before !== null && sameDraft(draftOf(before), draftOf(next));
+      const before = shown.current, own = asked.current;
+      asked.current = false;
+      const same = before !== null && sameDraft(draftOf(before), draftOf(next));
       show(next, same);
-      if (!same) setMessage({ error: true, text: text('conflict') });
-    }).catch(() => { if (active) setMessage({ error: true, text: text('error') }); });
+      if (before && !same) setMessage({ error: true, text: text('conflict') });
+      else setMessage((current) => current?.retry ? null : current);
+      if (!before) setBusy(false);
+      if (own) focusIfLost(heading.current);
+    }).catch(() => {
+      if (!active) return;
+      const first = shown.current === null, own = asked.current;
+      asked.current = false;
+      setMessage({ error: true, text: text('error'), opening: first && !own, retry: true });
+      if (first) setBusy(false);
+    });
     return () => { active = false; };
-  }, [revision, load, show]);
+  }, [revision, attempt, load, show]);
+  function retry() {
+    asked.current = true;
+    if (!shown.current) setBusy(true);
+    setMessage(null); setAttempt((count) => count + 1);
+  }
   const url = token && saved?.enabled ? window.location.origin + displayPagePath(token, 'leaderboard') : '';
   const qr = useMemo(() => {
     if (!url) return '';
@@ -86,10 +101,12 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     finally { setBusy(false); }
   }
   const changed = saved !== null && !sameDraft(draftOf(saved), draft);
+  // A save from a revision the link has passed would be refused and drop the change, so it waits for the read.
+  const behind = saved !== null && saved.revision < revision;
   return <section className="min-w-0 space-y-3" aria-labelledby="leaderboard-settings-title">
-    <h3 id="leaderboard-settings-title" className="font-semibold">{text('settingsTitle')}</h3>
+    <h3 id="leaderboard-settings-title" ref={heading} tabIndex={-1} className="font-semibold">{text('settingsTitle')}</h3>
     <p>{text('settingsHelp')}</p>
-    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.opening}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    <DisplayAlert message={message} onRetry={retry}/>
     {busy && !saved && <p role="status">{text('loading')}</p>}
     {saved && <>
       <Label className="flex min-h-11 items-center gap-3">
@@ -125,7 +142,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
           </Label>)}
         </div>
       </fieldset>
-      <Button disabled={busy || !changed} onClick={() => void save()}>{text('save')}</Button>
+      <Button disabled={busy || behind || !changed} onClick={() => void save()}>{text('save')}</Button>
       {saved.enabled && !token && <p>{text('linkOff')}</p>}
       {url && <div className="space-y-2">
         <h4 className="font-semibold">{text('pageTitle')}</h4>

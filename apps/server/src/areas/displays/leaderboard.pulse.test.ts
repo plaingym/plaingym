@@ -65,6 +65,10 @@ describe('the Gym pulse board', () => {
     expect(drawn.map((column) => column.lastWeek)).toEqual(week.lastWeek);
     expect(drawn.map((column) => column.marker)).toEqual([75, 0, 100, 80, 70, 90, 95]);
   });
+  it.each([['en', '4,321'], ['pt-BR', '4.321']])('writes a column\'s number in the board\'s formats (%s)', (locale, shown) => {
+    const html = String(pulseBoard({ board: board({ ...week, thisWeek: [4321, 10, 5, 0, 0, 0, 0] }), t, locale }));
+    expect(columns(html)[0]!.shown).toBe(shown);
+  });
   it('marks today as partial', () => {
     const html = draw(board(week)), drawn = columns(html);
     expect(drawn.map((column) => column.today)).toEqual([false, false, true, false, false, false, false]);

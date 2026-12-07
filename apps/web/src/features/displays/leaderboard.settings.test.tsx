@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
 
@@ -155,6 +155,78 @@ describe('the leaderboard settings panel', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('The request failed. Try again.');
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(document.activeElement).toBe(document.body);
+  });
+  it('offers Try again for settings that cannot load, by keyboard, and moves focus to a failure of that', async () => {
+    client.GET.mockResolvedValueOnce(reply(500)).mockResolvedValueOnce(reply(500)).mockResolvedValue(reply(200, settings(false, false, 1)));
+    const user = userEvent.setup();
+    render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    const first = await screen.findByRole('button', { name: 'Try again' });
+    await user.tab();
+    expect(document.activeElement).toBe(first);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('checkbox', { name: 'Show the leaderboard' })).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Weekly leaderboard' }));
+  });
+  it('keeps Save off while it reads the settings for the link\'s new revision, then saves from that revision', async () => {
+    let answer!: (value: unknown) => void;
+    client.GET.mockResolvedValueOnce(reply(200, settings(true, false, 1)))
+      .mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    client.PUT.mockResolvedValue(reply(200, settings(false, false, 3)));
+    const user = userEvent.setup();
+    const view = render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    await user.click(await screen.findByRole('checkbox', { name: 'Show the leaderboard' }));
+    const button = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    view.rerender(<LeaderboardDisplaySettings token={token} revision={2} onRevision={() => {}}/>);
+    expect(button.disabled).toBe(true);
+    await act(async () => { answer(reply(200, settings(true, false, 2))); });
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: false, ...kept, revision: 2 } });
+    expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
+  });
+  it.each(['before', 'after'])('reads again when the link changes during the first load, whose answer comes %s the new one', async (order) => {
+    const answers: ((value: unknown) => void)[] = [];
+    client.GET.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    client.PUT.mockResolvedValue(reply(200, settings(false, false, 3)));
+    const user = userEvent.setup();
+    const view = render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    view.rerender(<LeaderboardDisplaySettings token={token} revision={2} onRevision={() => {}}/>);
+    expect(answers).toHaveLength(2);
+    const old = () => act(async () => { answers[0]!(reply(200, settings(false, false, 1))); });
+    if (order === 'before') {
+      await old();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    }
+    await act(async () => { answers[1]!(reply(200, settings(true, false, 2))); });
+    if (order === 'after') await old();
+    const enabled = screen.getByRole('checkbox', { name: 'Show the leaderboard' }) as HTMLInputElement;
+    expect(enabled.checked).toBe(true);
+    await user.click(enabled);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: false, includeMinors: false, ...kept, revision: 2 } });
+  });
+  it('keeps Save off and offers Try again when the read for the link\'s new revision fails', async () => {
+    client.GET.mockResolvedValueOnce(reply(200, settings(true, false, 1))).mockResolvedValueOnce(reply(500))
+      .mockResolvedValue(reply(200, settings(true, false, 2)));
+    const user = userEvent.setup();
+    const view = render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    const enabled = await screen.findByRole('checkbox', { name: 'Show the leaderboard' }) as HTMLInputElement;
+    await user.click(enabled);
+    view.rerender(<LeaderboardDisplaySettings token={token} revision={2} onRevision={() => {}}/>);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    const button = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await user.click(retry);
+    await waitFor(() => expect(button.disabled).toBe(false));
+    // The saved settings didn't change, so the unsaved change is still there.
+    expect(enabled.checked).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
   it('moves focus to the error of a save the person made', async () => {
     client.GET.mockResolvedValue(reply(200, settings(false, false, 1)));

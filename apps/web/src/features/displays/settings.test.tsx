@@ -198,6 +198,26 @@ describe('the display link', () => {
     const alert = await screen.findByRole('alert');
     await waitFor(() => expect(document.activeElement).toBe(alert));
   });
+  it('offers Try again for a link that cannot load, by keyboard, and moves focus to a failure of that', async () => {
+    let reads = 0;
+    client.GET.mockImplementation((path: string) => {
+      if (path !== '/api/displays/link') return new Promise(() => {});
+      return Promise.resolve(++reads < 3 ? reply(500) : reply(200, state(first, 1)));
+    });
+    const user = userEvent.setup(); render();
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(document.activeElement).toBe(document.body);
+    await user.tab();
+    expect(document.activeElement).toBe(retry);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(reads).toBe(2));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(link(first))).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Gym displays' }));
+  });
   it('shows a safe error when the link cannot load', async () => {
     client.GET.mockRejectedValue(new Error('private details'));
     render();

@@ -218,6 +218,34 @@ describe('the weekly leaderboard query', () => {
       { place: 4, firstName: 'Ana', count: 2, days: [0, 0, 2, 0, 0, 0, 0] },
     ]);
   });
+  it('orders and names tied members from one read when one is renamed during it', async () => {
+    const g = await gym(), ana = await member(g, { firstName: 'Ana', lastName: 'Silva' }), ben = await member(g, { firstName: 'Ben' });
+    await checkins(g, ana.id, 2);
+    await checkins(g, ben.id, 2);
+    const during = betweenReads(() => db.forGym(g.gymId, (tx) =>
+      tx.update(members).set({ firstName: 'Zia', lastName: 'Duarte' }).where(eq(members.id, ana.id))));
+    const result = await createLeaderboardQuery({ scope: during.scope, clock })(g.gymId, timezone, { includeMinors: false });
+    expect(during.ran()).toBe(true);
+    expect(result.entries.map(({ place, firstName }) => ({ place, firstName }))).toEqual([
+      { place: 1, firstName: 'Ben' }, { place: 1, firstName: 'Zia' },
+    ]);
+    expect(result.entries[1]).toMatchObject({ lastInitial: 'D', initials: 'ZD' });
+  });
+  it('drops an entry hidden, erased or no longer an adult during the read', async () => {
+    const g = await gym(), ids = new Map<string, string>();
+    for (const firstName of ['Stays', 'Hidden', 'Erased', 'Younger']) {
+      ids.set(firstName, (await member(g, { firstName })).id);
+      await checkins(g, ids.get(firstName)!, 1);
+    }
+    const during = betweenReads(() => db.forGym(g.gymId, async (tx) => {
+      await tx.update(members).set({ leaderboardHidden: true }).where(eq(members.id, ids.get('Hidden')!));
+      await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, ids.get('Erased')!));
+      await tx.update(members).set({ dateOfBirth: '2012-06-01' }).where(eq(members.id, ids.get('Younger')!));
+    }));
+    const result = await createLeaderboardQuery({ scope: during.scope, clock })(g.gymId, timezone, { includeMinors: false });
+    expect(during.ran()).toBe(true);
+    expect(result.entries.map((entry) => entry.firstName)).toEqual(['Stays']);
+  });
   it('drops an entry whose check-ins are all undone during the read', async () => {
     const g = await gym(), stays = await member(g, { firstName: 'Stays' }), undone = await member(g, { firstName: 'Undone' });
     await checkins(g, stays.id, 1);

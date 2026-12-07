@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
-import type { Translator } from '@plaingym/shared';
+import { formatCount, type Translator } from '@plaingym/shared';
 import { boardText, chartText, checkinColour, checkinsText, todayIndex, weekdayName, type BoardRenderer } from './leaderboard.page.js';
 
 /** Today's column is drawn paler inside a dashed edge, since the day isn't over. */
@@ -50,7 +50,7 @@ export const pulseBoard: BoardRenderer = ({ board, t, locale }) => {
       ...(toCome ? { 'data-to-come': '' } : { 'data-count': String(thisWeek[day]) }), ...(now ? { 'data-today': '' } : {}),
       ...(compared ? { 'data-last-week': String(lastWeek[day]) } : {}) },
     // A day still to come has no number yet; the space keeps the columns level.
-    h('span', { class: 'text-sm font-bold tabular-nums sm:text-3xl', 'data-number': '' }, toCome ? ' ' : String(thisWeek[day])),
+    h('span', { class: 'text-sm font-bold tabular-nums sm:text-3xl', 'data-number': '' }, toCome ? ' ' : formatCount(thisWeek[day]!, locale)),
     h('svg', { class: 'h-40 w-full overflow-visible border-b-2 border-border sm:h-80', focusable: 'false' },
       toCome || bar === 0 ? null : h('rect', { x: '10%', width: '80%', y: (full - bar) + '%', height: bar + '%', 'data-bar': '',
         ...(now ? { class: partial, 'stroke-width': '3', 'stroke-dasharray': '6 4' } : { class: 'fill-primary' }) }),

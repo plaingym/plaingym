@@ -58,8 +58,9 @@ HMAC-SHA256 keyed by the display link token over the gym, member, photo key and 
 (`leaderboardPhotoWindowMs`), so it names none of them. `readLeaderboardPhoto` reads the board's entries again with
 the page's rules and accepts the reference only when it is an entry's photo for this hour or the last, then reads
 the object from the gym's uploads: under the member's own photo prefix (`<gymId>/members/<memberId>/`), not deleted, and stored as JPEG, PNG or WebP. A
-storage error is answered as not found too, with one `displays.leaderboard.photo_unreadable` log line (the gym and
-the error; never the link or the key). The route
+storage error, midway through the object too (it is read whole before the answer starts), is answered as not found,
+with a `displays.leaderboard.photo_unreadable` log line (the gym and the error; never the link or the key), at most one
+per gym every 5 minutes (`leaderboardPhotoWarnEveryMs`, remembered by each server process). The route
 serves it with its stored type, `nosniff` and a sandboxed policy, under the display middleware's headers. The
 runtime passes the gym's uploads with `configureLeaderboardPhotos({ uploadsFor })`; until then (and in tests that
 pass no `uploadsFor`) the board shows initials only.

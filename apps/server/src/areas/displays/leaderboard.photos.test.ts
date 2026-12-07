@@ -14,7 +14,8 @@ import { TestClock } from '../../core/clock.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createLeaderboardSettingsService } from './leaderboard.js';
-import { leaderboardPhotoWindowMs, type LeaderboardPhotoUploads } from './leaderboard.photos.js';
+import { createPhotoWarningLimit, leaderboardPhotoWarnEveryMs, leaderboardPhotoWindowMs, type LeaderboardPhotoUploads }
+  from './leaderboard.photos.js';
 import { createLeaderboardRoutes } from './leaderboard.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware } from './link.js';
 
@@ -257,8 +258,46 @@ describe('photos on the leaderboard', () => {
     expect((await app.request(avatars(html)['Ana S.']!)).status).toBe(404);
   });
 
-  it('answers not found when storage fails, with one log line that carries neither the link nor the stored key', async () => {
-    const g = await gym(), token = await linkOf(g), app = server(g);
+  it('writes one line for many failed photos of a gym in a window, and the next in the window after', async () => {
+    const g = await gym(), other = await gym(), at = new TestClock(now);
+    /** Three members with photos, and a request for each of the gym's photos. */
+    const screen = async (each: Gym) => {
+      const token = await linkOf(each), app = server(each, { at });
+      await board(each);
+      for (const firstName of ['Ana', 'Ben', 'Cal']) await photo(each, (await member(each, { firstName, lastName: 'Silva' })).id);
+      const srcs = Object.values(avatars(await page(app, token))).map((src) => src!);
+      expect(srcs).toHaveLength(3);
+      return async () => { for (const src of srcs) expect((await app.request(src)).status).toBe(404); };
+    };
+    const requestOwn = await screen(g), requestOther = await screen(other);
+    const lines: string[] = [], previous = setLogSink((line) => { lines.push(line); });
+    vi.spyOn(store(g.gymId), 'head').mockRejectedValue(new Error('storage unreachable'));
+    vi.spyOn(store(other.gymId), 'head').mockRejectedValue(new Error('storage unreachable'));
+    try {
+      for (let read = 0; read < 4; read++) { await requestOwn(); at.advance(60_000); }
+      expect(lines).toHaveLength(1);
+      // Another gym's failures have their own line.
+      await requestOther();
+      expect(lines.map((line) => (JSON.parse(line) as { gymId: string }).gymId)).toEqual([g.gymId, other.gymId]);
+      at.advance(leaderboardPhotoWarnEveryMs - 4 * 60_000);
+      await requestOwn();
+      expect(lines).toHaveLength(3);
+    } finally {
+      setLogSink(previous);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('remembers only so many gyms when it limits the warnings', () => {
+    const due = createPhotoWarningLimit(2), at = new Date(now);
+    expect([due('a', at), due('a', at), due('b', at)]).toEqual([true, false, true]);
+    // A third gym takes the place of the one warned about longest ago, which then warns again.
+    expect([due('c', at), due('b', at), due('a', at)]).toEqual([true, false, true]);
+    expect(due('a', new Date(at.getTime() + leaderboardPhotoWarnEveryMs))).toBe(true);
+  });
+
+  it('answers not found when storage fails, with a log line that carries neither the link nor the stored key', async () => {
+    const g = await gym(), token = await linkOf(g), at = new TestClock(now), app = server(g, { at });
     await board(g);
     const ana = await member(g, { firstName: 'Ana', lastName: 'Silva', checkins: 2 });
     const key = await photo(g, ana.id);
@@ -267,11 +306,23 @@ describe('photos on the leaderboard', () => {
     const lines: string[] = [], previous = setLogSink((line) => { lines.push(line); });
     try {
       for (const [failing, request] of [
-        ['uploads', () => server(g, { uploadsFor: outage }).request(src)],
+        ['uploads', () => server(g, { at, uploadsFor: outage }).request(src)],
         ['head', () => { vi.spyOn(store(g.gymId), 'head').mockImplementationOnce(outage); return app.request(src); }],
         ['get', () => { vi.spyOn(store(g.gymId), 'get').mockImplementationOnce(outage); return app.request(src); }],
+        // The object's first bytes arrive and the rest doesn't.
+        ['body', () => {
+          let reads = 0;
+          vi.spyOn(store(g.gymId), 'get').mockImplementationOnce(async () => new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (reads++ === 0) controller.enqueue(new Uint8Array([1]));
+              else controller.error(new Error(`connection reset while reading ${key} for ${src}`));
+            },
+          }));
+          return app.request(src);
+        }],
       ] as const) {
         lines.length = 0;
+        at.advance(leaderboardPhotoWarnEveryMs);
         const response = await request();
         expect(response.status, failing).toBe(404);
         expect(await response.json(), failing).toMatchObject({ error: { code: 'not_found' } });

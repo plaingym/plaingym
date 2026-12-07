@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { displayDocumentListResponseSchema } from '@plaingym/shared/contracts';
 import { loadLanguage } from '../../lib/i18n.js';
@@ -188,6 +188,67 @@ describe('the documents panel', () => {
     panel();
     expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
     expect(document.activeElement).toBe(document.body);
+  });
+  it('offers Try again for a list that cannot load, by keyboard, and moves focus to a failure of that', async () => {
+    client.GET.mockResolvedValueOnce(reply(500)).mockResolvedValueOnce(reply(500)).mockResolvedValue(list(text));
+    const user = userEvent.setup(); panel();
+    const first = await screen.findByRole('button', { name: 'Try again' });
+    expect(document.activeElement).toBe(document.body);
+    await user.tab();
+    expect(document.activeElement).toBe(first);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Our creed')).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Documents' }));
+  });
+  it.each([
+    ['a delete', 200, 'Document deleted.'],
+    ['a delete of a document already gone', 404, 'The documents were changed somewhere else. They have been reloaded.'],
+    ['a delete of a document changed elsewhere', 409, 'The documents were changed somewhere else. They have been reloaded.'],
+  ])('keeps the load error after %s whose reread fails', async (_name, status, claim) => {
+    client.GET.mockResolvedValueOnce(list(text, pdf)).mockResolvedValue(reply(500));
+    client.DELETE.mockResolvedValue(reply(status, { data: { id: pdf.id } }));
+    const user = userEvent.setup(); panel();
+    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[1]!);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the document' }));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect((screen.getAllByRole('button', { name: 'Edit' })[0] as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole('alert').textContent).toContain('The request failed');
+    expect(screen.queryByText(claim)).toBeNull();
+  });
+  it('offers Try again after a change whose reread fails, which reads the list and sends nothing again', async () => {
+    let answer!: (value: unknown) => void;
+    client.GET.mockResolvedValueOnce(list(text, pdf)).mockResolvedValueOnce(reply(500))
+      .mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    client.DELETE.mockResolvedValue(reply(200, { data: { id: pdf.id } }));
+    const user = userEvent.setup(); panel();
+    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[1]!);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the document' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    const edit = screen.getAllByRole('button', { name: 'Edit' })[0] as HTMLButtonElement;
+    expect(edit.disabled).toBe(true);
+    await act(async () => { answer(list(text)); });
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
+    expect(edit.disabled).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.DELETE).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ['saved', 200, 'Document saved.'],
+    ['refused as changed elsewhere', 409, 'The documents were changed somewhere else. They have been reloaded.'],
+  ])('keeps the load error after an edit %s whose reread fails', async (_name, status, claim) => {
+    client.GET.mockResolvedValueOnce(list(text)).mockResolvedValue(reply(500));
+    client.PUT.mockResolvedValue(reply(status, { data: text }));
+    const user = userEvent.setup(); panel();
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('The request failed');
+    expect(client.GET).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(claim)).toBeNull();
   });
   it('moves focus to the error of a move the person made', async () => {
     client.GET.mockResolvedValue(list(text, pdf));

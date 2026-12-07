@@ -123,6 +123,7 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
         eq(housemate.householdId, members.householdId), ne(housemate.id, members.id), isNull(housemate.anonymizedAt)));
       const adult = or(lte(members.dateOfBirth, adultBornOnOrBefore(today)),
         and(isNull(members.dateOfBirth), or(exists(linkedPayer), notExists(otherMember))));
+      const listed = and(inArray(members.status, [...leaderboardStatuses]), isNull(members.anonymizedAt), eq(members.leaderboardHidden, false));
       // Count the week's check-ins per member first, so the member rules run once per member, not per check-in.
       const week = tx.select({ memberId: attendances.memberId, count: count(attendances.id).as('checkins') }).from(attendances)
         .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now)))
@@ -131,8 +132,7 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
         photoKey: members.photoKey, showPhoto: members.leaderboardPhoto })
         .from(week)
         .innerJoin(members, and(eq(members.gymId, gymId), eq(members.id, week.memberId)))
-        .where(and(inArray(members.status, [...leaderboardStatuses]), isNull(members.anonymizedAt), eq(members.leaderboardHidden, false),
-          input.includeMinors ? undefined : adult))
+        .where(and(listed, input.includeMinors ? undefined : adult))
         .orderBy(desc(week.count), asc(members.firstName), asc(members.lastName), asc(members.id))
         .limit(leaderboardSize);
       if (input.entriesOnly) return { rows, checkins: [], totals: { thisWeek: days.map(() => 0), lastWeek: days.map(() => 0), lastWeekToDate: 0 } };
@@ -142,9 +142,12 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
       const day = (date: string) => between(localMidnight(date, timezone), localMidnight(addDays(date, 1), timezone));
       const [checkins, thisWeek, lastWeekDays, lastWeekToDate] = await Promise.all([
         // The entries' own check-ins, at most the top ten's week, to split by gym-local day, listed by their member's name.
-        rows.length === 0 ? [] : tx.select({ memberId: attendances.memberId, occurredAt: attendances.occurredAt }).from(attendances)
+        // The board prints the names this read lists them by, so it applies the member's own rules again.
+        rows.length === 0 ? [] : tx.select({ memberId: attendances.memberId, occurredAt: attendances.occurredAt,
+          firstName: members.firstName, lastName: members.lastName }).from(attendances)
           .innerJoin(members, and(eq(members.gymId, gymId), eq(members.id, attendances.memberId)))
-          .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now), inArray(attendances.memberId, rows.map((row) => row.id))))
+          .where(and(listed, input.includeMinors ? undefined : adult, counted, gte(attendances.occurredAt, from),
+            lte(attendances.occurredAt, now), inArray(attendances.memberId, rows.map((row) => row.id))))
           .orderBy(asc(members.firstName), asc(members.lastName), asc(members.id)),
         Promise.all(days.map((date, index) => index < todayIndex ? day(date)
           : index === todayIndex ? between(localMidnight(date, timezone), now, true) : 0)),
@@ -160,10 +163,12 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
     }
     // A check-in can be recorded or undone between the two reads, so each count is the sum of the days from the second
     // one, and the order and places follow it. The check-ins come listed by name and the sort is stable, so equal
-    // counts stay by name. A member with no check-in left drops off.
+    // counts stay by name, as that read has it. A member with no check-in left, or whom the member rules no longer list
+    // by then, drops off.
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const ranked = input.entriesOnly ? rows : [...new Set(checkins.map((checkin) => checkin.memberId))]
-      .map((id) => ({ ...byId.get(id)!, count: perDay.get(id)!.reduce((sum, value) => sum + value, 0) }))
+    const ranked = input.entriesOnly ? rows : [...new Map(checkins.map((checkin) => [checkin.memberId, checkin])).values()]
+      .map(({ memberId, firstName, lastName }) => ({ ...byId.get(memberId)!, firstName, lastName,
+        count: perDay.get(memberId)!.reduce((sum, value) => sum + value, 0) }))
       .sort((a, b) => b.count - a.count);
     const places = placesOf(ranked.map((row) => row.count));
     const photo = (row: typeof rows[number]) =>

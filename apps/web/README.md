@@ -103,6 +103,10 @@ A section can finish loading, or fail to, after that: when the read a section ma
 as it appears fails, as in Gym displays and Kiosk devices, its error is announced
 without `focusOnReveal`, so it never pulls the page away from a linked section. In
 those two, an error from the person's own save, Refresh or other action takes focus.
+Gym displays and its panels offer Try again beside a read that failed as they appeared.
+The documents panel offers it too when the list can't be read again after a change, and
+the leaderboard panel when it can't read the settings after the display link changes;
+its Save stays off until it has.
 Gym details owns the one brand-color control. The Website section links there
 and clears legacy website accents on save; the website uses a tint of the brand color.
 The Website section provides the logo upload and stays available while the site
