@@ -131,14 +131,19 @@ describe('redaction of customers erased earlier', () => {
     expect(await queue(gymA, jobs)).toBe(0);
   });
   it('gives each erasure its own customer job even while the first finished job remains', async () => {
-    const reused = customer('ownjob'), jobs = new FakeJobs(clock);
+    const reused = customer('ownjob'), later = new TestClock(clock.now()), jobs = new FakeJobs(later);
     for (let index = 0; index < 2; index++) {
       const home = await factory('households', gymA, { stripeCustomerId: reused });
       const person = await factory('members', gymA, { householdId: home.id });
       await service.eraseMember({ gymId: gymA, actor: { kind: 'system' } }, person.id, { revision: 1 }, { jobs, timezone: 'UTC' });
-      if (index === 0) jobs.jobs[0]!.status = 'completed';
+      if (index === 0) {
+        // `jobs.jobs` is a copy, so the first job finishes through the fake's worker, once its minute's delay has passed.
+        later.advance(60_000);
+        jobs.handle(redactCustomerJob, async () => undefined);
+        expect(await jobs.runNext()).toBe(true);
+      }
     }
-    expect(jobs.jobs).toHaveLength(2);
+    expect(jobs.jobs.map(job => job.status)).toEqual(['completed', 'queued']);
     const audits = await database.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'household.anonymized')));
     const ids = audits.filter(row => (row.before as { stripeCustomerId?: string } | null)?.stripeCustomerId === reused).map(row => row.id);
     expect(jobs.jobs.map(job => job.options.idempotencyKey).sort()).toEqual(ids.map(id => 'redact:' + id).sort());

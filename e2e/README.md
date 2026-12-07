@@ -336,8 +336,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   Both snapshots of a slice read the lists over the same date range, fixed before the first one, so a record an
   earlier run left on the same stack can't leave a range between them. Required dates under other names
   (`through`) come from the same instant. A snapshot reads a list that pages by `offset` page by page up to its
-  total, and a list that pages by a cursor at its first page. `multi/00-harness.spec.ts` checks the query it builds
-  and the paging.
+  total, and a list that pages by a cursor by following `nextAfter` to its end, naming each of its rows by its
+  member or household. `multi/00-harness.spec.ts` checks the query it builds and the paging.
   The sweep prepares four staff-issued signed-link purposes and a real announcement-issued unsubscribe token.
   Both unsubscribe operations receive that token on the other gym's hostname, in both directions. Every
   operation must have probe credentials and receive a foreign-host probe. Each slice has a 300-second timeout.

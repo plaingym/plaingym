@@ -56,9 +56,9 @@ it('reads each state an effect moves through, and never another gym\'s events fo
   const read = async () => (await readEffects(db.forGym, a.gymId, { id }))[0];
   expect(await read()).toMatchObject({ publishedAt: at(1), resets: 2, exhaustedAt: at(4), staffRetriedAt: null, completedAt: null });
 
-  await seedEffectEvent(db.forGym, b.gymId, id, 'staff_retried', { at: at(5), after: { exhaustedId } });
-  await seedEffectEvent(db.forGym, b.gymId, id, 'completed', { at: at(5) });
-  await seedEffectEvent(db.forGym, b.gymId, id, 'dismissed', { at: at(5) });
+  await seedEffectEvent(db.forGym, b.gymId, id, 'staff_retried', { at: at(5), after: { exhaustedId }, refused: true });
+  await seedEffectEvent(db.forGym, b.gymId, id, 'completed', { at: at(5), refused: true });
+  await seedEffectEvent(db.forGym, b.gymId, id, 'dismissed', { at: at(5), refused: true });
   expect(await read()).toMatchObject({ resets: 2, exhaustedAt: at(4), staffRetriedAt: null, completedAt: null, dismissedAt: null });
   expect(await readEffects(db.forGym, b.gymId)).toEqual([]);
 
@@ -91,14 +91,29 @@ it('changes nothing and leaves no history for an event the app would refuse', as
   const dismissals = await readEffectEvents(db.forGym, a.gymId, 'dismissed');
   for (const id of [completed, dismissed])
     for (const event of ['retried', 'recovery_exhausted', 'staff_retried', 'dismissed'] as const)
-      expect(await seedEffectEvent(db.forGym, a.gymId, id, event, { at: at(2) })).toBe(id);
-  await seedEffectEvent(db.forGym, a.gymId, exhausted, 'retried');
-  await seedEffectEvent(db.forGym, a.gymId, open, 'staff_retried', { at: at(2) });
+      expect(await seedEffectEvent(db.forGym, a.gymId, id, event, { at: at(2), refused: true })).toBe(id);
+  await seedEffectEvent(db.forGym, a.gymId, exhausted, 'retried', { refused: true });
+  await seedEffectEvent(db.forGym, a.gymId, open, 'staff_retried', { at: at(2), refused: true });
   expect(await readEffects(db.forGym, a.gymId)).toEqual(before);
   // `readEffects` hides a finished effect's exhaustion; the history shows any that was written.
   expect(await readEffectEvents(db.forGym, a.gymId, 'recovery_exhausted')).toMatchObject([{ effectId: exhausted, at: at(1) }]);
   expect(await readEffectEvents(db.forGym, a.gymId, 'dismissed')).toEqual(dismissals);
   expect(await readEffectEvents(db.forGym, a.gymId, 'staff_retried')).toEqual([]);
+});
+
+it('throws on a seed the app would refuse, and on an accepted one the test expected refused', async () => {
+  const a = await gym();
+  const work = { kind: 'receipt' as const, invoiceId: a.first };
+  const completed = await seedEffect(db.forGym, a.gymId, work, { at: at(0), completedAt: at(1) });
+  const open = await seedEffect(db.forGym, a.gymId, work, { at: at(0) });
+  for (const [id, event] of [[completed, 'completed'], [completed, 'retried'], [completed, 'dismissed'], [open, 'staff_retried']] as const)
+    await expect(seedEffectEvent(db.forGym, a.gymId, id, event, { at: at(2) })).rejects.toThrow(`refused '${event}'`);
+  await expect(seedEffect(db.forGym, a.gymId, work, { at: at(0), completedAt: at(1), exhausted: { at: at(2) } }))
+    .rejects.toThrow("refused 'recovery_exhausted'");
+  const before = await readEffects(db.forGym, a.gymId, { id: open });
+  await expect(seedEffectEvent(db.forGym, a.gymId, open, 'dismissed', { at: at(2), refused: true })).rejects.toThrow("accepted 'dismissed'");
+  expect(await readEffects(db.forGym, a.gymId, { id: open })).toEqual(before);
+  expect(await readEffectEvents(db.forGym, a.gymId, 'dismissed')).toEqual([]);
 });
 
 it('seeds dismissed and exhausted effects in one call, and many effects at once', async () => {
@@ -119,7 +134,7 @@ it('seeds dismissed and exhausted effects in one call, and many effects at once'
   await seedEffects(db.forGym, a.gymId, []);
   expect(await readEffects(db.forGym, a.gymId)).toHaveLength(5);
 
-  // With two open exhaustions, the oldest is the one Retry closes and Health shows.
-  await seedEffectEvent(db.forGym, a.gymId, open, 'recovery_exhausted', { at: at(4) });
+  // A second exhaustion is refused, so the open one stays the oldest: the one Retry closes and Health shows.
+  await seedEffectEvent(db.forGym, a.gymId, open, 'recovery_exhausted', { at: at(4), refused: true });
   expect(await readEffects(db.forGym, a.gymId, { id: open })).toMatchObject([{ exhaustedAt: at(1) }]);
 });

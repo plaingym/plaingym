@@ -1815,7 +1815,7 @@ describe('invoice transitions with real PostgreSQL', () => {
         { id: targetId, at: occurredAt, publishedAt: i < 5 ? occurredAt : undefined });
       if (i >= 5) eligible.push(targetId);
       // Publication is the effect row's own time, so another gym marking the same ID published changes nothing here.
-      await seedEffectEvent(db.forGym, stranger.gymId, targetId, 'published', { at: occurredAt });
+      await seedEffectEvent(db.forGym, stranger.gymId, targetId, 'published', { at: occurredAt, refused: true });
     }
     await seedEffect(db.forGym, f.gymId, { kind: 'receipt', invoiceId: f.invoice.id }, { at: new Date(since.getTime() - 1) });
     await factory('auditEvents', f.gymId, { action: 'unrelated.event', occurredAt: f.clock.now() });

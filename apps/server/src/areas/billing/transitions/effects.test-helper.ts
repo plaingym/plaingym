@@ -141,28 +141,37 @@ export interface EffectEventSeed {
   at?: Date | undefined;
   /** More details for a staff action's audit row. */
   after?: unknown;
+  /** The test expects the app's writers to refuse this event. */
+  refused?: boolean | undefined;
 }
 /**
- * Records one event for an effect, as the system, through the app's own writers, so an event they refuse changes
- * nothing: publishing and completing happen once; a reset and an exhaustion need an unfinished effect without an open
- * exhaustion; a staff retry needs an open one; a dismissal needs an unfinished effect. A staff retry or dismissal that
- * took effect also leaves its audit row and returns that row's ID; everything else returns the effect's ID. An effect
- * another gym owns is out of the transaction's reach.
+ * Records one event for an effect, as the system, through the app's own writers: publishing and completing happen once;
+ * a reset and an exhaustion need an unfinished effect without an open exhaustion; a staff retry needs an open one; a
+ * dismissal needs an unfinished effect. An effect another gym owns is out of the transaction's reach. An event the
+ * writers refuse throws, so a test that seeds an impossible order is told; with `refused` it changes nothing, and an
+ * accepted one throws instead. A staff retry or dismissal that took effect also leaves its audit row and returns that
+ * row's ID; everything else returns the effect's ID.
  */
 export async function seedEffectEvent(scope: Scope, gymId: string, effectId: string, event: EffectEvent,
   seed: EffectEventSeed = {}): Promise<string> {
   const at = seed.at ?? defaultAt;
   return scope(gymId, async tx => {
+    /** Throws when the writers did not do what the seed expects, which also rolls their write back. */
+    const expected = (accepted: boolean) => {
+      if (accepted === !seed.refused) return;
+      throw new Error(`The effect writers ${accepted ? 'accepted' : 'refused'} '${event}' for effect ${effectId}`);
+    };
     if (!audited(event)) {
-      if (event === 'published') await markPublished(tx, effectId, at);
-      else if (event === 'completed') await markCompleted(tx, effectId, at);
-      else if (event === 'retried') await recordReset(tx, effectId);
-      else await recordExhausted(tx, effectId, at);
+      expected(event === 'published' ? await markPublished(tx, effectId, at)
+        : event === 'completed' ? await markCompleted(tx, effectId, at)
+          : event === 'retried' ? await recordReset(tx, effectId) !== undefined
+            : await recordExhausted(tx, effectId, at));
       return effectId;
     }
     // Read first: a staff retry's history names the budget it closed, as the app's does.
     const before = await readEffect(tx, effectId);
     const changed = event === 'dismissed' ? await markDismissed(tx, effectId, at) : await recordStaffRetry(tx, effectId, at);
+    expected(changed);
     if (!before || !changed) return effectId;
     const closed = event === 'staff_retried' ? { invoiceId: before.invoiceId, kind: before.kind,
       exhaustedAt: before.exhaustedAt!.toISOString(), resets: before.recoveryResets } : {};

@@ -25,6 +25,15 @@ const controlTags = new Set(['a', 'button', 'summary', 'Button', 'Link', 'Checkb
 const controlRoles = new Set(['button', 'link', 'tab', 'menuitem']);
 /** Visible messages that abbreviate a word: each of their words may be the start of the spoken one. */
 const abbreviations = /^schedule\/schedule:day\dShort$/;
+/** The class for screen readers only, unprefixed: `sm:sr-only` hides on some screens only. */
+const srOnlyClass = /(?:^|\s)sr-only(?:$|\s)/;
+/** Each equality operator, as the one it tests and whether it negates it. */
+const equalities = new Map<ts.SyntaxKind, { as: string; negated: boolean }>([
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, { as: '===', negated: false }],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, { as: '===', negated: true }],
+  [ts.SyntaxKind.EqualsEqualsToken, { as: '==', negated: false }],
+  [ts.SyntaxKind.ExclamationEqualsToken, { as: '==', negated: true }],
+]);
 
 function merge(left: When, right: When): When | null {
   for (const [name, value] of Object.entries(right)) if (name in left && left[name] !== value) return null;
@@ -41,6 +50,76 @@ function unwrap(node: ts.Expression): ts.Expression {
     || ts.isSatisfiesExpression(node)) node = node.expression;
   return node;
 }
+/**
+ * The choice made where `node` holds or not, so that `x` and `!x`, or `===` and `!==`, are read as one condition. The `?`
+ * keeps it apart from a key placeholder of the same source, whose value is text.
+ */
+function condition(node: ts.Expression, holds: boolean): When {
+  node = unwrap(node);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+    return condition(node.operand, !holds);
+  if (ts.isBinaryExpression(node)) {
+    const equality = equalities.get(node.operatorToken.kind);
+    if (equality) return { [`? ${node.left.getText()} ${equality.as} ${node.right.getText()}`]: holds !== equality.negated ? 'yes' : 'no' };
+  }
+  return { [`? ${node.getText()}`]: holds ? 'yes' : 'no' };
+}
+/** The text of a class list as far as it is written, with `\0` for each part known only at run time. */
+function classText(node: ts.Expression): string {
+  const value = unwrap(node);
+  if (ts.isStringLiteralLike(value)) return value.text;
+  if (ts.isTemplateExpression(value))
+    return value.head.text + value.templateSpans.map(span => classText(span.expression) + span.literal.text).join('');
+  return ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ? classText(value.left) + classText(value.right) : '\0';
+}
+/** Whether an element has the screen-reader class whatever its `className` works out to. */
+function alwaysSrOnly(node: ts.Node): boolean {
+  if (ts.isJsxExpression(node)) return !!node.expression && alwaysSrOnly(node.expression);
+  const value = unwrap(node as ts.Expression);
+  if (srOnlyClass.test(classText(value))) return true;
+  if (ts.isConditionalExpression(value)) return alwaysSrOnly(value.whenTrue) && alwaysSrOnly(value.whenFalse);
+  // A class joiner such as `cn('sr-only', other)` keeps each plain argument.
+  return ts.isCallExpression(value) && value.arguments.some(alwaysSrOnly);
+}
+/** Whether an `aria-hidden` is written as true: bare, the string or the literal. */
+function literallyTrue(value: ts.JsxAttributeValue | undefined): boolean {
+  if (!value) return true;
+  const written = ts.isJsxExpression(value) ? value.expression && unwrap(value.expression) : value;
+  return !!written && (written.kind === ts.SyntaxKind.TrueKeyword || (ts.isStringLiteral(written) && written.text === 'true'));
+}
+/** JSX text as it shows: a numeric character reference is its character, and a named one (a space or a symbol) no word. */
+const shownText = (text: string) => text.replace(/&(?:#(\d+)|#x([\da-f]+)|\w+);/gi,
+  (_, decimal: string | undefined, hex: string | undefined) =>
+    decimal ? String.fromCodePoint(Number(decimal)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : ' ');
+/** Whether a declared name binds `wanted`, itself or inside a destructuring pattern. */
+function binds(name: ts.BindingName, wanted: string): boolean {
+  return ts.isIdentifier(name) ? name.text === wanted
+    : name.elements.some(each => ts.isBindingElement(each) && binds(each.name, wanted));
+}
+/** Whether a function, `catch` or loop binds `name` for what it holds. */
+function boundBy(node: ts.Node, name: string): boolean {
+  if (ts.isFunctionLike(node)) return node.parameters.some(each => binds(each.name, name));
+  if (ts.isCatchClause(node)) return !!node.variableDeclaration && binds(node.variableDeclaration.name, name);
+  if (!ts.isForStatement(node) && !ts.isForOfStatement(node) && !ts.isForInStatement(node)) return false;
+  const list = node.initializer;
+  return !!list && ts.isVariableDeclarationList(list) && list.declarations.some(each => binds(each.name, name));
+}
+type Declared = ts.Expression | ts.FunctionDeclaration | 'translate' | undefined;
+/** What a statement declares `name` as: a function or a variable's value. `null` when it doesn't declare it. */
+function declaredBy(statement: ts.Statement, name: string): Declared | null {
+  if (ts.isFunctionDeclaration(statement)) return statement.name?.text === name && statement.body ? statement : null;
+  if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations)
+    // A destructured name is bound here, to a value this can't read.
+    if (binds(declaration.name, name)) return ts.isIdentifier(declaration.name) ? declaration.initializer : undefined;
+  return null;
+}
+/** What a function returns, when returning is all it does. */
+function soleReturn({ body }: ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration): ts.Expression | undefined {
+  if (!body || !ts.isBlock(body)) return body;
+  const [only, ...rest] = body.statements;
+  return only && !rest.length && ts.isReturnStatement(only) ? only.expression : undefined;
+}
 
 /** Reads the pairs of spoken and visible messages in `sources` (repository path to text). */
 function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair[] {
@@ -51,19 +130,22 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
       file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
     return tree;
   };
-  /** What a name used at `from` was declared as: a `const` in an enclosing block, or one imported from another file. */
-  function declared(name: string, from: ts.Node): ts.Expression | 'translate' | undefined {
+  /**
+   * What a name used at `from` was declared as: a function or variable in an enclosing block, or one imported from
+   * another file. The nearest binding wins, so a parameter or destructured name that shadows one reads as unknown.
+   */
+  function declared(name: string, from: ts.Node): Declared {
     for (let scope: ts.Node | undefined = from.parent; scope; scope = scope.parent) {
-      if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
-      for (const statement of scope.statements) {
-        if (!ts.isVariableStatement(statement)) continue;
-        for (const declaration of statement.declarationList.declarations)
-          if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return declaration.initializer;
-      }
+      if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseOrDefaultClause(scope)) {
+        for (const statement of scope.statements) {
+          const found = declaredBy(statement, name);
+          if (found !== null) return found;
+        }
+      } else if (boundBy(scope, name)) return undefined;
     }
     return imported(name, from.getSourceFile());
   }
-  function imported(name: string, file: ts.SourceFile): ts.Expression | 'translate' | undefined {
+  function imported(name: string, file: ts.SourceFile): Declared {
     for (const statement of file.statements) {
       if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
       const clause = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
@@ -78,13 +160,21 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
       if (!target) return undefined;
       const tree = parse(target);
       for (const each of tree.statements) {
-        if (!ts.isVariableStatement(each)) continue;
-        for (const declaration of each.declarationList.declarations)
-          if (ts.isIdentifier(declaration.name) && declaration.name.text === original) return declaration.initializer;
+        const found = declaredBy(each, original);
+        if (found !== null) return found;
       }
       return imported(original, tree);
     }
     return undefined;
+  }
+  /** The text a `const` holds, when it is written as one that can name a message. */
+  function constant(name: ts.Identifier): ts.Expression | undefined {
+    const value = declared(name.text, name);
+    if (!value || value === 'translate' || ts.isFunctionDeclaration(value)) return undefined;
+    if (!ts.isVariableDeclaration(value.parent) || !(value.parent.parent.flags & ts.NodeFlags.Const)) return undefined;
+    const text = unwrap(value);
+    return ts.isStringLiteralLike(text) || ts.isTemplateExpression(text) || ts.isConditionalExpression(text)
+      || (ts.isBinaryExpression(text) && text.operatorToken.kind === ts.SyntaxKind.PlusToken) ? text : undefined;
   }
   /** The ways a message key can read: literal text with a placeholder for each part known only at run time. */
   function keys(node: ts.Expression, bindings: Bindings): KeyVariant[] {
@@ -93,12 +183,14 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
     if (ts.isIdentifier(node)) {
       const bound = bindings.get(node.text);
       if (bound) return keys(bound.node, bound.bindings);
+      const held = constant(node);
+      if (held) return keys(held, new Map());
     }
     if (ts.isConditionalExpression(node)) {
-      const condition = node.condition.getText();
-      return [[node.whenTrue, 'yes'] as const, [node.whenFalse, 'no'] as const].flatMap(([branch, choice]) =>
+      const test = node.condition;
+      return [[node.whenTrue, true] as const, [node.whenFalse, false] as const].flatMap(([branch, holds]) =>
         keys(branch, bindings).flatMap(variant => {
-          const when = merge(variant.when, { [condition]: choice });
+          const when = merge(variant.when, condition(test, holds));
           return when ? [{ ...variant, when }] : [];
         }));
     }
@@ -136,9 +228,11 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
     const helper = declared(call.expression.text, call);
     let key: ts.Expression = call.arguments[0], scope = bindings;
     if (helper !== 'translate') {
-      // A helper such as `(key, values) => t('area/part:' + key, values)`.
-      if (!helper || !ts.isArrowFunction(helper) || ts.isBlock(helper.body)) return null;
-      const body = unwrap(helper.body), parameter = helper.parameters[0]?.name;
+      // A helper such as `(key, values) => t('area/part:' + key, values)`, as an arrow or a function that only returns.
+      if (!helper || !(ts.isArrowFunction(helper) || ts.isFunctionExpression(helper) || ts.isFunctionDeclaration(helper))) return null;
+      const returned = soleReturn(helper);
+      if (!returned) return null;
+      const body = unwrap(returned), parameter = helper.parameters[0]?.name;
       if (!ts.isCallExpression(body) || !ts.isIdentifier(body.expression) || !body.arguments[0] || !parameter
         || !ts.isIdentifier(parameter) || declared(body.expression.text, body) !== 'translate') return null;
       scope = new Map([[parameter.text, { node: key, bindings }]]);
@@ -159,7 +253,7 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
   const nothing: Variant[] = [{ when: {}, parts: [] }];
   /** The ways an expression or element can read, as messages, literal text and run-time values. */
   function read(node: ts.Node, bindings: Bindings, nested = false): Variant[] {
-    if (ts.isJsxText(node)) return [{ when: {}, parts: [{ text: node.text }] }];
+    if (ts.isJsxText(node)) return [{ when: {}, parts: [{ text: shownText(node.text) }] }];
     if (ts.isJsxExpression(node)) return node.expression ? read(node.expression, bindings, nested) : nothing;
     if (ts.isJsxSelfClosingElement(node)) return nothing;
     if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
@@ -169,23 +263,23 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
     const expression = unwrap(node as ts.Expression);
     if (ts.isStringLiteralLike(expression)) return [{ when: {}, parts: [{ text: expression.text }] }];
     if (expression.kind === ts.SyntaxKind.NullKeyword || expression.kind === ts.SyntaxKind.FalseKeyword) return nothing;
-    const choose = (condition: ts.Expression, branches: (readonly [Variant[], string])[]) =>
-      branches.flatMap(([variants, choice]) => variants.flatMap(variant => {
-        const when = merge(variant.when, { [condition.getText()]: choice });
+    const choose = (test: ts.Expression, branches: (readonly [Variant[], boolean])[]) =>
+      branches.flatMap(([variants, holds]) => variants.flatMap(variant => {
+        const when = merge(variant.when, condition(test, holds));
         return when ? [{ ...variant, when }] : [];
       }));
     if (ts.isConditionalExpression(expression)) return choose(expression.condition, [
-      [read(expression.whenTrue, bindings, nested), 'yes'], [read(expression.whenFalse, bindings, nested), 'no']]);
+      [read(expression.whenTrue, bindings, nested), true], [read(expression.whenFalse, bindings, nested), false]]);
     if (ts.isBinaryExpression(expression)) {
       if (expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
-        return choose(expression.left, [[read(expression.right, bindings, nested), 'yes'], [nothing, 'no']]);
+        return choose(expression.left, [[read(expression.right, bindings, nested), true], [nothing, false]]);
       if (expression.operatorToken.kind === ts.SyntaxKind.PlusToken)
         return sequence([read(expression.left, bindings, nested), read(expression.right, bindings, nested)]);
       // A fallback shows either side.
       if (expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
         || expression.operatorToken.kind === ts.SyntaxKind.BarBarToken)
         return choose(expression.left, [
-          [read(expression.left, bindings, nested), 'yes'], [read(expression.right, bindings, nested), 'no']]);
+          [read(expression.left, bindings, nested), true], [read(expression.right, bindings, nested), false]]);
     }
     if (ts.isTemplateExpression(expression)) return sequence([
       [{ when: {}, parts: [{ text: expression.head.text }] }],
@@ -198,7 +292,7 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
     }
     if (ts.isIdentifier(expression)) {
       const value = declared(expression.text, expression);
-      if (value && value !== 'translate') {
+      if (value && value !== 'translate' && !ts.isFunctionDeclaration(value)) {
         const variants = read(value, bindings, nested);
         if (variants.some(variant => variant.parts.some(part => 'key' in part))) return variants;
       }
@@ -219,9 +313,9 @@ function readPairs(sources: ReadonlyMap<string, string>, english: Catalog): Pair
   /** Content the screen never shows: a decoration hidden from the spoken name, or text for screen readers only. */
   function unseen(element: ts.JsxOpeningElement) {
     const hidden = element.attributes.properties.some(each => ts.isJsxAttribute(each) && each.name.getText() === 'aria-hidden'
-      && !/false/.test(each.initializer?.getText() ?? ''));
-    const classes = attributeText(element, 'className') ?? '';
-    return hidden || (/(?:^|[\s'"`{])sr-only(?:$|[\s'"`}])/.test(classes) && !classes.includes('not-sr-only'));
+      && literallyTrue(each.initializer));
+    const classes = attribute(element, 'className');
+    return hidden || (!!classes && alwaysSrOnly(classes) && !classes.getText().includes('not-sr-only'));
   }
   const pairs: Pair[] = [];
   const hasMessage = (parts: Part[]) => parts.some(part => 'key' in part);
@@ -400,5 +494,86 @@ describe('spoken names', () => {
   });
   it('leaves a pack that is not maintained unchecked', () => {
     expect(check('Booking for {name}', false)).toEqual([]);
+  });
+
+  /** The faults of a page, read in English alone. Its first line imports the helper `say` and `t`. */
+  const faultsOf = (code: string) => {
+    const english: Catalog = { 'a/b': {
+      named: 'Remove', cancel: 'Cancel booking', later: 'Cancel booking now', other: 'Keep', show: 'Show details', hide: 'Hide details',
+    } };
+    const page = new Map(fixture)
+      .set('apps/web/src/features/demo/more.ts', `import { t } from '../../lib/i18n.js';
+        export function more(key: string) { return t('a/b:' + key); }`)
+      .set('apps/web/src/features/demo/page.tsx', `import { text as say } from './text.js'; import { t } from '../../lib/i18n.js';\n`
+        + code);
+    return faults(readPairs(page, english), [{ tag: 'en', maintained: true }], () => english);
+  };
+  const lacks = (line: number) =>
+    `apps/web/src/features/demo/page.tsx:${line} en: spoken a/b:named lacks the words of visible a/b:cancel`;
+
+  it('follows a helper written as a function, or as an arrow with a body, that only returns', () => {
+    expect(faultsOf(`import { more } from './more.js';
+      function local(key: string) { return t('a/b:' + key); }
+      const arrow = (key: string) => { return t('a/b:' + key); };
+      export const Page = () => <>
+        <button aria-label={more('named')}>{more('cancel')}</button>
+        <button aria-label={local('named')}>{local('cancel')}</button>
+        <button aria-label={arrow('named')}>{arrow('cancel')}</button>
+      </>;`)).toEqual([lacks(6), lacks(7), lacks(8)]);
+  });
+  it('hides content only for a literal aria-hidden or an sr-only class it always has', () => {
+    expect(faultsOf(`export const Page = ({ compact }) => <>
+        <button aria-label={say('named')}><span aria-hidden={compact}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={compact ? 'sr-only' : 'font-bold'}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={cn('font-bold', compact && 'sr-only')}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span aria-hidden={true}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span aria-hidden>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={cn('sr-only', compact && 'font-bold')}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={\`sr-only \${compact}\`}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={compact ? 'sr-only' : 'sr-only p-1'}>{say('cancel')}</span></button>
+      </>;`)).toEqual([lacks(3), lacks(4), lacks(5)]);
+  });
+  it('follows a message key held in a constant', () => {
+    expect(faultsOf(`const key = 'cancel', whole = 'a/b:cancel';
+      export const Page = () => <>
+        <button aria-label={say('later')}>{say(key)}</button>
+        <button aria-label={say('named')}>{t(whole)}</button>
+      </>;`)).toEqual([lacks(5)]);
+  });
+  it('reads a condition and its negation as one choice', () => {
+    expect(faultsOf(`export const Page = ({ open, kind }) => <>
+        <button aria-label={open ? say('hide') : say('show')}>{!open ? say('show') : say('hide')}</button>
+        <button aria-label={kind === 'a' ? say('hide') : say('show')}>{kind !== 'a' ? say('show') : say('hide')}</button>
+        <button aria-label={say(open ? 'hide' : 'show')}>{!open && say('show')}{!!open && say('hide')}</button>
+      </>;`)).toEqual([]);
+  });
+  it('keeps a condition apart from the same name used in a message key', () => {
+    expect(faultsOf(`export const Page = ({ status }) => <>
+        <button aria-label={!status ? say('named') : say('cancel')}>{t('a/b:canc' + status)}</button>
+        <button aria-label={status ? say('cancel') : say('named')}>{t('a/b:canc' + status)}</button>
+      </>;`)).toEqual([lacks(3), lacks(4)]);
+  });
+  it('reads a class joined to a run-time or written prefix as that whole class', () => {
+    expect(faultsOf(`export const Page = ({ prefix }) => <>
+        <button aria-label={say('named')}><span className={\`\${prefix}sr-only\`}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={'sm:' + 'sr-only'}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={\`\${prefix} sr-only\`}>{say('cancel')}</span></button>
+        <button aria-label={say('named')}><span className={'sr-only ' + prefix}>{say('cancel')}</span></button>
+      </>;`)).toEqual([lacks(3), lacks(4)]);
+  });
+  it('does not take a parameter or destructured name for the constant it shadows', () => {
+    expect(faultsOf(`const label = say('other');
+      export const Page = ({ label }) => <button aria-label={say('named')}>{label}</button>;
+      export const Row = (props) => { const { label } = props; return <button aria-label={say('named')}>{label}</button>; };
+      export const List = ({ rows }) => rows.map(([label]) => <button aria-label={say('named')}>{label}</button>);
+      export function Each({ rows }) { for (const label of rows) return <button aria-label={say('named')}>{label}</button>; }`))
+      .toEqual([]);
+  });
+  it('reads a character reference in JSX text as its character, or as no word', () => {
+    expect(faultsOf(`export const Page = () => <>
+        <button aria-label={say('cancel')}>{say('cancel')}&nbsp;&rarr;</button>
+        <button aria-label={say('cancel')}>&times; {say('cancel')} &#8594;&#x2192;</button>
+        <button aria-label={say('later')}>{say('cancel')} &#110;&#111;&#x77;</button>
+      </>;`)).toEqual([]);
   });
 });

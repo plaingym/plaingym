@@ -299,10 +299,13 @@ describe('Settings → Payments: test to live', () => {
   /** Oldest first; the time-ordered ID settles saves made at the same instant. */
   const audits = (gymId: string, action: string) => database.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, action))
     .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id)));
-  /** The gym's Stripe objects as the app sees them: what the switch may change. */
+  /** The gym's Stripe objects as the app sees them, in ID order so two reads compare: what the switch may change. */
   const snapshot = (gymId: string) => database.forGym(gymId, async (tx) => ({
-    households: await tx.select().from(households), cards: await tx.select().from(paymentMethods), invoices: await tx.select().from(invoices),
-    attempts: await tx.select().from(paymentAttempts), payments: await tx.select().from(payments) }));
+    households: await tx.select().from(households).orderBy(asc(households.id)),
+    cards: await tx.select().from(paymentMethods).orderBy(asc(paymentMethods.id)),
+    invoices: await tx.select().from(invoices).orderBy(asc(invoices.id)),
+    attempts: await tx.select().from(paymentAttempts).orderBy(asc(paymentAttempts.id)),
+    payments: await tx.select().from(payments).orderBy(asc(payments.id)) }));
   const heldAction = 'test.row_lock_held';
   /**
    * Holds a row lock in another transaction, as a payment write does, until released; the holder then writes an audit for
@@ -328,6 +331,21 @@ describe('Settings → Payments: test to live', () => {
       return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Save waited for a held row')), ms); })]);
     } finally { clearTimeout(timer); }
   }
+
+  it('reads a snapshot in ID order, whatever order the rows were written in', async () => {
+    const gymId = uuidv7();
+    await factory('gyms', gymId);
+    const first = uuidv7(), second = uuidv7();
+    // The later ID is written first, so a select with no order returns the rows that way round.
+    for (const id of [second, first]) {
+      const home = await factory('households', gymId, { id });
+      await factory('paymentMethods', gymId, { id, householdId: home.id });
+      await factory('invoices', gymId, { id, householdId: home.id });
+      await factory('paymentAttempts', gymId, { id, invoiceId: id });
+      await factory('payments', gymId, { id, invoiceId: id });
+    }
+    for (const [name, rows] of Object.entries(await snapshot(gymId))) expect(rows.map(row => row.id), name).toEqual([first, second]);
+  });
 
   // One holder at a time: the test database's app pool has two connections, one for the holder and one for the save.
   it.each(['void', 'other'] as const)('lets a payment write holding a row the switch never changes go on without refusing it: %s', async (held) => {

@@ -234,32 +234,47 @@ export function queryOf(route: Route, aim: Aim) {
   return text ? '?' + text : '';
 }
 
-const pagesByOffset = (route: Route) => !!route.operation.parameters?.some((parameter) => parameter.in === 'query' && parameter.name === 'offset');
+const takes = (route: Route, name: string) => !!route.operation.parameters?.some((parameter) => parameter.in === 'query' && parameter.name === name);
+const pagesByOffset = (route: Route) => takes(route, 'offset');
+/** A list that pages by a cursor: each page's `pagination.nextAfter` is the `after` of the next one. */
+const pagesByCursor = (route: Route) => takes(route, 'after');
 
-/** The query a snapshot reads a list with: `queryOf`'s, and for a list that pages by `offset` the page from `offset` with the
- * most rows one holds (100; 50 by default). */
-export function snapshotQuery(route: Route, aim: Aim, offset = 0) {
+/** The query a snapshot reads a list with: `queryOf`'s, and for a list that pages the page from `offset`, or after the
+ * cursor `after`, with the most rows one holds (100; 50 by default). */
+export function snapshotQuery(route: Route, aim: Aim, offset = 0, after?: string) {
   const query = new URLSearchParams(queryOf(route, aim).slice(1));
   if (pagesByOffset(route)) {
     query.set('limit', '100');
     query.set('offset', String(offset));
+  } else if (pagesByCursor(route)) {
+    query.set('limit', '100');
+    if (after) query.set('after', after);
   }
   const text = query.toString();
   return text ? '?' + text : '';
 }
 
-/** Every row of a list as the gym's owner reads it, page by page up to its total; nothing for a route that answers no list. */
+/** Every row of a list as the gym's owner reads it, page by page up to its total or its last cursor; nothing for a route
+ * that answers no list. */
 async function everyRow(gym: Context, route: Route, aim: Aim) {
-  const rows: unknown[] = [];
+  const rows: unknown[] = [], cursors = new Set<string>();
+  let after: string | undefined;
   for (;;) {
-    const response = await gym.owner.request<{ data?: unknown; pagination?: { total?: number } }>(route.path + snapshotQuery(route, aim, rows.length));
+    const response = await gym.owner.request<{ data?: unknown; pagination?: { total?: number; nextAfter?: string | null } }>(
+      route.path + snapshotQuery(route, aim, rows.length, after));
     if (response.status !== 200 || !Array.isArray(response.body?.data)) {
       // A list that stopped part way would leave the records past that page out of the comparison.
       expect(rows.length, `${route.path} answered ${response.status} past its first page`).toBe(0);
       return undefined;
     }
     rows.push(...response.body.data);
-    if (!pagesByOffset(route) || response.body.data.length === 0 || rows.length >= (response.body.pagination?.total ?? 0)) return rows;
+    if (pagesByCursor(route)) {
+      const next = response.body.pagination?.nextAfter;
+      if (!next) return rows;
+      expect(cursors.has(next), `${route.path} gave the cursor ${next} again`).toBe(false);
+      cursors.add(next);
+      after = next;
+    } else if (!pagesByOffset(route) || response.body.data.length === 0 || rows.length >= (response.body.pagination?.total ?? 0)) return rows;
   }
 }
 
@@ -274,7 +289,10 @@ export async function snapshot(gym: Context, target: Target, routes: Route[], no
   for (const route of lists) {
     const listed = await everyRow(gym, route, own);
     if (!listed) continue;
-    const list = (listed as { id?: unknown; revision?: unknown; coverRequest?: { id?: unknown } | null }[]).filter((row) => typeof row?.id === 'string');
+    // A cursor list's rows have no `id` of their own: each is named by its member, or else its household.
+    const named = !pagesByCursor(route) ? listed
+      : (listed as { id?: unknown; memberId?: unknown; householdId?: unknown }[]).map((row) => ({ ...row, id: row.id ?? row.memberId ?? row.householdId }));
+    const list = (named as { id?: unknown; revision?: unknown; coverRequest?: { id?: unknown } | null }[]).filter((row) => typeof row?.id === 'string');
     rows[route.path] = list.map((row) => route.path === '/api/schedule/sessions' ? [row.id, row.revision, row.coverRequest?.id ?? null]
       : stable.test(route.path) ? [row.id, row.revision] : [row.id]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   }

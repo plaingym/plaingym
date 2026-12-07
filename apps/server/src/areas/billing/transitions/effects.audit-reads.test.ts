@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -18,24 +19,43 @@ const escaped = prefix.replaceAll('.', '\\.');
 /** A line declaring an action constant: `[export] const name = 'billing.transition.effect.…'`. */
 const declaration = new RegExp(String.raw`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*['"\`]` + escaped);
 /**
- * A string or an escaped character (kept, in the group), or else a comment. Matching them in one pass leaves a `//` or
- * `/*` inside a string alone, and a quote inside a comment starts no string.
+ * `source` with its comments blanked. TypeScript's parser finds them, so a quote in a regex literal or in JSX text starts
+ * no string, and a `//` inside a string or JSX text starts no comment. `file`'s extension says whether it holds JSX.
  */
-const stringOrComment = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\\.)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
-const uncommented = (source: string) => source.replace(stringOrComment, (_, kept: string | undefined) => kept ?? '');
+function uncommented(source: string, file = 'source.ts'): string {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true,
+    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const comments = new Map<number, number>();
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) return;
+    const children = node.getChildren(tree).filter(child => child.kind !== ts.SyntaxKind.JSDoc);
+    if (children.length) return children.forEach(visit);
+    // A token's comments precede it: those on the previous token's line, then those on later lines.
+    for (const { pos, end } of [...ts.getTrailingCommentRanges(source, node.pos) ?? [], ...ts.getLeadingCommentRanges(source, node.pos) ?? []])
+      comments.set(pos, end);
+  };
+  visit(tree);
+  let code = '', done = 0;
+  for (const [pos, end] of [...comments].sort(([a], [b]) => a - b)) {
+    code += source.slice(done, pos) + source.slice(pos, end).replace(/[^\n]/g, ' ');
+    done = end;
+  }
+  return code + source.slice(done);
+}
 /** Drops comments, and import or re-export statements, which only name actions. */
-const scannable = (source: string) => uncommented(source).replace(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"][^'"]*['"];?/gm, '');
+const scannable = (source: string, file?: string) =>
+  uncommented(source, file).replace(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"][^'"]*['"];?/gm, '');
 /** The braces of an `import` or `export`, where `a as b` renames a binding; elsewhere it's a cast. */
 const bindingList = /\b(?:import|export)\s+(?:type\s+)?(?:\w+\s*,\s*)?\{([^{}]*)\}/g;
 
-/** The names bound to an effect action in these sources, including import and export aliases. */
-function actionNames(sources: string[]): Set<string> {
+/** The names bound to an effect action in these sources, including import and export aliases. `files` names each source. */
+function actionNames(sources: string[], files: string[] = []): Set<string> {
   const names = new Set<string>();
   for (const source of sources) for (const line of source.split('\n')) {
     const name = declaration.exec(line)?.[1];
     if (name) names.add(name);
   }
-  const aliases = sources.flatMap(source => [...uncommented(source).matchAll(bindingList)]
+  const aliases = sources.flatMap((source, index) => [...uncommented(source, files[index]).matchAll(bindingList)]
     .flatMap(list => [...list[1]!.matchAll(/\b(\w+)\s+as\s+(\w+)\b/g)]));
   let size = -1;
   while (size !== names.size) {
@@ -60,9 +80,11 @@ function enclosingCallee(source: string, index: number): string | null {
 }
 
 /** Each use of an effect action in `source` that isn't a declaration, an import, an audit write or a log event name. */
-function effectAuditReads(source: string, names: Set<string>): string[] {
-  const code = scannable(source), reads: string[] = [];
+function effectAuditReads(source: string, names: Set<string>, file?: string): string[] {
   const pattern = new RegExp([escaped, ...[...names].map(name => String.raw`\b${name}\b`)].join('|'), 'g');
+  // Most files name no action, so they need no second parse.
+  if (source.search(pattern) === -1) return [];
+  const code = scannable(source, file), reads: string[] = [];
   for (const match of code.matchAll(pattern)) {
     const start = code.lastIndexOf('\n', match.index) + 1, end = code.indexOf('\n', match.index);
     const line = code.slice(start, end === -1 ? undefined : end);
@@ -89,7 +111,12 @@ describe('effect audit reads', () => {
     'const note = "a /* b"; await recorded(tx, effectDismissed, id); /* end */',
     'const url = `${origin} //help`; await recorded(tx, effectDismissed, id);',
     String.raw`const slashes = /\/\//; await recorded(tx, effectDismissed, id);`,
+    "const quote = /'/; const url = 'https://help.invalid'; await recorded(tx, effectDismissed, id);",
   ])('detects a read: %s', source => { expect(effectAuditReads(source, names)).not.toEqual([]); });
+  it('detects a read after an apostrophe in JSX text', () => {
+    const source = "const row = <p>Don't: {link('https://help.invalid')} {recorded(tx, effectDismissed, id)}</p>;";
+    expect(effectAuditReads(source, names, 'row.tsx')).not.toEqual([]);
+  });
   it.each([
     "export const effectDismissed = 'billing.transition.effect.dismissed';",
     "import { effectDismissed, effectStaffRetried } from './effects.js';",
@@ -121,9 +148,9 @@ describe('effect audit reads', () => {
     const files = globSync('**/*.{ts,tsx}', { cwd: fileURLToPath(root) }).map(file => file.replaceAll('\\', '/'))
       .filter(file => !/\.(?:test|spec)\.|\.test-helper\.|(?:^|\/)testing\//.test(file));
     const sources = new Map(files.map(file => [file, readFileSync(new URL(file, root), 'utf8')]));
-    const known = actionNames([...sources.values()]);
+    const known = actionNames([...sources.values()], [...sources.keys()]);
     expect([...known].sort()).toEqual(expect.arrayContaining(['effectDismissed', 'effectStaffRetried']));
-    const reads = [...sources].flatMap(([file, source]) => effectAuditReads(source, known).map(line => ({ file, line })));
+    const reads = [...sources].flatMap(([file, source]) => effectAuditReads(source, known, file).map(line => ({ file, line })));
     expect(reads.filter(read => read.file !== catchup)).toEqual([]);
     expect(reads.some(read => read.file === catchup)).toBe(true);
   });

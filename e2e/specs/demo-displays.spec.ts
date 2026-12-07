@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { Client, test, expect, clientAddress, createClass, demoClient, type Person } from '../support.js';
+import { weekStartOf } from '../dates.js';
 import { accessibleLayout } from '../responsive.js';
 
 const entryOrigin = 'https://demo.localhost';
@@ -24,6 +25,28 @@ test.beforeAll(async () => {
 async function visit(page: Page, width: number) {
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width, height: 900 });
+}
+/**
+ * When the showcase's board was filled: the demo fills a gym's board as it makes it the showcase, a day before the expiry
+ * it then names. Read it before opening a board, since a showcase replaced in between is filled later, never earlier.
+ */
+async function showcaseFilledAt() {
+  const demo = await new Client(showcase).json<{ data: { expiresAt: string } }>('/api/demo');
+  return Date.parse(demo.data.expiresAt) - 86_400_000;
+}
+/**
+ * Checks that the board `page` shows lists ten places, and says whether it does. A board counts only its own week and the
+ * showcase gains no check-ins, so after a week turns its board is empty until the demo's next showcase takes over. Only
+ * then, with the board's week later than the week of `filledAt` (demo gyms keep UTC), is an empty one accepted. A private
+ * copy gives none.
+ */
+async function listsPlaces(page: Page, filledAt?: number, timeout?: number) {
+  const board = page.locator('[data-board]');
+  await expect(board).toBeAttached();
+  if (filledAt !== undefined && await board.locator('[data-empty]').count()
+    && (await page.locator('[data-week]').getAttribute('data-week'))! > weekStartOf(filledAt, 'UTC')) return false;
+  await expect(board.locator('li[data-place]')).toHaveCount(10, timeout === undefined ? {} : { timeout });
+  return true;
 }
 /** The student's place on the board, and its avatar. */
 const studentPlace = (page: Page) => page.locator('[data-board] li[data-place]').filter({ hasText: student });
@@ -66,6 +89,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
       return response.location!;
     };
     await visit(page, width);
+    const filledAt = gym === 'showcase' ? await showcaseFilledAt() : undefined;
     await page.goto(origin + '/demo');
     const start = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Gym screens', exact: true }) }).last();
     for (const [name, screen] of screens) {
@@ -95,8 +119,10 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await expect(page).toHaveURL(board);
     // The podium shows the seeded avatars. The showcase's student has one when the board lists them: a board filled on a
     // Monday doesn't.
-    await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
-    if (gym === 'showcase' && await studentPlace(page).count()) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+    if (await listsPlaces(page, filledAt)) {
+      await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
+      if (gym === 'showcase' && await studentPlace(page).count()) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+    }
     await page.goto(origin + '/demo');
 
     const hub = origin + await leadsTo('display'), timer = origin + await leadsTo('timer');
@@ -108,7 +134,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     for (const [name, screen] of seededTiles)
       await expect(tiles.getByRole('link', { name: new RegExp('^' + name) })).toHaveAttribute('href', await leadsTo(screen));
     await tiles.locator('a[data-kind="leaderboard"]').click();
-    await expect(page.locator('li[data-place]')).toHaveCount(10);
+    await listsPlaces(page, filledAt);
     await expect(page.getByText('Kenji W.', { exact: true })).toHaveCount(0);
     // The board refreshes by script, with no timed reload, and the screen can pause it.
     await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
@@ -223,20 +249,29 @@ test('on a 1080p screen the showcase leaderboard fits under the switcher in ever
   await visit(page, 1920);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const filledAt = await showcaseFilledAt();
   await page.goto(showcase + '/api/demo/screens/leaderboard');
   const board = page.url();
   for (const [, style] of styles) {
     await page.goto(`${board}?style=${style}`);
     const shown = page.locator(`[data-board="${style}"]`);
+    await expect(shown).toBeAttached();
     // Gym pulse draws the week's days; every other style ten places.
     if (style === 'pulse') await expect(shown.locator('[data-day]')).toHaveCount(7);
-    else await expect(shown.locator('li[data-place]')).toHaveCount(10);
+    else await listsPlaces(page, filledAt);
     // The pause button is shown by the page's script, so the height is the whole page's.
     await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     await info.attach(`leaderboard-${style}-1920`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     expect(height, style).toBeLessThanOrEqual(1080);
   }
+});
+
+test('an empty showcase board is accepted only once its week has turned since it was filled', async ({ page }) => {
+  await page.setContent('<p data-week="2026-12-07">Week</p><div data-board="podium"><section data-empty="">No check-ins</section></div>');
+  expect(await listsPlaces(page, Date.parse('2026-12-06T23:59:59Z'))).toBe(false);
+  for (const filledAt of [Date.parse('2026-12-07T00:00:00Z'), Date.parse('2026-12-13T23:59:59Z'), undefined])
+    await expect(listsPlaces(page, filledAt, 1_000)).rejects.toThrow('toHaveCount');
 });
 
 test('in a private copy at 360px, the student turns their photo off and the board shows their initials', async ({ page, sandboxes }, info) => {
