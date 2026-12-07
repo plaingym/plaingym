@@ -62,7 +62,7 @@ export function createChargeRunHealthProvider(options: Pick<ChargeRunOptions, 's
         // Completion sorts before start even when the injected clock has not advanced.
         .orderBy(desc(auditEvents.targetId), asc(auditEvents.action)).limit(1);
       return { rows, reports: await openChargeFailures(tx, context.clock.now()),
-        onSince: gym.billingEnabled && !rows.length ? await billingOnSince(tx, context.gymId) : null };
+        onSince: gym.billingEnabled ? await billingOnSince(tx, context.gymId) : null };
     });
     const details = rows.length ? chargeRunHealthDetailsSchema.parse(rows[0]!.after) : {
       lastStartedAt: null, lastCompletedAt: null, result: 'never_run' as const, invoicesProcessed: 0, failures: 0,
@@ -71,9 +71,15 @@ export function createChargeRunHealthProvider(options: Pick<ChargeRunOptions, 's
     // A completed run older than 26 hours or a running run older than 2 hours needs attention.
     const stale = details.lastStartedAt !== null && age(Date.parse(details.lastStartedAt))
       > (details.result === 'running' ? 2 : 26) * 3_600_000;
-    // With no run yet, the first daily run has the same 26 hours to appear.
+    // With no run since billing was turned on, the first daily run has the same 26 hours to appear.
     const firstRunPending = onSince !== null && age(onSince.getTime()) < 26 * 3_600_000;
-    const state = !gym.billingEnabled ? 'disabled' : details.result === 'failed' ? 'failed' : stale ? 'stale'
+    // A run that ended before then (or, with no end recorded, started before then) and failed or went stale says nothing
+    // about the runs due since: no run was due while billing was off.
+    const endedAt = details.lastCompletedAt ?? details.lastStartedAt;
+    const outdated = onSince !== null && endedAt !== null && Date.parse(endedAt) < onSince.getTime()
+      && (details.result === 'failed' || stale);
+    const state = !gym.billingEnabled ? 'disabled' : outdated ? (firstRunPending ? 'first_run_pending' : 'stale')
+      : details.result === 'failed' ? 'failed' : stale ? 'stale'
       : details.result !== 'never_run' ? details.result : firstRunPending ? 'first_run_pending' : 'first_run_overdue';
     // A stopped run's failures stay until each invoice is collected or staff dismiss them, whatever later runs did.
     const failures = new Map(reports.flatMap(report => report.failures.map(failure => [failure.invoiceId, failure.number])));

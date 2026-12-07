@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import { healthContracts, healthTileIds, sharedDiskVolume, type HealthTile } from '@plaingym/shared/contracts';
@@ -8,6 +8,7 @@ import { api } from '../../lib/api.js';
 import { displayLocale, t } from '../../lib/i18n.js';
 import { formatCount } from '../../lib/count.js';
 import { instantLabel } from '../../lib/instant.js';
+import { abortWithin } from '../settings/gym-settings.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
@@ -19,6 +20,8 @@ import { BackupActions } from './backups.js';
 import { FailedJobsActions, parseHealthResponse, type ShownHealthTile } from './failed-jobs.js';
 
 const label = (key: string) => t('health/status:' + key);
+/** A read with no answer by then fails, well past the server's own 5 second limit on each tile. */
+const healthReadTimeoutMs = 15_000;
 /** A size in bytes in the largest unit that keeps it at 1 or more (decimal units, as disks are sold). */
 export function bytesLabel(bytes: number) {
   const units = ['B', 'kB', 'MB', 'GB', 'TB'];
@@ -111,15 +114,31 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
   // Refresh reads the tiles and the charge failure list together: both sit under this key.
   const cache = useQueryClient();
   const query = useQuery({ queryKey: ['health', gymId], queryFn: async ({ signal }) => {
-    const result = await api.GET(healthContracts.get.path, { signal, cache: 'no-store' });
+    const result = await api.GET(healthContracts.get.path, { signal: abortWithin(signal, healthReadTimeoutMs), cache: 'no-store' });
     if (!result.response.ok) throw new Error('Health check failed');
     return parseHealthResponse(result.data);
   }, refetchInterval: 60_000 });
+  // The message's retry is off while a read runs, so the browser drops its focus, and a read that works removes it. If it
+  // held the focus, a read that fails gives it back and one that works moves it to Refresh.
+  const failure = useRef<HTMLDivElement>(null), refresh = useRef<HTMLButtonElement>(null), retryHeld = useRef(false);
+  useEffect(() => {
+    // Focusing or pressing anywhere else takes the mark away: turning the retry off or removing it does neither.
+    const leave = (event: Event) => { if (!failure.current?.contains(event.target as Node)) retryHeld.current = false; };
+    document.addEventListener('focusin', leave);
+    document.addEventListener('pointerdown', leave);
+    return () => { document.removeEventListener('focusin', leave); document.removeEventListener('pointerdown', leave); };
+  }, []);
+  useEffect(() => {
+    if (!retryHeld.current || query.isFetching) return;
+    // Without scrolling: this can be a 60 second poll, long after the page was scrolled away from the message.
+    if (!query.isError) { retryHeld.current = false; refresh.current?.focus({ preventScroll: true }); }
+    else if (document.activeElement === document.body) failure.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [query.isFetching, query.isError]);
   // Inside the admin shell's main, like every other admin page: one main landmark and the same header.
   return <Page>
-    <PageHeader title={label('title')} actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}>{label('refresh')}</Button>}/>
+    <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" disabled={query.isFetching} onClick={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}>{label('refresh')}</Button>}/>
     {/* An exception to the rule that a failed background read shows nothing: this page says whether the server answers. */}
-    {query.isError && query.data && <ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/>}
+    {query.isError && query.data && <div ref={failure} onFocus={() => { retryHeld.current = true; }}><ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/></div>}
     {query.isPending ? <p role="status" data-loading>{label('loading')}</p> : !query.data ? <Alert variant="error">{label('loadFailed')}</Alert> : <HealthTiles tiles={query.data.tiles} timezone={timezone} extras={{
       last_backup: <BackupActions gymId={gymId} owner={owner}/>,
       failed_jobs: <FailedJobsActions gymId={gymId} tile={query.data.tiles.find(tile => tile.id === 'failed_jobs')}/>,

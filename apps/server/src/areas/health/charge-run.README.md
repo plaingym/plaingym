@@ -38,8 +38,12 @@ after billing was last turned on, the tile says the first daily charge run hasn'
 happened yet, and after that, with still no run, it warns that the daily run is
 overdue. The start is read from the `settings.go_live.updated` audit that turned
 billing on; with no such record, it is the gym's creation. The details say
-`never_run` throughout. Paused billing is reported as not configured. Failed runs
-are errors. So is a stopped run's failure report while it
+`never_run` throughout. No run is due while billing is paused, so a failed or
+overdue run that ended before billing was last turned on (or, with no end
+recorded, started before it) counts the same way: the tile gives the next run
+those 26 hours, and then warns that the daily run is overdue. The details still
+show that last run. Paused billing is reported as not configured. Other failed
+runs are errors. So is a stopped run's failure report while it
 lists an invoice (`billing/runner/README.md`), whatever later runs recorded: the
 message gives the count and up to five invoice numbers (the count alone when no
 invoice has a number yet), and the tile clears once each invoice is collected or

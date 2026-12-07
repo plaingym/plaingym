@@ -141,6 +141,95 @@ describe('health page', () => {
     fireEvent.click(retryRead());
     await waitFor(() => expect(screen.queryByText(readFailed)).toBeNull());
   });
+  /** Makes the health read hang until `giveUp` ends the time limit the page put on it, as an unanswered fetch would. */
+  function silentHealthRead() {
+    const limit = new AbortController(), timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    const served = GET.getMockImplementation() as (path: string) => Promise<unknown>;
+    GET.mockImplementation((path: string, options: { signal: AbortSignal }) => path !== '/api/health' ? served(path)
+      : new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason))));
+    return { timeout, giveUp: () => act(async () => { limit.abort(new DOMException('timed out', 'TimeoutError')); }), restore: () => { timeout.mockRestore(); GET.mockImplementation(served); } };
+  }
+  const refresh = () => screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
+  it('gives up on a first read that never answers', async () => {
+    const silent = silentHealthRead();
+    try {
+      start();
+      expect(refresh().disabled).toBe(true);
+      expect(silent.timeout).toHaveBeenCalledWith(15_000);
+      await silent.giveUp();
+      expect((await screen.findByRole('alert')).textContent).toContain('Unable to load system health');
+      expect(refresh().disabled).toBe(false);
+    } finally { silent.restore(); }
+  });
+  it('gives up on a later read that never answers, and says the tiles are old', async () => {
+    start();
+    await screen.findByRole('heading', { name: 'Email' });
+    const silent = silentHealthRead();
+    try {
+      fireEvent.click(refresh());
+      await waitFor(() => expect(refresh().disabled).toBe(true));
+      await silent.giveUp();
+      await screen.findByText(readFailed);
+      expect(refresh().disabled).toBe(false);
+      expect(screen.getByRole('heading', { name: 'Email' })).toBeDefined();
+    } finally { silent.restore(); }
+  });
+  describe('keyboard focus on the failed read\'s retry', () => {
+    // A browser drops the focus to the body when the focused button turns off. jsdom keeps it there, and ignores blur()
+    // on a button that is off, so the button is turned on for the blur.
+    const dropFocus = () => {
+      const button = document.activeElement as HTMLButtonElement;
+      act(() => { button.disabled = false; button.blur(); button.disabled = true; });
+      expect(document.activeElement).toBe(document.body);
+    };
+    /** The page with a failed background read, then the retry pressed and its read left to be answered. */
+    async function pressRetry() {
+      start();
+      await screen.findByRole('heading', { name: 'Email' });
+      const served = GET.getMockImplementation() as (path: string) => Promise<unknown>;
+      GET.mockImplementation(async (path: string) => path === '/api/health' ? Promise.reject(new Error('offline')) : served(path));
+      fireEvent.click(refresh());
+      await screen.findByText(readFailed);
+      let answer!: (works: boolean) => Promise<void>;
+      GET.mockImplementation((path: string) => path !== '/api/health' ? served(path) : new Promise((resolve, reject) => {
+        answer = works => act(async () => { if (works) resolve(await served(path)); else reject(new Error('offline')); });
+      }));
+      const retry = retryRead() as HTMLButtonElement;
+      act(() => retry.focus());
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.disabled).toBe(true));
+      return { answer: (works: boolean) => answer(works) };
+    }
+    it('gets the focus back when the read fails again, without scrolling the page', async () => {
+      const read = await pressRetry();
+      dropFocus();
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      try {
+        await read.answer(false);
+        await waitFor(() => expect(document.activeElement).toBe(retryRead()));
+        expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      } finally { focus.mockRestore(); }
+    });
+    it('moves it to Refresh when the read works, without scrolling the page', async () => {
+      const read = await pressRetry();
+      dropFocus();
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      try {
+        await read.answer(true);
+        await waitFor(() => expect(screen.queryByText(readFailed)).toBeNull());
+        expect(document.activeElement).toBe(refresh());
+        expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      } finally { focus.mockRestore(); }
+    });
+    it.each([true, false])('leaves the focus alone after a press elsewhere (read works: %s)', async (works) => {
+      const read = await pressRetry();
+      dropFocus();
+      fireEvent.pointerDown(screen.getByRole('heading', { name: 'Email' }));
+      await read.answer(works);
+      await waitFor(() => expect(refresh().disabled).toBe(false));
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
   it.each(['coach', 'front_desk', 'member'] as const)('does not request health for %s', (role) => {
     bootstrap(role === 'member' ? [] : [role]); start();
     expect(screen.getByRole('alert').textContent).toContain('do not have permission');

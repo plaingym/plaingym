@@ -65,6 +65,57 @@ describe('durable daily charge-run health', () => {
     await switches(f, { billingEnabled: true });
     expect(await f.read()).toMatchObject({ status: 'healthy', message: pending });
   });
+  const stalled = 'The daily charge run is overdue or has stopped reporting.';
+  const succeed = { generatedPeriods: 0, attempted: 0, errors: [], stopped: false };
+  /** A gym whose billing is turned on, records one run, then is off for three days and turned on again. */
+  async function resumed(run: 'succeeded' | 'failed') {
+    const f = await fixture(false);
+    await switches(f, { billingEnabled: true });
+    f.clock.advance(3_600_000);
+    await monitorChargeRunner({ ...f.runner, async daily() { if (run === 'failed') throw new Error('stopped'); return succeed; } }, f.options)
+      .daily(f.gymId).catch(() => undefined);
+    await switches(f, { billingEnabled: false });
+    f.clock.advance(72 * 3_600_000);
+    await switches(f, { billingEnabled: true });
+    return f;
+  }
+  it.each(['succeeded', 'failed'] as const)('gives the next run 26 hours after billing is turned on again, whatever the %s run before the pause', async (run) => {
+    const f = await resumed(run);
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: pending, details: { result: run } });
+    f.clock.advance(25 * 3_600_000);
+    expect(await f.read()).toMatchObject({ status: 'healthy', message: pending });
+    f.clock.advance(3_600_000);
+    expect(await f.read()).toMatchObject({ status: 'warning', message: stalled, details: { result: run } });
+  });
+  it('reports a run that fails after billing is turned on again, and then its age', async () => {
+    const f = await resumed('succeeded');
+    f.clock.advance(3_600_000);
+    await monitorChargeRunner({ ...f.runner, async daily() { throw new Error('stopped'); } }, f.options).daily(f.gymId).catch(() => undefined);
+    expect(await f.read()).toMatchObject({ status: 'error', details: { result: 'failed' } });
+    f.clock.advance(27 * 3_600_000);
+    expect(await f.read()).toMatchObject({ status: 'error', details: { result: 'failed' } });
+  });
+  it('reports a run still going when billing is turned on again if it then fails', async () => {
+    const f = await fixture(false);
+    await switches(f, { billingEnabled: true });
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const running = monitorChargeRunner({ ...f.runner, async daily() { await wait; throw new Error('stopped'); } }, f.options).daily(f.gymId);
+    await expect.poll(async () => (await f.read()).details).toMatchObject({ result: 'running' });
+    await switches(f, { billingEnabled: false });
+    f.clock.advance(1000);
+    await switches(f, { billingEnabled: true });
+    f.clock.advance(1000);
+    release(); await expect(running).rejects.toThrow('stopped');
+    expect(await f.read()).toMatchObject({ status: 'error', details: { result: 'failed' } });
+  });
+  it('shows open charge failures as an error after billing is turned on again', async () => {
+    const f = await resumed('failed'), home = await factory('households', f.gymId);
+    const invoice = await factory('invoices', f.gymId, { householdId: home.id, status: 'open', number: 7 });
+    await db.forGym(f.gymId, tx => reportChargeFailures(tx, { gymId: f.gymId, actor: { kind: 'system' } },
+      f.clock, uuidv7(), '2026-10-26', [{ invoiceId: invoice.id, cause: 'unexpected' }]));
+    expect(await f.read()).toMatchObject({ status: 'error', message: expect.stringContaining('#7'), details: { result: 'failed' } });
+  });
   it('shows open charge failures as an error during the first day', async () => {
     const f = await fixture(true, new Date('2026-10-26T11:00:00Z')), home = await factory('households', f.gymId);
     const invoice = await factory('invoices', f.gymId, { householdId: home.id, status: 'open', number: 7 });
