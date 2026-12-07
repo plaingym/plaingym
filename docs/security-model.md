@@ -1071,7 +1071,8 @@ or signed copies.
   This state lives in gym-scoped tables with forced row-level security, not in
   audit rows (the audits stay as history): `erasure_customer_redactions` keeps
   each erased Stripe customer ID until a redaction of it succeeds, and the daily
-  sweep drops the ID once no redaction job for it is pending or running;
+  sweep drops the ID once no redaction job for it, and no card detach of the
+  household's revoked methods, is pending or running;
   `erasure_redaction_jobs` and `erasure_billing_email_clears` keep the queued
   jobs, their outcomes, resets and abandonments (members README).
   Erasure and deletion unlink staff profiles and advance their revisions, so stale

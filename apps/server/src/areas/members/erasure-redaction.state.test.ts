@@ -6,7 +6,9 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createMembersService } from './members.js';
 import { redactCustomerJob } from './members.routes.js';
-import { guardRedaction, queueEarlierRedactions } from './erasure-redaction.js';
+import { guardRedaction, queueEarlierRedactions, redactEarlierBatch, redactedReadLimit } from './erasure-redaction.js';
+import { createPaymentJobs } from '../billing/payments.jobs.js';
+import { detachJob } from '../billing/payments.mutations.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { TestClock } from '../../core/clock.js';
 
@@ -48,6 +50,100 @@ it('keeps an erased customer until its redaction, then drops it once no redactio
   expect(rows.find(row => row.id !== erasure!.id)).toMatchObject({ stripeCustomerId: customerId, redactedAt: null, linkEndedAt: null });
   // The later erasure ended the first one's link.
   expect(rows.find(row => row.id === erasure!.id)!.linkEndedAt).toEqual(clock.now());
+});
+
+const sweep = (gymId: string, jobs: FakeJobs) => queueEarlierRedactions({ gymId, timezone: 'UTC', jobs, clock, scope: database.forGym });
+const keptIds = async (gymId: string) => (await pending(gymId)).filter(row => row.stripeCustomerId !== null).map(row => row.id);
+/** Redacted erasures that still keep their customer ID, oldest first, a second apart; each of a household of its own unless one is named. */
+async function redacted(gymId: string, count: number, householdId?: string) {
+  const start = Date.parse('2026-11-01T00:00:00Z');
+  const rows = Array.from({ length: count }, (_, index) => ({ id: uuidv7(), gymId, householdId: householdId ?? uuidv7(),
+    stripeCustomerId: `cus_${uuidv7().replaceAll('-', '')}`, redactedAt: clock.now(), createdAt: new Date(start + index * 1000) }));
+  await database.forGym(gymId, tx => tx.insert(erasureCustomerRedactions).values(rows));
+  return rows.map(row => row.id);
+}
+/** A household whose revoked card's detach waits in `jobs`, under the key every detach of the card takes. */
+async function awaitingDetach(gymId: string, jobs: FakeJobs, values: { stripeCustomerId?: string } = {}) {
+  const home = await factory('households', gymId, values);
+  const card = await factory('paymentMethods', gymId, { householdId: home.id, processorId: `pm_${uuidv7().replaceAll('-', '')}`,
+    isDefault: false, revokedAt: clock.now() });
+  await jobs.enqueue(detachJob, { paymentMethodId: card.id }, { gymId, timezone: 'UTC', idempotencyKey: `detach:${card.id}`, maxAttempts: 12 });
+  return { home, card };
+}
+
+it('keeps the customer ID while a card detach queued before the erasure still retries, so its next attempt detaches the card', async () => {
+  const gymId = uuidv7(), customerId = `cus_csv${uuidv7().replaceAll('-', '')}`, jobs = new FakeJobs(clock);
+  await factory('gyms', gymId);
+  const { home, card } = await awaitingDetach(gymId, jobs, { stripeCustomerId: customerId });
+  // A people CSV saved the card on a customer without this gym's tag: Stripe refuses the detach until it is adopted.
+  let outage = true, tagged = false;
+  const detached: string[] = [], adopted: string[] = [];
+  const detach = createPaymentJobs({ scope: database.forGym, notifications: {} as never,
+    detachCard: async (_gymId, processorId) => {
+      if (outage) throw Object.assign(new Error('unavailable'), { statusCode: 503 });
+      if (!tagged) throw new Error('The customer is not tagged for this gym');
+      detached.push(processorId);
+    },
+    adoptCustomer: async (_gymId, id) => { adopted.push(id); tagged = true; return { adopted: true }; },
+  }).find(job => job.id === detachJob)!;
+  jobs.handle(detachJob, detach.handler);
+  expect(await jobs.runNext()).toBe(true);
+  const person = await factory('members', gymId, { householdId: home.id });
+  await service.eraseMember({ gymId, actor: { kind: 'system' } }, person.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+  await guardRedaction(async () => undefined, { clock, scope: database.forGym })(gymId, customerId);
+  jobs.handle(redactCustomerJob, async () => undefined);
+  clock.advance(60_000);
+  // The retry meets the outage again, and the erasure's own redaction job finishes.
+  while (await jobs.runNext());
+  expect(jobs.jobs.map(job => [job.name, job.status])).toEqual([[detachJob, 'queued'], [redactCustomerJob, 'completed']]);
+  await sweep(gymId, jobs);
+  expect(await pending(gymId)).toEqual([expect.objectContaining({ stripeCustomerId: customerId })]);
+  outage = false;
+  clock.advance(60_000);
+  expect(await jobs.runNext()).toBe(true);
+  expect(adopted).toEqual([customerId]);
+  expect(detached).toEqual([card.processorId]);
+  expect(jobs.jobs[0]!.status).toBe('completed');
+  await sweep(gymId, jobs);
+  expect(await pending(gymId)).toEqual([expect.objectContaining({ stripeCustomerId: null })]);
+});
+
+it('is not held by a card detach that failed for good, or by another gym’s job under the same key', async () => {
+  const gymId = uuidv7(), jobs = new FakeJobs(clock);
+  await factory('gyms', gymId);
+  const { home, card } = await awaitingDetach(gymId, new FakeJobs(clock));
+  await redacted(gymId, 1, home.id);
+  // Another gym's job under the same key still waits; this gym's own runs out of attempts.
+  await jobs.enqueue(detachJob, { paymentMethodId: card.id }, { gymId: gymA, timezone: 'UTC', idempotencyKey: `detach:${card.id}`,
+    runAt: new Date(clock.now().getTime() + 60_000) });
+  await jobs.enqueue(detachJob, { paymentMethodId: card.id }, { gymId, timezone: 'UTC', idempotencyKey: `detach:${card.id}`, maxAttempts: 1 });
+  jobs.handle(detachJob, async () => { throw new Error('refused'); });
+  expect(await jobs.runNext()).toBe(true);
+  expect(jobs.jobs.map(job => job.status)).toEqual(['queued', 'failed']);
+  await sweep(gymId, jobs);
+  expect(await keptIds(gymId)).toEqual([]);
+});
+
+it('drops a newer erasure’s customer ID in the run that keeps a full page of older ones', async () => {
+  const gymId = uuidv7(), jobs = new FakeJobs(clock);
+  await factory('gyms', gymId);
+  const { home } = await awaitingDetach(gymId, jobs);
+  const held = await redacted(gymId, redactEarlierBatch, home.id);
+  const newer = uuidv7();
+  await database.forGym(gymId, tx => tx.insert(erasureCustomerRedactions).values({ id: newer, gymId, householdId: uuidv7(),
+    stripeCustomerId: 'cus_newer', redactedAt: clock.now(), createdAt: clock.now() }));
+  await sweep(gymId, jobs);
+  expect((await keptIds(gymId)).sort()).toEqual([...held].sort());
+});
+
+it('reads at most 1,000 redacted erasures a run', async () => {
+  const gymId = uuidv7();
+  await factory('gyms', gymId);
+  const ids = await redacted(gymId, redactedReadLimit + 1);
+  await sweep(gymId, new FakeJobs(clock));
+  expect(await keptIds(gymId)).toEqual([ids.at(-1)]);
+  await sweep(gymId, new FakeJobs(clock));
+  expect(await keptIds(gymId)).toEqual([]);
 });
 
 it('still erases a household whose stored customer ID is not a Stripe one, keeping no pending redaction for it', async () => {

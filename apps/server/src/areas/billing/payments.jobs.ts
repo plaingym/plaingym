@@ -91,8 +91,9 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
         : options.detachCard(ctx.gymId, row.processorId);
       // An erasure clears the household's customer link in the transaction that queues this job, so its payload carries
       // the customer ID it read from that household's row; a detach queued before the erasure falls back to the customer
-      // the household's latest erasure cleared, kept until its redaction, only when no unlink or later erasure of the
-      // household came after it. The stored link wins, then the payload's, then the erasure's.
+      // the household's latest erasure cleared, kept until its redaction and while this job is pending or running, only
+      // when no unlink or later erasure of the household came after it. The stored link wins, then the payload's, then
+      // the erasure's.
       const validCustomerId = (value: unknown) => typeof value === 'string' && /^cus_[A-Za-z0-9]+$/.test(value) ? value : null;
       const erasedCustomerId = validCustomerId(customerId);
       const adoptId = stripeCustomerId ?? erasedCustomerId ?? validCustomerId(anonymizedCustomerId);

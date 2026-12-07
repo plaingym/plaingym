@@ -373,8 +373,11 @@ security), never in audit rows: the audits named below are still written beside 
 `erasure_customer_redactions` holds, under the erasure's ID (its `household.anonymized` audit's), each last-member
 erasure that cleared a Stripe customer, with the customer ID, when a redaction of it succeeded, and when the
 household's link moved on (an unlink, or a later erasure of the household). The customer ID is kept until the
-customer is redacted: the daily check drops it once no redaction job for it is pending or running, leaving the row's
-identifiers and times. `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
+customer is redacted: the daily check drops it once no redaction job for it and no `billing.payments.detach` job for a
+revoked method of its household is pending or running (a detach queued before the erasure finds its customer through the
+ID; a job that failed for good holds nothing), leaving the row's identifiers and times. A run reads at most 1,000
+redacted erasures that still keep an ID, oldest first, 200 at a time and past those it keeps.
+`erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
 ended, the linked skip that released it and its resets; `erasure_billing_email_clears` each billing email clear an
 erasure queued, with its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
 rows the cleanup read before. An earlier release that runs after that upgrade (a rollback) writes only the audit rows;

@@ -158,6 +158,8 @@ export { billingEmailClearedAction, billingEmailQueuedAction, customerRedactedAc
 export { endErasedCustomerLinks, erasedCustomerOf, recordBillingEmailQueued, recordErasedCustomer } from './erasure-redaction.query.js';
 /** Each run queues at most this many customer redactions, and resets at most this many exhausted email clears and as many exhausted customer redactions. */
 export const redactEarlierBatch = 200;
+/** Each run reads at most this many redacted erasures that still keep their customer ID. */
+export const redactedReadLimit = 1_000;
 /** At most four extra sets of queue attempts, after exponentially increasing delays from the final failure. */
 export const billingEmailMaxResets = 4;
 export const billingEmailResetDelayMs = 24 * 60 * 60_000;
@@ -188,7 +190,7 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * running, after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. A customer redaction out of resets isn't abandoned while another job for
  * its customer is pending or running: the run logs that (info, identifiers only), and a later run decides again. First,
- * drops the customer ID of redacted erasures once no redaction job for them waits or runs (`dropRedactedIds`). Returns
+ * drops the customer ID of redacted erasures once no redaction or card detach job that needs it waits or runs (`dropRedactedIds`). Returns
  * the number of customer redactions queued plus email clears and customer redactions reset (each capped at `batch`).
  */
 export async function queueEarlierRedactions(options: { gymId: string; timezone: string; jobs: Pick<Jobs, 'enqueue'> & Partial<JobRecovery>; clock: Clock; scope?: typeof forGym; batch?: number }): Promise<number> {
@@ -272,17 +274,28 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
 }
 
 /**
- * Drops the customer ID of each redacted erasure (oldest first, at most `batch` a run) once no redaction job for it
- * waits or runs: until then the customer's keys still name its jobs, so no other job for the customer is queued or reset
- * beside them.
+ * Drops the customer ID of each redacted erasure once no redaction job for it and no card detach of its household's
+ * revoked methods waits or runs: until then the customer's keys still name its redaction jobs, so no other job for the
+ * customer is queued or reset beside them, and a detach queued before the erasure finds its customer through the ID. A
+ * job that failed for good holds nothing. Reads the oldest first, `batch` a page and at most `redactedReadLimit` a run,
+ * past those it keeps.
  */
 async function dropRedactedIds(options: { gymId: string; jobs: Partial<Pick<JobRecovery, 'unfinishedJobs'>>; scope?: typeof forGym; batch?: number }) {
   const { gymId, jobs, scope = forGym, batch = redactEarlierBatch } = options;
-  const redacted = await scope(gymId, tx => redactedCustomers(tx, gymId, batch));
-  const done: string[] = [];
-  for (const erasure of redacted)
-    if (!jobs.unfinishedJobs || (await jobs.unfinishedJobs(redactCustomerJob, erasure.keys, { gymId })).length === 0) done.push(erasure.id);
-  if (done.length > 0) await scope(gymId, tx => dropRedactedCustomers(tx, gymId, done));
+  const unfinished = async (name: string, keys: string[]) =>
+    new Set(keys.length > 0 && jobs.unfinishedJobs ? await jobs.unfinishedJobs(name, keys, { gymId }) : []);
+  let read = 0, afterId: string | undefined;
+  while (read < redactedReadLimit) {
+    const limit = Math.min(batch, redactedReadLimit - read);
+    const page = await scope(gymId, tx => redactedCustomers(tx, gymId, limit, afterId));
+    const redactions = await unfinished(redactCustomerJob, page.flatMap(erasure => erasure.keys));
+    const detaches = await unfinished(detachJob, page.flatMap(erasure => erasure.detachKeys));
+    const done = page.filter(erasure => !erasure.keys.some(key => redactions.has(key)) && !erasure.detachKeys.some(key => detaches.has(key)));
+    if (done.length > 0) await scope(gymId, tx => dropRedactedCustomers(tx, gymId, done.map(erasure => erasure.id)));
+    if (page.length < limit) return;
+    read += page.length;
+    afterId = page.at(-1)!.id;
+  }
 }
 
 /**
