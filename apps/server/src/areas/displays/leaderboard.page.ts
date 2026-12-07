@@ -51,10 +51,11 @@ export const todayIndex = (board: Pick<Leaderboard, 'days' | 'today'>) => board.
  */
 export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foreground', text: 'text-primary', border: 'border-primary' } as const;
 
-// A row's avatar is a little smaller from `lg`, so ten rows fit a TV.
+// A row's avatar is a little smaller from `lg`, so ten rows fit a TV; so is one on a crowded podium step (`crowded`).
 const avatarSizes = {
   small: 'size-10 text-base sm:size-16 sm:text-2xl lg:size-14 lg:text-xl',
   large: 'size-20 text-3xl sm:size-36 sm:text-6xl',
+  crowded: 'size-20 text-3xl sm:size-36 sm:text-6xl lg:size-20 lg:text-3xl',
 } as const;
 /**
  * A member's avatar: their initials, with their photo over them when the board has one for them. A photo that can't be

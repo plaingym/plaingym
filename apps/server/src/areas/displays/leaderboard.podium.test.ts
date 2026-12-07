@@ -72,6 +72,28 @@ describe('the Podium board', () => {
     expect(body.querySelectorAll('[data-step]')).toHaveLength(1);
     expect(body.querySelector('[data-bars]')).toBeNull();
   });
+  it('draws a step of seven or more smaller on a wide screen when anything shares the board with it', () => {
+    const crowded = (...counts: number[]) => [...draw(week(...counts)).querySelectorAll('[data-crowded]')].map((step) => step.getAttribute('data-medal'));
+    expect(crowded(3, 3, 2, 2, 2, 2, 2, 2, 2, 2)).toEqual(['bronze']);
+    expect(crowded(3, 2, 2, 2, 2, 2, 2, 2, 2, 2)).toEqual(['silver']);
+    expect(crowded(3, 3, 3, 3, 3, 3, 3, 2)).toEqual(['gold']);
+    expect(crowded(9, 7, 3, 3, 3, 3, 3, 3)).toEqual([]);
+    // One step holding the whole board has the full width to itself.
+    expect(crowded(...Array.from({ length: 10 }, () => 1))).toEqual([]);
+
+    const body = draw(week(3, 3, 2, 2, 2, 2, 2, 2, 2, 2));
+    for (const member of body.querySelectorAll('[data-step="3"] li')) {
+      expect(member.querySelector('[data-avatar]')!.className).toContain('lg:size-20');
+      expect(member.className).toContain('lg:basis-36');
+      expect(member.innerHTML).toContain('lg:text-2xl');
+    }
+    expect(body.querySelectorAll('[data-step="3"] li')).toHaveLength(8);
+    // The other step keeps its size, and every size below a wide screen is unchanged.
+    for (const member of body.querySelectorAll('[data-step="1"] li')) {
+      expect(member.outerHTML).not.toMatch(/lg:(size|text|basis)-/);
+      expect(member.querySelector('[data-avatar]')!.className).toContain('sm:size-36');
+    }
+  });
   it('measures each bar against the leader\'s count', () => {
     expect(bars(draw(week(4, 3, 2, 1)))).toEqual([['4', '25%']]);
     expect(bars(draw(week(20, 3, 2, 1)))).toEqual([['4', '5%']]);

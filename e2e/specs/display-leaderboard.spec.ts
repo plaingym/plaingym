@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { Client, test, expect, addDays, clientAddress, gymOrigin, gymTimezone, localDate, mondayOf, type Program, type RecordId } from '../support.js';
-import { accessibleLayout } from '../responsive.js';
+import { accessibleLayout, horizontalOverflow } from '../responsive.js';
 
 // Every board style as the display link serves it, under the page's own headers: on a TV nobody can scroll, and on a phone.
 
@@ -38,22 +38,26 @@ function weekBegan(now: number, timezone: string) {
 
 /**
  * Waits for the new week when this one would end within `limit`, the test's own time limit, which the wait adds to: a week
- * that turned under the test would empty the board it filled.
+ * that turned under the test would empty the board it filled. `before` is the time the test allows itself ahead of this
+ * wait, on top of `limit`.
  */
-async function awaitWholeWeek(timezone: string, limit: number) {
+async function awaitWholeWeek(timezone: string, limit: number, before = 0) {
   const current = weekOf(Date.now(), timezone);
   if (weekOf(Date.now() + limit, timezone) === current) return;
   // A few seconds into the new week, in case the server's clock is behind this one.
   const settled = 5_000;
-  test.setTimeout(2 * limit + 2 * settled);
+  test.setTimeout(before + 2 * limit + 2 * settled);
   await expect.poll(() => weekOf(Date.now() - settled, timezone), { timeout: limit + 2 * settled, intervals: [1_000] }).not.toBe(current);
 }
 
+/** Check a new member in to the class numbered `index` at `instant`. */
+type Visit = (index: number, instant: number) => Promise<void>;
+
 /**
- * Ten members whose check-ins this week are `counts`, spread from Monday to now, each at a class of its own far ahead
- * (a visit without a class counts once a day). Returns how to take the check-ins and classes back.
+ * `size` classes far ahead for check-ins this week (a visit without a class counts once a day). `join` adds a member and
+ * returns how to check them in; `first` and `now` bound this week's check-ins, and `undo` takes the check-ins and classes back.
  */
-async function fillBoard(owner: Client, program: Program) {
+async function weekClasses(owner: Client, program: Program, size: number) {
   const visits: { client: Client; id: string }[] = [], classes: RecordId[] = [];
   const planner = another(owner);
   const undo = async () => {
@@ -61,36 +65,55 @@ async function fillBoard(owner: Client, program: Program) {
     const canceller = another(owner);
     for (const session of classes) await canceller.json(`/api/schedule/sessions/${session.id}/cancel`, 'POST', { revision: session.revision });
   };
+  const timezone = await gymTimezone(planner), real = Date.now();
+  // A minute ago, but never before this week began: just after it did, a minute ago is still last week.
+  const now = Math.max(real - 60_000, weekBegan(real, timezone)), first = weekBegan(now, timezone);
+  const ahead = Date.parse(addDays(localDate(now, timezone), 60) + 'T12:00:00Z');
   try {
-    const timezone = await gymTimezone(planner), real = Date.now();
-    // A minute ago, but never before this week began: just after it did, a minute ago is still last week.
-    const now = Math.max(real - 60_000, weekBegan(real, timezone)), first = weekBegan(now, timezone);
-    const ahead = Date.parse(addDays(localDate(now, timezone), 60) + 'T12:00:00Z');
-    for (let index = 0; index < Math.max(...counts); index++) {
+    for (let index = 0; index < size; index++) {
       const startsAt = ahead + index * day;
       classes.push((await planner.json<{ data: RecordId }>('/api/schedule/sessions', 'POST', { name: `Wallboard class ${index + 1}`,
         startsAt: new Date(startsAt).toISOString(), endsAt: new Date(startsAt + 3_600_000).toISOString(), coachId: null, capacity: 20,
         notes: null, programIds: [program.id], tagIds: [] })).data);
     }
-    // One member after another within a member; the members side by side. A failure waits for the others, so `undo` sees every visit.
-    const filled = await Promise.allSettled(names.map(async (firstName, place) => {
-      const client = another(owner);
-      const home = (await client.json<{ data: RecordId }>('/api/households', 'POST', { name: `${firstName} ${lastName}` })).data;
-      const member = (await client.json<{ data: RecordId }>('/api/members', 'POST', { householdId: home.id, firstName, lastName,
-        dateOfBirth: '1990-01-01', status: 'active' })).data;
-      const visit = async (session: RecordId, instant: number) => {
-        const recorded = await client.json<{ data: { id: string } }>('/api/attendance', 'POST',
-          { memberId: member.id, sessionId: session.id, programId: null, occurredAt: new Date(instant).toISOString() });
-        visits.push({ client, id: recorded.data.id });
-      };
-      const count = counts[place]!;
-      for (let index = 0; index < count; index++) await visit(classes[index]!, Math.round(first + (now - first) * (index + 1) / count));
+  } catch (error) {
+    await undo();
+    throw error;
+  }
+  const join = async (firstName: string): Promise<Visit> => {
+    const client = another(owner);
+    const home = (await client.json<{ data: RecordId }>('/api/households', 'POST', { name: `${firstName} ${lastName}` })).data;
+    const member = (await client.json<{ data: RecordId }>('/api/members', 'POST', { householdId: home.id, firstName, lastName,
+      dateOfBirth: '1990-01-01', status: 'active' })).data;
+    return async (index, instant) => {
+      const recorded = await client.json<{ data: { id: string } }>('/api/attendance', 'POST',
+        { memberId: member.id, sessionId: classes[index]!.id, programId: null, occurredAt: new Date(instant).toISOString() });
+      visits.push({ client, id: recorded.data.id });
+    };
+  };
+  return { first, now, join, undo };
+}
+
+/** Waits for every one of `work`, then throws the first failure, so `undo` sees every visit. */
+async function all<T>(work: Promise<T>[]) {
+  const settled = await Promise.allSettled(work);
+  const failed = settled.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+  return settled.map((result) => (result as PromiseFulfilledResult<T>).value);
+}
+
+/** Ten members whose check-ins this week are `counts`, spread from Monday to now. Returns how to take them back. */
+async function fillBoard(owner: Client, program: Program) {
+  const { first, now, join, undo } = await weekClasses(owner, program, Math.max(...counts));
+  try {
+    // One visit after another within a member; the members side by side.
+    await all(names.map(async (firstName, place) => {
+      const visit = await join(firstName), count = counts[place]!;
+      for (let index = 0; index < count; index++) await visit(index, Math.round(first + (now - first) * (index + 1) / count));
       if (place === names.length - 1) {
-        for (let index = 0; index < lastWeek; index++) await visit(classes[count + index]!, first - (index + 1) * day);
+        for (let index = 0; index < lastWeek; index++) await visit(count + index, first - (index + 1) * day);
       }
     }));
-    const failed = filled.find((result) => result.status === 'rejected');
-    if (failed) throw failed.reason;
   } catch (error) {
     await undo();
     throw error;
@@ -153,13 +176,95 @@ test('every leaderboard style fits ten places on a 1080p screen, and a phone wit
   }
 });
 
-test('a leaderboard photo that cannot be read shows the member\'s initials', async ({ page }) => {
+/** The demo showcase's leaderboard page, once the showcase is ready (up to 150 seconds). */
+async function showcaseBoard() {
   const showcase = 'https://showcase.demo.localhost';
   const entry = new Client('https://demo.localhost');
-  test.setTimeout(180_000);
   await expect.poll(async () => (await entry.request<{ data?: { showcase?: string } }>('/api/demo')).body?.data?.showcase ?? '',
     { timeout: 150_000, intervals: [2_000], message: 'The showcase is ready' }).not.toBe('');
-  const board = showcase + (await new Client(showcase).request('/api/demo/screens/leaderboard')).location!;
+  return showcase + (await new Client(showcase).request('/api/demo/screens/leaderboard')).location!;
+}
+
+/** Ten long first names for the ties below. */
+const longNames = ['Christopher-Alexander', 'Maria Fernanda Guadalupe', 'Anastasia-Josephine', 'Bartholomew-Sebastian', 'Oluwadamilare',
+  'Konstantinos', 'Wilhelmina-Charlotte', 'Muhammad Abdullah', 'Thiruchelvam', 'Maximiliano-Emmanuel'];
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9V8AAAAASUVORK5CYII=';
+
+test('the podium fits a 1080p screen when many members tie, and a phone without sideways scroll', async ({ browser, install }, info) => {
+  // The demo showcase may still be seeding.
+  const limit = 240_000, seeding = 180_000;
+  test.setTimeout(limit + seeding);
+  // The style switcher shows only in demo mode, so the showcase's own is put on this gym's board, where the page draws it.
+  const demo = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'x-forwarded-for': clientAddress() } });
+  const demoPage = await demo.newPage();
+  await demoPage.goto((await showcaseBoard()) + '?style=podium');
+  const switcher = await demoPage.locator('[data-style-switcher]').evaluate((element) => element.outerHTML);
+  const photo = await demoPage.locator('[data-board] img[data-avatar-photo]').first().getAttribute('class');
+  await demo.close();
+
+  const owner = another(install.clients.owner);
+  await awaitWholeWeek(await gymTimezone(owner), limit, seeding);
+  const linkBefore = await displayLink(owner), before = await leaderboard(owner);
+  let undo: (() => Promise<void>) | undefined;
+  const screen = await browser.newContext({ ignoreHTTPSErrors: true, reducedMotion: 'reduce',
+    extraHTTPHeaders: { 'x-forwarded-for': clientAddress() } });
+  try {
+    const link = linkBefore.link ?? (await owner.json<{ data: LinkState }>('/api/displays/link', 'POST', { revision: linkBefore.revision })).data.link!;
+    await setLeaderboard(owner, { enabled: true, includeMinors: false, style: 'podium' });
+    // As many check-ins as the least of the ten above, so no other member of this gym gets onto the board.
+    const base = Math.min(...counts);
+    const week = await weekClasses(install.clients.owner, install.program, base + 1);
+    undo = week.undo;
+    const visits = await all(longNames.map(async (firstName) => {
+      const visit = await week.join(firstName);
+      for (let index = 0; index < base; index++) await visit(index, week.now);
+      return visit;
+    }));
+    const page = await screen.newPage();
+    // Each tie adds one check-in to the one before it: all ten first, then one first and nine second, then two and eight third.
+    for (const [tie, ahead, places] of [['10', 0, [10, 0, 0]], ['1+9', 1, [1, 9, 0]], ['2+8', 2, [2, 0, 8]]] as const) {
+      if (ahead > 0) await visits[ahead - 1]!(base, week.now);
+      for (const photos of [false, true]) {
+        for (const [width, height] of [[1920, 1080], [360, 740]] as const) {
+          const label = `podium-${tie}${photos ? '-photos' : ''}-${width}`;
+          await page.setViewportSize({ width, height });
+          await page.goto(`${gymOrigin}/display/${link.token}/leaderboard`);
+          for (const [index, count] of places.entries())
+            await expect(page.locator(`[data-step="${index + 1}"] li`), label).toHaveCount(count);
+          await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
+          await page.evaluate(({ switcher, photos, photo, pixel }) => {
+            document.querySelector('[data-refresh-region]')!.insertAdjacentHTML('beforebegin', switcher);
+            if (!photos) return;
+            for (const avatar of document.querySelectorAll('[data-board] [data-avatar]')) {
+              const image = document.createElement('img');
+              image.className = photo;
+              image.alt = '';
+              image.src = pixel;
+              avatar.append(image);
+            }
+          }, { switcher, photos, photo: photo!, pixel });
+          await expect(page.locator('[data-style-switcher]')).toBeVisible();
+          await expect(page.locator('[data-board] img')).toHaveCount(photos ? longNames.length : 0);
+          if (width === 1920) {
+            const size = await verticalSize(page);
+            expect(size.page, `${label}: the page is ${size.page}px tall on a ${size.screen}px screen`).toBeLessThanOrEqual(size.screen);
+          } else expect(await horizontalOverflow(page), label).toBeUndefined();
+          await info.attach(label, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+        }
+      }
+    }
+  } finally {
+    await screen.close();
+    await undo?.();
+    await setLeaderboard(owner, { enabled: before.enabled, includeMinors: before.includeMinors, style: before.style });
+    const link = await displayLink(owner);
+    if (!linkBefore.link && link.link) await owner.json('/api/displays/link', 'DELETE', { revision: link.revision });
+  }
+});
+
+test('a leaderboard photo that cannot be read shows the member\'s initials', async ({ page }) => {
+  test.setTimeout(180_000);
+  const board = await showcaseBoard();
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width: 1920, height: 1080 });
   // One photo is asked for under a reference that names nothing, so the app answers as it does for a missing object.

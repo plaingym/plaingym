@@ -15,28 +15,40 @@ const stepWidths = ['lg:grow lg:max-w-sm', 'lg:grow-[2] lg:max-w-3xl', 'lg:grow-
 /** The bars' rows on a wide screen, filled down one column and then the next: half of up to seven bars, rounded up. */
 const barRows = ['lg:grid-rows-1', 'lg:grid-rows-2', 'lg:grid-rows-3', 'lg:grid-rows-4'] as const;
 
+/** The fewest members that crowd a step, when another step or the bars share the board with it. */
+const crowd = 7;
+/** How a member stands: on a crowded step, smaller on a wide screen, so every member of a long tie still fits a TV. */
+const standings = {
+  roomy: { member: 'sm:basis-40', avatar: 'large', name: '', count: '', list: '' },
+  crowded: { member: 'sm:basis-40 lg:basis-36', avatar: 'crowded', name: ' lg:text-2xl', count: ' lg:text-lg', list: ' lg:gap-2' },
+} as const;
+type Standing = (typeof standings)[keyof typeof standings];
+
 /** A member standing on a step: a large avatar ringed in the step's medal, the name and the week's check-ins. */
-const standing = (t: Translator, entry: LeaderboardEntry, ring: string, key: number) =>
+const standing = (t: Translator, entry: LeaderboardEntry, ring: string, size: Standing, key: number) =>
   h('li', { key: String(key), 'data-place': String(entry.place),
-    class: 'flex min-w-0 max-w-64 grow basis-24 flex-col items-center gap-1 text-center sm:basis-40' },
-  h('span', { class: 'inline-flex rounded-full p-1 ' + ring }, avatar(entry, 'large')),
-  h('span', { class: 'w-full break-words text-lg font-semibold sm:text-3xl' }, entryName(t, entry)),
-  h('span', { class: 'text-base tabular-nums sm:text-2xl' }, checkinsText(t, entry.count)));
+    class: 'flex min-w-0 max-w-64 grow basis-24 flex-col items-center gap-1 text-center ' + size.member },
+  h('span', { class: 'inline-flex rounded-full p-1 ' + ring }, avatar(entry, size.avatar)),
+  h('span', { class: 'w-full break-words text-lg font-semibold sm:text-3xl' + size.name }, entryName(t, entry)),
+  h('span', { class: 'text-base tabular-nums sm:text-2xl' + size.count }, checkinsText(t, entry.count)));
 
 /**
  * The top three places on their steps. Members sharing a place share its step, and a place nobody holds (silver after a
  * tie for first) has none. A phone or an upright tablet stacks the steps, first place on top, so a long tie has the
- * whole width; a wide screen sets second, first and third side by side.
+ * whole width; a wide screen sets second, first and third side by side, drawing a crowded step's members smaller. A
+ * step holding the whole board has the full width to itself and is never crowded.
  */
 function podium(t: Translator, entries: readonly LeaderboardEntry[]) {
   return h('div', { class: 'flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-center', 'data-podium': '' },
     ...steps.map((step) => {
       const members = entries.filter((entry) => entry.place === step.place);
       if (members.length === 0) return null;
-      return h('div', { key: step.medal, 'data-step': String(step.place), 'data-medal': step.medal,
+      const crowded = members.length >= crowd && members.length < entries.length;
+      const size = standings[crowded ? 'crowded' : 'roomy'];
+      return h('div', { key: step.medal, 'data-step': String(step.place), 'data-medal': step.medal, ...(crowded ? { 'data-crowded': '' } : {}),
         class: `flex min-w-0 flex-col gap-2 lg:min-w-44 lg:basis-0 ${stepWidths[Math.min(members.length, stepWidths.length) - 1]} ${step.order}` },
-      h('ul', { class: 'm-0 flex list-none flex-wrap items-end justify-center gap-2 p-0 sm:gap-4' },
-        ...members.map((entry, index) => standing(t, entry, step.ring, index))),
+      h('ul', { class: 'm-0 flex list-none flex-wrap items-end justify-center gap-2 p-0 sm:gap-4' + size.list },
+        ...members.map((entry, index) => standing(t, entry, step.ring, size, index))),
       h('div', { class: `flex items-center justify-center rounded-t-xl text-3xl font-bold tabular-nums lg:text-6xl ${step.height} ${step.riser}` },
         boardText(t, 'place', { place: step.place })));
     }));

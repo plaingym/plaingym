@@ -91,7 +91,10 @@ places after a read, and moves nothing under `prefers-reduced-motion`.
 
 From `lg` the display pages' header is one line (`displayLayout`) and each board's rows are tighter, with Pips in
 two columns, so ten places fit a 1920 × 1080 screen with ordinary names and up to 20 check-ins a member;
-`e2e/specs/display-leaderboard.spec.ts` draws every style at that size and at 360 px.
+`e2e/specs/display-leaderboard.spec.ts` draws every style at that size and at 360 px. On the podium, a step holding
+seven or more members while another step or the bars share the board is drawn smaller from `lg` (every member still
+shows), so a long tie fits that screen too; one step holding the whole board keeps the full size. The same spec checks
+ties with long names there.
 
 The display link's timer page reads the timer's public state, which `displayAccess()` doesn't gate, so its script
 (`areas/timers/screen.browser.ts`) also reads its own page once a minute while visible and stops the same way on a
