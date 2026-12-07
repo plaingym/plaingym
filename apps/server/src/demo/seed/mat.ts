@@ -113,7 +113,8 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
     });
     if (flavour.ranks) await inBatches(roster, async ({ name, member, track }) => {
       const rankSystemId = track.rankSystemId!;
-      const done = new Set((await ranks.listPromotions(gymId, { ...page, memberId: member.id, programId: track.id })).data.map((row) => `${row.rankId}:${row.subRank}`));
+      const done = await seededPromotions(ranks, gymId, member.id, track.id, [rankSystemId, program('adult').rankSystemId!]);
+      if (!done) return;
       for (const [rankName, subRank, daysAgo] of flavour.promotions[name] ?? []) {
         const rank = rankLists.get(rankSystemId)!.find((row) => row.name === rankName);
         if (!rank) throw new Error(`Demo seed requires the "${rankName}" rank`);
@@ -157,6 +158,17 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
       }
     });
   } };
+}
+/**
+ * The grades a member already holds in `programId`, as `rankId:subRank`, so a retry adds only the rest. Null when they
+ * were graded in another program on one of `rankSystemIds`: a gym that applied an earlier content pack keeps its
+ * programs and their history, and a rerun must not grade the same member again in the new one.
+ */
+export async function seededPromotions(ranks: ReturnType<typeof createRanksService>, gymId: string, memberId: string,
+  programId: string, rankSystemIds: readonly string[]): Promise<Set<string> | null> {
+  const held = (await ranks.listPromotions(gymId, { ...page, memberId })).data;
+  if (held.some((row) => row.programId !== programId && rankSystemIds.includes(row.rankSystemId))) return null;
+  return new Set(held.filter((row) => row.programId === programId).map((row) => `${row.rankId}:${row.subRank}`));
 }
 export async function sessionsBetween(schedule: ReturnType<typeof createScheduleService>, gymId: string, from: Date, until: Date) {
   const rows: ClassSession[] = [];

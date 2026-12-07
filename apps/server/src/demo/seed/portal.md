@@ -43,7 +43,9 @@ stays off, so `/join` shows that online joining is unavailable.
 Each part tops up what is missing, so a retry finishes a run that failed partway:
 the PIN, signature and code are added once, promotions by rank and sub-rank,
 visits up to eight, booked classes up to two, and the waitlist until the student
-holds a place. A rerun on a later day adds nothing once they are in place. While
+holds a place. A rerun on a later day adds nothing once they are in place. A
+student who holds a promotion in another program on the same rank system (a gym
+that applied an earlier content pack) gets no promotions. While
 the student has no waitlist place, a missing upcoming Competition Training, coach
 or competition team member fails the step; it never shrinks another class instead.
 If signing failed after uploading the sample PNG, the retry reuses that unsigned
@@ -85,7 +87,8 @@ student's data and reruns on a later day. It also routes a signed payment-mode
 `checkout.session.completed` through the install endpoint with the real Stripe
 adapter, offline. `portal.isolation.test.ts` checks that a second sandbox has its
 own student and QR key. `portal.reruns.test.ts` covers the seed without a test
-account, a failed run's resume and a missing waitlist class;
+account, a failed run's resume, a missing waitlist class and a history held in an
+earlier program;
 `portal.reruns.billing.test.ts` and `portal.reruns.failure.test.ts` cover the
 billing switch restore and the reported failure. Each of these four files seeds
 one sandbox before its tests and gives each test a copy of it.

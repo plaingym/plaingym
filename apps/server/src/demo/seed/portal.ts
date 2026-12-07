@@ -30,7 +30,7 @@ import { demoEmail, demoStudent } from '../identities.js';
 import { billingSeedState, demoPlans, seedCalendar, seedTestCard, settleSeedPeriods } from './billing.js';
 import { restoreSeedBilling } from './billing-switch.js';
 import type { BillingSeedProvider } from './billing-payments.js';
-import { sessionsBetween } from './mat.js';
+import { seededPromotions, sessionsBetween } from './mat.js';
 import { day, demoPin, environmentPinSecret, findDemoMembers, settableClock } from './members.js';
 import { demoSignaturePng } from './waivers-image.js';
 import { flavourOf } from './flavours/index.js';
@@ -182,8 +182,9 @@ async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRan
   const actor: MutationContext = { gymId, actor: { kind: 'system' } };
   if (program) {
     const list = (await ranks.listRanks(gymId, { ...page, rankSystemId: program.rankSystemId })).data;
-    const done = new Set((await ranks.listPromotions(gymId, { ...page, memberId, programId: program.id })).data.map(row => `${row.rankId}:${row.subRank}`));
-    for (const [rankName, subRank, daysAgo] of program.promotions) {
+    const done = await seededPromotions(ranks, gymId, memberId, program.id, [program.rankSystemId]);
+    // Null: the student is already graded in another program on these ranks and gets no grades here.
+    if (done) for (const [rankName, subRank, daysAgo] of program.promotions) {
       const rank = list.find(row => row.name === rankName);
       if (!rank) throw new Error(`Demo seed requires the "${rankName}" rank`);
       if (done.has(`${rank.id}:${subRank}`)) continue;

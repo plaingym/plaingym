@@ -42,3 +42,8 @@ them, profiles by name, templates by name, weekday, and time, promotions by rank
 what is missing; materialization is idempotent. Members who already have attendance get none
 added, because the history weeks move with the clock. Households, promotions, and attendance
 are seeded four at a time, each in its own short transactions.
+
+A gym that applied an earlier version of a content pack keeps its programs, classes and history. A
+rerun gives no promotions to a member who holds one in another program on the same rank system (the
+portal demo student included), nor to a child who holds one there on the adult ranks. Nothing is
+moved or deleted; for sample history in the new programs, seed a fresh database.
