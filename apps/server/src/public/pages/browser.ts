@@ -7,7 +7,7 @@ import { withLocale } from '../../core/context-locale.js';
 const inEveryLanguage = (key: 'signerDetails' | 'guardian') => languagePacks.map(pack =>
   withLocale({ language: pack.tag, formattingLocale: pack.tag }, () => waiverValidation(key)));
 /** The 400 messages of a refused waiver signer, by the message key that names the signer fields for them. */
-const signerRefusals = { signerRefused: ['Invalid signer', ...inEveryLanguage('signerDetails')], guardianRequired: inEveryLanguage('guardian') };
+export const signerRefusals = { signerRefused: ['Invalid signer', ...inEveryLanguage('signerDetails')], guardianRequired: inEveryLanguage('guardian') };
 /**
  * The message key for a refused public form post, shared by the join, drop-in and private lesson scripts. A 400 for a
  * refused signer, by its message, maps to `signerRefused` or `guardianRequired` (a page without a span for them shows

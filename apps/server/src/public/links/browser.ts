@@ -9,6 +9,9 @@ export function linkBrowser() {
   const message = (key: string) => document.querySelector<HTMLElement>('[data-message="' + key + '"]')?.textContent ?? '';
   const say = (key: string) => { feedback.textContent = message(key); };
   let activePage = true;
+  // The one feedback line is near the top of the page, far above a signing form on a phone: after a form's submit, bring
+  // its message into view. A submit still saying "busy" is loading what comes next, so the page stays where it is.
+  const reveal = () => { if (activePage && feedback.textContent !== message('busy')) feedback.scrollIntoView({ block: 'nearest' }); };
   const clear = () => { activePage = false; document.body.replaceChildren(); location.replace('/l/cleared'); };
   if (tablet && document.body.dataset.state === 'alreadyDone') { clear(); return; }
   let timeout: ReturnType<typeof setTimeout>;
@@ -25,10 +28,12 @@ export function linkBrowser() {
     if (response.status === 404 || response.status === 410) { location.reload(); throw new Error('unavailable'); }
     if (!response.ok || (path === '/complete' && response.status !== 200)) {
       // The customer state is explicit and contains no processor identifiers.
-      const result = await response.json().catch(() => ({})) as { cardSetupUnavailable?: boolean; error?: { details?: { reason?: unknown } } };
+      const result = await response.json().catch(() => ({})) as { cardSetupUnavailable?: boolean; error?: { message?: string; details?: { reason?: unknown } } };
       // Only a momentarily full queue (the busy reason) is worth retrying at once; any other 429 is a limit for now.
       const reason = result.error?.details?.reason, busy = Array.isArray(reason) && reason.includes('busy');
-      say(result.cardSetupUnavailable ? 'customerMissing' : response.status === 429 ? busy ? 'retry' : 'limited' : response.status === 409 ? 'conflict' : 'failed');
+      // A refused signer name or relationship is known by the server's own words, which the page carries.
+      const signer = response.status === 400 && [...document.querySelectorAll('[data-refusal="signerRefused"]')].some(said => said.textContent === result.error?.message);
+      say(result.cardSetupUnavailable ? 'customerMissing' : response.status === 429 ? busy ? 'retry' : 'limited' : response.status === 409 ? 'conflict' : signer ? 'signerRefused' : 'failed');
       throw new Error('request failed');
     }
     if (!tablet && path === '/complete' && response.headers.get('Content-Location') === '/l/return') {
@@ -68,7 +73,7 @@ export function linkBrowser() {
       const fields = new FormData(portalClaim);
       const result = await call('/portal', { email: fields.get('email'), ...(fields.has('password') ? { password: fields.get('password') } : {}) });
       portalClaim.reset(); portalClaim.hidden = true; say(result.data.status === 'email_sent' ? 'portalEmailSent' : 'portalReady');
-    });
+    }).then(reveal);
   });
   async function refreshOnboarding() {
     const response = await fetch(location.pathname, { credentials: 'same-origin', cache: 'no-store' });
@@ -157,10 +162,10 @@ export function linkBrowser() {
     form.addEventListener('submit', event => {
       event.preventDefault();
       const button = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
-      if (!drawn && !file.files?.length) { say('signatureRequired'); return; }
+      if (!drawn && !file.files?.length) { say('signatureRequired'); reveal(); return; }
       const name = form.querySelector<HTMLInputElement>('[name="name"]')!.value.trim();
       // A blank name or guardian relationship would be refused after the upload with the generic failure: check them first.
-      if (!name || (kind.value === 'guardian' && !relationship.value.trim())) { say('signerRequired'); return; }
+      if (!name || (kind.value === 'guardian' && !relationship.value.trim())) { say('signerRequired'); reveal(); return; }
       void busy(button, async () => {
         const member = purpose === 'onboarding' ? { memberId: form.dataset.member } : {};
         if (!uploaded) {
@@ -186,7 +191,7 @@ export function linkBrowser() {
         const result = await call('/complete');
         if (result.data.completed) { done(); return; }
         location.reload();
-      });
+      }).then(reveal);
     });
   });
 }

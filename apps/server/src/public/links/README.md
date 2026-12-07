@@ -132,11 +132,13 @@ Onboarding keeps the link active until every current document
 for its household members is signed and its card setup is confirmed.
 
 The signing form refuses a signer name of only spaces, or a guardian's empty
-relationship, before it uploads the signature. Images are uploaded only on
-submitting a signature. A failed sign or an abandoned request can still leave an
-unsigned image. The waiver area's daily image sweep marks those once they are
-unreferenced and past their grace period; this page does not delete potentially
-signed images.
+relationship, before it uploads the signature. A signer name or relationship the
+server refuses, such as one with a tab or another control character, gets a
+message that names those fields. A form's submit scrolls the page to its message,
+which stands near the top. Images are uploaded only on submitting a signature. A
+failed sign or an abandoned request can still leave an unsigned image. The waiver
+area's daily image sweep marks those once they are unreferenced and past their
+grace period; this page does not delete potentially signed images.
 
 ## Checkout and completion
 

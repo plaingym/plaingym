@@ -223,11 +223,20 @@ describe('signed-link pages through production registrations', () => {
     expect((await f.links.resolve(f.gymId, f.link.token)).status).toBe('used');
     expect(await (await f.app().request('/l/' + f.link.token)).text()).toContain('Already done');
   });
-  it('refuses a signer name with a line break, stores nothing and keeps the link active', async () => {
-    const f = await fixture('sign_waiver');
-    const response = await f.request(f.path, 'POST', { ...await signatureInput(f), signer: { kind: 'guardian', name: 'Parent\nNotice: call', relationship: 'Parent' } });
+  it.each([
+    ['a line break in the name', 'Parent\nNotice: call', 'Parent', undefined, 'Check the signer\'s name and relationship.'],
+    ['a tab in the name', 'Pat\tParent', 'Parent', undefined, 'Check the signer\'s name and relationship.'],
+    ['a direction override in the relationship', 'Pat Parent', 'Par\u{202E}ent', { language: 'pt-BR', region: 'BR' }, null],
+  ] as const)('refuses %s, stores nothing and keeps the link active', async (_case, name, relationship, spoken, message) => {
+    const f = await fixture('sign_waiver', true, false, spoken);
+    const response = await f.request(f.path, 'POST', { ...await signatureInput(f), signer: { kind: 'guardian', name, relationship } });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Check the signer\'s name and relationship.' } });
+    const { error } = await response.json() as { error: { code: string; message: string } };
+    expect(error.code).toBe('invalid_request');
+    if (message) expect(error.message).toBe(message);
+    // The page carries these words, so its script can name the signer fields for this refusal.
+    const html = await (await f.app().request('/l/' + f.link.token)).text();
+    expect(html).toContain(`data-refusal="signerRefused">${error.message.replaceAll('\'', '&#39;')}<`);
     expect(await db.forGym(f.gymId, tx => tx.select().from(waiverSignatures))).toEqual([]);
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'waiver.signed')))).toEqual([]);
     expect((await f.links.resolve(f.gymId, f.link.token)).status).toBe('active');

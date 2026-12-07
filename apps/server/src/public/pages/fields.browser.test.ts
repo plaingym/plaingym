@@ -2,24 +2,26 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createTranslator } from '@plaingym/shared';
+import { AppError, createTranslator, errorResponse } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
+import { TestClock } from '../../core/clock.js';
 import { fieldScript, publicBrowserScript } from './browser.js';
 import { fieldErrorClass, intakePage } from './page.js';
 import { joinFormPage } from './join.page.js';
 import { privatesPage } from './privates.page.js';
 
-// As in `join.browser.fill.test.ts`: jsdom can't load the server modules that read files, and neither value matters here.
-vi.mock('./join.service.js', () => ({ joinBodyBytes: 4 * 1024 * 1024 }));
+// jsdom can't load the server modules that read files, and neither value matters here.
+vi.mock('../../core/cloudflare-ranges.js', () => ({ cloudflareRanges: [] }));
 vi.mock('../../areas/health/version.js', () => ({ runningVersion: () => ({ version: '0.4.0', commit: 'test' }) }));
+const { createJoinService } = await import('./join.service.js');
 const { joinBrowserScript } = await import('./join.browser.js');
 const { privatesBrowserScript } = await import('./privates.browser.js');
 
 const t = createTranslator(locales.en ?? {});
 const text = (key: string) => t('public/pages:' + key);
 const gym = { name: 'Academy', revision: 1, logoKey: null, primaryColor: null };
-const template = { id: 'terms', name: 'Terms', version: 1, kind: 'waiver' as const, body: 'Rules.', retiredAt: null, createdAt: '2026-11-07T12:00:00.000Z' };
-const plan = { id: 'plan', name: 'Training', amountCents: 10000, currency: 'USD', interval: 'monthly' as const, plusTax: false, signupFeeCents: 0, trialDays: 0, commitmentMonths: null, revision: 1 };
+const template = { id: '0190a0a0-0000-7000-8000-000000000001', name: 'Terms', version: 1, kind: 'waiver' as const, body: 'Rules.', retiredAt: null, createdAt: '2026-11-07T12:00:00.000Z' };
+const plan = { id: '0190a0a0-0000-7000-8000-000000000002', name: 'Training', amountCents: 10000, currency: 'USD', interval: 'monthly' as const, plusTax: false, signupFeeCents: 0, trialDays: 0, commitmentMonths: null, revision: 1 };
 const lessonType = { id: 'lesson', name: 'Private', description: null, durationMinutes: 60,
   instructors: [{ instructorId: 'coach', displayName: 'Coach', amountCents: 5000, currency: 'USD', price: '$50.00' }] };
 
@@ -31,7 +33,7 @@ const privatesHtml = () => privatesPage({ gym, t, templates: [], options: { stat
 
 type Answer = { status: number; body: unknown };
 /** Renders a page, runs its served script against it and answers every post with `answer`. */
-function load(html: string, script: string, answer: (path: string) => Answer = () => ({ status: 200, body: { data: [] } })) {
+function load(html: string, script: string, answer: (path: string, body: unknown) => Answer | Promise<Answer> = () => ({ status: 200, body: { data: [] } })) {
   document.documentElement.innerHTML = html;
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
     fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: '' } as unknown as CanvasRenderingContext2D);
@@ -41,7 +43,7 @@ function load(html: string, script: string, answer: (path: string) => Answer = (
     if (init?.method !== 'POST') return Response.json({ data: [{ startsAt: '2026-12-01T10:00:00.000Z', instructors: lessonType.instructors }] });
     posts.push(path);
     sent.push(JSON.parse(init.body!) as (typeof sent)[number]);
-    const { status, body } = answer(path);
+    const { status, body } = await answer(path, sent.at(-1));
     return Response.json(body, { status });
   }));
   const assign = vi.fn();
@@ -279,6 +281,46 @@ describe('a refused post', () => {
     expect(marked()).toEqual(['email', 'member-0-dateOfBirth', 'waiver-0-0-kind']);
     expect([said('member-0-dateOfBirth'), said('waiver-0-0-kind')]).toEqual([text('fieldBirthDate'), text('fieldGuardian')]);
     expect(feedback()).toBe(`${text('fixFields')} Email, Person 1: Date of birth, Person 1: Terms: Who is signing?`);
+  });
+
+  it.each(['contactName', 'member-0-firstName', 'member-0-lastName'])('names a join %s of only spaces and posts nothing', name => {
+    const page = load(joinHtml(), joinBrowserScript);
+    joinReady(); fill({ [name]: '   ' });
+    submit();
+    expect(marked()).toEqual([name]);
+    expect(said(name)).toBe(text('fieldRequired'));
+    expect(feedback()).toBe(`${text('fixFields')} ${control(name).dataset.label}`);
+    expect(page.posts).toEqual([]);
+  });
+
+  // The join service checks the applicant and signers before it uses anything else, so its own refusal needs no database
+  // and none of its other collaborators.
+  const joins = createJoinService({ clock: new TestClock('2026-12-01T12:00:00Z'), scope: async () => { throw new Error('no database'); } } as unknown as Parameters<typeof createJoinService>[0]);
+  const admitted = { data: [[{ templateId: template.id, templateVersion: 1, signatureImageKey: 'key', signatureImageHash: 'a'.repeat(64) }]] };
+
+  it.each<[string, Record<string, string>, string, string, string]>([
+    ['a member under 18 left on self', { 'member-0-dateOfBirth': '2016-05-06' }, 'waiver-0-0-kind', 'fieldGuardian', '/join/signatures'],
+    ['a member under 18 left on self, at the submission', { 'member-0-dateOfBirth': '2016-05-06' }, 'waiver-0-0-kind', 'fieldGuardian', '/api/public/join'],
+    ['a signer name with a tab', { 'waiver-0-0-name': 'Ann\tLee' }, 'waiver-0-0-name', 'fieldInvalid', '/join/signatures'],
+    ['a relationship with a direction override', { 'waiver-0-0-kind': 'guardian', 'waiver-0-0-relationship': 'Mo\u{202E}ther' }, 'waiver-0-0-relationship',
+      'fieldInvalid', '/join/signatures'],
+    ['an applicant name with a tab, and no signer field', { contactName: 'Ann\tLee' }, 'contactName', 'fieldInvalid', '/join/signatures'],
+  ])('names the field of the join service\'s refusal of %s', async (_case, values, name, key, refusedAt) => {
+    const page = load(joinHtml(), joinBrowserScript, async (path, body) => {
+      if (path !== refusedAt) return { status: 200, body: admitted };
+      const error: unknown = await (path === '/join/signatures' ? joins.admit('gym', body, 'UTC') : joins.join('gym', body, 'UTC', 'test'))
+        .then(() => null, (thrown: unknown) => thrown);
+      if (!(error instanceof AppError)) throw new Error('The join service did not refuse', { cause: error });
+      return { status: error.status, body: errorResponse(error, 'request') };
+    });
+    joinReady(); fill(values);
+    submit();
+    await settled();
+    expect(page.posts.at(-1)).toBe(refusedAt);
+    expect(marked()).toEqual([name]);
+    expect(said(name)).toBe(text(key));
+    expect(feedback()).toBe(`${text('fixFields')} ${control(name).dataset.label}`);
+    expect(control(name).value).toBe(values[name] ?? 'self');
   });
 
   it('marks the join phone a text consent needs', async () => {

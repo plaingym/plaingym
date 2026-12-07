@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AppError, createTranslator, errorResponse } from '@plaingym/shared';
+import { locales } from '@plaingym/shared/locales';
+import { waiverValidation } from '../../areas/waivers/messages.js';
+import { withLocale } from '../../core/context-locale.js';
 import { linkBrowser } from './browser.js';
+import { linkPage } from './page.js';
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+// jsdom can't load the module that reads the build's version from a file, and its value doesn't matter here.
+vi.mock('../../areas/health/version.js', () => ({ runningVersion: () => ({ version: '0.4.0', commit: 'test' }) }));
+
+// jsdom lays nothing out and has no scrollIntoView; each call records the element it was asked to show.
+const scrolled = vi.fn();
+beforeEach(() => { scrolled.mockClear(); Element.prototype.scrollIntoView = scrolled; });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 function fixture(purpose = 'update_card', tablet = false) {
   vi.useFakeTimers();
   const location = { pathname: '/l/token', href: 'https://gym.test/l/token?returned=1', reload: vi.fn(), replace: vi.fn(), assign: vi.fn() };
@@ -201,7 +212,7 @@ it('says failed when the page read after a refused keep fails', async () => {
   expect(document.querySelector('[data-keep-card]')).not.toBeNull();
 });
 /** A signing page with an uploaded signature file, filled with the signer details and submitted. */
-function signing(kind: 'self' | 'guardian', name: string, relationship: string) {
+function signing(kind: 'self' | 'guardian', name: string, relationship: string, files = [new File(['png'], 'signature.png', { type: 'image/png' })]) {
   const f = fixture('sign_waiver');
   document.body.insertAdjacentHTML('beforeend', '<form data-waiver data-template="t" data-version="1"><select name="kind"><option value="self">Self</option><option value="guardian">Guardian</option></select>'
     + '<input name="name"><label data-relationship hidden><input name="relationship"></label><canvas></canvas><button type="button" data-clear-signature>Clear</button><input name="image" type="file">'
@@ -209,7 +220,7 @@ function signing(kind: 'self' | 'guardian', name: string, relationship: string) 
   document.querySelector<HTMLSelectElement>('[name="kind"]')!.value = kind;
   document.querySelector<HTMLInputElement>('[name="name"]')!.value = name;
   document.querySelector<HTMLInputElement>('[name="relationship"]')!.value = relationship;
-  Object.defineProperty(document.querySelector('[name="image"]')!, 'files', { value: [new File(['png'], 'signature.png', { type: 'image/png' })] });
+  Object.defineProperty(document.querySelector('[name="image"]')!, 'files', { value: files });
   linkBrowser();
   document.querySelector<HTMLFormElement>('form[data-waiver]')!.requestSubmit();
   return f;
@@ -221,6 +232,14 @@ it.each([['a name of only spaces', 'self', '   ', ''], ['an empty guardian relat
   await vi.advanceTimersByTimeAsync(0);
   expect(f.feedback.textContent).toBe('signerRequired');
   expect(f.fetch).not.toHaveBeenCalled();
+  expect(scrolled.mock.contexts).toEqual([f.feedback]);
+  context.mockRestore();
+});
+it('brings the request for a signature into view', () => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as unknown as CanvasRenderingContext2D);
+  const f = signing('self', 'Pat Payer', '', []);
+  expect(f.feedback.textContent).toBe('signatureRequired');
+  expect(scrolled.mock.contexts).toEqual([f.feedback]);
   context.mockRestore();
 });
 it('starts the upload once the signer details are filled in, and never reads a self signer\'s relationship', () => {
@@ -228,4 +247,56 @@ it('starts the upload once the signer details are filled in, and never reads a s
   expect(signing('self', 'Pat Payer', '').feedback.textContent).toBe('busy');
   expect(signing('guardian', 'Pat Payer', 'Mother').feedback.textContent).toBe('busy');
   context.mockRestore();
+});
+
+const template = { id: 'terms', name: 'Terms', version: 1, kind: 'waiver' as const, body: 'Rules.', retiredAt: null, createdAt: '2026-11-07T12:00:00.000Z' };
+const member = { id: 'member', firstName: 'Alex', lastName: 'Example', dateOfBirth: '1990-01-02', revision: 1 };
+/** The served signing page in one language, its form filled in and submitted; the signature uploads and signing is answered with `refused`. */
+function refusedSignature(language: 'en' | 'pt-BR', purpose: 'sign_waiver' | 'onboarding', refused: AppError) {
+  const f = fixture(purpose); vi.useRealTimers(); f.location.href = 'https://gym.test/l/token';
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as unknown as CanvasRenderingContext2D);
+  const t = createTranslator(locales[language] ?? {});
+  const data = purpose === 'sign_waiver' ? { purpose, member, templates: [template], signatures: [] }
+    : { purpose, members: [member], templates: [template], signatures: [], paymentMethods: [] };
+  document.body.innerHTML = new DOMParser().parseFromString(linkPage({ data, now: new Date('2026-12-01T12:00:00Z'), timezone: 'UTC', language, t }), 'text/html').body.innerHTML;
+  f.fetch.mockImplementation(async url => url.endsWith('/signature-images')
+    ? Response.json({ data: { signatureImageKey: 'key', signatureImageHash: 'hash' } })
+    : Response.json(errorResponse(refused, 'request'), { status: refused.status }));
+  const form = document.querySelector<HTMLFormElement>('form[data-waiver]')!, feedback = document.getElementById('feedback')!;
+  form.querySelector<HTMLInputElement>('[name="name"]')!.value = 'Pat\tPayer';
+  form.querySelector<HTMLInputElement>('[name="consent"]')!.checked = true;
+  Object.defineProperty(form.querySelector('[name="image"]')!, 'files', { value: [new File(['png'], 'signature.png', { type: 'image/png' })] });
+  linkBrowser(); form.requestSubmit();
+  const settled = () => vi.waitFor(() => expect(form.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled).toBe(false));
+  // What the live region is given after "busy": a screen reader announces each write.
+  const written: (string | null)[] = [];
+  new MutationObserver(() => written.push(feedback.textContent)).observe(feedback, { childList: true });
+  return { ...f, form, feedback, written, settled, text: (key: string) => t('public/links:' + key) };
+}
+/** The waiver service's own refusal of a signer name or relationship, worded as a request in `language` gets it. */
+const signerDetails = (language: string) => new AppError('invalid_request',
+  withLocale({ language, formattingLocale: language }, () => waiverValidation('signerDetails')));
+
+it.each([['en', 'en', 'sign_waiver'], ['pt-BR', 'pt-BR', 'onboarding'], ['pt-BR', 'en', 'sign_waiver']] as const)(
+  'names the signer fields when a %s page gets the %s refusal of them (%s)', async (language, answered, purpose) => {
+  const page = refusedSignature(language, purpose, signerDetails(answered));
+  await page.settled();
+  expect(page.feedback.textContent).toBe(page.text('signerRefused'));
+  expect(page.fetch).toHaveBeenCalledTimes(2);
+  expect(page.written).toEqual([page.text('signerRefused')]);
+  expect(scrolled.mock.contexts).toEqual([page.feedback]);
+});
+it('keeps the generic message for any other refused signature, and brings it into view too', async () => {
+  const page = refusedSignature('en', 'sign_waiver', new AppError('invalid_request', 'The request is invalid.'));
+  await page.settled();
+  expect(page.feedback.textContent).toBe(page.text('failed'));
+  expect(scrolled.mock.contexts).toEqual([page.feedback]);
+});
+it('stays where it is when a signature is accepted and the page loads again', async () => {
+  const page = refusedSignature('en', 'sign_waiver', new AppError('invalid_request', 'The request is invalid.'));
+  page.fetch.mockImplementation(async (url, init) => init?.method !== 'POST' ? new Response('<body data-state=""></body>')
+    : Response.json({ data: url.endsWith('/signature-images') ? { signatureImageKey: 'key', signatureImageHash: 'hash' } : {} }));
+  await vi.waitFor(() => expect(page.location.reload).toHaveBeenCalled());
+  await page.settled();
+  expect(scrolled).not.toHaveBeenCalled();
 });

@@ -55,6 +55,7 @@
   "clearSignature": "Limpar assinatura",
   "signatureRequired": "Primeiro desenhe ou envie sua assinatura.",
   "signerRequired": "Informe o nome completo de quem assina e o parentesco com o aluno quando um pai, mãe ou responsável assinar.",
+  "signerRefused": "Confira o nome de quem assina e o parentesco. Remova quebras de linha, tabulações ou caracteres especiais e assine de novo.",
   "consent": "Li este documento e concordo em assiná-lo.",
   "sign": "Assinar este documento",
   "signed": "Assinado",

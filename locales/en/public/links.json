@@ -55,6 +55,7 @@
   "clearSignature": "Clear signature",
   "signatureRequired": "Please draw or upload your signature first.",
   "signerRequired": "Enter the signer's full name, and the relationship to the member when a parent or guardian signs.",
+  "signerRefused": "Check the signer's name and relationship. Remove any line breaks, tabs or special characters, then sign again.",
   "consent": "I have read this document and agree to sign it.",
   "sign": "Sign this document",
   "signed": "Signed",
