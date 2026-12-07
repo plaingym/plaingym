@@ -90,7 +90,7 @@ try {
         // Keep its CSP check clean: export review images from Chromium/Firefox; exercise all controls in WebKit.
         if (name !== 'webkit') await page.screenshot({ path: resolve(output, `${name}-${width}-${theme}.png`), fullPage: true, caret: 'initial' });
         expect(requests.every(url => url.startsWith(origin + '/'))).toBe(true); expect(failures).toEqual([]);
-        results.push({ browser: name, width, theme, lightboxes: 10, overflow: false, cspViolations: failures.length });
+        results.push({ browser: name, width, theme, lightboxes: await triggers.count(), overflow: false, cspViolations: failures.length });
         await context.close();
       }
     } finally { await browser.close(); }

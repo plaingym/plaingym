@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
-import { test, expect, demoClient, type Person, type Program, type Rank, type RecordId } from '../support.js';
+import { test, expect, addDays, Client, demoClient, type Person, type Program, type Rank, type RecordId, type Sandbox } from '../support.js';
 import { openContext, settle, themes } from './capture.js';
 import { adminScreens } from './screens.js';
 import type { Browser, Page } from '@playwright/test';
@@ -28,13 +28,16 @@ test('capture the seeded product screens in both themes and densities, in each l
   expect(languages, 'the languages to picture').not.toHaveLength(0);
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
-  let keys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'];
+  let keys = ['members', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'];
   if (flavour) {
+    // The packs picture shows a second kind of gym, which a named flavour's demo doesn't run.
+    keys = keys.filter(key => key !== 'packs');
     const seeded = (await owner.json<{ data: { flavour: string; ranks: boolean } }>('/api/demo/flavours')).data;
     expect(seeded.flavour).toBe(flavour);
     // A gym without ranks has no promotion screen to picture.
     if (!seeded.ranks) keys = keys.filter(key => key !== 'ranks');
   }
+  const judo = keys.includes('packs') ? await demoClient(await judoClub(), 'owner') : undefined;
   // The seeded members' order differs between runs, so the promotion list as it opens may show nobody ready.
   const promotion = keys.includes('ranks') ? await readyPromotion(owner) : undefined;
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
@@ -63,6 +66,7 @@ test('capture the seeded product screens in both themes and densities, in each l
   try {
     for (const language of languages) {
       await useLanguage(owner, language);
+      if (judo) await useLanguage(judo, language);
       // A browser words its own month and date fields in the language it was started in, which a page's locale doesn't
       // change, so every language gets a browser of its own.
       const speaker = await playwright.chromium.launch({ ...launchOptions, channel, headless,
@@ -75,8 +79,10 @@ test('capture the seeded product screens in both themes and densities, in each l
       const tag = language === 'en' ? '' : '-' + language.toLowerCase();
       for (const key of keys) {
         // The Health overview excludes variable host disk/version details below its first row.
-        const viewport = ['portal', 'waivers'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
+        const viewport = ['portal', 'waivers', 'privates', 'languages'].includes(key) ? { width: 390, height: 844 } : key === 'kiosk' ? { width: 768, height: 900 }
           : { width: 1280, height: key === 'server' ? 490 : key === 'displays' ? 720 : 900 };
+        // The English page's languages picture shows the next maintained language; another language's shows its own.
+        const shown = key === 'languages' && language === 'en' ? otherLanguage() : language;
         const shot = manifest[key] = { ...viewport, light: [] as string[], dark: [] as string[] };
         const lightCaptures = new Map<number, { file: string; bytes: Buffer }>();
         for (const theme of themes) for (const density of [1, 2]) {
@@ -86,6 +92,9 @@ test('capture the seeded product screens in both themes and densities, in each l
           try {
             await page.clock.setFixedTime(fixedTime);
             if (key === 'portal') { await student.browser(context); await page.goto(sandbox.origin + '/portal/progress'); }
+            else if (key === 'languages') { await student.browser(context); await page.goto(sandbox.origin + '/portal/schedule?lang=' + shown); }
+            else if (key === 'privates') { await student.browser(context); await privateLesson(page, sandbox.origin, language); }
+            else if (key === 'packs') { await judo!.browser(context); await page.goto(judo!.origin + '/admin/ranks'); }
             else if (key === 'waivers') { await page.goto(sandbox.origin + '/l/' + link.token); await expect(page.locator('canvas').first()).toBeVisible(); }
             else if (key === 'join') await page.goto(sandbox.origin + '/join');
             else if (key === 'kiosk') await kiosk(page, sandbox.origin, sandbox.kioskToken, language);
@@ -100,7 +109,7 @@ test('capture the seeded product screens in both themes and densities, in each l
             await expect(page.locator('main h1, #main-content h1').first()).toBeVisible();
             await page.waitForLoadState('networkidle');
             await settle(page);
-            await expect(page.locator('html')).toHaveAttribute('lang', language);
+            await expect(page.locator('html')).toHaveAttribute('lang', shown);
             await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'light dark');
             if (key === 'displays') {
               // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
@@ -273,6 +282,39 @@ async function readyPromotion(owner: Owner): Promise<PromotionChoice> {
   const [best] = choices.sort((a, b) => a.first - b.first || b.ready - a.ready);
   expect(best, 'a member ready for promotion').toBeDefined();
   return best!;
+}
+
+/** A private copy of the judo club the capture's demo also runs: the packs picture's second kind of gym. */
+async function judoClub(): Promise<Sandbox> {
+  const entry = new Client('https://demo.localhost');
+  let { data } = await entry.json<{ data: Sandbox | { pending: true; ticket: string } }>('/api/demo/sandboxes', 'POST', { flavour: 'judo' });
+  const deadline = Date.now() + 120_000;
+  while ('pending' in data) {
+    if (Date.now() >= deadline) throw new Error('The judo club was not ready in time');
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    ({ data } = await entry.json<{ data: Sandbox | { pending: true; ticket: string } }>('/api/demo/creations/' + data.ticket));
+  }
+  return data;
+}
+
+/** The first maintained language after English. */
+function otherLanguage(): string {
+  const { languages: packs } = JSON.parse(readFileSync(new URL('../../locales/languages.json', import.meta.url), 'utf8')) as
+    { languages: { tag: string; maintained: boolean }[] };
+  const other = packs.find(pack => pack.maintained && pack.tag !== 'en');
+  expect(other, 'a maintained language besides English').toBeDefined();
+  return other!.tag;
+}
+
+/** The portal's booking form on its first lesson type and tomorrow, a weekday under the Monday clock, with open times listed. */
+async function privateLesson(page: Page, origin: string, language: string) {
+  const text = (name: string) => message(language, 'privates/portal', name);
+  await page.goto(origin + '/portal/privates/book');
+  await page.getByLabel(text('lessonType'), { exact: true }).selectOption({ index: 1 });
+  await page.getByLabel(text('date'), { exact: true }).fill(addDays(fixedTime.toISOString().slice(0, 10), 1));
+  await page.getByRole('group', { name: text('times'), exact: true }).getByRole('radio').first().check();
+  // Choosing a time may scroll to it: the picture starts at the top, with the lesson and the day.
+  await page.evaluate(() => scrollTo(0, 0));
 }
 
 async function kiosk(page: Page, origin: string, token: string, language: string) {

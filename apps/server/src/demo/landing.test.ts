@@ -8,7 +8,7 @@ import type { RequestEnvironment } from '../core/context.js';
 import type { PermissionMiddleware } from '../core/registry.js';
 import { mountSourceLink } from '../core/source-link.js';
 import { setLogSink } from '../core/log.js';
-import { costKeys, demoLandingPage, featureKeys, menuScriptSource, securityKeys } from './landing.page.js';
+import { costKeys, demoLandingPage, featureKeys, menuScriptSource, newKeys, securityKeys } from './landing.page.js';
 import { createLandingAssets, readLandingAsset } from './landing.assets.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -96,7 +96,18 @@ it('renders without a mounted source link and uses a non-GitHub source URL as pr
   expect(html).toMatch(/<a href="\/source"[^>]*>Self-hosting guide<\/a>/);
   expect(html).not.toContain('/blob/main/');
 });
-it('has eleven linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
+it('leads with what is new: private lessons, packs and languages, each linking to its section', () => {
+  const html = demoLandingPage('/demo', source), escaped = (value: string) => String(htmlTemplate`${value}`);
+  const section = html.match(/<section[^>]*aria-labelledby="new".*?<\/section>/s)?.[0] ?? '';
+  expect(section).toContain('<h2 id="new"');
+  expect(html.indexOf(section)).toBeLessThan(html.indexOf('id="strengths"'));
+  expect([...section.matchAll(/<a href="([^"]+)"/g)].map(match => match[1])).toEqual(['#feature-privates', '#feature-packs', '#feature-languages']);
+  for (const key of newKeys) {
+    expect(html).toContain(`id="feature-${key}"`);
+    for (const text of [messages[`${key}Title`], messages[`${key}Lead`]]) expect(section).toContain(escaped(text));
+  }
+});
+it('has fourteen linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
   const html = demoLandingPage('/demo', source);
   const pictures = [...html.matchAll(/<picture>.*?<\/picture>/gs)].map(([picture]) => picture);
   for (const key of featureKeys) {
@@ -134,7 +145,7 @@ it('has eleven linked feature sections, responsive screenshots and native lightb
   }
   expect(html).toContain('prefers-color-scheme: dark');
   expect(html).toContain('<html lang="en" class="theme-system">');
-  expect(Buffer.byteLength(html)).toBeLessThan(100_000);
+  expect(Buffer.byteLength(html)).toBeLessThan(125_000);
 });
 it('uses the fallback image directly when the same files serve both themes', () => {
   const shot = screenshots.schedule;
@@ -527,8 +538,8 @@ describe('with several flavours', () => {
       route.mount(app, authorize);
     return app;
   };
-  const links = (html: string) => {
-    const list = /<ul aria-labelledby="flavours-label"[^>]*>(.*?)<\/ul>/s.exec(html)?.[1] ?? '';
+  const links = (html: string, name = 'flavours') => {
+    const list = new RegExp(`<ul aria-labelledby="${name}-label"[^>]*>(.*?)</ul>`, 's').exec(html)?.[1] ?? '';
     return [...list.matchAll(/<(a|button)\b([^>]*)>([^<]*)<\/\1>/g)].map(([, tag, attributes, label]) =>
       [label, tag === 'a' ? /href="([^"]*)"/.exec(attributes!)![1]!.replaceAll('&amp;', '&') : 'disabled']);
   };
@@ -538,12 +549,19 @@ describe('with several flavours', () => {
     expect(html).toContain('Or try it as another kind of gym');
     expect(links(html)).toEqual([['Judo club', judo], ['Karate dojo', 'disabled']]);
     expect(html).toContain('id="flavours-starting"');
+    // The packs section offers the same gyms, under ids of its own.
+    const packs = html.match(/<section id="feature-packs".*?<\/section>/s)?.[0] ?? '';
+    expect(packs).toContain(messages.packsTry);
+    expect(links(packs, 'packs-flavours')).toEqual(links(html));
+    expect(packs).toContain('aria-describedby="packs-flavours-starting"');
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
+    expect(new Set(ids).size).toBe(ids.length);
   });
   it('opens the flavour a link names with ?flavour=, and the default for one the install does not run', async () => {
     const named = await (await appWith({ bjj: showcase, judo, karate: 'https://showcase-karate.demo.example.test/demo#kioskToken=k' }).request(origin + '/?flavour=judo')).text();
     // Every Try the demo opens the judo showcase; the flavour links offer the others.
     expect(named.split(`href="${judo}"`)).toHaveLength(7);
-    expect(named.split(`href="${showcase}"`)).toHaveLength(2);
+    expect(named.split(`href="${showcase}"`)).toHaveLength(3);
     expect(links(named).map(([label]) => label)).toEqual(['Jiu-jitsu academy', 'Karate dojo']);
     expect(named).not.toContain('id="flavours-starting"');
     for (const unknown of ['curling', 'JUDO', '']) {
@@ -561,6 +579,7 @@ describe('with several flavours', () => {
   it('shows no flavour links when the install runs one flavour', async () => {
     const html = await (await appFor(true).request(origin + '/?flavour=judo')).text();
     expect(html).not.toContain('flavours-label');
+    expect(html).not.toContain(messages.packsTry);
     expect(html).toContain(`href="${showcase}"`);
   });
 });

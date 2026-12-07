@@ -152,12 +152,12 @@ test('the overlay writes its file for an ISO instant', async () => {
 });
 
 for (const flavour of [undefined, '', 'judo']) {
-  test(`the overlay's demo runs ${flavour || 'its own flavours'} for ${JSON.stringify(flavour) ?? 'no flavour'}`, async () => {
+  test(`the overlay's demo runs ${flavour || 'bjj and judo'} for ${JSON.stringify(flavour) ?? 'no flavour'}`, async () => {
     await withOverlayEnv('2026-11-23T12:00:00.000Z', async path => {
       if (flavour !== undefined) process.env.CAPTURE_FLAVOUR = flavour;
       await productOverlay(path);
       const { environment } = JSON.parse(await readFile(path, 'utf8')).services.demo;
-      assert.equal(environment.DEMO_FLAVOURS, flavour || undefined);
+      assert.equal(environment.DEMO_FLAVOURS, flavour || 'bjj,judo');
     });
   });
 }

@@ -24,7 +24,10 @@ policy allows only the current content-hashed menu script, or disallows scripts
 when that asset is unavailable.
 Its controls have their own hover, active and keyboard-focus styles in light and
 dark, and colour transitions stop under reduced motion.
-Eleven feature sections have inline SVG icons and seeded screenshots; each lists the
+Below the hero, **What's new** has a card for each feature in `newKeys` (`landing.page.ts`),
+with that feature's title and lead, linking to its section; it isn't in the header's links.
+With several flavours, the `packs` section repeats the hero's links to the other showcases.
+Fourteen feature sections have inline SVG icons and seeded screenshots; each lists the
 `<key>BulletN` entries the locale file has. A feature with no bullets in the
 supplied catalogue lists its English bullets. Images use light/dark sources,
 responsive densities and lazy loading (the hero's loads first). Native popovers

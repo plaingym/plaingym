@@ -24,6 +24,18 @@
         "ranks-pt-br-dark-2x-aaac9348b15c318b.webp"
       ]
     },
+    "packs": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "packs-pt-br-light-1x-bbbf9d27adefafbb.webp",
+        "packs-pt-br-light-2x-bdc7c1c375ff61d0.webp"
+      ],
+      "dark": [
+        "packs-pt-br-dark-1x-6e2d8cf7dd6d0659.webp",
+        "packs-pt-br-dark-2x-76b2240778686343.webp"
+      ]
+    },
     "schedule": {
       "width": 1280,
       "height": 900,
@@ -34,6 +46,18 @@
       "dark": [
         "schedule-pt-br-dark-1x-319adb813e9c6f71.webp",
         "schedule-pt-br-dark-2x-21ed585e7eac0020.webp"
+      ]
+    },
+    "privates": {
+      "width": 390,
+      "height": 844,
+      "light": [
+        "privates-pt-br-light-1x-b134548b0808aff2.webp",
+        "privates-pt-br-light-2x-74af813cc63f023e.webp"
+      ],
+      "dark": [
+        "privates-pt-br-dark-1x-d439d1f1e30a3112.webp",
+        "privates-pt-br-dark-2x-77d5679daf9ed217.webp"
       ]
     },
     "kiosk": {
@@ -118,6 +142,18 @@
       "dark": [
         "reports-pt-br-dark-1x-dfa7359ec65d231d.webp",
         "reports-pt-br-dark-2x-0728128011677c7d.webp"
+      ]
+    },
+    "languages": {
+      "width": 390,
+      "height": 844,
+      "light": [
+        "languages-pt-br-light-1x-6981f42f615b15fb.webp",
+        "languages-pt-br-light-2x-4f579dd3e613322b.webp"
+      ],
+      "dark": [
+        "languages-pt-br-dark-1x-17a70604d476ab72.webp",
+        "languages-pt-br-dark-2x-72325e65b272a8a0.webp"
       ]
     },
     "server": {

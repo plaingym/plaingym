@@ -15,7 +15,9 @@ Each private copy keeps its start page at `/demo`, ending with the current delet
 time and a reminder that using the copy moves that time later, up to 24 hours
 after it was created. The read-only showcase has no deletion notice. The product
 page explains the private copy's lifetime without showing a specific deletion time.
-Its eleven feature sections, [gym displays](gym-displays.md) among them, include
+**What's new** links to its sections on [private lessons](private-lessons.md), packs for
+each kind of gym, and languages.
+Its fourteen feature sections, [gym displays](gym-displays.md) among them, include
 seeded screenshots in both color schemes and densities, with native popovers and
 full-size links. The screenshots are in the page's language, or in English in a
 language that has no set of its own. After them, the page shows
@@ -139,7 +141,8 @@ copy is of the flavour they were looking at, and waits only behind copies of the
 several flavours:
 
 * The product page's **Try the demo** opens the default flavour's showcase, and a row of links under it
-  opens each other flavour's (a flavour whose showcase is still starting shows a disabled button).
+  opens each other flavour's (a flavour whose showcase is still starting shows a disabled button). Its
+  packs section has the same links.
   `/?flavour=<id>` on the product page makes **Try the demo** open that flavour's showcase, so a link
   can take visitors straight to it; an unknown flavour, or one the demo doesn't run, opens the default.
 * The start page and the **Demo menu** offer **Switch gym type**, a link to each other flavour's

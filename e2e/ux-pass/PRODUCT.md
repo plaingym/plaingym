@@ -55,14 +55,19 @@ before any image build.
 `--flavour` and `--language` options and the overlay without Docker; Repo compliance runs
 it on every push.
 
-The eleven screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
-in light and dark. Portal and waiver screens are 390×844, kiosk 768×900, the gym
+The fourteen screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
+in light and dark. Portal, private lesson, languages and waiver screens are 390×844, kiosk 768×900, the gym
 displays' weekly leaderboard 1280×720, and admin/public join screens 1280×900. The Health
 overview is 1280×490, excluding variable disk and version details below the first
 row. The gym displays screen is the leaderboard in the Podium style with the seeded
 avatars: the capture waits for them and leaves out the demo's style switcher, so it shows
 the board as a gym's screen does. The start page shows the same images as its
-leaderboard picture. The admin, portal, kiosk, gym display, public join page and signed waiver form
+leaderboard picture. The packs screen is the ranks page of a judo club, a private copy of
+the `judo` flavour, which the capture's demo runs beside `bjj`. The private lesson screen
+is the portal's booking form with tomorrow's open times. The languages screen is the
+portal's class schedule: in the English set it reads in the next maintained language, and
+in another language's set in that language. So after a run of that language alone, run
+`--language en` too, or the English page keeps its old picture. The admin, portal, kiosk, gym display, public join page and signed waiver form
 follow the device theme in a fresh browser context. The capture checks the applied color scheme before taking each screenshot.
 `apps/server/src/demo/screenshots.json` records the English set's dimensions and
 content-hashed names. `screenshots.localized.json` beside it records the other sets, by
@@ -70,7 +75,7 @@ language tag; their file names carry the tag after the screen's name
 (`members-pt-br-light-1x-<hash>.webp`). The product page shows its own language's set,
 and the English one in a language that has none; `landing.test.ts` requires a set of the
 same screens for every maintained pack, so marking a pack maintained needs a capture. The
-start page's leaderboard picture is the English one. If a dark WebP matches the light WebP
+start page's leaderboard picture follows its page's language the same way. If a dark WebP matches the light WebP
 byte for byte at the same density, both entries point to the light file. The product page
 uses one source set when both densities are shared. A complete run removes obsolete
 captures; a run of one language keeps the other maintained sets.
@@ -100,8 +105,8 @@ node e2e/ux-pass/product.mjs --flavour judo
 This captures the same screens from a sample gym of that demo flavour (the flavours are
 described in `apps/server/src/demo/README.md`). The capture's demo runs only that flavour
 (`DEMO_FLAVOURS`), and the pictures come from a private copy of it, seeded as its
-showcase is. A flavour without ranks has no `ranks` screen, so its set has ten. In the
-others, the `ranks` screen is opened and checked as in the product page's own set.
+showcase is. The `packs` screen is left out, so a set has thirteen screens, or twelve for a
+flavour without ranks, which has no `ranks` screen either. In the others, the `ranks` screen is opened and checked as in the product page's own set.
 
 Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,
 `screenshots.json`, `screenshots.localized.json` and `product-capture.json` (sizes). The

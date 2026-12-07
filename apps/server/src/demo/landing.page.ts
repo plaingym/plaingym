@@ -40,8 +40,10 @@ export function demoLandingDirectives(menuScriptSource?: string): readonly strin
   return ["default-src 'none'", `script-src ${menuScriptSource ?? "'none'"}`, "style-src 'self'", "img-src 'self'",
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"];
 }
-export const featureKeys = ['members', 'ranks', 'schedule', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'server'] as const;
+export const featureKeys = ['members', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'] as const;
 type FeatureKey = typeof featureKeys[number];
+/** The features What's new leads with, each linking to its section. */
+export const newKeys = ['privates', 'packs', 'languages'] as const satisfies readonly FeatureKey[];
 export const costKeys = ['cardFees', 'sms'] as const;
 type CostKey = typeof costKeys[number];
 export const securityKeys = ['Cards', 'Encrypted', 'Backups', 'Households', 'Roles', 'Audit', 'Erasure', 'Server'] as const;
@@ -117,20 +119,21 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
         tryDemo((band ? bandPrimary : primary) + ' px-6 py-3', note),
         repository((band ? bandSecondary : secondary) + ' px-6 py-3')),
       showcaseHref ? null : h('p', { id: note, class: 'mt-2 text-sm' }, text('starting')),
-      band ? null : flavourLinks());
+      band ? null : flavourLinks('flavours', 'tryAs'));
   };
   // The other kinds of gym the demo runs as, each opening its own showcase; one still starting is a disabled button, as Try the demo is.
-  const flavourLinks = () => {
+  // The hero and the packs section each list them, so each list's ids start with its own name.
+  const flavourLinks = (name: string, labelKey: string) => {
     if (!flavours?.length) return null;
     const chip = `${secondary} min-w-0 px-4 py-2 text-sm whitespace-normal`;
     return h('div', { class: 'mt-6 space-y-3' },
-      h('p', { id: 'flavours-label', class: 'text-sm font-semibold ' + muted }, text('tryAs')),
-      h('ul', { 'aria-labelledby': 'flavours-label', class: 'flex flex-wrap gap-2' }, ...flavours.map(({ id, href }) => {
+      h('p', { id: name + '-label', class: 'text-sm font-semibold ' + muted }, text(labelKey)),
+      h('ul', { 'aria-labelledby': name + '-label', class: 'flex flex-wrap gap-2' }, ...flavours.map(({ id, href }) => {
         const label = flavourLabel(t, 'demo/product', id);
         return h('li', { class: 'min-w-0' }, href ? h('a', { href, class: chip }, label)
-          : h('button', { type: 'button', disabled: true, 'aria-describedby': 'flavours-starting', class: chip }, label));
+          : h('button', { type: 'button', disabled: true, 'aria-describedby': name + '-starting', class: chip }, label));
       })),
-      flavours.some(({ href }) => !href) ? h('p', { id: 'flavours-starting', class: 'text-sm' }, text('flavoursStarting')) : null);
+      flavours.some(({ href }) => !href) ? h('p', { id: name + '-starting', class: 'text-sm' }, text('flavoursStarting')) : null);
   };
   const sectionLinks = [['#strengths', 'navWhy'], ['#features', 'navFeatures'], ['#explore', 'explore']] as const;
   // One list of links feeds the desktop row and both phone menus (popover, and a details fallback).
@@ -176,6 +179,7 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
         h('h2', { id: key + '-heading', class: 'text-2xl font-bold tracking-tight sm:text-3xl' }, text(key + 'Title')),
         h('p', { class: 'text-lg ' + muted }, text(key + 'Lead')),
         h('ul', { class: 'list-disc space-y-2 pl-5 marker:text-primary dark:marker:text-teal-400' }, ...bullets(key, catalog).map(text => h('li', null, text))),
+        key === 'packs' ? flavourLinks('packs-flavours', 'packsTry') : null,
         key === 'billing' ? h('div', { class: 'space-y-3 text-sm' }, h('p', { class: muted }, text('billingHelp')),
           h('p', { class: 'rounded-lg border-l-4 border-primary bg-muted p-4 text-foreground dark:border-teal-400 dark:bg-gray-900 dark:text-gray-100' }, text('billingTest'))) : null),
       h('figure', { class: narrow ? 'mx-auto w-full max-w-sm' : 'min-w-0' },
@@ -217,6 +221,12 @@ export function demoLandingPage(showcaseHref: string | undefined, source: string
               h('h1', { class: 'text-5xl font-bold tracking-tight sm:text-6xl' }, text('name')),
               h('p', { class: 'max-w-xl text-xl text-muted-foreground sm:text-2xl dark:text-gray-300' }, text('pitch')), actions()),
             h('div', { class: 'min-w-0 lg:col-span-7' }, h('div', { class: frame }, picture('schedule', 'hero'))))),
+        h('section', { class: container + ' pt-16 sm:pt-24', 'aria-labelledby': 'new' },
+          h('h2', { id: 'new', class: sectionTitle }, text('new')),
+          h('ul', { class: 'mt-8 grid gap-4 sm:gap-6 md:grid-cols-3' }, ...newKeys.map(key => h('li', { class: 'min-w-0' },
+            h('a', { href: '#feature-' + key, class: `block h-full ${card} ${ring} ${motion} hover:border-primary hover:bg-secondary active:bg-teal-100 dark:hover:border-teal-400 dark:hover:bg-gray-800 dark:active:bg-gray-700` },
+              h('span', { class: iconTile }, icon(key)), h('h3', { class: 'mt-4 text-lg font-semibold' }, text(key + 'Title')),
+              h('p', { class: 'mt-2 ' + muted }, text(key + 'Lead'))))))),
         h('section', { class: container + ' py-16 sm:py-24', 'aria-labelledby': 'strengths' },
           h('h2', { id: 'strengths', class: sectionTitle }, text('strengths')),
           h('div', { class: 'mt-8 grid gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4' }, ...(['data', 'standards', 'open', 'selfHost'] as const).map(key =>

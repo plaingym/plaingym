@@ -23,6 +23,18 @@
       "ranks-dark-2x-754f27d17d224aaf.webp"
     ]
   },
+  "packs": {
+    "width": 1280,
+    "height": 900,
+    "light": [
+      "packs-light-1x-c709abc1d472d8f6.webp",
+      "packs-light-2x-db5dd372a40ba8c3.webp"
+    ],
+    "dark": [
+      "packs-dark-1x-41cd9b4cc99d7b71.webp",
+      "packs-dark-2x-9256ff67b8d48e44.webp"
+    ]
+  },
   "schedule": {
     "width": 1280,
     "height": 900,
@@ -33,6 +45,18 @@
     "dark": [
       "schedule-dark-1x-4bf731e842ad09a6.webp",
       "schedule-dark-2x-4e3cc7c8e3bc9a41.webp"
+    ]
+  },
+  "privates": {
+    "width": 390,
+    "height": 844,
+    "light": [
+      "privates-light-1x-fd38f1f2547a5db2.webp",
+      "privates-light-2x-c763a69ea97d48ff.webp"
+    ],
+    "dark": [
+      "privates-dark-1x-7f82e47c497810f6.webp",
+      "privates-dark-2x-e021a1c4ca3f1d62.webp"
     ]
   },
   "kiosk": {
@@ -117,6 +141,18 @@
     "dark": [
       "reports-dark-1x-d571dbb61e149c55.webp",
       "reports-dark-2x-5ba9777e9775dd3e.webp"
+    ]
+  },
+  "languages": {
+    "width": 390,
+    "height": 844,
+    "light": [
+      "languages-light-1x-6981f42f615b15fb.webp",
+      "languages-light-2x-4f579dd3e613322b.webp"
+    ],
+    "dark": [
+      "languages-dark-1x-17a70604d476ab72.webp",
+      "languages-dark-2x-72325e65b272a8a0.webp"
     ]
   },
   "server": {
