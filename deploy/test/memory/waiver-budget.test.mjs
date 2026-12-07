@@ -27,6 +27,11 @@ test('a failed, uncapped or missing run on either side cannot pass the PDF gate'
     for (const runs of [[invalid, result()], [result(), invalid]])
       throws(() => checkWaiverBudget(...runs, state), /successful capped memory run/);
 });
+test('an attribution run on either side cannot pass the PDF gate', () => {
+  const partial = { ...result(), scenario: 'api' };
+  for (const runs of [[partial, result()], [result(), partial]])
+    throws(() => checkWaiverBudget(...runs, state), /attribution run \(api\)/);
+});
 test('a text-only or incomplete PDF workload cannot pass the PDF gate', () => {
   for (const invalid of [{}, { ...state, document: { pages: 2, bytes: 1024 } }, { ...state, signatures: [] }])
     throws(() => checkWaiverBudget(result(), result(), invalid), /20-page, 10 MiB/);

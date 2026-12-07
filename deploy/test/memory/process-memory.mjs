@@ -16,6 +16,43 @@ export function processRole(command) {
   return ['pg_dump', 'age', 'caddy', 'postgres'].includes(binary) ? binary : 'other';
 }
 
+// glibc reserves each arena beyond the first as 64 MiB, aligned, and makes the used start of it writable.
+const arenaReservation = 64 * 1024 * 1024;
+
+/**
+ * Where a process's resident anonymous memory sits, from its `smaps`. Four kinds that add up to all of it: `brkHeap`
+ * (glibc's first arena), `arenaAnon` (its other arenas), `fileAnon` (written pages of mapped files) and `mappedAnon`
+ * (every other mapping: V8's heap and code, and large allocations). `codeAnon` is the executable part of `mappedAnon`,
+ * and `lazyFree` the part of the whole already given back, which the kernel takes when it needs the memory.
+ */
+export function anonymousMemory(smaps) {
+  const mappings = [];
+  for (const line of smaps.split('\n')) {
+    const header = /^([0-9a-f]+)-([0-9a-f]+) (\S+) \S+ \S+ \d+(.*)$/.exec(line);
+    if (header) {
+      mappings.push({ start: parseInt(header[1], 16), end: parseInt(header[2], 16), permissions: header[3], name: header[4].trim(), anonymous: 0, lazyFree: 0 });
+      continue;
+    }
+    const field = /^(Anonymous|LazyFree):\s+(\d+) kB$/.exec(line);
+    if (field && mappings.length) mappings.at(-1)[field[1] === 'Anonymous' ? 'anonymous' : 'lazyFree'] = Number(field[2]) * 1024;
+  }
+  const bytes = { brkHeap: 0, arenaAnon: 0, fileAnon: 0, mappedAnon: 0, codeAnon: 0, lazyFree: 0 };
+  for (const [index, mapping] of mappings.entries()) {
+    const unused = mappings[index + 1];
+    const arena = !mapping.name && mapping.permissions.startsWith('rw') && unused?.start === mapping.end && unused.permissions.startsWith('---')
+      && unused.end % arenaReservation === 0 && unused.end - mapping.start === arenaReservation;
+    bytes.lazyFree += mapping.lazyFree;
+    if (mapping.name === '[heap]') bytes.brkHeap += mapping.anonymous;
+    else if (mapping.name.startsWith('/')) bytes.fileAnon += mapping.anonymous;
+    else if (arena) bytes.arenaAnon += mapping.anonymous;
+    else {
+      bytes.mappedAnon += mapping.anonymous;
+      if (mapping.permissions.includes('x')) bytes.codeAnon += mapping.anonymous;
+    }
+  }
+  return bytes;
+}
+
 export function processMemory(rollup) {
   const field = (key, required = false) => {
     const match = new RegExp(`^${key}:\\s+(\\d+) kB$`, 'm').exec(rollup);

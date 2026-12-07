@@ -89,7 +89,8 @@ export function summarize(samples, marks) {
   }));
   const stack = (pick) => sum(names.map((name) => pick(name)));
   const processSum = (list) => Math.max(0, ...list.map((sample) => sum(names.map((n) => processBytes(sample.services[n], n)))));
-  const times = samples.map((sample) => sample.at);
+  // Sampling goes on after `settled` for diagnostics; a gap there, or more samples there, says nothing about the budget.
+  const times = samples.map((sample) => sample.at).filter((at) => at <= marks.settled);
   const gaps = times.slice(1).map((at, index) => at - times[index]);
   const spanMs = times.at(-1) - times[0];
   return {
@@ -107,8 +108,8 @@ export function summarize(samples, marks) {
     },
     hostOomKills: Math.max(0, samples.at(-1).hostOomKills - samples[0].hostOomKills),
     coverage: {
-      samples: samples.length, spanMs, maxGapMs: Math.max(0, ...gaps),
-      ratio: spanMs > 0 ? Math.min(1, (samples.length - 1) / (spanMs / sampleIntervalMs)) : 0,
+      samples: times.length, spanMs, maxGapMs: Math.max(0, ...gaps),
+      ratio: spanMs > 0 ? Math.min(1, (times.length - 1) / (spanMs / sampleIntervalMs)) : 0,
       freshSamples: fresh.length, warmSamples: warm.length,
     },
   };

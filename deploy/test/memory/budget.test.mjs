@@ -300,6 +300,15 @@ test('a run the sampler barely saw fails, because it proves nothing', () => {
   assert.ok(judge(run({ shape: healthy }).slice(0, 30)).some((line) => line.includes('fewer than')));
 });
 
+test('sampling after the settle neither fails a run nor makes up for a thin one, but a kill there still fails it', () => {
+  const later = (samples, change = (sample) => sample) => [...samples,
+    ...Array.from({ length: 60 }, (_, index) => change({ ...structuredClone(samples.at(-1)), at: marks.settled + 20_000 + index * 500 }))];
+  assert.deepEqual(judge(later(run({ shape: healthy }))), []);
+  assert.ok(judge(later(run({ shape: healthy }).slice(0, 30))).some((line) => line.includes('fewer than')));
+  const killed = later(run({ shape: healthy }), (sample) => { sample.services.app.events.oom_kill = 1; return sample; });
+  assert.ok(judge(killed).some((line) => line.includes('app hit its memory limit')));
+});
+
 test('the budget agrees with the shipped policy', () => {
   assert.deepEqual(budget.limits, { app: 512, postgres: 384, caddy: 128 });
   assert.equal(budget.nodeOldSpaceMiB, 256);

@@ -159,7 +159,9 @@ async function seed() {
 async function load() {
   const owner = new Client(), state = readState();
   await owner.login();
-  const seconds = Number(env('LOAD_SECONDS', '45')), workers = Number(env('LOAD_WORKERS', '20'));
+  // LOAD_PARTS runs some of the three alone, to see which of them a figure follows (run.mjs --attribute).
+  const parts = env('LOAD_PARTS', 'api,pdf,documents').split(',');
+  const seconds = Number(env('LOAD_SECONDS', '45')), workers = parts.includes('api') ? Number(env('LOAD_WORKERS', '20')) : 0;
   const paths = ['/api/members?limit=100', '/api/households?limit=100', '/api/health', '/api/programs?limit=100',
     '/api/waivers/signatures?limit=50', '/api/waivers/templates', '/portal', '/admin'];
   const stopAt = Date.now() + seconds * 1000, started = Date.now();
@@ -214,14 +216,19 @@ async function load() {
       } catch { documents.failed++; }
     }));
   };
-  const documentTimer = new Promise((resolve) => setTimeout(() => (Date.now() < stopAt ? readDocuments() : Promise.resolve()).then(resolve), Math.min(15_000, seconds * 330)));
+  const documentTimer = parts.includes('documents')
+    ? new Promise((resolve) => setTimeout(() => (Date.now() < stopAt ? readDocuments() : Promise.resolve()).then(resolve), Math.min(15_000, seconds * 330)))
+    : undefined;
   console.log(JSON.stringify({ step: 'load', startedAt: started }));
-  await Promise.all([...Array.from({ length: workers }, (_, index) => worker(index)), pdfTimer(8_000), pdfTimer(Math.min(25_000, seconds * 600)), documentTimer]);
+  await Promise.all([...Array.from({ length: workers }, (_, index) => worker(index)),
+    ...(parts.includes('pdf') ? [pdfTimer(8_000), pdfTimer(Math.min(25_000, seconds * 600))] : []), documentTimer]);
   timings.sort((a, b) => a - b);
   const total = Object.values(counts).reduce((a, b) => a + b, 0), good = counts[200] ?? 0;
   console.log(JSON.stringify({ step: 'load', done: true, requests: total, statuses: counts, byPath, pdfs, documents, p50Ms: timings[Math.floor(timings.length / 2)], p95Ms: timings[Math.floor(timings.length * 0.95)] }));
   // A run whose traffic mostly failed measured nothing representative.
-  if (total < workers * 5 || good / total < 0.98 || pdfs.failed > 0 || pdfs.ok === 0 || documents.failed > 0 || documents.ok === 0) process.exitCode = 3;
+  if ((parts.includes('api') && (total < workers * 5 || good / total < 0.98))
+    || (parts.includes('pdf') && (pdfs.failed > 0 || pdfs.ok === 0))
+    || (parts.includes('documents') && (documents.failed > 0 || documents.ok === 0))) process.exitCode = 3;
 }
 
 const command = process.argv[2];

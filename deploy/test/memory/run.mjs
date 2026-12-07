@@ -4,6 +4,9 @@
 //
 //   node deploy/test/memory/run.mjs [--mode capped|uncapped|both] [--capped-runs 1..5] [--image TAG]
 //     [--inject-leak [--leak-mib N]] [--out DIR]
+//   node deploy/test/memory/run.mjs --attribute [--image TAG] [--out DIR]
+//
+// --attribute replaces the check with capped runs that repeat the load and run its parts apart (README).
 //
 // Exit codes: 0 within the budget, 2 the budget was exceeded or something was killed, 1 the harness itself failed
 // (a failed run proves nothing and is never reported as a pass).
@@ -16,11 +19,17 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assessRun, budget, report, resolveMarks, summarize } from './budget.mjs';
 import { collectDiagnostics, formatDiagnostics } from './diagnostics.mjs';
+import { formatHeap, heapPoints, heapReport } from './heap.mjs';
 import { buildInfo } from '../../../scripts/release/version.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url)), deploy = resolve(here, '../..'), root = resolve(deploy, '..');
 const nodeImage = 'node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c';
-const options = { mode: 'both', cappedRuns: 1, image: process.env.MEMORY_IMAGE ?? '', leak: false, leakMiB: 160, out: join(here, 'out') };
+const options = { mode: 'both', cappedRuns: 1, image: process.env.MEMORY_IMAGE ?? '', leak: false, leakMiB: 160, out: join(here, 'out'), attribute: false };
+// The check runs the whole load once. The capped run then records the server's memory after a longer rest.
+const wholeLoad = { parts: ['api', 'pdf', 'documents', 'backup'], cycles: 1 };
+const shortSettleMs = 12_000, longerSettleMs = 30_000;
+const attribution = [['mixed', wholeLoad.parts, 5], ['api', ['api'], 3], ['pdf', ['pdf'], 2], ['documents', ['documents'], 2], ['backup', ['backup'], 2]]
+  .map(([name, parts, cycles]) => ({ name, parts, cycles, collect: true }));
 for (let index = 2; import.meta.main && index < process.argv.length; index++) {
   const flag = process.argv[index];
   if (flag === '--mode') options.mode = process.argv[++index];
@@ -28,12 +37,14 @@ for (let index = 2; import.meta.main && index < process.argv.length; index++) {
   else if (flag === '--image') options.image = process.argv[++index];
   else if (flag === '--out') options.out = resolve(process.argv[++index]);
   else if (flag === '--inject-leak') options.leak = true;
+  else if (flag === '--attribute') options.attribute = true;
   else if (flag === '--leak-mib') options.leakMiB = Number(process.argv[++index]);
   else throw new Error('Unknown option ' + flag);
 }
 if (!['capped', 'uncapped', 'both'].includes(options.mode)) throw new Error('--mode is capped, uncapped or both');
 if (!Number.isSafeInteger(options.cappedRuns) || options.cappedRuns < 1 || options.cappedRuns > 5) throw new Error('--capped-runs must be an integer from 1 to 5');
 if (!Number.isSafeInteger(options.leakMiB) || options.leakMiB < 1 || options.leakMiB > 4096) throw new Error('--leak-mib must be an integer from 1 to 4096');
+if (options.attribute && options.leak) throw new Error('--attribute and --inject-leak cannot be combined');
 const controller = new AbortController();
 const sleep = (ms) => delay(ms, undefined, { signal: controller.signal });
 const log = (line) => console.log(`[memory ${new Date().toISOString().slice(11, 19)}] ${line}`);
@@ -145,10 +156,11 @@ async function buildImage(tag) {
   });
 }
 
-async function oneRun(mode, image, runNumber) {
+async function oneRun(mode, image, runNumber, scenario = wholeLoad) {
   const id = randomBytes(4).toString('hex'), project = 'plaingym-memory-' + id, sampler = project + '-sampler';
-  const loaders = new Set();
-  const work = await mkdtemp(join(tmpdir(), project + '-')), out = join(options.out, mode + (runNumber ? '-' + runNumber : ''));
+  const loaders = new Set(), probed = mode === 'capped';
+  const label = scenario.name ? 'attribute-' + scenario.name : mode + (runNumber ? '-' + runNumber : '');
+  const work = await mkdtemp(join(tmpdir(), project + '-')), out = join(options.out, label);
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const token = () => randomBytes(24).toString('hex');
@@ -163,7 +175,8 @@ async function oneRun(mode, image, runNumber) {
     RATE_LIMIT_PER_MINUTE: '100000', MEMORY_S3_ACCESS_KEY: secrets.s3Access, MEMORY_S3_SECRET_KEY: secrets.s3Secret, ...limit,
   }).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o600 });
   const compose = ['compose', '--project-name', project, '--project-directory', deploy, '--env-file', envFile,
-    '-f', join(deploy, 'compose.yaml'), '-f', join(here, 'compose.memory.yaml')];
+    '-f', join(deploy, 'compose.yaml'), '-f', join(here, 'compose.memory.yaml'),
+    ...(probed ? ['-f', join(here, 'compose.heap.yaml')] : [])];
   const saveSummary = (result) => writeFile(join(out, 'summary.json'), JSON.stringify(result, null, 2));
   const phaseTimes = {};
   const since = new Date().toISOString();
@@ -185,7 +198,7 @@ async function oneRun(mode, image, runNumber) {
   };
   const psql = (sql) => run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]);
   const result = await withCleanup(async () => {
-    log(`${mode}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
+    log(`${scenario.name ? label : mode}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
     await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240'], { quiet: false });
     const ids = {}, short = {};
     for (const service of ['app', 'postgres', 'caddy']) {
@@ -212,7 +225,8 @@ async function oneRun(mode, image, runNumber) {
       if (attempt > 40) throw new Error('Caddy did not create its local CA');
       await sleep(500);
     }
-    const failures = [], bookkeepingFailures = [];
+    // diagnosticFailures are only logged: no budget figure needs those steps.
+    const failures = [], bookkeepingFailures = [], diagnosticFailures = [];
     const attempt = async (name, operation, target = bookkeepingFailures) => {
       try { return await operation(); }
       catch (error) {
@@ -250,24 +264,47 @@ async function oneRun(mode, image, runNumber) {
         const result = await operation();
         if (result.code !== 0) failures.push(`${name} exited ${result.code}: ${(result.error || result.out).slice(-500)}`);
       }, failures);
-      await Promise.allSettled([
-        observe('load', () => run('docker', loadContainer('load', ['-e', 'LOAD_SECONDS=45', '-e', 'LOAD_WORKERS=20']), { allowFailure: true, quiet: false })),
-        observe('backup', async () => {
-          await sleep(5000);
-          return run('docker', [...compose, 'exec', '-T', 'app', 'node', '/app/maintenance.mjs', 'snapshot'], { allowFailure: true });
-        }),
-        options.leak ? attempt('leak injection', async () => {
-          // A process in the app's cgroup retains touched buffers, up to --leak-mib (160 MiB by default).
-          await sleep(8000);
-          await run('docker', [...compose, 'exec', '-T', '-d', 'app', 'node', '-e',
-            `const keep=[];let left=${options.leakMiB};const t=setInterval(()=>{const n=Math.min(8,left);keep.push(Buffer.alloc(n*1048576,1));if((left-=n)<=0)clearInterval(t)},100);setTimeout(()=>{},120000)`]);
-        }, failures) : Promise.resolve(),
-      ]);
-      controller.signal.throwIfAborted();
+      const traffic = scenario.parts.filter((part) => part !== 'backup');
+      for (let cycle = 1; cycle <= scenario.cycles; cycle++) {
+        if (cycle > 1) await attempt(`cycle${cycle}Start mark`, () => mark(`cycle${cycle}Start`), diagnosticFailures);
+        await Promise.allSettled([
+          traffic.length ? observe('load', () => run('docker', loadContainer('load', ['-e', 'LOAD_SECONDS=45', '-e', 'LOAD_WORKERS=20',
+            '-e', 'LOAD_PARTS=' + traffic.join(',')]), { allowFailure: true, quiet: false })) : Promise.resolve(),
+          scenario.parts.includes('backup') ? observe('backup', async () => {
+            await sleep(5000);
+            return run('docker', [...compose, 'exec', '-T', 'app', 'node', '/app/maintenance.mjs', 'snapshot'], { allowFailure: true });
+          }) : Promise.resolve(),
+          options.leak ? attempt('leak injection', async () => {
+            // A process in the app's cgroup retains touched buffers, up to --leak-mib (160 MiB by default).
+            await sleep(8000);
+            await run('docker', [...compose, 'exec', '-T', '-d', 'app', 'node', '-e',
+              `const keep=[];let left=${options.leakMiB};const t=setInterval(()=>{const n=Math.min(8,left);keep.push(Buffer.alloc(n*1048576,1));if((left-=n)<=0)clearInterval(t)},100);setTimeout(()=>{},120000)`]);
+          }, failures) : Promise.resolve(),
+        ]);
+        controller.signal.throwIfAborted();
+        if (cycle < scenario.cycles) {
+          await attempt(`cycle${cycle}End mark`, () => mark(`cycle${cycle}End`), diagnosticFailures);
+          await sleep(shortSettleMs + longerSettleMs);
+          await attempt(`cycle${cycle}Rested mark`, () => mark(`cycle${cycle}Rested`), diagnosticFailures);
+        }
+      }
     }, failures);
     await attempt('loadEnd mark', () => mark('loadEnd'));
-    await sleep(12_000);
+    await sleep(shortSettleMs);
     await attempt('settled mark', () => mark('settled'));
+    if (probed) {
+      // The budget's figures end at `settled`; this only gives the server longer before its figures are read again.
+      await sleep(longerSettleMs);
+      await attempt('longSettled mark', () => mark('longSettled'), diagnosticFailures);
+    }
+    if (scenario.collect) {
+      await attempt('forced collection', async () => {
+        await run('docker', [...compose, 'exec', '-T', 'app', 'touch', '/var/lib/plaingym/memory-heap-collect']);
+        await sleep(5000);
+        await mark('collected');
+      }, diagnosticFailures);
+    }
+    for (const line of diagnosticFailures) log('diagnostics only: ' + line);
     await attempt('stop sampler', () => docker('stop', '-t', '5', sampler));
     const facts = { containers: {}, nodeOptions: undefined, jobs: [], autoUpdateCheckPeakRssBytes };
     for (const service of ['app', 'postgres', 'caddy']) {
@@ -286,14 +323,27 @@ async function oneRun(mode, image, runNumber) {
       ({ marks, clock } = resolveMarks(phaseTimes, Object.fromEntries(recorded.trim().split('\n').filter(Boolean)
         .map((line) => JSON.parse(line)).map((entry) => [entry.mark, entry.at]))));
     });
+    let samples = [];
     await attempt('sampler results', async () => {
-      const samples = parseSamples(await readFile(join(out, 'samples.jsonl'), 'utf8'));
+      samples = parseSamples(await readFile(join(out, 'samples.jsonl'), 'utf8'));
       summary = summarize(samples, marks);
     });
-    finished = { mode, image, budget, summary, facts, marks, clock, ...assessRun(summary, { mode, facts, failures, bookkeepingFailures }),
+    finished = { mode, scenario: scenario.name ?? null, image, budget, summary, heap: null, facts, marks, clock, ...assessRun(summary, { mode, facts, failures, bookkeepingFailures }),
       failures, bookkeepingFailures, cleanupFailures: [], leakInjected: options.leak, leakMiB: options.leak ? options.leakMiB : 0 };
     // Written before cleanup so a hung teardown can't lose the result, and again afterwards for its failures.
     await saveSummary(finished);
+    // Diagnostics beside the budget: missing figures are said, and change no result.
+    if (probed) {
+      try {
+        const readings = (await run('docker', [...compose, 'exec', '-T', 'app', 'cat', '/var/lib/plaingym/memory-heap.jsonl'], { timeout: 30_000 })).out;
+        await writeFile(join(out, 'heap.jsonl'), readings);
+        finished.heap = heapReport(parseSamples(readings), samples, heapPoints(marks, scenario.cycles));
+        await saveSummary(finished);
+      } catch (error) {
+        controller.signal.throwIfAborted();
+        log('no app memory figures: ' + error.message);
+      }
+    }
     return finished;
   }, [
     ['failure diagnostics', async () => {
@@ -307,8 +357,9 @@ async function oneRun(mode, image, runNumber) {
   ]);
   await saveSummary(result);
   if (result.exitCode && diagnostics) console.error(formatDiagnostics(diagnostics));
-  if (result.summary) console.log(report(result.summary, [...result.violations, ...result.cleanupFailures], mode));
+  if (result.summary) console.log(report(result.summary, [...result.violations, ...result.cleanupFailures], scenario.name ? label : mode));
   else console.error('No memory summary: ' + result.violations.join('; '));
+  if (result.heap) console.log(formatHeap(result.heap));
   console.log('jobs: ' + (result.facts.jobs.join(', ') || 'none'));
   return result;
 }
@@ -335,11 +386,12 @@ async function main() {
     const modes = options.mode === 'both' ? [...capped, 'uncapped'] : options.mode === 'capped' ? capped : ['uncapped'];
     const violations = [];
     let cappedRun = 0;
-    for (const mode of modes) {
+    const runs = options.attribute ? attribution.map((scenario) => ['capped', scenario]) : modes.map((mode) => [mode, undefined]);
+    for (const [mode, scenario] of runs) {
       controller.signal.throwIfAborted();
-      const result = await oneRun(mode, image, mode === 'capped' && options.cappedRuns > 1 ? ++cappedRun : undefined);
+      const result = await oneRun(mode, image, !scenario && mode === 'capped' && options.cappedRuns > 1 ? ++cappedRun : undefined, scenario);
       controller.signal.throwIfAborted();
-      violations.push(...[...result.violations, ...result.cleanupFailures].map((line) => `${mode}: ${line}`));
+      violations.push(...[...result.violations, ...result.cleanupFailures].map((line) => `${scenario?.name ?? mode}: ${line}`));
       process.exitCode = Math.max(process.exitCode ?? 0, result.exitCode);
     }
     if (violations.length) console.error('\nMemory check FAILED:\n  - ' + violations.join('\n  - '));

@@ -8,6 +8,7 @@ function cappedPeak(result, label) {
   const peak = result?.summary?.stack?.peakProcessBytes;
   if (result?.mode !== 'capped' || result?.exitCode !== 0 || !Number.isFinite(peak) || peak <= 0)
     throw new Error(`${label}: a successful capped memory run with sampler evidence is required`);
+  if (result.scenario) throw new Error(`${label}: an attribution run (${result.scenario}) has a different load and cannot be compared`);
   if (result.summary.services?.app?.processMetric !== 'PSS')
     throw new Error(`${label}: app PSS evidence is required; RSS and PSS runs cannot be compared`);
   const violations = evaluate(result.summary, { mode: 'capped', facts: result.facts });

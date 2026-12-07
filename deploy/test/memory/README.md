@@ -16,8 +16,10 @@ measurement captures short CLI peaks between the sampler's 500 ms samples; gener
 
     node --test deploy/test/memory/budget.test.mjs    # budget arithmetic and failure classification, no Docker
     node --test deploy/test/memory/diagnostics.test.mjs
+    node --test deploy/test/memory/heap.test.mjs
     node --test deploy/test/memory/tcp-throughput.test.mjs
     node deploy/test/memory/run.mjs --mode both        # builds committed HEAD, then measures it
+    node deploy/test/memory/run.mjs --attribute        # about 20 minutes; see "What the app keeps after a load"
     node --test deploy/test/memory/waiver-budget.test.mjs
     node deploy/test/memory/waiver-budget.mjs baseline/capped branch/capped
 
@@ -41,7 +43,8 @@ old-space limits stay unchanged.
 
 `run.mjs` needs Docker with Compose v2.24 or later and cgroup v2. Options: `--mode capped|uncapped|both`, `--capped-runs N` (1–5, default 1),
 `--image TAG` (skip the build; `MEMORY_IMAGE` works too), `--out DIR` (default `deploy/test/memory/out`,
-ignored by Git), `--inject-leak` and `--leak-mib N` (1–4096, default 160; used with `--inject-leak`). Exit code 0 means within budget, 2 the budget was exceeded or
+ignored by Git), `--inject-leak` and `--leak-mib N` (1–4096, default 160; used with `--inject-leak`),
+`--attribute` (in place of the two runs; `--mode` and `--capped-runs` then do nothing, and `--inject-leak` is refused). Exit code 0 means within budget, 2 the budget was exceeded or
 something was killed, 1 the harness could not run (never a pass).
 If the load or backup fails, the runner still stops sampling, reads Docker's kill/restart facts,
 evaluates the samples and writes `summary.json`, including the workload failures and exit code.
@@ -59,7 +62,7 @@ Docker's `oom` and `die` events retain the kill and exit code even after a resta
 On demand, select five capped measurements with the workflow's `capped-runs` input, or pass
 `--capped-runs 5`. These are independent measurements, with separate `capped-1` through `capped-5`
 artifacts; any failure fails the workflow. They are never retried or replaced with a later pass.
-Setup, seed, load and backup failures are workload failures. Phase marks, sampler shutdown,
+Setup, seed, load and backup failures are workload failures. The budget's phase marks, sampler shutdown,
 reading the sampler's files, container inspection and job counts are bookkeeping: with a completed workload and a summary,
 a budget violation still exits 2 when bookkeeping fails. Bookkeeping alone exits 1, and so does
 the thin evidence it can leave behind (too few samples, a sampling gap or an empty idle window).
@@ -73,7 +76,9 @@ the summaries have been saved and preserves the check's exit code.
 The shipped `deploy/compose.yaml` (Caddy, app, PostgreSQL with the tuned settings, hardening and memory
 limits installs get), laid over by `compose.memory.yaml`: no published port, CPU caps on every service
 (app 1, Postgres 1, Caddy 0.5) and an S3-compatible stand-in (versitygw) as the backup bucket. Nothing
-about the stack under test changes.
+about the stack under test changes, except that the capped run also lays `compose.heap.yaml` over it:
+the app's server preloads `heap-probe.mjs`, mounted from this directory, with the shipped image, limits
+and Node flags. The uncapped run has no probe.
 
 The shipped Caddy service bounds TCP send and receive-buffer autotuning to 512 KiB
 per connection (`net.ipv4.tcp_wmem=4096 16384 524288` and
@@ -100,7 +105,9 @@ The forty-reader workload and leak canary are unchanged.
    stops for three seconds after its first chunk) opening the 10 MiB template document at once from one address,
    which the app streams rather than holding a copy per reader; an encrypted `maintenance.mjs snapshot` (the app's `age`
    encryption and `pg_dump`) started five seconds in; the in-process job worker runs throughout.
-4. **Settle** for 12 seconds, to measure warm idle.
+4. **Settle** for 12 seconds, to measure warm idle. The capped run then waits 30 seconds more, only to
+   read the server's memory figures again; no ceiling or sampler coverage check covers that wait, but an
+   out-of-memory kill in it still fails the run.
 
 `waiver-pdf.mjs` creates the deterministic input with no PDF dependencies in the load container.
 More than 99% of its bytes are an uncompressed image referenced by the original pages; merging
@@ -138,6 +145,17 @@ reads the same files on a CI runner and on Docker Desktop). Every 500 ms, for ea
   Each service's summary records the process split at its PSS peak and per-role peak/warm-idle PSS.
   Anonymous PSS includes V8 heap and native allocations; it cannot distinguish them or prove retained
   JavaScript objects. File PSS describes resident mappings, not the cgroup's reclaimable page cache.
+
+In the capped run the server also reads its own figures once a second: V8's used, total and physical
+heap, external and array buffer memory, V8's own `malloc`ed memory, and from `smaps` where the
+anonymous memory sits (glibc's first heap, its other arenas, executable code, other mappings, pages
+freed lazily). They are numbers only, with no heap snapshot, port or inspector. The run prints them
+beside the sampler's anonymous PSS before the load, just after it, 12 seconds later and after the
+longer wait, and keeps them as `heap` in `summary.json` and in `heap.jsonl`. They are diagnostics:
+missing figures are logged and change no result. Reading `smaps` costs the server roughly 1 MiB of
+short-lived heap a second. Four probed capped runs peaked at 342–358 MiB app PSS with 214–228 at warm
+idle, inside the 307–360 and 210–259 of 36 runs without the probe, but the heap's slow climb during
+the longer wait is partly the probe's own.
 
 It also records the host's OOM kill counter. After the run Docker's own `OOMKilled` and restart count
 for each container are read, plus the job table's status counts.
@@ -181,14 +199,38 @@ are not the app budget. The app's capped PSS headroom is 80.7 MiB at peak and 55
 The larger branch peak overlapped the server (280.2 MiB PSS) with maintenance (88.4 MiB PSS) and
 a 0.7 MiB helper. The maintenance process's independent peak was 91.5 MiB; `pg_dump` peaked at
 13.7 MiB in a different sample. Warm-idle server memory was 164.8 MiB anonymous PSS plus 60.0 MiB
-file PSS; anonymous residency was 35.3 MiB above its pre-load value. This includes V8 and native
-allocations, not a measured leak or a proven saving. No application optimization was made for this calibration.
+file PSS; anonymous residency was 35.3 MiB above its pre-load value (explained below). No application
+optimization was made for this calibration.
 These are whole-stack CI measurements on a larger host, not a new whole-host 1 GB proof.
 
 Process budgets exclude reclaimable page cache and kernel memory. The sampler separately records
 cgroup memory and OOM counters because the hard container limit also charges those allocations.
 A ceiling catches a regression or a leak larger than its headroom; smaller drift is for the nightly records to show.
 Raise a ceiling only with a new measurement, and update the Resource Budget in the deployment notes with it.
+
+## What the app keeps after a load
+
+The extra anonymous memory after a load is mostly heap pages V8 has not handed back, not a leak. In a
+capped CI run on 2026-12-06 the server held 146 MiB before the first of five mixed loads and 160, 195,
+199, 197 and 198 MiB after each, with 42 seconds of rest: a second load added about 35 MiB, and the
+third to fifth added nothing. A last-resort V8 collection then brought it to 153 MiB; what stayed above
+the start is warm-up (compiled code and live objects). Traffic grows V8's heap from about 67 to 105 MiB.
+Its memory reducer, which starts 8 seconds after the app goes quiet, shrinks the heap again, but freed
+pages can stay resident outside V8's own figures (about 30 MiB after the later loads) until such a
+collection. External memory (42 MiB) and array buffers (3 MiB) returned to where they were, and no
+pages were freed lazily. So the warm-idle figure depends much on whether V8 has released yet.
+
+Run apart, **API traffic** is what leaves it (144 MiB before, 199 after three loads, 154 after the
+collection). **PDFs** leave little (139, 160, 146). The **backup** runs in its own process and leaves
+nothing in the server. The **slow document readers** raise glibc's heap from 34 to about 100 MiB while
+they run; it usually returns when V8 collects the buffers, but one run kept 37 MiB of it, without
+adding more on a second load. Uncapped, the server held about 400 MiB just after the load and 180 MiB
+11 seconds later (160 before). The app forces no collection of its own: the shipped heap limit
+bounds the figure.
+
+`--attribute` repeats this: capped runs of the mixed load five times, the API traffic three times, and
+the PDFs, document readers and backup twice each, every load followed by 42 seconds of rest and the
+last by the collection. It judges each run against the same budget.
 
 ## Proving it can fail
 

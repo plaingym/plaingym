@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Added by run.mjs to the capped memory check only. The app's server preloads heap-probe.mjs, which records the
+# process's own memory figures; the image, its memory limits and its Node flags stay as shipped (the entrypoint adds
+# PLAINGYM_NODE_FLAGS to this command as it does to the image's own). The uncapped run does not use this file.
+services:
+  app:
+    command: [node, --import=/memory-harness/heap-probe.mjs, server.mjs]
+    volumes:
+      - ./test/memory/heap-probe.mjs:/memory-harness/heap-probe.mjs:ro
+      - ./test/memory/process-memory.mjs:/memory-harness/process-memory.mjs:ro
