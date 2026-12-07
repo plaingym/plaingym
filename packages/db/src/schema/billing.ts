@@ -167,7 +167,9 @@ export const invoices = pgTable('invoices', {
   check('invoices_number_check', sql`(${t.status} = 'draft' and ${t.number} is null) or (${t.status} <> 'draft' and ${t.number} is not null and ${t.number} > 0)`),
   currencyCheck('invoices_currency_check', t.currency), check('invoices_amount_check', sql`${t.amountCents} >= 0`),
   check('invoices_period_check', sql`${t.kind} <> 'cycle' or (${t.periodStartsOn} is not null and ${t.periodEndsOn} is not null and ${t.periodEndsOn} > ${t.periodStartsOn})`),
-  check('invoices_dunning_retry_days_check', sql`${t.dunningRetryDays} is null or jsonb_typeof(${t.dunningRetryDays}) = 'array'`),
+  // Positive whole days, or an empty list (no automatic retries). A strict path, as a lax one would look inside a nested list.
+  check('invoices_dunning_retry_days_check', sql`${t.dunningRetryDays} is null or (jsonb_typeof(${t.dunningRetryDays}) = 'array'
+    and not jsonb_path_exists(${t.dunningRetryDays}, 'strict $[*] ? (!(@.type() == "number" && @ >= 1 && @.floor() == @))', '{}', true))`),
 ]).enableRLS();
 /** One row per gym; allocation upserts and increments it, so concurrent issuers serialize on the row lock. */
 export const invoiceSequences = pgTable('invoice_sequences', {
@@ -331,7 +333,11 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   choice('invoice_payment_intents_kind_check', t.kind, paymentIntentKinds),
   choice('invoice_payment_intents_review_reason_check', t.reviewReason, ['customer_mismatch', 'pending', 'attempt_resolved']),
   check('invoice_payment_intents_review_check', sql`(${t.kind} = 'review') = (${t.reviewReason} is not null)`),
+  // Any kind of an invoice's rows, or of one intent's: each key above covers only part of one kind.
+  index('invoice_payment_intents_invoice_idx').on(t.gymId, t.invoiceId, t.paymentIntentId),
   check('invoice_payment_intents_sequence_check', sql`${t.sequence} is null or ${t.sequence} > 0`),
+  // Not unique per invoice: the audit catch-up renumbers an invoice's rows one at a time.
+  check('invoice_payment_intents_processing_check', sql`(${t.kind} = 'processing') = (${t.sequence} is not null)`),
   check('invoice_payment_intents_resolved_check', sql`${t.resolvedCode} is null or ${t.resolvedAt} is not null`),
 ]).enableRLS();
 /**
@@ -352,6 +358,8 @@ export const unsavedPaymentMethods = pgTable('unsaved_payment_methods', {
   choice('unsaved_payment_methods_outcome_check', t.collectionOutcome, ['completed', 'abandoned', 'unlinked']),
   check('unsaved_payment_methods_collection_check', sql`(${t.collectionOutcome} is null) = (${t.collectionCompletedAt} is null)`),
   check('unsaved_payment_methods_revoked_check', sql`${t.revokedInvoiceId} is null or ${t.revokedAt} is not null`),
+  check('unsaved_payment_methods_skipped_check',
+    sql`(${t.skipMandateId} is null and ${t.skipSetupId} is null) or ${t.skippedAt} is not null`),
 ]).enableRLS();
 /**
  * Webhook dispatch recovery for one of the gym's `stripe_events` rows (`event_id` is that row's ID): automatic resets

@@ -546,6 +546,22 @@ wider ones. `reason` is the ledger's only column the app may update (`mutableCol
 it. It changes no existing row. The previous minor release counts a removal in every balance, but its staff credit
 history can't read the kind.
 
+Migration `0079_billing_state_checks.sql` adds checks and indexes to the billing state of `0059` and `0060`, and changes
+no row: every writer, backfill and catch-up step already writes rows the checks accept. Replacing the `invoices` check
+blocks reads and writes of `invoices` until the migration is done.
+
+* `invoice_payment_intents.sequence` is set on every `processing` row and on no other
+  (`invoice_payment_intents_processing_check`). It isn't unique per invoice: the audit catch-up renumbers an invoice's
+  rows one at a time.
+* `unsaved_payment_methods.skip_mandate_id` and `skip_setup_id` are set only with `skipped_at`
+  (`unsaved_payment_methods_skipped_check`).
+* `invoices.dunning_retry_days` is null or a JSON array of positive whole numbers; an empty one means no automatic
+  retries (`invoices_dunning_retry_days_check`, replacing the check for any array).
+* `invoice_payment_intents_invoice_idx` on `(gym_id, invoice_id, payment_intent_id)` serves reads of an invoice's rows of
+  every kind, and of an intent's `late` rows across Stripe generations, which the table's partial keys can't.
+* `invoice_dispute_records_payment_idx` on `(gym_id, payment_id)` serves the payment foreign key. The database doesn't
+  check that the payment belongs to the record's invoice; tests of each writer do.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

@@ -37,6 +37,7 @@ const fixtureReaders = new Set([
   'apps/server/src/infra/storage/storage.test.ts',
   'apps/server/test/boot.test.ts',
   'packages/db/src/billing-effects-upgrade.test.ts',
+  'packages/db/src/billing-state-checks-upgrade.test.ts',
   'packages/db/src/payment-intents-upgrade.test.ts',
   'packages/db/src/stripe-switch-state-upgrade.test.ts',
   'packages/db/src/testing/database-upgrade.test.ts',

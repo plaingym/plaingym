@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see the dispute writer wait on the gym row lock.
 import { and, asc, eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The test counts the alert's permanent queue key in its isolated database.
-import { auditEvents, gyms, invoices, jobs, paymentAttempts, payments, refunds, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, invoiceDisputeRecords, invoices, jobs, paymentAttempts, payments, refunds, uuidv7 } from '@plaingym/db';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -103,6 +103,21 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     const rows = await f.read();
     expect(rows.refunds).toMatchObject([{ id: refundId, processorId: refund.id, status: 'canceled' }]);
     expect(await readEffects(db.forGym, f.gymId, { notice: 'refund_canceled' })).toHaveLength(1);
+  });
+  it.each(['webhook', 'restore'] as const)('records a dispute from the %s with a payment of its own invoice, not another of the household', async path => {
+    const f = await fixture(), intentId = await charged(f), { invoice, payments: [disputed] } = await f.read();
+    for (const number of [901, 902]) {
+      const other = await factory('invoices', f.gymId, { householdId: invoice.householdId, currency: 'CAD', status: 'paid', number });
+      await factory('payments', f.gymId, { invoiceId: other.id, currency: 'CAD', method: 'card', amountCents: 10000,
+        paymentIntentId: 'pi_other_' + number, chargeId: 'ch_other_' + number });
+    }
+    f.provider.recordDispute({ id: 'dp_own', chargeId: intentId, amount: 10000, status: 'open' });
+    if (path === 'webhook') await f.webhook('charge.dispute.created', { kind: 'dispute', id: 'dp_own' });
+    else await f.restore();
+    expect(await db.forGym(f.gymId, tx => tx.select({ disputeId: invoiceDisputeRecords.disputeId, invoiceId: invoiceDisputeRecords.invoiceId,
+      paymentId: invoiceDisputeRecords.paymentId, paymentInvoiceId: payments.invoiceId }).from(invoiceDisputeRecords)
+      .leftJoin(payments, eq(payments.id, invoiceDisputeRecords.paymentId))))
+      .toEqual([{ disputeId: 'dp_own', invoiceId: invoice.id, paymentId: disputed!.id, paymentInvoiceId: invoice.id }]);
   });
   it('raises the owner alert for a dispute found during restore once, under the webhook path key', async () => {
     const f = await fixture(), intentId = await charged(f);

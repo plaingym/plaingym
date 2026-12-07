@@ -79,12 +79,52 @@ describe('billing state tables', () => {
     await intent({ kind: 'review', sequence: null, reviewReason: 'pending' });
     await intent({ kind: 'review', sequence: null, reviewReason: 'customer_mismatch' });
     await expect(intent({ kind: 'review', sequence: null, reviewReason: 'pending' })).rejects.toMatchObject(rejected('23505'));
-    for (const values of [{ kind: 'review' as const, reviewReason: null }, { kind: 'late' as const, reviewReason: 'pending' },
-      { kind: 'review' as const, reviewReason: 'unknown' }, { kind: 'processing' as const, sequence: 0 },
-      { kind: 'processing' as const, resolvedCode: 'card_declined' }])
-      await expect(factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values })).rejects.toMatchObject(rejected('23514'));
+    for (const [name, values] of [['review', { kind: 'review', sequence: null, reviewReason: null }],
+      ['review', { kind: 'late', sequence: null, reviewReason: 'pending' }],
+      ['review_reason', { kind: 'review', sequence: null, reviewReason: 'unknown' }],
+      ['sequence', { kind: 'processing', sequence: 0 }], ['resolved', { kind: 'processing', resolvedCode: 'card_declined' }]] as const)
+      await expect(factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values })).rejects.toMatchObject(
+        { cause: { code: '23514', constraint_name: 'invoice_payment_intents_' + name + '_check' } });
     // Another invoice may hold the same intent.
     await expect(factory('invoicePaymentIntents', gymA, { paymentIntentId, kind: 'processing' })).resolves.toMatchObject({ paymentIntentId });
+  });
+
+  it('numbers exactly the processing payment intents, and lets two of an invoice share a number', async () => {
+    const invoice = await factory('invoices', gymA);
+    const intent = (values: Partial<typeof invoicePaymentIntents.$inferInsert>) => factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values });
+    const refused = { cause: { code: '23514', constraint_name: 'invoice_payment_intents_processing_check' } };
+    await expect(intent({ kind: 'processing', sequence: null })).rejects.toMatchObject(refused);
+    await expect(intent({ kind: 'late', sequence: 1 })).rejects.toMatchObject(refused);
+    await expect(intent({ kind: 'review', reviewReason: 'pending', sequence: 1 })).rejects.toMatchObject(refused);
+    await intent({ kind: 'processing', sequence: 1 });
+    // As while the audit catch-up renumbers an invoice's rows.
+    const repeated = await intent({ kind: 'processing', sequence: 1 });
+    await expect(db.forGym(gymA, tx => tx.update(invoicePaymentIntents).set({ sequence: null }).where(eq(invoicePaymentIntents.id, repeated.id))))
+      .rejects.toMatchObject(refused);
+    await intent({ kind: 'late', sequence: null });
+    await intent({ kind: 'late', sequence: null, resolvedAt: new Date(), resolvedCode: 'canceled' });
+    await intent({ kind: 'review', sequence: null, reviewReason: 'attempt_resolved' });
+  });
+
+  it('keeps a skip\'s mandate and setup only with its time', async () => {
+    const refused = { cause: { code: '23514', constraint_name: 'unsaved_payment_methods_skipped_check' } }, skippedAt = new Date();
+    for (const values of [{ skipMandateId: 'mandate_1' }, { skipSetupId: 'seti_1' }, { skipMandateId: 'mandate_1', skipSetupId: 'seti_1' },
+      { skipSetupId: 'seti_1', revokedAt: skippedAt }])
+      await expect(factory('unsavedPaymentMethods', gymA, values)).rejects.toMatchObject(refused);
+    for (const values of [{}, { skippedAt }, { skippedAt, skipMandateId: 'mandate_1' }, { skippedAt, skipSetupId: 'seti_1' },
+      { skippedAt, skipMandateId: 'mandate_1', skipSetupId: 'seti_1' }, { revokedAt: skippedAt },
+      { collectionCompletedAt: skippedAt, collectionOutcome: 'completed' }])
+      await expect(factory('unsavedPaymentMethods', gymA, values)).resolves.toMatchObject(values);
+  });
+
+  it('keeps an invoice\'s retry days a list of positive whole numbers, or empty', async () => {
+    const invoice = await factory('invoices', gymA);
+    const save = (days: unknown) => db.forGym(gymA, tx => tx.update(invoices).set({ dunningRetryDays: days as number[] | null })
+      .where(eq(invoices.id, invoice.id)).returning({ days: invoices.dunningRetryDays }));
+    for (const days of [{ days: 3 }, 3, '3', [0], [-1], [1.5], [3, 0], ['3'], [null], [true], [[3]], [[]], [{ day: 3 }]])
+      await expect(save(days), JSON.stringify(days)).rejects.toMatchObject(
+        { cause: { code: '23514', constraint_name: 'invoices_dunning_retry_days_check' } });
+    for (const days of [null, [], [3, 7], [1], [1, 4, 14, 28]]) expect(await save(days)).toEqual([{ days }]);
   });
 
   it('keeps one row per session, event and restore audit row', async () => {

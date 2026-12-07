@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 import { invoices, paymentMethods, payments } from './billing.js';
 import { base, choice, instant, ref, scoped } from './common.js';
 import { households } from './members.js';
@@ -66,6 +66,7 @@ export const invoiceDisputeRecords = pgTable('invoice_dispute_records', {
   ref('invoice_dispute_records_invoice_fk', t.gymId, t.invoiceId, invoices),
   ref('invoice_dispute_records_payment_fk', t.gymId, t.paymentId, payments),
   unique('invoice_dispute_records_dispute_key').on(t.gymId, t.invoiceId, t.disputeId),
+  index('invoice_dispute_records_payment_idx').on(t.gymId, t.paymentId),
 ]).enableRLS();
 
 /** Saved payment methods the app imported from Stripe rather than collected itself, and when. */

@@ -10,6 +10,7 @@ import { createAuditCatchup } from '../../core/audit-catchup.js';
 import { TestClock } from '../../core/clock.js';
 import { unalertedDisputes } from '../billing/alerts/disputes.query.js';
 import { createCheckoutDebitReviewProvider } from '../billing/alerts/checkout-debits.js';
+import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
 import { checkoutReviewAction, createReconciliation } from '../billing/runner/reconciliation.js';
 import { stripeAuditFactory } from '../billing/stripe-state.test-helper.js';
 import { latestTestSwitchId, stripeSwitchSnapshot, stripeWriteCurrent } from '../billing/stripe-writes.js';
@@ -153,6 +154,27 @@ describe('disputes the older release recorded', () => {
     const after = await records(gymId);
     await rerun(gymId);
     expect(await records(gymId)).toEqual(after);
+  });
+
+  it('gives each dispute the app recorded a payment of its own invoice, as the app did', async () => {
+    const writer = createDisputeRefundWriter({ scope: database.forGym, clock: new TestClock(at(5)), transitions: { processorRefund: () => Promise.reject(new Error('No refund in this test')) } });
+    // Two invoices of one household, each with two payments and a dispute on its first.
+    const bills = [await invoice(gymId), await invoice(gymId)];
+    for (const [index, bill] of bills.entries()) {
+      const pay = (name: string) => factory('payments', gymId, { invoiceId: bill.id, currency: 'USD', method: 'card', paymentIntentId: 'pi_' + name + index });
+      const payment = await pay('disputed');
+      await pay('beside');
+      expect(await writer.dispute(gymId, payment, { id: 'dp_' + index, chargeId: payment.paymentIntentId!, amount: 1000, status: 'open' })).toBe('recorded');
+    }
+    const stored = () => database.forGym(gymId, tx => tx.select({ disputeId: invoiceDisputeRecords.disputeId, invoiceId: invoiceDisputeRecords.invoiceId,
+      paymentInvoiceId: payments.invoiceId, intent: payments.paymentIntentId }).from(invoiceDisputeRecords)
+      .leftJoin(payments, eq(payments.id, invoiceDisputeRecords.paymentId)).orderBy(invoiceDisputeRecords.disputeId));
+    const own = bills.map((bill, index) => ({ disputeId: 'dp_' + index, invoiceId: bill.id, paymentInvoiceId: bill.id, intent: 'pi_disputed' + index }));
+    expect(await stored()).toEqual(own);
+    // The older release wrote the same audits and no records.
+    await database.forGym(gymId, tx => tx.delete(invoiceDisputeRecords));
+    await catchup.run(gymId);
+    expect(await stored()).toEqual(own);
   });
 
   it.each(['invoice', 'payment'] as const)("fails instead of waiting for a payment write that holds the %s, so the two can't deadlock", async held => {

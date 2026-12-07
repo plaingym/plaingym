@@ -638,7 +638,7 @@ describe('Settings → Payments: test to live', () => {
     expect(state).toMatchObject({ savedMode: 'live', lastSavedMode: 'live', testSwitchId: cleared!.id, testSwitchedAt: cleared!.occurredAt,
       switchSnapshotId: (await audits(gymC, 'integrations.stripe_saved')).at(-1)!.id, switchSnapshotReason: 'stripe_test_cleared' });
     expect(await database.forGym(gymC, (tx) => tx.select().from(invoiceDisputeRecords))).toMatchObject([
-      { invoiceId: paid.id, disputeId: 'dp_test', testClosedAt: clock.now() }]);
+      { invoiceId: paid.id, disputeId: 'dp_test', paymentId: null, testClosedAt: clock.now() }]);
     // The test Checkout sessions can't complete, the action-needed intent is cancelled, and the old test endpoint is gone.
     expect(test.objects.get(payLink.id)).toMatchObject({ status: 'expired' });
     expect(test.objects.get(setup.id)).toMatchObject({ status: 'expired' });
