@@ -14,7 +14,7 @@ import { userNames } from '../../../components/ui/page.js';
 import { ApiError } from '../../../lib/api.js';
 import { cn } from '../../../lib/utils.js';
 import { billingClient, loadCatalog, previewPriceChange, type BillingClient } from './api.js';
-import { planTermsChanged, PriceChange, type PriceChangeState } from './price-change.js';
+import { planTermsChanged, PriceChange, priceRefusalText, type PriceChangeState } from './price-change.js';
 import { ArchiveConfirmation, CatalogEditor, type CatalogKind, type CatalogRecord } from './editor.js';
 import { money, revisionConflict, saveError, say, text } from './format.js';
 import { PackCatalog } from '../packs/catalog.js';
@@ -60,6 +60,8 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
       let initial: PlanPriceChangePreview;
       try { initial = await previewPriceChange(client, record.id, Number(input.amountCents), effectiveOn); }
       catch (error) {
+        const refused = priceRefusalText(error, record.currency);
+        if (refused) { setMessage(refused); return; }
         if (error instanceof ApiError && error.status === 409) { setStale(revisionConflict(error)); await cache.invalidateQueries({ queryKey: key }); }
         throw error;
       }

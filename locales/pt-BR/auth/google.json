@@ -45,6 +45,7 @@
   "installConfigured": "A configuração desta instalação define o acesso pelo Google, então ele não pode ser mudado aqui.",
   "notConfigured": "Sua academia não tem um cliente do Google próprio.",
   "conflict": "Estas configurações mudaram em outra janela. Elas foram recarregadas; tente de novo.",
+  "conflictReloadFailed": "Sua mudança não foi salva, e não foi possível carregar as configurações mais recentes do acesso pelo Google.",
   "error": "Não deu certo. Tente de novo.",
   "loadError": "Não foi possível carregar as configurações de acesso pelo Google.",
   "reload": "Recarregar"

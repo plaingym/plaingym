@@ -150,6 +150,18 @@ describe('Settings → Payments', () => {
     expect(screen.queryByRole('form', { name: 'Payments' })).toBeNull();
     expect(document.body.textContent).not.toContain("Stripe couldn't check");
   });
+  it('reloads a refused bank debit switch, and leaves neither the switch nor the form usable', async () => {
+    renderSection();
+    const toggle = await screen.findByRole('switch', { name: 'Accept bank payments' }) as HTMLInputElement;
+    expect(toggle.disabled).toBe(false);
+    client.PUT.mockImplementation(async () => { current = { ...integrations, integrationsEditable: false, paymentsEditable: false };
+      return refusal(403, 'integrations', 'operator_managed'); });
+    await userEvent.setup().click(toggle);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Whoever runs this install manages email, SMS and payments/);
+    await waitFor(() => expect(toggle.disabled).toBe(true));
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByRole('form', { name: 'Payments' })).toBeNull();
+  });
   it('explains the billing pause after connecting Stripe when the restore check ran without it', async () => {
     const get = client.GET.getMockImplementation()!;
     client.GET.mockImplementation((path: string) => path === '/api/settings/go-live' ? Promise.resolve(reply(200, { data: {

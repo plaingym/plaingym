@@ -18,7 +18,7 @@ inside their own container. A truncated preview disables All.
 
 Changing the price together with the billing interval or currency offers only **New members only**,
 with an explanation that existing memberships retain their current terms and price. This path opens
-without fetching a membership preview. The apply step words the price-change service's own
+without fetching a membership preview. The preview and apply steps word the price-change service's own
 refusals (an invalid request, a passed date, a price off the currency's step, a missing plan or
 membership) from the catalog by the response's `details.reason`, in the page's language; it never reads
 or shows the server's message. Route validation, sign-in, permission and rate-limit errors use the

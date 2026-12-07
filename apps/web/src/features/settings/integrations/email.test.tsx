@@ -181,8 +181,20 @@ describe('Settings → Email', () => {
     client.PUT.mockImplementation(async () => { current = { ...integrations, integrationsEditable: false };
       return refusal(403, 'integrations', 'operator_managed'); });
     await user.click(within(form).getByRole('button', { name: 'Send test email and save' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Whoever runs this install manages email, SMS and payments/);
+    // Payments stay the owner's here, so the refusal names email and SMS only.
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Whoever runs this install manages email and SMS, so/);
     expect(screen.queryByRole('form', { name: 'Use your own SMTP service' })).toBeNull();
+    expect(screen.getByRole('form', { name: 'Payments' })).toBeDefined();
+    expect(document.body.textContent).not.toContain('manages email, SMS and payments');
+  });
+  it('names payments too when the operator takes over everything', async () => {
+    const user = userEvent.setup(); renderSection();
+    const form = await fill(user);
+    await user.click(within(form).getByRole('checkbox', { name: /I understand/ }));
+    client.PUT.mockImplementation(async () => { current = { ...integrations, integrationsEditable: false, paymentsEditable: false };
+      return refusal(403, 'integrations', 'operator_managed'); });
+    await user.click(within(form).getByRole('button', { name: 'Send test email and save' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Whoever runs this install manages email, SMS and payments/);
   });
   it('removes the gym’s settings after saying how sign-in changes', async () => {
     current = { ...gymEmail, email: { ...gymEmail.email, googleConfigured: true } };

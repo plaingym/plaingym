@@ -748,6 +748,17 @@ describe('schedule calendar and session detail', () => {
     expect(badge.classList).toContain('bg-card');
     expect(badge.classList).toContain('border-border');
   });
+  it.each([['week', WeekView], ['agenda', AgendaView]] as const)('keeps the muted badges of a hovered class apart from its card in the %s view', (_, View) => {
+    const tags = [{ id: '00000000-0000-7000-8000-000000000011', name: 'Open training', revision: 1, createdAt: '2026-03-01T00:00:00Z' }];
+    render(<View week="2026-03-02" today="2026-03-02" sessions={[{ ...session, tagIds: [tags[0]!.id] }]} options={options} tags={tags} onOpen={vi.fn()}/>);
+    const card = screen.getByRole('button', { name: /Evening class/ });
+    expect(card.classList).toContain('hover:bg-muted');
+    expect(card.classList).toContain('group/session');
+    for (const badge of [within(card).getByText('Scheduled'), within(card).getByText('Open training')]) {
+      expect(badge.classList).toContain('group-hover/session:bg-card');
+      expect(badge.classList).toContain('group-hover/session:ring-border');
+    }
+  });
   it('labels a session with its tags where a class type used to show', () => {
     const tag = (n: number, name: string) => ({ id: '00000000-0000-7000-8000-00000000010' + n, name, createdAt: session.createdAt, revision: 1 });
     const tags = [tag(1, 'Open training'), tag(2, 'Gi')];

@@ -9,7 +9,7 @@
   "smsCountLanguage": "Readers in {language}: {characters} / 480 characters · {segments} per text",
   "segmentCount_one": "{number} segment",
   "segmentCount_other": "{number} segments",
-  "smsTooLong": "Keep the complete text, including the gym name and STOP line, within 480 characters.",
+  "smsTooLong": "Keep the complete text, including the gym name and STOP line, within 480 characters. It must fit with the STOP line of every language.",
   "smsQuietHours": "Texts require announcements consent and send once per phone, between 08:00 and 21:00 in the gym timezone. Outside those hours, texts wait until 08:00. Email sends immediately.",
   "testTo": "Test phone number",
   "testSms": "Send test text",

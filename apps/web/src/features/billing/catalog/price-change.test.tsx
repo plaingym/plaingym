@@ -135,6 +135,26 @@ describe('plan price change step', () => {
       expect(await refused(400, 'unknown_reason', 'Private SQL detail')).toBe(text('error'));
     });
   });
+  describe.each([
+    { language: 'en', passed: 'The price change must start on or after today', step: 'Amounts in KWD must be a multiple of 10 minor units.' },
+    { language: 'pt-BR', passed: 'A mudança de preço precisa começar hoje ou depois', step: 'Valores em KWD devem ser múltiplos de 10 unidades menores.' },
+  ])('preview refusals in $language', ({ language, passed, step }) => {
+    beforeAll(() => loadLanguage(language));
+    afterAll(() => loadLanguage('en'));
+    it.each([
+      ['price_change_date_passed', passed], ['price_off_step', step], ['unknown_reason', undefined],
+    ])('words a refused preview of another date for %s', async (reason, expected) => {
+      const dinar: Plan = { ...plan, currency: 'KWD' };
+      const client = createBillingClient(async () => Response.json({ error: { code: 'invalid_request', message: 'Something the server wrote',
+        details: { reason: [reason] } } }, { status: 400 }));
+      render(<PriceChange kind="price" plan={dinar} input={input} initial={{ ...initial, plan: dinar }} client={client}
+        done={async () => {}} reload={async () => {}} cancel={() => {}} onResult={() => {}}/>);
+      choose(text('pcChoice_chosen'));
+      fireEvent.change(screen.getByLabelText(text('pcDate')), { target: { value: '2026-12-20' } });
+      fireEvent.click(screen.getByRole('button', { name: text('pcRefresh') }));
+      expect((await screen.findByRole('alert')).querySelector('p')!.textContent).toBe(expected ?? text('error'));
+    });
+  });
   it('saves new members only through the plan update, without calling apply', async () => {
     const f = start(); review(); apply();
     await waitFor(() => expect(f.done).toHaveBeenCalledOnce());

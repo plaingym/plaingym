@@ -24,8 +24,9 @@ type Sent = { response: { ok: boolean; status: number }; data?: unknown };
 
 function Field({ label, help, children }: { label: string; help?: string; children: (describedBy: string | undefined) => ReactNode }) {
   const id = useId();
-  return <div className="grid min-w-0 gap-2">
-    <Label className="grid min-w-0 gap-2">{label}{children(help ? id : undefined)}</Label>
+  // `content-start`: beside a taller field (Phone) the cell stretches, and the input must stay under its label.
+  return <div className="grid min-w-0 content-start gap-2">
+    <Label className="grid min-w-0 content-start gap-2">{label}{children(help ? id : undefined)}</Label>
     {help && <p id={id} className="text-sm text-muted-foreground">{help}</p>}
   </div>;
 }

@@ -109,6 +109,16 @@ describe('catalog and member billing screens', () => {
     expect(screen.queryByRole('dialog', { name: 'Price change result' })).toBeNull();
   });
 
+  it('words a refused first preview from its reason, keeping the draft', async () => {
+    const api = client(); vi.mocked(api.call).mockRejectedValueOnce(new ApiError(400, 'invalid_request', ['price_change_date_passed']));
+    start(<CatalogWorkspace gymId={id(1)} client={api}/>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
+    fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '120.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('The price change must start on or after today');
+    expect((screen.getByLabelText('Amount (CAD)') as HTMLInputElement).value).toBe('120.00');
+    expect(api.call).toHaveBeenCalledTimes(1);
+  });
   it.each(['interval', 'currency'] as const)('offers only new members without a preview when the price and %s change', async term => {
     const api = client();
     if (term === 'currency') api.settings.mockResolvedValue({ ...settings, currency: 'USD' });

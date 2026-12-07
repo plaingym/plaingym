@@ -14,7 +14,10 @@ The optional text composer shows the gym prefix and mandatory STOP line (in the
 gym's language), the complete 480-character limit and the shared GSM-7/UCS-2
 segment estimate. Each reader's opt-out line is in their own language
 (`sms-versions.ts`), so a language whose text takes another number of segments, or
-falls on the other side of the limit, gets a line of its own.
+falls on the other side of the limit, gets a line of its own. The text must fit the
+limit with every shipped language's line, whoever will read it: Preview and both
+tests are refused before any request when one doesn't. A language whose line hasn't
+loaded is left to the server, which checks every language.
 Preview shows distinct consenting phone recipients and the server's segment count
 for each language that has a text reader: one line per language when the counts
 differ (the gym's language first), else a single line. With no text recipient yet the

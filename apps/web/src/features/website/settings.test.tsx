@@ -49,6 +49,13 @@ describe('website settings', () => {
     expect(sections.forModules(new Set(['website'])).some((entry) => entry.id === 'settingsSections.website')).toBe(true);
   });
 
+  it('keeps Email under its label beside the taller phone field', async () => {
+    start();
+    const label = (await screen.findByLabelText('Public email address')).closest('label')!;
+    expect(label.classList).toContain('content-start');
+    expect(label.parentElement!.classList).toContain('content-start');
+  });
+
   it('explains preparation while off and shows private photo previews without linking to the public site', async () => {
     client.GET.mockImplementation(async (path: string) => path === '/api/website' ? reply(200, { data: stored }) : reply(200, { data: { ...gym, websiteEnabled: false } }));
     start();

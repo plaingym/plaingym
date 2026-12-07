@@ -53,7 +53,7 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
     setBusy(true); setMessage(null);
     try {
       const result = await gym.save((revision, signal) => api.PUT('/api/settings/payments/bank-debits', { signal, body: { revision, bankDebitsEnabled } }));
-      if (result.status >= 300) setMessage({ kind: 'alert', text: refusedText(result) });
+      if (result.status >= 300) setMessage({ kind: 'alert', text: refusedText(await state.refused(result)) });
     } catch (error) { setMessage({ kind: 'alert', text: failedText(error) }); }
     finally { setBusy(false); }
   }

@@ -13,13 +13,14 @@ import { ApiError } from '../../../lib/api.js';
 import { applyPriceChange, previewPriceChange, type BillingClient } from './api.js';
 import { money, say, selectClass, text } from './format.js';
 
-/** The apply refusals this screen words itself, by the `details.reason` the server sends; its message is never read. */
+/** The preview and apply refusals this screen words itself, by the `details.reason` the server sends; its message is never read. */
 const refusalKeys = [['plan_not_found', 'pcPlanNotFound'], ['membership_not_found', 'pcMembershipNotFound'],
   ['price_change_invalid', 'pcRequestInvalid'], ['price_change_date_passed', 'pcDatePassed'], ['price_off_step', 'pcAmountStep']] as const;
-function failureText(failure: unknown, currency: string) {
+/** The words for a price change refusal, or nothing for any other failure. */
+export function priceRefusalText(failure: unknown, currency: string) {
   const key = failure instanceof ApiError ? refusalKeys.find(([reason]) => failure.reason.includes(reason))?.[1] : undefined;
   // Only the step refusal has placeholders; a plan's currency is its gym's.
-  return key ? say(key, { currency, step: minorUnitStep(currency) }) : text('error');
+  return key && say(key, { currency, step: minorUnitStep(currency) });
 }
 
 type Choice = 'new' | 'all' | 'chosen';
@@ -112,7 +113,7 @@ export function PriceChange(props: Props) {
       // Keep explicit choices; newly eligible rows use their default tick.
       setTicks(current => new Set(fresh.memberships.filter(row => !row.skipReason && (touched.current.has(row.id)
         ? current.has(row.id) : row.tickedByDefault)).map(row => row.id)));
-    } catch { setError(text('error')); } finally { setBusy(false); }
+    } catch (failure) { setError(priceRefusalText(failure, plan.currency) ?? text('error')); } finally { setBusy(false); }
   }
   async function apply() {
     if (busy || conflict || (choice !== 'new' && (!dateReady || !selected.length || (warning && !confirmed)))) return;
@@ -136,7 +137,7 @@ export function PriceChange(props: Props) {
       // Cancel is gone once the attempt started, so every error also offers the reload (a lasting failure must not trap staff).
       if (failure instanceof ApiError && failure.status === 409) {
         setConflict(true); setError(text(failure.reason.includes('request_reused') ? 'pcReused' : 'pcConflict'));
-      } else setError(failureText(failure, plan.currency));
+      } else setError(priceRefusalText(failure, plan.currency) ?? text('error'));
     } finally { setBusy(false); }
   }
   async function reloadPlan() {

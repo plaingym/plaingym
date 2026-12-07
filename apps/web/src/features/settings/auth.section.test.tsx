@@ -352,6 +352,55 @@ describe('Settings → Google sign-in', () => {
     section();
     expect(await screen.findByText(failure)).toBeDefined();
   });
+  it.each(['Save', 'Turn off Google sign-in'] as const)('says %s did not happen when the reread after a 409 fails, and holds both until a read works', async (action) => {
+    const unread = 'Your change wasn\'t saved, and the latest Google sign-in settings couldn\'t be loaded.';
+    google = { ...off, source: 'gym', clientId: 'gym-client', clientSecretSet: true };
+    section();
+    await userEvent.click(await screen.findByRole('button', { name: 'Replace client' }));
+    await userEvent.type(screen.getByLabelText('Client ID'), 'typed-client');
+    await userEvent.type(screen.getByLabelText('Client secret'), 'typed-secret');
+    await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: { ...settings, revision: 4 } }) : reply(500));
+    server.PUT.mockResolvedValue(refusal(409, 'revision', 'stale'));
+    server.DELETE.mockResolvedValue(refusal(409, 'revision', 'stale'));
+    await userEvent.click(screen.getByRole('button', { name: action }));
+    if (action !== 'Save') await confirmRemove();
+    expect(await screen.findByText(unread)).toBeDefined();
+    expect(screen.queryByText(/They have been reloaded/)).toBeNull();
+    const save = screen.getByRole('button', { name: 'Save' }), remove = screen.getByRole('button', { name: 'Turn off Google sign-in' });
+    expect(save.matches(':disabled')).toBe(true);
+    expect(remove.matches(':disabled')).toBe(true);
+    // A retry that fails too changes nothing.
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await settle();
+    expect(screen.getByText(unread)).toBeDefined();
+    expect(save.matches(':disabled')).toBe(true);
+    expect(remove.matches(':disabled')).toBe(true);
+    google = { ...google, clientId: 'other-client', revision: 4 };
+    server.GET.mockImplementation(async (path: string) => path === '/api/settings' ? reply(200, { data: { ...settings, revision: 4 } }) : reply(200, { data: google }));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('These settings changed in another window. They have been reloaded; try again.');
+    expect(screen.queryByText(unread)).toBeNull();
+    expect(screen.getByText('Client ID: other-client')).toBeDefined();
+    expect(save.matches(':disabled')).toBe(false);
+    expect(remove.matches(':disabled')).toBe(false);
+  });
+  it('retries a failed read of both the gym and the Google settings with one button', async () => {
+    section();
+    await screen.findByText(/Google sign-in is off/);
+    await userEvent.type(screen.getByLabelText('Client ID'), 'typed-client');
+    await userEvent.type(screen.getByLabelText('Client secret'), 'typed-secret');
+    await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
+    server.GET.mockImplementation(async () => reply(500));
+    server.PUT.mockResolvedValue(refusal(409, 'revision', 'stale'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/latest Google sign-in settings couldn't be loaded/);
+    expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+    readSettings();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(false));
+    expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success');
+  });
   it('aborts a save that times out', async () => {
     section();
     expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();

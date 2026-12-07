@@ -9,6 +9,7 @@ import { AnnouncementWorkspace, AnnouncementPage, historyPollInterval } from './
 import { AnnouncementEditor, type AnnouncementAttempt } from './editor.js';
 import { announcementClient, type Announcement, type AnnouncementClient } from './api.js';
 import { ApiError } from '../../lib/api.js';
+import { loadLanguage, t } from '../../lib/i18n.js';
 import { createRegistries } from '../../lib/registries.js';
 import { visibleAdminNavigation } from '../../app/admin-shell.js';
 import { ShellServicesContext } from '../../app/context.js';
@@ -80,6 +81,28 @@ it('counts a text as the gym\'s language and every other language\'s readers get
   expect(await screen.findByText('1 text recipient · up to 2 segments per recipient')).toBeDefined();
   expect(screen.getByText('1 email recipient')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Continue to confirmation' })).toBeDefined();
+});
+it.each([
+  ['en', 'Keep the complete text, including the gym name and STOP line, within 480 characters. It must fit with the STOP line of every language.'],
+  ['pt-BR', 'Mantenha o texto completo, com o nome da academia e a linha do STOP, em até 480 caracteres. Ele precisa caber com a linha do STOP de todos os idiomas.'],
+] as const)('blocks a text that is too long only in another language, in %s', async (language, refusal) => {
+  await loadLanguage(language);
+  try {
+    const service = client();
+    editor(service);
+    const [subject, message] = screen.getAllByRole('textbox');
+    fireEvent.change(subject!, { target: { value: 'Classes' } });
+    fireEvent.change(message!, { target: { value: 'Email' } });
+    await userEvent.click(screen.getByRole('checkbox', { name: t('announcements/screens:includeSms') }));
+    // Within 480 with the English line, past it with the longer Portuguese one.
+    fireEvent.change(screen.getByLabelText(t('announcements/screens:smsBody')), { target: { value: 'x'.repeat(480 - 'Our Gym: \nReply STOP to opt out'.length) } });
+    await screen.findByText(/482/);
+    await userEvent.click(screen.getByRole('button', { name: t('announcements/screens:preview') }));
+    expect(screen.getByRole('alert').textContent).toContain(refusal);
+    await userEvent.click(screen.getByRole('button', { name: t('announcements/screens:test') }));
+    expect(service.preview).not.toHaveBeenCalled();
+    expect(service.test).not.toHaveBeenCalled();
+  } finally { await loadLanguage('en'); }
 });
 async function previewTexts(preview: Awaited<ReturnType<AnnouncementClient['preview']>>) {
   const service = client(); vi.mocked(service.preview).mockResolvedValue(preview);

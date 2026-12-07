@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parseResponse } from '../../lib/response.js';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { googleCallbackPath, googleLoginResponseSchema, type GoogleLogin } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../app/context.js';
@@ -8,7 +8,7 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
-import { Alert, FormMessage } from '../../components/ui/alert.js';
+import { Alert, FormMessage, useRevealed } from '../../components/ui/alert.js';
 import { ErrorState } from '../../components/ui/states.js';
 import { useGymSettings } from './gym-settings.js';
 import { Field } from '../setup/field.js';
@@ -92,12 +92,25 @@ export function GoogleLoginSettings() {
   const [busy, setBusy] = useState<'save' | 'remove' | null>(null), [message, setMessage] = useState<Message | null>(null), [open, setOpen] = useState(false);
   const [rejected, setRejected] = useState(false), [confirming, setConfirming] = useState(false);
   const removing = useRef(false);
+  // Set when the settings couldn't be read after a 409: the time of the values still held, so any later read ends it,
+  // and the refusal to word then. Until then the values shown may be old, and nothing is saved over them.
+  const [unread, setUnread] = useState<{ at: number; status: number; reason: string | null } | null>(null);
+  const stale = unread !== null && query.dataUpdatedAt === unread.at;
+  const staleBox = useRevealed<HTMLDivElement>(stale);
+  const failure = (status: number, reason: string | null) =>
+    setMessage({ kind: 'alert', text: label(reason && refusals[reason] ? refusals[reason] : status === 409 ? 'conflict' : 'error') });
+  useEffect(() => {
+    if (!unread || query.dataUpdatedAt === unread.at) return;
+    setUnread(null); failure(unread.status, unread.reason);
+  }, [unread, query.dataUpdatedAt]);
   if (query.isError && !query.data) return <ErrorState message={label('loadError')} onRetry={() => void query.refetch()} retryLabel={label('reload')}/>;
   const google = query.data;
   if (!google || !googleSectionListed(google)) return null;
 
+  /** `unreadAt` is set when a 409's reread failed: the time of the values still held. */
+  type Outcome = { status: number; reason: string | null; check?: GoogleLogin['check']; unreadAt?: number };
   /** Goes through the settings page's save queue with its one gym revision; the reply's revision is adopted. */
-  async function change(send: (revision: number, signal: AbortSignal) => Promise<Reply>): Promise<{ status: number; reason: string | null; check?: GoogleLogin['check'] }> {
+  async function change(send: (revision: number, signal: AbortSignal) => Promise<Reply>): Promise<Outcome> {
     const saved = await gym.save(async (revision, signal) => {
       const reply = await send(revision, signal);
       return { response: reply.response, data: reply.response.ok ? reply.data : reply.error };
@@ -109,11 +122,18 @@ export function GoogleLoginSettings() {
       await cache.invalidateQueries({ queryKey: bootstrapKey });
       return { status: saved.status, reason: null, check };
     }
-    if (saved.status === 409) await query.refetch();
-    return { status: saved.status, reason: reasonOf(saved.data) };
+    const refused = { status: saved.status, reason: reasonOf(saved.data) };
+    if (saved.status !== 409) return refused;
+    const reread = await query.refetch();
+    return reread.isError ? { ...refused, unreadAt: reread.dataUpdatedAt } : refused;
   }
-  const failure = (status: number, reason: string | null) =>
-    setMessage({ kind: 'alert', text: label(reason && refusals[reason] ? refusals[reason] : status === 409 ? 'conflict' : 'error') });
+  /** A failed reread is said in the section's own error box, with its retry, in place of the refusal. */
+  const refuse = ({ status, reason, unreadAt }: Outcome) =>
+    unreadAt === undefined ? failure(status, reason) : setUnread({ at: unreadAt, status, reason });
+  function retry() {
+    if (gym.failed) gym.reload();
+    void query.refetch();
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setMessage(null); setRejected(false);
     const form = new FormData(event.currentTarget), field = (name: string) => String(form.get(name) ?? '').trim();
@@ -121,7 +141,7 @@ export function GoogleLoginSettings() {
     try {
       const reply = await change((revision, signal) => api.PUT('/api/settings/integrations/google', { signal, body: { revision, clientId: field('clientId'), clientSecret: field('clientSecret') } }));
       if (reply.status < 300) { setMessage({ kind: 'status', text: googleCheckText(reply.check) }); setOpen(false); }
-      else { setRejected(reply.reason === 'google_rejected'); failure(reply.status, reply.reason); }
+      else { setRejected(reply.reason === 'google_rejected'); refuse(reply); }
     } catch { setMessage({ kind: 'alert', text: label('error') }); }
     finally { setBusy(null); }
   }
@@ -132,7 +152,7 @@ export function GoogleLoginSettings() {
     try {
       const reply = await change((revision, signal) => api.DELETE('/api/settings/integrations/google', { signal, body: { revision } }));
       if (reply.status < 300) setMessage({ kind: 'status', text: label('removed') });
-      else failure(reply.status, reply.reason);
+      else refuse(reply);
     } catch { setMessage({ kind: 'alert', text: label('error') }); }
     finally { removing.current = false; setBusy(null); }
   }
@@ -149,13 +169,16 @@ export function GoogleLoginSettings() {
     {google.installProblem && <Alert variant={google.source === 'gym' ? 'info' : 'error'} role="note">{label('installProblem.' + google.installProblem.reason, { variable: google.installProblem.variable })}</Alert>}
     {google.unreadable && <p role="alert" className="text-sm">{label('unreadable')}</p>}
     <FormMessage message={message}/>
-    {gym.failed && google.editable && <ErrorState message={label('error')} onRetry={gym.reload}/>}
+    {stale && <div ref={staleBox} tabIndex={-1} className="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <ErrorState message={label('conflictReloadFailed')} onRetry={retry} retryDisabled={query.isFetching}/>
+    </div>}
+    {!stale && gym.failed && google.editable && <ErrorState message={label('error')} onRetry={gym.reload}/>}
     <GoogleRedirect/>
     {(google.source === 'gym' || google.unreadable) && <div className="grid min-w-0 gap-2">
       {google.removeBlocked && <p className="text-sm text-muted-foreground">{label('onlySignIn')}</p>}
       <div className="flex flex-col items-start gap-3 sm:flex-row">
         {!formOpen && <Button type="button" variant="outline" disabled={busy !== null} onClick={() => { setMessage(null); setRejected(false); setOpen(true); }}>{label('replace')}</Button>}
-        <Button type="button" variant="outline" disabled={busy !== null || google.removeBlocked || gym.failed}
+        <Button type="button" variant="outline" disabled={busy !== null || google.removeBlocked || gym.failed || stale}
           onClick={() => { setMessage(null); setRejected(false); setConfirming(true); }}>{label(busy === 'remove' ? 'removing' : 'remove')}</Button>
       </div>
     </div>}
@@ -165,7 +188,7 @@ export function GoogleLoginSettings() {
         <GoogleClientFields idPrefix="settings-google" rejected={rejected} refusalHidden checks={false}
           onEdit={() => { if (rejected) { setRejected(false); setMessage(null); } }}/>
         <div className="flex flex-col items-start gap-3 sm:flex-row">
-          <Button type="submit" disabled={gym.failed}>{label(busy === 'save' ? 'saving' : 'save')}</Button>
+          <Button type="submit" disabled={gym.failed || stale}>{label(busy === 'save' ? 'saving' : 'save')}</Button>
           {google.source === 'gym' && <Button type="button" variant="outline" onClick={() => { setRejected(false); setOpen(false); }}>{label('cancel')}</Button>}
         </div>
       </fieldset>
@@ -176,7 +199,7 @@ export function GoogleLoginSettings() {
         <p>{label('turnOffSecret')}</p>
       </div>
       <DialogActions>
-        <Button variant="destructive" disabled={gym.failed} onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
+        <Button variant="destructive" disabled={gym.failed || stale} onClick={() => { setConfirming(false); void remove(); }}>{label('remove')}</Button>
         <DialogCancel variant="outline">{label('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}

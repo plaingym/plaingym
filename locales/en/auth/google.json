@@ -45,6 +45,7 @@
   "installConfigured": "This install's configuration sets Google sign-in, so it can't be changed here.",
   "notConfigured": "Your gym has no Google client of its own.",
   "conflict": "These settings changed in another window. They have been reloaded; try again.",
+  "conflictReloadFailed": "Your change wasn't saved, and the latest Google sign-in settings couldn't be loaded.",
   "error": "That didn't work. Please try again.",
   "loadError": "Google sign-in settings could not be loaded.",
   "reload": "Reload"

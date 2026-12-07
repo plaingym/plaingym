@@ -9,7 +9,7 @@
   "smsCountLanguage": "Leitores em {language}: {characters} / 480 caracteres · {segments} por SMS",
   "segmentCount_one": "{number} segmento",
   "segmentCount_other": "{number} segmentos",
-  "smsTooLong": "Mantenha o texto completo, com o nome da academia e a linha do STOP, em até 480 caracteres.",
+  "smsTooLong": "Mantenha o texto completo, com o nome da academia e a linha do STOP, em até 480 caracteres. Ele precisa caber com a linha do STOP de todos os idiomas.",
   "smsQuietHours": "Os SMS exigem consentimento para comunicados e vão uma vez para cada telefone, entre 08:00 e 21:00 no fuso horário da academia. Fora desse horário, esperam até as 08:00. O e-mail é enviado na hora.",
   "testTo": "Telefone de teste",
   "testSms": "Enviar SMS de teste",
