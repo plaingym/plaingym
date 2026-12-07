@@ -68,8 +68,14 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
   async function checkBilling(gymId: string, payment: boolean) {
     if (payment && !(await settings(gymId)).billingEnabled) unavailable();
   }
+  /**
+   * Locks the link, which callers take before its invoice. `no key update` still excludes every other lock or change of
+   * the link except `key share`, which a foreign key check takes: a start that stores a session reserved by another link
+   * inserts a row naming that link while it holds the invoice, and would deadlock with that link's own start if it had to
+   * wait for this lock.
+   */
   async function locked(tx: Transaction, gymId: string, linkId: string, completing = false) {
-    const [link] = await tx.select().from(signedLinks).where(eq(signedLinks.id, linkId)).for('update');
+    const [link] = await tx.select().from(signedLinks).where(eq(signedLinks.id, linkId)).for('no key update');
     if (!link || link.gymId !== gymId || link.revokedAt || (!completing && link.usedAt) || link.expiresAt <= clock.now()
       || !['pay_invoice', 'update_card', 'onboarding'].includes(link.purpose)) missing();
     const [household] = await tx.select().from(households).where(eq(households.id, link.householdId));
@@ -398,7 +404,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       // A simultaneous start of another link that read the same reservation got this session from the provider, stored it
       // and revoked this link: it is that start's payment page, so it stays open. This start's own write rolled back.
       const kept = invoiceId !== undefined && error instanceof AppError && error.code === 'not_found' && await scope(gymId, async tx => {
-        const [link] = await tx.select({ revokedAt: signedLinks.revokedAt }).from(signedLinks).where(eq(signedLinks.id, linkId)).for('update');
+        const [link] = await tx.select({ revokedAt: signedLinks.revokedAt }).from(signedLinks).where(eq(signedLinks.id, linkId)).for('no key update');
         const [invoice] = await tx.select({ status: invoices.status, checkoutSessionId: invoices.checkoutSessionId }).from(invoices)
           .where(eq(invoices.id, invoiceId)).for('update');
         return !!link?.revokedAt && !!invoice && ['open', 'past_due'].includes(invoice.status) && invoice.checkoutSessionId === session.id;

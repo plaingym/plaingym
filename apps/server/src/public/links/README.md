@@ -203,10 +203,13 @@ pay link opens an invoice's open, link-tagged session, the service expires it,
 re-reads it and renews under the invoice lock. If payment wins that race, starting
 returns a conflict. When two links take over one invoice's session at once, the
 one that finds the other's new session stored answers 409 with reason
-`checkout_in_progress` and leaves that session open. A member portal start never
-takes over the open session of a link the same login minted later for that
-invoice: it answers the same 409 and leaves that session open. Untagged sessions remain shared. Network or revocation errors
-never authorize a wider resource.
+`checkout_in_progress` and leaves that session open. A start locks its link
+`FOR NO KEY UPDATE` before the invoice, so another link's start can store the
+session both got from the provider, under the link that reserved it, without the
+two deadlocking. A member portal start never takes over the open session of a
+link the same login minted later for that invoice: it answers the same 409 and
+leaves that session open. Untagged sessions remain shared. Network or revocation
+errors never authorize a wider resource.
 
 Starting Checkout does not use the link. The browser receives an authenticated,
 HTTP-only return receipt containing the session and link IDs. The provider sees

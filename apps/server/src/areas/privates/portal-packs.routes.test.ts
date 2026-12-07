@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { auditEvents, households, invoices, members, paymentAttempts, privateCreditEntries, privateLessonPackSales, privateLessonPacks, privateLessonTypes, signedLinks,
   taxRates, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables, no-restricted-imports -- A third connection holds a table lock on the disposable database.
+import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
@@ -491,8 +493,9 @@ describe('portal private lesson pack routes', () => {
     f.hooks.beforeSale = async () => { if (++arrived === 2) release(); await both; };
     const responses = await Promise.all([buy(server, f.pack.id, f.child.id, r2), buy(server, f.pack.id, f.child.id, r2)]);
     f.hooks.beforeSale = async () => {};
-    // Both sales answer the first invoice. The two Checkout starts for it then race in the portal billing, which keeps one
-    // session usable: the other start answers 409 (its link revoked, or its takeover overtaken), and nothing is issued twice.
+    // Both sales answer the first invoice. The two Checkout starts for it then race in the portal billing. In every order at
+    // least one of them answers its Checkout; the other may answer 409 (its link revoked, or its takeover overtaken), and
+    // nothing is issued twice.
     const invoices = await Promise.all(sold.mock.results.map(result => result.value as Promise<{ id: string }>));
     expect(invoices.map(invoice => invoice.id)).toEqual([first.data.invoiceId, first.data.invoiceId]);
     expect(responses.some(response => response.status === 200)).toBe(true);
@@ -503,6 +506,72 @@ describe('portal private lesson pack routes', () => {
     const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'privates.pack.continued')));
     expect(audits).toMatchObject([{ after: { requestId: r2, invoiceId: first.data.invoiceId } }]);
     expect((await f.stored()).sales).toHaveLength(1);
+  });
+
+  it('answers one of two sends when the other is storing the Checkout both got from Stripe', async () => {
+    const f = await fixture(), server = f.app(payerPrincipal(f)), r2 = uuidv7();
+    const first = await bought(await buy(server, f.pack.id, f.child.id));
+    // Both sends expire the first Checkout. The one let through first reserves the next, and the other gets that same
+    // Checkout from Stripe's idempotency key, under the first one's link.
+    const gate = () => ({ reached: Promise.withResolvers<void>(), open: Promise.withResolvers<void>() });
+    const expiries = [gate(), gate()], creates = [gate(), gate()];
+    const pass = async (at: ReturnType<typeof gate> | undefined) => { at?.reached.resolve(); await at?.open.promise; };
+    const expire = f.fake.expireCheckout.bind(f.fake), create = f.fake.createCheckout.bind(f.fake);
+    let expired = 0, created = 0;
+    const expireCalls = vi.spyOn(f.fake, 'expireCheckout').mockImplementation(async id => { await pass(expiries[expired++]); return expire(id); });
+    const createCalls = vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const at = creates[created++], session = await create(request);
+      await pass(at);
+      return session;
+    });
+    const sends = [buy(server, f.pack.id, f.child.id, r2), buy(server, f.pack.id, f.child.id, r2)];
+    // A send that answers before its gates open fails the test at once instead of leaving it waiting.
+    const early = Promise.race(sends).then(async response => { throw new Error(`A send answered early: ${response.status} ${await response.clone().text()}`); });
+    early.catch(() => undefined);
+    const reached = (at: ReturnType<typeof gate>) => Promise.race([at.reached.promise, early]);
+    const holder = openConnection(db.appUrl, 1);
+    try {
+      await Promise.all(expiries.map(reached));
+      expiries[0]!.open.resolve();
+      await reached(creates[0]!);
+      expiries[1]!.open.resolve();
+      await reached(creates[1]!);
+      await holder.sql.begin(async tx => {
+        // pg_locks is read afresh each time; pg_stat_activity would keep this transaction's first list of connections.
+        const waitingFor = async (pid: number) =>
+          (await tx<{ pid: number }[]>`select distinct pid from pg_locks where not granted and ${pid}::int = any(pg_blocking_pids(pid))`).map(row => row.pid);
+        const [self] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+        await tx`lock table signed_link_sessions in share mode`;
+        // The second send holds the invoice and is about to keep the session under the first send's link.
+        creates[1]!.open.resolve();
+        await expect.poll(() => waitingFor(self!.pid), { timeout: 10_000 }).toHaveLength(1);
+        const [second] = await waitingFor(self!.pid);
+        // The first send holds its link and waits for the invoice. Then the second goes on.
+        creates[0]!.open.resolve();
+        await expect.poll(() => waitingFor(second!), { timeout: 10_000 }).toHaveLength(1);
+      });
+    } finally {
+      // A failed check above still lets both sends finish before the database closes.
+      for (const at of [...expiries, ...creates]) at.open.resolve();
+      await Promise.allSettled(sends);
+      await holder.close();
+    }
+    const responses = (await Promise.all(sends)).sort((a, b) => a.status - b.status);
+    expect(responses.map(response => response.status)).toEqual([200, 409]);
+    const cookie = /plaingym_link_checkout=([^;]+)/.exec(responses[0]!.headers.get('set-cookie') ?? '')?.[1];
+    expect((await bought(responses[0]!)).data.invoiceId).toBe(first.data.invoiceId);
+    expect(await responses[1]!.json()).toMatchObject({ error: { details: { reason: ['checkout_in_progress'] } } });
+    // Stripe made one new Checkout: the answered send's, still open, and the one the invoice keeps.
+    const sessions = await Promise.all(createCalls.mock.results.map(result => result.value as Promise<CheckoutSession>));
+    const { sessionId } = receipts.open(cookie, f.clock.now(), { gymId: f.gymId })!;
+    expect(sessions.map(session => session.id)).toEqual([sessionId, sessionId]);
+    expect(expireCalls.mock.calls.flat()).not.toContain(sessionId);
+    expect(await f.fake.readPaymentObject({ kind: 'checkout', id: sessionId })).toMatchObject({ value: { object: { status: 'open' } } });
+    const rows = await f.stored();
+    expect(rows.invoices).toMatchObject([{ id: first.data.invoiceId, status: 'open', checkoutSessionId: sessionId }]);
+    expect(rows.sales).toHaveLength(1);
+    const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'privates.pack.continued')));
+    expect(audits).toMatchObject([{ after: { requestId: r2, invoiceId: first.data.invoiceId } }]);
   });
 
   it('lists only packs a household can buy, each with its taxed total, which its invoice charges', async () => {
