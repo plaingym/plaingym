@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import { AppError, type Clock } from '@plaingym/shared';
 import { waiverDocumentSchema, type WaiverDocument } from '@plaingym/shared/contracts';
-import type { Uploads } from '../../infra/storage/index.js';
+import type { UploadInfo, Uploads } from '../../infra/storage/index.js';
 import { route } from '../../core/registry.js';
 import { setPolicy } from '../../core/csp.js';
 import type { RequestEnvironment } from '../../core/context.js';
@@ -21,12 +21,16 @@ const byteLimit = 10 * 1024 * 1024;
 const claimSchema = z.strictObject({ gymId: z.uuid(), document: waiverDocumentSchema, expires: z.number().int().safe() });
 function notFound(): never { throw new AppError('not_found', 'Document not found'); }
 
-/** Check the immutable object's place and metadata through either provider before any of its bytes are read. */
-export async function headWaiverDocument(uploads: Uploads, gymId: string, document: WaiverDocument): Promise<void> {
+/**
+ * Check the immutable object's place and metadata through either provider before any of its bytes are read, and answer
+ * what storage knows about it.
+ */
+export async function headWaiverDocument(uploads: Uploads, gymId: string, document: WaiverDocument): Promise<UploadInfo> {
   const prefix = `${gymId}/waivers/templates/`;
   if (!document.key.startsWith(prefix) || !/^[0-9a-f-]{36}\.pdf$/.test(document.key.slice(prefix.length))) notFound();
   const info = await uploads.head(document.key);
   if (!info || info.deletedAt || info.contentType !== 'application/pdf' || info.size !== document.bytes || info.size > byteLimit) notFound();
+  return info;
 }
 const integrityFailure = () => new Error('Waiver document integrity failure');
 /**
@@ -65,9 +69,14 @@ export async function verifyWaiverDocument(uploads: Uploads, gymId: string, docu
   const reader = (await checkedStream(uploads, document)).getReader();
   while (!(await reader.read()).done) { /* Hashing happens as the chunks pass. */ }
 }
-/** For the PDF queue, which needs the bytes themselves: one buffer of the recorded size, filled as the checked chunks arrive. */
-export async function readWaiverDocument(uploads: Uploads, gymId: string, document: WaiverDocument): Promise<Uint8Array<ArrayBuffer>> {
-  await headWaiverDocument(uploads, gymId, document);
+/**
+ * For the PDF queue, which needs the bytes themselves: one buffer of the recorded size, filled as the checked chunks
+ * arrive. `onHead` receives what the check before the read learned, so a caller needn't ask storage again.
+ */
+export async function readWaiverDocument(uploads: Uploads, gymId: string, document: WaiverDocument,
+  onHead?: (info: UploadInfo) => void): Promise<Uint8Array<ArrayBuffer>> {
+  const info = await headWaiverDocument(uploads, gymId, document);
+  onHead?.(info);
   const reader = (await checkedStream(uploads, document)).getReader(), bytes = new Uint8Array(document.bytes);
   let offset = 0;
   for (;;) {

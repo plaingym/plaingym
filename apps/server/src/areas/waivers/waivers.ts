@@ -90,19 +90,20 @@ export function createWaiversService(options: WaiverOptions) {
     if (digest(bytes) !== hash) invalid(waiverValidation('imageDigest'));
     return bytes;
   }
-  async function documentBytes(gymId: string, document: c.WaiverDocument) {
-    return readWaiverDocument(await options.uploadsFor(gymId), gymId, document);
+  async function documentBytes(gymId: string, document: c.WaiverDocument, onHead?: Parameters<typeof readWaiverDocument>[3]) {
+    return readWaiverDocument(await options.uploadsFor(gymId), gymId, document, onHead);
   }
   /** Checks the template's text or document; for a document, answers when its upload was stored. */
   async function validateTemplate(gymId: string, input: c.WaiverCreateTemplateRequest): Promise<Date | undefined> {
     if (!input.document) { await validateTemplatePdf(input); return undefined; }
     service.documentDelivery();
-    const result = await validateDocumentPdf(() => documentBytes(gymId, input.document!), gymId);
+    let uploadedAt: Date | undefined;
+    const result = await validateDocumentPdf(() => documentBytes(gymId, input.document!, info => { uploadedAt = info.createdAt; }), gymId);
     if (result.pages !== input.document.pages) invalid(waiverValidation('documentPageCount'));
     await validateTemplatePdf({ name: input.name, body: '' });
-    const info = await (await options.uploadsFor(gymId)).head(input.document.key);
-    if (!info || info.deletedAt) notFound();
-    return info.createdAt;
+    // Without an age the naming check can't run, so the save is refused.
+    if (!uploadedAt) notFound();
+    return uploadedAt;
   }
   /**
    * Inside the saving transaction: a version may name an upload the sweep could already have judged unnamed only when

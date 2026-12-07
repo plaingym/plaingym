@@ -51,11 +51,11 @@ describe('the document file sweep', () => {
     const g = await gym();
     await expect(createDocumentFileSweep({ scope: db.forGym, clock }).sweep(g.gymId)).resolves.toBe(0);
   });
-  it('runs as an hourly gym job', async () => {
+  it('runs as a daily gym job', async () => {
     const g = await gym(), upload = await service.uploadFile(g.context, jpeg());
     clock.set(new Date(clock.now().getTime() + documentFileSweepAge));
     const [job] = createDocumentFileSweepJobs(() => sweeper);
-    expect(job).toMatchObject({ id: DOCUMENT_FILE_SWEEP_JOB, cron: '41 * * * *' });
+    expect(job).toMatchObject({ id: DOCUMENT_FILE_SWEEP_JOB, cron: '41 3 * * *' });
     await job!.handler({}, { jobId: uuidv7(), gymId: g.gymId, timezone: 'UTC', attempt: 1, clock });
     expect(await deleted(g.gymId, upload.key)).toBe(true);
     expect(jobs.map((entry) => entry.id)).toEqual([DOCUMENT_FILE_SWEEP_JOB]);

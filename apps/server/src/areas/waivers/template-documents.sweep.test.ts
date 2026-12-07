@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -59,8 +59,18 @@ describe('the waiver template upload sweep against PostgreSQL', () => {
     expect(await a.deleted(current.key)).toBe(false);
   });
 
-  it('registers the sweep as an hourly gym job', () => {
-    expect(jobs.find((job) => job.id === TEMPLATE_DOCUMENT_SWEEP_JOB)).toMatchObject({ cron: expect.stringMatching(/^\d+ \* \* \* \*$/) });
+  it('registers the sweep as a daily gym job', () => {
+    expect(jobs.find((job) => job.id === TEMPLATE_DOCUMENT_SWEEP_JOB)).toMatchObject({ cron: '53 3 * * *' });
+  });
+
+  it('asks storage about the document once for each save', async () => {
+    const clock = new TestClock('2026-11-05T12:00:00Z'), a = await gym(clock), document = await a.upload();
+    const head = vi.spyOn(a.uploads, 'head');
+    const template = await a.service.createTemplate(a.ctx, { name: 'Participation', kind: 'agreement', body: '', document });
+    expect(head.mock.calls.map(([key]) => key)).toEqual([document.key]);
+    head.mockClear();
+    await a.service.publishTemplate(a.ctx, template.id, { name: 'Participation', kind: 'agreement', body: '', document, expectedVersion: 1 });
+    expect(head.mock.calls.map(([key]) => key)).toEqual([document.key]);
   });
 
   it('refuses a save naming an upload past the naming age and saves nothing, but keeps a file a version names', async () => {

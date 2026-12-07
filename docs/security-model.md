@@ -467,7 +467,7 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   sandboxed policy, as the waiver template document is, and each client address reads them within the waiver
   documents' budget (300 a minute). Another gym's document IDs are not found, and replacing or deleting a document
   marks its old file deleted. Staff upload at most 10 files a minute per gym, as for waiver templates. Creates,
-  changes and reorders run one after another under a per-gym lock, so two documents never name one file. An hourly
+  changes and reorders run one after another under a per-gym lock, so two documents never name one file. A daily
   gym job marks deleted the gym's uploaded document files that no document names once they are a day old; a
   document may name only an upload less than 23 hours old, so it never names a file that job removes.
 
@@ -912,7 +912,7 @@ Link issuance reads metadata only; the download checks the complete content hash
 Document reads and capability downloads are rate-limited per client within each
 gym, separately from uploads. Bad tokens cannot consume a gym-wide download budget.
 Old versions and documents referenced by signatures remain retained after retirement.
-An hourly gym job marks deleted the gym's uploaded template documents that no
+A daily gym job marks deleted the gym's uploaded template documents that no
 template version and no signed record names once they are a day old; a version may
 newly name only an upload less than 23 hours old, so no save names a file that job
 removes. It reads only the gym's own template upload prefix, never signature images

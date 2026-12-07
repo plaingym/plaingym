@@ -7,8 +7,8 @@ import { sweepTemplateDocuments, TEMPLATE_DOCUMENT_SWEEP_JOB } from './template-
 export const SIGNATURE_IMAGE_SWEEP_JOB = 'waivers.signature-images.sweep';
 export { TEMPLATE_DOCUMENT_SWEEP_JOB };
 const cron = '20 3 * * *';
-// Hourly, so an unnamed template upload goes about a day after it was stored.
-const templateCron = '53 * * * *';
+// Daily, as each run lists the gym's uploads: an unnamed template upload goes within two days of being stored.
+const templateCron = '53 3 * * *';
 type SweepOptions = Pick<WaiverOptions, 'uploadsFor' | 'scope'>;
 async function sweep(options: SweepOptions, gymId: string, now: Date) {
   await sweepSignatureImages({ gymId, uploads: await options.uploadsFor(gymId), now, ...(options.scope ? { scope: options.scope } : {}) });

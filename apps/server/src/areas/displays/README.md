@@ -119,10 +119,11 @@ requests can't share a file or a position. A document names only an upload young
 commits (`releaseFiles`). The service needs the gym's file storage, passed once by the runtime with
 `configureDisplayDocuments({ uploadsFor, clock })`; without it text documents work and files answer 503.
 
-`documents.sweep.ts` is the hourly gym job `displays.documents.sweep` (registered in `jobs.ts`, using the storage and
+`documents.sweep.ts` is the daily gym job `displays.documents.sweep` (registered in `jobs.ts`, using the storage and
 clock given to `configureDisplayDocuments`): it lists `<gymId>/displays/documents/`, and marks deleted each file
-older than `documentFileSweepAge` (24 hours) that no document names. The hour between the two ages is why it can
-read the names without the lock: no transaction naming a file can last that long. Marking twice changes nothing.
+older than `documentFileSweepAge` (24 hours) that no document names, so such a file goes within two days. The hour
+between the two ages is why it can read the names without the lock: no transaction naming a file can last that long.
+Marking twice changes nothing.
 
 `documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
 up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, which answers

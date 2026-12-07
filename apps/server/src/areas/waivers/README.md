@@ -146,9 +146,9 @@ Documents are limited to 10 MiB and 20 pages, validated before storage under a n
 immutable `${gymId}/waivers/templates/<uuid>.pdf` key, and never logged. The demo
 refuses these uploads with its existing uploads-disabled message.
 An upload that nothing names, such as one whose dialog was closed or whose save
-was refused, is marked deleted by the hourly `waivers.template-documents.sweep`
+was refused, is marked deleted by the daily `waivers.template-documents.sweep`
 gym job (`template-documents.sweep.ts`, registered in `waivers.jobs.ts`) once it
-is a day old. A file any template version names, current, superseded or retired,
+is a day old, so within two days. A file any template version names, current, superseded or retired,
 or any signed record's snapshot names is kept, as is any file under the prefix
 not named like an upload; signature images and signed copies live under other
 prefixes and are never read. A version may newly name only an upload less than 23

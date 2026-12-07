@@ -47,7 +47,7 @@ export function createDocumentFileSweep(options: DocumentFileSweepOptions = {}) 
 }
 export type DocumentFileSweep = ReturnType<typeof createDocumentFileSweep>;
 
-/** Hourly, for each gym: its unnamed document uploads go a day after they were stored. */
+/** Daily, for each gym, as each run lists its uploads: an unnamed document upload goes within two days of being stored. */
 export function createDocumentFileSweepJobs(sweep: () => DocumentFileSweep): JobRegistration[] {
-  return [{ id: DOCUMENT_FILE_SWEEP_JOB, cron: '41 * * * *', handler: async (_payload, context) => { await sweep().sweep(context.gymId); } }];
+  return [{ id: DOCUMENT_FILE_SWEEP_JOB, cron: '41 3 * * *', handler: async (_payload, context) => { await sweep().sweep(context.gymId); } }];
 }
