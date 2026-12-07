@@ -145,8 +145,13 @@ function studentParts(options: PortalSeedOptions) {
     await progress(scope, ranks, now, gymId, student.member.id,
       flavour.ranks ? { id: program.id, rankSystemId: program.rankSystemId!, promotions: flavour.student.promotions } : null,
       classes.filter(row => Date.parse(row.startsAt) < now.getTime()));
-    await bookings(scope, fixed, gymId, student, flavour.student.waitlistClass,
-      classes.filter(row => Date.parse(row.startsAt) > now.getTime() + bookingMargin));
+    const ahead = (row: ClassSession) => Date.parse(row.startsAt) > now.getTime() + bookingMargin;
+    // A gym seeded before its adult program was added keeps the waitlist class, and the student's history, in an
+    // earlier program.
+    const waitlistElsewhere = sessions.some(row => row.status === 'scheduled' && row.name === flavour.student.waitlistClass
+      && !row.programIds.includes(program.id) && ahead(row));
+    await bookings(scope, fixed, gymId, student, { name: flavour.student.waitlistClass, elsewhere: waitlistElsewhere },
+      classes.filter(ahead));
   }
   async function bill(context: SeedContext) {
     if (!options.billingPaymentsFor) return;
@@ -210,22 +215,26 @@ async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRan
   }
 }
 
-/** The student books two classes in the portal; the competition team fills a small class whose waitlist the student joins. */
-async function bookings(scope: typeof forGym, clock: Clock, gymId: string, student: Student, waitlistClass: string, upcoming: ClassSession[]) {
+/**
+ * The student books two classes in the portal; the competition team fills a small class whose waitlist the student joins.
+ * `waitlist.elsewhere`: that class is scheduled in another program than the student's, so the student keeps no place.
+ */
+async function bookings(scope: typeof forGym, clock: Clock, gymId: string, student: Student,
+  waitlist: { name: string; elsewhere: boolean }, upcoming: ClassSession[]) {
   const service = createBookingService({ scope, clock }), schedule = createScheduleService({ scope, clock });
   const self = { gymId, actor: { kind: 'user' as const, userId: student.login.userId }, portal: student.login };
   // Each part tops up what a failed or earlier run left, and a later rerun adds nothing once both are in place.
   const held = (await service.list(gymId, { ...page, memberId: student.member.id })).data.filter(row => row.status !== 'cancelled');
   const sorted = [...upcoming].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  const reservable = sorted.filter(row => row.capacity !== null && row.name !== waitlistClass);
+  const reservable = sorted.filter(row => row.capacity !== null && row.name !== waitlist.name);
   // Reservations need a capacity; the small class gets one below.
-  const small = sorted.find(row => row.name === waitlistClass);
+  const small = sorted.find(row => row.name === waitlist.name);
   const missing = Math.max(0, 2 - held.filter(row => row.status === 'booked').length);
   for (const session of reservable.filter(row => !held.some(item => item.sessionId === row.id)).slice(0, missing))
     await service.book(self, { memberId: student.member.id, sessionId: session.id, allowWaitlist: false });
-  if (held.some(row => row.status === 'waitlisted')) return;
+  if (held.some(row => row.status === 'waitlisted') || (!small && waitlist.elsewhere)) return;
   // Without the class the step fails rather than shrinking another public class (portal.md).
-  if (!small) throw new Error(`Demo seed requires an upcoming ${waitlistClass} class`);
+  if (!small) throw new Error(`Demo seed requires an upcoming ${waitlist.name} class`);
   const roles = (await createStaffProfileService(scope).listRoles(gymId, page)).data;
   const coach = roles.find(row => row.role === 'coach') ?? roles.find(row => row.role === 'owner');
   const team = await findDemoMembers(createMembersService({ scope, clock }), gymId);

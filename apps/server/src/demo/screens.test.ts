@@ -2,6 +2,7 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
+import { languagePacks } from '@plaingym/shared';
 import { demoContracts, demoFlavoursResponse } from '@plaingym/shared/contracts';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createDisplayDocumentService } from '../areas/displays/documents.js';
@@ -22,6 +23,7 @@ import { FakeUploads } from '../infra/storage/index.js';
 import type { DemoConfig } from './config.js';
 import { createDemoRoutes, leaderboardPictureVariants, routes as disabledRoutes } from './demo.routes.js';
 import { createLandingAssets } from './landing.assets.js';
+import { productScreens } from './landing.page.js';
 import screenshots from './screenshots.json' with { type: 'json' };
 import { createDemoIdentities } from './identities.js';
 import { demoScreens } from './screens.js';
@@ -143,6 +145,20 @@ describe('the links to a demo gym’s displays', () => {
       expect(new TextDecoder().decode(bytes.subarray(8, 12))).toBe('WEBP');
       expect(bytes).toEqual(new Uint8Array((await createLandingAssets().asset(pictures[variant]!))!));
     }
+    // Each maintained language's address serves that language's own picture; English is the one without a name too.
+    for (const { tag } of languagePacks.filter((pack) => pack.maintained)) {
+      for (const variant of leaderboardPictureVariants) {
+        const [theme, density] = variant.split('-') as ['light' | 'dark', string];
+        const file = productScreens(tag).displays[theme][density === '1x' ? 0 : 1]!;
+        if (tag === 'en') expect(file).toBe(pictures[variant]);
+        else expect(file).not.toBe(pictures[variant]);
+        const response = await appFor(copy).request(`/api/demo/leaderboard-picture/${variant}?language=${tag}`);
+        expect([tag, variant, response.status]).toEqual([tag, variant, 200]);
+        expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array((await createLandingAssets().asset(file))!));
+        expect(response.headers.get('cache-control')).toBe('public, max-age=3600');
+      }
+    }
+    expect((await appFor(copy).request('/api/demo/leaderboard-picture/light-1x?language=fr')).status).toBe(400);
     expect((await appFor(pooled).request('/api/demo/leaderboard-picture/light-1x')).status).toBe(404);
     expect((await appFor(copy).request('/api/demo/leaderboard-picture/sepia-1x')).status).toBe(400);
     expect((await appFor(copy, disabledRoutes).request('/api/demo/leaderboard-picture/light-1x')).status).toBe(404);

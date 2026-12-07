@@ -69,13 +69,31 @@ describe('demo portal seed on a sandbox seeded without the test account', { time
     expect((await studentRows(db, gymId)).bookings.map(row => row.booking.status)).toEqual(['booked', 'booked']);
   });
 
-  it('adds no promotion for anyone when an earlier program holds the history', async () => {
-    const f = fixture(false), { gymId } = db.seeded, actor = { gymId, actor: { kind: 'system' as const } };
+  /** The gym applied an earlier pack: its adult program holds the history and the classes, and the pack's one is new. */
+  async function applyEarlierPack(gymId: string) {
+    const actor = { gymId, actor: { kind: 'system' as const } };
     const ranks = createRanksService({ scope: db.forGym, clock: new TestClock('2026-10-26T12:00:00Z'), criteria:createPromotionCriteria(createAttendanceQueries({ scope: db.forGym })) });
     const adult = (await ranks.listPrograms(gymId, { limit: 100, offset: 0 })).data.find(row => row.name === 'BJJ')!;
-    // The gym applied an earlier pack: its adult program holds the history, and the pack's one is new.
     await ranks.updateProgram(actor, adult.id, { revision: adult.revision, name: 'BJJ All Levels' });
     await ranks.createProgram(actor, { name: 'BJJ', rankSystemId: adult.rankSystemId, active: true });
+  }
+
+  it('finishes every step with no waitlist place when the waitlist class is in an earlier program', async () => {
+    const f = fixture(false), { gymId } = db.seeded, rows = await studentRows(db, gymId);
+    await applyEarlierPack(gymId);
+    const waitlisted = rows.bookings.find(row => row.booking.status === 'waitlisted')!;
+    await db.forGym(gymId, tx => tx.delete(classBookings).where(eq(classBookings.id, waitlisted.booking.id)));
+    const capacities = () => db.forGym(gymId, tx => tx.select({ id: classSessions.id, capacity: classSessions.capacity }).from(classSessions));
+    const before = await capacities();
+    const io = { stdout: vi.fn(), stderr: vi.fn() };
+    expect(await createSeedCommand(db.forGym, f.seed).run([gymId], io)).toBe(0);
+    expect(await capacities()).toEqual(before);
+    expect((await studentRows(db, gymId)).bookings.map(row => row.booking.status)).toEqual(['booked', 'booked']);
+  });
+
+  it('adds no promotion for anyone when an earlier program holds the history', async () => {
+    const f = fixture(false), { gymId } = db.seeded;
+    await applyEarlierPack(gymId);
     const history = () => db.forGym(gymId, async tx => (await tx.select({ id: memberRanks.id }).from(memberRanks)).map(row => row.id).sort());
     const before = await history();
     const io = { stdout: vi.fn(), stderr: vi.fn() };

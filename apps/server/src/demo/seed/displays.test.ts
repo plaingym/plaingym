@@ -17,7 +17,7 @@ import { demoUploads } from '../uploads.js';
 import { createMembersService } from '../../areas/members/members.js';
 import { demoStudent } from '../identities.js';
 import { checkInTimes, demoAvatars, demoBoardCounts, demoHiddenMember, demoKioskMembers, demoPoster,
-  demoStudentName, displaysSeed, displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
+  demoStudentName, demoVisitsPerDay, displaysSeed, displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
 import { demoCreed, demoRules, demoTimers } from './flavours/bjj.js';
 import { demoPin, memberKey } from './members.js';
 import { matHarness } from './mat.fixture.test-helper.js';
@@ -25,8 +25,17 @@ import { baseEnv, pinKey, portalFixture, studentRows } from './portal.fixture.te
 
 const db = useTestDatabase(), mat = matHarness(db);
 const context = (gymId: string) => ({ gymId, timezone: 'UTC', enabledModules: new Set<string>() });
-/** One tie, between the eighth and ninth places. */
+/** The places of a week long enough to hold every count: one tie, between the eighth and ninth. */
 const places = [1, 2, 3, 4, 5, 6, 7, 8, 8, 10];
+/** The most open training check-ins any member holds on one day. */
+function busiestDay(week: Awaited<ReturnType<typeof weekCheckIns>>) {
+  const days = new Map<string, number>();
+  for (const { visit } of week) if (visit.sessionId === null) {
+    const day = `${visit.memberId} ${localDate(visit.occurredAt, 'UTC')}`;
+    days.set(day, (days.get(day) ?? 0) + 1);
+  }
+  return Math.max(0, ...days.values());
+}
 
 const board = (gymId: string, now: Date) => createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC', { includeMinors: false, now });
 /** The board's entries with the member ID as the photo of each one whose photo shows. */
@@ -42,10 +51,11 @@ async function weekCheckIns(gymId: string, now: Date) {
 }
 async function expectFullBoard(gymId: string, now: Date) {
   const { entries } = await board(gymId, now);
-  expect(entries.map((entry) => entry.place)).toEqual(places);
+  expect(entries).toHaveLength(10);
   expect(entries.map((entry) => `${entry.firstName} ${entry.lastInitial}`)).not.toContain('Kenji W.');
   const week = await weekCheckIns(gymId, now);
   expect(week.filter((row) => row.visit.occurredAt > now)).toEqual([]);
+  expect(busiestDay(week)).toBeLessThanOrEqual(demoVisitsPerDay);
   const today = localDate(now, 'UTC'), adultsBorn = adultBornOnOrBefore(today);
   // The board, the hidden adult and the two below it; on a Monday the kiosk members may have nothing yet.
   expect(new Set(week.filter((row) => row.member.dateOfBirth! <= adultsBorn).map((row) => row.member.id)).size)
@@ -54,10 +64,10 @@ async function expectFullBoard(gymId: string, now: Date) {
   // open-mat visit of theirs today.
   expect(week.filter((row) => [...demoKioskMembers, demoStudentName].includes(memberKey(row.member)) && row.visit.sessionId === null
     && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
-  // The hidden adult checks in as often as the best of the board and is still left off it.
+  // The hidden adult checks in often enough for a place and is still left off.
   const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
   expect(hidden[0]!.member.leaderboardHidden).toBe(true);
-  expect(hidden.length).toBeGreaterThanOrEqual(entries[1]!.count);
+  expect(hidden.length).toBeGreaterThanOrEqual(entries.at(-1)!.count);
   return week;
 }
 
@@ -69,6 +79,10 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
 
     const week = await expectFullBoard(gymId, now);
     expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC'))).size).toBeGreaterThanOrEqual(5);
+    const standings = (await board(gymId, now)).entries;
+    expect(standings.map((entry) => entry.place)).toEqual(places);
+    // The hidden adult checks in as often as the best of the board.
+    expect(week.filter((row) => memberKey(row.member) === demoHiddenMember).length).toBeGreaterThanOrEqual(standings[1]!.count);
     expect((await createDisplayLinkService({ scope: db.forGym }).read(gymId)).link).not.toBeNull();
     expect(await createLeaderboardSettingsService({ scope: db.forGym }).read(gymId))
       .toMatchObject({ enabled: true, includeMinors: false, style: 'podium', showPhotos: true });
@@ -121,7 +135,35 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
     await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files }).run(context(gymId));
     const week = await expectFullBoard(gymId, now);
     expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC')))).toEqual(new Set(['2026-11-30']));
-    expect((await board(gymId, now)).entries[0]!.count).toBe(demoBoardCounts[0]);
+    // One day can't hold the week's counts.
+    expect((await board(gymId, now)).entries[0]!.count).toBeLessThan(demoBoardCounts[0]);
+  });
+
+  it('keeps a gym filled on a Tuesday to two check-ins a member a day, at opening times, with ten places', async () => {
+    const clock = new TestClock('2026-12-01T12:00:00Z');
+    const { gymId } = await mat.fixture(clock).service.create(), now = clock.now(), files = new FakeUploads(gymId, clock);
+    await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files }).run(context(gymId));
+    const week = await expectFullBoard(gymId, now), open = week.filter((row) => row.visit.sessionId === null);
+    expect(busiestDay(week)).toBe(demoVisitsPerDay);
+    expect(open.filter((row) => row.visit.occurredAt.getUTCHours() < 6 || row.visit.occurredAt.getUTCHours() > 20)).toEqual([]);
+    // The student's visits are Monday's alone, and not a week's worth of them.
+    const own = open.filter((row) => memberKey(row.member) === demoStudentName);
+    expect(own.length).toBeLessThanOrEqual(demoVisitsPerDay);
+    expect(own.every((row) => localDate(row.visit.occurredAt, 'UTC') === '2026-11-30')).toBe(true);
+    // The places keep a shape: no more than two share the lead.
+    expect((await board(gymId, now)).entries.filter((entry) => entry.place === 1).length).toBeLessThanOrEqual(2);
+    expect((await photoBoard(gymId, now)).slice(0, 3).filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
+  });
+
+  // Only Monday has times to fill, beside its class visits: with everyone given the same, all ten would share the podium
+  // and the board would no longer fit a TV.
+  it('keeps most of the board off the podium of a gym filled early on a Tuesday', async () => {
+    const clock = new TestClock('2026-12-01T00:30:00Z');
+    const { gymId } = await portalFixture(db, false, clock).service.create(), now = clock.now();
+    await expectFullBoard(gymId, now);
+    const steps = (await photoBoard(gymId, now)).filter((entry) => entry.place <= 3);
+    expect(steps.length).toBeLessThanOrEqual(6);
+    expect(steps.filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
   });
 
   it.each(['2026-11-30T12:00:00Z', '2026-12-02T14:00:00Z', '2026-12-04T09:00:00Z', '2026-12-06T20:00:00Z'])(
@@ -131,7 +173,8 @@ describe('demo displays seed', { timeout: 90_000 }, () => {
       await displaysSeed({ scope: db.forGym, clock, uploadsFor: async () => files }).run(context(gymId));
       const full = await board(gymId, now), today = full.days.indexOf(full.today);
       // List, Podium, Pips, Week grid and Race: ten places, three on the podium with their avatars.
-      expect(full.entries.map((entry) => entry.place)).toEqual(places);
+      expect(full.entries).toHaveLength(10);
+      expect(busiestDay(await weekCheckIns(gymId, now))).toBeLessThanOrEqual(demoVisitsPerDay);
       expect((await photoBoard(gymId, now)).slice(0, 3).filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
       // Gym pulse: check-ins on every day so far, and last week's to compare with.
       expect(full.totals.thisWeek.slice(0, today + 1).every((count) => count > 0), full.totals.thisWeek.join()).toBe(true);
@@ -290,7 +333,7 @@ describe('a visitor checking in at the demo kiosk', { timeout: 120_000 }, () => 
   it('adds nothing to a gym already filled earlier in the same week', async () => {
     const { clock, gymId } = await gymAt('2026-12-08T12:00:00Z', '2026-12-07T12:00:00Z');
     expect(await db.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, displaysToppedUp)))).toEqual([]);
-    expect((await board(gymId, clock.now())).entries.map((entry) => entry.place)).toEqual(places);
+    expect((await board(gymId, clock.now())).entries).toHaveLength(10);
   });
 });
 
@@ -301,13 +344,23 @@ describe('demo check-in times', () => {
       const now = new Date(at);
       for (const [count, phase] of [[0, 0], [1, 3], [11, 0], [40, 12]] as const) {
         const times = checkInTimes(monday, now, count, 'UTC', phase);
-        expect(times).toHaveLength(count);
+        // A member with check-ins to be given gets at least one, however little of the week has passed.
+        expect(times.length).toBeGreaterThanOrEqual(Math.min(count, 1));
+        expect(times.length).toBeLessThanOrEqual(count);
+        const days = times.map((time) => localDate(time, 'UTC'));
+        for (const day of days) expect(days.filter((other) => other === day).length).toBeLessThanOrEqual(demoVisitsPerDay);
         for (const time of times) {
           expect(time.getTime()).toBeGreaterThanOrEqual(monday.getTime());
           expect(time.getTime()).toBeLessThanOrEqual(now.getTime());
         }
       }
     });
+  it('keeps to opening times once the gym has opened, even before any usual time has passed', () => {
+    const opening = new Date('2026-11-30T06:00:00Z');
+    const times = checkInTimes(monday, new Date('2026-11-30T06:08:00Z'), 11, 'UTC', 5);
+    expect(times).toHaveLength(demoVisitsPerDay);
+    expect(times.every((time) => time >= opening)).toBe(true);
+  });
   it('spreads a full week over its days at opening times', () => {
     const times = checkInTimes(monday, new Date('2026-12-06T23:00:00Z'), 7, 'Europe/London', 2);
     expect(new Set(times.map((time) => localDate(time, 'Europe/London'))).size).toBe(7);

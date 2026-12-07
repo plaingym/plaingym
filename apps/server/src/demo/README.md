@@ -298,9 +298,12 @@ others: a picture of its podium with the sample members' avatars, its link (and,
 private copy, a QR code of it), a line on member photos and the board styles, a link to
 the board in each style, and
 where the student turns their photo on the board off (**Household**, **Stop showing my
-photo**; on the showcase, in their own copy). The picture is the product page's English gym displays screenshot, served
+photo**; on the showcase, in their own copy). The picture is the product page's gym displays screenshot, served
 on the sandbox's own host by `GET /api/demo/leaderboard-picture/{variant}` (`light-1x`,
 `light-2x`, `dark-1x`, `dark-2x`; 404 outside demo mode and outside an active demo gym).
+`?language=` takes a maintained language pack's tag and serves that language's screenshot (the
+English one when it is left out), so each language's picture is cached at its own address; the
+start page names its own language there.
 The **Gym screens** step then offers the display's first page, **Creed or rules** (the
 flavour's text creed; `bjj`: the student creed) and **Round timer** (its first timer;
 `bjj`: **BJJ rounds**), each as a link under a label that names no discipline. A private
@@ -536,8 +539,8 @@ Runtime and shared composition use these exports:
   The private lesson booking seed (`seed/private-bookings.ts`) adds two lesson packs through the pack catalog, sells
   the first to the one-click student, records it paid in cash and grants its credits, then books sample lessons as
   staff, each two days before it starts: the student's past and upcoming lessons with a credit (one the gym cancels,
-  returning its credit), other members' at the gym (past ones' invoices paid in cash, upcoming ones' left open; no
-  upcoming one is a sample kiosk member's, whose household the kiosk would refuse once it fell overdue). Past lessons
+  returning its credit), other members' at the gym (past ones' invoices paid in cash, upcoming ones' left open and due
+  30 days after the seed, so the kiosk doesn't refuse their households as past due). Past lessons
   are marked attended or no-show as the owner. Booking and cancellation emails aren't queued.
   It runs once (`demo.private_bookings_seeded`) and books nothing in a gym that has bookings already. Its invoices
   are the only ones a sandbox without the shared test account has.
@@ -554,17 +557,24 @@ Runtime and shared composition use these exports:
   (`assets/demo/avatars/`, generated illustrations of no real person, uploaded through the photo service's checks)
   and turns on showing it on the leaderboard for all of them but Rosa Delgado; the Rivera household, the family the
   kiosk examples look up, has none, so a few places show initials. It
-  records this week's open training check-ins between Monday 00:00 and the time of the seed, on a Monday
-  earlier that day, so ten adults fill the board with one tie and every day so far has check-ins, whatever the day;
-  those already seen more often that week take the higher places, but only the first of those who show initials takes
-  a podium step. On a board filled from Tuesday to Sunday the student holds third place. The student's QR code checks
-  in at the kiosk too, so their visits are dated before today. On a Monday the student gets none and isn't among the ten places: their progress
-  page then opens on the class visits of earlier weeks, not on a week's worth of check-ins in one morning. Two of the
+  records this week's open training check-ins up to the time of the seed, so ten adults fill the board and every day
+  so far has check-ins, whatever the day. A member gets at most two of them on one day, at times between 06:00 and
+  shortly after 21:00 (only on a Monday before 06:00, when the gym hasn't opened yet that week, are they dated
+  earlier). While the week can't hold the full counts (11 down to 3 for the ten places, with one tie), the places are
+  scaled down together, so early boards show lower counts and more ties; with room for them all, the ten places have
+  one tie. Those already seen more often that week take the higher places, but only the first of those who show
+  initials takes a podium step, and the others get no check-in that would bring them level with one. Where these
+  check-ins alone could reach the lowest step, nobody else off the steps gets enough to reach it either, so an early
+  board doesn't stand on its podium all at once. On a board filled
+  late in the week the student holds third place; earlier, when their days before today can't hold that count, they may
+  be lower. The student's QR code checks in at the kiosk too, so their visits are dated before today. On a Monday the
+  student gets none and isn't among the ten places: their progress page then opens on the class visits of earlier
+  weeks. Two of the
   adults, **Marcus Rivera** and **Elena Petrova**, are free to check in at the kiosk: none of these open training
   check-ins of theirs is dated today (on a Monday they get none, and stay below the ten places). A gym counts one
   open training visit per member a day, so a
   visitor's open training check-in of either adds a visit to their count for the week. The check-ins are written directly,
-  several a day when the week has just begun, which the check-in service wouldn't allow. A gym seeded one week and
+  up to two a day, which the check-in service wouldn't allow. A gym seeded one week and
   shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that
   week gets no more. A private copy still in use when a new week starts is left as it is.
   The SMS seed enables the sample gym's SMS switch, gives the three longest-standing active members with a phone

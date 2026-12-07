@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
-import { auditEvents, gyms, invoices, members, privateBookings, privateLessonPackSales, privateLessonPacks, privateLessonTypes } from '@plaingym/db';
+import { auditEvents, gyms, invoices, kioskDevices, members, privateBookings, privateLessonPackSales, privateLessonPacks,
+  privateLessonTypes } from '@plaingym/db';
 import { TestClock } from '../../core/clock.js';
+import { createKioskCheckin } from '../../areas/kiosk/standing/checkin.js';
+import { createStandingChecks, inactiveStanding } from '../../areas/kiosk/standing/standing.js';
+import { createBillingStanding, createCreditsStanding } from '../../areas/billing/kiosk-standing.js';
 import { createPrivatePackCredits } from '../../areas/privates/packs.credits.js';
-import { studentRows, useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
+import { demoPin, memberKey } from './members.js';
+import { pinKey, studentRows, useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
 import { demoLessons, demoPacks, privateBookingsSeed, privateBookingsSeeded } from './private-bookings.js';
 
 const { db } = useUnconfiguredSandbox();
@@ -42,10 +47,29 @@ describe('demo private lesson bookings seed', () => {
     expect(past.map(row => row.booking.status).sort()).toEqual(['attended', 'attended', 'no_show']);
     expect(past.filter(row => row.booking.payment === 'invoice').map(row => row.invoice)).toEqual(['paid', 'paid']);
     expect(upcoming.map(row => row.booking.status).sort()).toEqual(['cancelled', 'confirmed', 'confirmed', 'confirmed']);
-    // Neither is a sample kiosk member's: an open invoice soon falls overdue and sends the household to the front desk.
     expect(upcoming.filter(row => row.booking.payment === 'invoice').map(row => [row.member, row.invoice]).sort())
       .toEqual([['Aisha', 'open'], ['Daniel', 'open']]);
     expect(bookings.filter(row => row.booking.payment === 'credit').map(row => row.member)).toEqual(['Alex', 'Alex', 'Alex']);
+  });
+
+  it('leaves the unpaid lessons\' households free to check in at the kiosk the next day', async () => {
+    const gymId = db.seeded.gymId, clock = new TestClock('2026-10-27T12:00:00Z');
+    const kiosk = createKioskCheckin({ scope: db.forGym, clock, pinSecret: async () => pinKey });
+    // Neither adult has signed the sample waiver, which the kiosk asks for from the first day: every other check applies.
+    const signed = createKioskCheckin({ scope: db.forGym, clock, pinSecret: async () => pinKey, standing: createStandingChecks(
+      [inactiveStanding(db.forGym), createBillingStanding(db.forGym), createCreditsStanding(db.forGym)]) });
+    const { everyone, device, open } = await db.forGym(gymId, async tx => ({
+      everyone: await tx.select().from(members), device: (await tx.select().from(kioskDevices))[0]!,
+      open: await tx.select({ dueOn: invoices.dueOn }).from(invoices)
+        .innerJoin(privateBookings, eq(privateBookings.invoiceId, invoices.id)).where(eq(invoices.status, 'open')),
+    }));
+    expect(open).toEqual([{ dueOn: '2026-11-25' }, { dueOn: '2026-11-25' }]);
+    // Ava Chen's guardian has signed, so the kiosk as it is checks her in.
+    for (const [name, desk] of [['Aisha Khan', signed], ['Daniel Chen', signed], ['Ava Chen', kiosk]] as const) {
+      const member = everyone.find(row => memberKey(row) === name)!;
+      const [result] = await desk.checkin(gymId, device.id, { name, pin: demoPin, checkins: [{ memberId: member.id, sessionId: null }] });
+      expect(result!.status, name).toBe('checked_in');
+    }
   });
 
   it('changes nothing when run again', async () => {

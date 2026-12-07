@@ -56,28 +56,38 @@ export const demoAvatars: ReadonlyMap<string, { readonly file: string; readonly 
 /** The display's poster image, shown after the flavour's creed and rules sheet. */
 export const demoPoster = { title: 'Open training poster' } as const;
 
+/** The most open training check-ins the seed gives one member on one day. */
+export const demoVisitsPerDay = 2;
 /** Times of day check-ins are placed at, the busiest first. */
 const slots = ['18:05', '12:10', '07:15', '19:35', '09:05', '16:35', '10:40', '13:40', '06:10', '15:05', '20:50'] as const;
+/** When the gym opens, before the earliest of those. */
+const opens = '06:00';
 
 /**
- * `count` times between `from` and `now`, spread over the days that have passed, at times a gym is open. Early in the
- * week, when too few of those have passed, the times are spread evenly over what there is instead (on a Monday morning,
- * earlier that day). `phase` keeps different members off the same minute.
+ * Up to `count` times between `from` and `now`, at times a gym is open, spread over the days with at most
+ * `demoVisitsPerDay` on each, so early in the week fewer than `count` fit. When fewer than a day's worth of those times
+ * have passed (early on a Monday), the rest of a day's worth are spread over what there is instead, from the opening
+ * time once it has passed. `phase` keeps different members off the same minute.
  */
 export function checkInTimes(from: Date, now: Date, count: number, timezone: string, phase: number): Date[] {
   const dates: string[] = [];
   for (let date = localDate(from, timezone); date <= localDate(now, timezone); date = addDays(date, 1)) dates.push(date);
-  const candidates: Date[] = [];
+  const times: Date[] = [], onDate = new Map<string, number>();
   for (const time of slots) {
     for (let index = 0; index < dates.length; index++) {
-      const start = zonedInstant(dates[(index + phase) % dates.length]!, time, timezone, { gap: 'shift' })!;
-      const at = new Date(start.getTime() + phase * 60_000);
-      if (at >= from && at <= now) candidates.push(at);
+      const date = dates[(index + phase) % dates.length]!, held = onDate.get(date) ?? 0;
+      const at = new Date(zonedInstant(date, time, timezone, { gap: 'shift' })!.getTime() + phase * 60_000);
+      if (times.length >= count || held >= demoVisitsPerDay || at < from || at > now) continue;
+      onDate.set(date, held + 1);
+      times.push(at);
     }
   }
-  if (candidates.length >= count) return candidates.slice(0, count);
-  const span = now.getTime() - from.getTime();
-  return Array.from({ length: count }, (_, index) => new Date(from.getTime() + Math.floor(span * (index + 0.5 + (phase % 12) / 24) / (count + 1))));
+  const short = Math.min(count, demoVisitsPerDay) - times.length;
+  if (short <= 0) return times;
+  const opening = zonedInstant(localDate(now, timezone), opens, timezone, { gap: 'shift' })!;
+  const start = opening > from && opening < now ? opening : from, span = now.getTime() - start.getTime();
+  return [...times, ...Array.from({ length: short }, (_, index) =>
+    new Date(start.getTime() + Math.floor(span * (index + 0.5 + (phase % 12) / 24) / (short + 1))))];
 }
 
 export interface DisplaysSeedOptions {
@@ -183,6 +193,7 @@ async function displaysWereSeeded(tx: Transaction, gymId: string) {
 /**
  * Adds the open-mat check-ins the week of `now` still lacks, up to `now` (up to yesterday for `demoKioskMembers` and
  * the student), so the leaderboard shows the roster in the order of `demoBoardCounts` with the hidden adult left off.
+ * Early in the week, when the days can't hold those counts (`checkInTimes`), they are scaled down together.
  * Visits already recorded count towards them. `ids` names the seeded members. Returns how many check-ins it added.
  */
 async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone: string; now: Date }, ids: ReadonlyMap<string, string>) {
@@ -218,22 +229,36 @@ async function addWeekCheckIns(tx: Transaction, week: { gymId: string; timezone:
   const roster = [...steps, ...seen.filter((entry) => !steps.includes(entry))];
   if (student) roster.splice(Math.min(demoBoardRoster.indexOf(demoStudentName), roster.length), 0, student);
   const listed = new Set([...roster.map(({ row }) => row.id), ids.get(demoHiddenMember)]);
+  // The places keep their shape when the week can't hold them yet, rather than most of the board meeting at the most.
+  const most = checkInTimes(weekStart, now, demoBoardCounts[0], timezone, 0).length;
+  const counts = demoBoardCounts.map((count) => Math.max(1, Math.round(count * most / demoBoardCounts[0])));
   // Every target is raised by the same amount until nobody's earlier visits break the order, on the roster or off it.
-  const tenth = demoBoardCounts[9];
+  const tenth = counts[9]!;
   const raise = Math.max(0,
-    ...roster.map((entry, index) => entry.earlier - demoBoardCounts[index]!),
+    ...roster.map((entry, index) => entry.earlier - counts[index]!),
     ...everyone.filter((row) => !listed.has(row.id) && (leaderboardStatuses as readonly string[]).includes(row.status)
       && (row.dateOfBirth === null || row.dateOfBirth <= adultBornOnOrBefore(today)))
       .map((row) => (earlier.get(row.id) ?? 0) - tenth + 1));
-  const targets = roster.map((entry, index) => ({ ...entry, target: demoBoardCounts[index]! + raise }));
+  const targets = roster.map((entry, index) => ({ ...entry, target: counts[index]! + raise }));
   const absent = attending(demoHiddenMember);
   // The hidden adult trains as much as the second place, and is still left off.
-  if (absent) targets.push({ ...absent, target: Math.max(absent.earlier, demoBoardCounts[1] + raise) });
+  if (absent) targets.push({ ...absent, target: Math.max(absent.earlier, counts[1]! + raise) });
+  const timesFor = (entry: typeof targets[number], phase: number, target = entry.target) =>
+    checkInTimes(entry.from, entry.until, target - entry.earlier, timezone, phase);
+  // The day's cap can leave a podium step short of its target, and no raise then lifts it over others' class visits. So
+  // whoever shows initials without holding a step gets no check-in that would bring them level with one. Nor does anyone
+  // else off the steps when these check-ins alone reach that high, or early in the week the whole board would meet there.
+  const meant = new Set([...steps, ...(student ? [student] : [])].map(({ row }) => row.id));
+  const lowestStep = Math.min(...targets.flatMap((entry, phase) =>
+    meant.has(entry.row.id) ? [entry.earlier + timesFor(entry, phase).length] : []));
+  const alone = checkInTimes(weekStart, now, lowestStep, timezone, 0).length >= lowestStep;
+  const below = new Set(roster.filter(({ row, photo }) => !meant.has(row.id) && (!photo || alone)).map(({ row }) => row.id));
   const added = targets.flatMap((entry, phase) =>
-    checkInTimes(entry.from, entry.until, entry.target - entry.earlier, timezone, phase).map((occurredAt, index) => ({
-      id: uuidv7(occurredAt.getTime()), gymId, createdAt: now, memberId: entry.row.id, sessionId: null, programId: null,
-      occurredAt, source: index % 4 === 3 ? 'coach' : 'kiosk', sourceKey: null,
-    })));
+    timesFor(entry, phase, below.has(entry.row.id) ? Math.min(entry.target, Math.max(1, lowestStep - 1)) : entry.target)
+      .map((occurredAt, index) => ({
+        id: uuidv7(occurredAt.getTime()), gymId, createdAt: now, memberId: entry.row.id, sessionId: null, programId: null,
+        occurredAt, source: index % 4 === 3 ? 'coach' : 'kiosk', sourceKey: null,
+      })));
   if (added.length) await tx.insert(attendances).values(added);
   return added.length;
 }

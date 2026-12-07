@@ -121,6 +121,17 @@ it.each([
     expect(document.body.textContent).not.toMatch(/BJJ|jiu|student creed|lema dos alunos/i);
   } finally { await loadLanguage('en'); }
 });
+it('asks for the leaderboard picture in the page\'s language, at an address of its own', async () => {
+  context.mode = 'sandbox';
+  await loadLanguage('pt-BR');
+  try {
+    render(<DemoPage />);
+    const card = document.querySelector('[data-demo-leaderboard]')!;
+    expect([...card.querySelectorAll('img[src^="/api/demo/leaderboard-picture/"]')].map((image) => [image.getAttribute('src'), image.getAttribute('srcset')]))
+      .toEqual(['light', 'dark'].map((theme) => [`/api/demo/leaderboard-picture/${theme}-1x?language=pt-BR`,
+        `/api/demo/leaderboard-picture/${theme}-1x?language=pt-BR 1x, /api/demo/leaderboard-picture/${theme}-2x?language=pt-BR 2x`]));
+  } finally { await loadLanguage('en'); }
+});
 it.each(['sandbox', 'showcase'] as const)('features the leaderboard above the other gym screens, with its podium, link, styles and, in a private copy, code (%s)', (mode) => {
   context.mode = mode;
   render(<DemoPage />);

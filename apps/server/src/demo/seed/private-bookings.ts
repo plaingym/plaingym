@@ -35,6 +35,11 @@ export const demoPacks = [
 /** The student's pack was paid in cash this many days ago. */
 export const packPaidDaysAgo = 20;
 /**
+ * An upcoming lesson paid at the gym is due this many days after the seed. Dated the day it was booked, its invoice would
+ * be overdue the next one, and the kiosk would send the household to the front desk.
+ */
+export const openLessonDueDays = 30;
+/**
  * Sample lessons, by the member's name (`student` is the one-click student), about `days` from today at the local `time` or
  * the next open start after it (the next weekday with one, moving away from today). `credit` pays with the student's pack
  * and `gym` with an invoice, paid in cash for a past lesson. A past lesson is marked; `cancel` has the gym cancel it.
@@ -49,7 +54,6 @@ export const demoLessons: readonly DemoLesson[] = [
   { member: 'student', type: hour, instructor: 'Sam Okafor', days: 6, time: '15:00', pay: 'credit', cancel: true },
   { member: 'Marcus Rivera', type: halfHour, instructor: 'Sam Okafor', days: -6, time: '14:00', pay: 'gym', mark: 'attended' },
   { member: 'Kenji Watanabe', type: halfHour, instructor: 'Ana Ribeiro', days: -4, time: '12:00', pay: 'gym', mark: 'no_show' },
-  // Not a sample kiosk member: this invoice is overdue from the next day, and the kiosk then refuses the household.
   { member: 'Aisha Khan', type: hour, instructor: 'Sam Okafor', days: 2, time: '14:00', pay: 'gym' },
   { member: 'Daniel Chen', type: halfHour, instructor: 'Ana Ribeiro', days: 1, time: '12:30', pay: 'gym' },
 ];
@@ -102,6 +106,12 @@ export function privateBookingsSeed(options: { scope?: typeof forGym; clock?: Cl
       await transitions.manualPayment(system, { invoiceId, paymentId: uuidv7(), method: 'cash', amountCents: invoice.amountCents,
         currency: invoice.currency, paidAt: at.now().toISOString() });
     };
+    const dueLater = (invoiceId: string) => scope(gymId, async tx => {
+      const dueOn = addDays(localDate(now, timezone), openLessonDueDays);
+      await tx.update(invoices).set({ dueOn }).where(eq(invoices.id, invoiceId));
+      await writeAudit(tx, { gymId, actorKind: 'system', action: 'demo.invoice_due_moved', targetType: 'invoice', targetId: invoiceId,
+        after: { dueOn }, occurredAt: now });
+    });
     if (student) {
       // The student's pack, sold and paid in cash, then granted as the paid hook grants it.
       const packId = packIds.get(demoPacks[0].name)!, paidAt = now.getTime() - packPaidDaysAgo * day;
@@ -138,9 +148,12 @@ export function privateBookingsSeed(options: { scope?: typeof forGym; clock?: Cl
           await cancellation.cancel({ gymId }, { bookingId: booking.id, by: 'gym', actor: { kind: 'staff', userId: found.owner.userId } });
           continue;
         }
-        if (!past) continue;
         const [row] = await scope(gymId, tx => tx.select({ invoiceId: privateBookings.invoiceId, revision: privateBookings.revision })
           .from(privateBookings).where(eq(privateBookings.id, booking.id)));
+        if (!past) {
+          if (row?.invoiceId) await dueLater(row.invoiceId);
+          continue;
+        }
         if (row?.invoiceId) await payCash(row.invoiceId, startsAt.getTime());
         at.set(now);
         if (lesson.mark) await marks.mark(viewer, booking.id, { status: lesson.mark, revision: row!.revision });

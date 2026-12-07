@@ -2,7 +2,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { RequestEnvironment } from '../core/context.js';
-import { AppError, listedLanguage, type Translator } from '@plaingym/shared';
+import { AppError, englishLanguage, languagePacks, listedLanguage, type Translator } from '@plaingym/shared';
 import { readAppCookie, setAppCookie } from '../core/cookies.js';
 import { languageCookie, personLocale, withLocale } from '../core/language.js';
 import { route, type RouteRegistration } from '../core/registry.js';
@@ -24,12 +24,13 @@ import { clock as defaultClock, type Clock } from '../core/clock.js';
 import { defaultSourceUrl } from '../core/source-link.js';
 import { readPublicStylesheet } from '../public/pages/pages.routes.js';
 import { createLandingAssets, type readLandingAsset } from './landing.assets.js';
-import { demoLandingDirectives, demoLandingPage, menuScriptSource, productScreenFiles } from './landing.page.js';
-import screenshots from './screenshots.json' with { type: 'json' };
+import { demoLandingDirectives, demoLandingPage, menuScriptSource, productScreenFiles, productScreens } from './landing.page.js';
 
 const landingAssets = createLandingAssets();
 /** The start page's leaderboard picture in each theme and pixel density. */
 export const leaderboardPictureVariants = ['light-1x', 'light-2x', 'dark-1x', 'dark-2x'] as const;
+/** The languages that picture can be asked for in. */
+const pictureLanguages = languagePacks.filter(pack => pack.maintained).map(pack => pack.tag);
 
 /** A captured email's own policy: inline styles and data: images only, no script (sandbox), framed only by the app. */
 export const outboxPreviewDirectives = ["default-src 'none'", "style-src 'unsafe-inline'", 'img-src data:', "base-uri 'none'",
@@ -175,13 +176,17 @@ export function createDemoRoutes(service: DemoService, options: {
         flavours: (options.pool?.flavours ?? [flavour]).map(id => ({ id, showcase: showcases.get(id) ?? null })) } }, 200);
     }),
     // The start page's picture of the leaderboard: the product page's podium screenshot, served on the gym's own host.
+    // `language` is part of the address, so each language's picture is cached apart; left out, the picture is English.
+    // It isn't `lang`, which would also keep the language in the visitor's cookie.
     route({ method: 'get', path: '/api/demo/leaderboard-picture/{variant}', permission: { kind: 'public' }, middleware: [modeGuard],
-      request: { params: z.object({ variant: z.enum(leaderboardPictureVariants) }) },
+      request: { params: z.object({ variant: z.enum(leaderboardPictureVariants) }),
+        query: z.object({ language: z.enum(pictureLanguages).optional() }) },
       responses: { 200: { description: 'A picture of the leaderboard podium', content: { 'image/webp': { schema: z.string().meta({ format: 'binary' }) } } } },
     }, async (c) => {
       const gymId = c.get('context').gym.gymId; await service.live(gymId);
       const [theme, density] = c.req.valid('param').variant.split('-') as ['light' | 'dark', '1x' | '2x'];
-      const body = await assets.asset(screenshots.displays[theme][density === '1x' ? 0 : 1]!);
+      const shots = productScreens(c.req.valid('query').language ?? englishLanguage).displays;
+      const body = await assets.asset(shots[theme][density === '1x' ? 0 : 1]!);
       if (!body) throw new AppError('not_found', 'Not found');
       // The address stays the same when a release brings a new picture, so it is kept for an hour only.
       return c.body(body, 200, { 'content-type': 'image/webp', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=3600' });

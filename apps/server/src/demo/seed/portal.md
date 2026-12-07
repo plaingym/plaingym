@@ -48,6 +48,9 @@ student who holds a promotion in another program on the same rank system (a gym
 that applied an earlier content pack) gets no promotions. While
 the student has no waitlist place, a missing upcoming Competition Training, coach
 or competition team member fails the step; it never shrinks another class instead.
+The exception is a Competition Training that is scheduled but belongs to another
+program than the student's (again an earlier content pack): the student then gets
+no waitlist place and the seed carries on.
 If signing failed after uploading the sample PNG, the retry reuses that unsigned
 image after checking its contents. Deleted images and images already used to sign
 another template are excluded.

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { englishLanguage, languagePacks } from '@plaingym/shared';
 import { demoTestCard, leaderboardStyles } from '@plaingym/shared/contracts';
 import { useMemo, useState } from 'react';
 import { DemoIcon } from '../../components/demo-icon.js';
-import { t } from '../../lib/i18n.js';
+import { pageLanguage, t } from '../../lib/i18n.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
@@ -130,9 +131,13 @@ function codeOf(path: string) {
  * off. */
 function LeaderboardCard({ showcase }: { showcase: boolean }) {
   const code = useMemo(() => showcase ? '' : codeOf(leaderboardPath), [showcase]), name = t('demo/landing:leaderboardTitle');
+  // The picture's address names the page's language; the server has one for each maintained pack, English without a name.
+  const language = languagePacks.find((pack) => pack.maintained && pack.tag !== englishLanguage && pack.tag === pageLanguage());
+  const address = (theme: 'light' | 'dark', density: '1x' | '2x') =>
+    `/api/demo/leaderboard-picture/${theme}-${density}` + (language ? `?language=${language.tag}` : '');
   const picture = (theme: 'light' | 'dark', className: string) => <img className={'h-auto w-full rounded-md border border-border ' + className}
-    width={1280} height={720} loading="lazy" alt={t('demo/landing:leaderboardPicture')} src={`/api/demo/leaderboard-picture/${theme}-1x`}
-    srcSet={`/api/demo/leaderboard-picture/${theme}-1x 1x, /api/demo/leaderboard-picture/${theme}-2x 2x`} />;
+    width={1280} height={720} loading="lazy" alt={t('demo/landing:leaderboardPicture')} src={address(theme, '1x')}
+    srcSet={`${address(theme, '1x')} 1x, ${address(theme, '2x')} 2x`} />;
   return <Card className="border-t-4 border-t-primary p-4 sm:p-6" data-demo-leaderboard>
     <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="leaderboard" /></span>
     <PageSection title={name}>
