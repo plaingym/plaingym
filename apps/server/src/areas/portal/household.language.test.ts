@@ -120,6 +120,31 @@ describe('a member\'s own language in the portal', () => {
     expect((await languageAudits(f.gymId, f.adult.id)).map(row => row.after)).toEqual([{ changeSource: 'staff' }]);
   });
 
+  it('reads the language a member\'s own lead chose, for each member the login sees and no other household\'s', async () => {
+    const f = await portalFixture(factory), foreign = await portalFixture(factory);
+    await factory('leads', f.gymId, { memberId: f.child.id, language: 'pt-BR' });
+    await factory('leads', f.gymId, { memberId: f.adult.id, language: 'en' });
+    await factory('leads', foreign.gymId, { memberId: foreign.payer.id, language: 'pt-BR' });
+    const profile = async (principal: Principal, memberId: string, householdId: string) =>
+      contracts.profile.response.parse(await answerFor(await app(f, principal).request(`/api/portal/members/${memberId}`), householdId)).data;
+    expect(await profile(payerPrincipal(f), f.child.id, f.household.id)).toMatchObject({ language: null, leadLanguage: 'pt-BR' });
+    expect((await profile(payerPrincipal(f), f.payer.id, f.household.id)).leadLanguage).toBeNull();
+    expect((await profile(adultPrincipal(f), f.adult.id, f.household.id)).leadLanguage).toBe('en');
+    const list = contracts.members.response.parse(await answerFor(await app(f, payerPrincipal(f)).request('/api/portal/members?limit=100&offset=0'), f.household.id));
+    expect(new Map(list.data.map(row => [row.id, row.leadLanguage]))).toEqual(new Map([[f.payer.id, null], [f.child.id, 'pt-BR'], [f.adult.id, 'en']]));
+    // The other household's own member has no lead, and its login reaches none of this household's.
+    expect((await profile(otherPayerPrincipal(f), f.outsider.id, f.otherHousehold.id)).leadLanguage).toBeNull();
+    for (const [principal, memberId] of [[otherPayerPrincipal(f), f.child.id], [adultPrincipal(f), f.child.id], [payerPrincipal(f), f.outsider.id],
+      [payerPrincipal(f), foreign.payer.id], [payerPrincipal(foreign), f.child.id]] as const) {
+      const refused = await app(f, principal).request(`/api/portal/members/${memberId}`);
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).not.toContain('pt-BR');
+    }
+    // A saved language is kept beside it: clearing the saved one goes back to the lead's. The change's answer has it too.
+    const saved = response.parse(await answerFor(await send(app(f, payerPrincipal(f)), 'PUT', path(f.child.id), { language: 'en', revision: f.child.revision }), f.household.id));
+    expect(saved.data).toMatchObject({ language: 'en', leadLanguage: 'pt-BR' });
+  });
+
   it('serves the production registration as a portal route', async () => {
     const contract = contracts.changeMemberLanguage;
     const registration = areaContributions.routes?.find(route => route.id === `${contract.method.toUpperCase()} ${contract.path}`);

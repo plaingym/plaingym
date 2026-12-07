@@ -32,7 +32,7 @@ function OwnLanguage({ memberId, location }: { memberId: string; location?: Relo
   if (member.data?.manageable !== true) return null;
   const busy = save.isPending || save.isSuccess;
   return <MenuLanguage>
-    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : member.data.language ?? null} disabled={busy}
+    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : member.data.language ?? null} fallback={member.data.leadLanguage ?? null} disabled={busy}
       onChange={language => { if (language !== (member.data?.language ?? null)) save.mutate(language); }} />
     <LanguageSaveStatus pending={busy} failed={save.isError} />
   </MenuLanguage>;
@@ -60,7 +60,7 @@ export function MemberLanguage({ member, scope, self, pending, start, finish, lo
   const reloading = self && save.isSuccess && save.data;
   return <div className="max-w-sm space-y-2">
     <LanguageSelect label={self ? text('label') : text('labelFor', { name: `${member.firstName} ${member.lastName}` })}
-      value={reloading ? save.variables ?? null : member.language ?? null} disabled={pending || save.isPending || !!reloading}
+      value={reloading ? save.variables ?? null : member.language ?? null} fallback={member.leadLanguage ?? null} disabled={pending || save.isPending || !!reloading}
       onChange={language => { if (language !== (member.language ?? null)) save.mutate(language); }} />
     <LanguageSaveStatus pending={save.isPending || !!reloading} failed={save.isError} />
   </div>;

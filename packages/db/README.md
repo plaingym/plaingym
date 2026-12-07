@@ -742,7 +742,9 @@ arbitrary predicates. Payers can read the household; non-payers can read their l
 member only. Invoice and payment-method queries require payer access; revoked cards
 are never returned. `members()` and `member(id)` share one projection, which
 excludes medical notes, check-in hashes and household PIN hashes and includes the
-revision. Emergency contacts are included for logged-in household users only.
+revision. Emergency contacts and `leadLanguage` (the language the member's own lead
+chose on a public form; null without one or once the member is erased) are included
+for logged-in household users only.
 The caller supplies `userId` and `gymId` from authenticated request context.
 
 `invoiceRefundedAmount(invoiceId)` sums successful refunds through their payments

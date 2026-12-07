@@ -75,8 +75,10 @@ a ranked program, and in a gym without one nothing mentions ranks.
 newest first, through the shared attendance queries in household scope.
 Each visit includes the session's `sessionName` when there is one, or null for
 visits without a session. The portal shows that name. A visit without a session
-reads **Imported visit** when it was imported and **Open training** otherwise,
-followed by its program's name when the progress answer lists that program.
+reads **Imported visit** when it was imported and **Open training** otherwise.
+Each visit also includes `programName`, the name of its own program (`programId`),
+active or not and whether or not the progress answer lists it, or null without
+one; the portal shows it after the visit's name.
 
 ## Composition
 

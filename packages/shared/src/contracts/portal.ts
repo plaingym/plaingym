@@ -51,6 +51,8 @@ export const portalMemberSchema = z.strictObject({
   leaderboardPhoto: z.boolean().optional(),
   /** The member's own language; null follows the gym's. Reads that don't select it leave it out. */
   language: storedLanguageSchema.nullable().optional(),
+  /** The language the member's lead chose on a public form, which their notices use while `language` is null; null without one. Read-only. */
+  leadLanguage: storedLanguageSchema.nullable().optional(),
   /**
    * Whether this login decides for this member: an adult for themselves, the payer for the household's children.
    * The photo routes (`photo.self`) and the leaderboard switches (`leaderboard.self`) accept a change only when it is true.
@@ -108,6 +110,8 @@ export const portalClassCreditsResponseSchema = z.strictObject({ data: z.array(p
 export const portalAttendanceSchema = z.strictObject({
   id: idSchema, memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
   sessionName: z.string().min(1).nullable().optional(),
+  /** The name of the visit's own program (`programId`), active or not; null without one. */
+  programName: z.string().min(1).nullable().optional(),
   occurredAt: instantSchema, source: attendanceSourceSchema,
 });
 export const portalAttendanceQuerySchema = paginationSchema.extend({

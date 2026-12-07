@@ -10,12 +10,15 @@ import { App, createShellQueryClient, readsWait } from '../../../app.js';
 import { bootstrapKey, ShellServicesContext } from '../../../app/context.js';
 import { createAppRouter } from '../../../app/router.js';
 import type { ShellServices } from '../../../app/services.js';
+import { loadLanguage } from '../../../lib/i18n.js';
+import { reloadPage } from '../../../lib/reload.js';
 import { themeStorageKey } from '../../../lib/theme.js';
 import { portalHouseholdsKey, portalLoginKey } from '../household/api.js';
 import { portalNavigation } from './shell.js';
 
 // Keep shell request-order assertions independent of home summaries, covered in home.test.tsx and End-to-end.
 vi.mock('./home.js', () => ({ PortalHome: () => <h1>Welcome to your member portal</h1> }));
+vi.mock('../../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
 
 /** Navigation entries a test registers beside the built-in ones. */
 const added = vi.hoisted(() => ({ portalNav: [] as NavigationEntry[] }));
@@ -24,8 +27,10 @@ vi.mock('../../../lib/registries.js', async importOriginal => {
   return { ...real, createRegistries: () => real.createRegistries([{ portalNav: added.portalNav }]) };
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await loadLanguage('en');
+  vi.mocked(reloadPage).mockClear();
   added.portalNav = [];
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -80,8 +85,8 @@ const gate = (): Gate => {
  * With `hold`, every bootstrap load after the first waits for its own gate (in `bootstrapGates`, in order); with `holdHouseholds`,
  * so does every household list load after the first. `release()` settles every gate, now and later.
  */
-function portal(initial: string | null, { path = '/portal', hold = false, holdHouseholds = false, holdCredits = false, holdInvoices = false, app = false }:
-  { path?: string; hold?: boolean; holdHouseholds?: boolean; holdCredits?: boolean; holdInvoices?: boolean; app?: boolean } = {}) {
+function portal(initial: string | null, { path = '/portal', hold = false, holdHouseholds = false, holdCredits = false, holdInvoices = false, app = false, secondLanguage }:
+  { path?: string; hold?: boolean; holdHouseholds?: boolean; holdCredits?: boolean; holdInvoices?: boolean; app?: boolean; secondLanguage?: string } = {}) {
   vi.stubGlobal('scrollTo', vi.fn());
   let current = initial, released = false;
   const bootstrapGates: Gate[] = [], householdGates: Gate[] = [], creditGates: Gate[] = [], invoiceGates: Gate[] = [];
@@ -122,8 +127,10 @@ function portal(initial: string | null, { path = '/portal', hold = false, holdHo
   const services: ShellServices = { loadBootstrap: async () => {
     // The server names the person by the household that is open when the request arrives.
     const session = { userId: ids.user, displayName: current === ids.second ? 'Noa Second' : 'Test User', roles: [], member: true };
+    // With `secondLanguage`, it answers in that language while the second household is open, and in English otherwise.
+    const language = secondLanguage && { language: current === ids.second ? secondLanguage : 'en' };
     if (hold && bootstrapLoads++ > 0 && !released) { const held = gate(); bootstrapGates.push(held); await held.wait; }
-    return { gym: { id: ids.user, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session, login: { password: true, magicLink: false } };
+    return { gym: { id: ids.user, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, ...(language || {}), session, login: { password: true, magicLink: false } };
   }, signOut: vi.fn(async () => undefined), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
   // The same providers `App` supplies, with the cache in hand so a test can do what garbage collection does. With `app`,
@@ -241,6 +248,59 @@ it('switches households from the header and reloads the portal for the new house
   // The scope follows the household that is open: the same person is only a member of the second one.
   // and so does the name, which the server derives from the open household, not a cached copy from the first one.
   await waitFor(() => expect(screen.getByTestId('signed-in-identity').textContent).toBe('Noa Second · Member'));
+});
+it.each(['picker', 'switcher'] as const)('loads the page again, once, when the household chosen with the %s answers in another language', async control => {
+  const f = portal(control === 'picker' ? null : ids.first, { secondLanguage: 'pt-BR', hold: true }), user = userEvent.setup();
+  if (control === 'picker') await user.click(await screen.findByRole('button', { name: /Birch household/ }));
+  else await user.selectOptions(await screen.findByRole('combobox'), ids.second);
+  await waitFor(() => expect(f.bootstrapGates).toHaveLength(1));
+  expect(reloadPage).not.toHaveBeenCalled();
+  f.release();
+  await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+  expect(f.router.state.location.pathname).toBe('/portal');
+  // The page the reload opens shows that language, so neither its start nor a later read loads it again.
+  cleanup();
+  await loadLanguage('pt-BR');
+  const next = portal(ids.second, { secondLanguage: 'pt-BR' });
+  await waitFor(() => expect(identity()).toContain('Noa Second'));
+  await act(() => next.cache.invalidateQueries());
+  expect(reloadPage).toHaveBeenCalledOnce();
+  // Switching back loads it again, in the first household's language.
+  await user.selectOptions(screen.getByRole('combobox'), ids.first);
+  await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(2));
+});
+it.each(['picker', 'switcher'] as const)('keeps the page when the household chosen with the %s answers in the same language', async control => {
+  portal(control === 'picker' ? null : ids.first, { secondLanguage: 'en' });
+  const user = userEvent.setup();
+  if (control === 'picker') await user.click(await screen.findByRole('button', { name: /Birch household/ }));
+  else await user.selectOptions(await screen.findByRole('combobox'), ids.second);
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it('keeps the page in its language when the new name can\'t be read, a sign-out is being sent or the server opened the household', async () => {
+  const user = userEvent.setup();
+  const failed = portal(ids.first, { secondLanguage: 'pt-BR', hold: true });
+  await user.selectOptions(await screen.findByRole('combobox'), ids.second);
+  await waitFor(() => expect(failed.bootstrapGates).toHaveLength(1));
+  failed.bootstrapGates[0]!.fail();
+  await waitFor(() => expect(failed.cache.getQueryState(bootstrapKey)?.status).toBe('error'));
+  cleanup();
+  const leaving = portal(ids.first, { secondLanguage: 'pt-BR', hold: true });
+  leaving.signOut.mockImplementation(() => new Promise(() => undefined));
+  await user.selectOptions(await screen.findByRole('combobox'), ids.second);
+  await waitFor(() => expect(leaving.bootstrapGates).toHaveLength(1));
+  await user.click(await screen.findByRole('button', { name: 'Account' }));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  leaving.release();
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  cleanup();
+  // A move the server made keeps its notice, which a new page would lose.
+  const moved = portal(ids.first, { secondLanguage: 'pt-BR' });
+  await waitFor(() => expect(identity()).toBe('Test User · Account holder'));
+  moved.serverOpens(ids.second);
+  act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  expect(reloadPage).not.toHaveBeenCalled();
 });
 it('updates the header name when the server opens another household on its own', async () => {
   const f = portal(ids.first);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { Link, Navigate, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { onlineManager, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { canMember, type NavigationEntry } from '@plaingym/shared';
-import { portalContracts, type PortalContext, type PortalHouseholdChoice as HouseholdChoice } from '@plaingym/shared/contracts';
+import { portalContracts, type PortalContext, type PortalHouseholdChoice as HouseholdChoice, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { AccountMenu, useDismiss } from '../../../app/account-menu.js';
 import { useMenuCovers } from '../../../app/menu-covers.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../../../app/context.js';
@@ -13,7 +13,9 @@ import { createRegistries } from '../../../lib/registries.js';
 import { createJsonTransport } from '../../../lib/api.js';
 import { parseResponse } from '../../../lib/response.js';
 import { ownAnswer, householdListsVersion, portalHouseholdKey, portalHouseholdsKey, portalHouseholdsOptions, portalLoginKey, refreshHouseholds, runPortalOperation, portalRecoveryNoticeKey, clearPortalRecoveryNotice } from '../household/api.js';
-import { t } from '../../../lib/i18n.js';
+import { pageLanguage, t } from '../../../lib/i18n.js';
+import { bootstrapLanguage } from '../../../lib/page-language.js';
+import { reloadPage } from '../../../lib/reload.js';
 import { PortalRecoveryNotice } from '../household/recovery.js';
 import { PortalLanguageChoice } from '../household/language.js';
 import { Button } from '../../../components/ui/button.js';
@@ -24,6 +26,7 @@ import { ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { Page, PageHeader } from '../../../components/ui/page.js';
 
 const text = (key: string) => t('portal/shell:' + key);
+const signOutKey = ['portal-sign-out'] as const;
 /** How the login stands in a household, as the header and the household picker both say it. */
 const scopeLabel = (role: PortalContext['role']) => text(role === 'payer' ? 'rolePayer' : 'roleMember');
 /**
@@ -62,12 +65,17 @@ function markNameStale(cache: QueryClient, userId: string) {
  * Asks for the bootstrap again, cancelling a load already under way (it may carry the previous name), and lifts the mark once a
  * load has finished. A load that failed lifts it too: the header then falls back to the generic label until one succeeds
  * (`isRefetchError`). A bootstrap nobody is watching stays invalidated, so the mark waits for the load that its next observer starts.
+ * `answered` gets the new bootstrap once the mark lifts, unless that load failed or the household changed again meanwhile.
  */
-async function refreshName(cache: QueryClient, userId: string, change: symbol) {
+async function refreshName(cache: QueryClient, userId: string, change: symbol, answered?: (bootstrap: ShellBootstrap) => void) {
   await cache.invalidateQueries({ queryKey: bootstrapKey });
   const mine = () => cache.getQueryData(staleNameKey(userId)) === change;
   const settled = () => { const state = cache.getQueryState(bootstrapKey); return state?.fetchStatus === 'idle' && (!state.isInvalidated || state.status === 'error'); };
-  const lift = () => cache.removeQueries({ queryKey: staleNameKey(userId), exact: true });
+  const lift = () => {
+    cache.removeQueries({ queryKey: staleNameKey(userId), exact: true });
+    const state = cache.getQueryState<ShellBootstrap>(bootstrapKey);
+    if (state?.status === 'success' && state.data) answered?.(state.data);
+  };
   if (!mine()) return;
   if (settled()) return lift();
   // Only the bootstrap and the mark itself matter here, so everything else the cache does is ignored.
@@ -261,7 +269,7 @@ function AuthenticatedPortal() {
     if (previousPath.current !== pathname) clearPortalRecoveryNotice(cache, portalLoginKey(gymId, userId));
     previousPath.current = pathname;
   }, [pathname, cache, gymId, userId]);
-  const signOut = useMutation({ mutationFn: async () => { await services.signOut(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); } });
+  const signOut = useMutation({ mutationKey: signOutKey, mutationFn: async () => { await services.signOut(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); } });
   // While a sign-out is being sent, a failed view isn't read again under it, so its status stays.
   const unheld = (query: { state: { data: unknown } }) => !(signOut.isPending && query.state.data === undefined);
   const households = useQuery({ ...portalHouseholdsOptions(login, member), refetchOnWindowFocus: unheld, refetchOnReconnect: unheld });
@@ -304,7 +312,11 @@ function AuthenticatedPortal() {
       } finally {
         // The name is asked for again whatever stopped the steps above, and the switch goes home without waiting for it.
         // This runs even if the layout that asked for the switch has gone.
-        if (userId && change) void refreshName(cache, userId, change); else void cache.invalidateQueries({ queryKey: bootstrapKey });
+        // A page shows the one language it loaded, so when the new household's member has another, the page loads again in
+        // it. Only a choice made here does that, so a load never leads to another; a sign-out being sent isn't cut off.
+        if (userId && change) void refreshName(cache, userId, change, answer => {
+          if (bootstrapLanguage(answer) !== pageLanguage() && !cache.isMutating({ mutationKey: signOutKey })) reloadPage();
+        }); else void cache.invalidateQueries({ queryKey: bootstrapKey });
       }
     },
   });

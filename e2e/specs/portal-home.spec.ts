@@ -33,7 +33,7 @@ for (const width of [360, 1280]) {
         ranks: [{ id: firstRank, name: 'First', color: '#ffffff', subRanks: [] }, { id: nextRank, name: 'Second', color: '#0000ff', subRanks: [] }],
         criteria: [{ programId, rankId: nextRank, criterionId: 'classes', labelKey: 'ranks/ranks:classes', current: 4, required: 10, eligible: false }],
       });
-      if (path.endsWith('/attendance')) return answer([{ id: id(10), memberId, sessionId, sessionName: 'Evening fundamentals', programId,
+      if (path.endsWith('/attendance')) return answer([{ id: id(10), memberId, sessionId, sessionName: 'Evening fundamentals', programId, programName: 'Grappling',
         occurredAt: new Date().toISOString(), source: 'kiosk' }], { limit: 20, offset: 0, total: 1 });
       return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
     });

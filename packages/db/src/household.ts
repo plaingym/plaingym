@@ -5,8 +5,8 @@ import type { Transaction } from './client.js';
 import { writeAudit } from './audit.js';
 import {
   attendances, auditEvents, classBookings, classSessions, classSessionPrograms, classSessionTags, householdUsers, households, invoiceLineItems, invoices,
-  announcementOptOuts, classCreditEntries, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
-  privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes, staffProfiles,
+  announcementOptOuts, classCreditEntries, leads, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
+  privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes, programs, staffProfiles,
 } from './schema/index.js';
 
 /** User identity or a verified link ID comes from request context. now is supplied by the request clock. */
@@ -24,7 +24,7 @@ interface HouseholdGrant {
   householdProfile: boolean;
   memberActivity: boolean;
   waiverTemplates: boolean;
-  /** Emergency contacts: logged-in household users only, never signed links. */
+  /** Emergency contacts and the lead's language: logged-in household users only, never signed links. */
   contacts: boolean;
   announcementMemberId: string | null;
 }
@@ -150,8 +150,10 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     smsAnnouncementsConsentAt: members.smsAnnouncementsConsentAt, smsAnnouncementsConsentSource: members.smsAnnouncementsConsentSource,
     leaderboardHidden: members.leaderboardHidden, leaderboardPhoto: members.leaderboardPhoto, language: members.language,
     revision: members.revision, createdAt: members.createdAt,
-    ...(grant.contacts ? { emergencyContacts: members.emergencyContacts } : {}),
+    ...(grant.contacts ? { emergencyContacts: members.emergencyContacts, leadLanguage: leads.language } : {}),
   };
+  /** Each member's own lead (at most one), for the language it chose on a public form; none once the member is erased. */
+  const ownLead = and(eq(leads.gymId, members.gymId), eq(leads.memberId, members.id), isNull(members.anonymizedAt));
   const waiverFields = {
     id: waiverSignatures.id, memberId: waiverSignatures.memberId, templateId: waiverSignatures.templateId,
     snapshot: waiverSignatures.snapshot, snapshotHash: waiverSignatures.snapshotHash,
@@ -269,11 +271,11 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     },
     members: async () => {
       requireAccess(grant.members.kind !== 'none');
-      return tx.select(memberFields).from(members).where(memberPredicate);
+      return tx.select(memberFields).from(members).leftJoin(leads, ownLead).where(memberPredicate);
     },
     member: async (id: string) => {
       requireAccess(grant.members.kind !== 'none');
-      return tx.select(memberFields).from(members).where(and(memberPredicate, eq(members.id, id)));
+      return tx.select(memberFields).from(members).leftJoin(leads, ownLead).where(and(memberPredicate, eq(members.id, id)));
     },
     /**
      * When each granted record's number last replied STOP, in two statements. First the newest opt-out, consent-change
@@ -346,8 +348,10 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       requireAccess(grant.memberActivity);
       const where = attendancePredicate(filter);
       const rows = await tx.select({ id: attendances.id, memberId: attendances.memberId, sessionId: attendances.sessionId,
-        programId: attendances.programId, sessionName: classSessions.name, occurredAt: attendances.occurredAt, source: attendances.source })
+        programId: attendances.programId, programName: programs.name, sessionName: classSessions.name,
+        occurredAt: attendances.occurredAt, source: attendances.source })
         .from(attendances).leftJoin(classSessions, and(eq(classSessions.gymId, grant.gymId), eq(classSessions.id, attendances.sessionId)))
+        .leftJoin(programs, and(eq(programs.gymId, grant.gymId), eq(programs.id, attendances.programId)))
         .where(where).orderBy(desc(attendances.occurredAt), asc(attendances.id)).limit(page.limit).offset(page.offset);
       return { rows, total: await countRows(tx, attendances, where) };
     },

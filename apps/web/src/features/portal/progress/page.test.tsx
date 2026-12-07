@@ -24,7 +24,7 @@ const awaiting = 'Attendance history. Rank progress will show here after trainin
 const visitsHelp = 'Visits show here after a check-in.';
 const rankHelp = 'Visits show here after a check-in, along with rank progress in any program that has ranks.';
 /** The first visit has no class (open training); the others are classes. */
-const visit = (n: number) => ({ id: 'v' + n, memberId: child, sessionId: n === 1 ? null : 's' + n, programId: program, occurredAt: `2026-10-${10 + n}T18:00:00.000Z`, source: 'kiosk' });
+const visit = (n: number) => ({ id: 'v' + n, memberId: child, sessionId: n === 1 ? null : 's' + n, programId: program, programName: 'Grappling', occurredAt: `2026-10-${10 + n}T18:00:00.000Z`, source: 'kiosk' });
 const client = { context: vi.fn(), members: vi.fn(), progress: vi.fn(), attendance: vi.fn() };
 beforeEach(() => {
   for (const mock of Object.values(client)) mock.mockReset();
@@ -46,7 +46,7 @@ describe('portal progress', () => {
   });
   it('renders the class name returned with a session attendance', async () => {
     client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening fundamentals' }], pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
-    page(); expect(await screen.findByText('Evening fundamentals')).toBeDefined();
+    page(); expect(await screen.findByText('Evening fundamentals · Grappling')).toBeDefined();
   });
   it("a parent sees a child's rank, next step, criterion bars and attendance", async () => {
     const user = userEvent.setup(); page();
@@ -66,8 +66,8 @@ describe('portal progress', () => {
   it('names a visit without a class by where it came from', async () => {
     const rows = [
       { ...visit(1), id: 'imported-program', source: 'import' },
-      { ...visit(1), id: 'imported', source: 'import', programId: null },
-      { ...visit(1), id: 'kiosk', programId: null },
+      { ...visit(1), id: 'imported', source: 'import', programId: null, programName: null },
+      { ...visit(1), id: 'kiosk', programId: null, programName: null },
       { ...visit(1), id: 'coach', source: 'coach' },
       { ...visit(2), id: 'class' },
       { ...visit(3), id: 'imported-class', source: 'import', sessionName: 'Evening fundamentals' },
@@ -81,7 +81,19 @@ describe('portal progress', () => {
       'Imported visit · Grappling', 'Imported visit', 'Open training', 'Open training · Grappling', 'Class · Grappling', 'Evening fundamentals · Grappling',
     ]);
   });
-  const oneVisit = () => client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null }],
+  it('names the program of a visit the progress answer has no program for', async () => {
+    const outside = { programId: second, programName: 'Conditioning' };
+    const rows = [{ ...visit(1), ...outside, id: 'open' }, { ...visit(1), ...outside, id: 'imported', source: 'import' },
+      { ...visit(2), ...outside, id: 'class' }, { ...visit(3), ...outside, id: 'named', sessionName: 'Evening circuit' }];
+    client.progress.mockResolvedValue(answer(progress));
+    client.attendance.mockResolvedValue({ data: rows, pagination: { limit: 20, offset: 0, total: rows.length }, householdId: 'household' });
+    page();
+    await screen.findByText('Current: First, One stripe');
+    const list = (await screen.findByText('Visits: 4')).nextElementSibling!;
+    expect([...list.querySelectorAll('li > span:first-child')].map(item => item.textContent)).toEqual([
+      'Open training · Conditioning', 'Imported visit · Conditioning', 'Class · Conditioning', 'Evening circuit · Conditioning']);
+  });
+  const oneVisit = () => client.attendance.mockResolvedValue({ data: [{ ...visit(1), sessionId: first, sessionName: 'Evening conditioning', programId: null, programName: null }],
     pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
   it('shows a member of a gym without ranks their attendance alone, with no word of ranks', async () => {
     client.progress.mockResolvedValue(answer(nothing(false)));

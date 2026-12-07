@@ -164,6 +164,30 @@ it('reports each leaderboard photo opt-in, on and off, only for the members of t
     for (const person of [child, outsider]) expect(await queries.member(person.id)).toEqual([]);
   });
 });
+it('gives a login each granted member\'s own lead language, never an erased member\'s, and a signed link none', async () => {
+  const first = await factory('households', gym), second = await factory('households', gym);
+  const payer = await factory('authUser', gym), adult = await factory('authUser', gym);
+  const grown = await factory('members', gym, { householdId: first.id }), child = await factory('members', gym, { householdId: first.id });
+  const erased = await factory('members', gym, { householdId: first.id, anonymizedAt: new Date('2026-01-01Z') });
+  const outsider = await factory('members', gym, { householdId: second.id });
+  for (const [person, language] of [[grown, 'en'], [erased, 'pt-BR'], [outsider, 'pt-BR']] as const)
+    await factory('leads', gym, { memberId: person.id, language });
+  await factory('householdUsers', gym, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', gym, { householdId: first.id, userId: adult.id, scope: 'member', memberId: grown.id });
+  await database.forHousehold({ kind: 'user', gymId: gym, householdId: first.id, userId: payer.id }, async (queries) => {
+    expect(new Map((await queries.members()).map((row) => [row.id, row.leadLanguage]))).toEqual(new Map([[grown.id, 'en'], [child.id, null], [erased.id, null]]));
+    expect((await queries.member(grown.id)).map((row) => row.leadLanguage)).toEqual(['en']);
+    expect(await queries.member(outsider.id)).toEqual([]);
+  });
+  await database.forHousehold({ kind: 'user', gymId: gym, householdId: first.id, userId: adult.id }, async (queries) => {
+    expect((await queries.members()).map((row) => [row.id, row.leadLanguage])).toEqual([[grown.id, 'en']]);
+    for (const person of [child, outsider]) expect(await queries.member(person.id)).toEqual([]);
+  });
+  const link = await factory('signedLinks', gym, { householdId: first.id, purpose: 'onboarding', expiresAt: new Date('2030-01-01Z') });
+  await database.forHousehold({ kind: 'signed_link', gymId: gym, linkId: link.id, now: new Date('2026-01-01Z') }, async (queries) => {
+    for (const row of await queries.members()) expect(row).not.toHaveProperty('leadLanguage');
+  });
+});
 it('refuses with a typed code at the grant and at each query', async () => {
   const home = await factory('households', gym), payer = await factory('authUser', gym), member = await factory('members', gym, { householdId: home.id });
   const denied = database.forHousehold({ kind: 'user', gymId: gym, householdId: home.id, userId: payer.id }, async () => undefined);

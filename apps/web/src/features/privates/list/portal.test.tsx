@@ -133,6 +133,41 @@ describe('portal private lessons', () => {
     expect(screen.queryByText(unreadTitle)).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Upcoming')));
   });
+  it('reads the list again after a refused cancellation, keeping the dialog and its error', async () => {
+    const client = mount([booking(1, 48)]), user = userEvent.setup();
+    await user.click(await screen.findByRole('button', cancelNamed));
+    client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict', ['not_cancellable']));
+    client.list.mockResolvedValue({ rows: [booking(1, 48, { status: 'cancelled', cancelReturned: true })], more: false });
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Cancel the lesson' }));
+    const refusal = (await dialog.findByRole('alert')).textContent;
+    await waitFor(() => expect(within(card('Lesson 1')).getByText('Cancelled')).toBeDefined());
+    expect(client.list).toHaveBeenCalledTimes(2);
+    expect(dialog.getByRole('alert').textContent).toBe(refusal);
+    await user.click(dialog.getByRole('button', { name: 'Keep the lesson' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', cancelNamed)).toBeNull();
+    // The button that opened the dialog is gone, so the focus goes to the lessons.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Upcoming')));
+  });
+  it.each(['answers', 'fails'])('keeps the focus on the lessons when the read after a refused cancellation %s once the dialog is closed', async outcome => {
+    const client = mount([booking(1, 48)]), user = userEvent.setup();
+    const opener = await screen.findByRole('button', cancelNamed);
+    await user.click(opener);
+    client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict', ['not_cancellable']));
+    let settle = () => undefined as void;
+    client.list.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      settle = () => outcome === 'fails' ? reject(new Error('Offline')) : resolve({ rows: [booking(1, 48, { status: 'cancelled', cancelReturned: true })], more: false });
+    }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Cancel the lesson' }));
+    await dialog.findByRole('alert');
+    await user.click(dialog.getByRole('button', { name: 'Keep the lesson' }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    settle();
+    await waitFor(() => expect(screen.queryByRole('button', cancelNamed)).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Upcoming')));
+  });
   it('says so when the read after a cancellation fails', async () => {
     const client = mount([booking(1, 48)]), user = userEvent.setup();
     await user.click(await screen.findByRole('button', cancelNamed));

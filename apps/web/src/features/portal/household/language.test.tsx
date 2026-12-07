@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { portalContracts, type PortalMember } from '@plaingym/shared/contracts';
+import { loadLanguage } from '../../../lib/i18n.js';
 import type { PortalScope } from './api.js';
 
 const gym = vi.hoisted(() => ({ current: { language: 'en', languageSwitcher: undefined as boolean | undefined } }));
@@ -46,6 +47,26 @@ describe('the portal header\'s language switcher', () => {
       fireEvent.change(select, { target: { value: 'xx-YY' } });
     }
     expect(call.mock.calls.filter(([contract]) => contract === portalContracts.changeMemberLanguage)).toEqual([]);
+  });
+
+  it.each([
+    ['en', ['Language', 'Language for Kim Rivera'], 'Gym default; notices in Português (Brasil), chosen on a public form', 'Gym default (English)'],
+    ['pt-BR', ['Idioma', 'Idioma de Kim Rivera'], 'Padrão da academia; avisos em Português (Brasil), idioma escolhido em um formulário público', 'Padrão da academia (English)'],
+  ])('names the language chosen on a public form on the default option, in the menu and on the household page, in %s', async (shown, labels, named, plain) => {
+    try {
+      await loadLanguage(shown);
+      for (const [leadLanguage, option] of [['pt-BR', named], [null, plain]] as const) {
+        const own = member({ leadLanguage });
+        call.mockResolvedValue({ data: own, householdId: 'home' });
+        wrap(<><PortalLanguageChoice memberId={own.id} location={page()} />
+          <MemberLanguage member={own} scope={scope as unknown as PortalScope} self={false} pending={false} start={() => true} finish={vi.fn()} /></>);
+        for (const label of labels) {
+          const select = await screen.findByLabelText(label) as HTMLSelectElement;
+          expect([select.value, select.options[0]!.text], label).toEqual(['', option]);
+        }
+        cleanup();
+      }
+    } finally { await loadLanguage('en'); }
   });
 
   it('shows nothing to a child\'s own login, whose language the payer decides', async () => {

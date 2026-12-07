@@ -42,7 +42,12 @@ writes it with the revision check and a `member.language_changed` audit (no tag,
 again writes nothing. When the login changes its own member's language, the
 answer also expires the browser's `lang` cookie, so the next page follows the
 saved language rather than the switcher's earlier choice. Member reads report
-`language` from the household query. The account menu in the portal's header
+`language` from the household query, and `leadLanguage`, the language that
+member's own lead chose on a public form (null when none), which both language
+controls name on their gym default option: it counts as the member's language for
+notices while none is saved (at an address or phone several members share,
+`addressLanguage` decides, as it does for a saved one; `areas/members/README.md`).
+The account menu in the portal's header
 offers the login's own member's language when the login decides it, and reloads
 the portal in it (a child's own login gets no choice; a payer who isn't on the
 roster switches like a visitor, through `?lang=`); the household page offers each

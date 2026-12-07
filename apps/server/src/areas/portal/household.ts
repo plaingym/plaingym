@@ -43,7 +43,7 @@ function project(row: Awaited<ReturnType<HouseholdQueries['members']>>[number], 
   return portalMemberSchema.parse({ id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone,
     sms: sms(smsState(row, row.phone, country), row.id, optedOut),
     dateOfBirth: row.dateOfBirth, photoKey: row.photoKey, status: row.status, leaderboardHidden: row.leaderboardHidden,
-    leaderboardPhoto: row.leaderboardPhoto, language: row.language, revision: row.revision,
+    leaderboardPhoto: row.leaderboardPhoto, language: row.language, leadLanguage: row.leadLanguage ?? null, revision: row.revision,
     emergencyContacts: ('emergencyContacts' in row ? row.emergencyContacts as StoredContact[] | null : null)?.map(contact) ?? [],
     ...(manageable === undefined ? {} : { manageable }) });
 }

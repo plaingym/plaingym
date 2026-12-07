@@ -134,8 +134,8 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
       }
       const { limit, offset } = paginationSchema.parse({ limit: page.limit, offset: page.offset });
       const { rows, total } = await householdRead(context.identity, filter, (queries, activity) => queries.attendancePage(activity, { limit, offset }));
-      return { data: rows.map(({ id, memberId, sessionId, sessionName, programId, occurredAt, source }) => ({
-        id, memberId, sessionId, sessionName, programId, occurredAt: occurredAt.toISOString(), source: attendanceSourceSchema.parse(source),
+      return { data: rows.map(({ id, memberId, sessionId, sessionName, programId, programName, occurredAt, source }) => ({
+        id, memberId, sessionId, sessionName, programId, programName, occurredAt: occurredAt.toISOString(), source: attendanceSourceSchema.parse(source),
       })), pagination: { limit, offset, total } };
     },
   };

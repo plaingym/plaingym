@@ -81,12 +81,14 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
   const [cancelling, setCancelling] = useState<PrivateBooking | null>(null), [notice, setNotice] = useState('');
   const noticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
-  const upcomingTitle = useRef<HTMLSpanElement>(null), asked = useRef(false);
-  // A dialog closed over a list that couldn't be read again has no Cancel button left to give the focus back to.
+  const upcomingTitle = useRef<HTMLSpanElement>(null), asked = useRef(false), rereading = useRef(false);
+  // A dialog closed over a list that couldn't be read again has no Cancel button left to give the focus back to. One closed
+  // during the read after a failed cancellation gives it back to a button which that read may then remove.
   useEffect(() => {
-    if (!cancelling && asked.current && focusLost()) upcomingTitle.current?.focus();
+    if (!cancelling && (asked.current || rereading.current) && focusLost()) upcomingTitle.current?.focus({ preventScroll: !asked.current });
     asked.current = !!cancelling;
-  }, [cancelling]);
+    if (list.fetchStatus === 'idle') rereading.current = false;
+  }, [cancelling, list.fetchStatus, list.data, list.isError]);
   // A read that failed over a held list keeps it on screen, but nothing is cancelled from it until a read works.
   const unread = list.isError;
   const unreadNotice = unread && <PortalUnread title={text('listUnread')} message={text('listUnreadHelp')} retryLabel={text('retry')} onRetry={() => void list.refetch()}
@@ -127,6 +129,8 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
     </PageSection>
     {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} now={now} onClose={() => setCancelling(null)}
       unreadNotice={unreadNotice} cancel={() => client.cancel(scope, cancelling.id)}
+      // The lesson may be gone already, or cancelled by a request whose answer was lost, so the list is read again.
+      onFailed={() => { rereading.current = true; void cache.invalidateQueries({ queryKey: key }); }}
       onDone={result => {
         const outcome = outcomeText(result.outcome, result.booking);
         setCancelling(null); setNotice(outcome === null ? text('portalCancelledOnly') : text('portalCancelled', { outcome }));
@@ -136,8 +140,9 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
 }
 
 function KeepOpen({ busy }: { busy: boolean }) { useDialogOperation(busy); return null; }
-function PortalCancelDialog({ booking, timezone, now, unreadNotice, cancel, onClose, onDone }: {
-  booking: PrivateBooking; timezone: string; now(): Date; unreadNotice: ReactNode; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
+function PortalCancelDialog({ booking, timezone, now, unreadNotice, cancel, onClose, onFailed, onDone }: {
+  booking: PrivateBooking; timezone: string; now(): Date; unreadNotice: ReactNode; cancel(): Promise<CancelAnswer['data']>; onClose(): void;
+  onFailed(): void; onDone(result: CancelAnswer['data']): void;
 }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   // A cancellation already sent keeps its button and status; the notice waits for its answer.
@@ -150,6 +155,7 @@ function PortalCancelDialog({ booking, timezone, now, unreadNotice, cancel, onCl
       const code = failure instanceof ApiError ? failure.reason[0] : undefined;
       setError(text(code === 'past_cutoff' ? 'portalCutoffPassed' : code === 'not_cancellable' ? 'cancelNotCancellable' : 'cancelFailed'));
       setSaving(false);
+      onFailed();
     }
   }
   return <Dialog title={text('portalCancelTitle', { lessonType: booking.lessonTypeName, when: instantLabel(booking.startsAt, timezone) })}

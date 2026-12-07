@@ -10,6 +10,7 @@ export interface AttendanceEntry {
   readonly sessionId: Id | null;
   readonly sessionName?: string | null;
   readonly programId: Id | null;
+  readonly programName?: string | null;
   readonly occurredAt: IsoInstant;
   readonly source: 'kiosk' | 'coach' | 'import';
 }

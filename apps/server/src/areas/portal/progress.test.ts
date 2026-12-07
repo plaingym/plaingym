@@ -201,6 +201,27 @@ describe('portal progress', () => {
     expect((await server.request(attendancePath(foreign.child.id))).status).toBe(404);
     expect((await services.app(f.gymId, f.principal('adult')).request(attendancePath(f.child.id))).status).toBe(404);
   });
+  it("names each visit's program, also one the progress answer leaves out, and no other household's or gym's", async () => {
+    const f = await portalFixture(factory), foreign = await portalFixture(factory);
+    // Neither program is in the progress answer: one's rank system has no ranks, and the other is inactive with no rank held in it.
+    const unranked = await factory('programs', f.gymId, { name: 'Conditioning' });
+    const closed = await factory('programs', f.gymId, { name: 'Closed program', active: false });
+    const neighbours = await factory('programs', f.gymId, { name: 'Neighbour program' });
+    const foreigners = await factory('programs', foreign.gymId, { name: 'Foreign program' });
+    const attend = (gymId: string, memberId: string, programId: string | null, day: number) =>
+      factory('attendances', gymId, { memberId, programId, sessionId: null, occurredAt: new Date(Date.UTC(2026, 9, day)) });
+    await attend(f.gymId, f.child.id, unranked.id, 12); await attend(f.gymId, f.child.id, closed.id, 11); await attend(f.gymId, f.child.id, null, 10);
+    await attend(f.gymId, f.other.id, neighbours.id, 12); await attend(foreign.gymId, foreign.child.id, foreigners.id, 12);
+    expect((await progress(f, f.principal('payer'), f.child.id)).data.programs).toEqual([]);
+    const server = services.app(f.gymId, f.principal('payer'));
+    const all = portalContracts.attendance.response.parse(await (await server.request(attendancePath(f.child.id))).json());
+    expect(all.data.map(row => [row.programId, row.programName])).toEqual([[unranked.id, 'Conditioning'], [closed.id, 'Closed program'], [null, null]]);
+    for (const [principal, memberId] of [['payer', f.other.id], ['payer', foreign.child.id], ['neighbour', f.child.id], ['adult', f.child.id]] as const) {
+      const refused = await services.app(f.gymId, f.principal(principal)).request(attendancePath(memberId));
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).not.toMatch(/program|Conditioning/i);
+    }
+  });
   it('denies anonymous, staff and kiosk principals and reports unconfigured ranks as unavailable', async () => {
     const f = await portalFixture(factory);
     for (const principal of [{ kind: 'anonymous' }, { kind: 'staff', gymId: f.gymId, userId: f.staff.id, roles: ['owner'] },

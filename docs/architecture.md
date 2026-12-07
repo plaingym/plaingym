@@ -144,7 +144,8 @@ expires the cookie. A password sign-in forgets it, so the saved language wins ov
 the browser's choice. A choice made with the sign-in page's switcher, which the page marks in a `lang_choice` cookie
 for an hour, becomes an adult member's own language at the portal's context read (`areas/portal/household.md`); a
 `?lang=` link alone saves nothing. A page shows the one language it loaded, so a password sign-in answered in another
-one loads its destination as a new page.
+one loads its destination as a new page, and choosing or switching household in the portal loads the page again when
+the bootstrap read after it answers in another language.
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else
