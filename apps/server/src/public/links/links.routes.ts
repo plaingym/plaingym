@@ -6,7 +6,7 @@ import { portalSignedLinkContracts as contracts, signedLinkActionContracts as ac
 import type { PortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { failureBudget, rateLimit } from '../../core/rate-limit.js';
 import { previewOrigin } from '../../areas/waivers/document-delivery.js';
-import { documentReadLimit } from '../../areas/waivers/document-read.js';
+import { documentReadLimit, documentRetryPage } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { deleteAppCookie, readAppCookie, setAppCookie } from '../../core/cookies.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
@@ -18,7 +18,7 @@ import { createLinkPageService, linkPrincipal, type LinkPageOptions, type LinkPa
 import { checkoutReceipts } from './receipt.js';
 import { linkPage } from './page.js';
 import { cachedLinkAsset, readSharedStylesheet } from './assets.js';
-import { createContextTranslator, withPrincipalLanguage } from '../../core/language.js';
+import { createContextTranslator, withLocale, withPrincipalLanguage } from '../../core/language.js';
 import type { Locale } from '../../core/context-locale.js';
 import { visitorLanguage } from '../language.page.js';
 
@@ -100,19 +100,39 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
     const token = c.req.param('token');
     return c.html(linkPage({ ...input, ...(token ? { documentBase: '/l/' + encodeURIComponent(token) + '/documents/' } : {}) }), status);
   }
+  // `documentReadLimit` writes the retry page after the handler, in the request's language: write it again once the
+  // handler has resolved the link's reader. The limit's own refusal never reaches the handler, so it reads nothing.
+  const readerRetryPage: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
+    await next();
+    const { principal, language, formattingLocale } = c.get('context'), status = c.res.status;
+    if (principal.kind === 'signed_link' && language && formattingLocale && (status === 404 || status === 429))
+      c.res = withLocale({ language, formattingLocale }, () => documentRetryPage(c, status));
+  };
   const textResponses = { 200: { description: 'Signed-link page' }, 404: { description: 'Unavailable signed link' } };
   const publicRoute = (entry: RouteRegistration) => protect(entry, false);
   const result: RouteRegistration[] = [
     protect(route({ ...waiverDocumentReadContracts.link, middleware: documentReadLimit(),
       request: { params: waiverDocumentReadContracts.link.params }, responses: json(waiverDocumentReadContracts.link.response) }, async c =>
       c.json(await options().service.document(c.get('context'), c.req.valid('param').templateId, previewOrigin(c)), 200))),
-    publicRoute(route({ method: 'get', path: '/l/{token}/documents/{templateId}', permission: { kind: 'public' }, middleware: documentReadLimit(true),
+    publicRoute(route({ method: 'get', path: '/l/{token}/documents/{templateId}', permission: { kind: 'public' }, middleware: [readerRetryPage, documentReadLimit(true)],
       request: { params: z.strictObject({ token: z.string().max(128), templateId: z.uuid() }) }, responses: { 302: { description: 'Open the waiver document' } } }, async c => {
       const context = c.get('context'), params = c.req.valid('param');
       const resolved = await options().links.resolve(context.gym.gymId, params.token);
       if (resolved.status !== 'active') throw new AppError('not_found', 'Document not found');
-      const result = await options().service.document({ ...context, principal: resolved.principal }, params.templateId, previewOrigin(c));
-      return c.redirect(result.data.url, 302);
+      const verified = { ...context, principal: resolved.principal };
+      try {
+        const result = await options().service.document(verified, params.templateId, previewOrigin(c));
+        return c.redirect(result.data.url, 302);
+      } catch (error) {
+        // Only a refusal that shows the retry page needs the reader's language.
+        const readerLocale = options().readerLocale;
+        if (readerLocale && error instanceof AppError && (error.code === 'not_found' || error.code === 'rate_limited')) {
+          c.set('context', verified);
+          await withPrincipalLanguage(c, async () => {},
+            { ownLanguage: async gymId => (await readerLocale(gymId, params.token)).language });
+        }
+        throw error;
+      }
     })),
     publicRoute(route({ method: 'get', path: '/l/client.js', permission: { kind: 'public' }, responses: { 200: { description: 'Signed-link progressive enhancement' } } }, async c => {
       c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await (options().browserScript ?? browserScript)());
@@ -131,7 +151,8 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
       return c.redirect('/l/' + receipt.token + '?returned=1' + (receipt.tablet ? '&tablet=1' : ''), 302);
     })),
     publicRoute(route({ method: 'get', path: '/l/{token}', permission: { kind: 'public' },
-      request: { params: z.object({ token: z.string().max(128) }), query: z.strictObject({ tablet: z.literal('1').optional(), returned: z.literal('1').optional() }) }, responses: textResponses }, async c => {
+      // `lang` is the switcher's parameter: the language middleware reads it, and ignores a tag it doesn't list.
+      request: { params: z.object({ token: z.string().max(128) }), query: z.strictObject({ tablet: z.literal('1').optional(), returned: z.literal('1').optional(), lang: z.string().optional() }) }, responses: textResponses }, async c => {
       const ctx = c.get('context'), config = options();
       const token = c.req.valid('param').token;
       const receipt = config.receipts.open(readAppCookie(c, receiptCookie), ctx.clock.now(), { gymId: ctx.gym.gymId });

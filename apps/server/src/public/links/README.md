@@ -16,8 +16,10 @@ chose), else the choice among the household members with the household's email
 address (`addressLanguage`, [`areas/members`](../../areas/members/README.md)),
 else the gym's language. Dates
 and money follow that language with the gym's country. A language the visitor
-chose earlier with the website's switcher (the `lang` cookie) comes first while
-the gym allows the switcher; signed-link pages have no switcher of their own. An
+chose with the website's switcher (`?lang=` in the page's address, else the
+`lang` cookie) comes first while the gym allows the switcher; signed-link pages
+have no switcher of their own. The page accepts no query parameter besides
+`lang`, `tablet` and `returned`. An
 unavailable link (expired, revoked or unknown), and the return and cleared pages,
 follow the request's language, so an unavailable page looks the same for a real
 token as for a made-up one ([`docs/architecture.md`](../../../../../docs/architecture.md#languages)).
@@ -32,6 +34,11 @@ cookie first under the switcher's rules. The translated text in these answers is
 the refusals of a signature upload or a waiver signing; the other refusals'
 messages are English, and no answer carries a formatted date or amount. An
 unavailable link is refused before any member's language is read.
+
+The retry page of a waiver document opened from `/l/<token>/documents/` is
+written in the same language once the link resolves as active. An unavailable
+link's, and the one for a client over the read budget (refused before the link
+is read), follow the request's language.
 
 ## Unavailable and unpayable links
 

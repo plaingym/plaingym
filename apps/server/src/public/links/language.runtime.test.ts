@@ -6,6 +6,8 @@ import { eq } from 'drizzle-orm';
 import { gyms, signedLinks, uuidv7 } from '@plaingym/db';
 import english from '../../../../../locales/en/waivers/validation.json' with { type: 'json' };
 import portuguese from '../../../../../locales/pt-BR/waivers/validation.json' with { type: 'json' };
+import englishDocuments from '../../../../../locales/en/waivers/waivers.json' with { type: 'json' };
+import portugueseDocuments from '../../../../../locales/pt-BR/waivers/waivers.json' with { type: 'json' };
 import { issueUnsubscribeLink } from '../../areas/announcements/unsubscribe.js';
 import { createSignedLinksService } from '../../areas/links/service.js';
 import { clock } from '../../core/clock.js';
@@ -15,6 +17,7 @@ import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 
 const app = useDemoRuntime({ sandbox: true }), { database, factory } = app;
 const messages = { en: english, 'pt-BR': portuguese };
+const documents = { en: englishDocuments, 'pt-BR': portugueseDocuments };
 type Language = keyof typeof messages;
 const notPng = Buffer.from('not a png').toString('base64');
 let invoiceNumber = 900_000;
@@ -119,6 +122,43 @@ it('follows the link\'s reader over a signed-in browser, and the gym for a reade
   const upload = (token: string, cookie?: string) => refusal(token, 'sign-waiver/signature-images', { pngBase64: notPng }, cookie);
   expect(await upload((await household('en')).waiver, owner)).toEqual([400, english.invalidPng]);
   expect(await upload((await household(null)).waiver)).toEqual([400, portuguese.invalidPng]);
+}, 90_000);
+
+async function page(path: string, cookie?: string) {
+  const sandbox = app.sandbox;
+  const response = await app.runtime.app.request(sandbox.origin + path, { headers: app.headers(sandbox, cookie) });
+  const text = await response.text();
+  return { status: response.status, text, language: /<html\s[^>]*lang="([^"]+)"/i.exec(text)?.[1] };
+}
+
+it('opens a link page in the language its address asks for, and refuses any other query key', async () => {
+  await setGym('en');
+  const home = await household('en');
+  const opened = async (query: string) => {
+    const { status, language } = await page(`/l/${home.waiver}${query}`);
+    return [status, language];
+  };
+  expect(await opened('?lang=pt-BR')).toEqual([200, 'pt-BR']);
+  expect(await opened('?lang=zz')).toEqual([200, 'en']);
+  expect((await opened('?lang=pt-BR&other=1'))[0]).toBe(400);
+  const unknown = await page(`/l/${'x'.repeat(43)}?lang=pt-BR`);
+  expect([unknown.status, unknown.language]).toEqual([404, 'pt-BR']);
+  await setGym('en', false);
+  expect(await opened('?lang=pt-BR')).toEqual([200, 'en']);
+}, 90_000);
+
+it('writes a document\'s retry page for the link\'s reader, and an unavailable link\'s for the request', async () => {
+  await setGym('en');
+  const home = await household('pt-BR'), { gymId } = app.sandbox;
+  const retry = async (token: string, cookie?: string) => {
+    const { status, language, text } = await page(`/l/${token}/documents/${uuidv7()}`, cookie);
+    return [status, language, text.includes(documents[language as Language].documentRetryTitle)];
+  };
+  expect(await retry(home.waiver)).toEqual([404, 'pt-BR', true]);
+  expect(await retry(home.waiver, chose('en'))).toEqual([404, 'en', true]);
+  expect(await retry('x'.repeat(43))).toEqual([404, 'en', true]);
+  await database.forGym(gymId, tx => tx.update(signedLinks).set({ revokedAt: clock.now() }).where(eq(signedLinks.id, home.waiverId)));
+  expect(await retry(home.waiver)).toEqual([404, 'en', true]);
 }, 90_000);
 
 it('answers a link that does not resolve as before, whatever its member chose', async () => {

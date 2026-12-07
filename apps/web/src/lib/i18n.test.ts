@@ -118,6 +118,19 @@ describe('entry point language', () => {
     expect(pageLanguage()).toBe('pt-BR');
     await loadLanguage('en', null);
   });
+  it('shows a fresh install\'s setup wizard in a listed ?lang= with no kept choice, and nowhere else', async () => {
+    const noGym = () => fetcher({ error: { code: 'not_found' } }, false);
+    await startPageLanguage(noGym(), { pathname: '/setup', search: '?lang=pt-BR' }, () => null);
+    expect([pageLanguage(), t('setup/setup:fresh')]).toEqual(['pt-BR', 'Começar do zero']);
+    await startPageLanguage(noGym(), { pathname: '/setup', search: '?lang=zz' }, () => null);
+    expect(pageLanguage()).toBe('en');
+    await startPageLanguage(noGym(), { pathname: '/admin', search: '?lang=pt-BR' }, () => null);
+    expect(pageLanguage()).toBe('en');
+    // A gym's answer stands: the server read `?lang=` for it, or ignored it with the switcher off.
+    await startPageLanguage(fetcher(bootstrap({}, { language: 'en' })), { pathname: '/setup', search: '?lang=pt-BR' }, () => null);
+    expect(pageLanguage()).toBe('en');
+    await loadLanguage('en', null);
+  });
 });
 
 describe('the setup wizard\'s kept country choice', () => {
