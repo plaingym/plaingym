@@ -120,8 +120,10 @@ it('keeps closed an exhaustion that this release\'s staff Retry closed, with the
 });
 
 it('applies an earlier release\'s staff retry: it closes the exhaustion before it and restarts the reset count', async () => {
-  const f = await fixture(), id = await f.create(); // This release's open exhaustion, with resets of its own.
+  const f = await fixture(), id = await f.create('receipt', {}, false);
+  // This release's own resets, then its open exhaustion.
   for (let n = 0; n < 3; n++) await f.event('retried', id);
+  await f.event('recovery_exhausted', id);
   f.clock.advance(hour);
   const closed = await f.older('recovery_exhausted', id);
   f.clock.advance(hour);

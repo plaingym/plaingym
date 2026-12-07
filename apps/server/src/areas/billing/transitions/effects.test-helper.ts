@@ -5,11 +5,12 @@
  * `billing_transition_effects`; staff Retry and Dismiss also leave an audit row as history of the staff action. Tests
  * reach them only through these functions, so the storage can change here alone without changing what any test asserts.
  */
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { auditEvents, billingTransitionEffects as effects, uuidv7, type forGym } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Names the effect's own job, read in the gym's scope, in recovery's history.
 import { jobs } from '@plaingym/db';
-import { effectDismissed, effectJob, effectRecoveryDelayMs, effectStaffRetried } from './effects.js';
+import { markCompleted, markDismissed, markPublished, readEffect, recordExhausted, recordReset, recordStaffRetry } from './effect-rows.js';
+import { effectDismissed, effectJob, effectStaffRetried } from './effects.js';
 import type { TransitionEffect } from './store.js';
 
 type Scope = typeof forGym;
@@ -87,8 +88,8 @@ type ClosedBudget = { exhaustedAt?: string; resets?: number };
 
 /**
  * Recovery's history, rebuilt from the effect rows: each staff retry's audit names the exhaustion it closed and the
- * resets it had used, and the row holds the current budget's resets and open exhaustion. Reset `n` of a budget waited
- * `effectRecoveryDelayMs * 2 ** n`; both events name the effect's job.
+ * resets it had used, and the row holds the current budget's resets and open exhaustion. Both events name the effect's
+ * job. How long a reset waited isn't stored: a test of the backoff steps the clock and reads the job.
  */
 async function recoveryEvents(scope: Scope, gymId: string, event: 'retried' | 'recovery_exhausted', effectId?: string) {
   const { rows, retries, queued } = await scope(gymId, async tx => {
@@ -112,7 +113,7 @@ async function recoveryEvents(scope: Scope, gymId: string, event: 'retried' | 'r
     budgets.forEach((budget, index) => {
       const system = { effectId: row.id, actorKind: 'system', actorUserId: null };
       if (event === 'retried') for (let n = 0; n < budget.resets; n++) events.push({ ...system, id: `${row.id}/${index}/${n}`, at: null,
-        after: { invoiceId: work.invoiceId, jobId, delayMs: effectRecoveryDelayMs * 2 ** n } });
+        after: { invoiceId: work.invoiceId, jobId } });
       else if (budget.exhaustedAt) events.push({ ...system, id: `${row.id}/${index}`, at: budget.exhaustedAt,
         after: { invoiceId: work.invoiceId, kind: work.kind, jobId, resets: budget.resets } });
     });
@@ -136,36 +137,36 @@ export async function readEffectEvents(scope: Scope, gymId: string, event: Effec
 }
 
 export interface EffectEventSeed {
-  /** The event's own ID, when a test needs its order against other IDs (staff actions' audit rows only). */
-  id?: string | undefined;
+  /** When it happened; the factories' default time when absent. A reset keeps no time. */
   at?: Date | undefined;
+  /** More details for a staff action's audit row. */
   after?: unknown;
 }
 /**
- * Records one event for an effect, as the system, changing the gym's effect row as the app does: returns the event's
- * ID, or the effect's ID for an event that is only the row's state. Publishing, completing, an exhaustion and a
- * dismissal each set their time once; a reset counts one; a staff retry closes the exhaustion and restarts the count.
- * Staff retries and dismissals also leave their audit row. An effect another gym owns is left as it is.
+ * Records one event for an effect, as the system, through the app's own writers, so an event they refuse changes
+ * nothing: publishing and completing happen once; a reset and an exhaustion need an unfinished effect without an open
+ * exhaustion; a staff retry needs an open one; a dismissal needs an unfinished effect. A staff retry or dismissal that
+ * took effect also leaves its audit row and returns that row's ID; everything else returns the effect's ID. An effect
+ * another gym owns is out of the transaction's reach.
  */
 export async function seedEffectEvent(scope: Scope, gymId: string, effectId: string, event: EffectEvent,
   seed: EffectEventSeed = {}): Promise<string> {
-  const at = seed.at ?? defaultAt, own = eq(effects.gymId, gymId), target = eq(effects.id, effectId);
+  const at = seed.at ?? defaultAt;
   return scope(gymId, async tx => {
-    const [row] = await tx.select().from(effects).where(and(own, target)).for('update');
-    if (event === 'published') await tx.update(effects).set({ publishedAt: at }).where(and(own, target, isNull(effects.publishedAt)));
-    else if (event === 'completed') await tx.update(effects).set({ completedAt: at }).where(and(own, target, isNull(effects.completedAt)));
-    else if (event === 'retried' && row)
-      await tx.update(effects).set({ recoveryResets: row.recoveryResets + 1 }).where(and(own, target));
-    else if (event === 'recovery_exhausted')
-      await tx.update(effects).set({ exhaustedAt: at }).where(and(own, target, isNull(effects.exhaustedAt)));
-    if (!audited(event)) return effectId;
-    if (event === 'staff_retried' && row)
-      await tx.update(effects).set({ staffRetriedAt: at, exhaustedAt: null, recoveryResets: 0 }).where(and(own, target));
-    if (event === 'dismissed') await tx.update(effects).set({ dismissedAt: at }).where(and(own, target, isNull(effects.dismissedAt)));
-    // A staff retry's history names the budget it closed, as the app's does.
-    const closed = event === 'staff_retried' && row ? { invoiceId: row.invoiceId, kind: row.kind,
-      ...(row.exhaustedAt ? { exhaustedAt: row.exhaustedAt.toISOString() } : {}), resets: row.recoveryResets } : {};
-    const id = seed.id ?? uuidv7();
+    if (!audited(event)) {
+      if (event === 'published') await markPublished(tx, effectId, at);
+      else if (event === 'completed') await markCompleted(tx, effectId, at);
+      else if (event === 'retried') await recordReset(tx, effectId);
+      else await recordExhausted(tx, effectId, at);
+      return effectId;
+    }
+    // Read first: a staff retry's history names the budget it closed, as the app's does.
+    const before = await readEffect(tx, effectId);
+    const changed = event === 'dismissed' ? await markDismissed(tx, effectId, at) : await recordStaffRetry(tx, effectId, at);
+    if (!before || !changed) return effectId;
+    const closed = event === 'staff_retried' ? { invoiceId: before.invoiceId, kind: before.kind,
+      exhaustedAt: before.exhaustedAt!.toISOString(), resets: before.recoveryResets } : {};
+    const id = uuidv7();
     await tx.insert(auditEvents).values({ id, gymId, actorKind: 'system', action: eventActions[event], targetType: 'invoice_effect',
       targetId: effectId, after: { ...closed, ...seed.after as object | undefined }, occurredAt: at });
     return id;
@@ -178,7 +179,7 @@ export interface EffectSeed {
   publishedAt?: Date | undefined;
   completedAt?: Date | undefined;
   dismissedAt?: Date | undefined;
-  /** An open exhaustion with its details. */
+  /** An open exhaustion, of which the effect keeps only the time. */
   exhausted?: EffectEventSeed | undefined;
 }
 const row = (gymId: string, work: TransitionEffect, at: Date, id = uuidv7()) =>

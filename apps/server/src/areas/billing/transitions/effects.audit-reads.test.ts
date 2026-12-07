@@ -17,22 +17,30 @@ const allowedCallees = new Set(['audit', 'logError']);
 const escaped = prefix.replaceAll('.', '\\.');
 /** A line declaring an action constant: `[export] const name = 'billing.transition.effect.…'`. */
 const declaration = new RegExp(String.raw`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*['"\`]` + escaped);
-/** Drops comments (a `//` inside a URL string stays) and import or re-export statements, which only name actions. */
-const scannable = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s;{}()])\/\/.*$/gm, '$1')
-  .replace(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"][^'"]*['"];?/gm, '');
+/**
+ * A string or an escaped character (kept, in the group), or else a comment. Matching them in one pass leaves a `//` or
+ * `/*` inside a string alone, and a quote inside a comment starts no string.
+ */
+const stringOrComment = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\\.)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
+const uncommented = (source: string) => source.replace(stringOrComment, (_, kept: string | undefined) => kept ?? '');
+/** Drops comments, and import or re-export statements, which only name actions. */
+const scannable = (source: string) => uncommented(source).replace(/^\s*(?:import|export)\s[^;]*?\bfrom\s*['"][^'"]*['"];?/gm, '');
+/** The braces of an `import` or `export`, where `a as b` renames a binding; elsewhere it's a cast. */
+const bindingList = /\b(?:import|export)\s+(?:type\s+)?(?:\w+\s*,\s*)?\{([^{}]*)\}/g;
 
-/** The names bound to an effect action in these sources, including import aliases. */
+/** The names bound to an effect action in these sources, including import and export aliases. */
 function actionNames(sources: string[]): Set<string> {
   const names = new Set<string>();
   for (const source of sources) for (const line of source.split('\n')) {
     const name = declaration.exec(line)?.[1];
     if (name) names.add(name);
   }
+  const aliases = sources.flatMap(source => [...uncommented(source).matchAll(bindingList)]
+    .flatMap(list => [...list[1]!.matchAll(/\b(\w+)\s+as\s+(\w+)\b/g)]));
   let size = -1;
   while (size !== names.size) {
     size = names.size;
-    for (const source of sources) for (const match of source.matchAll(/\b(\w+)\s+as\s+(\w+)\b/g))
-      if (names.has(match[1]!)) names.add(match[2]!);
+    for (const match of aliases) if (names.has(match[1]!)) names.add(match[2]!);
   }
   return names;
 }
@@ -77,6 +85,10 @@ describe('effect audit reads', () => {
     'const action = effectDismissed;',
     'if (await recorded(tx, dismissal, id)) return;',
     'await recorded(tx,\n  effectDismissed,\n  id);',
+    "const note = 'see // the history'; await recorded(tx, effectDismissed, id);",
+    'const note = "a /* b"; await recorded(tx, effectDismissed, id); /* end */',
+    'const url = `${origin} //help`; await recorded(tx, effectDismissed, id);',
+    String.raw`const slashes = /\/\//; await recorded(tx, effectDismissed, id);`,
   ])('detects a read: %s', source => { expect(effectAuditReads(source, names)).not.toEqual([]); });
   it.each([
     "export const effectDismissed = 'billing.transition.effect.dismissed';",
@@ -86,6 +98,7 @@ describe('effect audit reads', () => {
     "await audit(tx, context, clock, effectDismissed, 'invoice_effect', effectId, { invoiceId, reason: 'handled_by_hand' });",
     "logError('billing.transition.effect.recovery_failed', { gymId, effectId }, error);",
     '// Reads billing.transition.effect.dismissed as history only.',
+    "const a = 1; // don't recorded(tx, effectDismissed, id)\n/* nor 'recorded(tx, effectDismissed)' */",
   ])('allows a declaration, an import, an audit write or a log event: %s', source => {
     expect(effectAuditReads(source, names)).toEqual([]);
   });
@@ -94,6 +107,14 @@ describe('effect audit reads', () => {
       "import { effectDismissed as gone } from './effects.js';\nawait recorded(tx, gone, id);"];
     expect([...actionNames(sources)].sort()).toEqual(['effectDismissed', 'gone']);
     expect(effectAuditReads(sources[1]!, actionNames(sources))).toEqual(['await recorded(tx, gone, id);']);
+  });
+  it('takes aliases from export braces too, and none from a cast', () => {
+    const sources = ["export const effectDismissed = 'billing.transition.effect.dismissed';",
+      "export { effectDismissed as gone } from './effects.js';",
+      "await audit(tx, context, clock, effectDismissed as string, 'invoice_effect', id, {});\nconst close = (id: string) => id;"];
+    const known = actionNames(sources);
+    expect([...known].sort()).toEqual(['effectDismissed', 'gone']);
+    expect(effectAuditReads(sources[2]!, known)).toEqual([]);
   });
   it('finds no server code outside tests and the catch-up that reads effect audit rows', () => {
     const root = new URL('../../../', import.meta.url);

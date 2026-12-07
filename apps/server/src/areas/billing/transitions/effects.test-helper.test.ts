@@ -3,7 +3,6 @@ import { expect, it } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { effectRecoveryDelayMs } from './effects.js';
 import { readEffectEvents, readEffects, readEffectWork, seedEffect, seedEffectEvent, seedEffects, type EffectRecord } from './effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
@@ -52,7 +51,7 @@ it('finds seeded effects in creation order and filters them by gym, invoice, kin
 it('reads each state an effect moves through, and never another gym\'s events for the same ID', async () => {
   const a = await gym(), b = await gym();
   const id = await seedEffect(db.forGym, a.gymId, { kind: 'receipt', invoiceId: a.first }, { at: at(0), publishedAt: at(1) });
-  for (const minute of [2, 3]) await seedEffectEvent(db.forGym, a.gymId, id, 'retried', { at: at(minute), after: { delayMs: minute } });
+  for (let n = 0; n < 2; n++) await seedEffectEvent(db.forGym, a.gymId, id, 'retried');
   const exhaustedId = await seedEffectEvent(db.forGym, a.gymId, id, 'recovery_exhausted', { at: at(4) });
   const read = async () => (await readEffects(db.forGym, a.gymId, { id }))[0];
   expect(await read()).toMatchObject({ publishedAt: at(1), resets: 2, exhaustedAt: at(4), staffRetriedAt: null, completedAt: null });
@@ -65,12 +64,12 @@ it('reads each state an effect moves through, and never another gym\'s events fo
 
   // A staff retry closes the exhaustion it names and starts the reset count again.
   await seedEffectEvent(db.forGym, a.gymId, id, 'staff_retried', { at: at(6), after: { exhaustedId } });
-  await seedEffectEvent(db.forGym, a.gymId, id, 'retried', { at: at(7), after: { delayMs: 7 } });
+  await seedEffectEvent(db.forGym, a.gymId, id, 'retried');
   expect(await read()).toMatchObject({ resets: 1, exhaustedAt: null, staffRetriedAt: at(6) });
-  // Resets keep their order and backoff within each budget, not their time; the effect has no job yet.
-  const reset = (delayMs: number) => [null, { invoiceId: a.first, jobId: null, delayMs }];
+  // One event per counted reset, of the closed budget and the current one, without a time; the effect has no job yet.
+  const reset = [null, { invoiceId: a.first, jobId: null }];
   expect((await readEffectEvents(db.forGym, a.gymId, 'retried', id)).map(event => [event.at, event.after]))
-    .toEqual([reset(effectRecoveryDelayMs), reset(effectRecoveryDelayMs * 2), reset(effectRecoveryDelayMs)]);
+    .toEqual([reset, reset, reset]);
   expect(await readEffectEvents(db.forGym, a.gymId, 'staff_retried')).toMatchObject([{ effectId: id, actorKind: 'system',
     after: { exhaustedId, exhaustedAt: at(4).toISOString(), resets: 2 } }]);
   expect(await readEffectEvents(db.forGym, a.gymId, 'recovery_exhausted', id)).toMatchObject([{ effectId: id, at: at(4),
@@ -79,6 +78,27 @@ it('reads each state an effect moves through, and never another gym\'s events fo
 
   await seedEffectEvent(db.forGym, a.gymId, id, 'completed', { at: at(8) });
   expect(await read()).toMatchObject({ completedAt: at(8), dismissedAt: null });
+});
+
+it('changes nothing and leaves no history for an event the app would refuse', async () => {
+  const a = await gym();
+  const work = { kind: 'receipt' as const, invoiceId: a.first };
+  const completed = await seedEffect(db.forGym, a.gymId, work, { at: at(0), publishedAt: at(0), completedAt: at(1) });
+  const dismissed = await seedEffect(db.forGym, a.gymId, work, { at: at(0), publishedAt: at(0), dismissedAt: at(1) });
+  const exhausted = await seedEffect(db.forGym, a.gymId, work, { at: at(0), publishedAt: at(0), exhausted: { at: at(1) } });
+  const open = await seedEffect(db.forGym, a.gymId, work, { at: at(0), publishedAt: at(0) });
+  const before = await readEffects(db.forGym, a.gymId);
+  const dismissals = await readEffectEvents(db.forGym, a.gymId, 'dismissed');
+  for (const id of [completed, dismissed])
+    for (const event of ['retried', 'recovery_exhausted', 'staff_retried', 'dismissed'] as const)
+      expect(await seedEffectEvent(db.forGym, a.gymId, id, event, { at: at(2) })).toBe(id);
+  await seedEffectEvent(db.forGym, a.gymId, exhausted, 'retried');
+  await seedEffectEvent(db.forGym, a.gymId, open, 'staff_retried', { at: at(2) });
+  expect(await readEffects(db.forGym, a.gymId)).toEqual(before);
+  // `readEffects` hides a finished effect's exhaustion; the history shows any that was written.
+  expect(await readEffectEvents(db.forGym, a.gymId, 'recovery_exhausted')).toMatchObject([{ effectId: exhausted, at: at(1) }]);
+  expect(await readEffectEvents(db.forGym, a.gymId, 'dismissed')).toEqual(dismissals);
+  expect(await readEffectEvents(db.forGym, a.gymId, 'staff_retried')).toEqual([]);
 });
 
 it('seeds dismissed and exhausted effects in one call, and many effects at once', async () => {

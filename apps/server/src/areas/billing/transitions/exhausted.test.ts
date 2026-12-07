@@ -4,7 +4,7 @@ import { uuidv7 } from '@plaingym/db';
 import { countExhaustedEffects, createTransitionEffects, effectJob, effectRecoveryDelayMs,
   effectRecoveryLimit } from './effects.js';
 import * as store from './store.js';
-import { readEffects, seedEffectEvent } from './effects.test-helper.js';
+import { readEffects } from './effects.test-helper.js';
 import { useExhaustedFixture } from './exhausted.fixture.test-helper.js';
 
 const { db, fixture } = useExhaustedFixture();
@@ -44,10 +44,11 @@ it.each([false, true])('serializes two concurrent staff retries into one job and
   await f.drain(); expect(f.options.notifications.receipt).toHaveBeenCalledTimes(1);
 });
 it('starts a new five-reset budget after each staff retry, then lists a new exhaustion', async () => {
-  const f = await fixture(), id = await f.create();
+  const f = await fixture(), id = await f.create('receipt', {}, false);
   f.options.notifications.receipt.mockRejectedValue(new Error('Mail unavailable'));
   // Earlier recovery resets must not spend the staff retry's new budget.
   for (let n = 0; n < effectRecoveryLimit; n++) await f.event('retried', id);
+  await f.event('recovery_exhausted', id);
   await f.effects.retryEffect(f.context, id); await f.drain();
   for (let n = 0; n < effectRecoveryLimit; n++) {
     f.clock.advance(effectRecoveryDelayMs * 2 ** n);
@@ -61,12 +62,10 @@ it('starts a new five-reset budget after each staff retry, then lists a new exha
   await f.effects.retryEffect(f.context, id); f.options.notifications.receipt.mockResolvedValue(); await f.drain();
   expect(await f.effects.exhaustedEffects(f.gymId)).toEqual([]);
 });
-it('closes the open exhaustion and counts resets from the staff retry, whatever order event IDs sort in', async () => {
+it('closes the open exhaustion and backs off by the resets counted since the staff retry', async () => {
   const f = await fixture(), id = await f.create('receipt', {}, false);
-  const exhaustedId = uuidv7(4_000_000_000_000);
-  for (let n = 0; n < effectRecoveryLimit; n++)
-    await seedEffectEvent(db.forGym, f.gymId, id, 'retried', { id: uuidv7(4_000_000_000_000), at: f.clock.now() });
-  await seedEffectEvent(db.forGym, f.gymId, id, 'recovery_exhausted', { id: exhaustedId, at: f.clock.now() });
+  for (let n = 0; n < effectRecoveryLimit; n++) await f.event('retried', id);
+  await f.event('recovery_exhausted', id);
   expect(await countExhaustedEffects(f.gymId, db.forGym)).toBe(1);
 
   const exhaustedAt = f.clock.now();
@@ -80,20 +79,16 @@ it('closes the open exhaustion and counts resets from the staff retry, whatever 
   await expect(f.effects.dismissEffect(f.context, id)).rejects.toMatchObject({ code: 'conflict' });
 
   f.clock.advance(effectRecoveryDelayMs);
-  // Simulate the first reset from a worker whose UUID clock lags even the staff process.
-  const earlierId = uuidv7(1_000_000_000_000);
-  expect(earlierId < staffRetry!.id).toBe(true);
-  await seedEffectEvent(db.forGym, f.gymId, id, 'retried', { id: earlierId, at: f.clock.now() });
+  await f.event('retried', id); // The new budget's first reset.
   f.options.notifications.receipt.mockRejectedValue(new Error('Mail unavailable'));
   await f.drain();
-  const delayMs = effectRecoveryDelayMs * 2;
-  f.clock.advance(delayMs - 1);
+  f.clock.advance(effectRecoveryDelayMs * 2 - 1);
   expect(await f.effects.recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
   f.clock.advance(1);
   expect(await f.effects.recoverFailed(f.gymId)).toEqual({ recovered: 1, exhausted: 0 });
-  const resets = await f.events('retried', id);
-  expect(resets).toHaveLength(effectRecoveryLimit + 2);
-  expect(resets).toContainEqual(expect.objectContaining({ after: expect.objectContaining({ delayMs }) }));
+  expect(await readEffects(db.forGym, f.gymId, { id })).toMatchObject([{ resets: 2, exhaustedAt: null }]);
+  expect(await f.rows()).toMatchObject([{ status: 'pending', runAt: f.clock.now() }]);
+  expect(await f.events('retried', id)).toHaveLength(effectRecoveryLimit + 2);
   f.options.notifications.receipt.mockResolvedValue();
   await f.drain();
 });

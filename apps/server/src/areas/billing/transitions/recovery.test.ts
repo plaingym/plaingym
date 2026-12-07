@@ -76,6 +76,10 @@ it.each(['activation', 'paid hook'] as const)('recovers twelve failed attempts a
   f.clock.advance(1);
   const resets = await Promise.all([f.build().recoverFailed(f.gymId), f.build().recoverFailed(f.gymId)]);
   expect(resets.reduce((sum, result) => sum + result.recovered, 0)).toBe(1);
+  // The one reset: counted on the effect's row, and its own job due again at the sweep's time.
+  expect(await f.work('activate_memberships')).toMatchObject([{ resets: 1, exhaustedAt: null }]);
+  expect(await db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.id, failed!.jobId))))
+    .toMatchObject([{ status: 'pending', runAt: f.clock.now() }]);
   const enqueue = vi.spyOn(f.queue, 'enqueue');
   await f.drain(); await f.sweep(); await f.effects.run(work!.id, f.context);
   expect(enqueue).not.toHaveBeenCalled();
@@ -83,7 +87,7 @@ it.each(['activation', 'paid hook'] as const)('recovers twelve failed attempts a
   expect(await f.audits('billing.membership.activated')).toHaveLength(1);
   const credits = await db.forGym(f.gymId, tx => tx.select().from(classCreditEntries));
   expect(credits).toMatchObject([{ kind: 'grant', credits: 10 }]);
-  expect(await f.events('retried')).toMatchObject([{ after: { jobId: failed!.jobId, delayMs: effectRecoveryDelayMs } }]);
+  expect(await f.events('retried')).toMatchObject([{ effectId: work!.id, after: { jobId: failed!.jobId } }]);
   expect(await new PostgresJobStatsQuery(db).get(f.gymId)).toMatchObject({ failed: 0, succeeded: 2 });
 });
 

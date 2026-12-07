@@ -10,7 +10,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import '@hono/zod-openapi';
 import { asc, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The test turns a gym's billing switch off in real PostgreSQL.
-import { auditEvents, gyms, households, householdUsers, invoiceLineItems, invoices, leads, members, memberships, paymentMethods, plans, signedLinks,
+import { auditEvents, gyms, households, householdStripeCustomers, householdUsers, invoiceLineItems, invoices, leads, members, memberships, paymentMethods, plans, signedLinks,
   smsOptedOutNumbers, waiverSignatures, waiverTemplates, uuidv7, discounts, membershipDiscounts, taxRates, databaseCode } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -674,6 +674,18 @@ describe('join admission cleanup', () => {
     expect(rows.homes.some(h => h.email === 'gone@example.invalid')).toBe(false);
     expect((await f.uploads.head(removed[0]![0]!.signatureImageKey))!.deletedAt).toEqual(f.clock.now());
     expect(await f.join.cleanup.run(f.gymId, timezone)).toBe(0);
+  });
+  it('removes an abandoned admission whose household has a Stripe customer link, with the link', async () => {
+    const f = await fixture();
+    await f.admit([adult()], 'linked@example.invalid', f.plan.id);
+    const home = (await f.rows()).homes.find(h => h.email === 'linked@example.invalid')!;
+    await factory('householdStripeCustomers', f.gymId, { householdId: home.id, customerId: 'cus_abandoned' });
+    const links = () => db.forGym(f.gymId, tx => tx.select().from(householdStripeCustomers));
+    expect(await links()).toMatchObject([{ householdId: home.id }]);
+    f.clock.set('2026-10-31T07:00:00Z');
+    expect(await f.join.cleanup.run(f.gymId, timezone)).toBe(1);
+    expect((await f.rows()).homes.some(h => h.id === home.id)).toBe(false);
+    expect(await links()).toEqual([]);
   });
   it.each(['household edit', 'member edit', 'signed waiver', 'saved card', 'unsaved bank method', 'linked login', 'lead', 'private lesson', 'private lesson pack',
     'private lesson paid by the household', 'active membership'])(

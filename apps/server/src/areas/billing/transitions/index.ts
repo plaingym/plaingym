@@ -17,7 +17,7 @@ import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../set
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
-import { accepted, audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, result, snapshot, terminal,
+import { audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, result, snapshot, terminal,
   type InvoiceRow } from './store.js';
 
 export interface TransitionOptions {
@@ -272,7 +272,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (terminal(invoice)) return result('ignored', invoice);
         if (!['open', 'past_due'].includes(invoice.status)) conflict('Invoice is not payable');
         const existing = await tx.select().from(payments).where(eq(payments.invoiceId, invoice.id));
-        for (const payment of existing) if (await accepted(tx, payment.id)) conflict('Invoice already has an accepted payment');
+        if (existing.some(payment => payment.accepted)) conflict('Invoice already has an accepted payment');
         const paid = { ...invoice, status: 'paid', paidAt: clock.now() };
         await tx.update(invoices).set({ status: paid.status, paidAt: paid.paidAt }).where(eq(invoices.id, invoice.id));
         await audit(tx, context, clock, 'billing.invoice.settled_zero', 'invoice', invoice.id, snapshot(paid), snapshot(invoice));

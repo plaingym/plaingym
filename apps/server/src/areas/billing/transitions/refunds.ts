@@ -133,7 +133,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   const successful = await tx.select({ refund: refunds, payment: payments }).from(refunds)
     .innerJoin(payments, eq(payments.id, refunds.paymentId)).where(and(eq(payments.invoiceId, invoice.id), eq(refunds.status, 'succeeded')));
   let total = 0;
-  for (const row of successful) if (await accepted(tx, row.payment.id)) total += row.refund.amountCents;
+  for (const row of successful) if (row.payment.accepted) total += row.refund.amountCents;
   const next = { ...invoice, status: total === 0 ? 'paid' : total >= invoice.amountCents ? 'refunded' : 'partially_refunded' };
   if (next.status !== invoice.status) {
     // The earliest refund time bounds the credit reversal lookup, so a later refund from a slower clock moves it back. It
