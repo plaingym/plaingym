@@ -246,7 +246,11 @@ entry against the new image and update or remove it. A critical advisory gets no
 exception, with one reviewed exception in `deploy/trivy-ignore-critical.yaml`:
 CVE-2025-68121 in the PostgreSQL image's `gosu`, which only drops privileges
 when the container starts and opens no TLS connection; it ends on 2026-12-27,
-when the scan fails on it again unless an official image has rebuilt `gosu`.
+when the scan fails on it again unless an official image has rebuilt `gosu` or
+the exception is reviewed and renewed. The `gosu` project doesn't rebuild for Go
+advisories its binary can't reach, so a newer PostgreSQL image may still list
+its exceptions; `govulncheck -mode=binary` on the image's `gosu` shows whether
+the binary contains the affected code.
 
 JavaScript dependencies are checked separately by the **Dependency advisories**
 workflow (`pnpm audit`).

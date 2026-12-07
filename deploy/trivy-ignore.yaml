@@ -21,111 +21,134 @@ vulnerabilities:
   # postgres:18 (Debian packages)
   - id: CVE-2026-124851
     purls: ['pkg:deb/debian/libzstd1@1.5.7+dfsg-1', 'pkg:deb/debian/zstd@1.5.7+dfsg-1']
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27).
+    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
     expired_at: 2026-12-27
-  # postgres:18 (Go standard library in gosu)
+  - id: CVE-2026-107494
+    purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
+    expired_at: 2026-12-27
+  - id: CVE-2026-124709
+    purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
+    expired_at: 2026-12-27
+  # postgres:18 (Go standard library in gosu). The gosu project doesn't rebuild for Go advisories
+  # its binary can't reach (its SECURITY.md), so a newer postgres image may still list these. To
+  # review them again, run `govulncheck -mode=binary` on the image's /usr/local/bin/gosu.
   - id: CVE-2025-61726
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2025-61729
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-111943
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-25679
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-27145
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32280
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32281
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32283
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33811
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33814
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33818
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39820
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39821
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39822
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39836
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-42499
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-42504
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56853
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56858
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56859
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56860
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56862
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-78667
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-78669
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-97031
     paths: [usr/local/bin/gosu]
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-11-27). Reviewed for gosu's Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  # caddy:2.11.9-alpine (Alpine packages)
+  - id: CVE-2026-107494
+    purls: ['pkg:apk/alpine/libcrypto3@3.5.9-r0', 'pkg:apk/alpine/libssl3@3.5.9-r0']
+    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
+    expired_at: 2026-12-27
+  - id: CVE-2026-124709
+    purls: ['pkg:apk/alpine/libcrypto3@3.5.9-r0', 'pkg:apk/alpine/libssl3@3.5.9-r0']
+    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
+    expired_at: 2026-12-27
+  - id: CVE-2026-140044
+    purls: ['pkg:apk/alpine/busybox@1.37.0-r31', 'pkg:apk/alpine/busybox-binsh@1.37.0-r31', 'pkg:apk/alpine/ssl_client@1.37.0-r31']
+    statement: The flaw is in the OpenRC script that starts BusyBox httpd (busybox-extras-openrc). The image has no httpd, no OpenRC scripts and no busybox-extras. No official caddy image includes the fixed packages yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
     expired_at: 2026-12-27
   # caddy:2.11.9-alpine (Go module in the caddy binary)
   - id: CVE-2026-78661
     paths: [usr/bin/caddy]
-    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-11-27). Reviewed for golang.org/x/net v0.60.0 in caddy 2.11.9.
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07). Reviewed for golang.org/x/net v0.60.0 in caddy 2.11.9.
     expired_at: 2026-12-27
