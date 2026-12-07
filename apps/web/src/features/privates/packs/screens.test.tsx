@@ -22,12 +22,14 @@ const pack: PrivatePack = { id: id(2), lessonTypeId: id(20), lessonTypeName: 'On
 const credits = { data: { memberId: id(3), balances: [{ lessonTypeId: id(20), lessonTypeName: 'One-to-one', balance: 3 }],
   lots: [{ id: id(5), lessonTypeId: id(20), remaining: 3, expiresAt: '2027-05-30T04:00:00Z', createdAt, saleId: id(6), invoiceId: id(9), invoiceNumber: 42 }],
   entries: [{ id: id(7), memberId: id(3), lessonTypeId: id(20), kind: 'use' as const, credits: -1, lotId: id(5), saleId: null, bookingId: id(8),
-    expiresAt: null, createdBy: null, createdAt, invoiceId: id(9), invoiceNumber: 42 },
+    expiresAt: null, reason: null, createdBy: null, createdAt, invoiceId: id(9), invoiceNumber: 42 },
+  { id: id(15), memberId: id(3), lessonTypeId: id(20), kind: 'remove' as const, credits: -2, lotId: id(5), saleId: null, bookingId: null,
+    expiresAt: null, reason: 'Entered twice', createdBy: id(4), createdAt, invoiceId: null, invoiceNumber: null },
   { id: id(12), memberId: id(3), lessonTypeId: id(20), kind: 'reinstate' as const, credits: 4, lotId: id(5), saleId: id(6), bookingId: null,
-    expiresAt: null, createdBy: null, createdAt, invoiceId: null, invoiceNumber: null },
+    expiresAt: null, reason: null, createdBy: null, createdAt, invoiceId: null, invoiceNumber: null },
   { id: id(13), memberId: id(3), lessonTypeId: id(20), kind: 'grant' as const, credits: 1, lotId: null, saleId: null, bookingId: id(14),
-    expiresAt: null, createdBy: null, createdAt, invoiceId: null, invoiceNumber: null }] },
-  pagination: { limit: 25, offset: 0, total: 3 } };
+    expiresAt: null, reason: null, createdBy: null, createdAt, invoiceId: null, invoiceNumber: null }] },
+  pagination: { limit: 25, offset: 0, total: 4 } };
 function client() {
   return { ...privatePacksClient, packs: vi.fn(async () => [pack]), taxes: vi.fn(async () => []), credits: vi.fn(async () => credits),
     lessonTypes: vi.fn(async () => [{ id: id(20), name: 'One-to-one', active: true }, { id: id(21), name: 'Old type', active: false }]),
@@ -149,6 +151,75 @@ it('lists credits but offers no sale while private lessons are off or without pa
   panel(api, { record: false });
   await screen.findByText('One-to-one: 3 left');
   expect(screen.queryByRole('button', { name: 'Sell a pack' })).toBeNull();
+});
+
+const removal = (name: string | RegExp = 'Remove credits: One-to-one · Invoice #42') => screen.findByRole('button', { name });
+const send = () => fireEvent.submit(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove credits' }).closest('form')!);
+
+it('removes some of a lot\'s credits with a reason, also while private lessons are off, then shows the result', async () => {
+  const api = client();
+  panel(api, { enabled: false });
+  fireEvent.click(await removal());
+  const dialog = screen.getByRole('dialog', { name: 'Remove credits' });
+  expect(within(dialog).getByText('One-to-one · 3 left')).toBeDefined();
+  expect(within(dialog).getByText('Invoice #42')).toBeDefined();
+  expect(within(dialog).getByText(/can't be put back.*refunds no money and sends the member nothing/)).toBeDefined();
+  // Out of range, or without a reason, nothing is sent.
+  for (const [count, reason] of [['0', 'Entered twice'], ['4', 'Entered twice'], ['1.5', 'Entered twice'], ['2', '  ']] as const) {
+    field('Credits to remove', count); field('Reason', reason); send();
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('from 1 to 3');
+  }
+  expect(api.call).not.toHaveBeenCalled();
+  field('Credits to remove', '2'); field('Reason', ' Entered twice '); send();
+  const status = await screen.findByText('Credits removed.');
+  expect(api.call).toHaveBeenCalledExactlyOnceWith('removePrivateCredits', { requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), lotId: id(5), credits: 2,
+    reason: 'Entered twice' }, { memberId: id(3) });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(status));
+  await waitFor(() => expect(api.credits).toHaveBeenCalledTimes(2));
+  expect(screen.getByText(/Removed by staff · One-to-one · -2/)).toBeDefined();
+  expect(screen.getByText('Entered twice')).toBeDefined();
+});
+
+it('keeps one request ID while the dialog is open, also for changed values, and words what the server refused', async () => {
+  const api = client();
+  vi.mocked(api.call).mockRejectedValueOnce(new Error('lost')).mockRejectedValueOnce(new ApiError(409, 'conflict', ['request_id_reused']))
+    .mockRejectedValueOnce(new ApiError(409, 'conflict', ['insufficient_credits'])).mockRejectedValueOnce(new ApiError(409, 'conflict', ['credits_expired']));
+  panel(api);
+  fireEvent.click(await removal());
+  field('Reason', 'Entered twice'); send();
+  expect(await screen.findByText('The request failed. Try again.')).toBeDefined();
+  // The lost try may have removed them: the changed one keeps its ID, so the server refuses it rather than removing twice.
+  field('Reason', 'Entered twice by mistake'); send();
+  expect(await screen.findByText(/An earlier try already removed credits/)).toBeDefined();
+  field('Credits to remove', '3'); send();
+  expect(await screen.findByText(/Fewer credits are left there now/)).toBeDefined();
+  field('Credits to remove', '1'); send();
+  expect(await screen.findByText(/These credits have expired/)).toBeDefined();
+  const ids = () => vi.mocked(api.call).mock.calls.map(([, input]) => (input as { requestId: string }).requestId);
+  expect(ids()).toHaveLength(4);
+  expect(new Set(ids()).size).toBe(1);
+  // Opened again, the dialog is a new removal.
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(await removal());
+  field('Reason', 'Entered twice'); send();
+  await screen.findByText('Credits removed.');
+  expect(ids()[4]).not.toBe(ids()[0]);
+});
+
+it('names a cancelled lesson\'s credit apart from a pack\'s, and offers no removal without payment access', async () => {
+  const api = client(), [lot] = credits.data.lots;
+  vi.mocked(api.credits).mockResolvedValue({ ...credits, data: { ...credits.data,
+    lots: [lot!, { ...lot!, id: id(13), remaining: 1, saleId: null, invoiceId: null, invoiceNumber: null } as never] } });
+  panel(api);
+  fireEvent.click(await removal('Remove credits: One-to-one · New credit for a lesson the gym cancelled'));
+  expect(within(screen.getByRole('dialog')).getByText('New credit for a lesson the gym cancelled')).toBeDefined();
+  cleanup();
+  panel(api, { record: false });
+  await screen.findByText('One-to-one: 3 left');
+  expect(screen.queryByRole('button', { name: /^Remove credits/ })).toBeNull();
 });
 
 it('denies the tab to a coach', async () => {

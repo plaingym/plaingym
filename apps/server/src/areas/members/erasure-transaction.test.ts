@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Inspect durable queue rows to prove erasure and redaction commit or roll back together.
-import { auditEvents, classCreditEntries, households, members, memberships, leads, leadContacts, paymentMethods, waiverSignatures, jobs as jobRows, uuidv7, type forGym } from '@plaingym/db';
+import { auditEvents, classCreditEntries, households, members, memberships, leads, leadContacts, paymentMethods, privateCreditEntries, waiverSignatures, jobs as jobRows, uuidv7, type forGym } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -120,6 +120,13 @@ describe.each(['fake', 'postgres'] as const)('%s atomic erasure', kind => {
     const use = await factory('classCreditEntries', gymId, { memberId: person.id, kind: 'use', credits: -1,
       lotId: credit.id, attendanceId: uuidv7(), adjustmentId: null, reason: null });
     const other = await factory('classCreditEntries', gymId, { reason: 'Another member detail' });
+    const removal = async (values: { memberId?: string }, reason: string) => {
+      const sale = await factory('privateLessonPackSales', gymId, values);
+      const lot = await factory('privateCreditEntries', gymId, { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, saleId: sale.id });
+      return { lot, entry: await factory('privateCreditEntries', gymId, { memberId: lot.memberId, lessonTypeId: lot.lessonTypeId, lotId: lot.id,
+        saleId: null, kind: 'remove', credits: -1, reason }) };
+    };
+    const own = await removal({ memberId: person.id }, 'Private removal detail'), foreign = await removal({}, 'Another member removal');
     const q = queue(), server = app(q);
     server.redactCustomer.mockImplementation(async () => {
       const [stored] = await database.forGym(gymId, tx => tx.select().from(households).where(eq(households.id, home.id)));
@@ -135,6 +142,10 @@ describe.each(['fake', 'postgres'] as const)('%s atomic erasure', kind => {
     expect(ledger).toEqual(expect.arrayContaining([{ ...credit, reason: '' }, { ...draw, reason: '' }, use]));
     expect((await database.forGym(gymId, tx => tx.select().from(classCreditEntries).where(eq(classCreditEntries.id, other.id))))[0]!.reason)
       .toBe('Another member detail');
+    const privateEntries = (memberId: string) => database.forGym(gymId, tx => tx.select().from(privateCreditEntries)
+      .where(eq(privateCreditEntries.memberId, memberId)).orderBy(desc(privateCreditEntries.credits)));
+    expect(await privateEntries(person.id)).toEqual([own.lot, { ...own.entry, reason: '' }]);
+    expect(await privateEntries(foreign.lot.memberId)).toEqual([foreign.lot, foreign.entry]);
     expect((await database.forGym(gymId, tx => tx.select().from(leads).where(eq(leads.id, lead.id))))[0]).toMatchObject({ stage: 'lost', lostReason: null });
     expect(await database.forGym(gymId, tx => tx.select().from(leadContacts).where(eq(leadContacts.leadId, lead.id)))).toEqual([]);
     const overrideReason = async (id: string) => (await database.forGym(gymId, tx => tx.select().from(memberships)

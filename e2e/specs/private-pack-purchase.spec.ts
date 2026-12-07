@@ -113,6 +113,47 @@ for (const width of [360, 1280]) {
       await member.goto(packsPage);
       await expect(credit).toBeVisible();
       await check(member, info, `portal-credits-${width}`);
+
+      // Staff remove two of the credits with the keyboard alone, then the other three in Portuguese.
+      const tab = '/admin/members/' + memberId;
+      await page.goto(sandbox.origin + tab + '#memberTabs.privates.packs');
+      await page.reload();
+      await panel.getByRole('button', { name: new RegExp(`^Remove credits: ${typeName} · Invoice #\\d+$`) }).press('Enter');
+      const removal = page.getByRole('dialog', { name: 'Remove credits', exact: true });
+      await expect(removal).toContainText('This refunds no money and sends the member nothing.');
+      await page.keyboard.press('Tab');
+      await expect(removal.getByLabel('Credits to remove', { exact: true })).toBeFocused();
+      await page.keyboard.press('ControlOrMeta+A');
+      await page.keyboard.type('2');
+      await page.keyboard.press('Tab');
+      await expect(removal.getByLabel('Reason', { exact: true })).toBeFocused();
+      await page.keyboard.type('Sold twice ' + suffix);
+      await check(page, info, `credit-removal-${width}`);
+      await page.keyboard.press('Tab');
+      await expect(removal.getByRole('button', { name: 'Remove credits', exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(panel.getByText('Credits removed.', { exact: true })).toBeFocused();
+      await expect(panel.getByText(`${typeName}: 3 left`, { exact: true })).toBeVisible();
+      await expect(panel.getByRole('listitem').filter({ hasText: 'Removed by staff' }).filter({ hasText: 'Sold twice ' + suffix })).toBeVisible();
+      await check(page, info, `credit-removed-${width}`);
+      await page.goto(sandbox.origin + tab + '?lang=pt-BR#memberTabs.privates.packs');
+      const painel = page.getByRole('tabpanel', { name: 'Aulas particulares', exact: true });
+      await painel.getByRole('button', { name: new RegExp(`^Remover créditos: ${typeName} · Fatura nº \\d+$`) }).click();
+      const remocao = page.getByRole('dialog', { name: 'Remover créditos', exact: true });
+      await remocao.getByLabel('Créditos a remover', { exact: true }).fill('3');
+      await remocao.getByRole('button', { name: 'Remover créditos', exact: true }).click();
+      await expect(remocao.getByRole('alert')).toContainText('de 1 a 3 e um motivo');
+      await remocao.getByLabel('Motivo', { exact: true }).fill('Vendido duas vezes ' + suffix);
+      await check(page, info, `credit-removal-pt-${width}`);
+      await remocao.getByRole('button', { name: 'Remover créditos', exact: true }).click();
+      await expect(painel.getByText('Créditos removidos.', { exact: true })).toBeVisible();
+      await expect(painel.getByText(`${typeName}: saldo 0`, { exact: true })).toBeVisible();
+      // The member sees the credits gone, and never a reason.
+      await member.goto(packsPage);
+      await expect(offer).toBeVisible();
+      await expect(credit).toHaveCount(0);
+      await expect(member.getByText(/Sold twice|Vendido duas vezes/)).toHaveCount(0);
     } finally {
       await staff.close(); await portal.close();
       if (!before.enabled) {

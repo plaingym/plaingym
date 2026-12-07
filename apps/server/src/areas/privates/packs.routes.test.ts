@@ -56,6 +56,49 @@ describe('private lesson pack routes', () => {
       expect(privatesPacksContracts.sellPrivatePack.response.parse(await sold.json()).data)
         .toMatchObject({ householdId: f.home.id, kind: 'one_off', status: 'open', amountCents: 35000 });
     }
+    const invoice = await f.sales.sell(f.context, pack.id, { memberId: f.member.id, dueOn: '2027-03-01' });
+    await f.pay(invoice.id, invoice.amountCents);
+    await f.run('activate_memberships');
+    const [lot] = await f.ledger(), body = { requestId: uuidv7(), lotId: lot!.id, credits: 2, reason: ' Entered twice ' };
+    const removed = await send(app, 'POST', '/api/privates/members/' + f.member.id + '/credits/remove', body);
+    expect(removed.status, await removed.clone().text()).toBe(desk ? 200 : 403);
+    expect(await f.ledger()).toHaveLength(desk ? 2 : 1);
+    if (desk) {
+      expect(removed.headers.get('Cache-Control')).toBe('no-store');
+      expect(privatesPacksContracts.removePrivateCredits.response.parse(await removed.json()).data)
+        .toMatchObject({ id: body.requestId, kind: 'remove', credits: -2, reason: 'Entered twice', createdBy: f.user.id, invoiceId: invoice.id });
+    }
+  });
+
+  it('refuses a removal of no or added credits, without a reason or with a long one, and words a refusal\'s reason', async () => {
+    const f = await packsFixture(database), app = server(f, staff(f, 'front_desk'));
+    const invoice = await f.sell();
+    await f.pay(invoice.id, invoice.amountCents);
+    await f.run('activate_memberships');
+    const [lot] = await f.ledger(), path = '/api/privates/members/' + f.member.id + '/credits/remove';
+    const body = (changes: Record<string, unknown> = {}) => ({ requestId: uuidv7(), lotId: lot!.id, credits: 1, reason: 'Entered twice', ...changes });
+    for (const changes of [{ credits: 0 }, { credits: -1 }, { credits: 1.5 }, { reason: '  ' }, { reason: 'x'.repeat(501) }, { reason: undefined },
+      { requestId: undefined }, { memberId: f.member.id }])
+      expect((await send(app, 'POST', path, body(changes))).status, JSON.stringify(changes)).toBe(400);
+    const short = await send(app, 'POST', path, body({ credits: 6 }));
+    expect(short.status).toBe(409);
+    expect(await short.json()).toMatchObject({ error: { details: { reason: ['insufficient_credits'] } } });
+    expect(await f.ledger()).toHaveLength(1);
+  });
+
+  it('answers 404 for a removal from another gym\'s or another member\'s credits, and writes nothing', async () => {
+    const f = await packsFixture(database), other = await packsFixture(database), app = server(f, staff(f, 'owner'));
+    for (const gym of [f, other]) {
+      const invoice = await gym.sell();
+      await gym.pay(invoice.id, invoice.amountCents);
+      await gym.run('activate_memberships');
+    }
+    const [own] = await f.ledger(), [foreign] = await other.ledger(), neighbour = await f.factory('members', f.gymId);
+    for (const [memberId, lotId] of [[other.member.id, foreign!.id], [other.member.id, own!.id], [f.member.id, foreign!.id], [neighbour.id, own!.id]] as const)
+      expect((await send(app, 'POST', '/api/privates/members/' + memberId + '/credits/remove',
+        { requestId: uuidv7(), lotId, credits: 1, reason: 'Entered twice' })).status).toBe(404);
+    expect(await f.ledger()).toEqual([own]);
+    expect(await other.ledger()).toEqual([foreign]);
   });
 
   it('refuses anonymous, household and kiosk callers before validation', async () => {
@@ -66,7 +109,8 @@ describe('private lesson pack routes', () => {
     ] as const) {
       const app = server(f, principal);
       for (const [method, path] of [['GET', '/api/privates/packs'], ['POST', '/api/privates/packs'], ['PATCH', '/api/privates/packs/' + f.pack.id],
-        ['POST', '/api/privates/packs/' + f.pack.id + '/sell'], ['GET', '/api/privates/members/' + f.member.id + '/credits']] as const)
+        ['POST', '/api/privates/packs/' + f.pack.id + '/sell'], ['GET', '/api/privates/members/' + f.member.id + '/credits'],
+        ['POST', '/api/privates/members/' + f.member.id + '/credits/remove']] as const)
         expect((await send(app, method, path, method === 'GET' ? undefined : { invalid: true })).status, method + ' ' + path).toBe(status);
     }
   });

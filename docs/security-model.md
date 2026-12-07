@@ -241,7 +241,8 @@ display link, its leaderboard settings and documents (**Settings → Gym display
 The `privates.*` capabilities belong to private lessons ([private-lessons.md](private-lessons.md)):
 `privates.manage` for the gym's private lesson setup, `privates.book` for booking on a member's behalf,
 and `privates.teach` for an instructor's own lessons. Private lesson rows have forced gym RLS and
-composite references, and the private credit ledger is append-only like the class credit ledger.
+composite references, and the private credit ledger is append-only like the class credit ledger: only the
+reason of a staff removal can change, so a member's erasure can blank it.
 An instructor's availability windows and time off are changed only by that instructor (matched by their
 staff profile's user) or by staff with `privates.manage`, and read only by them or staff with `privates.book`.
 A staff member without `privates.book` reaches only the private lessons whose instructor is their own
@@ -991,8 +992,8 @@ or signed copies.
 * **Erasure.** Staff with `members.anonymize` can erase a member's personal data
   on request: contact details, birth date, emergency contacts, medical notes,
   photo, signed waivers and signature images, lead contacts and lost reasons,
-  logins and links, the reasons on class credit adjustments, the commitment
-  override reason on their memberships, and the language saved on the member and
+  logins and links, the reasons on class credit adjustments and private lesson
+  credit removals, the commitment override reason on their memberships, and the language saved on the member and
   on their lead (language changes are audited without the language itself,
   though rows an earlier release wrote keep the tag). The lead row
   and the credit ledger rows remain for aggregate counts and the books. Invoices and

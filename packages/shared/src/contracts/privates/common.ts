@@ -24,7 +24,7 @@ export type PrivateBookingAudience = z.infer<typeof privateBookingAudienceSchema
 export const privateStartSteps = [15, 30, 60] as const;
 export const privateStartStepSchema = z.union([z.literal(15), z.literal(30), z.literal(60)]);
 export type PrivateStartStep = z.infer<typeof privateStartStepSchema>;
-export const privateCreditKinds = ['grant', 'use', 'return', 'expire', 'reverse', 'reinstate'] as const;
+export const privateCreditKinds = ['grant', 'use', 'return', 'expire', 'reverse', 'reinstate', 'remove'] as const;
 export const privateCreditKindSchema = z.enum(privateCreditKinds);
 export type PrivateCreditKind = z.infer<typeof privateCreditKindSchema>;
 

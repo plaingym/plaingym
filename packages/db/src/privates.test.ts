@@ -18,11 +18,17 @@ beforeAll(async () => { maintenance = openConnection(db.maintenanceUrl, 1); awai
 afterAll(async () => { await maintenance.close(); });
 
 describe('private lesson storage', () => {
-  it('declares forced RLS on every new table and keeps the private ledger append-only', async () => {
+  it('declares forced RLS on every new table and keeps the private ledger append-only, but for blanking a reason', async () => {
     await applySecurity(maintenance.sql);
     expect(await assertCatalog(db.app.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
-    const entry = await factory('privateCreditEntries', gymA);
+    const lot = await factory('privateCreditEntries', gymA);
+    const entry = await factory('privateCreditEntries', gymA, { memberId: lot.memberId, lessonTypeId: lot.lessonTypeId, lotId: lot.id, saleId: null,
+      kind: 'remove', credits: -1, reason: 'Entered twice' });
+    expect(await db.forGym(gymB, tx => tx.update(privateCreditEntries).set({ reason: '' }).where(eq(privateCreditEntries.id, entry.id)).returning())).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.update(privateCreditEntries).set({ reason: '' }).where(eq(privateCreditEntries.id, entry.id)).returning()))
+      .toEqual([{ ...entry, reason: '' }]);
     for (const key of Object.keys(getTableColumns(privateCreditEntries)) as (keyof typeof entry)[]) {
+      if (key === 'reason') continue;
       await expect(db.forGym(gymA, tx => tx.update(privateCreditEntries).set({ [key]: entry[key] })
         .where(eq(privateCreditEntries.id, entry.id)))).rejects.toMatchObject(rejected('42501'));
     }
@@ -112,7 +118,13 @@ describe('private lesson storage', () => {
     await factory('privateCreditEntries', gymA, { ...reinstate, credits: 5 });
     await factory('privateCreditEntries', gymA, { ...reverse, credits: -5 });
     await factory('privateCreditEntries', gymA, { ...reinstate, credits: 5 });
+    // Staff take credits off a lot more than once, each time with a reason no other kind has.
+    const remove = { memberId: sale.memberId, lessonTypeId: sale.lessonTypeId, lotId: grant.id, kind: 'remove', credits: -1, reason: 'x'.repeat(500) };
+    await factory('privateCreditEntries', gymA, remove);
+    await factory('privateCreditEntries', gymA, remove);
     for (const values of [
+      { ...remove, credits: 1 }, { ...remove, lotId: null }, { ...remove, saleId: sale.id }, { ...remove, bookingId: booking.id },
+      { ...remove, reason: null }, { ...remove, reason: 'x'.repeat(501) }, { ...reinstate, credits: 1, reason: 'Other kind' },
       { ...reinstate, credits: -1 }, { ...reinstate, saleId: null, credits: 1 }, { ...reinstate, lotId: null, credits: 1 },
       { ...move, kind: 'reinstate', credits: 1 },
       { ...move, kind: 'use', credits: -2 }, { ...move, kind: 'return', credits: 2 }, { ...move, kind: 'use', lotId: null, credits: -1 },

@@ -539,6 +539,13 @@ gym's audit rows up to (`apps/server/src/areas/health/README.md`, Audit catch-up
 `audit_events_gym_created_idx` on `audit_events (gym_id, created_at, id)`, the order the catch-up reads in; building it
 blocks audit writes until it is done.
 
+Migration `0078_private_credit_remove.sql` adds the `remove` kind to `private_credit_entries`: staff taking unused credits
+off a lot, a negative movement with no sale or booking. It adds the nullable `reason` (up to 500 characters), set on that
+kind and no other (`private_credit_entries_reason_check`), and replaces the ledger's kind, sign and source checks with
+wider ones. `reason` is the ledger's only column the app may update (`mutableColumns`), so a member's erasure can blank
+it. It changes no existing row. The previous minor release counts a removal in every balance, but its staff credit
+history can't read the kind.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

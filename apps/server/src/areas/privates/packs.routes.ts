@@ -28,6 +28,7 @@ export function createPrivatePackRoutes(services: { catalog?: PrivatePackCatalog
       ({ data: await catalog.update(billingMutation(ctx), p.packId!, c.updatePrivatePackRequestSchema.parse(b)) })),
     billingRoute(contracts.sellPrivatePack, async (ctx, p, _q, b) => ({ data: await sales().sell(billingMutation(ctx), p.packId!, b) })),
     billingRoute(contracts.getPrivateCredits, async (ctx, p, q) => credits.read(ctx.gym.gymId, p.memberId!, q)),
+    billingRoute(contracts.removePrivateCredits, async (ctx, p, _q, b) => ({ data: await credits.remove(billingMutation(ctx), p.memberId!, b) })),
   ];
 }
 export const routes: readonly RouteRegistration[] = createPrivatePackRoutes();

@@ -32,6 +32,7 @@
   {"method": "PATCH", "path": "/api/privates/packs/{packId}", "permission": {"kind": "staff", "capability": "privates.manage"}},
   {"method": "POST", "path": "/api/privates/packs/{packId}/sell", "permission": {"kind": "staff", "capability": "payments.record"}},
   {"method": "GET", "path": "/api/privates/members/{memberId}/credits", "permission": {"kind": "staff", "capability": "billing.read"}},
+  {"method": "POST", "path": "/api/privates/members/{memberId}/credits/remove", "permission": {"kind": "staff", "capability": "payments.record"}},
   {"method": "GET", "path": "/api/privates/options", "permission": {"kind": "staff", "capability": "privates.book"}},
   {"method": "GET", "path": "/api/privates/open-times", "permission": {"kind": "staff", "capability": "privates.book"}},
   {"method": "POST", "path": "/api/privates/bookings", "permission": {"kind": "staff", "capability": "privates.book"}},

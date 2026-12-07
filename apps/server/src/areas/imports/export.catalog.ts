@@ -124,7 +124,8 @@ export const exportCatalog = {
   private_credit_entries: dataset(privateCreditEntries, { id: privateCreditEntries.id, gym_id: privateCreditEntries.gymId,
     created_at: privateCreditEntries.createdAt, member_id: privateCreditEntries.memberId, lesson_type_id: privateCreditEntries.lessonTypeId,
     kind: privateCreditEntries.kind, credits: privateCreditEntries.credits, lot_id: privateCreditEntries.lotId, sale_id: privateCreditEntries.saleId,
-    booking_id: privateCreditEntries.bookingId, expires_at: privateCreditEntries.expiresAt, created_by: privateCreditEntries.createdBy }),
+    booking_id: privateCreditEntries.bookingId, expires_at: privateCreditEntries.expiresAt, created_by: privateCreditEntries.createdBy,
+    reason: privateCreditEntries.reason }),
   email_outbox: dataset(emailOutbox, { id: emailOutbox.id, gym_id: emailOutbox.gymId, created_at: emailOutbox.createdAt, recipient: emailOutbox.recipient, sent_at: emailOutbox.sentAt }),
   // The display link's token is a credential and never leaves the server; whether the link is on does.
   display_settings: dataset(displaySettings, { id: displaySettings.id, gym_id: displaySettings.gymId, created_at: displaySettings.createdAt,

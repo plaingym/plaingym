@@ -6,11 +6,14 @@ import * as c from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
+import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import type { CatalogSettingsOptions } from '../billing/catalog.js';
+import { paymentConflict } from '../billing/payments.errors.js';
 import { audit, effect, lockInvoice, recorded, systemContext as system, type InvoiceRow } from '../billing/transitions/store.js';
 import { markLeadWon } from '../leads/stages.js';
 import { lockMemberPrivateCredits, privateCreditReturnWithheld, saleReversal, type PrivateCreditEntry } from './credits.js';
+import { packText as t } from './packs.js';
 
 /** Audited once per sale whose member was erased before it was paid: staff refund the payer. */
 export const privateCreditsNotGranted = 'privates.credits.not_granted';
@@ -23,6 +26,8 @@ export const privateCreditsReinstated = 'privates.credits.reinstated';
  * its invoice was refunded.
  */
 export const privateCreditsWithheldReturned = 'privates.credits.withheld_returned';
+/** Audited on the `remove` entry each time staff remove unused credits; its reason stays only on the entry, which erasure blanks. */
+export const privateCreditsRemoved = 'privates.credits.removed';
 /** The invoice transitions' audit of a refund that failed after it was reported successful. */
 const refundReversed = 'billing.refund.reversed';
 type Lot = PrivateCreditEntry & { remaining: number; expired: boolean };
@@ -43,6 +48,22 @@ export async function privateLots(tx: Transaction, memberId: string): Promise<Lo
     .sort((a, b) => (a.expiresAt?.getTime() ?? Infinity) - (b.expiresAt?.getTime() ?? Infinity)
       || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
 }
+
+/** The invoice of each of these sales, for a staff view of their lots and entries. */
+async function saleInvoices(tx: Transaction, saleIds: readonly (string | null)[]) {
+  const ids = [...new Set(saleIds.filter((id): id is string => id !== null))];
+  const sold = ids.length ? await tx.select({ saleId: privateLessonPackSales.id, invoiceId: invoices.id, number: invoices.number })
+    .from(privateLessonPackSales).innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
+    .where(inArray(privateLessonPackSales.id, ids)) : [];
+  const invoiceOf = new Map(sold.map(row => [row.saleId, row]));
+  return (saleId: string | null) => {
+    const row = saleId === null ? undefined : invoiceOf.get(saleId);
+    return { invoiceId: row?.invoiceId ?? null, invoiceNumber: row?.number ?? null };
+  };
+}
+const entryView = ({ gymId: _gymId, ...entry }: PrivateCreditEntry, invoice: { invoiceId: string | null; invoiceNumber: number | null }) =>
+  ({ ...entry, expiresAt: entry.expiresAt?.toISOString() ?? null, createdAt: entry.createdAt.toISOString(), ...invoice });
+
 /**
  * What a failed full refund's reversal took back from a sale's lot, whether it has been put back, and whether that lot had
  * expired when it was (the credits are back on it but can't be used).
@@ -288,6 +309,42 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
       });
     },
     /**
+     * Staff take unused credits off one of the member's lots (a sale's, or a gym cancellation's) for good: one `remove`
+     * entry with the staff user and the reason, and its audit. No money is refunded and the member isn't told. The request
+     * ID is the entry's ID, so a retry answers the entry it wrote, also once the lot is used up or expired; with other
+     * values it is refused. The member's credit lock keeps a removal apart from a booking, a refund's reversal and another
+     * removal, so a lot never goes below zero. A refund's reversal then takes only what is left, and puts back only that.
+     */
+    async remove(context: MutationContext, memberId: string, input: unknown) {
+      const request = c.removePrivateCreditsRequestSchema.parse(input), { gymId, actor } = context;
+      const id = request.requestId.toLowerCase(), lotId = request.lotId.toLowerCase();
+      const reused = (): never => paymentConflict('request_id_reused', t('privates/packs:removalReused'));
+      return scope(gymId, async tx => {
+        const member = await lockMemberPrivateCredits(tx, c.idSchema.parse(memberId));
+        if (member.anonymizedAt) notFound();
+        const lot = (await privateLots(tx, member.id)).find(row => row.id === lotId);
+        let [entry] = await tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, id));
+        if (entry) {
+          if (entry.kind !== 'remove' || entry.memberId !== member.id || entry.lotId !== lotId || entry.credits !== -request.credits
+            || entry.reason !== request.reason) reused();
+        } else {
+          if (!lot) notFound();
+          const now = clock.now();
+          if (lot.expiresAt && lot.expiresAt <= now) paymentConflict('credits_expired', t('privates/packs:removalExpired'));
+          if (lot.remaining < request.credits) paymentConflict('insufficient_credits', t('privates/packs:removalInsufficient'));
+          [entry] = await tx.insert(privateCreditEntries).values({ id, gymId, memberId: member.id, lessonTypeId: lot.lessonTypeId, kind: 'remove',
+            credits: -request.credits, lotId, reason: request.reason, createdBy: actor.kind === 'user' ? actor.userId : null, createdAt: now })
+            .onConflictDoNothing().returning();
+          // Another member's request, or a row this gym can't see, took the ID first.
+          if (!entry) return reused();
+          await audit(tx, context, clock, privateCreditsRemoved, 'private_credit_entry', entry.id,
+            { memberId: member.id, lessonTypeId: lot.lessonTypeId, lotId, saleId: lot.saleId, credits: entry.credits });
+        }
+        const saleId = lot?.saleId ?? null;
+        return c.privateCreditEntrySchema.parse(entryView(entry, (await saleInvoices(tx, [saleId]))(saleId)));
+      });
+    },
+    /**
      * The member's usable private lesson credits per lesson type, the lots they come from in the order they are spent, and a
      * page of entries, newest first. A lot is unusable from its exact expiry instant, whether or not the expiry job has run.
      */
@@ -302,15 +359,7 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
         const entries = await tx.select().from(privateCreditEntries).where(where)
           .orderBy(desc(privateCreditEntries.createdAt), desc(privateCreditEntries.id)).limit(query.limit).offset(query.offset);
         const lotSale = new Map(lots.map(lot => [lot.id, lot.saleId]));
-        const saleIds = [...new Set([...lots.map(lot => lot.saleId), ...entries.map(entry => entry.saleId)].filter((id): id is string => id !== null))];
-        const sold = saleIds.length ? await tx.select({ saleId: privateLessonPackSales.id, invoiceId: invoices.id, number: invoices.number })
-          .from(privateLessonPackSales).innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
-          .where(inArray(privateLessonPackSales.id, saleIds)) : [];
-        const invoiceOf = new Map(sold.map(row => [row.saleId, row]));
-        const invoice = (saleId: string | null) => {
-          const row = saleId === null ? undefined : invoiceOf.get(saleId);
-          return { invoiceId: row?.invoiceId ?? null, invoiceNumber: row?.number ?? null };
-        };
+        const invoice = await saleInvoices(tx, [...lots.map(lot => lot.saleId), ...entries.map(entry => entry.saleId)]);
         const typeIds = [...new Set(lots.map(lot => lot.lessonTypeId))];
         const types = typeIds.length ? await tx.select({ id: privateLessonTypes.id, name: privateLessonTypes.name }).from(privateLessonTypes)
           .where(inArray(privateLessonTypes.id, typeIds)).orderBy(asc(privateLessonTypes.name), asc(privateLessonTypes.id)) : [];
@@ -320,8 +369,7 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
               balance: usable.filter(lot => lot.lessonTypeId === type.id).reduce((count, lot) => count + lot.remaining, 0) })),
             lots: usable.map(lot => ({ id: lot.id, lessonTypeId: lot.lessonTypeId, remaining: lot.remaining, expiresAt: lot.expiresAt?.toISOString() ?? null,
               createdAt: lot.createdAt.toISOString(), saleId: lot.saleId, ...invoice(lot.saleId) })),
-            entries: entries.map(({ gymId: _gymId, ...entry }) => ({ ...entry, expiresAt: entry.expiresAt?.toISOString() ?? null,
-              createdAt: entry.createdAt.toISOString(), ...invoice(entry.saleId ?? (entry.lotId ? lotSale.get(entry.lotId) ?? null : null)) })) },
+            entries: entries.map(entry => entryView(entry, invoice(entry.saleId ?? (entry.lotId ? lotSale.get(entry.lotId) ?? null : null)))) },
           pagination: { limit: query.limit, offset: query.offset, total },
         });
       });

@@ -2,7 +2,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
-import { sellPrivatePackRequestSchema, type PrivatePack } from '@plaingym/shared/contracts';
+import { sellPrivatePackRequestSchema, type PrivateCreditLotView, type PrivatePack } from '@plaingym/shared/contracts';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
@@ -10,7 +10,7 @@ import type { ExtensionViewProps } from '../../../lib/registries.js';
 import { formatCount } from '../../../lib/count.js';
 import { displayLocale } from '../../../lib/i18n.js';
 import { instantLabel } from '../../../lib/instant.js';
-import { Alert } from '../../../components/ui/alert.js';
+import { Alert, useRevealed } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Dialog } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
@@ -21,6 +21,7 @@ import { LoadingState, ErrorState } from '../../../components/ui/states.js';
 import { InvoiceDetails, type InvoiceAccess } from '../../billing/invoices/detail.js';
 import { privatePacksClient, privatePacksKey, type PrivatePacksClient } from './api.js';
 import { failure, text } from './messages.js';
+import { lotSource, RemoveCreditsDialog } from './remove-dialog.js';
 
 const pageSize = 25;
 
@@ -61,7 +62,9 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
 }) {
   const cache = useQueryClient(), key = ['privates', gymId, 'credits', memberId];
   const [offset, setOffset] = useState(0), [selling, setSelling] = useState(false), [invoiceId, setInvoiceId] = useState<string | null>(null);
-  const [refreshUntil, setRefreshUntil] = useState(0);
+  const [refreshUntil, setRefreshUntil] = useState(0), [removing, setRemoving] = useState<PrivateCreditLotView | null>(null);
+  // Removing a lot's last credit takes its button away, so the focus moves to the result. A new object each time reveals it again.
+  const [removed, setRemoved] = useState<object | null>(null), revealed = useRevealed<HTMLDivElement>(removed);
   // Keep the current page on screen while the next one loads, so the pager keeps its place and focus.
   const credits = useQuery({ queryKey: [...key, offset], queryFn: () => client.credits(memberId, offset), placeholderData: keepPreviousData,
     // A paid invoice's credits arrive with its paid effect, a moment later; follow it briefly after a sale or a payment.
@@ -84,10 +87,15 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
         <Button variant="outline" disabled={credits.isFetching} onClick={() => void credits.refetch()}>{text('refresh')}</Button>
       </div>
       <div className="space-y-3"><h3 className="font-semibold">{text('lots')}</h3>
+        {removed && <Alert ref={revealed} tabIndex={-1}>{text('removed')}</Alert>}
         {!credits.data.data.lots.length && <p className="text-muted-foreground">{text('noLots')}</p>}
         <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{credits.data.data.lots.map(lot => <li key={lot.id} className="min-w-0 space-y-2 rounded-lg border p-4">
           <p className="font-medium wrap-anywhere">{text('remaining', { name: names.get(lot.lessonTypeId) ?? '', count: formatCount(lot.remaining) })}</p>
-          <p>{lot.expiresAt ? text('expiresAt', { date: date(lot.expiresAt) }) : text('neverExpires')}</p>{invoice(lot.invoiceId, lot.invoiceNumber)}
+          <p>{lot.expiresAt ? text('expiresAt', { date: date(lot.expiresAt) }) : text('neverExpires')}</p>
+          {lot.saleId === null && <p className="text-sm text-muted-foreground">{lotSource(lot)}</p>}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">{invoice(lot.invoiceId, lot.invoiceNumber)}
+            {access.record && <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setRemoved(null); setRemoving(lot); }}
+              aria-label={text('removeNamed', { name: names.get(lot.lessonTypeId) ?? '', source: lotSource(lot) })}>{text('remove')}</Button>}</div>
         </li>)}</ul>
       </div>
       <div className="space-y-3"><h3 className="font-semibold">{text('ledger')}</h3>
@@ -98,7 +106,7 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
               count: formatCount(entry.credits) })}</p>
             <p className="text-sm text-muted-foreground">{date(entry.createdAt)}</p>
           </div>
-          {invoice(entry.invoiceId, entry.invoiceNumber)}
+          {entry.reason && <p className="whitespace-pre-wrap wrap-anywhere">{entry.reason}</p>}{invoice(entry.invoiceId, entry.invoiceNumber)}
         </li>)}</ul>
         <Pager offset={offset} total={credits.data.pagination.total} limit={pageSize} disabled={credits.isPlaceholderData} onChange={setOffset}
           previousLabel={text('previous')} nextLabel={text('next')}>
@@ -116,6 +124,10 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
           void cache.invalidateQueries({ queryKey: key });
         }}/>}
     </>}
+    {removing && access.record && <RemoveCreditsDialog memberId={memberId} lot={removing} lessonTypeName={names.get(removing.lessonTypeId) ?? ''} client={client}
+      close={() => setRemoving(null)} failed={() => void cache.invalidateQueries({ queryKey: key })} removed={() => {
+        setRemoving(null); setOffset(0); setRemoved({}); void cache.invalidateQueries({ queryKey: key });
+      }}/>}
     {invoiceId && <Dialog size="wide" title={text('invoice')} closeLabel={text('close')} onClose={() => setInvoiceId(null)}>
       <InvoiceDetails key={invoiceId} gymId={gymId} invoiceId={invoiceId} access={access} onCreditChange={() => setRefreshUntil(Date.now() + 60_000)}/>
     </Dialog>}

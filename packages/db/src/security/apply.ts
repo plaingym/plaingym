@@ -4,6 +4,7 @@ import type { Sql } from '../client.js';
 export const mutableColumns: Readonly<Record<string, readonly string[]>> = {
   payment_attempts: ['payment_intent_id', 'status', 'decline_code', 'error', 'resolved_at', 'processing_at'],
   class_credit_entries: ['reason'],
+  private_credit_entries: ['reason'],
   // A once-only marker is never deleted or moved to another key or subject; only a later claim moves its time.
   gym_markers: ['set_at'],
 };
@@ -28,8 +29,8 @@ export async function applySecurity(sql: Sql) {
       await tx`revoke update, delete on table public.${tx(table)} from app`;
       const columns = await tx`select column_name from information_schema.columns where table_schema = 'public' and table_name = ${table}`;
       await tx`revoke update (${tx(columns.map((column) => column.column_name))}) on public.${tx(table)} from app`;
-      // Historical upgrade fixtures can apply security before the bank debit timestamp exists.
-      const allowed = mutableColumns[table]?.filter(column => column !== 'processing_at' || columns.some(row => row.column_name === column));
+      // Historical upgrade fixtures can apply security before a later migration adds the column.
+      const allowed = mutableColumns[table]?.filter(column => columns.some(row => row.column_name === column));
       if (allowed?.length) await tx`grant update (${tx(allowed)}) on public.${tx(table)} to app`;
     }
     for (const table of deletableAppendOnlyTables) {

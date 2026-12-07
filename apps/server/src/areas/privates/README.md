@@ -107,7 +107,12 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `privates.credits.withheld_returned` on the sale. `reinstate(gymId, saleId)` does either for the
   reversal sweep, so a notice effect that never runs can't leave the credits taken or withheld. A booking's credit returns to a
   reinstated lot. `expire(gymId, memberId)` writes
-  one `expire` per lot past its expiry with credits left. `read` returns the usable balance per lesson type, the
+  one `expire` per lot past its expiry with credits left. `remove(context, memberId, { requestId, lotId, credits, reason })`
+  is staff taking unused credits off one lot for good: under the member lock, one `remove` with the staff user and the
+  reason, and the audit `privates.credits.removed` without the reason (erasure blanks it on the entry). The request ID is the
+  entry's ID: a retry answers the entry, other values 409 `request_id_reused`. 409 `insufficient_credits` or
+  `credits_expired`; 404 for a lot that isn't the member's, and for an erased member. It carries no sale, so a refund's
+  `reverse` takes, and its `reinstate` puts back, only what removals left. `read` returns the usable balance per lesson type, the
   usable lots in spending order and a page of entries, each with its sale's invoice.
 * `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
   the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of

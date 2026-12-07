@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { classCreditEntries, forGym, households, paymentMethods, writeAudit, type Transaction } from '@plaingym/db';
+import { classCreditEntries, forGym, households, paymentMethods, privateCreditEntries, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { z } from 'zod';
 import { withJobTransaction, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
@@ -15,10 +15,12 @@ import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailEra
   recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure, redactionMarkerFor,
   redactionQueuedAction } from './erasure-redaction.query.js';
 
-/** The sole ledger update: erase free text while preserving the append-only credit history. */
+/** The sole update of either credit ledger: erase free text while preserving the append-only credit history. */
 export async function eraseCreditReasons(tx: Transaction, memberId: string) {
   await tx.update(classCreditEntries).set({ reason: '' })
     .where(and(eq(classCreditEntries.memberId, memberId), eq(classCreditEntries.kind, 'adjust')));
+  await tx.update(privateCreditEntries).set({ reason: '' })
+    .where(and(eq(privateCreditEntries.memberId, memberId), eq(privateCreditEntries.kind, 'remove')));
 }
 
 /** Queues the provider redaction of the customer an erased household had. */

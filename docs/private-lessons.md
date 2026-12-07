@@ -167,10 +167,17 @@ Packs are a catalog of their own, apart from class packs. Owners and admins set 
   and can't be used; another failed refund's email names none. If the email's work never runs, credits
   the refund took back are still put back, credits of lessons cancelled meanwhile come back, and a pack's
   credits never added are added, within 15 minutes. A later full refund takes them back again.
+* **Removing credits.** Owners, admins and front desk can take unused credits back without a refund: **Remove
+  credits** beside a pack's credits, or beside the new credit of a lesson the gym cancelled, on the member's
+  **Private lessons** tab, with how many and a reason. Removed credits can't be put back, no money is refunded
+  and the member is sent nothing. Expired credits can't be removed, and a lesson already booked keeps its
+  credit. The history shows the removal with its reason, which the member never sees and the member's erasure
+  clears; the audit log records who removed how many, without the reason. A failed refund of the pack puts back
+  only the credits that refund took.
 
 The **Private lessons** tab lists the member's credits per lesson type, where they come from (with each
 pack's invoice and expiry), and their history, newest first. It stays while private lessons are off, so
-staff can still see and refund what was sold, but it offers **Sell a pack** only while they're on (the API
+staff can still see, remove and refund what was sold, but it offers **Sell a pack** only while they're on (the API
 still accepts a sale while they're off).
 
 | API | Who |
@@ -179,8 +186,12 @@ still accepts a sale while they're off).
 | `POST /api/privates/packs`, `PATCH /api/privates/packs/{packId}` | owner, admin (`privates.manage`) |
 | `POST /api/privates/packs/{packId}/sell` with `{ memberId, dueOn }` | owner, admin, front desk (`payments.record`) |
 | `GET /api/privates/members/{memberId}/credits` | owner, admin, front desk (`billing.read`) |
+| `POST /api/privates/members/{memberId}/credits/remove` with `{ requestId, lotId, credits, reason }` | owner, admin, front desk (`payments.record`) |
 
-These routes answer while private lessons are off. Archive and restore a pack with `active` and its current
+These routes answer while private lessons are off. A removal's `requestId` is a UUID that becomes its entry's
+ID: sending the same removal again answers the same entry, and the ID with other values 409
+`request_id_reused`. More credits than are left answer 409 `insufficient_credits`, expired ones 409
+`credits_expired`. Archive and restore a pack with `active` and its current
 `revision`. An archived lesson type answers 409 with reason `lesson_type_inactive`, an archived pack 409
 `pack_inactive`, an inactive tax rate 409 `tax_inactive` (on the pack) or `tax_rate_inactive` (on a sale),
 a currency other than the gym's 409 `currency_mismatch`, and a stale `revision` 409.

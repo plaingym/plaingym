@@ -145,12 +145,13 @@ export const privateLessonPackSales = pgTable('private_lesson_pack_sales', {
 ]).enableRLS();
 /**
  * The private lesson credit ledger, apart from class credits. A grant opens a lot; every other kind moves one lot.
- * Rows are never edited or deleted by app.
+ * Rows are never edited or deleted by app, except that a member's erasure blanks `reason`.
  */
 export const privateCreditEntries = pgTable('private_credit_entries', {
   ...base(), memberId: uuid('member_id').notNull(), lessonTypeId: uuid('lesson_type_id').notNull(),
   kind: text('kind').notNull(), credits: integer('credits').notNull(), lotId: uuid('lot_id'), saleId: uuid('sale_id'),
   bookingId: uuid('booking_id'), expiresAt: instant('expires_at'), createdBy: uuid('created_by').references(() => authUser.id),
+  reason: text('reason'),
 }, (t) => [...scoped('private_credit_entries', t),
   // Declared before the member reference, so a test fixture with no member builds the sale and takes its member.
   foreignKey({ name: 'private_credit_entries_sale_fk', columns: [t.gymId, t.memberId, t.saleId],
@@ -162,12 +163,14 @@ export const privateCreditEntries = pgTable('private_credit_entries', {
     foreignColumns: [t.gymId, t.memberId, t.id] }),
   foreignKey({ name: 'private_credit_entries_booking_fk', columns: [t.gymId, t.memberId, t.bookingId],
     foreignColumns: [privateBookings.gymId, privateBookings.memberId, privateBookings.id] }),
-  // `reinstate` puts back exactly what a full refund's `reverse` took when that refund later failed.
-  choice('private_credit_entries_kind_check', t.kind, ['grant', 'use', 'return', 'expire', 'reverse', 'reinstate']),
+  // `reinstate` puts back exactly what a full refund's `reverse` took when that refund later failed. `remove` is staff
+  // taking unused credits off a lot for good.
+  choice('private_credit_entries_kind_check', t.kind, ['grant', 'use', 'return', 'expire', 'reverse', 'reinstate', 'remove']),
   check('private_credit_entries_sign_check', sql`${t.credits} <> 0 and
     (${t.kind} <> 'grant' or ${t.credits} > 0) and (${t.kind} <> 'use' or ${t.credits} = -1) and
     (${t.kind} <> 'return' or ${t.credits} = 1) and (${t.kind} <> 'expire' or ${t.credits} < 0) and
-    (${t.kind} <> 'reverse' or ${t.credits} < 0) and (${t.kind} <> 'reinstate' or ${t.credits} > 0)`),
+    (${t.kind} <> 'reverse' or ${t.credits} < 0) and (${t.kind} <> 'reinstate' or ${t.credits} > 0) and
+    (${t.kind} <> 'remove' or ${t.credits} < 0)`),
   check('private_credit_entries_lot_check', sql`(${t.lotId} is null) = (${t.kind} = 'grant')`),
   check('private_credit_entries_expiry_check', sql`${t.expiresAt} is null or ${t.lotId} is null`),
   // A grant opens a lot for a paid sale, or one credit for a booking the gym cancelled after its credit's lot expired.
@@ -175,7 +178,10 @@ export const privateCreditEntries = pgTable('private_credit_entries', {
     (${t.kind} in ('grant', 'reverse', 'reinstate') and ${t.saleId} is not null and ${t.bookingId} is null) or
     (${t.kind} = 'grant' and ${t.bookingId} is not null and ${t.saleId} is null) or
     (${t.kind} in ('use', 'return') and ${t.bookingId} is not null and ${t.saleId} is null) or
-    (${t.kind} = 'expire' and ${t.saleId} is null and ${t.bookingId} is null)`),
+    (${t.kind} in ('expire', 'remove') and ${t.saleId} is null and ${t.bookingId} is null)`),
+  // Only a removal has a reason, also once erasure has blanked it.
+  check('private_credit_entries_reason_check', sql`(${t.reason} is not null) = (${t.kind} = 'remove') and
+    (${t.reason} is null or char_length(${t.reason}) <= 500)`),
   uniqueIndex('private_credit_entries_grant_sale_key').on(t.gymId, t.saleId).where(sql`${t.kind} = 'grant'`),
   uniqueIndex('private_credit_entries_grant_booking_key').on(t.gymId, t.bookingId).where(sql`${t.kind} = 'grant'`),
   // A sale can be reversed again after a reinstatement: it stands reversed while it has more `reverse` than `reinstate`
