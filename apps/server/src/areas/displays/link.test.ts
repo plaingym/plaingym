@@ -14,6 +14,9 @@ import { setLogSink } from '../../core/log.js';
 import { TestClock } from '../../core/clock.js';
 import type { SharedRateLimitStore } from '../../core/rate-limit.js';
 import { authorize } from '../staff/auth.permissions.js';
+import { createTimerScreenRoutes } from '../timers/screen.routes.js';
+import { createTimerService, newTimerKey } from '../timers/service.js';
+import { createDisplayTimerRoutes } from './timers.routes.js';
 import { createHubRoutes } from './hub.routes.js';
 import { createDisplayLinkRoutes } from './link.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware, displayLinkFailureKey } from './link.js';
@@ -239,5 +242,115 @@ describe('display link routes', () => {
   it('answers a stale revision with 409', async () => {
     const g = await gym(); await linkOf(g);
     expect((await call(server(g, staff(g)), 'createLink', { revision: 0 })).status).toBe(409);
+  });
+});
+
+describe('regenerating with the timers\' addresses', () => {
+  const timers = createTimerService({ scope: db.forGym, clock });
+  const settings = { rounds: 5, roundSeconds: 300, restSeconds: 60, prepSeconds: 10, warningSeconds: 10 };
+  /** A gym with a link, a running timer and an idle one. */
+  async function withTimers() {
+    const g = await gym(), token = await linkOf(g);
+    const made = await timers.create(context(g), { name: 'Sparring', ...settings });
+    await timers.create(context(g), { name: 'Drills', ...settings });
+    await timers.run(g.gymId, made.id, { action: 'start', runRevision: made.run.revision });
+    return { g, token, revision: (await service.read(g.gymId)).revision, before: await timers.list(g.gymId) };
+  }
+  function screensOf(g: Gym, links = service) {
+    const app = new OpenAPIHono<RequestEnvironment>();
+    app.use('*', async (ctx, next) => {
+      ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal: staff(g), clock,
+        requestId: 'display-test', clientIp: '203.0.113.7' });
+      await next();
+    });
+    app.onError(errorHandler);
+    const access = createDisplayMiddleware({ links, store: () => undefined, limit: 100 });
+    createServerRegistry({ routes: [...createDisplayLinkRoutes(links), ...createDisplayTimerRoutes({ access, scope: db.forGym, clock }),
+      ...createTimerScreenRoutes({ scope: db.forGym, clock })] }).mount(app, authorize, () => new Set());
+    return app;
+  }
+  const regenerate = (app: OpenAPIHono<RequestEnvironment>, body: unknown) => app.request(displayContracts.createLink.path,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  /** The status of a timer's public page, its state read and its page under the display link. */
+  const statuses = (app: OpenAPIHono<RequestEnvironment>, token: string, key: string) => Promise.all(
+    ['/timer/' + key, '/timer/' + key + '/state', '/display/' + token + '/timers/' + key].map(async (path) => (await app.request(path)).status));
+  const audits = (g: Gym) => db.forGym(g.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.gymId, g.gymId)));
+  const unchanged = async ({ g, token, revision, before }: Awaited<ReturnType<typeof withTimers>>) => {
+    expect(await service.read(g.gymId)).toMatchObject({ link: { token }, revision });
+    expect(await timers.list(g.gymId)).toEqual(before);
+    expect((await audits(g)).filter((row) => ['display.link.regenerated', 'timer.public_key_changed'].includes(row.action))).toEqual([]);
+  };
+
+  it('replaces the link and every timer\'s key, keeping settings and runs, audited without a token or key', async () => {
+    const { g, token, revision, before } = await withTimers(), app = screensOf(g);
+    for (const timer of before) expect(await statuses(app, token, timer.publicKey)).toEqual([200, 200, 200]);
+    const response = await regenerate(app, { revision, changeTimerAddresses: true });
+    expect(response.status).toBe(200);
+    const fresh = displayLinkResponseSchema.parse(await response.json()).data.link!.token;
+    const after = await timers.list(g.gymId);
+    expect(after.map(({ publicKey: _key, revision: _revision, ...rest }) => rest))
+      .toEqual(before.map(({ publicKey: _key, revision: _revision, ...rest }) => rest));
+    expect(after.map((timer) => timer.revision)).toEqual(before.map((timer) => timer.revision + 1));
+    expect(after[0]!.run.status).toBe('running');
+    expect((await app.request('/display/' + token)).status).toBe(404);
+    for (const [index, timer] of before.entries()) {
+      const key = after[index]!.publicKey;
+      expect(key).not.toBe(timer.publicKey);
+      expect(await statuses(app, fresh, timer.publicKey)).toEqual([404, 404, 404]);
+      expect(await statuses(app, token, key)).toEqual([200, 200, 404]);
+      expect(await statuses(app, fresh, key)).toEqual([200, 200, 200]);
+    }
+    const rows = await audits(g);
+    expect(rows.filter((row) => row.action === 'display.link.regenerated')).toHaveLength(1);
+    expect(rows.filter((row) => row.action === 'timer.public_key_changed').map((row) => row.targetId).sort())
+      .toEqual(before.map((timer) => timer.id).sort());
+    expect(rows.filter((row) => row.action === 'timer.public_key_changed').map((row) => row.actorUserId)).toEqual([g.user.id, g.user.id]);
+    const secrets = [token, fresh, ...before.map((timer) => timer.publicKey), ...after.map((timer) => timer.publicKey)];
+    for (const text of [JSON.stringify(rows), ...logs]) for (const secret of secrets) expect(text).not.toContain(secret);
+  });
+  it.each([['left out', {}], ['false', { changeTimerAddresses: false }]])('changes no timer when the choice is %s', async (_name, choice) => {
+    const { g, token, revision, before } = await withTimers(), app = screensOf(g);
+    const response = await regenerate(app, { revision, ...choice });
+    expect(response.status).toBe(200);
+    const fresh = displayLinkResponseSchema.parse(await response.json()).data.link!.token;
+    expect(fresh).not.toBe(token);
+    expect(await timers.list(g.gymId)).toEqual(before);
+    for (const timer of before) expect(await statuses(app, fresh, timer.publicKey)).toEqual([200, 200, 200]);
+    expect((await audits(g)).filter((row) => row.action === 'timer.public_key_changed')).toEqual([]);
+  });
+  it('is not offered to Turn off', async () => {
+    const setup = await withTimers();
+    const response = await screensOf(setup.g).request(displayContracts.removeLink.path,
+      { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: setup.revision, changeTimerAddresses: true }) });
+    expect(response.status).toBe(400);
+    await unchanged(setup);
+  });
+  it('leaves the link and every key as they were when changing a timer fails', async () => {
+    const setup = await withTimers();
+    let calls = 0;
+    // The first timer's change goes through inside the transaction; the second one fails.
+    const failing = createDisplayLinkService({ scope: db.forGym, clock, random: nextToken, timerKey: () => {
+      if (++calls === 2) throw new Error('no key');
+      return newTimerKey();
+    } });
+    await expect(failing.create(context(setup.g), { revision: setup.revision, changeTimerAddresses: true })).rejects.toThrow('no key');
+    expect(calls).toBe(2);
+    await unchanged(setup);
+  });
+  it('leaves the link and every key as they were on a stale revision', async () => {
+    const setup = await withTimers();
+    expect((await regenerate(screensOf(setup.g), { revision: setup.revision - 1, changeTimerAddresses: true })).status).toBe(409);
+    await unchanged(setup);
+  });
+  it('never touches another gym\'s timers, and a coach is refused', async () => {
+    const a = await withTimers(), b = await withTimers();
+    const asked = (principal: Principal) => regenerate(server(a.g, principal), { revision: a.revision, changeTimerAddresses: true });
+    expect((await asked(staff(a.g, 'coach'))).status).toBe(403);
+    // Gym B's owner at gym A's host.
+    expect((await asked(staff(b.g))).status).toBe(403);
+    await unchanged(a);
+    expect((await asked(staff(a.g, 'admin'))).status).toBe(200);
+    expect((await timers.list(a.g.gymId)).map((timer) => timer.revision)).toEqual(a.before.map((timer) => timer.revision + 1));
+    await unchanged(b);
   });
 });

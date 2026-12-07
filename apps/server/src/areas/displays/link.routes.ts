@@ -23,7 +23,7 @@ export function createDisplayLinkRoutes(service: DisplayLinkService = createDisp
     route({ ...link, responses: json('The display link, or null while it is off', link.response) },
       async (c) => c.json({ data: await service.read(mutation(c).gymId) }, 200)),
     route({ ...createLink, request: { body: { required: true, content: { 'application/json': { schema: createLink.body } } } },
-      responses: json('The new display link; any earlier one is gone', createLink.response) },
+      responses: json('The new display link; any earlier one is gone, and with changeTimerAddresses so is every timer\'s old public key', createLink.response) },
     async (c) => c.json({ data: await service.create(mutation(c), c.req.valid('json')) }, 200)),
     route({ ...removeLink, request: { body: { required: true, content: { 'application/json': { schema: removeLink.body } } } },
       responses: json('The display link, now off', removeLink.response) },

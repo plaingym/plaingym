@@ -14,6 +14,12 @@ characters). A gym has at most one. In **Settings → Gym displays**:
   screen's camera, **Copy link**, **Open display** and when the link was made.
 * **Regenerate** (after a confirmation) makes a new token. Every address and QR code of the old one is not found
   from that moment, on every screen; open the new link on each screen again.
+* The display link shows each [timer's](#the-timer-screen) public address, so whoever had the old link may still
+  have those. When the gym has timers, the confirmation has a box, **Also change timer addresses**, unticked each
+  time it opens (it is also offered if the timers can't be read just then). Ticked, every timer gets a new public
+  address along with the new link, all of them or none: each timer's old public page is not found, and screens
+  showing it must be opened again. Settings and runs stay, so a running timer keeps counting. The API is
+  `changeTimerAddresses: true` on `POST /api/displays/link`; left out, no timer changes.
 * **Turn off** (after a confirmation) removes the link. Every display page is then not found.
 
 ### Screens on an old link
@@ -241,7 +247,8 @@ was shown on a display link that has since been regenerated). The old link is no
 still showing it, the display link's timer page included, says the timer is no longer available until it is
 opened again from the new link or a reloaded display hub (a hub page loaded before the change still links to the
 old key). The timer's settings and its run stay as they are, so a running
-timer keeps counting on the new link. Regenerating the display link changes no timer's key.
+timer keeps counting on the new link. Regenerating the display link changes no timer's key unless **Also change
+timer addresses** is ticked, which does the same to every timer at once ([above](#the-display-link-and-hub)).
 
 Creating, editing, a new public address and deleting are audited (`timer.created`, `timer.updated`,
 `timer.public_key_changed`, `timer.deleted`, never with a key). On the shared demo every change is refused as
@@ -279,9 +286,9 @@ Each timer has two screens:
   working too. The page reads the timer from its public state, which the display link doesn't gate, so once a
   minute while visible it also reads its own page: when that is not found (or a control is), the page says "This
   page is no longer available. Scan the display link again." and stops reading
-  ([Screens on an old link](#screens-on-an-old-link)). The timers' keys don't change with the link: whoever had
-  the old link can still open the timers' public pages until a timer is given a new public address (Timers in the
-  admin, above).
+  ([Screens on an old link](#screens-on-an-old-link)). Unless **Also change timer addresses** is ticked on
+  **Regenerate**, the timers' keys don't change with the link: whoever had the old link can still open the timers'
+  public pages until a timer is given a new public address (Timers in the admin, above).
 
 A screen shows the phase large (get ready, round 2 of 5, rest, finished), the seconds left, and the next step
 (the next round while resting, otherwise the timer's rounds and rest). In a round's last warning seconds the

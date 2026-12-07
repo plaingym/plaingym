@@ -12,7 +12,9 @@ single-gym install (`core/app.ts`). Every other staff timer route counts toward 
 `service.ts` lists, reads, creates (at most 50 a gym, under an advisory lock; a random 128-bit public key), edits
 (resets the run, keeps the key), gives a new public key (`newPublicKey`: under the row lock and the timer's
 `revision`; the old key is not found from then on, the run and run revision are kept) and deletes timers, each
-change audited without a key; run actions go through `run.ts`. `presets.ts` serves `GET /api/timer-presets`
+change audited without a key; run actions go through `run.ts`. `replaceEveryTimerKey` does the same key change and
+audit for all of a gym's timers inside a caller's transaction, holding the creation lock and locking the rows in ID
+order (the display link's Regenerate uses it). `presets.ts` serves `GET /api/timer-presets`
 (`timers.manage`): the `timerPresets` of every content pack in the catalog, grouped by pack, the gym's applied packs
 first. They are read from the pack files, never stored.
 

@@ -418,7 +418,8 @@ A gym's display pages (`/display/<token>` and the pages under it) need no sign-i
 only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
 
 * **One per gym, random.** The token is 256 random bits (43 base64url characters). Owners and admins
-  (`displays.manage`) create, regenerate and remove it; each change is audited without the token.
+  (`displays.manage`) create, regenerate and remove it; each change is audited without the token. Regenerating can
+  also replace every timer's public key ([Timer pages](#timer-pages)), which the old link showed.
 * **Stored as written.** Unlike other link tokens it isn't hashed, so Settings can always show the link and its
   QR code again. It is left out of gym exports and audit rows. Anyone who can read the database or a backup can
   read it; regenerate it after such an exposure.
@@ -474,10 +475,13 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
 
 A timer's public page (`/timer/<key>`) and the state it reads each second (`/timer/<key>/state`) need no sign-in
 and change nothing. The key is 128 random bits, unchanged by edits; an unknown, malformed, replaced or other gym's
-key is a 404 alike. The display link's hub and timer pages carry the keys, and regenerating the link doesn't change
-them, so whoever had an old link can still read the timers' public pages until staff give a timer a new public
-address (`POST /api/timers/{id}/public-key`, `timers.manage`, audited without either key): a new random key, the
-old one a 404 from that commit on, the run kept. The state holds the timer's name, settings, run and the server's time, no IDs. Both answer
+key is a 404 alike. The display link's hub and timer pages carry the keys, and regenerating the link on its own
+doesn't change them, so whoever had an old link can still read the timers' public pages until staff give a timer a
+new public address (`POST /api/timers/{id}/public-key`, `timers.manage`, audited without either key): a new random
+key, the old one a 404 from that commit on, the run kept. Regenerating can do this to every timer of the gym at once
+(`changeTimerAddresses`, `displays.manage`, which only roles that also manage timers hold): the link and all the keys
+change in one transaction or none do, and each timer is audited as for a single one. The state holds the timer's
+name, settings, run and the server's time, no IDs. Both answer
 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`, the page under
 its own strict Content Security Policy (scripts from the app only). Caddy's access log, off unless the owner turns
 it on, cuts the key from both paths, from the display link's timer paths and from the address in the redirect from

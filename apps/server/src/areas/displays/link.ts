@@ -4,11 +4,13 @@ import { and, eq } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { assertRevised, displaySettings, forGym, RevisionConflictError, revisionGuard, uuidv7, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import { changeDisplayLinkRequestSchema, displayLinkStateSchema, type DisplayLinkState } from '@plaingym/shared/contracts';
+import { changeDisplayLinkRequestSchema, createDisplayLinkRequestSchema, displayLinkStateSchema,
+  type CreateDisplayLinkRequest, type DisplayLinkState } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { clientIp, clientKey, rateLimitStore, RateBuckets, type SharedRateLimitStore } from '../../core/rate-limit.js';
+import { replaceEveryTimerKey } from '../timers/service.js';
 
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 type SettingsRow = typeof displaySettings.$inferSelect;
@@ -30,11 +32,12 @@ function sameToken(stored: string, presented: string): boolean {
  * removing it turns every display page off. Changes are audited without the token. The gym's display settings row
  * is created on its first change (revision 0 until then).
  */
-export function createDisplayLinkService(options: { scope?: typeof forGym; clock?: Clock; random?: () => string } = {}) {
+export function createDisplayLinkService(options: { scope?: typeof forGym; clock?: Clock; random?: () => string;
+  timerKey?: () => string } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const newToken = options.random ?? (() => randomBytes(32).toString('base64url'));
-  async function change(context: MutationContext, input: unknown, token: string | null): Promise<DisplayLinkState> {
-    const { revision } = changeDisplayLinkRequestSchema.parse(input);
+  async function change(context: MutationContext, { revision, changeTimerAddresses }: CreateDisplayLinkRequest,
+    token: string | null): Promise<DisplayLinkState> {
     if (token !== null && !tokenPattern.test(token)) throw new Error('A display link token must be 43 base64url characters');
     return scope(context.gymId, async (tx) => {
       const now = clock.now();
@@ -57,6 +60,7 @@ export function createDisplayLinkService(options: { scope?: typeof forGym; clock
       await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
         ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
         action, targetType: 'display_settings', targetId: after.id, before: audited(before), after: audited(after), occurredAt: now });
+      if (changeTimerAddresses) await replaceEveryTimerKey(tx, context, now, options.timerKey);
       return present(after);
     });
   }
@@ -64,10 +68,13 @@ export function createDisplayLinkService(options: { scope?: typeof forGym; clock
     async read(gymId: string): Promise<DisplayLinkState> {
       return present(await scope(gymId, async (tx) => (await tx.select().from(displaySettings).where(eq(displaySettings.gymId, gymId)))[0]));
     },
-    /** Creates the link, or replaces the one there is (Regenerate). */
-    create(context: MutationContext, input: unknown) { return change(context, input, newToken()); },
+    /**
+     * Creates the link, or replaces the one there is (Regenerate). With `changeTimerAddresses`, every timer of the
+     * gym gets a new public key in the same transaction.
+     */
+    async create(context: MutationContext, input: unknown) { return change(context, createDisplayLinkRequestSchema.parse(input), newToken()); },
     /** Turns the link off; with no link it changes nothing. */
-    remove(context: MutationContext, input: unknown) { return change(context, input, null); },
+    async remove(context: MutationContext, input: unknown) { return change(context, changeDisplayLinkRequestSchema.parse(input), null); },
     /** Whether `token` is the gym's current link. The gym's own token is read and compared in constant time. */
     async matches(gymId: string, token: string): Promise<boolean> {
       if (!tokenPattern.test(token)) return false;

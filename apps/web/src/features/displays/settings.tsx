@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { displayLinkResponseSchema, displayPagePath, type DisplayLinkState } from '@plaingym/shared/contracts';
+import { displayLinkResponseSchema, displayPagePath, roundTimerListResponseSchema,
+  type DisplayLinkState } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { useGymTime } from '../../lib/instant.js';
@@ -9,6 +10,7 @@ import { parseResponse } from '../../lib/response.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
+import { CheckboxField } from '../../components/ui/select.js';
 import { DocumentsDisplaySettings } from './documents.settings.js';
 import { LeaderboardDisplaySettings } from './leaderboard.settings.js';
 import type { DisplayMessage } from './panel.js';
@@ -18,7 +20,8 @@ type Change = 'create' | 'regenerate' | 'off';
 
 /**
  * Settings → Gym displays: the display link with its URL and QR code, Regenerate (after a confirm, as every screen's
- * old link stops) and Turn off, then the leaderboard and documents panels.
+ * old link stops) and Turn off, then the leaderboard and documents panels. When the gym has timers, the Regenerate
+ * confirm can also change their public addresses; the box starts unticked each time.
  */
 export function GymDisplaysSettings() {
   const { instantLabel } = useGymTime();
@@ -26,6 +29,9 @@ export function GymDisplaysSettings() {
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
   const [confirming, setConfirming] = useState<'regenerate' | 'off' | null>(null);
+  /** Whether the Regenerate confirm offers to change the timers' addresses; null while it asks for the timers. */
+  const [offerTimers, setOfferTimers] = useState<boolean | null>(null);
+  const [changeTimers, setChangeTimers] = useState(false);
   const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/link');
@@ -44,6 +50,18 @@ export function GymDisplaysSettings() {
     const timer = setTimeout(() => setCopied(false), 3_000);
     return () => clearTimeout(timer);
   }, [copied]);
+  // Asked as the confirm opens, so a timer added since this section loaded counts.
+  useEffect(() => {
+    if (confirming !== 'regenerate') return;
+    let active = true;
+    void api.GET('/api/timers')
+      .then((result) => parseResponse(roundTimerListResponseSchema, result.data).data.length > 0)
+      // Not knowing, offer the box: ticked with no timers, it changes nothing.
+      .catch(() => true)
+      .then((offer) => { if (active) setOfferTimers(offer); });
+    return () => { active = false; };
+  }, [confirming]);
+  function confirmRegenerate() { setOfferTimers(null); setChangeTimers(false); setConfirming('regenerate'); }
   const url = state?.link ? window.location.origin + displayPagePath(state.link.token) : '';
   const qr = useMemo(() => {
     if (!url) return '';
@@ -51,10 +69,12 @@ export function GymDisplaysSettings() {
   }, [url]);
   async function change(kind: Change) {
     if (!state) return;
+    const timers = kind === 'regenerate' && changeTimers;
     setBusy(true); setMessage(null); setConfirming(null); setCopied(false);
     try {
       const body = { revision: state.revision };
-      const result = kind === 'off' ? await api.DELETE('/api/displays/link', { body }) : await api.POST('/api/displays/link', { body });
+      const result = kind === 'off' ? await api.DELETE('/api/displays/link', { body })
+        : await api.POST('/api/displays/link', { body: timers ? { ...body, changeTimerAddresses: true } : body });
       if (result.response.status === 409) {
         setState(await load());
         setMessage({ error: true, text: text('conflict') });
@@ -62,7 +82,8 @@ export function GymDisplaysSettings() {
       }
       if (!result.response.ok) throw new Error();
       setState(parseResponse(displayLinkResponseSchema, result.data).data);
-      setMessage({ error: false, text: text(kind === 'off' ? 'removed' : kind === 'regenerate' ? 'regenerated' : 'created') });
+      setMessage({ error: false,
+        text: text(kind === 'off' ? 'removed' : timers ? 'regeneratedWithTimers' : kind === 'regenerate' ? 'regenerated' : 'created') });
     } catch { setMessage({ error: true, text: text('error') }); }
     finally { setBusy(false); }
   }
@@ -89,7 +110,7 @@ export function GymDisplaysSettings() {
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={busy} onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
           <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
-          <Button variant="outline" disabled={busy} onClick={() => setConfirming('regenerate')}>{text('regenerate')}</Button>
+          <Button variant="outline" disabled={busy} onClick={confirmRegenerate}>{text('regenerate')}</Button>
           <Button variant="outline" disabled={busy} onClick={() => setConfirming('off')}>{text('turnOff')}</Button>
         </div>
       </>}
@@ -98,8 +119,14 @@ export function GymDisplaysSettings() {
     {state && <DocumentsDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}/>}
     {confirming && <Dialog title={text(confirming === 'off' ? 'turnOff' : 'regenerate')} closeLabel={text('close')} onClose={() => setConfirming(null)}>
       <p>{text(confirming === 'off' ? 'turnOffConfirm' : 'regenerateConfirm')}</p>
-      <DialogActions>
-        <Button onClick={() => void change(confirming)}>{text(confirming === 'off' ? 'turnOffConfirmButton' : 'regenerateConfirmButton')}</Button>
+      {confirming === 'regenerate' && offerTimers && <div className="mt-3">
+        <CheckboxField label={text('changeTimers')} checked={changeTimers} aria-describedby="display-link-timers-hint"
+          onChange={(event) => setChangeTimers(event.target.checked)}/>
+        <p id="display-link-timers-hint" className="text-sm text-muted-foreground">{text('changeTimersHint')}</p>
+      </div>}
+      <DialogActions className={confirming === 'regenerate' && offerTimers ? 'mt-3' : ''}>
+        <Button disabled={confirming === 'regenerate' && offerTimers === null} onClick={() => void change(confirming)}>
+          {text(confirming === 'off' ? 'turnOffConfirmButton' : 'regenerateConfirmButton')}</Button>
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}

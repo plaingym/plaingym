@@ -12,6 +12,10 @@ base64url, and removes it, under the row's revision; each change writes a `displ
 after hold only whether the link was on and when it was made. `matches(gymId, token)` checks a well-formed token
 against the gym's own in constant time.
 
+Creating with `changeTimerAddresses` also gives every timer a new public key, in the same transaction
+(`replaceEveryTimerKey`, `areas/timers/service.ts`): the settings row is locked first, then the timers in ID order,
+and a stale revision or any failure changes nothing. Removing takes no such choice.
+
 `link.routes.ts` serves `GET`, `POST` and `DELETE /api/displays/link` under `displays.manage`, each `no-store`.
 
 ## Display pages

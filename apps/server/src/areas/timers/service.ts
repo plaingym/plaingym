@@ -17,6 +17,38 @@ const audited = (row: RoundTimerRow) => ({ name: row.name, rounds: row.rounds, r
 const actorOf = (context: MutationContext) => ({ gymId: context.gymId, actorKind: context.actor.kind,
   ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}) });
 const notFound = () => new AppError('not_found', 'Timer not found');
+/** A timer's public key: 128 random bits as base64url. */
+export const newTimerKey = () => randomBytes(16).toString('base64url');
+
+/** Held to the end of the transaction, so this gym creates no timer meanwhile. */
+async function lockTimerCreation(tx: Transaction, gymId: string) {
+  // eslint-disable-next-line database/system-tables -- Reviewed expression: serializes this gym's creations so the limit holds.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'timers.create:' + gymId}, 0))`);
+}
+
+/**
+ * Gives a timer whose row this transaction has locked a new public key and moves its revision on by one; its settings
+ * and run stay as they are. Audited without either key.
+ */
+async function replaceKey(tx: Transaction, context: MutationContext, before: RoundTimerRow, publicKey: string, now: Date) {
+  const guard = revisionGuard(roundTimers.revision, before.revision);
+  const after = assertRevised(await tx.update(roundTimers).set({ publicKey, revision: guard.next })
+    .where(and(eq(roundTimers.gymId, context.gymId), eq(roundTimers.id, before.id), guard.matches)).returning());
+  await writeAudit(tx, { ...actorOf(context), action: 'timer.public_key_changed', targetType: 'round_timer', targetId: before.id,
+    before: audited(before), after: audited(after), occurredAt: now });
+  return after;
+}
+
+/**
+ * Gives every timer of the gym a new public key inside the caller's `forGym` transaction, so they change together
+ * with whatever else it writes, or not at all. Creations wait until it ends, so no timer keeps an old key. The rows
+ * are locked in ID order; every other change to a timer locks only its own row.
+ */
+export async function replaceEveryTimerKey(tx: Transaction, context: MutationContext, now: Date, newKey: () => string = newTimerKey) {
+  await lockTimerCreation(tx, context.gymId);
+  const rows = await tx.select().from(roundTimers).where(eq(roundTimers.gymId, context.gymId)).orderBy(asc(roundTimers.id)).for('update');
+  for (const row of rows) await replaceKey(tx, context, row, newKey(), now);
+}
 
 /**
  * The gym's round timers for staff: list, read, create (at most `roundTimerLimit`, each with its own random 128-bit
@@ -26,7 +58,7 @@ const notFound = () => new AppError('not_found', 'Timer not found');
  */
 export function createTimerService(options: { scope?: typeof forGym; clock?: Clock; random?: () => string } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  const newKey = options.random ?? (() => randomBytes(16).toString('base64url'));
+  const newKey = options.random ?? newTimerKey;
   const runs = createTimerRuns({ scope, clock });
   async function lock(tx: Transaction, gymId: string, id: string) {
     const [row] = await tx.select().from(roundTimers).where(and(eq(roundTimers.gymId, gymId), eq(roundTimers.id, id))).for('update');
@@ -48,8 +80,7 @@ export function createTimerService(options: { scope?: typeof forGym; clock?: Clo
       const settings = createRoundTimerRequestSchema.parse(input);
       return scope(context.gymId, async (tx) => {
         const now = clock.now();
-        // eslint-disable-next-line database/system-tables -- Reviewed expression: serializes this gym's creations so the limit holds.
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'timers.create:' + context.gymId}, 0))`);
+        await lockTimerCreation(tx, context.gymId);
         const count = await tx.$count(roundTimers, eq(roundTimers.gymId, context.gymId));
         if (count >= roundTimerLimit)
           throw new AppError('conflict', `A gym can have at most ${roundTimerLimit} timers.`, { reason: ['timer_limit'] });
@@ -94,12 +125,7 @@ export function createTimerService(options: { scope?: typeof forGym; clock?: Clo
       return scope(context.gymId, async (tx) => {
         const now = clock.now(), before = await lock(tx, context.gymId, id);
         if (before.revision !== revision) throw new RevisionConflictError();
-        const guard = revisionGuard(roundTimers.revision, revision);
-        const after = assertRevised(await tx.update(roundTimers).set({ publicKey: newKey(), revision: guard.next })
-          .where(and(eq(roundTimers.gymId, context.gymId), eq(roundTimers.id, id), guard.matches)).returning());
-        await writeAudit(tx, { ...actorOf(context), action: 'timer.public_key_changed', targetType: 'round_timer', targetId: id,
-          before: audited(before), after: audited(after), occurredAt: now });
-        return roundTimerOf(after);
+        return roundTimerOf(await replaceKey(tx, context, before, newKey(), now));
       });
     },
     /** Start, Pause, Resume or Reset a timer's run; not audited. */

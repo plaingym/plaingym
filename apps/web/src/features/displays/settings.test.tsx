@@ -100,6 +100,76 @@ describe('the display link', () => {
     expect(await screen.findByText(link(second))).toBeDefined();
     expect(screen.queryByText(link(first))).toBeNull();
   });
+  describe('the timers\' addresses', () => {
+    const timer = { id: '019a0000-0000-7000-8000-000000000001', name: 'Sparring', rounds: 5, roundSeconds: 300, restSeconds: 60,
+      prepSeconds: 10, warningSeconds: 10, publicKey: 'k'.repeat(22), run: { status: 'idle', startedAt: null, elapsedMs: 0, revision: 1 },
+      revision: 1, createdAt: '2026-12-02T18:00:00Z' };
+    const serve = (timers: () => Promise<unknown>) => client.GET.mockImplementation((path: string) => path === '/api/timers' ? timers()
+      : path === '/api/displays/link' ? Promise.resolve(reply(200, state(first, 1))) : new Promise(() => {}));
+    const list = (...data: unknown[]) => () => Promise.resolve(reply(200, { data, serverTime: '2026-12-02T18:00:00Z' }));
+    const box = () => screen.queryByRole('checkbox', { name: 'Also change timer addresses' }) as HTMLInputElement | null;
+    const confirm = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'Make a new link' }) as HTMLButtonElement;
+
+    it('changes them only when ticked, by keyboard, and starts unticked each time', async () => {
+      serve(list(timer));
+      client.POST.mockResolvedValue(reply(200, state(second, 2)));
+      const user = userEvent.setup(); render();
+      const open = await screen.findByRole('button', { name: 'Regenerate' });
+      await user.click(open);
+      const offered = await screen.findByRole('checkbox', { name: 'Also change timer addresses' });
+      expect((offered as HTMLInputElement).checked).toBe(false);
+      expect(document.getElementById(offered.getAttribute('aria-describedby')!)!.textContent).toContain('opened again');
+      offered.focus();
+      await user.keyboard(' ');
+      expect(box()!.checked).toBe(true);
+      // A ticked box is a change, so closing asks first.
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+      await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await user.click(open);
+      await waitFor(() => expect(box()).not.toBeNull());
+      expect(box()!.checked).toBe(false);
+      await user.click(box()!);
+      confirm().focus();
+      await user.keyboard('{Enter}');
+      expect(client.POST).toHaveBeenCalledWith('/api/displays/link', { body: { revision: 1, changeTimerAddresses: true } });
+      expect(await screen.findByText(/New display link and timer addresses made/)).toBeDefined();
+    });
+    it('shows no box when the gym has no timers', async () => {
+      serve(list());
+      client.POST.mockResolvedValue(reply(200, state(second, 2)));
+      const user = userEvent.setup(); render();
+      await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
+      await waitFor(() => expect(confirm().disabled).toBe(false));
+      expect(box()).toBeNull();
+      await user.click(confirm());
+      expect(client.POST).toHaveBeenCalledWith('/api/displays/link', { body: { revision: 1 } });
+    });
+    it('waits for the timers before the confirm can be pressed', async () => {
+      let answer!: (value: unknown) => void;
+      serve(() => new Promise((resolve) => { answer = resolve; }));
+      const user = userEvent.setup(); render();
+      await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
+      expect(confirm().disabled).toBe(true);
+      expect(box()).toBeNull();
+      await act(async () => { answer(await list(timer)()); });
+      expect(confirm().disabled).toBe(false);
+      expect(box()).not.toBeNull();
+    });
+    it('offers the box when the timers cannot be read', async () => {
+      serve(() => Promise.reject(new Error('down')));
+      const user = userEvent.setup(); render();
+      await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
+      await waitFor(() => expect(box()).not.toBeNull());
+      expect(confirm().disabled).toBe(false);
+    });
+    it('is not offered when turning the link off', async () => {
+      serve(list(timer));
+      const user = userEvent.setup(); render();
+      await user.click(await screen.findByRole('button', { name: 'Turn off' }));
+      expect(box()).toBeNull();
+      expect(client.GET).not.toHaveBeenCalledWith('/api/timers');
+    });
+  });
   it('turns the link off after the confirm', async () => {
     client.GET.mockResolvedValue(reply(200, state(first, 1)));
     client.DELETE.mockResolvedValue(reply(200, state(null, 2)));

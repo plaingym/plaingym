@@ -38,8 +38,12 @@ export const displayRevisionSchema = z.int32().min(0);
 export const displayLinkSchema = z.strictObject({ token: displayLinkTokenSchema, createdAt: instantSchema });
 export const displayLinkStateSchema = z.strictObject({ link: displayLinkSchema.nullable(), revision: displayRevisionSchema });
 export const displayLinkResponseSchema = z.strictObject({ data: displayLinkStateSchema });
-/** Creating a link while one exists replaces it (Regenerate): every URL of the old token is not found from then on. */
 export const changeDisplayLinkRequestSchema = z.strictObject({ revision: displayRevisionSchema });
+/**
+ * Creating a link while one exists replaces it (Regenerate): every URL of the old token is not found from then on.
+ * `changeTimerAddresses` also gives every round timer a new public key; left out, no timer changes.
+ */
+export const createDisplayLinkRequestSchema = changeDisplayLinkRequestSchema.extend({ changeTimerAddresses: z.boolean().optional() });
 
 /**
  * The leaderboard's board styles. `list` is the ranked list; `podium` puts the top three on steps; `pips` draws a dot
@@ -110,7 +114,7 @@ export const changeLeaderboardPhotoRequestSchema = z.strictObject({ showPhoto: z
 /** Settings → Gym displays: the link, the leaderboard settings and the documents, under `displays.manage`. */
 export const displayContracts = {
   link: { method: 'get', path: '/api/displays/link', permission: manage, response: displayLinkResponseSchema },
-  createLink: { method: 'post', path: '/api/displays/link', permission: manage, body: changeDisplayLinkRequestSchema, response: displayLinkResponseSchema },
+  createLink: { method: 'post', path: '/api/displays/link', permission: manage, body: createDisplayLinkRequestSchema, response: displayLinkResponseSchema },
   removeLink: { method: 'delete', path: '/api/displays/link', permission: manage, body: changeDisplayLinkRequestSchema, response: displayLinkResponseSchema },
   leaderboardSettings: { method: 'get', path: '/api/displays/leaderboard', permission: manage, response: leaderboardSettingsResponseSchema },
   updateLeaderboardSettings: { method: 'put', path: '/api/displays/leaderboard', permission: manage, body: updateLeaderboardSettingsRequestSchema, response: leaderboardSettingsResponseSchema },
@@ -138,6 +142,7 @@ export type DisplayLink = z.infer<typeof displayLinkSchema>;
 export type DisplayLinkState = z.infer<typeof displayLinkStateSchema>;
 export type DisplayLinkResponse = z.infer<typeof displayLinkResponseSchema>;
 export type ChangeDisplayLinkRequest = z.infer<typeof changeDisplayLinkRequestSchema>;
+export type CreateDisplayLinkRequest = z.infer<typeof createDisplayLinkRequestSchema>;
 export type LeaderboardStyle = z.infer<typeof leaderboardStyleSchema>;
 export type LeaderboardSettings = z.infer<typeof leaderboardSettingsSchema>;
 export type UpdateLeaderboardSettingsRequest = z.infer<typeof updateLeaderboardSettingsRequestSchema>;
