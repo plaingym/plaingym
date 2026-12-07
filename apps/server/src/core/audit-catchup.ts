@@ -12,9 +12,9 @@ export type CatchupAuditRow = Pick<typeof auditEvents.$inferSelect,
 /**
  * Brings one kind of state up to date with the audit rows an earlier release wrote without it. `apply` runs inside the
  * page's transaction, with the page's rows of `actions` in `created_at` and then ID order (never none). It can get a row
- * again, and rows the running release wrote, so it must change nothing that is already there. It writes no audit row,
- * queues no job and calls no provider. A step with no actions doesn't run and gets no mark, so once it has some it still
- * reads the gym's whole history.
+ * again, and rows the running release wrote, so it must change nothing that is already there, except to blank what an
+ * erasure left. It writes no audit row, queues no job and calls no provider. A step with no actions doesn't run and gets
+ * no mark, so once it has some it still reads the gym's whole history.
  *
  * That order is the reading order, not always the order things happened in: some writers set `created_at` from the app's
  * clock and others leave the database's transaction start, so one transaction's rows can come reversed, even on two

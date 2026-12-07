@@ -385,6 +385,10 @@ once the install upgrades again, the audit catch-up (`erasure.catchup.ts`, `area
 before the daily check reads the tables. It adds missing rows and fills in missing times, a job's end, newer linked
 skip and larger reset count, and never writes a customer ID to a row that exists, so a dropped one stays dropped.
 
+A release before removal reasons also leaves the reasons on a member's removed private lesson credits when it erases
+them, and the member can't be erased again. The same catch-up step reads `member.anonymized` audits and blanks those
+reasons for each member they name who is erased now, leaving the entries' credits and dates.
+
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
 (`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one
 `members.erasure.redact_customer` job per erasure under the stable key `redact-earlier:<erasure ID>` (its payload

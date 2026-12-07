@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Fixtures place audit rows and age a gym's marks by the database's own time.
-import { asc, eq, sql } from 'drizzle-orm';
-import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, uuidv7 } from '@plaingym/db';
+import { asc, eq, getTableColumns, sql } from 'drizzle-orm';
+import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, members,
+  privateCreditEntries, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createAuditCatchup } from '../../core/audit-catchup.js';
@@ -247,6 +248,46 @@ describe('billing email clears', () => {
     expect(after.find(row => row.erasureId === ran)).toEqual(clears.find(row => row.erasureId === ran));
     await run();
     expect((await state()).clears).toEqual(after);
+  });
+});
+
+describe('removed private lesson credits', () => {
+  /** A member with a lot of private lesson credits and a staff removal from it. */
+  async function removed(reason: string, gym = gymId) {
+    const person = await factory('members', gym), sale = await factory('privateLessonPackSales', gym, { memberId: person.id });
+    const lot = await factory('privateCreditEntries', gym, { memberId: person.id, lessonTypeId: sale.lessonTypeId, saleId: sale.id });
+    const entry = await factory('privateCreditEntries', gym, { memberId: person.id, lessonTypeId: sale.lessonTypeId, lotId: lot.id,
+      saleId: null, kind: 'remove', credits: -1, reason });
+    return { memberId: person.id, lot, entry };
+  }
+  const named = (memberId: string, gym = gymId) => audit('member.anonymized', 'member', memberId, { gym });
+  /** What a release without removal reasons leaves of an erasure: the member and its audit, the reasons as they were. */
+  async function erasedWithoutBlanking(memberId: string, gym = gymId) {
+    await database.forGym(gym, tx => tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, memberId)));
+    await named(memberId, gym);
+  }
+  /** Every entry with its row version, which any write changes. */
+  const ledger = (gym = gymId) => database.forGym(gym, tx => tx.select({ ...getTableColumns(privateCreditEntries), version: sql<string>`xmin::text` })
+    .from(privateCreditEntries).orderBy(asc(privateCreditEntries.id)));
+  const entries = async (gym = gymId) => (await ledger(gym)).map(({ version: _, ...entry }) => entry);
+
+  it.each([500, 1])('blanks the reasons of members erased without it, once, %i audit rows to a page', async pageSize => {
+    const first = await removed('Private removal detail'), second = await removed('Another private detail');
+    const current = await removed('A current member'), foreign = await removed('Another gym', otherGym);
+    await erasedWithoutBlanking(first.memberId);
+    await erasedWithoutBlanking(second.memberId);
+    await erasedWithoutBlanking(foreign.memberId, otherGym);
+    // Named by an audit, but not erased now.
+    await named(current.memberId);
+    const kept = await ledger(otherGym);
+
+    await run(pageSize);
+    expect(await entries()).toEqual([first.lot, { ...first.entry, reason: '' }, second.lot, { ...second.entry, reason: '' },
+      current.lot, current.entry]);
+    expect(await ledger(otherGym)).toEqual(kept);
+    const after = await ledger();
+    await run(pageSize);
+    expect(await ledger()).toEqual(after);
   });
 });
 

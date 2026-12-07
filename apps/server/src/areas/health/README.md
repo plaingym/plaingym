@@ -30,7 +30,9 @@ same log episode; leases remain durable.
 State that used to live only in audit rows now has tables and fields of its own,
 filled once by a migration. An earlier release that runs afterwards (a rollback
 and a second upgrade, or its process still running during an update) writes only
-the audit rows. The catch-up reads those rows and fills in what is missing.
+the audit rows. The catch-up reads those rows and fills in what is missing. The
+erasure step also blanks text that release left on an erased member
+(`areas/members/README.md`).
 
 `core/audit-catchup.ts` is the engine and `audit-catchup.steps.ts` the ordered list
 of steps; each step lives beside the state it fills, in a `*.catchup.ts` file. A

@@ -71,8 +71,7 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   is never left unredacted.
 - Staff can now remove a member's unused private lesson credits, with a reason. While you are rolled back to the previous
   minor release, removed credits stay removed, but the **Private lessons** tab of a member whose latest credit history
-  has a removal doesn't load. Erasing such a member while rolled back leaves the removal's reason in the credit history
-  and the gym's exports, also after you upgrade again, so erase them after upgrading.
+  has a removal doesn't load.
 
 ## [1.2.0] - 2026-12-05
 
