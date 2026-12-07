@@ -93,8 +93,11 @@ From `lg` the display pages' header is one line (`displayLayout`) and each board
 two columns, so ten places fit a 1920 × 1080 screen with ordinary names and up to 20 check-ins a member;
 `e2e/specs/display-leaderboard.spec.ts` draws every style at that size and at 360 px. On the podium, a step holding
 seven or more members while another step or the bars share the board is drawn smaller from `lg` (every member still
-shows), so a long tie fits that screen too; one step holding the whole board keeps the full size. The same spec checks
-ties with long names there.
+shows), so a long tie fits that screen too; one step holding the whole board is not drawn smaller for its size. A first
+name of more than eleven characters anywhere on the podium widens the chart by 13rem on each side from `2xl` (a 1080p
+TV has the room), and a step of three or more holding such a name draws its names smaller from `lg`, even when it holds
+the whole board; no name is cut off. The stylesheet build splits class names at commas, so an arbitrary value with one
+(`min(a,b)`) emits no CSS. The same spec checks long names there, tied and not.
 
 The display link's timer page reads the timer's public state, which `displayAccess()` doesn't gate, so its script
 (`areas/timers/screen.browser.ts`) also reads its own page once a minute while visible and stops the same way on a

@@ -185,14 +185,28 @@ async function showcaseBoard() {
   return showcase + (await new Client(showcase).request('/api/demo/screens/leaderboard')).location!;
 }
 
-/** Ten long first names for the ties below. */
+/** Ten long first names for the boards below. */
 const longNames = ['Christopher-Alexander', 'Maria Fernanda Guadalupe', 'Anastasia-Josephine', 'Bartholomew-Sebastian', 'Oluwadamilare',
   'Konstantinos', 'Wilhelmina-Charlotte', 'Muhammad Abdullah', 'Thiruchelvam', 'Maximiliano-Emmanuel'];
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9V8AAAAASUVORK5CYII=';
 
-test('the podium fits a 1080p screen when many members tie, and a phone without sideways scroll', async ({ browser, install }, info) => {
+/**
+ * Boards of those ten: each member's check-ins ahead of the last one's, and how many stand on each step (the rest are in
+ * bars). Check-ins are only added, so each board has at least the ones before it.
+ */
+const boards: { name: string; ahead: number[]; steps: [number, number, number] }[] = [
+  { name: '10', ahead: [], steps: [10, 0, 0] },
+  { name: '1+9', ahead: [1], steps: [1, 9, 0] },
+  { name: '2+8', ahead: [1, 1], steps: [2, 0, 8] },
+  { name: '3-and-bars', ahead: [1, 1, 1], steps: [3, 0, 0] },
+  { name: '1+6-and-bars', ahead: [2, 1, 1, 1, 1, 1, 1], steps: [1, 6, 0] },
+  { name: '1+5-and-bars', ahead: [3, 2, 2, 2, 2, 2, 1], steps: [1, 5, 0] },
+  { name: 'ten-counts', ahead: [9, 8, 7, 6, 5, 4, 3, 2, 1], steps: [1, 1, 1] },
+];
+
+test('the podium fits a 1080p screen with long names, tied or not, and a phone without sideways scroll', async ({ browser, install }, info) => {
   // The demo showcase may still be seeding.
-  const limit = 240_000, seeding = 180_000;
+  const limit = 300_000, seeding = 180_000;
   test.setTimeout(limit + seeding);
   // The style switcher shows only in demo mode, so the showcase's own is put on this gym's board, where the page draws it.
   const demo = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'x-forwarded-for': clientAddress() } });
@@ -213,7 +227,8 @@ test('the podium fits a 1080p screen when many members tie, and a phone without 
     await setLeaderboard(owner, { enabled: true, includeMinors: false, style: 'podium' });
     // As many check-ins as the least of the ten above, so no other member of this gym gets onto the board.
     const base = Math.min(...counts);
-    const week = await weekClasses(install.clients.owner, install.program, base + 1);
+    const most = Math.max(...boards.flatMap((board) => board.ahead));
+    const week = await weekClasses(install.clients.owner, install.program, base + most);
     undo = week.undo;
     const visits = await all(longNames.map(async (firstName) => {
       const visit = await week.join(firstName);
@@ -221,16 +236,20 @@ test('the podium fits a 1080p screen when many members tie, and a phone without 
       return visit;
     }));
     const page = await screen.newPage();
-    // Each tie adds one check-in to the one before it: all ten first, then one first and nine second, then two and eight third.
-    for (const [tie, ahead, places] of [['10', 0, [10, 0, 0]], ['1+9', 1, [1, 9, 0]], ['2+8', 2, [2, 0, 8]]] as const) {
-      if (ahead > 0) await visits[ahead - 1]!(base, week.now);
+    const have = longNames.map(() => 0);
+    for (const { name, ahead, steps } of boards) {
+      await all(visits.map(async (visit, member) => {
+        for (; have[member]! < (ahead[member] ?? 0); have[member]!++) await visit(base + have[member]!, week.now);
+      }));
+      await screen.setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
       for (const photos of [false, true]) {
         for (const [width, height] of [[1920, 1080], [360, 740]] as const) {
-          const label = `podium-${tie}${photos ? '-photos' : ''}-${width}`;
+          const label = `podium-${name}${photos ? '-photos' : ''}-${width}`;
           await page.setViewportSize({ width, height });
           await page.goto(`${gymOrigin}/display/${link.token}/leaderboard`);
-          for (const [index, count] of places.entries())
+          for (const [index, count] of steps.entries())
             await expect(page.locator(`[data-step="${index + 1}"] li`), label).toHaveCount(count);
+          await expect(page.locator('[data-bars] li'), label).toHaveCount(longNames.length - steps[0] - steps[1] - steps[2]);
           await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
           await page.evaluate(({ switcher, photos, photo, pixel }) => {
             document.querySelector('[data-refresh-region]')!.insertAdjacentHTML('beforebegin', switcher);
@@ -248,7 +267,9 @@ test('the podium fits a 1080p screen when many members tie, and a phone without 
           if (width === 1920) {
             const size = await verticalSize(page);
             expect(size.page, `${label}: the page is ${size.page}px tall on a ${size.screen}px screen`).toBeLessThanOrEqual(size.screen);
-          } else expect(await horizontalOverflow(page), label).toBeUndefined();
+          }
+          // At both widths: a board with long names is wider than the page's column on the TV.
+          expect(await horizontalOverflow(page), label).toBeUndefined();
           await info.attach(label, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
         }
       }

@@ -22,7 +22,17 @@ const standings = {
   roomy: { member: 'sm:basis-40', avatar: 'large', name: '', count: '', list: '' },
   crowded: { member: 'sm:basis-40 lg:basis-36', avatar: 'crowded', name: ' lg:text-2xl', count: ' lg:text-lg', list: ' lg:gap-2' },
 } as const;
-type Standing = (typeof standings)[keyof typeof standings];
+type Standing = { readonly [Key in keyof (typeof standings)['roomy']]: (typeof standings)[keyof typeof standings][Key] };
+
+/** Whether a first name is long enough to take extra lines on a step or in a bar: more than eleven characters. */
+const long = (entry: LeaderboardEntry) => [...entry.firstName].length > 11;
+/** The fewest members whose long names are drawn smaller on their step: fewer have room for them. */
+const squeeze = 3;
+/**
+ * The chart when a name on it is long, from `2xl` (96rem, so a 1080p TV): 13rem past the page's column on each side,
+ * which that screen has to spare, so names take fewer lines.
+ */
+const widened = ' 2xl:-mx-52';
 
 /** A member standing on a step: a large avatar ringed in the step's medal, the name and the week's check-ins. */
 const standing = (t: Translator, entry: LeaderboardEntry, ring: string, size: Standing, key: number) =>
@@ -36,7 +46,8 @@ const standing = (t: Translator, entry: LeaderboardEntry, ring: string, size: St
  * The top three places on their steps. Members sharing a place share its step, and a place nobody holds (silver after a
  * tie for first) has none. A phone or an upright tablet stacks the steps, first place on top, so a long tie has the
  * whole width; a wide screen sets second, first and third side by side, drawing a crowded step's members smaller. A
- * step holding the whole board has the full width to itself and is never crowded.
+ * step holding the whole board has the full width to itself and is never crowded. A step of three or more that is not
+ * crowded but holds a long name draws only its names smaller there.
  */
 function podium(t: Translator, entries: readonly LeaderboardEntry[]) {
   return h('div', { class: 'flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-center', 'data-podium': '' },
@@ -44,7 +55,8 @@ function podium(t: Translator, entries: readonly LeaderboardEntry[]) {
       const members = entries.filter((entry) => entry.place === step.place);
       if (members.length === 0) return null;
       const crowded = members.length >= crowd && members.length < entries.length;
-      const size = standings[crowded ? 'crowded' : 'roomy'];
+      const squeezed = !crowded && members.length >= squeeze && members.some(long);
+      const size = crowded ? standings.crowded : squeezed ? { ...standings.roomy, name: standings.crowded.name } : standings.roomy;
       return h('div', { key: step.medal, 'data-step': String(step.place), 'data-medal': step.medal, ...(crowded ? { 'data-crowded': '' } : {}),
         class: `flex min-w-0 flex-col gap-2 lg:min-w-44 lg:basis-0 ${stepWidths[Math.min(members.length, stepWidths.length) - 1]} ${step.order}` },
       h('ul', { class: 'm-0 flex list-none flex-wrap items-end justify-center gap-2 p-0 sm:gap-4' + size.list },
@@ -85,8 +97,10 @@ export const podiumBoard: BoardRenderer = ({ board, t }) => {
   const [leader] = board.entries;
   if (!leader) return emptyBoard(t);
   const below = board.entries.filter((entry) => entry.place > steps.length);
+  const wide = board.entries.some(long);
   return h('div', null,
-    h('div', { class: 'space-y-4 sm:space-y-6 lg:space-y-3', 'aria-hidden': 'true', 'data-chart': '' },
+    h('div', { class: 'space-y-4 sm:space-y-6 lg:space-y-3' + (wide ? widened : ''), 'aria-hidden': 'true', 'data-chart': '',
+      ...(wide ? { 'data-wide': '' } : {}) },
       podium(t, board.entries), below.length === 0 ? null : bars(t, below, leader.count)),
     placesText(t, board));
 };

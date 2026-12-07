@@ -138,8 +138,10 @@ may run past the bottom of the screen.
   bars measured against the leader's check-ins. Members sharing a place share its step, and a place nobody holds
   (second after a tie for first) has no step. A phone or an upright tablet stacks the steps, first place on top; a
   wide screen sets second, first and third side by side, with the bars below in two columns. There, a step of seven or
-  more members that shares the board with another step or the bars is drawn smaller, every member still shown. Screen
-  readers get each place, name and check-ins as text.
+  more members that shares the board with another step or the bars is drawn smaller, every member still shown. When a
+  first name on the board is long (more than eleven characters), a 1080p TV draws the podium and bars wider than the
+  rest of the page, and a step of three or more with such a name shows its names a little smaller. Screen readers get
+  each place, name and check-ins as text.
 * **Pips**: a row for each place with a dot for every check-in this week, Monday's first, today's ringed. A wide
   screen sets the rows in two columns, filled down the first. Screen readers get each place, name and check-ins as
   text, with how many of them are today's.

@@ -94,6 +94,36 @@ describe('the Podium board', () => {
       expect(member.querySelector('[data-avatar]')!.className).toContain('sm:size-36');
     }
   });
+  it('gives a board with a long first name more width on a TV, and a step of three or more such names smaller text', () => {
+    /** The week of `counts` with the member at `index` given a twelve-letter first name. */
+    const renamed = (index: number, ...counts: number[]) => {
+      const board = week(...counts);
+      return draw({ ...board, entries: board.entries.map((entry, at) => at === index ? { ...entry, firstName: 'Konstantinos' } : entry) });
+    };
+    const smaller = (body: Element, step: number) => [...body.querySelectorAll(`[data-step="${step}"] li`)]
+      .map((member) => member.innerHTML.includes('lg:text-2xl'));
+
+    // Short names, up to eleven characters, keep the board as it is.
+    const board = week(9, 8, 8, 8, 8, 8, 4);
+    const body = draw({ ...board, entries: board.entries.map((entry) => ({ ...entry, firstName: 'Christopher' })) });
+    expect(body.querySelector('[data-wide]')).toBeNull();
+    expect(body.innerHTML).not.toContain('2xl:-mx-');
+    expect(smaller(body, 2)).toEqual([false, false, false, false, false]);
+
+    // A long name anywhere widens the chart; on a step of one or two it keeps its size.
+    let long = renamed(6, 9, 8, 8, 8, 8, 8, 4);
+    expect(long.querySelector('[data-chart]')!.className).toContain('2xl:-mx-52');
+    expect(smaller(long, 2)).toEqual([false, false, false, false, false]);
+    long = renamed(0, 9, 9, 4);
+    expect(smaller(long, 1)).toEqual([false, false]);
+
+    // Three or more on the step holding it: every name there is smaller, avatars and counts are not, nor other steps.
+    long = renamed(3, 9, 8, 8, 8, 4);
+    expect(smaller(long, 2)).toEqual([true, true, true]);
+    expect(smaller(long, 1)).toEqual([false]);
+    expect(long.querySelector('[data-step="2"]')!.innerHTML).not.toMatch(/lg:(size|basis|text-lg)/);
+    expect(long.querySelector('[data-crowded]')).toBeNull();
+  });
   it('measures each bar against the leader\'s count', () => {
     expect(bars(draw(week(4, 3, 2, 1)))).toEqual([['4', '25%']]);
     expect(bars(draw(week(20, 3, 2, 1)))).toEqual([['4', '5%']]);
