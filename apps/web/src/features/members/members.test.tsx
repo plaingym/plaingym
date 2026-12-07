@@ -583,6 +583,80 @@ describe('member admin UI', () => {
     await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('/api/members/' + memberId), 'PATCH', expect.anything()));
     expect(screen.queryByText("Saved, but this member couldn't be loaded again")).toBeNull();
   });
+  it('clears the profile\'s notice when a later read works without a retry', async () => {
+    bootstrap(['admin']);
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><MemberProfile memberId={memberId}/></QueryClientProvider>);
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    let readsFail = false;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+      if (readsFail && path === '/api/members/' + memberId && method === 'GET') throw new ApiError(500, 'failed');
+      return fallback(schema, path, method, ...rest);
+    });
+    const notes = await screen.findByLabelText('Medical notes');
+    fireEvent.change(notes, { target: { value: 'Asthma' } });
+    readsFail = true;
+    fireEvent.submit(notes.closest('form')!);
+    await screen.findByText("Saved, but this member couldn't be loaded again");
+    readsFail = false;
+    await act(() => cache.refetchQueries({ queryKey: ['members', homeId, memberId] }));
+    await waitFor(() => expect(screen.queryByText("Saved, but this member couldn't be loaded again")).toBeNull());
+  });
+  describe('the member list after a save', () => {
+    const notice = "Saved, but this page couldn't be loaded again";
+    async function saveTag(failure: ApiError) {
+      bootstrap(['admin']);
+      const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+      const reads = { fail: false };
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+        if (path.startsWith('/api/members?')) {
+          if (reads.fail) throw failure;
+          return { data: [member], pagination: { limit: 50, offset: 0, total: 1 } };
+        }
+        return fallback(schema, path, method, ...rest);
+      });
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<QueryClientProvider client={cache}><MembersPage/></QueryClientProvider>);
+      await screen.findByText('1–1 of 1 member');
+      expect(screen.queryByText(notice)).toBeNull();
+      fireEvent.change(screen.getByLabelText('Tag name'), { target: { value: 'Competitor' } });
+      reads.fail = true;
+      fireEvent.submit(screen.getByRole('button', { name: 'Create tag' }).closest('form')!);
+      await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/member-tags', 'POST', expect.anything()));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Create tag' }).hasAttribute('disabled')).toBe(false));
+      return { cache, reads };
+    }
+    it("says the list couldn't be loaded again, and clears on a working retry", async () => {
+      const { reads } = await saveTag(new ApiError(500, 'failed'));
+      await screen.findByText(notice);
+      reads.fail = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+    });
+    it('clears when a later read works, and stays quiet about a failed read that follows no save', async () => {
+      const { cache, reads } = await saveTag(new ApiError(500, 'failed'));
+      await screen.findByText(notice);
+      reads.fail = false;
+      await act(() => cache.refetchQueries({ queryKey: ['members', homeId, 'roster'] }));
+      await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+      reads.fail = true;
+      await act(() => cache.refetchQueries({ queryKey: ['members', homeId, 'roster'] }));
+      await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+    it('claims no failed load for a record that is gone', async () => {
+      await saveTag(new ApiError(404, 'not_found'));
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+  });
+  it.each([['pt-BR', 'Português (Brasil)', 'pt-BR'], ['xx-gone', 'xx-gone', null]])(
+    'marks the member\'s language %s as one only when a pack has it', async (language, shown, lang) => {
+      const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId
+        ? { data: { ...member, language } } : fallback(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      expect((await screen.findByText(shown)).getAttribute('lang')).toBe(lang);
+    });
   it('lets managers delete a member only after typing their name, then returns to the member list', async () => {
     bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete member' }));

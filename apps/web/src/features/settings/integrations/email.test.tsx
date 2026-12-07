@@ -196,6 +196,18 @@ describe('Settings → Email', () => {
     await user.click(within(form).getByRole('button', { name: 'Send test email and save' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/^Whoever runs this install manages email, SMS and payments/);
   });
+  it('names no service when the integrations can\'t be read again after the refusal', async () => {
+    const user = userEvent.setup(); renderSection();
+    const form = await fill(user);
+    await user.click(within(form).getByRole('checkbox', { name: /I understand/ }));
+    const served = client.GET.getMockImplementation()!;
+    client.PUT.mockImplementation(async () => {
+      client.GET.mockImplementation(async (path: string) => path === '/api/settings/integrations' ? reply(500) : served(path));
+      return refusal(403, 'integrations', 'operator_managed'); });
+    await user.click(within(form).getByRole('button', { name: 'Send test email and save' }));
+    expect(await screen.findByText('Whoever runs this install now manages this, so your change wasn’t saved. Ask them if it needs to change, and reload to see what you can still change here.')).toBeDefined();
+    expect(document.body.textContent).not.toContain('payments, so');
+  });
   it('removes the gym’s settings after saying how sign-in changes', async () => {
     current = { ...gymEmail, email: { ...gymEmail.email, googleConfigured: true } };
     client.DELETE.mockResolvedValue(reply(200, { data: { ...integrations, revision: 5, email: { ...integrations.email, source: 'none' } } }));

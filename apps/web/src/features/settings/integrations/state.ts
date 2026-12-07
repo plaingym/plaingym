@@ -24,10 +24,12 @@ export interface Refused { status: number; reason: string | null; moved: boolean
 export interface ChangeResult<T> extends Refused { result: T | null }
 /**
  * The text for a refusal no section names in its own words: a conflict says whether the latest settings are shown, and a
- * change the install's operator manages names email and SMS only while payments stay the gym's own.
+ * change the install's operator manages names email and SMS only while payments stay the gym's own, and no service when
+ * the integrations couldn't be read again.
  */
 export const refusedText = (reply: { status: number; moved: boolean; reason?: string | null; paymentsEditable?: boolean }) =>
-  text(reply.reason === 'operator_managed' ? (reply.paymentsEditable ? 'operatorManagedMessaging' : 'operatorManaged')
+  text(reply.reason === 'operator_managed'
+    ? (reply.paymentsEditable === undefined ? 'operatorManagedUnread' : reply.paymentsEditable ? 'operatorManagedMessaging' : 'operatorManaged')
     : reply.status === 409 ? (reply.moved ? 'conflict' : 'conflictKept') : 'error');
 /** The text for a change that threw: one that timed out may still have gone through. */
 export const failedText = (error: unknown) => text(error instanceof SaveTimeoutError ? 'timeout' : 'error');

@@ -212,9 +212,91 @@ describe('rank management', () => {
     fireEvent.change(screen.getByLabelText('Sub-rank'), { target: { value: '1' } });
     fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Coach reviewed' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
     await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId, rankSystemId: system.id, subRank: 1, notes: 'Coach reviewed' })));
   });
+});
+
+describe('a member who holds a rank from another program on the system', () => {
+  const white: Rank = { ...rank, id: id(20), name: 'White', position: 0 };
+  const blue: Rank = { ...rank, id: id(21), name: 'Blue', position: 1, subRanks: [{ id: 'one', name: 'Stripe 1' }, { id: 'two', name: 'Stripe 2' }] };
+  const other: Program = { ...program, id: id(22), name: 'Fundamentals' };
+  const held: Promotion = { id: id(23), gymId, memberId, programId: other.id, rankId: blue.id, rankSystemId: system.id,
+    subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, createdAt };
+  const warning = 'The member already holds this rank or a higher one. Record it only to correct or add to their history.';
+  const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
+  const button = () => screen.getByRole('button', { name: 'Record promotion' }) as HTMLButtonElement;
+  async function open() {
+    const client = makeClient();
+    client.programs.mockResolvedValue([program, other]); client.ranks.mockResolvedValue([white, blue]);
+    client.history.mockResolvedValue([held]);
+    // Nothing is offered below the held rank; blue offers the stripe after the latest one.
+    let stripe = 1;
+    client.eligibility.mockImplementation(async (...args: unknown[]) => args[1] === blue.id ? [{ ...eligibility[0]!, subRank: stripe }] : []);
+    client.call = vi.fn(async () => {
+      client.history.mockResolvedValue([{ ...held, id: id(24), programId: program.id, subRank: stripe }, held]);
+      stripe += 1;
+      return { data: {} };
+    }) as unknown as RanksClient['call'];
+    const { cache } = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    await screen.findByLabelText('Target rank');
+    return { client, cache };
+  }
+  it('drops a chosen sub-rank when its rank is gone on the next read', async () => {
+    const { client, cache } = await open();
+    fireEvent.change(select('Sub-rank'), { target: { value: '1' } });
+    const plain: Rank = { ...white, id: id(25), name: 'Yellow', subRanks: [] };
+    client.ranks.mockResolvedValue([plain, blue]);
+    await cache.invalidateQueries();
+    await waitFor(() => expect(select('Target rank').value).toBe(plain.id));
+    await waitFor(() => expect(button().disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    fireEvent.click(button());
+    await screen.findByText('Saved.');
+    expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ rankId: plain.id, subRank: 0 }));
+  });
+  it('says a rank below the held one is already passed, and still lets staff record it', async () => {
+    await open();
+    expect(select('Target rank').value).toBe(white.id);
+    expect(screen.getByText(warning)).toBeDefined();
+    await waitFor(() => expect(button().disabled).toBe(false));
+  });
+  it('starts at the offered sub-rank, records it and moves on to the next one', async () => {
+    const { client } = await open();
+    fireEvent.change(select('Target rank'), { target: { value: blue.id } });
+    await waitFor(() => expect(select('Sub-rank').value).toBe('1'));
+    expect(screen.queryByText(warning)).toBeNull();
+    // The base rank is the one held.
+    fireEvent.change(select('Sub-rank'), { target: { value: '0' } });
+    expect(screen.getByText(warning)).toBeDefined();
+    fireEvent.change(select('Sub-rank'), { target: { value: '1' } });
+    const date = screen.getByLabelText('Promotion date and time') as HTMLInputElement;
+    fireEvent.change(date, { target: { value: '2026-10-22T12:00' } });
+    fireEvent.click(button());
+    await screen.findByText('Saved.');
+    expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ rankId: blue.id, subRank: 1 }));
+    await waitFor(() => expect(select('Sub-rank').value).toBe('2'));
+    expect(date.value).toBe('');
+  });
+});
+
+it('leaves a rank system without ranks out of the promotion forms', async () => {
+  const empty: RankSystem = { ...system, id: id(30), name: 'Youth' };
+  const youth: Program = { ...program, id: id(31), name: 'Youth class', rankSystemId: empty.id };
+  const client = makeClient();
+  client.systems.mockResolvedValue([empty, system]); client.programs.mockResolvedValue([youth, program]);
+  client.ranks.mockImplementation(async (...args: unknown[]) => args[0] === system.id ? [rank] : []);
+  const tab = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+  await screen.findByLabelText('Target rank');
+  expect(screen.queryByRole('option', { name: 'Youth class' })).toBeNull();
+  expect(screen.getByRole('option', { name: 'Adults' })).toBeDefined();
+  tab.unmount();
+  start(<RanksWorkspace gymId={gymId} configure={false} promote client={client}/>);
+  await screen.findByText('No ranks in this rank system');
+  expect(screen.queryByRole('heading', { name: 'Ready for promotion' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Rank system'), { target: { value: system.id } });
+  expect(await screen.findByRole('heading', { name: 'Ready for promotion' })).toBeDefined();
 });
 
 describe('a gym without ranks', () => {
@@ -244,7 +326,7 @@ describe('a gym without ranks', () => {
   it.each([true, false])('shows one note on a member profile in place of an empty history and form (may promote: %s)', async promote => {
     const client = ranklessClient(); start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote={promote} client={client}/>);
     await screen.findByText('No programs with ranks');
-    expect(screen.getByText('Ranks are optional. Promotions can be recorded in a program once it is active and uses a rank system.')).toBeDefined();
+    expect(screen.getByText('Ranks are optional. Promotions can be recorded in a program once it is active and uses a rank system that has ranks.')).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Promotion history' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record promotion' })).toBeNull();
     expect(client.eligibility).not.toHaveBeenCalled();

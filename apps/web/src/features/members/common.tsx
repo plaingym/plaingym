@@ -18,7 +18,7 @@ export function ErrorMessage({ error }: { error: unknown }) {
   const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked' : error.status === 409 ? 'conflict' : 'failed';
   return error ? <Alert variant="error" focusOnReveal role="alert">{text(key)}</Alert> : null;
 }
-/** Where the profile checks, after a save's reread, whether the member's own reads worked; a screen outside it needs no notice. */
+/** Where the member list and profile check, after a save's reread, whether their reads worked; a screen outside them needs no notice. */
 export const MemberReadNotice = createContext<(() => void) | null>(null);
 export function useMemberSave() {
   const client = useQueryClient(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false), report = useContext(MemberReadNotice);

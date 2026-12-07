@@ -21,6 +21,7 @@
   "sandbox": "Este ambiente de teste usa os serviços de e-mail, SMS e pagamento da demonstração. As credenciais das integrações não podem ser alteradas aqui. Você pode mudar o limite diário de SMS.",
   "operatorManaged": "Quem administra esta instalação cuida de e-mail, SMS e pagamentos, então essas credenciais não podem ser alteradas aqui. Peça a essa pessoa se alguma precisar mudar. Você pode mudar o limite diário de SMS.",
   "operatorManagedMessaging": "Quem administra esta instalação cuida de e-mail e SMS, então essas credenciais não podem ser alteradas aqui. Peça a essa pessoa se alguma precisar mudar. Você pode mudar o limite diário de SMS e gerenciar sua própria conta Stripe abaixo.",
+  "operatorManagedUnread": "Quem administra esta instalação passou a cuidar disso, então sua alteração não foi salva. Peça a essa pessoa se precisar mudar e recarregue para ver o que ainda pode ser alterado aqui.",
   "sms.title": "SMS",
   "sms.notConfigured": "Nenhum provedor de SMS está conectado.",
   "sms.configured": "Conta Twilio {account}, enviando de {sender}.",

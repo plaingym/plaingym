@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { canStaff } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { formatCount } from '../../lib/count.js';
 import { t } from '../../lib/i18n.js';
+import { ApiError } from '../../lib/api.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Pager } from '../../components/ui/pager.js';
@@ -19,11 +20,13 @@ import { CheckboxField, Select } from '../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
 import { TableContainer } from '../../components/ui/table.js';
 import { memberRequest } from './api.js';
-import { ErrorMessage, Field, StatusBadge, text, useMemberSave } from './common.js';
+import { ErrorMessage, Field, MemberReadNotice, StatusBadge, text, useMemberSave } from './common.js';
 import { HouseholdForm, HouseholdsManager } from './households.js';
 import { MemberForm } from './member-form.js';
 
 const pageSize = 50;
+/** The reads that show saved records on this screen, by the part of their query key after the gym. */
+const listReads = ['roster', 'tags', 'household-manager', 'household', 'billing'];
 export function MembersPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <Page><LoadingState label={text('loading')}/></Page>;
@@ -40,10 +43,19 @@ function Roster({ gymId, manage, pricing }: { gymId: string; manage: boolean; pr
   const tags = useQuery({ queryKey: ['members', gymId, 'tags'], queryFn: ({ signal }) => memberRequest(c.memberTagListResponseSchema, '/api/member-tags?limit=100', 'GET', undefined, signal) });
   const filtered = !!(search || status || tagId), total = roster.data?.pagination.total ?? 0, rows = roster.data?.data ?? [];
   const clear = () => { setSearch(''); setStatus(''); setTag(''); setOffset(0); };
-  return <Page>
+  // Set when a read after a save failed: the screen shows the records from before it. It clears when those reads work again.
+  const cache = useQueryClient(), [unread, setUnread] = useState(false);
+  // A 404 is a record that is gone, such as the household the save just deleted.
+  const readFailed = () => cache.getQueryCache().findAll({ queryKey: ['members', gymId], type: 'active' }).some((query) => listReads.includes(String(query.queryKey[2]))
+    && query.state.status === 'error' && !(query.state.error instanceof ApiError && query.state.error.status === 404));
+  const failing = useSyncExternalStore(useCallback((changed: () => void) => cache.getQueryCache().subscribe(notifyManager.batchCalls(changed)), [cache]), readFailed);
+  useEffect(() => { if (!failing) setUnread(false); }, [failing]);
+  const reread = async () => { await cache.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };
+  return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
     <PageHeader title={text('title')} actions={manage && <Button onClick={() => { setCreated(undefined); setCreating(true); }}>{text('addMember')}</Button>}/>
     {created && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{text('created')}{' '}
       <Link to="/admin/members/$memberId" params={{ memberId: created.id }} className="font-medium underline underline-offset-4">{created.firstName} {created.lastName}</Link></p>}
+    {unread && <ErrorState title={text('savedUnreadList')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
     <div role="search" className="grid gap-3 sm:grid-cols-3" aria-label={text('filters')}>
       <Field name="search" type="search" value={search} onChange={(value) => { setSearch(value); setOffset(0); }}/>
       <Label className="grid gap-2">{text('status')}<Select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
@@ -80,7 +92,7 @@ function Roster({ gymId, manage, pricing }: { gymId: string; manage: boolean; pr
     {creating && <Dialog title={text('addMember')} closeLabel={text('closeDialog')} onClose={() => setCreating(false)}>
       <AddMember gymId={gymId} onCreated={(member) => { setCreating(false); setCreated(member); }}/>
     </Dialog>}
-  </Page>;
+  </Page></MemberReadNotice.Provider>;
 }
 /** Choose or create the household first, then the member's details. */
 function AddMember({ gymId, onCreated }: { gymId: string; onCreated: (member: c.Member) => void }) {

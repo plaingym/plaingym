@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { canStaff, type StaffRole } from '@plaingym/shared';
+import { canStaff, languagePacks, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
@@ -102,7 +102,9 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
 function MemberLanguage({ language, fallback }: { language: string | null; fallback: string | null }) {
   const { gymLanguage } = useGymLanguage();
   return <div className="min-w-0"><dt className="text-sm text-muted-foreground">{t('shell/language:label')}</dt>
-    <dd>{language ? <span lang={language}>{languageName(language)}</span> : defaultLanguageLabel(gymLanguage, fallback)}</dd></div>;
+    {/* A tag no pack has is shown as it is stored, with no `lang`: it need not name a language a browser knows. */}
+    <dd>{language ? <span lang={languagePacks.some((pack) => pack.tag === language) ? language : undefined}>{languageName(language)}</span>
+      : defaultLanguageLabel(gymLanguage, fallback)}</dd></div>;
 }
 function Photo({ member, manage }: { member: c.Member; manage: boolean }) {
   const state = useMemberSave();

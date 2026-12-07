@@ -27,7 +27,8 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
     return { programs, systems, ranks };
   } });
   const history = useQuery({ queryKey: [...key, 'history', memberId], queryFn: () => client.history(memberId) });
-  const programs = catalog.data?.programs.filter((program) => program.rankSystemId && program.active) ?? [];
+  // A program whose rank system has no ranks yet has nothing to promote to.
+  const programs = catalog.data?.programs.filter((program) => program.active && catalog.data.ranks.some((rank) => rank.rankSystemId === program.rankSystemId)) ?? [];
   const programId = programs.some((program) => program.id === programChoice) ? programChoice : programs[0]?.id ?? '';
   const program = programs.find((item) => item.id === programId);
   const ranks = catalog.data?.ranks.filter((rank) => rank.rankSystemId === program?.rankSystemId) ?? [];
@@ -35,12 +36,22 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const rank = ranks.find((item) => item.id === rankId);
   const progress = useQuery({ queryKey: [...key, 'profile-eligibility', memberId, programId, rankId], enabled: promote && !!programId && !!rankId,
     queryFn: async () => (await client.eligibility(programId, rankId, false)).find((item) => item.memberId === memberId) ?? null });
+  // The sub-rank follows the answer until staff choose one, and a choice holds only for the rank it was made on.
+  const [subChoice, setSubChoice] = useState<{ rankId: string; subRank: number } | null>(null);
+  const subRank = subChoice?.rankId === rankId ? subChoice.subRank : progress.data?.subRank ?? 0;
+  // A program's current rank is its latest promotion (the history comes latest first), and it counts on the whole rank system.
+  const onSystem = history.data?.filter((entry) => ranks.some((item) => item.id === entry.rankId)) ?? [];
+  const held = !!rank && onSystem.some((entry, index) => onSystem.findIndex((other) => other.programId === entry.programId) === index
+    && (ranks.find((item) => item.id === entry.rankId)!.position > rank.position || (entry.rankId === rank.id && entry.subRank >= subRank)));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!program?.rankSystemId || !rank) return;
-    const form = new FormData(event.currentTarget); setBusy(true); setMessage('');
+    const element = event.currentTarget, form = new FormData(element); setBusy(true); setMessage('');
     try {
       await client.call('promote', { memberId, programId, rankId, rankSystemId: program.rankSystemId,
-        subRank: Number(form.get('subRank')), promotedAt: new Date(String(form.get('promotedAt'))).toISOString(), notes: String(form.get('notes') ?? '').trim() || null });
+        subRank, promotedAt: new Date(String(form.get('promotedAt'))).toISOString(), notes: String(form.get('notes') ?? '').trim() || null });
+      // The sub-rank moves on to the next step, so the emptied date keeps a second press from recording that one too.
+      for (const name of ['promotedAt', 'notes']) (element.elements.namedItem(name) as HTMLInputElement).value = '';
+      setSubChoice(null);
       await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved'));
     } catch (error) { setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error')); }
     finally { setBusy(false); }
@@ -48,7 +59,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const retry = () => void cache.invalidateQueries({ queryKey: key });
   if (history.isPending || catalog.isPending) return <LoadingState label={text('loading')}/>;
   if (!history.data || !catalog.data) return <ErrorState message={text('loadFailed')} onRetry={retry}/>;
-  // A promotion needs an active program with a rank system; a gym may run without any.
+  // A promotion needs an active program with ranks; a gym may run without any.
   const noRankedPrograms = <EmptyState title={text('noRankedProgramsTitle')} description={text('noRankedPrograms')}/>;
   if (!programs.length && !history.data.length) return noRankedPrograms;
   return <section className="grid items-start gap-6 lg:grid-cols-2">
@@ -69,23 +80,25 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
       <h3 className="text-lg font-semibold">{text('promote')}</h3><p className="text-sm text-muted-foreground">{text('manualHelp')}</p>
       {message && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); }}>
+        <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); setSubChoice(null); }}>
           {programs.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => setRank(event.target.value)}>
-            {!ranks.length && <option value="">{text('noRanks')}</option>}{ranks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => { setRank(event.target.value); setSubChoice(null); }}>
+            {ranks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select></Field>
-          <Field label={text('subRank')}><Select key={rankId} name="subRank" defaultValue="0">
+          <Field label={text('subRank')}><Select value={subRank} onChange={(event) => setSubChoice({ rankId, subRank: Number(event.target.value) })}>
             <option value="0">{text('baseRank')}</option>{rank?.subRanks.map((item, index) => <option key={item.id} value={index + 1}>{item.name}</option>)}
           </Select></Field>
         </div>
+        {held && <p className="rounded-md border border-border bg-muted p-3 text-sm">{text('alreadyHeld')}</p>}
         {progress.isFetching && <LoadingState label={text('loading')}/>}{progress.isError && <ErrorState message={text('loadFailed')} onRetry={retry}/>}
         {progress.data && <div className="space-y-2"><Badge tone={progress.data.eligible ? 'success' : 'muted'}>{text(progress.data.eligible ? 'eligible' : 'notEligible')}</Badge>
           <Criteria criteria={progress.data.criteria}/></div>}
         <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required/></Field>
         <Field label={text('notes')}><Input name="notes"/></Field>
-        <Button type="submit" className="w-full sm:w-auto" disabled={!programId || !rankId}>{text('promote')}</Button>
+        {/* Until the first answer the sub-rank isn't known yet. */}
+        <Button type="submit" className="w-full sm:w-auto" disabled={!programId || !rankId || progress.isLoading}>{text('promote')}</Button>
       </fieldset>
     </form> : message && <p role="status">{message}</p>}
   </section>;

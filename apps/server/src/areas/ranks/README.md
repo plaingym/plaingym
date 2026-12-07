@@ -73,7 +73,13 @@ belt in one program is a blue belt in another on the same system and is never of
 a lower rank there. The criteria count from when that highest rank was given. Stored
 promotions stay per program, and the history lists them as recorded. Eligibility, the
 dashboard and `memberProgress` apply this. The promotion check compares only with the
-program's own history, so staff can still record any rank there that it allows.
+program's own history, so staff can still record any rank there that it allows,
+including one below or equal to a rank held in another program on the system, for
+corrections and old history. Those reads go by the highest, so a lower one changes no
+one's current rank. An equal one wins the tie in its own program, so the criteria there
+count from its date, whether that is later or earlier than the other's. The member's
+Ranks tab says when the chosen rank and sub-rank, or a higher one, is already held, and
+starts the sub-rank at the one eligibility offers.
 
 `memberProgress` applies the ordering to one member's history, supplied by the caller
 from its own scope. It returns each program's current rank, the next step and the

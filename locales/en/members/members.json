@@ -33,7 +33,7 @@
   "manageHouseholds": "Manage households", "deleteHousehold": "Delete unused household", "deleteHouseholdWarning": "Only unused households can be deleted. Households with members, invoices or other records are retained.",
   "confirmDelete": "Delete this unused household", "confirmDeleteTag": "Remove this tag from every member and delete it", "deleteTag": "Delete tag",
   "loadFailed": "These details couldn't be loaded. Check your connection and try again.",
-  "savedUnread": "Saved, but this member couldn't be loaded again", "savedUnreadHelp": "Some details may not show this change yet. Try again to load the latest.", "created": "Member created:", "filters": "Filter members",
+  "savedUnread": "Saved, but this member couldn't be loaded again", "savedUnreadList": "Saved, but this page couldn't be loaded again","savedUnreadHelp": "Some details may not show this change yet. Try again to load the latest.", "created": "Member created:", "filters": "Filter members",
   "noMembers": "No members yet", "noMembersHelp": "Add your first member, or import a CSV from Import and export.", "noMembersReadOnly": "Members appear here once staff add or import them.",
   "emptyHelp": "Every search word must match a first name, last name or email. Try a different name, status or tag.", "clearFilters": "Clear filters",
   "showing_one": "{from}–{to} of {total} member", "showing_other": "{from}–{to} of {total} members",
