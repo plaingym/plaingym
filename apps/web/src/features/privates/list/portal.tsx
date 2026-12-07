@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   portalPrivatesListContracts, privateCancelDecision, type HouseholdPrivateBooking as PrivateBooking, type PortalPrivateCancelOutcome,
@@ -15,7 +15,7 @@ import { Page, PageHeader, PageSection } from '../../../components/ui/page.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { Badge } from '../../../components/ui/table.js';
 import { usePortalScope, type PortalScope } from '../../portal/household/api.js';
-import { PortalRecovery } from '../../portal/household/recovery.js';
+import { focusLost, PortalRecovery, PortalUnread } from '../../portal/household/recovery.js';
 import { creditExpiredAt, listCap } from './api.js';
 import { text } from './text.js';
 
@@ -81,6 +81,16 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
   const [cancelling, setCancelling] = useState<PrivateBooking | null>(null), [notice, setNotice] = useState('');
   const noticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
+  const upcomingTitle = useRef<HTMLSpanElement>(null), asked = useRef(false);
+  // A dialog closed over a list that couldn't be read again has no Cancel button left to give the focus back to.
+  useEffect(() => {
+    if (!cancelling && asked.current && focusLost()) upcomingTitle.current?.focus();
+    asked.current = !!cancelling;
+  }, [cancelling]);
+  // A read that failed over a held list keeps it on screen, but nothing is cancelled from it until a read works.
+  const unread = list.isError;
+  const unreadNotice = unread && <PortalUnread title={text('listUnread')} message={text('listUnreadHelp')} retryLabel={text('retry')} onRetry={() => void list.refetch()}
+    after={() => document.querySelector<HTMLElement>('dialog button[type="submit"]') ?? upcomingTitle.current} />;
   if (!list.data) return list.isPending || scope.settling ? <LoadingState />
     : <ErrorState message={text('loadError')} retryLabel={text('retry')} onRetry={() => void list.refetch()} />;
   const at = now(), { rows, more } = list.data, members = new Set(rows.map(row => row.memberId)).size;
@@ -99,7 +109,7 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
     {booking.status === 'cancelled' && booking.cancelReturned !== null && <p className="text-sm text-muted-foreground">{outcomeText('recorded', booking)}</p>}
     {booking.status === 'confirmed' && Date.parse(booking.startsAt) > at.getTime() && (mayCancel(booking, at)
       ? <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Button variant="outline" aria-label={text('cancelNamed', { name: booking.memberFirstName })} onClick={() => { setNotice(''); setCancelling(booking); }}>{text('cancel')}</Button>
+        {!unread && <Button variant="outline" aria-label={text('cancelNamed', { name: booking.memberFirstName })} onClick={() => { setNotice(''); setCancelling(booking); }}>{text('cancel')}</Button>}
         <span className="text-sm text-muted-foreground">{text('cutoff', { when: instantLabel(booking.cutoffAt, timezone) })}</span></div>
       : <p className="text-sm text-muted-foreground">{text('portalCutoffPassed')}</p>)}
   </li>;
@@ -107,7 +117,8 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
     <PageHeader title={text('portalTitle')} description={text('portalHelp')} actions={(bootstrap.data?.gym.enabledModules ?? []).includes('privates')
       && <Button asChild className="w-full sm:w-auto"><a href="/portal/privates/book">{t('privates/portal:bookLink')}</a></Button>} />
     {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="text-sm">{notice}</p>}
-    <PageSection title={text('upcoming')}>
+    {!cancelling && unreadNotice}
+    <PageSection title={<span ref={upcomingTitle} tabIndex={-1}>{text('upcoming')}</span>}>
       {upcoming.length ? <ul className="space-y-3">{upcoming.map(card)}</ul> : <EmptyState title={text('noUpcoming')} />}
     </PageSection>
     <PageSection title={text('past')}>
@@ -115,7 +126,7 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
       {more && <Alert variant="warning">{text('portalMoreNotShown')}</Alert>}
     </PageSection>
     {cancelling && <PortalCancelDialog booking={cancelling} timezone={timezone} now={now} onClose={() => setCancelling(null)}
-      cancel={() => client.cancel(scope, cancelling.id)}
+      unreadNotice={unreadNotice} cancel={() => client.cancel(scope, cancelling.id)}
       onDone={result => {
         const outcome = outcomeText(result.outcome, result.booking);
         setCancelling(null); setNotice(outcome === null ? text('portalCancelledOnly') : text('portalCancelled', { outcome }));
@@ -125,12 +136,14 @@ export function PortalPrivatesPage({ client = portalPrivatesClient, now = () => 
 }
 
 function KeepOpen({ busy }: { busy: boolean }) { useDialogOperation(busy); return null; }
-function PortalCancelDialog({ booking, timezone, now, cancel, onClose, onDone }: {
-  booking: PrivateBooking; timezone: string; now(): Date; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
+function PortalCancelDialog({ booking, timezone, now, unreadNotice, cancel, onClose, onDone }: {
+  booking: PrivateBooking; timezone: string; now(): Date; unreadNotice: ReactNode; cancel(): Promise<CancelAnswer['data']>; onClose(): void; onDone(result: CancelAnswer['data']): void;
 }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  // A cancellation already sent keeps its button and status; the notice waits for its answer.
+  const held = !!unreadNotice && !saving;
   async function submit() {
-    if (saving) return;
+    if (saving || held) return;
     setSaving(true); setError('');
     try { onDone(await cancel()); }
     catch (failure) {
@@ -144,9 +157,10 @@ function PortalCancelDialog({ booking, timezone, now, cancel, onClose, onDone }:
     <KeepOpen busy={saving} />
     <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
+      {held && unreadNotice}
       <p className="text-sm">{text(previewKey(booking, now()))}</p>
       <DialogActions>
-        <Button type="submit" variant="destructive" disabled={saving}>{saving ? text('cancelling') : text('confirmCancel')}</Button>
+        {!held && <Button type="submit" variant="destructive" disabled={saving}>{saving ? text('cancelling') : text('confirmCancel')}</Button>}
         <DialogCancel variant="outline" disabled={saving}>{text('keep')}</DialogCancel>
       </DialogActions>
     </form>

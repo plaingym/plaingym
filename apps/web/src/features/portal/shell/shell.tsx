@@ -391,11 +391,9 @@ function AuthenticatedPortal() {
   }
   const switcher = households.data.households.length > 1
     ? <HouseholdSwitcher households={households.data.households} current={current} onChoose={id => { if (id !== current) { clearSignOutError(); choose.mutate(id); } }} disabled={choose.isPending || signOut.isPending} /> : undefined;
-  const notices = <>
-    {context.isError && !households.isFetching && <ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); void households.refetch(); void context.refetch(); }} />}
-    <PortalRecoveryNotice />
-  </>;
-  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={notices} failure={signOutError} account onElementsChange={refocus}
+  // A context read that fails from here on keeps what it held, without a word: the shell's load error is only for having
+  // nothing to show (above), and a page whose own reads fail says so itself.
+  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={<PortalRecoveryNotice />} failure={signOutError} account onElementsChange={refocus}
     language={<PortalLanguageChoice memberId={context.data.memberId} />}>
     {choose.isError && <Alert variant="error">{text('chooseFailed')}</Alert>}<Outlet key={current} />
   </PortalLayout>;

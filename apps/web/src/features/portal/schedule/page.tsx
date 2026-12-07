@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { dateFormatter } from '../../../lib/instant.js';
 import { formatCount } from '../../../lib/count.js';
-import { PortalRecovery } from '../household/recovery.js';
+import { PortalRecovery, PortalUnread } from '../household/recovery.js';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type Query } from '@tanstack/react-query';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import type { MemberBooking, PortalContext, PortalScheduleMember, PortalScheduleSession } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
@@ -46,6 +46,9 @@ function status(booking: MemberBooking) {
   return booking.status === 'waitlisted' ? text(booking.queueRank === null ? 'waitlistedUnknown' : 'waitlisted', { rank: booking.queueRank === null ? '' : formatCount(booking.queueRank) }) : text('booked');
 }
 
+/** A refusal with no message of its own for the member. */
+const generalConflict = (error: unknown) => error instanceof ApiError && error.status === 409;
+
 function weekDays(start: string, sessions: readonly PortalScheduleSession[], timezone: string) {
   const days = Array.from({ length: 7 }, (_, day) => ({ date: addDays(start, day), items: [] as PortalScheduleSession[] }));
   const byDate = new Map(days.map(({ date, items }) => [date, items]));
@@ -53,6 +56,13 @@ function weekDays(start: string, sessions: readonly PortalScheduleSession[], tim
   for (const { items } of days) items.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
   return days;
 }
+
+/**
+ * For a cached week the person booked or cancelled in, how often it had been read when the server answered. It goes with
+ * the cache entry, so leaving the page and coming back doesn't forget that the week hasn't been read since.
+ */
+const readsAtChange = new WeakMap<Query, number>();
+const unreadSinceChange = (week: Query | undefined) => !!week && readsAtChange.get(week) === week.state.dataUpdateCount;
 
 /** Keeps the class dialog open while a booking or cancellation request is running, so its result lands in the class that asked. */
 function KeepOpen({ busy }: { busy: boolean }) {
@@ -132,15 +142,28 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
     };
   }, [schedule.data, now, tick, range.from, weekEnd]);
   const change = useMutation({
-    mutationFn: async (input: { action: 'book' | 'cancel'; session: PortalScheduleSession; booking?: MemberBooking; context: PortalContext; member: PortalScheduleMember }) =>
+    mutationFn: async (input: { action: 'book' | 'cancel'; session: PortalScheduleSession; booking?: MemberBooking; context: PortalContext; member: PortalScheduleMember; week: string }) =>
       scope.run(() => input.action === 'book' ? client.book(input.context, input.member.id, input.session.id, scope.key[4]!) : client.cancel(input.context, input.member.id, input.booking!.id, scope.key[4]!)),
     onMutate: () => setMessage(undefined),
     onSuccess: (row, input) => setMessage({ tone: 'success', text: row.status === 'cancelled' ? text('cancelledSaved', { name: input.member.name })
       : row.status === 'waitlisted' ? text(row.queueRank === null ? 'waitlistSavedUnknown' : 'waitlistSaved', { name: input.member.name, rank: row.queueRank === null ? '' : formatCount(row.queueRank) }) : text('bookedSaved', { name: input.member.name }) }),
-    onError: (error, input) => setMessage({ tone: 'error', text: error instanceof BookingConflictError ? error.message
-      : text(error instanceof ApiError && error.status === 409 ? 'conflict' : input.action === 'book' ? 'bookFailed' : 'cancelFailed') }),
-    onSettled: () => cache.invalidateQueries({ queryKey: [...scope.key, 'schedule'] }),
+    onError: (error, input) => {
+      if (generalConflict(error)) return;
+      setMessage({ tone: 'error', text: error instanceof BookingConflictError ? error.message : text(input.action === 'book' ? 'bookFailed' : 'cancelFailed') });
+    },
+    onSettled: async (_row, error, input) => {
+      const week = cache.getQueryCache().find({ queryKey: [...scope.key, 'schedule', input.week], exact: true });
+      if (week) readsAtChange.set(week, week.state.dataUpdateCount);
+      await cache.invalidateQueries({ queryKey: [...scope.key, 'schedule'] });
+      // The general refusal says whether the schedule was refreshed, so it waits for that read.
+      if (generalConflict(error)) setMessage({ tone: 'error', text: text(unreadSinceChange(week) ? 'conflictUnread' : 'conflict') });
+    },
   });
+  // The person's own booking or cancellation was answered and the week hasn't been read since, so nothing is booked or
+  // cancelled from it until a read works. Any other read that fails keeps the held week without a word.
+  // `status` and `dataUpdatedAt` are read so the page renders again when a read works, even with an unchanged week.
+  const unread = schedule.status !== 'pending' && schedule.dataUpdatedAt > 0 && !change.isPending
+    && unreadSinceChange(cache.getQueryCache().find({ queryKey: [...scope.key, 'schedule', range.from], exact: true }));
   const dateLabel = dateFormatter('day', timezone);
   const timeLabel = dateFormatter('time', timezone);
   const whenLabel = dateFormatter('instant', timezone);
@@ -165,7 +188,15 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
   const action = session && actionFor(session);
   const busy = change.isPending && change.variables?.session.id === session?.id;
   const run = (kind: 'book' | 'cancel', booking?: MemberBooking) => session && context.data && member && !busy
-    && change.mutate({ action: kind, session, context: context.data, member, ...(booking ? { booking } : {}) });
+    && change.mutate({ action: kind, session, context: context.data, member, week: range.from, ...(booking ? { booking } : {}) });
+  const offered = !!action && (action.kind === 'book' || action.kind === 'waitlist' || action.kind === 'cancel');
+  const actionsId = `${cardPrefix}-actions`;
+  const unreadNotice = unread && <PortalUnread title={text('unread')} message={text('unreadHelp')} onRetry={() => void schedule.refetch()}
+    after={() => {
+      const actions = document.getElementById(actionsId);
+      // In the dialog, its action if there is one again, else its Close button.
+      return actions ? actions.querySelector('button') ?? actions.closest('dialog')?.querySelector('button') : document.getElementById(`${cardPrefix}-week`);
+    }} />;
   // Only a message that is new takes focus; the same message moving between the page and the dialog doesn't.
   const isNewMessage = !!message && message !== revealed;
   const result = message && <Alert variant={message.tone === 'error' ? 'error' : 'info'} focusOnReveal={isNewMessage}>{message.text}</Alert>;
@@ -187,6 +218,7 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
       <Button variant="outline" onClick={() => moveWeek(1)}>{text('nextWeek')}</Button>
     </div>
     {!session && result}
+    {!session && unreadNotice}
     {schedule.isPending || (!schedule.data && scope.settling) ? <LoadingState label={text('loading')} />
       : !schedule.data ? <div id={`${cardPrefix}-error`}><ErrorState message={text('error')} onRetry={() => void schedule.refetch()} /></div>
         : !days.some(day => day.items.length) ? <EmptyState title={text('empty')} description={text('emptyDescription')} />
@@ -209,6 +241,7 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
       <KeepOpen busy={change.isPending} />
       <div className="space-y-3">
         {result}
+        {unreadNotice}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <p className="text-sm text-muted-foreground">{timeRange(session)}</p>
           <div className="flex flex-wrap gap-2">
@@ -223,8 +256,8 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
             <span>{names.get(row.memberId) ?? text('member')}</span>
             <Badge tone={row.status === 'booked' ? 'success' : 'warning'}>{status(row)}</Badge></li>)}
         </ul>}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          {action.kind === 'book' || action.kind === 'waitlist'
+        <div id={actionsId} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          {unread && offered ? null : action.kind === 'book' || action.kind === 'waitlist'
             ? <Button disabled={busy} onClick={() => run('book')} aria-label={text(action.kind === 'book' ? 'bookNamed' : 'waitlistNamed', { name: member!.name, session: session.name })}>
               {text(action.kind === 'book' ? 'book' : 'joinWaitlist')}</Button>
             : action.kind === 'cancel'
@@ -233,7 +266,7 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
               : action.kind !== 'cancelled' && <p className="text-sm text-muted-foreground">{action.kind === 'opens' ? text('opens', { when: whenLabel.format(action.at) })
                 : action.kind === 'locked' ? text('locked') : action.kind === 'dropIn' ? text('dropInHelp')
                   : action.kind === 'closed' ? text('waitlistClosed') : text('started')}</p>}
-          {action.kind === 'cancel' && <p className="text-sm text-muted-foreground">{text('cancelUntil', { when: whenLabel.format(new Date(session.cancelBefore)) })}</p>}
+          {!unread && action.kind === 'cancel' && <p className="text-sm text-muted-foreground">{text('cancelUntil', { when: whenLabel.format(new Date(session.cancelBefore)) })}</p>}
         </div>
       </div>
     </Dialog>}

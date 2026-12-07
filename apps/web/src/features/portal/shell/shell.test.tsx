@@ -164,7 +164,11 @@ it('keeps a household draft mounted when the shell context starts a recovery tha
   await waitFor(() => expect(f.householdGates).toHaveLength(1));
   expect(phone.isConnected).toBe(true);
   f.householdGates[0]!.fail();
-  await screen.findByText(/couldn.t load your portal/);
+  await waitFor(() => expect(f.cache.getQueryState([...base, 'households'])?.status).toBe('error'));
+  await waitFor(() => expect(f.cache.getQueryState([...household(ids.first), 'shell', 'context'])?.status).toBe('error'));
+  await settled();
+  // The context is held, so the shell says nothing of its own over the draft.
+  expect(screen.queryByText(/couldn.t load your portal/)).toBeNull();
   expect(screen.getByLabelText('Phone')).toBe(phone);
   expect((phone as HTMLInputElement).value).toBe('5550199');
 });
@@ -739,25 +743,6 @@ it('holds the household switcher while a sign-out is being sent', async () => {
   expect((await screen.findByText('Signing out…')).getAttribute('role')).toBe('status');
   expect(screen.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true);
   expect(screen.getByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
-});
-it('still reports a sign-out that fails after a retry made while it was being sent', async () => {
-  const f = portal(ids.first), user = userEvent.setup();
-  let fail!: (cause: unknown) => void;
-  f.signOut.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
-  const answer = f.fetcher.getMockImplementation()!;
-  f.fetcher.mockImplementation(async (path, init) => path === '/api/portal/context' ? new Response(null, { status: 500 }) : answer(path, init));
-  await act(() => f.cache.refetchQueries({ queryKey: [...household(ids.first), 'shell', 'context'] }));
-  const retry = await screen.findByRole('button', { name: 'Try again' });
-  await user.click(screen.getByRole('button', { name: 'Account' }));
-  await user.click(screen.getByRole('button', { name: 'Sign out' }));
-  await screen.findByText('Signing out…');
-  f.fetcher.mockImplementation(answer);
-  await user.click(retry);
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
-  expect(screen.getByText('Signing out…')).toBeDefined();
-  await act(async () => fail(new TypeError('Failed to fetch')));
-  expect(await screen.findByText(signOutFailed)).toBeDefined();
 });
 it('clears a failed sign-out on a retry of the failed-load view', async () => {
   const f = portal(ids.first), user = userEvent.setup();
@@ -1345,21 +1330,22 @@ it('pads the failed-load view, which has no portal layout around it', async () =
   await screen.findByText(/couldn.t load your portal/);
   expect([...screen.getByRole('status').parentElement!.classList]).toEqual(expect.arrayContaining(['px-4', 'py-6', 'sm:px-6']));
 });
-it('clears a failed sign-out on a retry of an error inside the portal', async () => {
-  const f = portal(ids.first), user = userEvent.setup();
-  f.signOut.mockRejectedValue(new TypeError('Failed to fetch'));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+it('shows no load error of its own while a failed context read leaves the context held', async () => {
+  const f = portal(ids.first, { path: '/portal/household' });
+  await screen.findByLabelText('Phone');
   const answer = f.fetcher.getMockImplementation()!;
   f.fetcher.mockImplementation(async (path, init) => path === '/api/portal/context' ? new Response(null, { status: 500 }) : answer(path, init));
   await act(() => f.cache.refetchQueries({ queryKey: [...household(ids.first), 'shell', 'context'] }));
-  const retry = await screen.findByRole('button', { name: 'Try again' });
-  await user.click(screen.getByRole('button', { name: 'Account' }));
-  await user.click(screen.getByRole('button', { name: 'Sign out' }));
-  await screen.findByText(signOutFailed);
-  f.fetcher.mockImplementation(answer);
-  await user.click(retry);
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
-  expect(screen.queryByText(signOutFailed)).toBeNull();
+  expect(f.cache.getQueryState([...household(ids.first), 'shell', 'context'])?.status).toBe('error');
+  await settled();
+  expect(screen.queryByText(/couldn.t load your portal/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(identity()).toContain('Test User');
+  expect(screen.getByRole('combobox', { name: 'Household' })).toBeDefined();
+  // The page's own read of the context failing is told once, by the page.
+  await act(() => f.cache.refetchQueries({ queryKey: [...household(ids.first), 'context'] }));
+  expect(await screen.findAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+  expect(screen.queryByText(/couldn.t load your portal/)).toBeNull();
 });
 it('runs a write at once while offline and never sends it again once online', async () => {
   const connect = browserConnection();

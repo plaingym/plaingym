@@ -49,6 +49,32 @@ export function PortalRecovery({ moving, children }: { moving: boolean; children
   </div></DialogRecoveryContext.Provider>;
 }
 
+/** Whether nothing holds the focus: a control that went away leaves it on the page, or on the dialog it was in. */
+export function focusLost() {
+  const focused = document.activeElement;
+  return !focused || focused === document.body || focused instanceof HTMLDialogElement;
+}
+
+/**
+ * Says that what is on screen couldn't be read again, with a retry. In a dialog its retry takes the focus the action it
+ * replaces dropped; when it goes while holding the focus, `after` names what takes it.
+ */
+export function PortalUnread({ title, message, retryLabel, onRetry, after }:
+  { title: string; message: string; retryLabel?: string; onRetry(): void; after(): HTMLElement | null | undefined }) {
+  const ref = useRef<HTMLDivElement>(null), next = useRef(after);
+  next.current = after;
+  useLayoutEffect(() => {
+    const box = ref.current!;
+    if (box.closest('dialog') && focusLost()) box.querySelector('button')?.focus({ preventScroll: true });
+    return () => {
+      if (!box.contains(document.activeElement)) return;
+      // The notice is still in the page here, and what replaces it may not be yet.
+      queueMicrotask(() => { if (focusLost()) next.current()?.focus({ preventScroll: true }); });
+    };
+  }, []);
+  return <div ref={ref}><ErrorState title={title} message={message} retryLabel={retryLabel} onRetry={onRetry} /></div>;
+}
+
 /** Lives outside the household subtree so a recovered page (or the household picker) keeps the explanation. */
 export function PortalRecoveryNotice() {
   const notice = usePortalRecoveryNotice();

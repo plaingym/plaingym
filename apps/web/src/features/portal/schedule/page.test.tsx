@@ -356,6 +356,84 @@ describe('portal schedule page', () => {
       expect(scrolled).not.toHaveBeenCalled();
     } finally { Element.prototype.scrollIntoView = original; }
   });
+  const unreadTitle = "The schedule couldn't be loaded again";
+  const booked = { ...session, placesLeft: 3, bookings: [{ ...booking, memberId: parent }] };
+  const bookName = { name: 'Book Fundamentals for Pat Parent' };
+  it('hides the action after a saved booking whose reread fails, until a read works', async () => {
+    client.book.mockResolvedValue({ ...booking, memberId: parent });
+    const user = userEvent.setup(); page();
+    const dialog = await openClass(user);
+    client.schedule.mockRejectedValueOnce(new Error('Offline'));
+    await user.click(dialog.getByRole('button', bookName));
+    expect((await dialog.findByRole('alert')).textContent).toContain(unreadTitle);
+    const saved = dialog.getByText('Pat Parent is booked.');
+    expect(saved.compareDocumentPosition(dialog.getByRole('alert')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dialog.queryByRole('button', bookName)).toBeNull();
+    const retry = dialog.getByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    // A retry that fails too changes nothing.
+    client.schedule.mockRejectedValueOnce(new Error('Offline'));
+    await user.click(retry);
+    await waitFor(() => expect(client.schedule).toHaveBeenCalledTimes(3));
+    expect(dialog.getByText(unreadTitle)).toBeDefined();
+    expect(dialog.queryByRole('button', bookName)).toBeNull();
+    client.schedule.mockResolvedValue(answer([booked]));
+    await user.click(dialog.getByRole('button', { name: 'Try again' }));
+    const cancel = await dialog.findByRole('button', { name: 'Cancel booking: Fundamentals for Pat Parent' });
+    expect(dialog.queryByText(unreadTitle)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    expect(client.book).toHaveBeenCalledTimes(1);
+  });
+  it('does not say the schedule was refreshed after a refusal whose reread fails', async () => {
+    client.book.mockRejectedValueOnce(new ApiError(409, 'request_failed'));
+    const user = userEvent.setup();
+    const { cache } = page();
+    const dialog = await openClass(user);
+    client.schedule.mockRejectedValueOnce(new Error('Offline'));
+    await user.click(dialog.getByRole('button', bookName));
+    const refusal = (await dialog.findByText(/This change isn't available any more/)).closest<HTMLElement>('[role="alert"]')!;
+    await dialog.findByText(unreadTitle);
+    expect(refusal.textContent).not.toContain('refreshed');
+    expect(dialog.queryByRole('button', bookName)).toBeNull();
+    // The refusal keeps the focus it took; the notice comes after it.
+    expect(document.activeElement).toBe(refusal);
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(unreadTitle)).toBeDefined();
+    client.schedule.mockResolvedValue(answer([session]));
+    // The same week read in the same instant as before still clears the notice.
+    const frozen = vi.spyOn(Date, 'now').mockReturnValue(cache.getQueryCache().findAll().find(query => query.queryKey.includes('schedule'))!.state.dataUpdatedAt);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
+    frozen.mockRestore();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(/^Week of /)));
+    expect(screen.getByText(/This change isn't available any more/).textContent).not.toContain('refreshed');
+    expect((await openClass(user)).getByRole('button', bookName)).toBeDefined();
+  });
+  it('says the schedule was refreshed after a refusal whose reread works', async () => {
+    client.book.mockRejectedValueOnce(new ApiError(409, 'request_failed'));
+    const user = userEvent.setup(); page();
+    const dialog = await openClass(user);
+    await user.click(dialog.getByRole('button', bookName));
+    expect(await dialog.findByText(/The schedule has been refreshed\./)).toBeDefined();
+    expect(dialog.queryByText(unreadTitle)).toBeNull();
+    expect(dialog.getByRole('button', bookName)).toBeDefined();
+  });
+  it('still says the week is unread after the page is left and opened again', async () => {
+    const user = userEvent.setup();
+    const { cache, rerender } = page();
+    const dialog = await openClass(user);
+    client.schedule.mockRejectedValue(new Error('Offline'));
+    await user.click(dialog.getByRole('button', bookName));
+    await dialog.findByText(unreadTitle);
+    rerender(<QueryClientProvider client={cache}><p>Elsewhere</p></QueryClientProvider>);
+    rerender(<QueryClientProvider client={cache}><PortalSchedulePage client={client as unknown as PortalClient} now={() => now} /></QueryClientProvider>);
+    await screen.findByText(unreadTitle);
+    expect((await openClass(user)).queryByRole('button', bookName)).toBeNull();
+    client.schedule.mockResolvedValue(answer([booked]));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
+  });
   it('shows the load error and its retry when the first read of the week fails', async () => {
     client.schedule.mockRejectedValueOnce(new Error('Offline'));
     const user = userEvent.setup();

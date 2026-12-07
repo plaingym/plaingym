@@ -22,7 +22,11 @@ refreshes on window focus or when the page becomes visible again.
 The schedule is read again after every booking or cancellation. A coded refusal
 from the booking service shows the service's message, any other conflict shows a
 general one, and any other failure says the booking or cancellation could not be
-confirmed. Household members' places appear with their names. Class and member
+confirmed. The general conflict message waits for that read and says the schedule
+was refreshed only if it was. Until the week has been read since a booking or
+cancellation, the page and the class dialog say it couldn't be loaded again, with
+**Try again**, and no class of that week offers Book, Join the waitlist, Cancel or
+Leave the waitlist. Household members' places appear with their names. Class and member
 names wrap, even with no break opportunity, rather than truncating or widening the page at 360 px.
 
 The check-in page renders the member's code as a QR image in the browser, shows a
@@ -36,7 +40,9 @@ under them.
 
 A read that fails while a page already holds its answer keeps it on screen: the
 week and an open class, the check-in code, and progress and attendance. The load
-error and its retry show only while there is nothing to show. On the check-in
+error and its retry show only while there is nothing to show; apart from the read
+after the person's own booking or cancellation (above), a week held over a failed
+read says nothing. On the check-in
 page a code held over such a failure isn't replaced until the confirmation's
 **Try again** reads it; after a replacement or creation of the member's own fails
 and the code can't be read again, the held code may be out of date, so the load

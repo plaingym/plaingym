@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { HouseholdPrivateBooking as PrivateBooking } from '@plaingym/shared/contracts';
@@ -32,8 +32,10 @@ function mount(rows: PrivateBooking[], more = false) {
   };
   const cache = portalTestCache('gym', 'user', 'household', { defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={cache}><PortalPrivatesPage client={client as unknown as PortalPrivatesClient} now={() => now} /></QueryClientProvider>);
-  return client;
+  return { ...client, cache, reread: () => act(() => cache.invalidateQueries({ predicate: query => query.queryKey.includes('privates') })) };
 }
+const unreadTitle = 'The list couldn\'t be loaded again';
+const cancelNamed = { name: 'Cancel the lesson for Robin' };
 const card = (name: string) => screen.getByText(new RegExp(name + ' with')).closest('li') as HTMLElement;
 
 describe('portal private lessons', () => {
@@ -115,6 +117,60 @@ describe('portal private lessons', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. Any payment for it comes back.')).toBeDefined();
     expect(screen.queryByText(/refunded in full/)).toBeNull();
+  });
+  it('hides cancel over a list that couldn\'t be read again, until a read works', async () => {
+    const client = mount([booking(1, 48)]), user = userEvent.setup();
+    await screen.findByRole('button', cancelNamed);
+    expect(screen.queryByText(unreadTitle)).toBeNull();
+    client.list.mockRejectedValueOnce(new Error('Offline'));
+    await client.reread();
+    expect((await screen.findByRole('alert')).textContent).toContain(unreadTitle);
+    expect(screen.queryByRole('button', cancelNamed)).toBeNull();
+    // The lesson stays on screen, with its cutoff.
+    expect(within(card('Lesson 1')).getByText(/^Cancel by /)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', cancelNamed);
+    expect(screen.queryByText(unreadTitle)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Upcoming')));
+  });
+  it('says so when the read after a cancellation fails', async () => {
+    const client = mount([booking(1, 48)]), user = userEvent.setup();
+    await user.click(await screen.findByRole('button', cancelNamed));
+    client.list.mockRejectedValueOnce(new Error('Offline'));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(unreadTitle);
+    // The outcome keeps the focus, and the notice comes after it.
+    const outcome = screen.getByText('Lesson cancelled. Your credit is back.');
+    expect(document.activeElement).toBe(outcome);
+    expect(outcome.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', cancelNamed)).toBeNull();
+    client.list.mockResolvedValue({ rows: [booking(1, 48, { status: 'cancelled', cancelReturned: true })], more: false });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(unreadTitle)).toBeNull());
+    expect(within(card('Lesson 1')).getByText('Cancelled')).toBeDefined();
+  });
+  it('holds back an open dialog\'s cancel while the list can\'t be read again', async () => {
+    const client = mount([booking(1, 48)]), user = userEvent.setup();
+    await user.click(await screen.findByRole('button', cancelNamed));
+    const dialog = within(screen.getByRole('dialog'));
+    dialog.getByRole('button', { name: 'Cancel the lesson' }).focus();
+    client.list.mockRejectedValueOnce(new Error('Offline'));
+    await client.reread();
+    expect(await dialog.findByText(unreadTitle)).toBeDefined();
+    expect(dialog.queryByRole('button', { name: 'Cancel the lesson' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Try again' })));
+    await user.click(dialog.getByRole('button', { name: 'Try again' }));
+    const confirm = await dialog.findByRole('button', { name: 'Cancel the lesson' });
+    await waitFor(() => expect(document.activeElement).toBe(confirm));
+    expect(client.cancel).not.toHaveBeenCalled();
+    // Closed over an unread list, the focus goes to the lessons: the button that opened the dialog is gone.
+    client.list.mockRejectedValueOnce(new Error('Offline'));
+    await client.reread();
+    await dialog.findByText(unreadTitle);
+    await user.click(dialog.getByRole('button', { name: 'Keep the lesson' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Upcoming')));
+    expect(screen.getByText(unreadTitle)).toBeDefined();
   });
   it('says when older lessons aren\'t shown', async () => {
     mount([booking(1, 48)], true);

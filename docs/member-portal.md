@@ -112,7 +112,7 @@ language.
 
 | Page | Who | What it does |
 | :--- | :--- | :--- |
-| **Schedule** | Everyone | One week of classes at a time. **Book**, or **Join the waitlist** once the booking window opens; **Cancel booking** or **Leave the waitlist** until the cutoff. A payer can book for each household member. |
+| **Schedule** | Everyone | One week of classes at a time. **Book**, or **Join the waitlist** once the booking window opens; **Cancel booking** or **Leave the waitlist** until the cutoff. A payer can book for each household member. If the week can't be loaded again after a booking or cancellation, the page says so with **Try again** and offers none of these until it loads. |
 | **Check-in** | Everyone | A QR code for the kiosk camera, per member. **Replace this code** if it was shared or a device was lost; the old code stops working at once. |
 | **Progress** | Everyone | Current rank and what's next in each program that has ranks, promotion history and attendance. A member in no such program and with no promotion sees attendance alone; where the gym has an active program with a rank system, the page says rank progress will show after training in a program with ranks. |
 | **Billing** | Everyone (invoices: payers) | A **Class credits** card shows how many classes are left and when the soonest credits expire, for each household member who holds credits (a payer sees every such member; other adults see only their own, or "No class credits"; read-only, and nothing is sold here). Payers also get invoices, **pay** an open one or **update the card** on Stripe's hosted page, and receipts for paid invoices. |
@@ -144,7 +144,9 @@ household's members: a payer sees every member's, other adults only their own.
 (not one whose pack has expired or was refunded), an unpaid invoice is voided and
 a card or bank payment is refunded in full (the gym hands back cash or another
 payment staff recorded in person). After the cutoff the page says to contact the
-gym, and a cancelled lesson says whether anything came back.
+gym, and a cancelled lesson says whether anything came back. When the list can't
+be loaded again, the page keeps what it showed, says so with **Try again** and
+offers no **Cancel** until it loads.
 
 **Book a private lesson** on that page books one: a member for themselves, a
 payer for any member they may book classes for, except a cancelled member. They choose a lesson type, a

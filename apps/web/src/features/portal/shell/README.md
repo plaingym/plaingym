@@ -58,7 +58,10 @@ Writes don't wait: one made while offline is sent at once and isn't sent later, 
 checks the browser's answer on each navigation, in case it changed without an event. The claim page (`/portal/claim`)
 has no banner, so its reads don't wait.
 The portal then reads the authenticated context and renders enabled `portalNav`
-contributions using the current member role. The shared login page handles sign-in.
+contributions using the current member role. The shell's own load error, with
+**Try again** and **Sign out**, replaces the portal only while there is nothing to
+show; a later read that fails keeps the header, the menu and the page as they
+were, with no notice from the shell. The shared login page handles sign-in.
 The invitation page consumes its fragment token in memory and removes it from
 the address bar. With password login it asks for a password; without it, accepting
 emails a sign-in link to the invited address. That link, and the one sent by an
