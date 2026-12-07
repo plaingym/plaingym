@@ -92,7 +92,7 @@ jobs:
       - name: Test install and bootstrap checks
         run: sudo sh deploy/test/install.sh
       # Keep runtime layers, especially the pinned snapshot apt install, without exporting intermediate source
-      # and dependency layers on each push. The weekly scan retains mode=max on main; branches can fall back
+      # and dependency layers on each push. The image scan stores mode=max only on main; branches can fall back
       # to that cache. The pnpm store mount is not exported. A cache failure never fails the build.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build on the native CPU

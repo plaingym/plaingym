@@ -130,7 +130,7 @@ pruned on its own. `docker buildx du --filter type=exec.cachemount` shows its
 size, and `docker buildx prune --filter type=exec.cachemount` clears it alone,
 so the next build downloads the packages again but keeps every layer.
 
-CI builds on runners that start with an empty cache. Image checks and the weekly
+CI builds on runners that start with an empty cache. Image checks and the
 image scan use the GitHub Actions cache backend (`type=gha`) for the Dockerfile's
 layers, through Docker's `setup-buildx-action` and `build-push-action`: the
 backend needs a BuildKit container builder and the cache service's token, which
@@ -141,11 +141,13 @@ finds no passing run for the same commit (it normally reuses the integration
 branch's result on `next`, and `next`'s on `main`), so the scan's weekly run on
 `main` is what seeds both architectures' caches for new branches. The pnpm store
 mount is a cache mount, not a layer, so the GitHub cache does not hold it; a
-changed lockfile downloads its packages again, as on a fresh runner today. Image checks export only runtime-stage
-layers (`mode=min`), retaining the pinned apt installation without exporting
-intermediate source and dependency layers on every push. The weekly scan retains
-all stages (`mode=max`), so a fallback to its cache can also reuse dependency
-installation with unchanged manifests and lockfile. Intermediate build layers
+changed lockfile downloads its packages again, as on a fresh runner today. Image
+checks export only runtime-stage layers (`mode=min`), retaining the pinned apt
+installation without exporting intermediate source and dependency layers on
+every push. The image scan stores all stages (`mode=max`) only on `main`, for
+both architectures, so a fallback to that cache can also reuse dependency
+installation with unchanged manifests and lockfile; its runs on any other ref
+store only the runtime layers, as Image checks do. Intermediate build layers
 are not retained by a branch's minimal cache. Entries share the repository's
 10 GB Actions cache quota and are evicted least recently used first.
 `gh cache list` shows them by scope.
