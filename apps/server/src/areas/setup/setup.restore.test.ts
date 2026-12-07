@@ -8,7 +8,7 @@ import { gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
-import type { SetupRestoreRequest } from '@plaingym/shared/contracts';
+import { restoreHoldGymName, type SetupRestoreRequest } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 import { createApp } from '../../core/app.js';
@@ -57,6 +57,8 @@ describe('setup restore coordinator', () => {
     const service = createSetupService(options), peer = createSetupService(options);
     const reservation = await service.reserveRestore();
     await expect(peer.reserveRestore()).rejects.toMatchObject({ code: 'not_found' });
+    // The web app knows a restore's hold by this name.
+    expect((await reservations.forSystem((tx) => tx.select().from(gyms))).map((row) => row.name)).toEqual([restoreHoldGymName]);
     await expect(peer.owner({ name: 'Other owner', email: 'other@example.org', password: 'other-password-123' })).rejects.toMatchObject({ code: 'not_found' });
     await reservation.release();
     expect(await service.status()).toMatchObject({ currentStep: 0 });

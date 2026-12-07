@@ -36,9 +36,10 @@ messages are English, and no answer carries a formatted date or amount. An
 unavailable link is refused before any member's language is read.
 
 The retry page of a waiver document opened from `/l/<token>/documents/` is
-written in the same language once the link resolves as active. An unavailable
-link's, and the one for a client over the read budget (refused before the link
-is read), follow the request's language.
+written in the same language once the link resolves as active or used (a tab left
+open after signing; still 404). An unavailable link's, and the one for a client
+over the read budget (refused before the link is read), follow the request's
+language.
 
 ## Unavailable and unpayable links
 
@@ -141,7 +142,10 @@ for its household members is signed and its card setup is confirmed.
 The signing form refuses a signer name of only spaces, or a guardian's empty
 relationship, before it uploads the signature. A signer name or relationship the
 server refuses, such as one with a tab or another control character, gets a
-message that names those fields. A form's submit scrolls the page to its message,
+message that names those fields. A member's own signature the server refuses
+because a parent or guardian must now sign (their birth date was corrected after
+the page was drawn) gets a message asking for one, which names the form's
+guardian choice. A form's submit scrolls the page to its message,
 which stands near the top. Images are uploaded only on submitting a signature. A
 failed sign or an abandoned request can still leave an unsigned image. The waiver
 area's daily image sweep marks those once they are unreferenced and past their

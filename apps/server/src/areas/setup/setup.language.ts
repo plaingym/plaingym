@@ -17,7 +17,7 @@ export function inWizardLanguage<T>(header: string | undefined, fn: () => T): T 
 }
 
 /** The refusals core raises on the routes before an owner exists, ahead of setup's handler (`core/app.ts`). */
-export type WizardRefusal = 'originNotAllowed' | 'tooManyRequests' | 'invalidRequest';
+export type WizardRefusal = 'originNotAllowed' | 'tooManyRequests' | 'invalidRequest' | 'requestTooLarge' | 'lengthRequired';
 /**
  * One of core's own refusals of a setup request, in the language the wizard asked for: the same code, status and details,
  * with its message translated. Without a listed language it is `refusal` itself, unchanged.

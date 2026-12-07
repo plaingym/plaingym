@@ -166,7 +166,7 @@ context carries the result (`language`, `formattingLocale`), and `currentLanguag
 never reaches another's. The setup wizard runs before the gym holds its language, so it sends the one it shows with
 each setup request and the setup routes answer in it ([`areas/setup`](../apps/server/src/areas/setup/README.md)).
 Before an owner exists, the refusals core raises ahead of those routes' handlers (origin check, rate limit, body
-validation, restore hold) read in it too; off those routes the header changes nothing.
+size and validation, restore hold) read in it too; off those routes the header changes nothing.
 
 **Jobs and anything sent to a person.** Each job starts in English, never in the language of the request that queued
 it. An import run is the one exception: `start` keeps the locale its starter saw in the job's payload, and every attempt

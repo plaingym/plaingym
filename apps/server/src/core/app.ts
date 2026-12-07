@@ -131,7 +131,23 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
       context.res.headers.set('Reporting-Endpoints', reportingEndpoints);
     }
   });
-  app.use('*', requestBodyLimit(options.bodyLimits));
+  // Before an owner exists, the refusals core raises ahead of setup's handler read in the language the wizard sends
+  // (`X-Setup-Language`), as the handler's own do: a refusal `check` raises itself, before passing the request on, is
+  // translated; which requests are refused, with what status, code, details and headers, stays the same.
+  const inWizardRefusals = (check: MiddlewareHandler<RequestEnvironment>,
+    message: WizardRefusal | ((refusal: AppError) => WizardRefusal)): MiddlewareHandler<RequestEnvironment> =>
+    async (context, next) => {
+      let passed = false;
+      try { await check(context, async () => { passed = true; await next(); }); }
+      catch (error) {
+        if (passed || !(error instanceof AppError)) throw error;
+        throw inWizardRefusal(context.req.header(wizardLanguageHeader), error, typeof message === 'function' ? message(error) : message);
+      }
+    };
+  const bodyLimit = requestBodyLimit(options.bodyLimits);
+  const wizardBodyLimit = inWizardRefusals(bodyLimit,
+    (refusal) => refusal.message === 'Content-Length required' ? 'lengthRequired' : 'requestTooLarge');
+  app.use('*', (context, next) => (firstBootRequest.some((matches) => matches(context)) ? wizardBodyLimit : bodyLimit)(context, next));
   // A body that isn't JSON is refused by the validator's own error, which reaches the error handler.
   app.onError((error, context) => errorHandler(invalidRequest(context, error), context));
   app.notFound((context) => respondError(context, new AppError('not_found', 'Not found.')));
@@ -160,18 +176,6 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   // and its status reader run outside the activity lease that restore must drain.
   const restoreIds = new Set([setupContracts.restore, setupContracts.restoreStatus]
     .map((contract) => `${contract.method.toUpperCase()} ${contract.path}`));
-  // Before an owner exists, the refusals core raises ahead of setup's handler read in the language the wizard sends
-  // (`X-Setup-Language`), as the handler's own do: a refusal `check` raises itself, before passing the request on, is
-  // translated; which requests are refused, with what status, code, details and headers, stays the same.
-  const inWizardRefusals = (check: MiddlewareHandler<RequestEnvironment>, message: WizardRefusal): MiddlewareHandler<RequestEnvironment> =>
-    async (context, next) => {
-      let passed = false;
-      try { await check(context, async () => { passed = true; await next(); }); }
-      catch (error) {
-        if (passed || !(error instanceof AppError)) throw error;
-        throw inWizardRefusal(context.req.header(wizardLanguageHeader), error, message);
-      }
-    };
   const wizardCsrf = inWizardRefusals(installCsrf, 'originNotAllowed');
   const wizardLimiter = inWizardRefusals(installLimiter, 'tooManyRequests');
   // The install limiter runs outside the setup-token check, so a request with a wrong token counts toward the budget.

@@ -273,18 +273,32 @@ function refusedSignature(language: 'en' | 'pt-BR', purpose: 'sign_waiver' | 'on
   new MutationObserver(() => written.push(feedback.textContent)).observe(feedback, { childList: true });
   return { ...f, form, feedback, written, settled, text: (key: string) => t('public/links:' + key) };
 }
-/** The waiver service's own refusal of a signer name or relationship, worded as a request in `language` gets it. */
-const signerDetails = (language: string) => new AppError('invalid_request',
-  withLocale({ language, formattingLocale: language }, () => waiverValidation('signerDetails')));
+/** The waiver service's own refusal of a signer, worded as a request in `language` gets it. */
+const waiverRefusal = (key: 'signerDetails' | 'guardian', language: string) => new AppError('invalid_request',
+  withLocale({ language, formattingLocale: language }, () => waiverValidation(key)));
 
 it.each([['en', 'en', 'sign_waiver'], ['pt-BR', 'pt-BR', 'onboarding'], ['pt-BR', 'en', 'sign_waiver']] as const)(
   'names the signer fields when a %s page gets the %s refusal of them (%s)', async (language, answered, purpose) => {
-  const page = refusedSignature(language, purpose, signerDetails(answered));
+  const page = refusedSignature(language, purpose, waiverRefusal('signerDetails', answered));
   await page.settled();
   expect(page.feedback.textContent).toBe(page.text('signerRefused'));
   expect(page.fetch).toHaveBeenCalledTimes(2);
   expect(page.written).toEqual([page.text('signerRefused')]);
   expect(scrolled.mock.contexts).toEqual([page.feedback]);
+});
+// The page offered "self" when it was drawn, and the member's birth date was corrected before the signature arrived.
+it.each([['en', 'en', 'sign_waiver'], ['pt-BR', 'pt-BR', 'onboarding'], ['pt-BR', 'en', 'sign_waiver'], ['en', 'pt-BR', 'onboarding']] as const)(
+  'asks for a parent or guardian when a %s page gets the %s refusal of a self signature (%s)', async (language, answered, purpose) => {
+  const page = refusedSignature(language, purpose, waiverRefusal('guardian', answered));
+  await page.settled();
+  expect(page.text('guardianRequired')).not.toBe('public/links:guardianRequired');
+  expect(page.feedback.textContent).toBe(page.text('guardianRequired'));
+  expect(page.written).toEqual([page.text('guardianRequired')]);
+  expect(scrolled.mock.contexts).toEqual([page.feedback]);
+  // The message names the question and the answer the form shows.
+  expect(page.feedback.textContent).toContain(page.text('signerKind'));
+  expect(page.feedback.textContent).toContain(page.text('guardianOption'));
+  expect(page.form.querySelector('option[value="guardian"]')?.textContent).toBe(page.text('guardianOption'));
 });
 it('keeps the generic message for any other refused signature, and brings it into view too', async () => {
   const page = refusedSignature('en', 'sign_waiver', new AppError('invalid_request', 'The request is invalid.'));

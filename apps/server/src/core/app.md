@@ -17,7 +17,7 @@ The install requires `X-Setup-Token` on public setup actions and restore polling
 `GET /api/setup` remains open. The token comes from the installer's private link.
 On those first-boot setup routes a listed language in `X-Setup-Language` also
 applies to core's own refusals ahead of the handler (origin check, install rate
-limit, body validation, restore gate). The shipped pack catalog also reads it, to answer pack names and
+limit, body size, body validation, restore gate). The shipped pack catalog also reads it, to answer pack names and
 summaries in the wizard's language; elsewhere the header changes nothing.
 Assets and the SPA load before tenancy so an empty install can open `/setup`.
 OpenAPI (`/api/openapi.json`) runs after tenancy and session loading.

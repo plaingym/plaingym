@@ -979,6 +979,70 @@ describe('setup wizard’s kept country choice', () => {
       expect(window.location.search).toBe('?x=1');
     } finally { window.history.replaceState(null, '', '/'); }
   });
+
+  /** Another browser saved the gym details first: this page's save is refused as stale and its status moves on. */
+  async function refusedAsStale(reloadFails = false) {
+    const server = start(2);
+    await screen.findByText('Brasil · Português (Brasil) · BRL');
+    const answer = server.fetcher.getMockImplementation()!;
+    const movedOn = () => Response.json({ data: { currentStep: 3, completedSteps: [0, 1, 2], completed: false, revision: 2 } });
+    server.fetcher.mockImplementation(async (path, options) => {
+      if (String(path) !== '/api/setup/gym') return answer(path, options);
+      statusAnswer = reloadFails ? () => Response.json({}, { status: 500 }) : movedOn;
+      return Response.json({ error: { code: 'conflict' } }, { status: 409 });
+    });
+    await userEvent.type(screen.getByLabelText('Nome da academia'), 'Academia');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar e continuar' }));
+    return { ...server, answer, movedOn };
+  }
+  const changed = 'A configuração mudou em outra janela. Seu progresso foi atualizado.';
+  /** Lets the bootstrap read answer and the page take it, so that "no reload" means something. */
+  async function settle() {
+    await waitFor(() => expect(localStorage.getItem('setup.country')).toBeNull());
+    await waitFor(() => expect(services.loadBootstrap).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+
+  it('holds the reload while it says setup changed elsewhere, and reloads after the next save', async () => {
+    const server = await refusedAsStale();
+    expect(await screen.findByText(changed)).toBeDefined();
+    await settle();
+    expect(reloadPage).not.toHaveBeenCalled();
+    statusAnswer = null; server.fetcher.mockImplementation(server.answer);
+    await userEvent.click(await screen.findByRole('button', { name: 'Salvar e continuar' }));
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+  });
+  it('holds the reload while the message waits for a status read that works', async () => {
+    const server = await refusedAsStale(true);
+    const retry = await screen.findByRole('button', { name: 'Tentar de novo' });
+    statusAnswer = server.movedOn;
+    await userEvent.click(retry);
+    expect(await screen.findByText(changed)).toBeDefined();
+    await settle();
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['the language the page already shows, without a reload', 'pt-BR', 'pt-BR', undefined, 0],
+    ['a language the page doesn’t show yet, with one', 'en', 'pt-BR', undefined, 1],
+    ['an unlisted tag, so the gym’s', 'zz', 'pt-BR', undefined, 1],
+    ['a language the gym’s switched-off switcher ignores', 'pt-BR', 'pt-BR', false, 1],
+  ] as const)('compares with a ?lang= in the address naming %s', async (_, tag, shown, languageSwitcher, reloads) => {
+    window.history.replaceState(null, '', '/setup?lang=' + tag);
+    // The read after a sign-in no longer asks for the address's language: it answers the gym's, here English.
+    const bootstrap = await services.loadBootstrap();
+    vi.mocked(services.loadBootstrap).mockResolvedValue({ ...bootstrap,
+      gym: { ...bootstrap.gym, region: 'BR', ...(languageSwitcher === undefined ? {} : { languageSwitcher }) } });
+    vi.mocked(services.loadBootstrap).mockClear();
+    try {
+      await loadLanguage(shown, 'BR');
+      start(3);
+      await settle();
+      expect(reloadPage).toHaveBeenCalledTimes(reloads);
+    } finally {
+      window.history.replaceState(null, '', '/');
+      vi.mocked(services.loadBootstrap).mockReset().mockResolvedValue(bootstrap);
+    }
+  });
 });
 
 describe('setup wizard resume', () => {

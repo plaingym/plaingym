@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogLoaders } from '@plaingym/shared/locale-chunks';
 import { catalog as english } from '@plaingym/shared/locales/en';
+import { restoreHoldGymName } from '@plaingym/shared/contracts';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { displayLocale, loadLanguage, pageLanguage, t } from './i18n.js';
 import { formatCount } from './count.js';
@@ -161,7 +162,7 @@ describe('the setup wizard\'s kept country choice', () => {
     ['only the owner is saved', {}, { currentStep: 2 }],
     ['the status read fails', {}, 503],
     ['neither read finds anything', null, 404],
-    ['a restore started elsewhere is being verified', { name: 'Restore pending' }, 404],
+    ['a restore started elsewhere is being verified', { name: restoreHoldGymName }, 404],
     ['the bootstrap read finds nothing, whatever the status says', null, { currentStep: 3 }],
   ])('is kept while %s', async (_, gym, status) => {
     await startPageLanguage(server(gym, status), setupPage);

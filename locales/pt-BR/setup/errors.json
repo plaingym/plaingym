@@ -31,5 +31,7 @@
   "stripeCustomersRecorded": "Clientes da Stripe foram registrados enquanto a chave era verificada; tente de novo",
   "originNotAllowed": "A origem do pedido não é permitida.",
   "tooManyRequests": "Pedidos demais.",
-  "invalidRequest": "O pedido é inválido."
+  "invalidRequest": "O pedido é inválido.",
+  "requestTooLarge": "O pedido é grande demais.",
+  "lengthRequired": "O cabeçalho Content-Length é obrigatório."
 }

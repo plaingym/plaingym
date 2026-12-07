@@ -31,9 +31,9 @@ export function linkBrowser() {
       const result = await response.json().catch(() => ({})) as { cardSetupUnavailable?: boolean; error?: { message?: string; details?: { reason?: unknown } } };
       // Only a momentarily full queue (the busy reason) is worth retrying at once; any other 429 is a limit for now.
       const reason = result.error?.details?.reason, busy = Array.isArray(reason) && reason.includes('busy');
-      // A refused signer name or relationship is known by the server's own words, which the page carries.
-      const signer = response.status === 400 && [...document.querySelectorAll('[data-refusal="signerRefused"]')].some(said => said.textContent === result.error?.message);
-      say(result.cardSetupUnavailable ? 'customerMissing' : response.status === 429 ? busy ? 'retry' : 'limited' : response.status === 409 ? 'conflict' : signer ? 'signerRefused' : 'failed');
+      // A refused signer is known by the server's own words, which the page carries under the message that answers them.
+      const signer = response.status === 400 ? [...document.querySelectorAll<HTMLElement>('[data-refusal]')].find(said => said.textContent === result.error?.message)?.dataset.refusal : undefined;
+      say(result.cardSetupUnavailable ? 'customerMissing' : response.status === 429 ? busy ? 'retry' : 'limited' : response.status === 409 ? 'conflict' : signer ?? 'failed');
       throw new Error('request failed');
     }
     if (!tablet && path === '/complete' && response.headers.get('Content-Location') === '/l/return') {

@@ -141,6 +141,12 @@ export const setupFinishResponseSchema = z.strictObject({ data: z.strictObject({
   completed: z.literal(true), billingEnabled: z.literal(false), memberEmailsEnabled: z.literal(false), revision: revisionSchema,
 }) });
 
+/**
+ * The name of the placeholder gym that holds the install while first boot restores a backup. Setup's status answers
+ * 404 then, as after setup, so the web app tells the two apart by the name the bootstrap gives.
+ */
+export const restoreHoldGymName = 'Restore pending';
+
 type SetupContract = EndpointContract & {
   gate: 'uninitialized_install' | 'setup_owner'; step?: number;
 };

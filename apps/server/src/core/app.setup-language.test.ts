@@ -9,8 +9,8 @@ import type { GymContext, RequestEnvironment } from './context.js';
 import { createSetupRoutes } from '../areas/setup/setup.routes.js';
 import { RestoreGate } from '../areas/health/restore.gate.js';
 
-// Before an owner exists, core's own refusals of the wizard's requests (origin check, rate limit, body validation,
-// restore hold) read in the language the wizard sends; nothing else about them changes.
+// Before an owner exists, core's own refusals of the wizard's requests (origin check, rate limit, body size and
+// validation, restore hold) read in the language the wizard sends; nothing else about them changes.
 const setupToken = 'private-first-boot-token-at-least-32-characters';
 const pass: MiddlewareHandler<RequestEnvironment> = async (_context, next) => { await next(); };
 // The owner's steps run after gym resolution; the registry reads the gym's modules.
@@ -60,6 +60,21 @@ describe.each(languages)('core refusals of a setup request before an owner exist
     }
   });
 
+  it('refuses a body over the size limit, declared or streamed', async () => {
+    const body = JSON.stringify({ choice: 'fresh', padding: 'x'.repeat(1024 * 1024) });
+    for (const declared of [{ 'content-length': String(body.length) }, {}]) {
+      expect(await read(await start(build(), { ...header, ...declared }, body))).toEqual({ status: 400, code: 'invalid_request',
+        message: portuguese ? 'O pedido é grande demais.' : 'Request too large' });
+    }
+  });
+
+  // Only a route allowed more than the default asks for a declared length, so this one is given a larger limit.
+  it('refuses a large route\'s body without a declared length', async () => {
+    const app = build({ bodyLimits: { default: 1024 * 1024, routes: { '/api/setup/start': 2 * 1024 * 1024 } } });
+    expect(await read(await start(app, header))).toEqual({ status: 400, code: 'invalid_request',
+      message: portuguese ? 'O cabeçalho Content-Length é obrigatório.' : 'Content-Length required' });
+  });
+
   it('refuses while a restore holds the install', async () => {
     const data = await mkdtemp(join(directory, 'gate-'));
     const gate = new RestoreGate(data);
@@ -79,6 +94,9 @@ describe('the setup language header outside the routes before an owner exists', 
     expect(await read(await build(owner).request('/api/setup/gym', { method: 'PUT',
       headers: { ...fine, ...pt, cookie: 'session=old', origin: 'https://evil.example' }, body: '{}' })))
       .toEqual({ status: 403, code: 'forbidden', message: 'The request origin is not allowed.' });
+    // The size limit too.
+    expect(await read(await build(owner).request('/api/setup/gym', { method: 'PUT', headers: { ...fine, ...pt },
+      body: 'x'.repeat(1024 * 1024 + 1) }))).toEqual({ status: 400, code: 'invalid_request', message: 'Request too large' });
     // Any other route: the flood limit keeps its refusal.
     const app = build({ rateLimit: { limit: 1 } });
     await app.request('/api/settings', { headers: pt });

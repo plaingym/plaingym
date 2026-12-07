@@ -10,7 +10,8 @@ The wizard shows the language its first screen chose before the gym holds it, so
 sends that language in `X-Setup-Language` with every setup request, and the setup
 routes, the installer token's refusal included, answer in it (`setup.language.ts`).
 On the routes before an owner exists, so do the refusals core raises ahead of the
-handler: another origin, the install rate limit, an invalid or non-JSON body, and a
+handler: another origin, the install rate limit, a body over its size limit or one
+missing the length a large route asks for, an invalid or non-JSON body, and a
 restore holding the install (`core/app.ts`). Only their message changes; which
 requests are refused, and with what status, code and headers, stays the same.
 Without a listed language there, a request keeps its own: English before an owner

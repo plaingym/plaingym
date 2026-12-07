@@ -9,7 +9,7 @@ import { CheckboxField, Select } from '../../components/ui/select.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { Card } from '../../components/ui/card.js';
 import { Alert, useRevealed } from '../../components/ui/alert.js';
-import { formattingLocale } from '@plaingym/shared';
+import { formattingLocale, listedLanguage } from '@plaingym/shared';
 import { displayLocale, pageLanguage, t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
 import { reloadPage } from '../../lib/reload.js';
@@ -291,16 +291,29 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // in the gym's language. A 404 says so only once the owner was saved: before that a restore's hold answers it too,
   // and the restore may fail. A page opened on a finished setup forgets the choice as it starts (`startPageLanguage`).
   const choiceUsed = status.data !== undefined && (pastGymDetails(status.data) || (unavailable && status.data.currentStep === 2));
+  const [reloadDue, setReloadDue] = useState(false);
   useEffect(() => {
     if (!choiceUsed || choice === null) return;
     clearSetupChoice(); setChoice(null); setChoosing(false);
     // A browser that couldn't forget it would start the page in it again.
     if (readSetupChoice() !== null) return;
     void services.loadBootstrap().then((bootstrap) => {
-      const language = bootstrapLanguage(bootstrap);
-      if (language !== pageLanguage() || formattingLocale(language, bootstrap.gym.region) !== displayLocale()) reloadPage();
+      // The page starts again with its address, so a listed `?lang=` there stays its language while the switcher is on,
+      // whether or not this read asked for it (after a sign-in it doesn't).
+      const asked = bootstrap.gym.languageSwitcher === false ? undefined : listedLanguage(new URLSearchParams(window.location.search).get('lang'));
+      const language = asked ?? bootstrapLanguage(bootstrap);
+      if (language !== pageLanguage() || formattingLocale(language, bootstrap.gym.region) !== displayLocale()) setReloadDue(true);
     }, () => { /* no answer: the page keeps its language until it is next loaded */ });
   }, [choiceUsed, choice, services]);
+  // The reload waits for what it would take with it: a save still running (its answer may say that setup changed
+  // elsewhere), a message, a confirmation, a backup key not yet confirmed, or the finished screen. The unavailable screen
+  // shows none of the steps' own.
+  const keepsPage = busy || complete || finalFinishing
+    || (!unavailable && (conflictPending || error !== null || held !== null || backupKey !== null));
+  useEffect(() => {
+    if (!reloadDue || keepsPage) return;
+    setReloadDue(false); reloadPage();
+  }, [reloadDue, keepsPage]);
   // A first read that failed for any other reason says nothing about the install, so it offers only another try.
   const loadFailed = status.isError && !status.data && !finished && noSteps;
   const reloadShown = loadFailed || (status.isError && Boolean(status.data) && !finished && !awaitingAnswer && !finalFinishing)

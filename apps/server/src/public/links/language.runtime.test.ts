@@ -147,13 +147,26 @@ it('opens a link page in the language its address asks for, and refuses any othe
   expect(await opened('?lang=pt-BR')).toEqual([200, 'en']);
 }, 90_000);
 
+/** A document's retry page: its status, its language, and whether it is written in that language. */
+async function retry(token: string, cookie?: string, templateId: string = uuidv7()) {
+  const { status, language, text } = await page(`/l/${token}/documents/${templateId}`, cookie);
+  return [status, language, text.includes(documents[language as Language].documentRetryTitle)];
+}
+
+it.each([['en', 'pt-BR'], ['pt-BR', 'en']] as const)('keeps a used link\'s document page in its %s reader\'s language at a %s gym, still not found',
+  async (own, gym) => {
+    await setGym(gym);
+    const home = await household(own), { gymId } = app.sandbox;
+    // A tab left open after signing still points at the document.
+    await database.forGym(gymId, tx => tx.update(signedLinks).set({ usedAt: clock.now() }).where(eq(signedLinks.id, home.waiverId)));
+    expect(await retry(home.waiver, undefined, home.template.id)).toEqual([404, own, true]);
+    expect(await retry(home.waiver, chose(gym), home.template.id)).toEqual([404, gym, true]);
+    expect(await retry('x'.repeat(43))).toEqual([404, gym, true]);
+  }, 90_000);
+
 it('writes a document\'s retry page for the link\'s reader, and an unavailable link\'s for the request', async () => {
   await setGym('en');
   const home = await household('pt-BR'), { gymId } = app.sandbox;
-  const retry = async (token: string, cookie?: string) => {
-    const { status, language, text } = await page(`/l/${token}/documents/${uuidv7()}`, cookie);
-    return [status, language, text.includes(documents[language as Language].documentRetryTitle)];
-  };
   expect(await retry(home.waiver)).toEqual([404, 'pt-BR', true]);
   expect(await retry(home.waiver, chose('en'))).toEqual([404, 'en', true]);
   expect(await retry('x'.repeat(43))).toEqual([404, 'en', true]);

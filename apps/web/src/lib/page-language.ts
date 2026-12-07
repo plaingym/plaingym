@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { setupContracts, setupStatusResponseSchema, shellBootstrapResponseSchema, shellContracts, type ShellBootstrap } from '@plaingym/shared/contracts';
+import { restoreHoldGymName, setupContracts, setupStatusResponseSchema, shellBootstrapResponseSchema, shellContracts, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { englishLanguage, listedLanguage } from '@plaingym/shared';
 import { loadLanguage } from './i18n.js';
 import { holdPageChoice } from './page-choice.js';
@@ -16,9 +16,6 @@ export function takePrefetchedBootstrap(): ShellBootstrap | undefined {
 /** The language a page other than the kiosk shows for a bootstrap answer. */
 export const bootstrapLanguage = (bootstrap: ShellBootstrap) => bootstrap.language ?? bootstrap.gym.language ?? englishLanguage;
 
-/** The name of the placeholder gym the server holds the install with while it restores a backup. */
-const restoreHoldName = 'Restore pending';
-
 /**
  * Whether setup has no more use for a kept choice: its status is past the gym details step, or setup is over. A finished
  * setup answers the status read with 404 while the bootstrap names the gym. A restore being verified answers the same,
@@ -28,7 +25,7 @@ const restoreHoldName = 'Restore pending';
 async function setupUsedChoice(fetcher: typeof fetch, gym: ShellBootstrap['gym']) {
   try {
     const response = await fetcher(setupContracts.status.path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
-    if (response.status === 404) return gym.name !== restoreHoldName && !restoreStarted();
+    if (response.status === 404) return gym.name !== restoreHoldGymName && !restoreStarted();
     const parsed = response.ok ? setupStatusResponseSchema.safeParse(await response.json()) : undefined;
     return Boolean(parsed?.success && pastGymDetails(parsed.data.data));
   } catch {

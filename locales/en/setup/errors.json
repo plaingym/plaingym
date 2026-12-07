@@ -31,5 +31,7 @@
   "stripeCustomersRecorded": "Stripe customers were recorded while the key was checked; try again",
   "originNotAllowed": "The request origin is not allowed.",
   "tooManyRequests": "Too many requests.",
-  "invalidRequest": "The request is invalid."
+  "invalidRequest": "The request is invalid.",
+  "requestTooLarge": "Request too large",
+  "lengthRequired": "Content-Length required"
 }

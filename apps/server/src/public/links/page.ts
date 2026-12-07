@@ -163,7 +163,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
         h('h1', { class: 'text-2xl font-bold' }, text('completedTitle')),
         h('p', null, text(settling ? 'bankProcessing' : 'completed_' + (data?.purpose ?? 'onboarding'))),
         h('a', { class: button, href: '/portal' }, text('portalSignIn')))) : null,
-      ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
-      // How the server words a refused signer, so the script can tell that refusal from any other.
-      ...(waiverData ? signerRefusals.signerRefused.map(said => h('span', { hidden: true, 'data-refusal': 'signerRefused' }, said)) : []))).toString();
+      ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+      // How the server words each refused signer, so the script can tell those refusals from any other.
+      ...(waiverData ? Object.entries(signerRefusals).flatMap(([key, texts]) => texts.map(said => h('span', { hidden: true, 'data-refusal': key }, said))) : []))).toString();
 }

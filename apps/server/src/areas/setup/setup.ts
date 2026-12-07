@@ -2,7 +2,7 @@
 import { and, eq } from 'drizzle-orm';
 import { forGym, forSystem, gyms, revisionGuard, assertRevised, writeAudit, uuidv7, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import type { SetupOwnerRequest, SetupGymDetails, SetupPacksRequest, SetupWebsiteRequest, SetupSmtpRequest, SetupGoogleRequest, SetupDecisionRequest, SetupStripeRequest, SetupBackupRequest, SetupBackupConfirmRequest, SetupFinishRequest } from '@plaingym/shared/contracts';
+import { restoreHoldGymName, type SetupOwnerRequest, type SetupGymDetails, type SetupPacksRequest, type SetupWebsiteRequest, type SetupSmtpRequest, type SetupGoogleRequest, type SetupDecisionRequest, type SetupStripeRequest, type SetupBackupRequest, type SetupBackupConfirmRequest, type SetupFinishRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { withLocale } from '../../core/language.js';
@@ -64,7 +64,7 @@ export function createSetupService(options: {
     const rows = await system((tx) => tx.select().from(gyms).limit(2));
     if (rows.length > 1) throw missing();
     const pending = rows[0];
-    if (pending?.slug === 'setup' && pending.name === 'Restore pending') {
+    if (pending?.slug === 'setup' && pending.name === restoreHoldGymName) {
       const lease = (pending.settings as { setupRestoreLease?: ProcessLease & { token: string } }).setupRestoreLease;
       if (lease && !await processAlive(lease)) { await releaseRestore(lease.token); return undefined; }
     }
@@ -116,7 +116,7 @@ export function createSetupService(options: {
   }
   async function releaseRestore(reservation: string) {
     await system(async (tx) => {
-      const [row] = await tx.select().from(gyms).where(and(eq(gyms.slug, 'setup'), eq(gyms.name, 'Restore pending'))).for('update');
+      const [row] = await tx.select().from(gyms).where(and(eq(gyms.slug, 'setup'), eq(gyms.name, restoreHoldGymName))).for('update');
       if ((row?.settings as { bootstrapOwnerEmail?: string } | undefined)?.bootstrapOwnerEmail === reservation + '@setup.invalid')
         await tx.delete(gyms).where(eq(gyms.id, row!.id));
     });
@@ -133,11 +133,11 @@ export function createSetupService(options: {
       if (await install()) throw missing();
       // The same unique slug arbitrates owner creation and restore across app processes.
       const lease = { token: reservation, pid: process.pid, started: await processStart(process.pid) };
-      await reserveGym({ name: 'Restore pending', slug: 'setup', hostname: new URL(options.origin).hostname,
+      await reserveGym({ name: restoreHoldGymName, slug: 'setup', hostname: new URL(options.origin).hostname,
         ownerEmail: reservation + '@setup.invalid', timezone: 'UTC', currency: 'USD' }, { clock, key: options.key,
         system: async (fn) => system(async (tx) => {
           const result = await fn(tx);
-          const [row] = await tx.select().from(gyms).where(and(eq(gyms.slug, 'setup'), eq(gyms.name, 'Restore pending')));
+          const [row] = await tx.select().from(gyms).where(and(eq(gyms.slug, 'setup'), eq(gyms.name, restoreHoldGymName)));
           if (!row) throw missing();
           await tx.update(gyms).set({ settings: { ...row.settings as object, setupRestoreLease: lease } }).where(eq(gyms.id, row.id));
           return result;

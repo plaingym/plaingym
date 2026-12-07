@@ -100,14 +100,21 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
     const token = c.req.param('token');
     return c.html(linkPage({ ...input, ...(token ? { documentBase: '/l/' + encodeURIComponent(token) + '/documents/' } : {}) }), status);
   }
-  // `documentReadLimit` writes the retry page after the handler, in the request's language: write it again once the
-  // handler has resolved the link's reader. The limit's own refusal never reaches the handler, so it reads nothing.
+  // `documentReadLimit` writes the retry page after the handler, in the language the request arrived with: write it
+  // again in the context's, which the handler sets to the link's reader once it has resolved one. The limit's own
+  // refusal never reaches the handler, so it reads nothing.
   const readerRetryPage: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
     await next();
-    const { principal, language, formattingLocale } = c.get('context'), status = c.res.status;
-    if (principal.kind === 'signed_link' && language && formattingLocale && (status === 404 || status === 429))
+    const { language, formattingLocale } = c.get('context'), status = c.res.status;
+    if (language && formattingLocale && (status === 404 || status === 429))
       c.res = withLocale({ language, formattingLocale }, () => documentRetryPage(c, status));
   };
+  /** Sets the request's language to the link's reader, unless the visitor chose one with the switcher. */
+  async function useReaderLanguage(c: Context<RequestEnvironment>, token: string) {
+    const readerLocale = options().readerLocale;
+    if (readerLocale) await withPrincipalLanguage(c, async () => {},
+      { ownLanguage: async gymId => (await readerLocale(gymId, token)).language });
+  }
   const textResponses = { 200: { description: 'Signed-link page' }, 404: { description: 'Unavailable signed link' } };
   const publicRoute = (entry: RouteRegistration) => protect(entry, false);
   const result: RouteRegistration[] = [
@@ -118,19 +125,16 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
       request: { params: z.strictObject({ token: z.string().max(128), templateId: z.uuid() }) }, responses: { 302: { description: 'Open the waiver document' } } }, async c => {
       const context = c.get('context'), params = c.req.valid('param');
       const resolved = await options().links.resolve(context.gym.gymId, params.token);
+      // A used link has a reader too (a tab left open after signing). An unavailable one looks like a made-up token.
+      if (resolved.status === 'used') await useReaderLanguage(c, params.token);
       if (resolved.status !== 'active') throw new AppError('not_found', 'Document not found');
-      const verified = { ...context, principal: resolved.principal };
       try {
-        const result = await options().service.document(verified, params.templateId, previewOrigin(c));
+        const result = await options().service.document({ ...context, principal: resolved.principal }, params.templateId, previewOrigin(c));
         return c.redirect(result.data.url, 302);
       } catch (error) {
         // Only a refusal that shows the retry page needs the reader's language.
-        const readerLocale = options().readerLocale;
-        if (readerLocale && error instanceof AppError && (error.code === 'not_found' || error.code === 'rate_limited')) {
-          c.set('context', verified);
-          await withPrincipalLanguage(c, async () => {},
-            { ownLanguage: async gymId => (await readerLocale(gymId, params.token)).language });
-        }
+        if (error instanceof AppError && (error.code === 'not_found' || error.code === 'rate_limited'))
+          await useReaderLanguage(c, params.token);
         throw error;
       }
     })),
