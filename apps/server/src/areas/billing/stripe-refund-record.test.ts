@@ -13,6 +13,7 @@ import type { Principal } from '../../core/context.js';
 import type { Refund } from '../../infra/payments/index.js';
 import { createBillingDashboardService } from '../dashboard/billing.js';
 import { cancelFixture, fixtureNow, type CancelFixture } from '../privates/cancel.test-helper.js';
+import { createRevenueReportService } from '../reports/revenue.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createDisputeRefundWriter } from './disputes-refunds.js';
@@ -73,7 +74,7 @@ async function cancelledLesson({ mixed = false, connected = false } = {}) {
     notices:async () => (await db.forGym(f.gymId, tx => tx.select().from(billingTransitionEffects)))
       .filter(effect => (effect.work as { notice?: string }).notice === 'refund_failed').length,
     refunds: async () => (await f.read.refunds(invoiceId)).map(({ amountCents, status, processorId }) => ({ amountCents, status, processorId }))
-      .sort((a, b) => a.amountCents - b.amountCents || a.status.localeCompare(b.status)),
+      .sort((a, b) => a.amountCents - b.amountCents || a.status.localeCompare(b.status) || (a.processorId ?? '').localeCompare(b.processorId ?? '')),
     status: async () => (await f.read.invoice(invoiceId)).status,
     left: async () => (await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents,
     owed: async () => (await createBillingDashboardService({ scope: db.forGym, settings })
@@ -328,7 +329,7 @@ describe('a Stripe refund beside the record', () => {
     expect(await l.owed()).toEqual([usd(first)]);
   });
 
-  // Were the larger one to fail, no record would be large enough to take its failure.
+  // A larger one replaces the records once it succeeds, so it covers none of them before that.
   it('is matched while only a refund larger than the record could cover it', async () => {
     const l = await cancelledLesson();
     await l.record();
@@ -386,6 +387,108 @@ describe('a Stripe refund beside the record', () => {
     await l.report('re_50', 5000);
     expect(await l.status()).toBe('refunded');
     expect(await l.owed()).toBeUndefined();
+  });
+});
+
+describe('a Stripe refund larger than every record', () => {
+  it.each(['failed', 'canceled'] as const)('that %s takes back what a smaller retry, reported first, left of the record', async status => {
+    const l = await cancelledLesson();
+    await l.record();
+    const [recorded] = await l.f.read.refunds(l.invoiceId);
+    l.inStripe('re_80', 8000, status);
+    await saveStripe(l.f, 'live');
+    await l.report('re_50', 5000);
+    expect(await l.owed()).toBeUndefined();
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_80', 8000, status);
+    expect(await l.owed()).toEqual([usd(3000)]);
+    expect(await l.left()).toBe(3000);
+    expect(await l.status()).toBe('partially_refunded');
+    expect(await l.notices()).toBe(1);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: null },
+      { amountCents: 5000, status: 'succeeded', processorId: 're_50' }, { amountCents: 8000, status: 'failed', processorId: 're_80' }]);
+    expect(await l.f.read.audits('billing.refund.reversed')).toMatchObject([{ targetId: recorded!.id,
+      before: { status: 'succeeded', resolvedAt: recorded!.resolvedAt!.toISOString() },
+      after: { amountCents: 3000, processorId: null, status: 'failed', takenBackBy: 're_80' } }]);
+    expect(await l.f.read.audits('billing.invoice.refund_reversed')).toHaveLength(1);
+  });
+
+  it('that failed takes back the rest once every smaller part has failed too', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    l.inStripe('re_50', 5000, 'failed');
+    l.inStripe('re_80', 8000, 'pending');
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_80', 8000, 'failed');
+    await l.report('re_50', 5000, 'failed');
+    await l.report('re_80', 8000, 'failed');
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.status()).toBe('paid');
+  });
+
+  it('that failed takes back a record a good part was counted beside while it was pending', async () => {
+    const l = await cancelledLesson();
+    l.inStripe('re_40', 4000);
+    l.inStripe('re_10', 1000);
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_retry', 3000, 'pending');
+    await l.report('re_10', 1000);
+    await l.report('re_40', 4000);
+    await l.report('re_retry', 3000, 'failed');
+    expect(await l.owed()).toEqual([usd(3000)]);
+  });
+
+  it("that failed leaves the part Stripe's other refunds cover", async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_20', 2000);
+    await l.report('re_60', 6000, 'failed');
+    const rows = await l.refunds();
+    expect(rows).toHaveLength(4);
+    expect(rows).toEqual(expect.arrayContaining([{ amountCents: 2000, status: 'succeeded', processorId: null },
+      { amountCents: 3000, status: 'failed', processorId: 're_30' }, { amountCents: 3000, status: 'failed', processorId: null },
+      { amountCents: 6000, status: 'failed', processorId: 're_60' }]));
+    expect(await l.owed()).toEqual([usd(6000)]);
+    await l.report('re_20', 2000);
+    expect(await l.owed()).toEqual([usd(6000)]);
+  });
+
+  it('that failed takes back nothing while a larger retry is pending, until that fails too', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_80', 8000, 'pending');
+    await l.report('re_60', 6000, 'failed');
+    expect(await l.owed()).toEqual([usd(3000)]);
+    await l.report('re_80', 8000, 'failed');
+    expect(await l.owed()).toEqual([usd(8000)]);
+  });
+
+  it('that succeeded replaces records of two months without changing what either month refunded', async () => {
+    const l = await cancelledLesson();
+    /** What the revenue report counts as refunded from March, when the lesson was paid, to this month. */
+    const months = async (to: string) => (await createRevenueReportService(db.forGym).get({ gymId: l.f.gymId, timezone: 'UTC', clock: l.f.clock },
+      { from: '2027-03', to })).data.currencies[0]!.buckets.map(bucket => bucket.totals.refunds);
+    await l.record();
+    expect(await months('2027-03')).toEqual([8000]);
+    l.f.clock.set(new Date('2027-04-08T12:00:00Z'));
+    await l.report('re_30', 3000, 'failed');
+    expect(await months('2027-04')).toEqual([8000, -3000]);
+    await l.record(3000);
+    expect(await months('2027-04')).toEqual([8000, 0]);
+    l.f.clock.set(new Date('2027-05-08T12:00:00Z'));
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_80', 8000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'canceled', processorId: null },
+      { amountCents: 3000, status: 'failed', processorId: 're_30' }, { amountCents: 5000, status: 'canceled', processorId: null },
+      { amountCents: 8000, status: 'succeeded', processorId: 're_80' }]);
+    expect(await l.owed()).toBeUndefined();
+    expect(await months('2027-05')).toEqual([8000, 0, 0]);
+    // Were it to fail after all, only the month of that failure changes.
+    l.f.clock.set(new Date('2027-06-08T12:00:00Z'));
+    await l.report('re_80', 8000, 'failed');
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await months('2027-06')).toEqual([8000, 0, 0, -8000]);
   });
 });
 

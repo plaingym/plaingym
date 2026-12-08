@@ -466,16 +466,22 @@ reports come in any order, so the writer (`../disputes-refunds.ts`) lists the pa
 refunds at Stripe, outside the transaction, and passes those with no row of their own in
 `pendingRefunds`. The reported one is other money, handled as any other Stripe refund, when
 the others of these that are succeeded or pending already cover every record. One the app
-sent, or one larger than every record (its later failure couldn't be taken back out of
-them), covers none. One that succeeded or is pending must also fit beside the refunds recorded as
+sent, or one larger than every record (it replaces them once it succeeds), covers none. One that succeeded or is pending must also fit beside the refunds recorded as
 made and the pending ones Stripe confirms; other pending rows and app refunds not yet linked
 to a Stripe one are settled as above. Every other one is matched to the record, so the money
 counts once: the record of the same amount takes the processor ID, or a larger one is split,
-the matched part keeping its time (`billing.refund.matched`). A success larger than every
-record replaces as much of them as it covers (`billing.refund.replaced`). A pending report
+the matched part keeping its time (`billing.refund.matched`). A pending report
 that is matched changes nothing. A failed or canceled one is matched too and then reverses
 that part as any failed refund does, with the `refund_failed` notice, so the money is owed
-again. A failed refund the app itself sent (it names a reservation) leaves the record alone.
+again. One larger than every record gets a row of its own. A success replaces as much of the
+records as it covers: they end `canceled` (`billing.refund.replaced`). A failed or canceled one
+takes back the part of the records that the payment's other Stripe refunds with no row
+(succeeded or pending, of any size, never one the app sent) don't cover, at most its own
+amount: that part ends `failed`, the invoice status is recomputed, and the `refund_failed`
+notice goes out, for a canceled one too. Both split a record they take only part of, and
+audit each part as `billing.refund.reversed` (`takenBackBy` names the Stripe refund), dated
+now. So the revenue of the months the records were made in stays as it was, and a replacing
+refund, also dated now, cancels out with the records it replaces. A failed refund the app itself sent (it names a reservation) leaves the record alone.
 Processor-bound pending refunds are read outside the transaction and terminal outcomes
 are reconciled under the lock before deciding which unsent reservations no longer fit.
 A pending row the processor reports missing (the read answers unknown with `missing: true`:
@@ -578,7 +584,8 @@ processor ID), the refund moves from `succeeded` to `failed`, releasing its amou
 The invoice status is recomputed from its remaining successful refunds (back to
 `paid` or `partially_refunded`) and audited as `billing.invoice.refund_reversed`;
 the refund change sets `reversed_at` and is audited as `billing.refund.reversed`. A refund without a
-processor ID (a cash or check refund) never reverses, and a failed or canceled
+processor ID (a cash or check refund) never reverses, apart from one staff recorded by hand as made in
+Stripe (above), and a failed or canceled
 refund never moves again. A processor cancels a refund only before it completes,
 so a canceled report for a successful refund is ignored.
 Every processor refund that ends `failed` (recorded failed from the start, moved

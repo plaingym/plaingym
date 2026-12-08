@@ -120,7 +120,8 @@ and payment can predate the report. A later refund reduces its own month, leavin
 the earlier payment month unchanged. If a successful processor refund later fails,
 the `billing.refund.reversed` audit event preserves its original success instant:
 the success month stays unchanged, and a negative refund increases net revenue in
-the reversal month. Pending refunds, failures without a previous success, canceled
+the reversal month. A refund staff recorded by hand as made in Stripe is reversed the
+same way when a larger Stripe refund replaces it or fails. Pending refunds, failures without a previous success, canceled
 refunds and disputes do not reduce revenue. No invoice means no revenue, including
 a frozen month without an invoice.
 
