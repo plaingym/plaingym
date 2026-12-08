@@ -4,7 +4,6 @@ import { allocateInvoiceNumber, auditEvents, forGym, households, invoices, invoi
   paymentAttempts, chargeTypes, chargeTypeTaxRates, taxRates, uuidv7, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
-import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
@@ -19,6 +18,7 @@ import { createInvoiceTransitions, mismatchFlagged, type BillingInvoiceTransitio
 import { releaseActionNeeded, releaseCheckout, type ChargeRunner } from './runner/index.js';
 import { checkoutReviewAction, createReconciliation } from './runner/reconciliation.js';
 import { processingIntents } from './transitions/bank.js';
+import { paymentIntentsCatchup } from './transitions/intents.catchup.js';
 import { hasOpenDispute } from './disputes-refunds.js';
 import { owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
@@ -38,9 +38,10 @@ export interface PaymentOptions {
   detachCard?: (gymId: string, processorId: string, options?: DetachOptions) => Promise<void>;
   /**
    * Run before a flagged bank debit is released or recorded, so a debit an earlier release only audited counts, and before
-   * a staff refund, so a duplicate payment it only audited doesn't count toward its invoice.
+   * a staff refund, so a duplicate payment it only audited doesn't count toward its invoice. Returns the keys of the steps
+   * that aren't done: a release is refused while the payment intents' step is one of them.
    */
-  caughtUp?: EnsureCaughtUp;
+  caughtUp?: (gymId: string) => Promise<readonly string[]>;
 }
 export const presentInvoice = (r: typeof invoices.$inferSelect) => c.invoiceSchema.parse({
   id: r.id, createdAt: r.createdAt.toISOString(), householdId: r.householdId, kind: r.kind, status: r.status,
@@ -268,13 +269,16 @@ export function createPaymentService(options: PaymentOptions = {}) {
      * lasting reason, a rejected key included, is `debit_unreadable`; an outage (or a provider lookup that throws, which
      * is logged) is `payments_unavailable`; an intent held for another gym, with no gym tag, or naming another invoice is
      * `debit_mismatch`; an intent Stripe has no record of under the current key is `debit_unknown`, which can't be
-     * released here; a release that loses to a new bank debit is `debit_not_stuck`.
+     * released here; a release that loses to a new bank debit is `debit_not_stuck`. While the payment intents' catch-up
+     * step isn't done, a newer debit may be only in its audit row, so Stripe isn't read and nothing is released: `catchup_failed`.
      */
     async releaseProcessing(context: MutationContext, invoiceId: string) {
-      await caughtUp(context.gymId);
+      const behind = await caughtUp(context.gymId);
       const { paymentIntentId, customerId } = await scope(context.gymId, async tx => {
         const row = await loadInvoice(tx, invoiceId, true);
         if (row.status !== 'processing') notProcessing();
+        if (behind.includes(paymentIntentsCatchup.key))
+          paymentUnavailable('catchup_failed', 'The upgrade is still finishing, so the invoice still waits for the bank debit; try again in a few minutes');
         const latest = await flaggedDebit(tx, row);
         if (latest === null) paymentConflict('debit_not_stuck', 'This bank debit has not been flagged for checking');
         const household = await loadHousehold(tx, row.householdId);

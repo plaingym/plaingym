@@ -114,6 +114,7 @@
   "reconcileError": "A verificação de pagamentos falhou. A cobrança continua pausada. Confira sua configuração de pagamentos e tente de novo.",
   "reconcileTimeout": "A verificação de pagamentos está demorando mais do que esta página espera e pode estar em andamento. A cobrança continua pausada. Recarregue esta página em alguns minutos para ver o resultado.",
   "reconcileBusy": "Uma verificação de pagamentos desta restauração ainda está em andamento. A cobrança continua pausada. Espere o resultado e verifique de novo se precisar.",
+  "reconcileCatchup": "A última atualização do app ainda está terminando, então a verificação de pagamentos não rodou. A cobrança continua pausada. Tente de novo em alguns minutos.",
   "notFound": "Academia não encontrada.",
   "unavailable": "As configurações de entrada no ar não estão disponíveis no momento."
 }

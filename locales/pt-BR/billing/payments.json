@@ -212,6 +212,7 @@
   "errors.debit_mismatch": "O registro deste débito no Stripe não corresponde a esta fatura. Confira-o no painel do Stripe.",
   "errors.debit_unknown": "O Stripe não tem registro deste débito na chave do Stripe atual da academia, por exemplo depois que a chave foi trocada ou o pagamento foi apagado, então a fatura continua esperando por ele e não pode ser liberada aqui. Confira o débito no painel do Stripe da conta que o fez.",
   "errors.release_unavailable": "Não foi possível acessar o Stripe, então a fatura continua esperando o débito bancário. Tente de novo em instantes.",
+  "errors.catchup_failed": "A última atualização do app ainda está terminando, então a fatura continua esperando o débito bancário. Tente de novo em alguns minutos.",
   "errors.debit_unconfigured": "Nenhuma chave do Stripe está salva para esta academia, então o débito bancário não pode ser conferido e a fatura continua esperando por ele. Salve a chave do Stripe da academia em Configurações e tente de novo.",
   "errors.debit_unreadable": "O Stripe não mostrou este débito para a chave do Stripe atual da academia, então a fatura continua esperando por ele. Confira se a chave salva está atualizada e pode ler pagamentos, e tente de novo.",
   "recordDebit": "Registrar este débito bancário concluído",

@@ -257,6 +257,23 @@ describe('Settings → Payments', () => {
     expect(client.PUT).toHaveBeenLastCalledWith('/api/settings/integrations/stripe', { signal: expect.any(AbortSignal), body: { revision: 3, restrictedKey: 'rk_live_abc123', clearTestData: true } });
     expect((await screen.findByRole('status')).textContent).toContain('Stripe is now in live mode');
   });
+  it('says the upgrade is still finishing, for a first live key and for a confirmed switch, which stays open', async () => {
+    current = connected;
+    const finishing = 'The app’s last upgrade is still finishing, so the key wasn’t switched. Try again in a few minutes.';
+    client.PUT.mockResolvedValueOnce(refusal(503, 'restrictedKey', 'catchup_failed'));
+    const user = userEvent.setup(); renderSection();
+    await submit(user, 'rk_live_abc123');
+    expect((await screen.findByRole('alert')).textContent).toContain(finishing);
+    expect(screen.queryByRole('form', { name: 'Switch to live mode' })).toBeNull();
+    client.PUT.mockResolvedValueOnce(refusal(409, 'restrictedKey', 'mode_locked'));
+    await submit(user, 'rk_live_abc123');
+    const confirm = await screen.findByRole('form', { name: 'Switch to live mode' });
+    client.PUT.mockResolvedValueOnce(refusal(503, 'restrictedKey', 'catchup_failed'));
+    await user.click(within(confirm).getByRole('checkbox', { name: /I understand the test data/ }));
+    await user.click(within(confirm).getByRole('button', { name: 'Clear test data and switch to live' }));
+    expect((await screen.findByRole('alert')).textContent).toContain(finishing);
+    expect(screen.getByRole('form', { name: 'Switch to live mode' })).toBe(confirm);
+  });
   it('drops the waiting live key when the owner keeps test mode', async () => {
     current = connected;
     client.PUT.mockResolvedValueOnce(refusal(409, 'restrictedKey', 'mode_locked'));

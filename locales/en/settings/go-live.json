@@ -114,6 +114,7 @@
   "reconcileError": "The payment check failed. Billing stays paused. Check your payment configuration and try again.",
   "reconcileTimeout": "The payment check is taking longer than this page waits and may still be running. Billing stays paused. Reload this page in a few minutes to see its result.",
   "reconcileBusy": "A payment check for this restore is still running. Billing stays paused. Wait for its result, then check again if needed.",
+  "reconcileCatchup": "The app's last upgrade is still finishing, so the payment check didn't run. Billing stays paused. Try again in a few minutes.",
   "notFound": "Gym not found.",
   "unavailable": "Go-live settings are not available right now."
 }

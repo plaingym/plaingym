@@ -4,10 +4,10 @@ import { uuidv7 } from '@plaingym/db';
 import { TestClock } from '../../core/clock.js';
 import type { JobRegistration } from '../../core/registry.js';
 import { createBillingAlertJobs } from '../billing/alerts/alerts.jobs.js';
+import { sendAlertJob } from '../billing/alerts/index.js';
 import { createLapsedRefundJobs, createPaymentJobs } from '../billing/payments.jobs.js';
 import { detachJob } from '../billing/payments.mutations.js';
-import { createRunnerJobs, configureChargeRunner, rerunRestoreReconciliation } from '../billing/runner/runner.jobs.js';
-import type { ChargeRunner } from '../billing/runner/index.js';
+import { createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { createTransitionJobs } from '../billing/transitions/transitions.jobs.js';
 import { createWebhookInboxRecoveryJobs } from '../billing/webhooks/inbox-recovery.jobs.js';
 import type { WebhookInbox } from '../billing/webhooks/inbox.js';
@@ -45,24 +45,17 @@ const hooked: readonly JobRegistration[] = [
   ...createWebhookInboxRecoveryJobs(() => undefined, stop),
   ...createLapsedRefundJobs({} as Parameters<typeof createLapsedRefundJobs>[0], stop),
   ...createPaymentJobs(undefined, stop).filter(job => job.id === detachJob),
-  ...createBillingAlertJobs(() => undefined, stop).filter(job => job.id === 'billing.alerts.disputes'),
+  ...createBillingAlertJobs(() => undefined, stop).filter(job => ['billing.alerts.disputes', sendAlertJob].includes(job.id)),
   ...createCampaignJobs(undefined, stop).filter(job => job.id === campaignSendJob),
   ...createErasureJobs({}, stop).filter(job => [redactCustomerJob, clearBillingEmailJob, redactEarlierJob].includes(job.id)),
   createLeftoverPasswordJob(() => undefined, stop),
 ];
 it('covers the billing, erasure, campaign send and staff password jobs that read caught-up state', () => {
-  expect(hooked.map(job => job.id).sort()).toEqual(['billing.alerts.disputes', 'billing.payments.detach', 'billing.payments.settle_lapsed',
-    'billing.runner.charge_failures', 'billing.runner.daily', 'billing.runner.reconcile', 'billing.runner.restore', 'billing.runner.retry',
+  expect(hooked.map(job => job.id).sort()).toEqual(['billing.alerts.disputes', 'billing.alerts.send', 'billing.payments.detach',
+    'billing.payments.settle_lapsed', 'billing.runner.charge_failures', 'billing.runner.daily', 'billing.runner.reconcile', 'billing.runner.restore', 'billing.runner.retry',
     'billing.transitions.effect', 'billing.transitions.publish', 'billing.webhooks.dispatch', 'billing.webhooks.recover', 'links.campaigns.send',
     'members.erasure.clear_billing_email', 'members.erasure.redact_customer', 'members.erasure.redact_earlier', 'staff.leftover_passwords']);
 });
 it.each(hooked.map(job => [job.id, job] as const))('%s catches its gym up first', async (_id, job) => {
   await expect(job.handler(undefined, context)).rejects.toThrow('caught up ' + gymId);
-});
-
-it('catches the gym up before go-live reruns the restore check', async () => {
-  const order: string[] = [], restoreId = uuidv7();
-  configureChargeRunner({ postRestore: async () => { order.push('check'); } } as unknown as ChargeRunner);
-  await rerunRestoreReconciliation(gymId, new Date(), restoreId, async id => { order.push(id); });
-  expect(order).toEqual([gymId, 'check']);
 });

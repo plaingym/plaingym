@@ -27,6 +27,8 @@ import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
 import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/customers.js';
+import { stripeCustomerCreationsCatchup, stripeCustomerLinksCatchup } from '../billing/customers.catchup.js';
+import { signedLinkSessionsCatchup } from '../billing/signed-link-sessions.catchup.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { recordStripeSave, recordTestSwitch, stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
@@ -39,6 +41,7 @@ import { readStoredSecret } from './unreadable-secret.js';
 import { requireBackupDestination, type CheckBackupDestination } from './backup-destination.js';
 import { createStripeDisconnect } from './integrations.disconnect.js';
 import { createSmsIntegration, type SmsIntegrationOptions } from './integrations.sms.js';
+import { stripeStateCatchup } from './stripe-state.catchup.js';
 
 const t = createContextTranslator();
 
@@ -96,7 +99,7 @@ export interface IntegrationsOptions {
   /** Tests fake Google's token endpoint; production asks it about each client before saving. */
   checkGoogle?: CheckGoogle;
   smsFactory?: SmsIntegrationOptions['smsFactory'];
-  /** Run before a switch from test to live; returns the keys of the catch-up steps that failed. */
+  /** Run before a live key is saved, so before a switch from test to live or its offer; returns the keys of the catch-up steps that aren't done. */
   caughtUp?: (gymId: string) => Promise<readonly string[]>;
 }
 
@@ -215,6 +218,17 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   function paymentsInProgress(): never {
     throw new AppError('conflict', 'A payment or refund is still being processed. A refund reservation that never reached Stripe clears automatically after 23 hours, within the next hourly check. If still blocked after 24 hours, ask an owner or admin to check Stripe and payment reconciliation.',
       { restrictedKey: ['payments_in_progress'] });
+  }
+  /**
+   * Refuses the switch, or the offer of one, while a catch-up step whose tables the switch or its counts read isn't done:
+   * a live card an earlier release imported may be only in its audit row, and would be counted and removed as a test one.
+   * The other steps fill nothing it reads, so one that keeps failing doesn't keep a gym from going live.
+   */
+  function assertCaughtUp(behind: readonly string[]) {
+    // Read here, not when this module loads: the steps import billing code, which can lead back to it.
+    const steps = [stripeStateCatchup, stripeCustomerLinksCatchup, stripeCustomerCreationsCatchup, signedLinkSessionsCatchup];
+    if (steps.some(step => behind.includes(step.key)))
+      throw new AppError('unavailable', 'The upgrade is still finishing, so nothing was switched; try again in a few minutes', { restrictedKey: ['catchup_failed'] });
   }
   /** Refuses the switch while another write holds a row the clear locks; the save's transaction rolls back, so nothing changes. */
   function rowBusy(): never {
@@ -584,7 +598,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       assertChangeable('payments');
       const userId = userOf(context), gymId = context.gymId;
       const mode = restrictedKeyMode(input.restrictedKey);
-      const behind = input.clearTestData && mode === 'live' ? await caughtUp(gymId) : [];
+      // Before the reads below: an earlier release may have left a switch, a saved mode or an imported card only in its audit row.
+      const behind = mode === 'live' ? await caughtUp(gymId) : [];
       const { gym, previous, reference, saved, switching } = await scope(gymId, async (tx) => {
         const [row] = await readGym(tx, gymId);
         if (!row) throw new AppError('not_found', 'Gym not found');
@@ -596,12 +611,14 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         return { gym: row, previous: stored, reference: await stripeReference(tx, gymId), saved: await savedStripeMode(tx, gymId), switching: clearing };
       });
       assertRevised(gym.revision === input.revision ? [gym] : []);
-      // A live card an earlier release imported may be only in its audit row, and the switch would remove it as a test one.
-      if (switching && behind.length) throw new AppError('unavailable', "Couldn't finish the upgrade's catch-up, so nothing was switched. Try again.");
+      if (switching) assertCaughtUp(behind);
       // With no key stored (a setup skip, or settings that can't be read), the latest saved key's mode, while the app's own references exist.
       const locked = previous?.mode ?? (reference?.own ? saved : null);
-      if (reference && locked && locked !== mode && !switching)
+      if (reference && locked && locked !== mode && !switching) {
+        // This refusal offers the switch, and the owner confirms the counts (`testData`) read after it.
+        if (previous?.mode === 'test') assertCaughtUp(behind);
         throw new AppError('conflict', 'Stripe customers and payments exist in ' + locked + ' mode', { restrictedKey: ['mode_locked'] });
+      }
       const checked = reference && !switching && !importedOnly(previous, reference) ? reference : null;
       const origin = await options.origin(gymId);
       let connected: { config: StripeConfig; reused: boolean };

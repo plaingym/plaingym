@@ -319,6 +319,16 @@ describe('go-live settings', () => {
     // The checklist is read again, so the running check's result shows once it has one.
     expect(await screen.findByText(/Unresolved: 0/)).toBeDefined();
   });
+  it("says the check didn't run while the app's last upgrade is still finishing", async () => {
+    live.mockResolvedValue(reply(200, restored(null)));
+    client.POST.mockResolvedValue({ response: { ok: false, status: 503 },
+      error: { error: { code: 'unavailable', message: 'private', details: { restoreId: ['catchup_failed'] } }, requestId: 'r' } });
+    const user = userEvent.setup(); start();
+    await user.click(await screen.findByRole('button', { name: 'Check restored payments again' }));
+    expect((await screen.findByRole('alert')).textContent)
+      .toContain("The app's last upgrade is still finishing, so the payment check didn't run. Billing stays paused. Try again in a few minutes.");
+    expect(screen.queryByText(/payment check failed/)).toBeNull();
+  });
   it('reloads stale rerun requests and disables rerunning while billing is enabled', async () => {
     live.mockResolvedValueOnce(reply(200, restored())).mockResolvedValue(reply(200, restored(0, true)));
     client.POST.mockResolvedValue(reply(409));

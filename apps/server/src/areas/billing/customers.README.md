@@ -82,8 +82,9 @@ tables up to date:
   one) adds the missing `payment_method_imports` row, so a later switch to live keeps
   that card. The switch runs the catch-up first, at the process's first call for the gym
   or when it hasn't run for 20 minutes, and answers 503 with nothing changed while a step
-  isn't caught up: failed, waiting up to a minute after a failure, or still running after
-  5 seconds. What is already there stays.
+  it reads (both of these, `stripe_state` or `signed_link_sessions`) isn't caught up:
+  failed, waiting up to a minute after a failure, or still running after 5 seconds. What
+  is already there stays.
 * **Creations** (`stripe_customer_creations`). For each household an unlink,
   reservation, retry, release, ambiguity or hold audit names, the step works out the
   row from all of the household's such audits, as the migration that first filled it

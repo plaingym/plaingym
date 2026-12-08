@@ -624,7 +624,7 @@ it('shows why a bank debit release was refused in the form', async () => {
   expect(alert.textContent).toContain('Stripe still shows this debit as open. Cancel the payment in the Stripe Dashboard, then try again.');
 });
 
-it("gives a bank debit release its own text when Stripe can't be reached or has no record of the debit", async () => {
+it("gives a bank debit release its own text when Stripe can't be reached, an upgrade is still finishing or Stripe has no record of the debit", async () => {
   startProcessing(true, () => Response.json({ error: { code: 'unavailable', message: 'Stripe is unavailable',
     details: { reason: ['payments_unavailable'] } } }, { status: 503 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
@@ -632,6 +632,13 @@ it("gives a bank debit release its own text when Stripe can't be reached or has 
   const unavailable = await screen.findByRole('alert');
   expect(unavailable.textContent).toContain("Stripe couldn't be reached, so the invoice still waits for the bank debit. Try again shortly.");
   expect(unavailable.textContent).not.toContain('Any existing card or pay-link payment');
+  cleanup();
+  startProcessing(true, () => Response.json({ error: { code: 'unavailable', message: 'The upgrade is still finishing',
+    details: { reason: ['catchup_failed'] } } }, { status: 503 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  expect((await screen.findByRole('alert')).textContent)
+    .toContain("The app's last upgrade is still finishing, so the invoice still waits for the bank debit. Try again in a few minutes.");
   cleanup();
   startProcessing(true, () => Response.json({ error: { code: 'conflict', message: 'Stripe has no record of this debit under the current key',
     details: { reason: ['debit_unknown'] } } }, { status: 409 }));

@@ -103,7 +103,10 @@ session lease. Both manual reruns and restore-job retries take that lease, inclu
 older jobs without a restore ID. A check has no age-based expiry: completion or
 process exit releases its dedicated connection, and abandoned audit markers do not
 block a new check. The lease is held outside the short gym transactions; provider
-calls never run inside a transaction. A rerun whose check fails records
+calls never run inside a transaction. Under the lease, a rerun first runs the audit
+catch-up when that is due; while its `restores` step isn't done it answers 503 (`details`
+`{ restoreId: ["catchup_failed"] }`) and records nothing, so the last check's result
+stands. A rerun whose check fails records
 `settings.go_live.reconciliation_failed`. The page waits up to five minutes for the
 check, outside the settings save queue, so another section can still save. Past that,
 it says the check may still be running. Its response does not overwrite shared settings.

@@ -6,6 +6,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
 import { goLiveChecklistResponseSchema, maxJoinDocuments, updateGoLiveRequestSchema, type GoLiveChecklistItem, type UpdateGoLiveRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { createContextTranslator } from '../../core/language.js';
 import { logWarn } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
@@ -14,6 +15,7 @@ import { createWebhookHealthQuery } from '../billing/webhooks/inbox.js';
 import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { rerunRestoreReconciliation } from '../billing/runner/runner.jobs.js';
 import { restoreCheckLease, RestoreCheckBusyError, type RestoreCheckLease } from '../health/restore.billing-lease.js';
+import { restoresCatchup } from '../health/restore.catchup.js';
 import { readRestoreCheck, readSavedStripeMode, restoreCheckCoversStripe } from './go-live.restore.js';
 import type { SmsResolver } from './sms.js';
 
@@ -93,8 +95,11 @@ export function createGoLiveService(options: {
   smsStatus?: SmsResolver['status'];
   restoreCheck?: typeof rerunRestoreReconciliation;
   restoreCheckLease?: RestoreCheckLease;
+  /** Run before a restore check is rerun; returns the keys of the catch-up steps that aren't done. */
+  caughtUp?: (gymId: string) => Promise<readonly string[]>;
 }) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const webhooks = options.webhooks ?? createWebhookHealthQuery(scope);
   /**
    * The runtime resolver can throw when the saved configuration is unreadable. The checklist shows Payments as unchecked
@@ -184,6 +189,10 @@ export function createGoLiveService(options: {
     async rerunReconciliation(context: MutationContext, input: { revision: number; restoreId: string }): Promise<Checklist> {
       try {
         return await (options.restoreCheckLease ?? restoreCheckLease)(context.gymId, async () => {
+          // A restore an earlier release ran may have no record yet, and its check would end without running. Refused before
+          // the request is recorded, since a request ends the last check's result.
+          if ((await caughtUp(context.gymId)).includes(restoresCatchup.key))
+            throw new AppError('unavailable', t('settings/go-live:reconcileCatchup'), { restoreId: ['catchup_failed'] });
           const snapshotAt = await scope(context.gymId, async tx => {
             const [gym] = await tx.select(projection).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
             if (!gym) throw new AppError('not_found', t('settings/go-live:notFound'));

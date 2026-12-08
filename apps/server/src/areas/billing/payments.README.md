@@ -61,8 +61,10 @@ Owners and admins may also stop waiting for a Checkout bank debit through
 `POST /api/billing/invoices/{invoiceId}/release-processing` (`refunds.create`). It
 applies only to a `processing` invoice whose latest processing intent the hourly
 sweep flagged (`billing.runner.checkout_debit_unresolved`); otherwise it refuses
-`not_processing` or `debit_not_stuck` without calling Stripe. Outside any
-transaction it reads that intent from Stripe: a failed or cancelled debit releases
+`not_processing` or `debit_not_stuck` without calling Stripe. It first runs the audit
+catch-up when that is due; while its `payment_intents` step isn't done, a newer debit
+may be only in an earlier release's audit row, so a `processing` invoice answers 503
+`catchup_failed` and nothing changes. Outside any transaction it reads that intent from Stripe: a failed or cancelled debit releases
 the invoice, `succeeded` refuses `debit_paid`, `processing` refuses
 `debit_processing`, a pending or action-needed intent refuses `debit_open` (staff
 cancel it in the Stripe Dashboard first), an intent whose ID, gym or invoice

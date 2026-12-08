@@ -30,10 +30,13 @@ const switchNames = ['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'
  * minutes, so its save waits this long rather than the usual timeout. Saves from other sections wait behind it.
  */
 export const reconcileTimeoutMs = 5 * 60_000;
-/** The server names a check still running for the restore with this code, so a second one never overlaps it. */
-const checkRunning = (body: unknown) => {
+/**
+ * Whether the server refused a restore check with this code: `check_running` while one still runs for the restore, so a
+ * second one never overlaps it, or `catchup_failed` while the app's last upgrade is still finishing.
+ */
+const checkRefused = (body: unknown, code: 'check_running' | 'catchup_failed') => {
   const codes = (body as { error?: { details?: { restoreId?: unknown } } } | undefined)?.error?.details?.restoreId;
-  return Array.isArray(codes) && codes.includes('check_running');
+  return Array.isArray(codes) && codes.includes(code);
 };
 
 /** Shows the billing and member-email switches with the readiness checklist from the go-live contract. */
@@ -63,7 +66,7 @@ export function GoLiveSettings() {
   const dialogBox = useRef<HTMLDivElement>(null);
   // Set when the plain alert takes the read alert's place while the focus is elsewhere, so it doesn't take the focus then.
   const [quietMessage, setQuietMessage] = useState(false), [shownRead, setShownRead] = useState(false);
-  const [checking, setChecking] = useState(false), [checkError, setCheckError] = useState<'reconcileError' | 'reconcileTimeout' | 'reconcileBusy' | null>(null);
+  const [checking, setChecking] = useState(false), [checkError, setCheckError] = useState<'reconcileError' | 'reconcileTimeout' | 'reconcileBusy' | 'reconcileCatchup' | null>(null);
   // The switches save the gym revision that every section of the page shares, so another section's save doesn't stale them.
   const gym = useGymSettings(), settings = gym.settings;
   const query = useGoLiveChecklist(settings?.revision, gym.epoch);
@@ -226,7 +229,8 @@ export function GoLiveSettings() {
       const result = await gym.check((revision, signal) => api.POST('/api/settings/go-live/reconciliation', { signal, body: { revision, restoreId } }),
         { readAt: checklist.revision, timeoutMs: reconcileTimeoutMs });
       // A check already running for this restore (another tab, or one this page stopped waiting for) is left to finish.
-      if (result.status === 409 && checkRunning(result.error)) { setCheckError('reconcileBusy'); reloadChecklist(); return; }
+      if (result.status === 409 && checkRefused(result.error, 'check_running')) { setCheckError('reconcileBusy'); reloadChecklist(); return; }
+      if (result.status === 503 && checkRefused(result.error, 'catchup_failed')) { setCheckError('reconcileCatchup'); reloadChecklist(); return; }
       if (result.status === 409) { conflict(result, checklist.revision); return; }
       if (result.status >= 300) throw new Error();
       setChecklist(parseChecklist(result.data));

@@ -11,6 +11,7 @@ import { matDashboardResponseSchema, stripeTestPaymentReference } from '@plaingy
 import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
 import { TestClock } from '../../../core/clock.js';
 import type { Principal } from '../../../core/context.js';
+import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { createServerRegistry } from '../../../core/registry.js';
 import { areaContributions } from '../../../core/registry-areas.js';
 import { createApp } from '../../../app.js';
@@ -20,7 +21,9 @@ import { captureSmtp } from '../../../infra/email/test-smtp.js';
 import { FakePayments } from '../../../infra/payments/index.js';
 import { createAccountService } from '../../../infra/auth/accounts.js';
 import { authConfig } from '../../../infra/auth/config.js';
+import { oldMarks, withFailingStep } from '../../health/audit-catchup.test-helper.js';
 import { createGymSettingsAccessor } from '../../settings/settings.js';
+import { stripeStateCatchup } from '../../settings/stripe-state.catchup.js';
 import { createSignedLinksService } from '../../links/service.js';
 import { createMembersService } from '../../members/members.js';
 import { createRanksService } from '../../ranks/ranks.service.js';
@@ -311,6 +314,27 @@ describe('billing alerts with the real PostgreSQL queue and RLS', () => {
     expect(enqueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ disputeId: 'dp_live_won' }), expect.anything());
     expect(f.email.messages).toHaveLength(1);
   });
+  it.each([['sends nothing', false, 0], ['still sends when the catch-up step fails', true, 1]] as const)(
+    'for a queued alert whose test dispute an earlier release closed, %s', async (_name, fails, sent) => {
+      const f = await fixture();
+      const invoice = await factory('invoices', f.gymId, { disputeId: 'dp_rolled_back', disputeStatus: 'needs_response' });
+      // A payment not marked as test, so only the dispute's record can say the switch closed it.
+      await factory('payments', f.gymId, { invoiceId: invoice.id, method: 'cash' });
+      await f.alerts.disputes(f.gymId);
+      expect(await f.readJobs()).toHaveLength(1);
+      await oldMarks(db.forGym, f.gymId);
+      // The earlier release's switch to live: the invoice and its audit row, with no dispute record.
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeStatus: 'closed' }).where(eq(invoices.id, invoice.id)));
+      await factory('auditEvents', f.gymId, { action: 'billing.invoice.disputed', targetType: 'invoice', targetId: invoice.id,
+        after: { disputeId: 'dp_rolled_back', disputeStatus: 'closed', reason: 'stripe_test_cleared' } });
+      // The jobs' own catch-up has no scope option, so this one reads the test database.
+      const queue = new PostgresJobs({ database: db, clock: f.clock, listGyms: async () => [{ gymId: f.gymId, timezone: f.timezone }] });
+      createServerRegistry({ jobs: createBillingAlertJobs(() => f.alerts, gymId => ensureCaughtUp(gymId, db.forGym)) }).registerJobs(queue, new Set());
+      if (fails) await withFailingStep(stripeStateCatchup, () => drain(queue));
+      else await drain(queue);
+      expect(f.email.messages).toHaveLength(sent);
+      expect(await f.readJobs()).toMatchObject([{ status: 'succeeded' }]);
+    });
   it('neither scans nor sends a final test dispute on a mixed invoice, using its latest recorded payment', async () => {
     const f = await fixture();
     const invoice = await factory('invoices', f.gymId, { disputeId: 'dp_final_test', disputeStatus: 'won' });

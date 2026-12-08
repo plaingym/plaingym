@@ -138,6 +138,7 @@
   "payments.modeLockedLive": "Há clientes, cartões ou pagamentos de produção na Stripe, então uma chave de teste não pode substituir a de produção.",
   "payments.inProgress": "Um pagamento ou reembolso ainda está sendo processado. Uma reserva de reembolso que nunca chegou à Stripe é liberada sozinha depois de 23 horas, na próxima verificação de hora em hora. Se continuar bloqueado depois de 24 horas, peça a um proprietário ou administrador para conferir a Stripe e a conciliação de pagamentos.",
   "payments.busy": "Outra alteração desta academia estava sendo salva, então a chave não foi trocada. Tente de novo em instantes.",
+  "payments.catchupFailed": "A última atualização do app ainda está terminando, então a chave não foi trocada. Tente de novo em alguns minutos.",
   "payments.lockedTest": "Há alunos com clientes, cartões ou pagamentos da Stripe em modo de teste. Uma nova chave de teste precisa ser da mesma conta Stripe. Uma chave de produção pode substituí-la depois que você confirmar a limpeza dos dados de teste.",
   "payments.importedOnly": "Há famílias com IDs de cliente da Stripe vindos de uma importação, e nada mais liga a academia a uma conta Stripe ainda, então uma chave de qualquer conta é aceita. Com uma chave de produção, clientes que a conta não consegue ler recebem um novo na primeira vez que pagam ou salvam um cartão. Uma chave de teste não lê clientes de produção, então, com ela, os links de pagamento e cartão dessas famílias não ficam disponíveis.",
   "payments.switchTitle": "Mudar para o modo de produção",

@@ -13,10 +13,9 @@ import { StripeTestModeSwitched } from '../stripe-writes.js';
 
 let configured: ChargeRunner | undefined;
 export function configureChargeRunner(runner: ChargeRunner) { configured = runner; }
-/** Used by go-live's explicit rerun; resolves the same runner configured for the worker. */
-export async function rerunRestoreReconciliation(gymId: string, snapshotAt: Date, restoreId: string, caughtUp: EnsureCaughtUp = ensureCaughtUp) {
+/** Used by go-live's explicit rerun, which catches the gym up first; resolves the same runner configured for the worker. */
+export async function rerunRestoreReconciliation(gymId: string, snapshotAt: Date, restoreId: string) {
   if (!configured) throw new Error('Charge runner is not configured');
-  await caughtUp(gymId);
   return configured.postRestore(gymId, snapshotAt, restoreId);
 }
 export function createRunnerJobs(read: () => ChargeRunner | undefined = () => configured,

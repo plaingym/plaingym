@@ -47,11 +47,13 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   you were rolled back or before the catch-up, counts as a live one again, and a test-mode dispute recorded meanwhile
   isn't alerted as a live one. Until then, one can be when its invoice also has other payments. A switch from test to
   live made after upgrading again keeps the live cards you imported while rolled back: it runs the catch-up first, and
-  if that fails or takes more than a few seconds, it changes nothing and asks you to try again.
+  if a part it needs fails or takes more than a few seconds, it changes nothing and asks you to try again in a few
+  minutes.
 - The bank debits an invoice is or was waiting for are now kept in a table of their own, filled by the upgrade from the
   earlier audit records. Those that start, fail or need checking while you are rolled back to the previous minor release
   are added in their order within 15 minutes of upgrading again, and before billing's next job runs, the hourly check of
-  unsettled debits included, and before "Stop waiting for this bank debit" on an invoice acts.
+  unsettled debits included, and before "Stop waiting for this bank debit" on an invoice acts, which asks you to try
+  again in a few minutes until they are.
 - How a refund came about, what Stripe later reported about it and when an invoice was first refunded are now kept on
   the refund and the invoice, filled by the upgrade from the earlier audit records. Refunds and Stripe reports recorded
   while you are rolled back to the previous minor release are caught up within 15 minutes of upgrading again. What

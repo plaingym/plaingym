@@ -17,10 +17,10 @@ export function createBillingAlertJobs(read: () => BillingAlerts | undefined = (
     { id: 'billing.alerts.card_expiry', cron: '0 9 * * *', async handler(_payload, context) {
       await service().cardExpiry(context.gymId);
     } },
+    // Both leave out a test dispute an earlier release closed. A step that fails doesn't stop a send, so no alert is lost.
     ...caughtUpFirst([{ id: 'billing.alerts.disputes', cron: '41 * * * *', async handler(_payload, context) {
       await service().disputes(context.gymId);
-    } }], caughtUp),
-    { id: sendAlertJob, async handler(payload, context) { await service().send(payload, context); } },
+    } }, { id: sendAlertJob, async handler(payload, context) { await service().send(payload, context); } }], caughtUp),
     { id: sendCardSmsJob, async handler(payload, context) { await service().sendSms(payload, context); } },
   ];
 }

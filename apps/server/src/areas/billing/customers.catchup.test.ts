@@ -15,7 +15,9 @@ import { authConfig } from '../../infra/auth/config.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
+import { auditCatchupSteps } from '../health/audit-catchup.steps.js';
 import { oldMarks, withFailingStep } from '../health/audit-catchup.test-helper.js';
+import { gymMarkersCatchup } from '../health/markers.catchup.js';
 import { ambiguousMatchAction, campaignCreationLease, campaignCustomerHolds, matchCampaignCustomer, matchHeldAction } from '../links/campaigns.customers.js';
 import { createIntegrationsService } from '../settings/integrations.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
@@ -65,15 +67,18 @@ class LiveFixtures extends StripeFixtures {
     return 'livemode' in result ? { ...result, livemode: true } : result;
   }
 }
-/** Saves a test key, and returns a save of a live one that clears test data. */
-async function testMode() {
+/**
+ * Saves a test key, and returns a live key's first save, which the server refuses with the offer to switch, the counts
+ * the owner then confirms, and the save that clears test data.
+ */
+async function testMode(caughtUp?: () => Promise<readonly string[]>) {
   const env = { AUTH_SECRET: 'customer-catchup-secret-with-32-characters', TENANCY: 'single', AUTH_PASSWORD_LOGIN: 'auto' };
   const test = new StripeFixtures('provisioning', undefined, 1000), live = new LiveFixtures('provisioning', undefined, 2000);
   const transport = (key: string) => key.startsWith('rk_live_') ? live : test;
   // Each save has its own service and scope, like a request to another app process.
   const open = () => createIntegrationsService({ key: Buffer.alloc(32, 7), env, config: authConfig(env, false), origin: async () => 'https://gym.invalid',
     hasPassword: async () => false, clock, requestSnapshot: async () => undefined, checkDestination: async () => undefined,
-    scope: (id, fn) => database.forGym(id, fn), sendTest: async () => undefined, transport,
+    scope: (id, fn) => database.forGym(id, fn), sendTest: async () => undefined, transport, ...(caughtUp ? { caughtUp } : {}),
     provisioner: key => stripeProvisioner(transport(key), key.startsWith('rk_live_') ? 'live' : 'test') });
   const actor = { kind: 'user' as const, userId: (await factory('authUser', gymId)).id };
   const save = async (restrictedKey: string, clearTestData = false) => {
@@ -81,8 +86,10 @@ async function testMode() {
     return service.saveStripe({ gymId, actor }, { revision: (await service.get(gymId, actor.userId)).revision, restrictedKey, clearTestData });
   };
   await save('rk_test_catchup');
-  return { switchToLive: () => save('rk_live_catchup', true), liveRequests: vi.spyOn(live, 'request') };
+  return { firstLiveKey: () => save('rk_live_catchup'), counts: async () => (await open().get(gymId, actor.userId)).payments.testData,
+    switchToLive: () => save('rk_live_catchup', true), liveRequests: vi.spyOn(live, 'request') };
 }
+const stillFinishing = { code: 'unavailable', details: { restrictedKey: ['catchup_failed'] } };
 
 describe('customer links and imported cards', () => {
   it('keeps a card the earlier release imported, and clears a test customer it linked, at a switch to live', async () => {
@@ -113,8 +120,8 @@ describe('customer links and imported cards', () => {
     expect(now.cards.find(row => row.id === saved.id)!.revokedAt).not.toBeNull();
   });
 
-  it('catches up before a switch to live, which answers 503 and changes nothing while a step fails', async () => {
-    const { switchToLive, liveRequests } = await testMode();
+  it('catches up before a switch to live, which answers 503 and changes nothing while a step it reads fails', async () => {
+    const { firstLiveKey, switchToLive, liveRequests } = await testMode();
     const household = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedLive' });
     await oldMarks(database.forGym, gymId);
     const kept = await factory('paymentMethods', gymId, { householdId: household.id, processorId: 'pm_ImportedLive' });
@@ -124,7 +131,8 @@ describe('customer links and imported cards', () => {
       cards: await tx.select().from(paymentMethods).orderBy(asc(paymentMethods.id)), audits: await tx.select().from(auditEvents).orderBy(asc(auditEvents.id)) }));
 
     const before = await rows();
-    await withFailingStep(stripeCustomerLinksCatchup, () => expect(switchToLive()).rejects.toMatchObject({ code: 'unavailable' }));
+    for (const send of [firstLiveKey, switchToLive])
+      await withFailingStep(stripeCustomerLinksCatchup, () => expect(send()).rejects.toMatchObject(stillFinishing));
     expect(await rows()).toEqual(before);
     expect(liveRequests).not.toHaveBeenCalled();
 
@@ -132,6 +140,43 @@ describe('customer links and imported cards', () => {
     const { cards } = await rows();
     expect(cards.find(row => row.id === kept.id)!.revokedAt).toBeNull();
     expect(cards.find(row => row.id === saved.id)!.revokedAt).not.toBeNull();
+  });
+
+  it.each(auditCatchupSteps().map(step => step.key))('a switch to live is refused only when it reads the unfinished step: %s', async key => {
+    const { switchToLive } = await testMode(async () => [key]);
+    await factory('households', gymId, { stripeCustomerId: 'cus_ImportedLive' });
+    if (['stripe_state', 'stripe_customer_links', 'stripe_customer_creations', 'signed_link_sessions'].includes(key))
+      await expect(switchToLive()).rejects.toMatchObject(stillFinishing);
+    else expect((await switchToLive()).payments.mode).toBe('live');
+  });
+
+  it('counts a card the earlier release imported as kept once the first live key is refused, also while an unrelated step fails', async () => {
+    const { firstLiveKey, counts, switchToLive, liveRequests } = await testMode();
+    const household = await factory('households', gymId, { stripeCustomerId: 'cus_ImportedLive' });
+    await oldMarks(database.forGym, gymId);
+    const kept = await factory('paymentMethods', gymId, { householdId: household.id, processorId: 'pm_ImportedLive' });
+    await audited('payment_method.created', kept.id, null, minutes(1));
+    await audited('waiver.signature_image.claimed', uuidv7());
+    expect(await counts()).toMatchObject({ cards: 1, importedCards: 0 });
+
+    await withFailingStep(gymMarkersCatchup, async () => {
+      await expect(firstLiveKey()).rejects.toMatchObject({ code: 'conflict', details: { restrictedKey: ['mode_locked'] } });
+      expect(liveRequests).not.toHaveBeenCalled();
+      expect(await counts()).toMatchObject({ cards: 0, importedCards: 1 });
+      expect((await switchToLive()).payments.mode).toBe('live');
+    });
+    expect(await database.forGym(gymId, tx => tx.select().from(paymentMethods))).toMatchObject([{ id: kept.id, revokedAt: null }]);
+  });
+
+  it('saves a live key without offering a switch when only test data the earlier release already cleared is left', async () => {
+    const { firstLiveKey, counts } = await testMode();
+    const household = await factory('households', gymId, { stripeCustomerId: null });
+    await factory('paymentMethods', gymId, { householdId: household.id, processorId: 'pm_ClearedTest', revokedAt: clock.now() });
+    await oldMarks(database.forGym, gymId);
+    // The earlier release's switch to live, before its owner saved a test key again.
+    await audited('integrations.stripe_test_cleared', gymId, {}, minutes(1), { targetType: 'gym' });
+    expect(await counts()).not.toBeNull();
+    expect((await firstLiveKey()).payments.mode).toBe('live');
   });
 
   it('fills an empty adoption or link and leaves the ones already there', async () => {

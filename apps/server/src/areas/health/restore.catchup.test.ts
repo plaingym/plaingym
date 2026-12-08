@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { auditCatchupMarks, auditEvents, gymRestores, uuidv7 } from '@plaingym/db';
+import { auditCatchupMarks, auditEvents, gymRestores, uuidv7, writeAudit } from '@plaingym/db';
 import { createAuditCatchup } from '../../core/audit-catchup.js';
-import { configureChargeRunner, createRunnerJobs, rerunRestoreReconciliation } from '../billing/runner/runner.jobs.js';
+import { configureChargeRunner, createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { useRunnerFixture, type Fixture } from '../billing/runner/runner.fixture.test-helper.js';
+import { createGoLiveService } from '../settings/go-live.js';
 import { restoresCatchup } from './restore.catchup.js';
 
 const { db, fixture } = useRunnerFixture();
@@ -63,12 +64,22 @@ describe('restores an older release recorded only as audit rows', () => {
       expect(checked.audits.filter(row => row.action === 'billing.runner.restore_check_started')).toMatchObject([{ targetId: restoreId }]);
       expect((await records(f.gymId)).map(row => row.restoreAuditId)).toEqual([restoreId]);
     });
-    it('runs for the go-live rerun, too', async () => {
+    it('runs for the go-live rerun, too, which answers unavailable and records nothing until the step is done', async () => {
       const { f, restoreId, snapshotAt } = await olderRestore();
+      await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
+        targetType: 'restore', targetId: restoreId, after: { snapshotAt: snapshotAt.toISOString() }, occurredAt: f.clock.now() }));
       configureChargeRunner(f.runner);
-      const result = await rerunRestoreReconciliation(f.gymId, snapshotAt, restoreId, caughtUp);
-      expect(result).toMatchObject({ readyForOwnerReview: true });
-      expect(result).not.toHaveProperty('superseded', true);
+      // Cut short: the first call stops waiting before the step is done.
+      const behind = vi.fn(async (gymId: string): Promise<readonly string[]> => { await caughtUp(gymId); return ['refunds']; })
+        .mockResolvedValueOnce(['restores', 'refunds']);
+      const goLive = createGoLiveService({ scope: db.forGym, clock: f.clock, smtpConfigured: async () => true,
+        restoreCheckLease: async (_gymId, run) => run(), caughtUp: behind });
+      const { revision } = await goLive.checklist(f.gymId), before = (await f.read()).audits;
+      const rerun = () => goLive.rerunReconciliation({ gymId: f.gymId, actor: { kind: 'system' } }, { revision, restoreId });
+      await expect(rerun()).rejects.toMatchObject({ code: 'unavailable', details: { restoreId: ['catchup_failed'] } });
+      expect((await f.read()).audits).toEqual(before);
+      expect((await rerun()).restoreReconciliation).toMatchObject({ restoreId, unresolved: 0 });
+      expect((await f.read()).audits.filter(row => row.action === 'billing.runner.restore_check_started')).toMatchObject([{ targetId: restoreId }]);
     });
   });
 });

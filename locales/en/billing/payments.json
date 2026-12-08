@@ -212,6 +212,7 @@
   "errors.debit_mismatch": "Stripe's record of this debit doesn't match this invoice. Check it in the Stripe Dashboard.",
   "errors.debit_unknown": "Stripe has no record of this debit under the gym's current Stripe key, for example after the key was changed or the payment was deleted, so the invoice keeps waiting for it and can't be released here. Check the debit in the Stripe Dashboard of the account that made it.",
   "errors.release_unavailable": "Stripe couldn't be reached, so the invoice still waits for the bank debit. Try again shortly.",
+  "errors.catchup_failed": "The app's last upgrade is still finishing, so the invoice still waits for the bank debit. Try again in a few minutes.",
   "errors.debit_unconfigured": "No Stripe key is saved for this gym, so the bank debit can't be checked and the invoice keeps waiting for it. Save the gym's Stripe key in Settings, then try again.",
   "errors.debit_unreadable": "Stripe wouldn't show this debit to the gym's current Stripe key, so the invoice keeps waiting for it. Check that the saved key is current and can read payments, then try again.",
   "recordDebit": "Record this settled bank debit",

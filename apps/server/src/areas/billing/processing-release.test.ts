@@ -77,12 +77,23 @@ describe('releasing an invoice stuck on a flagged Checkout bank debit', () => {
     expect((await f.row()).status).toBe('processing');
   });
 
-  it('goes on when the catch-up fails', async () => {
-    const f = await fixture(), caughtUp = vi.fn(async () => ['payment_intents']);
+  it('answers unavailable and changes nothing while the payment intents aren\'t caught up, and works once only other steps aren\'t', async () => {
+    const f = await fixture(), caughtUp = vi.fn(async () => ['payment_intents', 'refunds']);
     const service = createPaymentService({ scope: db.forGym, clock: f.clock, transitions: f.transitions, caughtUp,
       paymentsFor: async () => ({ findCharge: f.findCharge }) as unknown as Payments });
+    const row = await f.row(), audits = await f.audits();
+    await expect(service.releaseProcessing(f.context, f.bill.id)).rejects.toMatchObject(refused('catchup_failed', 'unavailable'));
+    expect(f.findCharge).not.toHaveBeenCalled();
+    expect(await f.row()).toEqual(row);
+    expect(await f.since(audits)).toEqual([]);
+    caughtUp.mockResolvedValue(['refunds']);
     expect(await service.releaseProcessing(f.context, f.bill.id)).toMatchObject({ status: 'open' });
-    expect(caughtUp).toHaveBeenCalledExactlyOnceWith(f.gymId);
+    expect(caughtUp).toHaveBeenCalledTimes(2);
+    expect(caughtUp).toHaveBeenLastCalledWith(f.gymId);
+    // An invoice that doesn't wait for a debit, or isn't there, keeps its own answer.
+    caughtUp.mockResolvedValue(['payment_intents']);
+    await expect(service.releaseProcessing(f.context, f.bill.id)).rejects.toMatchObject(refused('not_processing'));
+    await expect(service.releaseProcessing(f.context, uuidv7())).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('makes a one-off invoice open once Stripe reports the debit cancelled, without dunning, and cash then pays it', async () => {

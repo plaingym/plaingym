@@ -108,8 +108,9 @@ under the invoice lock). Only a dispute recorded without its payment (copied fro
 audit that had none) falls back to requiring every invoice payment to be marked.
 A dispute an earlier release recorded only as an audit row (after a rollback and a
 second upgrade) gets its record from the audit catch-up (`stripe-state.catchup.ts`),
-which fills a missing payment or closing time and never reopens a closed dispute.
-Restore uses the same query. The scan leaves it out, and a send job queued
+which fills a missing payment or closing time and never reopens a closed dispute. The
+scan and each send run it first when it is due, and go on if a step fails, so an alert
+can be late but is never lost. Restore uses the same query. The scan leaves it out, and a send job queued
 or retrying before the switch finds it and sends nothing.
 
 Send jobs explicitly allow **48 attempts for cards** and **18 for disputes**.
