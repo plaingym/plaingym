@@ -131,6 +131,22 @@ bank debit** on an invoice with `debitFlagged`; its dialog shows the check's
 answer and confirms exactly that intent and customer. The sweep itself still
 records nothing for a mismatched customer.
 
+When a Stripe disconnect left a cancelled private lesson's card or bank-debit refund
+to staff (`processorPaymentsLeftToStaff` in `alerts/refund-owed.ts`), the invoice
+detail has `stripeRefundLeftCents`, what those payments still hold, and staff who
+may refund can record it as already refunded in the Stripe Dashboard through
+`POST /api/billing/invoices/{invoiceId}/record-stripe-refund` (`refunds.create`,
+`stripe-refund-record.ts`). It never calls Stripe, so it works connected or not. The
+body is the whole amount staff confirmed. Under the invoice lock it refuses
+`pending_refund` while one of those payments has a pending refund,
+`stripe_refund_not_left` when nothing is left (also on a repeat, or an invoice no
+disconnect left to staff) and `stripe_refund_changed` for any other amount. Otherwise
+each payment gets one succeeded refund with no processor ID and the reason
+`refunded_in_stripe`, and the invoice one `billing.invoice.stripe_refund_recorded`
+audit naming the staff member, amount and refunds. No email is queued. Stripe's own
+report of that refund is then matched to the record
+([invoice transitions](transitions/README.md)).
+
 They may also void an open or past-due invoice through
 `POST /api/billing/invoices/{invoiceId}/void` (`refunds.create`) with a required
 reason. The void first releases what blocks it, outside any transaction: it

@@ -90,7 +90,11 @@ settled bank debit**: its dialog reads Stripe when it opens and shows the paymen
 and the settled time), with Confirm disabled until that read answers; Confirm
 records exactly that intent and customer, and the page then says the invoice is
 paid. A refusal of the read or the record shows its reason (a changed debit reads
-Stripe again); long Stripe IDs wrap on a phone. Server routes enforce the same permissions. A
+Stripe again); long Stripe IDs wrap on a phone. An invoice with
+`stripeRefundLeftCents` (a cancelled private lesson whose card refund a Stripe
+disconnect left to staff) offers staff with `refunds.create` **Already refunded in
+Stripe**: the form names the amount, Confirm records exactly that amount without
+sending money, and the page then says it is recorded. Server routes enforce the same permissions. A
 failed charge reports that the invoice remains open; unresolved outcomes tell
 staff to check the invoice before collecting another payment. A refund that
 comes back failed or canceled shows an error above the invoice saying nothing was

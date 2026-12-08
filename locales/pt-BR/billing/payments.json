@@ -228,5 +228,11 @@
   "errors.debit_changed": "O Stripe agora informa um débito ou cliente diferente do mostrado. Confira o pagamento de novo antes de registrá-lo.",
   "errors.record_debit_open": "O Stripe ainda mostra este débito como em aberto, então ainda não há pagamento concluído para registrar.",
   "errors.record_debit_unknown": "O Stripe não tem registro deste débito na chave do Stripe atual da academia, então ele não pode ser registrado aqui. Confira o débito no painel do Stripe da conta que o fez.",
-  "errors.record_unavailable": "Não foi possível acessar o Stripe, então nada foi registrado. Tente de novo em instantes."
+  "errors.record_unavailable": "Não foi possível acessar o Stripe, então nada foi registrado. Tente de novo em instantes.",
+  "stripeRefund": "Já reembolsado no Stripe",
+  "stripeRefundHelp": "Confirme só se o painel do Stripe mostrar que {amount} foi reembolsado para esta fatura. Isto registra o reembolso aqui. Nenhum dinheiro nem e-mail é enviado.",
+  "stripeRefundRecorded": "O reembolso feito no Stripe foi registrado.",
+  "stripeRefundReason": "Registrado pela equipe como já reembolsado no Stripe",
+  "errors.stripe_refund_not_left": "Não há mais pagamento por cartão ou banco para registrar como reembolsado nesta fatura. Recarregue a fatura para ver os reembolsos.",
+  "errors.stripe_refund_changed": "O valor que falta reembolsar mudou, então nada foi registrado. Volte à fatura e confira os reembolsos."
 }

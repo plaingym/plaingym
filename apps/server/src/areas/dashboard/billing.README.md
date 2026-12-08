@@ -53,8 +53,8 @@ Definitions, also explained on each widget:
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
   the refund on the lesson's invoice removes the lesson. A lesson whose audit has `stripeDisconnected: true` also
   counts what its card and bank-debit payments still hold (not test-mode ones). Those leave the count when their refund
-  is recorded here: one made in the app or reported by Stripe's webhook, so only with Stripe connected again. A refund
-  made in the Stripe Dashboard while Stripe is disconnected is never recorded, so its lesson stays counted. The answer names up to 20 of those invoices (`invoices`,
+  is recorded here: one made in the app or reported by Stripe's webhook, both only with Stripe connected again, or one
+  staff record as already refunded in Stripe, connected or not (`areas/billing/payments.README.md`). The answer names up to 20 of those invoices (`invoices`,
   by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every
   owed invoice, and the panel says how many it shows when it lists fewer; **All invoices owed back** opens the invoice list filtered to them (`refundOwed=cash`, built
   on the same owed lessons).

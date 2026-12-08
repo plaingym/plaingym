@@ -455,6 +455,16 @@ notice. It runs without a delay and names what the payment's succeeded refunds l
 unrefunded. An external refund's identity, reservation releases and recording share
 one invoice lock and transaction, so the notice counts the refund that caused the
 release once it has succeeded. If recording fails, all releases and their notices roll back too.
+A payment may hold a refund staff recorded by hand as already made in Stripe (succeeded,
+no processor ID, reason `refunded_in_stripe`; `../payments.README.md`). A Stripe refund with
+no row of its own is matched to it, so the money counts once: the record of the same
+amount takes the processor ID, or a larger one is split, the matched part keeping its
+time (`billing.refund.matched`). A success larger than every record replaces as much of
+them as it covers (`billing.refund.replaced`). A pending report changes nothing. A failed
+or canceled one is matched too and then reverses that part as any failed refund does, with
+the `refund_failed` notice, so the money is owed again. If that was an earlier attempt and
+the later refund succeeded, its own report records it, or staff record it again. A failed
+refund the app itself sent (it names a reservation) leaves the record alone.
 Processor-bound pending refunds are read outside the transaction and terminal outcomes
 are reconciled under the lock before deciding which unsent reservations no longer fit.
 A pending row the processor reports missing (the read answers unknown with `missing: true`:

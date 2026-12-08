@@ -213,7 +213,8 @@ again, and every change is recorded in the audit log without them.
   cards and payment history stay, so connecting the same Stripe account and mode again
   picks up where you left off. Handle later refunds and disputes in your Stripe
   Dashboard, including the refund of a card-paid private lesson cancelled meanwhile:
-  staff get an email and the billing dashboard lists it. If Stripe refuses the stored key, or it can't be read, open pages can't
+  staff get an email and the billing dashboard lists it until an owner or admin
+  chooses **Already refunded in Stripe** on its invoice. If Stripe refuses the stored key, or it can't be read, open pages can't
   be closed: the page asks you to confirm once more, and you then check the Stripe
   Dashboard for payments made over the next day. Removed cards and erased members
   that still have to be cleared at Stripe wait until you connect the account again.

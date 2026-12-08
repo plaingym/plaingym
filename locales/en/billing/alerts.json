@@ -10,7 +10,7 @@
   "privateRefundOwedBody": "The private lesson for {student}, {lessonType} on {when}, was cancelled and its payment comes back. {amount} of it was paid by cash, check or another way outside the card processor, so nothing was refunded automatically: hand it back, then record the refund on invoice {number}.",
   "privateRefundOwedButton": "Open the invoice",
   "privateRefundOwedStripeSubject": "Payment to refund for a cancelled private lesson",
-  "privateRefundOwedStripeBody": "The private lesson for {student}, {lessonType} on {when}, was cancelled and its payment comes back. Stripe was disconnected, so the app didn't send this refund and won't send it later. Refund {processorAmount} in your Stripe Dashboard (invoice {number}). Check there first that nobody has refunded it yet: refunds made while Stripe is disconnected don't show up in this app.",
+  "privateRefundOwedStripeBody": "The private lesson for {student}, {lessonType} on {when}, was cancelled and its payment comes back. Stripe was disconnected, so the app didn't send this refund and won't send it later. Refund {processorAmount} in your Stripe Dashboard (invoice {number}). Check there first that nobody has refunded it yet. Once it's refunded there, an owner or admin opens the invoice and chooses Already refunded in Stripe.",
   "privateRefundOwedStripeManual": "Another {amount} was paid by cash, check or another way: hand it back, then record the refund on invoice {number}.",
   "privateRefundOwedStripeButton": "Open the invoice",
   "privateRefundOwedStudentFallback": "a student",

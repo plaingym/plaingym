@@ -373,6 +373,10 @@ Checkout at Stripe, and refuses when either turns out paid or Stripe can't be
 reached, so an invoice whose payment succeeded is never voided. Voiding revokes the invoice's pay links and
 prevents further collection. A late Stripe success is recorded and refunded as a duplicate.
 
+Recording a cancelled private lesson's card payment as already refunded in Stripe also uses
+`refunds.create`. It calls Stripe for nothing, is audited with the staff member, and is refused
+unless a Stripe disconnect left that refund to staff.
+
 ### Member capabilities
 
 | Capability | Payer | Member |

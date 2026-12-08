@@ -2,7 +2,7 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { classPackSales, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import { idSchema, moneySchema, refundReleased } from '@plaingym/shared/contracts';
+import { idSchema, moneySchema, refundedInStripeReason, refundReleased } from '@plaingym/shared/contracts';
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import { logWarn } from '../../../core/log.js';
 import type { RefundTransition, ProcessorRefundTransition, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
@@ -183,6 +183,17 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
       throw new Error('Refund reservation is ambiguous');
     return applyRefund(tx, context, clock, invoice, { ...request, refundId: untagged[0]!.id }, {}, warnings);
   }
+  const byHand = rows.filter(recordedByHand);
+  if (byHand.length) {
+    // Staff already recorded this money as refunded in Stripe. A pending refund changes nothing until it ends.
+    if (value.status === 'pending') return result('ignored', invoice);
+    // A refund the app itself sent is never the one staff made in Stripe, so its failure says nothing about theirs.
+    const matched = value.status === 'succeeded' || value.reservationId === undefined
+      ? await matchByHand(tx, context, clock, byHand, request) : undefined;
+    // Stripe canceled a refund staff recorded as made: it ends like a failed one, so the money is owed again.
+    if (matched) return applyRefund(tx, context, clock, invoice,
+      { ...request, refundId: matched, status: value.status === 'succeeded' ? 'succeeded' : 'failed' }, {}, warnings);
+  }
   if (!refundReleased(value)) {
     // Unread processor rows keep their reservations, including rows linked after the processor reads.
     // Release confirmed missing rows newest first. If the external refund still needs room, an unread row forces a retry.
@@ -226,6 +237,46 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     }
   }
   return applyRefund(tx, context, clock, invoice, request, { appCreated }, warnings);
+}
+
+/** A refund staff recorded as already made in Stripe that no Stripe refund has been matched to yet. */
+const recordedByHand = (row: typeof refunds.$inferSelect) =>
+  row.status === 'succeeded' && row.processorId === null && row.reason === refundedInStripeReason;
+
+/**
+ * Gives a reported Stripe refund the money staff recorded by hand, so it is counted once: the record of the same amount
+ * takes the Stripe ID, or a larger one is split, the matched part keeping its time. Returns the matched row. Staff may
+ * have made one refund in several parts, so the rest waits for the next report. A success larger than every record
+ * replaces as much of them as it covers and is then recorded like any other Stripe refund.
+ */
+async function matchByHand(tx: Transaction, context: MutationContext, clock: Clock, byHand: readonly (typeof refunds.$inferSelect)[],
+  request: RefundTransition): Promise<string | undefined> {
+  const processorId = request.processorId!, matchedAudit = (id: string, fromRefundId?: string) => audit(tx, context, clock,
+    'billing.refund.matched', 'refund', id, { processorId, amountCents: request.amountCents, currency: request.currency,
+      ...(fromRefundId ? { fromRefundId } : {}) });
+  const same = byHand.find(row => row.amountCents === request.amountCents);
+  if (same) {
+    await tx.update(refunds).set({ processorId }).where(eq(refunds.id, same.id));
+    await matchedAudit(same.id);
+    return same.id;
+  }
+  const larger = byHand.find(row => row.amountCents > request.amountCents);
+  if (larger) {
+    await tx.update(refunds).set({ amountCents: larger.amountCents - request.amountCents }).where(eq(refunds.id, larger.id));
+    await tx.insert(refunds).values({ ...larger, id: request.refundId, amountCents: request.amountCents, processorId });
+    await matchedAudit(request.refundId, larger.id);
+    return request.refundId;
+  }
+  if (request.status !== 'succeeded') return undefined;
+  let covered = request.amountCents;
+  for (const row of byHand) {
+    if (covered <= 0) break;
+    await tx.update(refunds).set(row.amountCents > covered ? { amountCents: row.amountCents - covered } : { status: 'canceled' })
+      .where(eq(refunds.id, row.id));
+    await audit(tx, context, clock, 'billing.refund.replaced', 'refund', row.id, { processorId, amountCents: Math.min(row.amountCents, covered) });
+    covered -= row.amountCents;
+  }
+  return undefined;
 }
 
 const refundProvenance = 'billing.refund.provenance';

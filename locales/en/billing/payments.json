@@ -228,5 +228,11 @@
   "errors.debit_changed": "Stripe now reports a different debit or customer than the one shown. Check the payment again before recording it.",
   "errors.record_debit_open": "Stripe still shows this debit as open, so there is no settled payment to record yet.",
   "errors.record_debit_unknown": "Stripe has no record of this debit under the gym's current Stripe key, so it can't be recorded here. Check the debit in the Stripe Dashboard of the account that made it.",
-  "errors.record_unavailable": "Stripe couldn't be reached, so nothing was recorded. Try again shortly."
+  "errors.record_unavailable": "Stripe couldn't be reached, so nothing was recorded. Try again shortly.",
+  "stripeRefund": "Already refunded in Stripe",
+  "stripeRefundHelp": "Confirm only if the Stripe Dashboard shows that {amount} was refunded for this invoice. This records the refund here. It sends no money and no email.",
+  "stripeRefundRecorded": "The refund made in Stripe is recorded.",
+  "stripeRefundReason": "Recorded by staff as already refunded in Stripe",
+  "errors.stripe_refund_not_left": "There is no card or bank payment left to record as refunded on this invoice. Reload the invoice to see its refunds.",
+  "errors.stripe_refund_changed": "The amount left to refund has changed, so nothing was recorded. Go back to the invoice and check its refunds."
 }

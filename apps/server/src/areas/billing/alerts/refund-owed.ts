@@ -50,16 +50,35 @@ export const owedBackInvoiceCondition = (gymId: string) =>
 /** What is still owed back on an invoice's manual payments: each one less its refunds that weren't released. */
 export const manualPaymentsOwed = (tx: Transaction, invoiceId: string) => paymentsOwed(tx, invoiceId, row => isManualPayment(row.method));
 /** The same for its card and bank-debit payments, without the test-mode ones, which moved no money. */
-export const processorPaymentsOwed = (tx: Transaction, invoiceId: string) =>
-  paymentsOwed(tx, invoiceId, row => !isManualPayment(row.method) && row.reference !== stripeTestPaymentReference);
-async function paymentsOwed(tx: Transaction, invoiceId: string, counts: (row: typeof payments.$inferSelect) => boolean) {
+export const processorPaymentsOwed = (tx: Transaction, invoiceId: string) => paymentsOwed(tx, invoiceId, processorPayment);
+type PaymentRow = typeof payments.$inferSelect;
+const processorPayment = (row: PaymentRow) => !isManualPayment(row.method) && row.reference !== stripeTestPaymentReference;
+async function paymentsOwed(tx: Transaction, invoiceId: string, counts: (row: PaymentRow) => boolean) {
+  const held = await paymentsHeld(tx, invoiceId, counts);
+  return { amountCents: held.reduce((sum, row) => sum + row.amountCents, 0), currency: held[0]?.payment.currency ?? null };
+}
+/** What each of these payments still holds after its refunds that weren't released, and whether one of those is pending. */
+async function paymentsHeld(tx: Transaction, invoiceId: string, counts: (row: PaymentRow) => boolean) {
   const rows = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId)).orderBy(asc(payments.id))).filter(counts);
-  if (!rows.length) return { amountCents: 0, currency: null };
-  const kept = await tx.select({ paymentId: refunds.paymentId, amountCents: refunds.amountCents, status: refunds.status }).from(refunds)
-    .where(inArray(refunds.paymentId, rows.map(row => row.id)));
-  const amountCents = rows.reduce((sum, row) => sum + Math.max(0, row.amountCents
-    - kept.filter(refund => refund.paymentId === row.id && !refundReleased(refund)).reduce((total, refund) => total + refund.amountCents, 0)), 0);
-  return { amountCents, currency: rows[0]!.currency };
+  if (!rows.length) return [];
+  const kept = (await tx.select({ paymentId: refunds.paymentId, amountCents: refunds.amountCents, status: refunds.status }).from(refunds)
+    .where(inArray(refunds.paymentId, rows.map(row => row.id)))).filter(refund => !refundReleased(refund));
+  return rows.map(payment => {
+    const own = kept.filter(refund => refund.paymentId === payment.id);
+    return { payment, pending: own.some(refund => refund.status === 'pending'),
+      amountCents: Math.max(0, payment.amountCents - own.reduce((total, refund) => total + refund.amountCents, 0)) };
+  });
+}
+/**
+ * The card and bank-debit payments of a cancelled private lesson whose refund a Stripe disconnect left to staff, each
+ * with what it still holds: the part `owedLessons` counts for them. Empty for any other invoice.
+ */
+export async function processorPaymentsLeftToStaff(tx: Transaction, invoiceId: string) {
+  const bookings = await tx.select({ id: privateBookings.id }).from(privateBookings).where(and(eq(privateBookings.invoiceId, invoiceId),
+    eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true)));
+  for (const booking of bookings)
+    if (await processorRefundLeftToStaff(tx, booking.id)) return paymentsHeld(tx, invoiceId, processorPayment);
+  return [];
 }
 
 /** Whether the cancelled booking's card and bank-debit refund was left to staff because Stripe was disconnected. */

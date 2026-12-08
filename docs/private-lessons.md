@@ -310,8 +310,11 @@ With Stripe disconnected, the app can't refund a card or bank payment, so staff 
 refund the payment itself, and the same staff get one email ("Payment to refund for a cancelled private lesson") with the
 amount to refund in the Stripe Dashboard, and any cash part to hand back. The billing dashboard counts the lesson too.
 The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.
-A refund made in the Stripe Dashboard while Stripe is disconnected doesn't show up in the app, so its lesson stays counted
-on the billing dashboard; check the Stripe Dashboard before refunding one.
+Check the Stripe Dashboard before refunding one. Once it's refunded there, an owner or admin opens the lesson's invoice,
+chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part
+and takes it off the billing dashboard; it sends no money and no email, and works with Stripe connected or not. A cash part
+stays owed until its own refund is recorded. If Stripe later reports the same refund, it isn't counted twice; if Stripe
+reports that it failed, the lesson is owed again and owners and admins get an email.
 
 When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of

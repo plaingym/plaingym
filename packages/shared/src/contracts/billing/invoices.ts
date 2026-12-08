@@ -99,6 +99,12 @@ export const invoiceDetailSchema = z.strictObject({
   refunds: z.array(refundSchema),
   /** True when the invoice is processing and its latest bank debit was flagged for checking; a release is offered only then. */
   debitFlagged: z.boolean().optional(),
+  /**
+   * What the card and bank payments of a cancelled private lesson still hold when a Stripe disconnect left their refund
+   * to staff, in the invoice's currency. Absent when nothing is left or a refund of them is pending; recording them as
+   * already refunded in Stripe is offered only with it.
+   */
+  stripeRefundLeftCents: amountCentsSchema.positive().optional(),
 }).superRefine((detail, context) => {
   for (const [index, line] of detail.lineItems.entries()) {
     if (line.currency !== detail.invoice.currency || line.invoiceId !== detail.invoice.id ||
@@ -143,6 +149,19 @@ export const releaseInvoiceProcessingContract = {
   method: 'post', path: '/api/billing/invoices/{invoiceId}/release-processing',
   permission: { kind: 'staff', capability: 'refunds.create' },
   params: z.strictObject({ invoiceId: idSchema }), body: z.strictObject({}),
+  response: invoiceResponseSchema, successStatus: 200,
+} as const satisfies EndpointContract;
+/** The whole amount staff confirmed (`stripeRefundLeftCents`): the request fails if it has changed since. */
+export const recordStripeRefundRequestSchema = moneySchema.extend({ amountCents: amountCentsSchema.positive() });
+export type RecordStripeRefundRequest = z.input<typeof recordStripeRefundRequestSchema>;
+/**
+ * Staff record that they already refunded a cancelled private lesson's card and bank payments in the Stripe Dashboard,
+ * after a Stripe disconnect left that refund to them. Nothing is sent to Stripe, connected or not.
+ */
+export const recordStripeRefundContract = {
+  method: 'post', path: '/api/billing/invoices/{invoiceId}/record-stripe-refund',
+  permission: { kind: 'staff', capability: 'refunds.create' },
+  params: z.strictObject({ invoiceId: idSchema }), body: recordStripeRefundRequestSchema,
   response: invoiceResponseSchema, successStatus: 200,
 } as const satisfies EndpointContract;
 const stripeObjectIdSchema = z.string().min(1).max(255);

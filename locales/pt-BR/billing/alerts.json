@@ -10,7 +10,7 @@
   "privateRefundOwedBody": "A aula particular de {student}, {lessonType} em {when}, foi cancelada e o pagamento dela será devolvido. {amount} foi pago em dinheiro, cheque ou outra forma fora da processadora de cartão, então nada foi reembolsado automaticamente: devolva o valor e depois registre o reembolso na fatura {number}.",
   "privateRefundOwedButton": "Abrir a fatura",
   "privateRefundOwedStripeSubject": "Pagamento a reembolsar por uma aula particular cancelada",
-  "privateRefundOwedStripeBody": "A aula particular de {student}, {lessonType} em {when}, foi cancelada e o pagamento dela será devolvido. A Stripe estava desconectada, então o app não enviou este reembolso nem vai enviá-lo depois. Reembolse {processorAmount} no painel da Stripe (fatura {number}). Antes, confira lá se ninguém já fez esse reembolso: reembolsos feitos enquanto a Stripe está desconectada não aparecem neste app.",
+  "privateRefundOwedStripeBody": "A aula particular de {student}, {lessonType} em {when}, foi cancelada e o pagamento dela será devolvido. A Stripe estava desconectada, então o app não enviou este reembolso nem vai enviá-lo depois. Reembolse {processorAmount} no painel da Stripe (fatura {number}). Antes, confira lá se ninguém já fez esse reembolso. Depois de reembolsado lá, um proprietário ou administrador abre a fatura e escolhe Já reembolsado no Stripe.",
   "privateRefundOwedStripeManual": "Outros {amount} foram pagos em dinheiro, cheque ou outra forma: devolva o valor e depois registre o reembolso na fatura {number}.",
   "privateRefundOwedStripeButton": "Abrir a fatura",
   "privateRefundOwedStudentFallback": "um aluno",

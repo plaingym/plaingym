@@ -62,6 +62,8 @@ export const recordManualPaymentRequestSchema = moneySchema.extend({
 export const refundStatusSchema = z.enum(['pending', 'succeeded', 'failed', 'canceled']);
 /** A failed or canceled refund returned nothing and never moves again, so its amount can be refunded again. */
 export const refundReleased = (refund: { readonly status: string }) => refund.status === 'failed' || refund.status === 'canceled';
+/** The stored reason of a refund staff recorded as already made in Stripe; screens show it as text. */
+export const refundedInStripeReason = 'refunded_in_stripe';
 export const refundSchema = z.strictObject({
   id: idSchema,
   createdAt: instantSchema,

@@ -21,7 +21,7 @@
   "help.disputes": "Totais das faturas com contestações ainda abertas.",
   "refundsOwed": "Valor a devolver por aulas particulares canceladas",
   "refundsOwedCount": "Aulas: {count}",
-  "help.refundsOwed": "Aulas particulares canceladas que foram pagas em dinheiro, cheque ou de outra forma, menos os reembolsos que a equipe registrou. Devolva o dinheiro e registre o reembolso na fatura da aula. Pagamentos por cartão e débito bancário só aparecem aqui quando a Stripe estava desconectada: reembolse esses no painel da Stripe, conferindo lá antes. Um reembolso feito enquanto a Stripe está desconectada não aparece aqui, então a aula continua na lista.",
+  "help.refundsOwed": "Aulas particulares canceladas que foram pagas em dinheiro, cheque ou de outra forma, menos os reembolsos que a equipe registrou. Devolva o dinheiro e registre o reembolso na fatura da aula. Pagamentos por cartão e débito bancário só aparecem aqui quando a Stripe estava desconectada: reembolse esses no painel da Stripe, conferindo lá antes. Depois, um proprietário ou administrador abre a fatura e escolhe Já reembolsado no Stripe.",
   "refundsOwedLink": "Todas as faturas com valor a devolver",
   "refundsOwedInvoice": "Fatura {number}: {amount} a devolver",
   "refundsOwedShowing": "Mostrando {shown} de {total} faturas.",

@@ -332,7 +332,7 @@ describe('billing endpoint permissions', () => {
     'createTaxRate', 'updateTaxRate', 'createPlan', 'updatePlan', 'previewPlanPriceChange', 'applyPlanPriceChange', 'createChargeType', 'updateChargeType',
     'assignMembership', 'updateMembership', 'activateMembership', 'freezeMembership', 'resumeMembership', 'setMembershipDiscount', 'removeMembershipDiscount',
     'cancelMembership', 'switchMembershipPlan', 'cancelMembershipSwitch', 'previewMembershipSwitch', 'createRefund', 'releaseInvoiceHold', 'releaseInvoiceProcessing',
-    'voidInvoice',
+    'voidInvoice', 'recordStripeRefund',
   ]);
   const ownerOnly = new Set(['recordFlaggedDebit']);
   it.each(Object.entries(billingContracts))('covers allowed and denied staff roles for %s', (name, endpoint) => {

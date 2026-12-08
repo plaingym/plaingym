@@ -3,7 +3,7 @@ import { formatCount } from '../../../lib/count.js';
 import { calendarDateLabel, useGymTime } from '../../../lib/instant.js';
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { refundReleased, type Household, type Member, type InvoiceDetail, type Payment } from '@plaingym/shared/contracts';
+import { refundedInStripeReason, refundReleased, type Household, type Member, type InvoiceDetail, type Payment } from '@plaingym/shared/contracts';
 import { AmountInputError, cardChargeIssue } from '@plaingym/shared/money';
 import { InvoiceRequestError, invoiceClient, invoiceError, type InvoiceClient } from './api.js';
 import { text, money, minorUnitsToInput, parseMinorUnits } from './format.js';
@@ -23,7 +23,8 @@ import { CardList } from './card-list.js';
 
 /** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
-type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment };
+type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment }
+  | { kind: 'stripeRefund'; amountCents: number };
 /** A record refusal's own wording where the release's would give the wrong advice. */
 const recordErrors: Record<string, string> = { debit_open: 'errors.record_debit_open', debit_unknown: 'errors.record_debit_unknown',
   payments_unavailable: 'errors.record_unavailable' };
@@ -107,6 +108,10 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });
         setMessage(text('invoiceVoided'));
       }
+      if (action.kind === 'stripeRefund') {
+        await client.call('recordStripeRefund', { amountCents: action.amountCents, currency: invoice.currency }, { invoiceId });
+        setMessage(text('stripeRefundRecorded'));
+      }
       if (action.kind === 'charge') {
         const result = await client.call('chargeInvoice', {}, { invoiceId });
         creditChanged = result.data.status === 'succeeded';
@@ -156,6 +161,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   if (detail.isPending) return <LoadingState/>;
   if (!detail.data) return <ErrorState onRetry={() => void detail.refetch()}/>;
   const data = detail.data, invoice = data.invoice, collectible = ['open', 'past_due'].includes(invoice.status);
+  const stripeRefundLeft = access.refund ? data.stripeRefundLeftCents : undefined;
   // The method list shows a default the run can't charge, so the disabled Charge button says why.
   const unchargedReason = allCards.data === 'uncharged';
   return <div className="min-w-0 space-y-6">
@@ -184,6 +190,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         {invoice.status === 'processing' && access.settleDebit && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
         {collectible && access.refund && <Button variant="destructive" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>}
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
+        {stripeRefundLeft !== undefined && <Button variant="outline" onClick={event => open({ kind: 'stripeRefund', amountCents: stripeRefundLeft }, event)}>{text('stripeRefund')}</Button>}
         {invoice.paidAt && <Button variant="outline" onClick={event => open({ kind: 'viewReceipt' }, event)}>{text('viewReceipt')}</Button>}
         {invoice.paidAt && access.record && <Button variant="outline" onClick={event => open({ kind: 'receipt' }, event)}>{text('resendReceipt')}</Button>}
       </div>}
@@ -199,7 +206,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {access.refund && !unread && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
         </StackedItem>;
       })}</StackedList>
-      {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason}</p>}</StackedItem>)}</StackedList>}
+      {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason === refundedInStripeReason ? text('stripeRefundReason') : r.reason}</p>}</StackedItem>)}</StackedList>}
     </PageSection>
     </div>
     <PageSection title={text('cards')}>
@@ -217,9 +224,10 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       {action.kind === 'viewReceipt' ? <Receipt data={data}/> : <form onSubmit={event => void submit(event)} onChangeCapture={() => setDraft(true)} className="space-y-4">
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <fieldset disabled={busy} className="space-y-4">
-          {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && action.kind !== 'recordDebit' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
+          {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && action.kind !== 'recordDebit' && action.kind !== 'stripeRefund' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
           {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp')}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
+          {action.kind === 'stripeRefund' && <p>{text('stripeRefundHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
           {action.kind === 'recordDebit' && <>
             <p>{text('recordDebitHelp')}</p>
             {debitCheck.isPending ? <LoadingState/> : debitCheck.data && !debitCheck.isError ? <dl className="grid min-w-0 gap-3 sm:grid-cols-2">

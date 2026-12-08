@@ -23,6 +23,7 @@ import { hasOpenDispute } from './disputes-refunds.js';
 import { owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { createPaymentMutations } from './payments.mutations.js';
+import { createStripeRefundRecord, stripeRefundLeft } from './stripe-refund-record.js';
 
 export interface PaymentOptions {
   scope?: typeof forGym;
@@ -168,13 +169,14 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const returned = await tx.select({ refund: refunds }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
         .where(eq(payments.invoiceId, id)).orderBy(asc(refunds.id));
       const debitFlagged = row.status === 'processing' && (await flaggedDebit(tx, row)) !== null;
-      return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged,
+      const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
+      return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
         payments: paid.map(presentPayment), refunds: returned.map(r => presentRefund(r.refund)) });
     });
   }
   return {
-    ...mutations, getInvoice,
+    ...mutations, getInvoice, recordStripeRefund: createStripeRefundRecord({ scope, clock, caughtUp }),
     /**
      * Expires the Checkout an open or past-due invoice still stores as `sessionId` and reconciles it, as recording a cash
      * payment does; `none` when the invoice can't be paid or stores no session or another one.
