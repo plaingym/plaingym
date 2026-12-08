@@ -98,11 +98,14 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     }
     // Where staff recorded money by hand, the processor's other refunds tell whether a refund with no row of its own is
     // that money. Those with no row either are passed with the pending reads, which are only ever looked up by a row's ID.
-    if (rows.some(recordedByHand) && !rows.some(row => row.processorId === value.id))
+    // When the first such record is made after this read, the report is refused under the lock as not listed, and a
+    // webhook job's next run lists.
+    const refundsListed = rows.some(recordedByHand) && !rows.some(row => row.processorId === value.id);
+    if (refundsListed)
       pendingRefunds.push(...(await provider.listRefunds(value.chargeId)).filter(listed => listed.id !== value.id
         && !refundReleased(listed) && !rows.some(row => row.processorId === listed.id)));
     const request: ProcessorRefundTransition = { invoiceId: payment.invoiceId, paymentId: payment.id,
-      refundId: processorRefundId(gymId, value.id), processorRefund: value, pendingRefunds, missingRefunds };
+      refundId: processorRefundId(gymId, value.id), processorRefund: value, pendingRefunds, missingRefunds, refundsListed };
     await options.transitions.processorRefund(system(gymId), request);
     // A timed-out request may finish after settlement listed Stripe and released its reservation. Its external row
     // records the money; a durable follow-up corrects the earlier release notice, once, including on webhook replay.

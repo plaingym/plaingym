@@ -80,6 +80,10 @@ export interface ProcessorRefundTransition {
   readonly pendingRefunds: readonly Refund[];
   /** Processor IDs of pending refund rows the processor reported missing (read, not found); never a failed read. */
   readonly missingRefunds?: readonly string[];
+  /** Whether the processor's refunds of this payment were listed, those with no row of their own being in
+   * `pendingRefunds`. Where staff recorded a refund by hand, a processor refund with no row is refused as a conflict
+   * without it, so the caller reads again. */
+  readonly refundsListed?: boolean;
 }
 export interface InvoiceTransitionResult {
   /** recorded and abandoned come only from cardFailed with outcome method_unusable (see CardFailure.outcome). */

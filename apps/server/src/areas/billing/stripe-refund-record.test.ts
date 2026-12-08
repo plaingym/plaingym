@@ -492,6 +492,80 @@ describe('a Stripe refund larger than every record', () => {
   });
 });
 
+describe('a failed Stripe refund reported out of step with good ones', () => {
+  it("reported while staff record the money runs again with Stripe's list, taking nothing back", async () => {
+    const l = await cancelledLesson();
+    await l.report('re_30', 3000);
+    l.inStripe('re_50', 5000);
+    const transitions = createInvoiceTransitions({ scope: db.forGym, clock: l.f.clock });
+    const list = vi.mocked(l.f.provider.listRefunds), before = list.mock.calls.length;
+    // Staff press the button between the writer's read of the payment's refunds and its lock.
+    let pressed = false;
+    const writer = createDisputeRefundWriter({ scope: db.forGym, clock: l.f.clock, transitions: {
+      async processorRefund(context, request) {
+        if (!pressed) { pressed = true; await l.record(5000); }
+        return transitions.processorRefund(context, request);
+      } } });
+    const failed = l.inStripe('re_60', 6000, 'failed'), deliver = () => writer.refund(l.f.gymId, l.payment, failed, l.f.provider);
+    await expect(deliver()).rejects.toMatchObject({ code: 'conflict' });
+    expect(list.mock.calls).toHaveLength(before);
+    const recorded = [{ amountCents: 3000, status: 'succeeded', processorId: 're_30' }, { amountCents: 5000, status: 'succeeded', processorId: null }];
+    expect(await l.refunds()).toEqual(recorded);
+    for (let delivery = 0; delivery < 2; delivery++) await deliver();
+    expect(await l.refunds()).toEqual([...recorded, { amountCents: 6000, status: 'failed', processorId: 're_60' }]);
+    expect(await l.owed()).toBeUndefined();
+    await l.report('re_50', 5000);
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  it('takes nothing from a record that a larger good refund covers', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_60', 6000);
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_20', 2000, 'failed');
+    expect(await l.refunds()).toEqual([{ amountCents: 2000, status: 'failed', processorId: 're_20' },
+      { amountCents: 3000, status: 'failed', processorId: 're_30' }, { amountCents: 5000, status: 'succeeded', processorId: null }]);
+    expect(await l.owed()).toEqual([usd(3000)]);
+    await l.report('re_60', 6000);
+    expect(await l.owed()).toEqual([usd(2000)]);
+    // Were the larger one to fail after all, all of it is owed.
+    await l.report('re_60', 6000, 'failed');
+    expect(await l.owed()).toEqual([usd(8000)]);
+  });
+
+  it('leaves the part of the record another good refund covers when a larger one replaces the rest', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_40', 4000, 'failed');
+    l.inStripe('re_30', 3000);
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_50', 5000);
+    expect(await l.refunds()).toEqual([{ amountCents: 1000, status: 'canceled', processorId: null },
+      { amountCents: 3000, status: 'succeeded', processorId: null }, { amountCents: 4000, status: 'failed', processorId: 're_40' },
+      { amountCents: 5000, status: 'succeeded', processorId: 're_50' }]);
+    expect(await l.owed()).toBeUndefined();
+    expect(await l.status()).toBe('refunded');
+    await l.report('re_30', 3000);
+    expect(await l.owed()).toBeUndefined();
+    expect(await l.status()).toBe('refunded');
+  });
+
+  // A pending refund may still fail, and its own pending report adds nothing beside a record.
+  it('leaves nothing for another refund that is only pending when a larger one replaces the record', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_70', 7000, 'failed');
+    l.inStripe('re_a', 2000, 'pending');
+    await l.report('re_b', 2000);
+    await l.report('re_a', 2000, 'pending');
+    expect(await l.refunds()).toEqual([{ amountCents: 1000, status: 'canceled', processorId: null },
+      { amountCents: 2000, status: 'pending', processorId: 're_a' }, { amountCents: 2000, status: 'succeeded', processorId: 're_b' },
+      { amountCents: 7000, status: 'failed', processorId: 're_70' }]);
+    await l.report('re_a', 2000);
+    expect(await l.owed()).toEqual([usd(4000)]);
+  });
+});
+
 describe('record-stripe-refund route', () => {
   type Lesson = Awaited<ReturnType<typeof cancelledLesson>>;
   const post = ({ f }: Lesson, role: StaffRole, invoiceId: string, body: unknown = usd(8000)) => {

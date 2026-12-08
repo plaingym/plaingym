@@ -467,17 +467,25 @@ no row of its own may be that money or other money, such as a retry of a part th
 Neither times nor amounts can tell, since staff may record before making the refund and
 reports come in any order, so the writer (`../disputes-refunds.ts`) lists the payment's
 refunds at Stripe, outside the transaction, and passes those with no row of their own in
-`pendingRefunds`. The reported one is other money, handled as any other Stripe refund, when
+`pendingRefunds`, with `refundsListed` set. When the payment's first such record is made after
+the writer read its rows, there is no list, so under the lock the report is refused as a
+conflict and changes nothing. A webhook job's next run lists; the restore check reports the
+refund as an issue. A later record beside an older one is not refused: the list taken for the
+older one is used. The reported one is other money, handled as any other Stripe refund, when
 the others of these that are succeeded or pending already cover every record. One the app
-sent, or one larger than every record (it replaces them once it succeeds), covers none. One that succeeded or is pending must also fit beside the refunds recorded as
+sent covers none, and neither does one larger than every record (it replaces them once it
+succeeds), except that for a failed or canceled report every refund that succeeded counts,
+whatever its size. One that succeeded or is pending must also fit beside the refunds recorded as
 made and the pending ones Stripe confirms; other pending rows and app refunds not yet linked
 to a Stripe one are settled as above. Every other one is matched to the record, so the money
 counts once: the record of the same amount takes the processor ID, or a larger one is split,
 the matched part keeping its time (`billing.refund.matched`). A pending report
 that is matched changes nothing. A failed or canceled one is matched too and then reverses
 that part as any failed refund does, with the `refund_failed` notice, so the money is owed
-again. One larger than every record gets a row of its own. A success replaces as much of the
-records as it covers: they end `canceled` (`billing.refund.replaced`). A failed or canceled one
+again. One larger than every record gets a row of its own. A success replaces the part of the
+records that the payment's other succeeded Stripe refunds with no row don't cover, or more
+where it needs the room to fit in the payment, at most its own amount: that part ends
+`canceled` (`billing.refund.replaced`). A failed or canceled one
 takes back the part of the records that the payment's other Stripe refunds with no row
 (succeeded or pending, of any size, never one the app sent) don't cover, at most its own
 amount: that part ends `failed`, the invoice status is recomputed, and the `refund_failed`

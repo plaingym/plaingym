@@ -187,12 +187,15 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     return applyRefund(tx, context, clock, invoice, { ...request, refundId: untagged[0]!.id }, {}, warnings);
   }
   const byHand = rows.filter(recordedByHand);
+  // Staff made the record after the writer read the rows: without the processor's list, a failure could take back money
+  // that another refund returned. The next run lists.
+  if (byHand.length && !input.refundsListed) conflict('Refunds must be listed beside a refund recorded by hand');
   if (byHand.length && !besideRecord(rows, payment.amountCents, input)) {
     // Staff already recorded this money as refunded in Stripe. A pending refund changes nothing until it ends.
     if (value.status === 'pending') return result('ignored', invoice);
     // A refund the app itself sent is never the one staff made in Stripe, so its failure says nothing about theirs.
     const { matched, tookBack = false } = value.status === 'succeeded' || value.reservationId === undefined
-      ? await matchByHand(tx, context, clock, byHand, request, total(uncounted(rows, input))) : {};
+      ? await matchByHand(tx, context, clock, byHand, request, uncoveredByOthers(rows, payment.amountCents, input)) : {};
     // Stripe canceled a refund staff recorded as made: it ends like a failed one, so the money is owed again.
     if (matched || tookBack) return applyRefund(tx, context, clock, invoice,
       { ...request, refundId: matched ?? request.refundId, status: value.status === 'succeeded' ? 'succeeded' : 'failed' }, { tookBack }, warnings);
@@ -246,13 +249,15 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
 export const recordedByHand = (row: typeof refunds.$inferSelect) =>
   row.status === 'succeeded' && row.processorId === null && row.reason === refundedInStripeReason;
 
-const total = (amounts: readonly number[]) => amounts.reduce((sum, amount) => sum + amount, 0);
+const total = (rows: readonly { amountCents: number }[]) => rows.reduce((sum, row) => sum + row.amountCents, 0);
 
-/** The amounts of the payment's other Stripe refunds, succeeded or pending, that have no row of their own. An app refund
- * names its reservation: it is never the one staff made. */
+/** The payment's other Stripe refunds, succeeded or pending, that have no row of their own. An app refund names its
+ * reservation: it is never the one staff made. */
 const uncounted = (rows: readonly (typeof refunds.$inferSelect)[], { processorRefund: value, pendingRefunds }: ProcessorRefundTransition) =>
   pendingRefunds.filter(other => other.id !== value.id && other.reservationId === undefined && !refundReleased(other)
-    && !rows.some(row => row.processorId === other.id)).map(other => other.amount);
+    && !rows.some(row => row.processorId === other.id)).map(({ amount, status }) => ({ amountCents: amount, status }));
+
+const hasSucceeded = ({ status }: { status: string }) => status === 'succeeded';
 
 /**
  * Whether a Stripe refund is other money than staff recorded by hand, such as a retry of a part that failed: the
@@ -265,24 +270,41 @@ const uncounted = (rows: readonly (typeof refunds.$inferSelect)[], { processorRe
 function besideRecord(rows: readonly (typeof refunds.$inferSelect)[], paymentCents: number,
   input: ProcessorRefundTransition): boolean {
   const { processorRefund: value, pendingRefunds } = input;
-  const records = rows.filter(recordedByHand).map(row => row.amountCents), largest = Math.max(...records);
-  // One larger than every record covers none here: it replaces them once it succeeds.
-  if (total(uncounted(rows, input).filter(amount => amount <= largest)) < total(records)) return false;
+  const records = rows.filter(recordedByHand), largest = Math.max(...records.map(row => row.amountCents));
+  const others = uncounted(rows, input);
+  // A failure takes nothing from records that refunds which succeeded, of any size, cover.
+  if (refundReleased(value) && total(others.filter(hasSucceeded)) >= total(records)) return true;
+  // Otherwise one larger than every record covers none here: it replaces them once it succeeds.
+  if (total(others.filter(other => other.amountCents <= largest)) < total(records)) return false;
   const held = rows.filter(row => row.status === 'succeeded' || row.status === 'pending'
     && pendingRefunds.some(read => read.id === row.processorId && !refundReleased(read)));
-  return refundReleased(value) || value.amount <= paymentCents - total(held.map(row => row.amountCents));
+  return refundReleased(value) || value.amount <= paymentCents - total(held);
+}
+
+/**
+ * How much of the records a Stripe refund larger than each of them may end: the part the payment's other Stripe refunds
+ * with no row of their own don't cover. For a failure, pending ones cover too. For a success only succeeded ones do: a
+ * pending one's own report could then add nothing beside what is left of the records. A success also ends what it needs
+ * to fit in the payment, beside every pending row the processor didn't report ended or missing.
+ */
+function uncoveredByOthers(rows: readonly (typeof refunds.$inferSelect)[], paymentCents: number, input: ProcessorRefundTransition): number {
+  const { processorRefund: value, pendingRefunds, missingRefunds } = input;
+  const records = total(rows.filter(recordedByHand)), others = uncounted(rows, input);
+  if (refundReleased(value)) return records - total(others);
+  const held = rows.filter(row => row.status === 'succeeded' || row.status === 'pending' && row.processorId !== null
+    && !missingRefunds?.includes(row.processorId) && !pendingRefunds.some(read => read.id === row.processorId && refundReleased(read)));
+  return Math.max(records - total(others.filter(hasSucceeded)), total(held) + value.amount - paymentCents);
 }
 
 /**
  * Gives a reported Stripe refund the money staff recorded by hand, so it is counted once: the record of the same amount
  * takes the Stripe ID, or a larger one is split, the matched part keeping its time. Returns the matched row. Staff may
  * have made one refund in several parts, so the rest waits for the next report. One larger than every record matches no
- * row and is recorded like any other Stripe refund: a success first replaces as much of the records as it covers, and a
- * failure takes back the part of them that the payment's other Stripe refunds (`uncountedCents`) don't cover, at most its
- * own amount (`tookBack`).
+ * row and is recorded like any other Stripe refund: a success first replaces, and a failure takes back (`tookBack`),
+ * `uncoveredCents` of the records (`uncoveredByOthers`), at most its own amount.
  */
 async function matchByHand(tx: Transaction, context: MutationContext, clock: Clock, byHand: readonly (typeof refunds.$inferSelect)[],
-  request: RefundTransition, uncountedCents: number): Promise<{ matched?: string; tookBack?: boolean }> {
+  request: RefundTransition, uncoveredCents: number): Promise<{ matched?: string; tookBack?: boolean }> {
   const processorId = request.processorId!, matchedAudit = (id: string, fromRefundId?: string) => audit(tx, context, clock,
     'billing.refund.matched', 'refund', id, { processorId, amountCents: request.amountCents, currency: request.currency,
       ...(fromRefundId ? { fromRefundId } : {}) });
@@ -300,8 +322,7 @@ async function matchByHand(tx: Transaction, context: MutationContext, clock: Clo
     return { matched: request.refundId };
   }
   const replaced = request.status === 'succeeded', status = replaced ? 'canceled' : 'failed';
-  const uncovered = replaced ? request.amountCents : total(byHand.map(row => row.amountCents)) - uncountedCents;
-  let left = Math.min(request.amountCents, uncovered);
+  let left = Math.min(request.amountCents, uncoveredCents);
   const tookBack = !replaced && left > 0;
   for (const row of byHand) {
     if (left <= 0) break;
