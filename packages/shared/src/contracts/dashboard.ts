@@ -43,10 +43,11 @@ export const matDashboardResponseSchema = z.strictObject({ data: z.strictObject(
     .refine((widgets) => new Set(widgets.map((widget) => widget.id)).size === widgets.length, 'Duplicate widget'),
 }) });
 /**
- * Cancelled private lessons whose cash, check or other payment the gym still owes back, with what is owed as one total
- * per currency (a lesson paid before a currency change keeps its own). `invoices` names up to 20 of the owed invoices
- * by invoice number, each with what it still owes back. `invoiceCount` counts every owed invoice, so a client can say
- * how many the list leaves out. Absent while nothing is owed.
+ * Cancelled private lessons whose payment staff still owe back (cash, check or other, or a card or bank payment left to
+ * them by a Stripe disconnect), with what is owed as one total per currency (a lesson paid before a currency change
+ * keeps its own). `invoices` names up to 20 of the owed invoices by invoice number, each with what it still owes back.
+ * `invoiceCount` counts every owed invoice, so a client can say how many the list leaves out. Absent while nothing is
+ * owed.
  */
 export const billingRefundsOwedInvoiceSchema = metricMoney.extend({ invoiceId: idSchema, number: z.int32().positive().nullable() });
 export const billingRefundsOwedSchema = z.strictObject({

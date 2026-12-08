@@ -35,7 +35,7 @@ const cardPayload = z.object({ kind: z.literal('card_expiry'), paymentMethodId: 
  * that differs. Fixed with the job, so a retry groups the recipients as the first attempt did. Absent: all read the gym's. */
 const staffLanguages = z.object({ gym: z.string(), staff: z.record(z.string(), z.string()) }).optional();
 const disputePayload = z.object({ kind: z.literal('dispute'), invoiceId: idSchema, disputeId: z.string().min(1), languages: staffLanguages });
-/** A cancelled private lesson whose cash, check or other manual payment the gym owes back in person. */
+/** A cancelled private lesson whose payment staff owe back: cash, check or other, or one a Stripe disconnect left to them. */
 const refundOwedPayload = z.object({ kind: z.literal('private_refund_owed'), bookingId: idSchema, languages: staffLanguages });
 /** The staff roles a dispute alert goes to. */
 const disputeRoles = ['owner'] as const;

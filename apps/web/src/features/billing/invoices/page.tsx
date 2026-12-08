@@ -23,7 +23,7 @@ import { HouseholdCards } from './customer-cards.js';
 
 export function InvoiceList({ gymId, householdId, access, custom, catalog, refundOwed = false, onRefundOwedChange, client = invoiceClient }: {
   gymId: string; householdId?: string; access: InvoiceAccess; custom: boolean; catalog: boolean;
-  /** The filter to the invoices owed back in cash (the gym's list only), and what changes it: the page keeps it in the URL. */
+  /** The filter to the invoices with a lesson owed back (the gym's list only), and what changes it: the page keeps it in the URL. */
   refundOwed?: boolean; onRefundOwedChange?: (owed: boolean) => void; client?: InvoiceClient;
 }) {
   const cache = useQueryClient();
@@ -79,7 +79,7 @@ function useInvoiceAccess() {
 }
 export function InvoicePage({ invoiceId, refundOwed = false, onRefundOwedChange, client }: {
   invoiceId?: string;
-  /** The gym list's cash owed back filter from the URL, and what sets it there. */
+  /** The gym list's lessons owed back filter from the URL, and what sets it there. */
   refundOwed?: boolean; onRefundOwedChange?: (owed: boolean) => void; client?: InvoiceClient;
 }) {
   const { bootstrap, access, custom, catalog, allowed } = useInvoiceAccess();

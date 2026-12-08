@@ -2,7 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { InvoicePage } from '../../../../features/billing/invoices/page.js';
 export const Route = createFileRoute('/admin/billing/invoices/')({
-  // `?refundOwed=cash` filters the gym's list to the invoices owed back in cash; any other value is no filter.
+  // `?refundOwed=cash` filters the gym's list to the invoices with a lesson owed back; any other value is no filter.
   validateSearch: (search: Record<string, unknown>): { refundOwed?: 'cash' } => search.refundOwed === 'cash' ? { refundOwed: 'cash' } : {},
   component: InvoicesRoute,
 });

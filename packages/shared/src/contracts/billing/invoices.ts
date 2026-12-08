@@ -189,7 +189,7 @@ export const invoiceListQuerySchema = paginationSchema.extend({
   dueFrom: dateSchema.optional(),
   dueThrough: dateSchema.optional(),
   dispute: z.literal('open').optional().describe('Only invoices with a non-terminal dispute.'),
-  refundOwed: z.literal('cash').optional().describe('Only invoices with a cancelled private lesson whose cash, check or other payment is still owed back, as the billing dashboard counts them.'),
+  refundOwed: z.literal('cash').optional().describe('Only invoices with a cancelled private lesson whose payment staff still owe back (cash, check or other, or a card or bank payment left to them by a Stripe disconnect), as the billing dashboard counts them.'),
 }).refine((value) => !value.dueFrom || !value.dueThrough || value.dueThrough >= value.dueFrom,
   'The due-date range must be increasing.');
 
