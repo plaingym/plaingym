@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Fixtures age the catch-up's marks by the database's own time.
 import { eq, sql } from 'drizzle-orm';
-import { auditCatchupMarks, gymStripeStates, invoiceDisputeRecords, invoicePaymentIntents, invoices, payments, uuidv7 } from '@plaingym/db';
+import { auditCatchupMarks, gyms, gymStripeStates, invoiceDisputeRecords, invoicePaymentIntents, invoices, payments, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
@@ -12,7 +12,7 @@ import { unalertedDisputes } from '../billing/alerts/disputes.query.js';
 import { createCheckoutDebitReviewProvider } from '../billing/alerts/checkout-debits.js';
 import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
 import { checkoutReviewAction, createReconciliation } from '../billing/runner/reconciliation.js';
-import { stripeAuditFactory } from '../billing/stripe-state.test-helper.js';
+import { stripeAuditFactory, writeStripeAudit } from '../billing/stripe-state.test-helper.js';
 import { latestTestSwitchId, stripeSwitchSnapshot, stripeWriteCurrent } from '../billing/stripe-writes.js';
 import { invoiceLateProcessing } from '../billing/transitions/bank.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
@@ -168,6 +168,37 @@ describe('a switch to live the older release recorded', () => {
       expect((await debits.rows()).map(row => [row.stripeTestSwitchId, row.recordedAt])).toEqual([[first.id, at(2)], [second.id, at(4)]]);
     }
     expect(await debits.checked()).toEqual(['pi_live']);
+  });
+
+  it.each(['the step', 'a switch to live'])('lists a late debit recorded while %s is about to commit', async writer => {
+    const debits = lateDebits(), bill = await invoice(gymId), written = Promise.withResolvers<number>(), commit = Promise.withResolvers<void>();
+    if (writer === 'the step') await older(gymId, cleared, 'gym', gymId, 3, {});
+    const switching = database.forGym(gymId, async tx => {
+      // eslint-disable-next-line database/system-tables -- The switch's backend PID, for the lock-wait probe.
+      const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+      if (writer === 'the step') await stripeStateCatchup.apply(tx, gymId, []);
+      else {
+        await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('update');
+        await writeStripeAudit(tx, { gymId, actorKind: 'system', action: cleared, targetType: 'gym', targetId: gymId, after: {}, occurredAt: at(3), createdAt: at(3) });
+      }
+      written.resolve(pid);
+      await commit.promise;
+      // The waiting debit doesn't hold its invoice.
+      expect.soft(await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.id, bill.id)).for('update', { skipLocked: true })).toHaveLength(1);
+    });
+    const pid = await Promise.race([written.promise, switching.then(() => 0)]), recording = debits.record(bill.id, 'pi_live', 4);
+    try {
+      // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+      await expect.poll(async () => (await database.system.db.execute<{ n: number }>(
+        sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`))[0]!.n, { timeout: 5_000 }).toBe(1);
+    } finally {
+      commit.resolve();
+      await Promise.allSettled([switching, recording]);
+    }
+    await Promise.all([switching, recording]);
+    expect((await debits.rows()).map(row => row.stripeTestSwitchId)).toEqual([await database.forGym(gymId, tx => latestTestSwitchId(tx, gymId))]);
+    expect(await debits.checked()).toEqual(['pi_live']);
+    expect(await debits.listed()).toBe(1);
   });
 
   it('fails instead of waiting for a check that holds a late debit it would move, so the two can\'t deadlock', async () => {

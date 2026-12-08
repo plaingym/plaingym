@@ -65,7 +65,10 @@ A link that may have been delivered stays usable and is never sent again.
 processing audit, and timestamps
 its pending attempt when present. On a terminal invoice it updates and audits a matching
 pending attempt, or records (with its audit) a late row for an unrecorded Checkout
-intent without an attempt. The invoice keeps its terminal state. `cardSucceeded` records a settled debit as
+intent without an attempt. The invoice keeps its terminal state. It takes
+`holdGymSettings` before the invoice, so a late row recorded while the gym switches
+to live waits for the switch and gets its ID, which the hourly check and the
+dashboard look for. `cardSucceeded` records a settled debit as
 `bank_debit`. A cycle or assignment invoice returns to past due after a bank
 failure, and a past-due assignment invoice stays past due on a later card
 decline, which sends the payer its failed-payment notice. A one-off charge

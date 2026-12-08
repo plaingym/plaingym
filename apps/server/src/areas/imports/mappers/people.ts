@@ -374,10 +374,14 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
     ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
     action, targetType, targetId, after: { importId: context.runId }, occurredAt: now });
   // Lock the rows' existing households by ID first, the order other work that locks several takes, so neither side deadlocks.
-  // One household needs no order: its row locks it. Each row below still locks the household it writes, such as a moved member's.
+  // An update row writes its member's household of now: the member can have moved since the analysis. One household needs no
+  // order: its row locks it. Each row below still locks the household it writes, such as one a member moves to from here on.
   // Every household lock here is `no key update`, which leaves foreign-key checks free: work that holds a later row's member
   // while it adds a row naming the household, such as an announcement's unsubscribe link, never waits on this chunk.
-  const existing = unique(rows.flatMap((row) => planned(row).householdId ?? []));
+  const updated = rows.flatMap((row) => row.action === 'update' ? row.duplicateIds[0]! : []);
+  const owners = updated.length ? await tx.select({ householdId: members.householdId }).from(members).where(inArray(members.id, updated)) : [];
+  const existing = unique([...owners.map((member) => member.householdId),
+    ...rows.flatMap((row) => row.action === 'update' ? [] : planned(row).householdId ?? [])]);
   if (existing.length > 1) await tx.select({ id: households.id }).from(households).where(inArray(households.id, existing))
     .orderBy(asc(households.id)).for('no key update');
   const created = new Map<string, string>();

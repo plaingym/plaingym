@@ -1031,6 +1031,43 @@ describe('people mapper through the real import pipeline', () => {
     return { context, analyzed };
   }
 
+  it('never deadlocks with work that locks households by ID when a member moved after the analysis', async () => {
+    const [low, old, high] = [uuidv7(), uuidv7(), uuidv7()].sort() as [string, string, string];
+    for (const id of [low, old, high]) await factory('households', gymA, { id, billingDay: 5 });
+    const person = (householdId: string, lastName: string) => factory('members', gymA, { householdId, firstName: 'Jo', lastName, email: `${lastName}@example.test` });
+    const stays = await person(high, 'stays'), moves = await person(old, 'moves');
+    const rows = parseCsv('First Name,Last Name,Email,Billing Day\nJo,stays,stays@example.test,12\nJo,moves,moves@example.test,12\n').rows;
+    const plan: ImportPlanRequest = { uploadId: uuidv7(), mapper: 'people', duplicatePolicy: 'update', mapping: autoMatch(Object.keys(rows[0]!.values)) };
+    const context: MapperContext = { gymId: gymA, actor: { kind: 'system' }, runId: uuidv7(), clock, timezone: 'UTC', sourceRows: rows };
+    const analyzed = await database.forGym(gymA, tx => peopleMapper.analyze(tx, rows, plan, context));
+    expect(analyzed.map(row => row.duplicateIds)).toEqual([[stays.id], [moves.id]]);
+    await database.forGym(gymA, tx => tx.update(members).set({ householdId: low }).where(eq(members.id, moves.id)));
+
+    const lowLocked = Promise.withResolvers<void>(), lockHigh = Promise.withResolvers<void>();
+    const holder = database.forGym(gymA, async tx => {
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, low)).for('update');
+      lowLocked.resolve();
+      await lockHigh.promise;
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, high)).for('update');
+    });
+    void holder.catch(() => undefined);
+    let committing: Promise<number> | undefined;
+    try {
+      await lowLocked.promise;
+      committing = database.forGym(gymA, tx => peopleMapper.commit(tx, analyzed.map(row => ({ ...row, action: 'update' as const })), context));
+      void committing.catch(() => undefined);
+      await waitingOnLock('households');
+      lockHigh.resolve();
+      await holder;
+      expect(await committing).toBe(2);
+    } finally {
+      lockHigh.resolve();
+      await Promise.allSettled([holder, committing]);
+    }
+    const saved = await database.forGym(gymA, tx => tx.select({ id: households.id, billingDay: households.billingDay }).from(households).orderBy(households.id));
+    expect(saved).toEqual([{ id: low, billingDay: 12 }, { id: old, billingDay: 5 }, { id: high, billingDay: 12 }]);
+  });
+
   it('follows a member moved to another household while waiting on the household lock', async () => {
     const homeA = await factory('households', gymA, { billingDay: 5 });
     const homeB = await factory('households', gymA, { billingDay: 6 });

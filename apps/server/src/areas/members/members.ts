@@ -394,7 +394,10 @@ export function createMembersService(options: MembersOptions = {}) {
         const releases: { invoiceId: string; sessionId: string }[] = [];
         if (last) {
           // Checkout locks its signed link before its invoice. Revoke household links in that order too.
-          await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.householdId, home.id), isNull(signedLinks.revokedAt)));
+          // They are locked by ID first, as a void does: the update alone locks them in no set order.
+          const live = and(eq(signedLinks.householdId, home.id), isNull(signedLinks.revokedAt));
+          await tx.select({ id: signedLinks.id }).from(signedLinks).where(live).orderBy(asc(signedLinks.id)).for('no key update');
+          await tx.update(signedLinks).set({ revokedAt: now }).where(live);
           revokedCards.push(...await tx.update(paymentMethods).set({ revokedAt: now, isDefault: false })
             .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt)))
             .returning({ id: paymentMethods.id, processorId: paymentMethods.processorId }));

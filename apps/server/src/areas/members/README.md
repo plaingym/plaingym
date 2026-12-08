@@ -486,6 +486,7 @@ so adding a reference to members, households, memberships or signed links requir
 Upcoming places are freed under each session's row lock and the route promotes their waitlists after commit. A
 delete removes bookings without cancellation audits; erasure cancels and audits the bookings it retains.
 Last-member erasure revokes household signed links before holding invoices, matching Checkout's link-before-invoice order.
+It locks the links by ID first, as voiding an invoice does, so the two can't deadlock.
 The release of the photo and signature images commits with the delete as a `members.erasure.release_files` job (key
 `release-deleted:<member ID>`), so the route needs the job queue like erasure does, and the route marks the files
 deleted after commit as a head start. The `member.deleted` and `household.deleted` audit events carry IDs only.

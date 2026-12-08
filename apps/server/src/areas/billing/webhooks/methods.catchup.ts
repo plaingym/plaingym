@@ -16,11 +16,10 @@ class InvoicesBusy extends Error {
 /** Each further try follows a wait for the transaction in the way; a step that fails runs again with the next catch-up. */
 const maxTries = 10;
 
-/** Waits until no transaction holds the invoices against a key share lock, and keeps no lock on them. */
+/** Waits for the transaction that holds each invoice against a key share lock, one invoice at a time, and keeps no lock on any. */
 async function waitForInvoices(tx: Transaction, gymId: string, busy: InvoicesBusy) {
-  await tx.transaction(async savepoint => {
-    await savepoint.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId), inArray(invoices.id, busy.invoiceIds)))
-      .orderBy(asc(invoices.id)).for('key share');
+  for (const id of busy.invoiceIds) await tx.transaction(async savepoint => {
+    await savepoint.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId), eq(invoices.id, id))).for('key share');
     throw busy;
   }).catch((error: unknown) => { if (error !== busy) throw error; });
 }
@@ -32,22 +31,23 @@ async function waitForInvoices(tx: Transaction, gymId: string, busy: InvoicesBus
  * completion its outcome. An audited skip earlier than the row's also replaces it, as the first skip decides which
  * default was chosen since.
  *
- * Lock order: gym settings, then one household at a time, each before its invoices, as the join cleanups take them. A
- * bank debit's revocation takes the invoice first, so the step never waits for an invoice while it holds a household:
- * when one is busy, it lets go of every household and invoice, waits for that household's invoices in ID order, lets go
- * of those too, and starts over. It does wait for the next household while it holds the earlier ones and their invoices.
+ * Lock order: gym settings, then all the page's households by ID, then their invoices. A household is locked
+ * `for no key update`, which keeps out every writer of these rows but not a new row naming the household, such as a
+ * campaign's links, created in another order. The step holds no invoice while it waits for a household. A bank debit's
+ * revocation takes the invoice first, so the step never waits for an invoice while it holds a household either: when
+ * some are busy, it lets go of everything but the gym settings, waits for each busy one in turn, and starts over.
  */
 export const unsavedMethodsCatchup: AuditCatchupStep = {
   key: 'unsaved_payment_methods',
   actions: [revoked, skipped, completed],
   async apply(tx, gymId, rows) {
-    const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))].sort();
+    const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))];
     if (!named.length) return;
     await holdGymSettings(tx, gymId);
     for (let tries = 1; ; tries++) {
       try {
         // Rolling back to the savepoint releases the locks taken since.
-        return await tx.transaction(async savepoint => { for (const householdId of named) await applyHousehold(savepoint, gymId, householdId); });
+        return await tx.transaction(savepoint => applyHouseholds(savepoint, gymId, named));
       } catch (error) {
         if (!(error instanceof InvoicesBusy) || tries === maxTries) throw error;
         await waitForInvoices(tx, gymId, error);
@@ -56,26 +56,34 @@ export const unsavedMethodsCatchup: AuditCatchupStep = {
   },
 };
 
-async function applyHousehold(tx: Transaction, gymId: string, householdId: string) {
-  const home = await tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId), eq(households.id, householdId))).for('update');
-  if (!home.length) return;
+async function applyHouseholds(tx: Transaction, gymId: string, named: string[]) {
+  const homes = (await tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId), inArray(households.id, named)))
+    .orderBy(asc(households.id)).for('no key update')).map(home => home.id);
+  if (!homes.length) return;
   // Every revocation is audited under the household's lock, so these name each invoice a row written below can. The row's
   // foreign key locks that invoice.
-  const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, revoked), eq(auditEvents.targetId, householdId)));
-  const audited = [...new Set(revocations.map(({ after }) => (after as { invoiceId?: unknown } | null)?.invoiceId).filter(id => typeof id === 'string'))];
-  if (audited.length) {
-    const theirs = and(eq(invoices.gymId, gymId), eq(invoices.householdId, householdId), inArray(sql`${invoices.id}::text`, audited));
-    const ids = (await tx.select({ id: invoices.id }).from(invoices).where(theirs)).map(row => row.id);
-    const locked = await tx.select({ id: invoices.id }).from(invoices).where(theirs).orderBy(asc(invoices.id)).for('key share', { skipLocked: true });
-    if (locked.length < ids.length) throw new InvoicesBusy(ids);
+  const revocations = await tx.select({ householdId: auditEvents.targetId, after: auditEvents.after }).from(auditEvents)
+    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, revoked), inArray(auditEvents.targetId, homes)));
+  const audited = new Map(revocations.flatMap(({ householdId, after }) => {
+    const invoiceId = (after as { invoiceId?: unknown } | null)?.invoiceId;
+    return typeof invoiceId === 'string' ? [[householdId + '\n' + invoiceId, invoiceId] as const] : [];
+  }));
+  if (audited.size) {
+    const found = await tx.select({ id: invoices.id, householdId: invoices.householdId }).from(invoices).where(and(eq(invoices.gymId, gymId),
+      inArray(invoices.householdId, homes), inArray(sql`${invoices.id}::text`, [...new Set(audited.values())])));
+    // Another household's invoice isn't kept, so it needs no lock.
+    const ids = found.filter(row => audited.has(row.householdId + '\n' + row.id)).map(row => row.id).sort();
+    const locked = new Set(ids.length ? (await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId), inArray(invoices.id, ids)))
+      .orderBy(asc(invoices.id)).for('key share', { skipLocked: true })).map(row => row.id) : []);
+    const busy = ids.filter(id => !locked.has(id));
+    if (busy.length) throw new InvoicesBusy(busy);
   }
   // eslint-disable-next-line database/system-tables -- Names only audit_events, invoices and unsaved_payment_methods, all gym-owned, with every value bound.
   await tx.execute(sql`
       with found as (
         select a.id, a.target_id as household_id, a.after ->> 'paymentMethodId' as processor_id, a.action, a.after, a.occurred_at
         from audit_events a
-        where a.gym_id = ${gymId} and a.target_type = 'household' and a.target_id = ${householdId}
+        where a.gym_id = ${gymId} and a.target_type = 'household' and ${inArray(sql`a.target_id`, homes)}
           and a.action in (${revoked}, ${skipped}, ${completed}) and jsonb_typeof(a.after -> 'paymentMethodId') = 'string'
       ), firsts as (
         select distinct on (household_id, processor_id, action) *

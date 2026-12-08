@@ -34,9 +34,8 @@ export const signedLinkSessionsCatchup: AuditCatchupStep = {
       const sessionId = startedSession(start.after);
       if (sessionId && !firsts.has(sessionId)) firsts.set(sessionId, start);
     }
-    // Key share waits for a removal of the link and keeps the link in place, but not for a revocation's update: an erasure
-    // revokes a household's links in no set order, so waiting for those could deadlock. Nor does it wait for a start, which
-    // commits its session with its audit.
+    // Key share waits for a removal of the link and keeps the link in place. It doesn't wait for a revocation's update,
+    // which leaves the link's sessions as they are, nor for a start, which commits its session with its audit.
     const links = new Set((await tx.select({ id: signedLinks.id }).from(signedLinks).where(and(eq(signedLinks.gymId, gymId),
       inArray(signedLinks.id, [...new Set([...firsts.values()].map(start => start.linkId))]))).orderBy(asc(signedLinks.id)).for('key share'))
       .map(link => link.id));

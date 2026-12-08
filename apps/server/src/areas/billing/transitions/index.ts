@@ -154,6 +154,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
   const service: BillingInvoiceTransitions = {
     async paymentProcessing(context, request) {
       return scope(context.gymId, async tx => {
+        // The gym first, as for an unusable method below. With a live key the scope doesn't take it, and a late debit
+        // must read the test switch after any switch about to commit, or no check would list it.
+        await holdGymSettings(tx, context.gymId);
         const invoice = await lockInvoice(tx, request.invoiceId);
         const row = await attempt(tx, invoice, request.paymentIntentId, request.attemptId);
         const isTerminal = terminal(invoice);

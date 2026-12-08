@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test scope sets its own transaction's planner settings.
 import { eq, sql } from 'drizzle-orm';
 import { auditEvents, billingTransitionEffects, invoices, signedLinkSessions, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
-// eslint-disable-next-line database/system-tables, no-restricted-imports -- A third app-role connection holds the first lock in this disposable database.
-import { openConnection } from '@plaingym/db/client';
+// eslint-disable-next-line database/system-tables, no-restricted-imports -- More app-role connections than the test pool's two, for the first lock and a third piece of work in this disposable database.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createTranslator } from '@plaingym/shared';
@@ -15,6 +15,7 @@ import { FakePayments } from '../../../infra/payments/index.js';
 import { FakeUploads } from '../../../infra/storage/index.js';
 import { createJoinCleanup } from '../../../public/pages/join.cleanup.js';
 import { completeClosedCampaignInvoice, deliverCampaignLink } from '../../links/campaigns.delivery.js';
+import { createSignedLinksIn } from '../../links/service.js';
 import { createSignedLinkCheckout } from '../signed-link-checkout.js';
 import { signedLinkSessionsCatchup } from '../signed-link-sessions.catchup.js';
 import { unsavedMethodsCatchup } from '../webhooks/methods.catchup.js';
@@ -74,10 +75,10 @@ async function fixture({ spare = false, linkFirst = false } = {}) {
 }
 
 /**
- * Takes a lock, starts `first`, starts `second` once the first waits for it, and lets go once the second waits too (for
- * the lock or for the first). Both must then finish: PostgreSQL aborts one side of a deadlock after a second.
+ * Takes a lock, starts each piece of work once the one before it waits (for the lock or for earlier work), and lets go
+ * once the last waits too. All must then finish: PostgreSQL aborts one side of a deadlock after a second.
  */
-async function forced<A, B>(gymId: string, hold: (tx: Holder) => Promise<unknown>, first: () => Promise<A>, second: () => Promise<B>) {
+async function forced<T extends unknown[]>(gymId: string, hold: (tx: Holder) => Promise<unknown>, ...work: { [K in keyof T]: () => Promise<T[K]> }) {
   const holder = openConnection(db.appUrl, 1), runs: Promise<unknown>[] = [];
   try {
     await holder.sql.begin(async tx => {
@@ -87,19 +88,20 @@ async function forced<A, B>(gymId: string, hold: (tx: Holder) => Promise<unknown
       const waiting = async (...pids: number[]) => (await tx<{ pid: number }[]>`select distinct pid from pg_locks
         where not granted and pg_blocking_pids(pid) && ${pids}::int[]`).map(row => row.pid).filter(pid => !pids.includes(pid));
       await hold(tx);
-      runs.push(first());
-      runs[0]!.catch(() => undefined);
-      await expect.poll(() => waiting(self!.pid), { timeout: 10_000 }).toHaveLength(1);
-      const [one] = await waiting(self!.pid);
-      runs.push(second());
-      runs[1]!.catch(() => undefined);
-      await expect.poll(() => waiting(self!.pid, one!), { timeout: 10_000 }).toHaveLength(1);
+      const known = [self!.pid];
+      for (const start of work) {
+        const run = start();
+        run.catch(() => undefined);
+        runs.push(run);
+        await expect.poll(() => waiting(...known), { timeout: 10_000 }).toHaveLength(1);
+        known.push(...await waiting(...known));
+      }
     });
   } finally {
     await Promise.allSettled(runs);
     await holder.close();
   }
-  return Promise.all(runs) as Promise<unknown> as Promise<[A, B]>;
+  return Promise.all(runs) as Promise<unknown> as Promise<T>;
 }
 
 /** The second link's start replays the first link's reservation, whose answer was lost, and pauses storing its session:
@@ -143,7 +145,7 @@ describe("beside a Checkout start that stores another link's session", () => {
   });
 });
 
-const run = (gymId: string, step: AuditCatchupStep) => () => createAuditCatchup({ steps: () => [step], scope: db.forGym }).run(gymId);
+const run = (gymId: string, step: AuditCatchupStep, scope = db.forGym) => () => createAuditCatchup({ steps: () => [step], scope }).run(gymId);
 
 it("finishes the unsaved methods' catch-up of two households beside the follow-ups' catch-up of their invoices", async () => {
   const gymId = uuidv7(), occurredAt = new Date('2026-12-01T12:00:00Z');
@@ -164,6 +166,40 @@ it("finishes the unsaved methods' catch-up of two households beside the follow-u
   const rows = await db.forGym(gymId, async tx => ({ effects: await tx.select().from(billingTransitionEffects), methods: await tx.select().from(unsavedPaymentMethods) }));
   expect(rows.effects).toHaveLength(2);
   expect(rows.methods.map(row => row.revokedInvoiceId).sort()).toEqual([...bills].sort());
+});
+
+it("finishes the unsaved methods' catch-up of two households beside a join cleanup and the follow-ups' catch-up", async () => {
+  // Below the join's household. Its invoice is above the join's two.
+  const earlier = uuidv7(), f = await fixture({ spare: true }), clean = await f.join('submitted'), last = uuidv7();
+  await factory('households', f.gymId, { id: earlier });
+  await factory('invoices', f.gymId, { id: last, householdId: earlier, status: 'open', currency: 'USD', number: 3 });
+  for (const invoiceId of [f.bill, f.secondBill, last]) await f.audit('billing.transition.effect.created', 'invoice_effect', uuidv7(), { kind: 'receipt', invoiceId });
+  await f.audit('billing.payment_method.unsaved_revoked', 'household', earlier, { paymentMethodId: 'pm_earlier', invoiceId: last });
+  await f.audit('billing.payment_method.unsaved_revoked', 'household', f.household.id, { paymentMethodId: 'pm_join', invoiceId: f.bill });
+  // The follow-ups step holds the join's first invoice and needs the last one after the second. The cleanup holds the
+  // join's household and waits for the first invoice, and the methods step waits for that household.
+  const third = openConnection(db.appUrl, 1);
+  try {
+    const [, cleaned] = await forced(f.gymId, tx => tx`select id from invoices where id = ${f.secondBill} for update`,
+      run(f.gymId, transitionEffectsCatchup), clean, run(f.gymId, unsavedMethodsCatchup, scopedDatabase(third.db).forGym));
+    expect(cleaned).toBe(false);
+  } finally { await third.close(); }
+  const rows = await db.forGym(f.gymId, async tx => ({ effects: await tx.select().from(billingTransitionEffects), methods: await tx.select().from(unsavedPaymentMethods) }));
+  expect(rows.effects).toHaveLength(3);
+  expect(rows.methods.map(row => [row.processorId, row.revokedInvoiceId]).sort()).toEqual([['pm_earlier', last], ['pm_join', f.bill]]);
+});
+
+it("finishes the unsaved methods' catch-up beside links created for its households in another order", async () => {
+  const f = await fixture(), homes = [uuidv7(), uuidv7(), uuidv7()].sort();
+  for (const id of homes) {
+    await factory('households', f.gymId, { id });
+    await f.audit('billing.payment_method.unsaved_revoked', 'household', id, { paymentMethodId: 'pm_bank' });
+  }
+  const create = () => db.forGym(f.gymId, tx => createSignedLinksIn(tx, f.context, homes.toReversed().map(householdId => ({
+    purpose: 'update_card' as const, householdId, expiresAt: '2026-12-10T00:00:00Z' })), f.clock.now()));
+  const [links] = await forced(f.gymId, tx => tx`select id from households where id = ${homes[1]!} for update`, create, run(f.gymId, unsavedMethodsCatchup));
+  expect(links).toHaveLength(3);
+  expect(await db.forGym(f.gymId, tx => tx.select().from(unsavedPaymentMethods))).toHaveLength(3);
 });
 
 describe.each(['submitted', 'abandoned'] as const)('the cleanup of %s joins', kind => {

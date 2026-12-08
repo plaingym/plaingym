@@ -3,6 +3,8 @@ import { expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see the step wait for a lock.
 import { asc, eq, sql } from 'drizzle-orm';
 import { auditCatchupMarks, auditEvents, households, invoices, paymentMethods, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables, no-restricted-imports -- One test holds more invoices at once than the test pool has connections, in this disposable database.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createAuditCatchup } from '../../../core/audit-catchup.js';
@@ -173,4 +175,46 @@ it('holds no household while it waits for an invoice a revocation holds, so neit
   }
   await Promise.all([revocation, running]);
   expect((await f.unsaved()).map(row => row.processorId)).toEqual(['pm_bank', 'pm_new']);
+});
+
+it('waits for each busy invoice of a page, however many there are, and then saves every revocation', async () => {
+  const f = await fixture(), bills: string[] = [];
+  for (let n = 0; n < 11; n++) {
+    const home = await factory('households', f.gymId), bill = await factory('invoices', f.gymId, { householdId: home.id, status: 'open', number: n + 2 });
+    await f.audit(revoked, { paymentMethodId: 'pm_bank', invoiceId: bill.id }, undefined, home.id);
+    bills.push(bill.id);
+  }
+  // Each invoice has its own holder, which lets go only once the step waits for it.
+  const connection = openConnection(db.appUrl, bills.length), { forGym } = scopedDatabase(connection.db);
+  const holders = new Map<number, () => void>(), held: Promise<void>[] = [];
+  for (const id of bills) {
+    const locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();
+    held.push(forGym(f.gymId, async tx => {
+      await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.id, id)).for('update');
+      // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
+      locked.resolve((await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!.pid);
+      await release.promise;
+    }));
+    holders.set(await locked.promise, release.resolve);
+  }
+  const running = catchUp(f.gymId);
+  running.catch(() => undefined);
+  try {
+    while (holders.size) {
+      let blocker: number | undefined;
+      await expect.poll(async () => {
+        // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+        const rows = await db.system.db.execute<{ pid: number }>(sql`select unnest(pg_blocking_pids(pid)) as pid from pg_stat_activity where datname = current_database()`);
+        return blocker = rows.find(row => holders.has(row.pid))?.pid;
+      }, { timeout: 5_000, interval: 10 }).toBeDefined();
+      holders.get(blocker!)!();
+      holders.delete(blocker!);
+    }
+  } finally {
+    for (const release of holders.values()) release();
+    await Promise.allSettled([...held, running]);
+    await connection.close();
+  }
+  await running;
+  expect((await f.unsaved()).map(row => row.revokedInvoiceId).sort()).toEqual([...bills].sort());
 });
