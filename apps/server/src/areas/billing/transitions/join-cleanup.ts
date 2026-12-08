@@ -44,17 +44,19 @@ export async function submittedJoinSessions(tx: Transaction, join: SubmittedJoin
 /**
  * Caller holds the household lock. Locks the household's links, then its invoices (Checkout's order), and decides whether
  * the join's invoice may be voided. `closed` holds the sessions the provider confirmed expired since they were read.
- * Writes nothing.
+ * Writes nothing. Links and invoices are each locked by ID, as the audit catch-up steps lock them, and the links
+ * `for no key update`, so a Checkout start holding the invoice can still write a row naming one of them.
  */
 export async function checkSubmittedJoin(tx: Transaction, join: SubmittedJoin, closed: ReadonlySet<string>, clock: Clock): Promise<SubmittedJoinCheck> {
   const now = clock.now(), wait = { outcome: 'wait' } as const, keep = { outcome: 'keep' } as const;
-  const links = await tx.select().from(signedLinks).where(eq(signedLinks.householdId, join.householdId)).for('update');
+  const links = await tx.select().from(signedLinks).where(eq(signedLinks.householdId, join.householdId))
+    .orderBy(asc(signedLinks.id)).for('no key update');
   // The join's own link is the only one it keeps. Any other but a spare is staff following up; a used one finished its Checkout.
   const link = links.find(l => l.id === join.linkId);
   if (!link || links.some(followUp(join)) || link.usedAt) return keep;
   // While the link can start a Checkout, a session could open after the provider's answer.
   if (!link.revokedAt && link.expiresAt > now) return wait;
-  const bills = await tx.select().from(invoices).where(eq(invoices.householdId, join.householdId)).for('update');
+  const bills = await tx.select().from(invoices).where(eq(invoices.householdId, join.householdId)).orderBy(asc(invoices.id)).for('update');
   const invoice = bills.length === 1 && bills[0]!.id === join.invoiceId ? bills[0]! : undefined;
   if (!invoice) return keep;
   // Paid: the join completes through the paid-invoice effect. Never void a paid invoice.
@@ -103,7 +105,8 @@ export async function voidAbandonedJoinInvoice(tx: Transaction, gymId: string, h
     eq(auditEvents.targetId, householdId), eq(auditEvents.action, 'public.join.invoiced'))).limit(1);
   if (!issued?.after || typeof issued.after !== 'object' || !('invoiceId' in issued.after) || issued.after.invoiceId !== invoiceId) return false;
   // Checkout takes the link lock before the invoice lock. Preserve card-setup links even if creation has not returned.
-  const links = await tx.select().from(signedLinks).where(eq(signedLinks.householdId, householdId)).for('update');
+  const links = await tx.select().from(signedLinks).where(eq(signedLinks.householdId, householdId))
+    .orderBy(asc(signedLinks.id)).for('no key update');
   if (links.some(link => link.purpose !== 'pay_invoice' || link.invoiceId !== invoiceId || link.usedAt)) return false;
   const [invoice] = await tx.select().from(invoices).where(and(eq(invoices.id, invoiceId), eq(invoices.householdId, householdId))).for('update');
   if (!invoice || !['open', 'void'].includes(invoice.status) || invoice.paidAt || invoice.needsReview || invoice.checkoutSessionId || invoice.checkoutExpiresAt) return false;

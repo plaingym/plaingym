@@ -101,8 +101,11 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
         || (await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales).where(or(eq(privateLessonPackSales.householdId, householdId),
           inArray(privateLessonPackSales.memberId, parsed.memberIds))).limit(1)).length
         || (await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(inArray(privateCreditEntries.memberId, parsed.memberIds)).limit(1)).length) return false;
-      const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, householdId)).for('update');
-      const bills = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, householdId)).for('update');
+      // Locked as `checkSubmittedJoin` locks them. No link is deleted here: a household that has one is kept, with its invoice.
+      const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, householdId))
+        .orderBy(asc(signedLinks.id)).for('no key update');
+      const bills = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, householdId))
+        .orderBy(asc(invoices.id)).for('update');
       // A join creates exactly one invoice. Additional staff billing makes this household ineligible.
       if (bills.length > 1 || bills[0] && !await voidAbandonedJoinInvoice(tx, gymId, householdId, bills[0].id, clock)) return false;
       if (links.length && !bills.length) return false;

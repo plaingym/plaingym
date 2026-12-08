@@ -2,43 +2,79 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Reviewed upsert of gym-owned unsaved method rows from the gym's own audit rows, used inside forGym only.
 import { sql } from 'drizzle-orm';
-import { auditEvents, households, invoices } from '@plaingym/db';
+import { auditEvents, households, invoices, type Transaction } from '@plaingym/db';
 import type { AuditCatchupStep } from '../../../core/audit-catchup.js';
 import { holdGymSettings } from '../../settings/settings.js';
 
 const revoked = 'billing.payment_method.unsaved_revoked', skipped = 'billing.payment_method.incomplete_bank_skipped',
   completed = 'billing.payment_method.deferred_collection_completed';
 
+/** Another transaction holds an invoice the step needs. */
+class InvoicesBusy extends Error {
+  constructor(readonly invoiceIds: string[]) { super('Invoices of unsaved payment methods stayed locked'); }
+}
+/** Each further try follows a wait for the transaction in the way; a step that fails runs again with the next catch-up. */
+const maxTries = 10;
+
+/** Waits until no transaction holds the invoices against a key share lock, and keeps no lock on them. */
+async function waitForInvoices(tx: Transaction, gymId: string, busy: InvoicesBusy) {
+  await tx.transaction(async savepoint => {
+    await savepoint.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId), inArray(invoices.id, busy.invoiceIds)))
+      .orderBy(asc(invoices.id)).for('key share');
+    throw busy;
+  }).catch((error: unknown) => { if (error !== busy) throw error; });
+}
+
 /**
  * Unsaved bank methods' revocations, skips and collections, by the rule of migration `0070_unsaved_payment_methods`: the
  * first audit of each kind for a household and method. A method without a row gets one. An existing row only gains a
  * kind it doesn't have, with everything that kind records: a revocation its invoice, a skip its mandate and setup, a
  * completion its outcome.
+ *
+ * Lock order: gym settings, then one household at a time, each before its invoices, as the join cleanups take them. A
+ * bank debit's revocation takes the invoice first, so the step never waits for an invoice while it holds a household:
+ * when one is busy, it lets go of every household and invoice, waits for that household's invoices in ID order, lets go
+ * of those too, and starts over. It does wait for the next household while it holds the earlier ones and their invoices.
  */
 export const unsavedMethodsCatchup: AuditCatchupStep = {
   key: 'unsaved_payment_methods',
   actions: [revoked, skipped, completed],
   async apply(tx, gymId, rows) {
-    const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))];
+    const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))].sort();
     if (!named.length) return;
-    // Lock order: gym settings, invoices, households, as a bank debit's revocation takes them. A row's foreign key locks
-    // the invoice it names, so those are locked before the households.
     await holdGymSettings(tx, gymId);
-    const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-      eq(auditEvents.action, revoked), inArray(auditEvents.targetId, named)));
-    const invoiceIds = [...new Set(revocations.map(({ after }) => (after as { invoiceId?: unknown } | null)?.invoiceId)
-      .filter(id => typeof id === 'string'))];
-    if (invoiceIds.length) await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.gymId, gymId),
-      inArray(invoices.householdId, named), inArray(sql`${invoices.id}::text`, invoiceIds))).orderBy(asc(invoices.id)).for('key share');
-    const householdIds = (await tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId),
-      inArray(households.id, named))).orderBy(asc(households.id)).for('update')).map(row => row.id);
-    if (!householdIds.length) return;
-    // eslint-disable-next-line database/system-tables -- Names only audit_events, invoices and unsaved_payment_methods, all gym-owned, with every value bound.
-    await tx.execute(sql`
+    for (let tries = 1; ; tries++) {
+      try {
+        // Rolling back to the savepoint releases the locks taken since.
+        return await tx.transaction(async savepoint => { for (const householdId of named) await applyHousehold(savepoint, gymId, householdId); });
+      } catch (error) {
+        if (!(error instanceof InvoicesBusy) || tries === maxTries) throw error;
+        await waitForInvoices(tx, gymId, error);
+      }
+    }
+  },
+};
+
+async function applyHousehold(tx: Transaction, gymId: string, householdId: string) {
+  const home = await tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId), eq(households.id, householdId))).for('update');
+  if (!home.length) return;
+  // Every revocation is audited under the household's lock, so these name each invoice a row written below can. The row's
+  // foreign key locks that invoice.
+  const revocations = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, revoked), eq(auditEvents.targetId, householdId)));
+  const audited = [...new Set(revocations.map(({ after }) => (after as { invoiceId?: unknown } | null)?.invoiceId).filter(id => typeof id === 'string'))];
+  if (audited.length) {
+    const theirs = and(eq(invoices.gymId, gymId), eq(invoices.householdId, householdId), inArray(sql`${invoices.id}::text`, audited));
+    const ids = (await tx.select({ id: invoices.id }).from(invoices).where(theirs)).map(row => row.id);
+    const locked = await tx.select({ id: invoices.id }).from(invoices).where(theirs).orderBy(asc(invoices.id)).for('key share', { skipLocked: true });
+    if (locked.length < ids.length) throw new InvoicesBusy(ids);
+  }
+  // eslint-disable-next-line database/system-tables -- Names only audit_events, invoices and unsaved_payment_methods, all gym-owned, with every value bound.
+  await tx.execute(sql`
       with found as (
         select a.id, a.target_id as household_id, a.after ->> 'paymentMethodId' as processor_id, a.action, a.after, a.occurred_at
         from audit_events a
-        where a.gym_id = ${gymId} and a.target_type = 'household' and a.target_id in ${householdIds}
+        where a.gym_id = ${gymId} and a.target_type = 'household' and a.target_id = ${householdId}
           and a.action in (${revoked}, ${skipped}, ${completed}) and jsonb_typeof(a.after -> 'paymentMethodId') = 'string'
       ), firsts as (
         select distinct on (household_id, processor_id, action) *
@@ -73,5 +109,4 @@ export const unsavedMethodsCatchup: AuditCatchupStep = {
       where (kept.revoked_at is null and excluded.revoked_at is not null)
         or (kept.skipped_at is null and excluded.skipped_at is not null)
         or (kept.collection_completed_at is null and excluded.collection_completed_at is not null)`);
-  },
-};
+}

@@ -29,10 +29,17 @@ async function completeClosedInvoiceIn(tx: Transaction, gymId: string, row: type
   await completeCampaignIn(tx, gymId, row.campaignId, now);
   return true;
 }
+/** Locks a campaign's link, before its invoice. `no key update` lets through a Checkout start that holds the invoice and
+ * writes a row naming this link (its foreign key check), which would otherwise deadlock with the invoice lock. */
+async function lockedRecipient(tx: Transaction, campaignId: string, linkId: string) {
+  const [row] = await tx.select().from(signedLinks).where(and(eq(signedLinks.id, linkId), eq(signedLinks.campaignId, campaignId)))
+    .for('no key update');
+  return row;
+}
 /** Recheck under the link lock before customer matching or any delivery preparation. */
 export function completeClosedCampaignInvoice(options: { scope: typeof forGym; clock: Clock }, gymId: string, campaignId: string, linkId: string) {
   return options.scope(gymId, async tx => {
-    const [row] = await tx.select().from(signedLinks).where(and(eq(signedLinks.id, linkId), eq(signedLinks.campaignId, campaignId))).for('update');
+    const row = await lockedRecipient(tx, campaignId, linkId);
     if (!row || campaignRecipient(row, options.clock.now()).state !== 'pending') return true;
     return completeClosedInvoiceIn(tx, gymId, row, options.clock.now());
   });
@@ -80,7 +87,7 @@ export async function deliverCampaignLink(options: { scope: typeof forGym; clock
   const tokenHash = createHash('sha256').update(token).digest('hex');
   const reservationId = uuidv7(clock.now().getTime());
   const reserve = (mode: 'link' | 'manual' | 'skip') => scope(gymId, async tx => {
-    const [row] = await tx.select().from(signedLinks).where(and(eq(signedLinks.id, linkId), eq(signedLinks.campaignId, campaignId))).for('update');
+    const row = await lockedRecipient(tx, campaignId, linkId);
     if (!row || row.purpose === 'unsubscribe' || campaignRecipient(row, clock.now()).state !== 'pending') return;
     if (await completeClosedInvoiceIn(tx, gymId, row, clock.now())) return;
     const history = await deliveryHistory(tx, gymId, [linkId]);

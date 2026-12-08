@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it, vi } from 'vitest';
+// eslint-disable-next-line database/system-tables -- One test scope sets its own transaction's planner settings.
+import { eq, sql } from 'drizzle-orm';
+import { auditEvents, billingTransitionEffects, invoices, signedLinkSessions, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables, no-restricted-imports -- A third app-role connection holds the first lock in this disposable database.
+import { openConnection } from '@plaingym/db/client';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import { createTranslator } from '@plaingym/shared';
+import { createAuditCatchup, type AuditCatchupStep } from '../../../core/audit-catchup.js';
+import { TestClock } from '../../../core/clock.js';
+import { FakeEmail } from '../../../infra/email/index.js';
+import { FakePayments } from '../../../infra/payments/index.js';
+import { FakeUploads } from '../../../infra/storage/index.js';
+import { createJoinCleanup } from '../../../public/pages/join.cleanup.js';
+import { completeClosedCampaignInvoice, deliverCampaignLink } from '../../links/campaigns.delivery.js';
+import { createSignedLinkCheckout } from '../signed-link-checkout.js';
+import { signedLinkSessionsCatchup } from '../signed-link-sessions.catchup.js';
+import { unsavedMethodsCatchup } from '../webhooks/methods.catchup.js';
+import { transitionEffectsCatchup } from './effects.catchup.js';
+import { createInvoiceVoid } from './void.js';
+
+const db = useTestDatabase(), factory = createFactories(db);
+const origin = 'https://gym.example.test', customerId = 'cus_lock_order';
+type Holder = Parameters<Parameters<ReturnType<typeof openConnection>['sql']['begin']>[1]>[0];
+
+/** The database picks a plan per read. This one reads rows in the order they are stored unless the query sorts them. */
+const storedOrder: typeof db.forGym = (gymId, fn) => db.forGym(gymId, async tx => {
+  // eslint-disable-next-line database/system-tables -- This transaction's planner settings only.
+  await tx.execute(sql`select set_config('enable_indexscan', 'off', true), set_config('enable_bitmapscan', 'off', true)`);
+  return fn(tx);
+});
+
+/** One household with two invoices and two pay links for the lower one. The higher IDs are stored first, or with
+ * `linkFirst` the lower link. `spare`: the first link expired and the second was revoked unused, as a join leaves them. */
+async function fixture({ spare = false, linkFirst = false } = {}) {
+  const gymId = uuidv7(), clock = new TestClock('2026-12-01T12:00:00Z'), options = { scope: db.forGym, clock };
+  await factory('gyms', gymId, { currency: 'USD', timezone: 'UTC', billingEnabled: true, memberEmailsEnabled: true });
+  const user = await factory('authUser', gymId), household = await factory('households', gymId, { email: 'payer@example.test', stripeCustomerId: customerId });
+  const person = await factory('members', gymId, { householdId: household.id, status: 'prospect' });
+  const [bill, secondBill] = [uuidv7(), uuidv7()].sort() as [string, string], [link, secondLink] = [uuidv7(), uuidv7()].sort() as [string, string];
+  const campaign = await factory('linkCampaigns', gymId, { purpose: 'pay_invoice', createdAt: clock.now(), reminderSchedule: [] });
+  for (const [number, id] of [[2, secondBill], [1, bill]] as const)
+    await factory('invoices', gymId, { id, householdId: household.id, status: 'open', currency: 'USD', number });
+  const live = new Date('2027-01-01T00:00:00Z'), pay = { householdId: household.id, purpose: 'pay_invoice', invoiceId: bill };
+  const links = [{ ...pay, id: secondLink, expiresAt: live, revokedAt: spare ? clock.now() : null },
+    { ...pay, id: link, campaignId: campaign.id, expiresAt: spare ? new Date('2026-11-20T00:00:00Z') : live }];
+  for (const row of linkFirst ? links.reverse() : links) await factory('signedLinks', gymId, row);
+  const audit = (action: string, targetType: string, targetId: string, after: unknown, occurredAt = clock.now()) =>
+    db.forGym(gymId, tx => tx.insert(auditEvents).values({ gymId, actorKind: 'system', action, targetType, targetId, after, occurredAt }));
+  const provider = new FakePayments(gymId, clock);
+  provider.seedCustomer({ id: customerId, email: 'payer@example.test' });
+  const checkout = createSignedLinkCheckout({ ...options, paymentsFor: async () => provider, originFor: async () => origin });
+  const cleanup = createJoinCleanup({ clock, scope: storedOrder, uploadsFor: async () => new FakeUploads(gymId, clock) });
+  /** A nightly cleanup of the household's join: one submitted and never paid, or one never submitted. */
+  async function join(kind: 'submitted' | 'abandoned') {
+    const at = new Date('2026-11-10T12:00:00Z');
+    if (kind === 'submitted') {
+      await audit('public.join.received', 'household', household.id, { invoiceId: bill, linkId: link, membershipIds: [uuidv7()] }, at);
+      return () => cleanup.voidUnpaid(gymId, household.id, 'UTC');
+    }
+    await audit('public.join.admitted', 'household', household.id, { memberIds: [person.id], joinedOn: '2026-11-10' }, at);
+    return () => cleanup.remove(gymId, household.id);
+  }
+  /** What the two kept apart and the join left as it was: neither of these joins may be voided. */
+  const kept = async () => {
+    const rows = await db.forGym(gymId, async tx => ({ bills: await tx.select().from(invoices), audits: await tx.select().from(auditEvents) }));
+    expect(rows.bills.map(row => row.status)).toEqual(['open', 'open']);
+    expect(rows.audits.filter(row => row.action === 'public.join.retained')).toHaveLength(1);
+  };
+  return { gymId, clock, options, context: { gymId, actor: { kind: 'user' as const, userId: user.id } }, household, bill, secondBill, link, secondLink,
+    campaign, audit, provider, checkout, join, kept };
+}
+
+/**
+ * Takes a lock, starts `first`, starts `second` once the first waits for it, and lets go once the second waits too (for
+ * the lock or for the first). Both must then finish: PostgreSQL aborts one side of a deadlock after a second.
+ */
+async function forced<A, B>(gymId: string, hold: (tx: Holder) => Promise<unknown>, first: () => Promise<A>, second: () => Promise<B>) {
+  const holder = openConnection(db.appUrl, 1), runs: Promise<unknown>[] = [];
+  try {
+    await holder.sql.begin(async tx => {
+      await tx`select set_config('app.gym_id', ${gymId}, true)`;
+      const [self] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+      // pg_locks is read afresh each time; pg_stat_activity would keep this transaction's first list of connections.
+      const waiting = async (...pids: number[]) => (await tx<{ pid: number }[]>`select distinct pid from pg_locks
+        where not granted and pg_blocking_pids(pid) && ${pids}::int[]`).map(row => row.pid).filter(pid => !pids.includes(pid));
+      await hold(tx);
+      runs.push(first());
+      runs[0]!.catch(() => undefined);
+      await expect.poll(() => waiting(self!.pid), { timeout: 10_000 }).toHaveLength(1);
+      const [one] = await waiting(self!.pid);
+      runs.push(second());
+      runs[1]!.catch(() => undefined);
+      await expect.poll(() => waiting(self!.pid, one!), { timeout: 10_000 }).toHaveLength(1);
+    });
+  } finally {
+    await Promise.allSettled(runs);
+    await holder.close();
+  }
+  return Promise.all(runs) as Promise<unknown> as Promise<[A, B]>;
+}
+
+/** The second link's start replays the first link's reservation, whose answer was lost, and pauses storing its session:
+ * it holds its own link and the invoice, and is about to write a row naming the first link. */
+async function besideStart<T>(f: Awaited<ReturnType<typeof fixture>>, other: () => Promise<T>) {
+  vi.spyOn(f.provider, 'createCheckout').mockRejectedValueOnce(new Error('Answer lost'));
+  await expect(f.checkout.start(f.gymId, f.link)).rejects.toThrow('Answer lost');
+  const [started, result] = await forced(f.gymId, tx => tx`lock table signed_link_sessions in share mode`,
+    () => f.checkout.start(f.gymId, f.secondLink), other);
+  expect(started.session.status).toBe('open');
+  expect(await db.forGym(f.gymId, tx => tx.select().from(signedLinkSessions).where(eq(signedLinkSessions.linkId, f.link)))).toHaveLength(1);
+  return result;
+}
+
+describe("beside a Checkout start that stores another link's session", () => {
+  it('refuses a void, as for any reserved Checkout', async () => {
+    const f = await fixture();
+    const refused = await besideStart(f, () => createInvoiceVoid(db.forGym, f.clock)(f.context, { invoiceId: f.bill, reason: 'Issued in error' })
+      .then(() => null, (error: unknown) => error));
+    expect(refused).toMatchObject({ code: 'conflict', details: { reason: ['checkout_reserved'] } });
+  });
+
+  it("finishes a campaign's check for a closed invoice", async () => {
+    const f = await fixture();
+    expect(await besideStart(f, () => completeClosedCampaignInvoice(f.options, f.gymId, f.campaign.id, f.link))).toBe(false);
+  });
+
+  it("finishes a campaign reminder's reservation", async () => {
+    const f = await fixture(), email = new FakeEmail();
+    const delivery = { prepare: async () => ({ gymId: f.gymId, gymName: 'Example', origin, email, memberEmailsEnabled: true, t: createTranslator({}) }) };
+    await besideStart(f, () => deliverCampaignLink({ ...f.options, delivery }, f.gymId, f.campaign.id, f.link, 'initial'));
+    // The payer is at the Checkout, so the reminder waits.
+    expect(email.messages).toEqual([]);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'link_campaign.delivery_deferred')))).toHaveLength(1);
+  });
+
+  it.each(['submitted', 'abandoned'] as const)('keeps a join during the cleanup of %s joins', async kind => {
+    const f = await fixture({ linkFirst: true }), clean = await f.join(kind);
+    expect(await besideStart(f, clean)).toBe(false);
+    await f.kept();
+  });
+});
+
+const run = (gymId: string, step: AuditCatchupStep) => () => createAuditCatchup({ steps: () => [step], scope: db.forGym }).run(gymId);
+
+it("finishes the unsaved methods' catch-up of two households beside the follow-ups' catch-up of their invoices", async () => {
+  const gymId = uuidv7(), occurredAt = new Date('2026-12-01T12:00:00Z');
+  await factory('gyms', gymId);
+  // The methods step goes by household and the follow-ups step by invoice, here in opposite orders.
+  const homes = [uuidv7(), uuidv7()].sort(), bills = [uuidv7(), uuidv7()].sort().reverse();
+  for (const [n, householdId] of homes.entries()) {
+    const invoiceId = bills[n]!;
+    await factory('households', gymId, { id: householdId });
+    await factory('invoices', gymId, { id: invoiceId, householdId, status: 'open', number: n + 1 });
+    await db.forGym(gymId, tx => tx.insert(auditEvents).values([
+      { gymId, actorKind: 'system', action: 'billing.payment_method.unsaved_revoked', targetType: 'household', targetId: householdId,
+        after: { paymentMethodId: 'pm_bank', invoiceId }, occurredAt },
+      { gymId, actorKind: 'system', action: 'billing.transition.effect.created', targetType: 'invoice_effect', targetId: uuidv7(),
+        after: { kind: 'receipt', invoiceId }, occurredAt }]));
+  }
+  await forced(gymId, tx => tx`select id from invoices where id = ${bills[1]!} for update`, run(gymId, transitionEffectsCatchup), run(gymId, unsavedMethodsCatchup));
+  const rows = await db.forGym(gymId, async tx => ({ effects: await tx.select().from(billingTransitionEffects), methods: await tx.select().from(unsavedPaymentMethods) }));
+  expect(rows.effects).toHaveLength(2);
+  expect(rows.methods.map(row => row.revokedInvoiceId).sort()).toEqual([...bills].sort());
+});
+
+describe.each(['submitted', 'abandoned'] as const)('the cleanup of %s joins', kind => {
+  it("finishes beside the follow-ups' catch-up of two of the household's invoices", async () => {
+    const f = await fixture({ spare: true }), clean = await f.join(kind);
+    for (const invoiceId of [f.bill, f.secondBill])
+      await f.audit('billing.transition.effect.created', 'invoice_effect', uuidv7(), { kind: 'receipt', invoiceId });
+    const [, cleaned] = await forced(f.gymId, tx => tx`select id from invoices where id = ${f.bill} for update`, run(f.gymId, transitionEffectsCatchup), clean);
+    expect(cleaned).toBe(false);
+    await f.kept();
+    expect(await db.forGym(f.gymId, tx => tx.select().from(billingTransitionEffects))).toHaveLength(2);
+  });
+
+  it("finishes beside the link sessions' catch-up of two of the household's links", async () => {
+    const f = await fixture(), clean = await f.join(kind);
+    for (const id of [f.link, f.secondLink]) await f.audit('billing.card_setup.started', 'signed_link', id, { sessionId: 'cs_' + id });
+    const [, cleaned] = await forced(f.gymId, tx => tx`select id from signed_links where id = ${f.link} for update`, run(f.gymId, signedLinkSessionsCatchup), clean);
+    expect(cleaned).toBe(false);
+    await f.kept();
+    expect(await db.forGym(f.gymId, tx => tx.select().from(signedLinkSessions))).toHaveLength(2);
+  });
+
+  it("finishes beside the unsaved methods' catch-up of the household", async () => {
+    const f = await fixture({ spare: true }), clean = await f.join(kind);
+    await f.audit('billing.payment_method.unsaved_revoked', 'household', f.household.id, { paymentMethodId: 'pm_bank', invoiceId: f.bill });
+    // The cleanup holds the household and waits for a link; the step then waits for the household.
+    const [cleaned] = await forced(f.gymId, tx => tx`select id from signed_links where id = ${f.link} for update`, clean, run(f.gymId, unsavedMethodsCatchup));
+    expect(cleaned).toBe(false);
+    await f.kept();
+    expect(await db.forGym(f.gymId, tx => tx.select().from(unsavedPaymentMethods))).toMatchObject([{ processorId: 'pm_bank', revokedInvoiceId: f.bill }]);
+  });
+});

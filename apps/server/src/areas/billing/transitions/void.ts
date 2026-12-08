@@ -13,9 +13,10 @@ export function createInvoiceVoid(scope: typeof forGym, clock: Clock): InvoiceTr
   return async (context, request) => {
     const invoiceId = idSchema.parse(request.invoiceId), { reason } = voidInvoiceRequestSchema.parse({ reason: request.reason });
     return scope(context.gymId, async tx => {
-      // Checkout takes the link before the invoice. Follow that order when revoking its credentials.
+      // Checkout takes the link before the invoice. Follow that order when revoking its credentials. Its start can hold
+      // the invoice while it writes a row naming another of these links, which `no key update` lets through.
       const links = await tx.select({ id: signedLinks.id }).from(signedLinks)
-        .where(eq(signedLinks.invoiceId, invoiceId)).orderBy(asc(signedLinks.id)).for('update');
+        .where(eq(signedLinks.invoiceId, invoiceId)).orderBy(asc(signedLinks.id)).for('no key update');
       const invoice = (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update'))[0] ?? notFound();
       if (invoice.status === 'void') return result('ignored', invoice);
       if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Only unpaid invoices can be voided');

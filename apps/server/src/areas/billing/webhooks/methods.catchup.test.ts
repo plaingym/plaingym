@@ -123,7 +123,7 @@ it('skips audits naming no method or no household of the gym, and leaves other g
   expect(await other.unsaved()).toEqual([]);
 });
 
-it('takes the invoice before the household, as a revocation does, so neither deadlocks the other', async () => {
+it('holds no household while it waits for an invoice a revocation holds, so neither deadlocks the other', async () => {
   const f = await fixture();
   await f.audit(revoked, { paymentMethodId: 'pm_bank', invoiceId: f.invoice.id });
   const locked = Promise.withResolvers<number>(), waiting = Promise.withResolvers<void>();
