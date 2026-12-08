@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
+import { gymTimezoneSchema, storedTimezoneSchema } from '@plaingym/shared/contracts';
 import { addDays, completedYears, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, sqlInstant,
   startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
 
@@ -81,6 +82,54 @@ describe('shared time conversions', () => {
   it('rejects impossible dates and times instead of rolling them over', () => {
     expect(() => zonedInstant('2026-02-30', '10:00', 'UTC', { gap: 'skip' })).toThrow(RangeError);
     expect(() => zonedInstant('2026-02-10', '24:30', 'UTC', { gap: 'skip' })).toThrow(RangeError);
+  });
+});
+
+describe('old three-letter zone names', () => {
+  /** The names `Intl` reads and Temporal refuses, each with the zone `Intl` reads it as. */
+  const refusedByTemporal = [
+    ['ACT', 'Australia/Darwin'], ['AET', 'Australia/Sydney'], ['AGT', 'America/Argentina/Buenos_Aires'], ['ART', 'Africa/Cairo'],
+    ['AST', 'America/Anchorage'], ['BET', 'America/Sao_Paulo'], ['BST', 'Asia/Dhaka'], ['CAT', 'Africa/Maputo'],
+    ['CNT', 'America/St_Johns'], ['CST', 'America/Chicago'], ['CTT', 'Asia/Shanghai'], ['EAT', 'Africa/Nairobi'],
+    ['ECT', 'Europe/Paris'], ['IET', 'America/Indiana/Indianapolis'], ['IST', 'Asia/Kolkata'], ['JST', 'Asia/Tokyo'],
+    ['MIT', 'Pacific/Apia'], ['NET', 'Asia/Yerevan'], ['NST', 'Pacific/Auckland'], ['PLT', 'Asia/Karachi'],
+    ['PNT', 'America/Phoenix'], ['PRT', 'America/Puerto_Rico'], ['PST', 'America/Los_Angeles'], ['SST', 'Pacific/Guadalcanal'],
+    ['VST', 'Asia/Ho_Chi_Minh'],
+  ] as const;
+  /** The other short names a stored gym may carry, which Temporal reads itself. */
+  const readByTemporal = ['CET', 'EET', 'EST', 'GB', 'GMT', 'HST', 'MET', 'MST', 'NZ', 'PRC', 'ROC', 'ROK', 'UCT', 'UTC', 'WET'];
+
+  it.each(refusedByTemporal)('reads %s as %s in winter and summer', (name, zone) => {
+    for (const date of ['2026-01-15', '2026-07-15']) {
+      // Two days of hours, so some fall on each side of the zone's midnight.
+      for (let hour = 0; hour < 48; hour++) {
+        const instant = new Date(Date.parse(`${date}T00:15:00Z`) + hour * 3_600_000);
+        expect(localDate(instant, name)).toBe(localDate(instant, zone));
+        expect(localTime(instant, name)).toEqual(localTime(instant, zone));
+        expect(localTime(instant, name).date).toBe(localDate(instant, name));
+      }
+      expect(localMidnight(date, name)).toEqual(localMidnight(date, zone));
+      expect(localTime(localMidnight(date, name), name)).toEqual({ date, time: '00:00:00' });
+      const evening = zonedInstant(date, '18:00', name, { gap: 'skip' })!;
+      expect(evening).toEqual(zonedInstant(date, '18:00', zone, { gap: 'skip' }));
+      expect(localTime(evening, name)).toEqual({ date, time: '18:00:00' });
+    }
+    expect(timeZoneId(name.toLowerCase())).toBe(zone);
+    expect(localDate(new Date('2026-07-15T12:00:00Z'), name.toLowerCase())).toBe(localDate(new Date('2026-07-15T12:00:00Z'), zone));
+  });
+  it('reads a date in every zone Intl lists and every old short name a stored gym may carry', () => {
+    const instant = new Date('2026-07-15T12:00:00Z');
+    const names = [...Intl.supportedValuesOf('timeZone'), ...refusedByTemporal.map(([name]) => name), ...readByTemporal];
+    for (const name of names) {
+      expect(storedTimezoneSchema.safeParse(name).success, name).toBe(true);
+      expect(() => localDate(instant, name), name).not.toThrow();
+      expect(() => localMidnight('2026-07-15', name), name).not.toThrow();
+      expect(localDate(instant, name), name).toBe(localTime(instant, name).date);
+    }
+  });
+  it('still refuses them as a new timezone', () => {
+    for (const [name] of refusedByTemporal)
+      for (const value of [name, name.toLowerCase()]) expect(gymTimezoneSchema.safeParse(value).success, value).toBe(false);
   });
 });
 
