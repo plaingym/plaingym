@@ -52,12 +52,9 @@ interface FileIndex {
    * unmapped column, or unless matches are updated.
    */
   firstWith: Record<HouseholdValue, Map<string, number>>;
-  /**
-   * During a run, household ID → the first position a chunk of this run found for each value. The run's own updates can change
-   * the details a member was matched by, so a later chunk never takes a later first row than an earlier chunk found.
-   */
-  runFirst: Record<HouseholdValue, Map<string, number>>;
 }
+/** Household ID → the position of the first row that writes each value to it. */
+type FirstRows = Record<HouseholdValue, Map<string, number>>;
 type Reader = Pick<Transaction, 'select'>;
 const message = (key: string, values?: Record<string, string | number>) => t('imports/people:' + key, values);
 const unique = <T>(values: Iterable<T>) => [...new Set(values)];
@@ -113,7 +110,7 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
   });
   const index: FileIndex = { dateOrder, familyOf: new Int32Array(people.length).fill(-1), families: [], issues: new Uint8Array(people.length), earlier,
     writes: { billingDay: new Uint8Array(people.length), collection: new Uint8Array(people.length) },
-    firstWith: { billingDay: new Map(), collection: new Map() }, runFirst: { billingDay: new Map(), collection: new Map() } };
+    firstWith: { billingDay: new Map(), collection: new Map() } };
   const customers = new Map<string, string>(), methods = new Map<string, string>();
   for (const [key, positions] of groups) {
     const members = positions.map((position) => people[position]!);
@@ -158,6 +155,17 @@ function fileIndex(source: readonly CsvRow[], plan: ImportPlanRequest, today: st
   fileIndexes.get(source)!.set(cacheKey, index);
   return index;
 }
+/**
+ * The first rows the chunks of a run found, by the run's own row array: the file index is built again when the day changes, and
+ * the run's own updates can change the details a member was matched by. Every attempt of a run parses its upload again, so a
+ * resumed run starts without them. A preview never records any.
+ */
+const runFirstRows = new WeakMap<readonly CsvRow[], FirstRows>();
+function runFirst(source: readonly CsvRow[]): FirstRows {
+  const kept = runFirstRows.get(source) ?? { billingDay: new Map(), collection: new Map() };
+  runFirstRows.set(source, kept);
+  return kept;
+}
 /** The row's position in the source, which lists rows in file order (`parseCsv`); -1 if it isn't there. */
 function positionOf(source: readonly CsvRow[], row: CsvRow): number {
   let low = 0, high = source.length - 1;
@@ -190,13 +198,13 @@ function matches(found: Map<string, Existing[]>, person: Person): Existing[] {
  * What a chunk needs of its rows' households, in one statement at most: each one's Stripe customer and, for each household in
  * `writing`, the first row of the file that writes each value to one of its members. Members this run created don't count:
  * their rows joined the household, writing nothing to it, and a later chunk must report what the preview reported. During a
- * run, a household's first row is never later than the one an earlier chunk of the run found (`runFirst`). When members are
+ * run, a household keeps the first row an earlier chunk of the run found (`kept`, null in a preview). When members are
  * read and no row has a Stripe value to check (`checksCustomers`), the statement leaves the households out.
  */
-async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writing, checksCustomers, runId, preview }:
-  { householdIds: string[]; writing: string[]; checksCustomers: boolean; runId: string; preview: boolean }) {
+async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writing, checksCustomers, runId, kept }:
+  { householdIds: string[]; writing: string[]; checksCustomers: boolean; runId: string; kept: FirstRows | null }) {
   const householdCustomers = new Map<string, string | null>();
-  const first = { billingDay: new Map<string, number>(), collection: new Map<string, number>() };
+  const first: FirstRows = { billingDay: new Map(), collection: new Map() };
   if (!householdIds.length) return { householdCustomers, first };
   const columns = { id: households.id, customer: households.stripeCustomerId }, chosen = inArray(households.id, householdIds);
   if (!writing.length) {
@@ -222,12 +230,13 @@ async function readHouseholds(tx: Reader, file: FileIndex, { householdIds, writi
       if (position !== undefined && position < (first[field].get(id) ?? Infinity)) first[field].set(id, position);
     }
   }
-  // During a run, a household keeps the first row an earlier chunk found: the run's own updates may have changed the details it matched.
-  for (const id of writing) for (const field of householdValues) {
-    const position = Math.min(first[field].get(id) ?? Infinity, file.runFirst[field].get(id) ?? Infinity);
-    if (preview || position === Infinity) continue;
+  // The kept row wins even over an earlier one: what this chunk finds may come from the run's own updates, or from a row the
+  // file refused until the day changed.
+  if (kept) for (const id of writing) for (const field of householdValues) {
+    const position = kept[field].get(id) ?? first[field].get(id);
+    if (position === undefined) continue;
     first[field].set(id, position);
-    file.runFirst[field].set(id, position);
+    kept[field].set(id, position);
   }
   return { householdCustomers, first };
 }
@@ -266,11 +275,14 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
       : duplicates.length ? null : familyHouseholds.get(family.key)?.[0] ?? null };
   });
   // Every update row writes its household's values, so rows for one existing household must agree, wherever they are in the file.
-  const writers = plan.duplicatePolicy !== 'update' ? [] : targets.filter(({ position, duplicates }) => duplicates.length === 1
-    && householdValues.some((field) => file.writes[field][position]));
+  // A row that matches several members writes nothing, but it can be the first row of each one's household. A run records that
+  // now, before an update changes the details it matched; a preview changes nothing, so a later chunk still finds it.
+  const writers = plan.duplicatePolicy !== 'update' ? [] : targets.filter(({ position, duplicates }) =>
+    (duplicates.length === 1 || !context.preview) && householdValues.some((field) => file.writes[field][position]));
+  const writing = unique(writers.flatMap(({ duplicates }) => duplicates.map((member) => member.householdId)));
   const { householdCustomers, first } = await readHouseholds(tx, file, {
-    householdIds: unique(targets.flatMap((target) => target.householdId ? [target.householdId] : [])),
-    writing: unique(writers.map((target) => target.householdId!)), runId: context.runId, preview: context.preview === true,
+    householdIds: unique([...targets.flatMap((target) => target.householdId ? [target.householdId] : []), ...writing]),
+    writing, runId: context.runId, kept: context.preview ? null : runFirst(source),
     checksCustomers: chunk.some(({ person, family }) => family.stripeCustomerId !== null || person.stripePaymentMethodId !== null),
   });
   const methodIds = [...new Set(chunk.flatMap(({ person }) => person.stripePaymentMethodId ? [person.stripePaymentMethodId] : []))];
@@ -361,6 +373,13 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
   const audit = (action: string, targetType: string, targetId: string) => writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
     ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
     action, targetType, targetId, after: { importId: context.runId }, occurredAt: now });
+  // Lock the rows' existing households by ID first, the order other work that locks several takes, so neither side deadlocks.
+  // One household needs no order: its row locks it. Each row below still locks the household it writes, such as a moved member's.
+  // Every household lock here is `no key update`, which leaves foreign-key checks free: work that holds a later row's member
+  // while it adds a row naming the household, such as an announcement's unsubscribe link, never waits on this chunk.
+  const existing = unique(rows.flatMap((row) => planned(row).householdId ?? []));
+  if (existing.length > 1) await tx.select({ id: households.id }).from(households).where(inArray(households.id, existing))
+    .orderBy(asc(households.id)).for('no key update');
   const created = new Map<string, string>();
   let tags: Map<string, string> | undefined;
   for (const row of rows) {
@@ -372,7 +391,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         for (let round = 0; round < 3; round++) {
           const [owner] = await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, memberId));
           if (!owner) throw new Error('Import target member is unavailable');
-          await tx.select({ id: households.id }).from(households).where(eq(households.id, owner.householdId)).for('update');
+          await tx.select({ id: households.id }).from(households).where(eq(households.id, owner.householdId)).for('no key update');
           const [rechecked] = await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, memberId));
           if (!rechecked) throw new Error('Import target member is unavailable');
           if (rechecked.householdId !== owner.householdId) continue;
@@ -422,7 +441,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
     // pays. Their billing phone, and with it the household's SMS consent, is never changed by an import.
     const [home] = await tx.select({ customer: households.stripeCustomerId, billingDay: households.billingDay,
       collection: households.collection, revision: households.revision })
-      .from(households).where(eq(households.id, householdId)).for('update');
+      .from(households).where(eq(households.id, householdId)).for('no key update');
     if (!home) throw new Error('Import household is unavailable');
     if (value.stripeCustomerId && home.customer && home.customer !== value.stripeCustomerId) throw new Error('Household has another Stripe customer');
     const householdChanges = { ...(value.stripeCustomerId && !home.customer ? { stripeCustomerId: value.stripeCustomerId } : {}),

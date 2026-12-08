@@ -15,6 +15,7 @@ import { FakePayments } from '../../../infra/payments/index.js';
 import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { FakeUploads } from '../../../infra/storage/index.js';
+import { issueUnsubscribeLink } from '../../announcements/unsubscribe.js';
 import { createSettingsService } from '../../settings/settings.js';
 import { autoMatch, csvLine, parseCsv } from '../pipeline.csv.js';
 import { createImportPipeline } from '../pipeline.js';
@@ -734,7 +735,18 @@ describe('people mapper through the real import pipeline', () => {
     const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
     expect(saved).toMatchObject({ billingDay: 15, collection: 'automatic', revision: 5 });
   });
-  it('keeps a household\'s first row through a run that changes the detail it matched by', async () => {
+  /** Services whose runs, never previews, pass midnight UTC just before they analyze the chunk that starts at `rowNumber`. */
+  async function crossingMidnight<T>(rowNumber: number | null, use: (load: ReturnType<typeof services>['load']) => Promise<T>) {
+    const started = clock.now(), { analyze } = peopleMapper;
+    const spy = vi.spyOn(peopleMapper, 'analyze').mockImplementation((tx, rows, plan, context) => {
+      if (!context.preview && rows[0]!.rowNumber === rowNumber) clock.set('2026-10-23T00:00:01Z');
+      return analyze(tx, rows, plan, context);
+    });
+    try { return await use(services().load); } finally { spy.mockRestore(); clock.set(started); }
+  }
+  it.each([
+    { when: 'on one day', midnight: null }, { when: 'over midnight', midnight: 202 },
+  ])('keeps a household\'s first row through a run $when that changes the detail it matched by', ({ midnight }) => crossingMidnight(midnight, async (load) => {
     const home = await factory('households', gymA, { billingDay: 9, collection: 'automatic', revision: 4 });
     const jo = await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test',
       dateOfBirth: '2010-05-01' });
@@ -742,7 +754,7 @@ describe('people mapper through the real import pipeline', () => {
     const filler = (from: number) => Array.from({ length: 99 }, (_, i) =>
       csvLine([`Person${from + i}`, `Family${from + i}`, '', '', ''])).join('');
     // Rows 2, 102 and 202 are in three chunks: the second changes the email the first matched Jo by, matching Jo by birth date.
-    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Date of Birth', 'Billing Day'])
+    const source = await load(csvLine(['First Name', 'Last Name', 'Email', 'Date of Birth', 'Billing Day'])
       + csvLine(['Jo', 'Fields', 'jo@example.test', '', '12']) + filler(0)
       + csvLine(['Jo', 'Fields', 'new@example.test', '2010-05-01', '']) + filler(99)
       + csvLine(['Lee', 'Fields', 'lee@example.test', '', '15']), { duplicatePolicy: 'update' });
@@ -753,7 +765,42 @@ describe('people mapper through the real import pipeline', () => {
     const [saved] = await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id)));
     expect(saved).toMatchObject({ billingDay: 12 });
     expect((await snapshot()).members.find(person => person.id === jo.id)).toMatchObject({ email: 'new@example.test' });
+  }));
+  it.each([
+    { rows: 'without Stripe values', customer: '' }, { rows: 'beside a row with a Stripe customer', customer: 'cus_New' },
+  ])('keeps a household\'s first row that matched several members, $rows', async ({ customer }) => {
+    const home = await factory('households', gymA, { billingDay: 9 }), other = await factory('households', gymA, { billingDay: 8 });
+    const jo = await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test',
+      dateOfBirth: '2010-05-01' });
+    await factory('members', gymA, { householdId: other.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test' });
+    await factory('members', gymA, { householdId: home.id, firstName: 'Lee', lastName: 'Fields', email: 'lee@example.test' });
+    const header = ['First Name', 'Last Name', 'Email', 'Date of Birth', 'Billing Day', 'Stripe Customer ID'];
+    // Row 2 matches both members named Jo. Row 3 then changes the email it matched one of them by; row 102 is in the next chunk.
+    const source = await services().load(csvLine(header) + csvLine(['Jo', 'Fields', 'jo@example.test', '', '12', ''])
+      + csvLine(['Jo', 'Fields', 'new@example.test', '2010-05-01', '', '']) + csvLine(['New', 'Person', '', '', '', customer])
+      + newPeople(97, header.length) + csvLine(['Lee', 'Fields', 'lee@example.test', '', '15', '']), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ create: 98, update: 1, errors: 2 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(99);
+    expect(result.issues).toEqual([expect.objectContaining({ rowNumber: 2, code: 'conflict' }), mismatch(102, 'Billing Day')]);
+    const data = await snapshot();
+    expect(data.households.filter(row => row.id === home.id || row.id === other.id).map(row => row.billingDay).sort()).toEqual([8, 9]);
+    expect(data.members.find(person => person.id === jo.id)).toMatchObject({ email: 'new@example.test' });
   });
+  it('keeps a household\'s first row when an earlier row becomes valid at midnight', () => crossingMidnight(102, async (load) => {
+    await fieldsHousehold();
+    await factory('members', gymA, { householdId: (await snapshot()).households[0]!.id, firstName: 'Kim', lastName: 'Fields', email: 'kim@example.test' });
+    const header = ['First Name', 'Last Name', 'Email', 'Date of Birth', 'Billing Day'];
+    // Jo's row has the next day's date as a birth date: the preview and the first chunk refuse it, so Kim's row is the first.
+    const source = await load(csvLine(header) + csvLine(['Jo', 'Fields', 'jo@example.test', '2026-10-23', '15'])
+      + csvLine(['Kim', 'Fields', 'kim@example.test', '', '12']) + newPeople(98, header.length)
+      + csvLine(['Lee', 'Fields', 'lee@example.test', '', '15']), { duplicatePolicy: 'update' });
+    expect((await source.preview()).summary).toMatchObject({ create: 98, update: 1, errors: 2 });
+    const result = await source.run();
+    expect(result.job.committedRows).toBe(99);
+    expect(result.issues).toEqual([expect.objectContaining({ rowNumber: 2, column: 'Date of Birth' }), mismatch(102, 'Billing Day')]);
+    expect((await snapshot()).households.find(home => home.billingDay !== 1)).toMatchObject({ billingDay: 12 });
+  }));
   it('leaves rows that disagree about an existing household alone when matches are skipped', async () => {
     await fieldsHousehold();
     const source = await services().load(csvLine(valuesHeader) + joRow + leeRow('15', 'automatic'), { duplicatePolicy: 'skip' });
@@ -892,6 +939,75 @@ describe('people mapper through the real import pipeline', () => {
     } finally {
       lockMember.resolve();
       await holder.catch(() => undefined);
+    }
+  });
+
+  it.each([
+    { rows: 'update rows', duplicatePolicy: 'update', row: (name: string) => csvLine(['Jo', name, 'jo@example.test', name, '12']) },
+    { rows: 'new relatives', duplicatePolicy: 'skip',
+      row: (name: string) => csvLine(['Jo', name, 'jo@example.test', name, '']) + csvLine(['Lee', name, '', name, '']) },
+  ] as const)('never deadlocks with work that locks the same households by ID: $rows', async ({ duplicatePolicy, row }) => {
+    const homes = [uuidv7(), uuidv7()].sort() as [string, string], names = ['Low', 'High'] as const;
+    for (const [i, id] of homes.entries()) {
+      await factory('households', gymA, { id, billingDay: 5 });
+      await factory('members', gymA, { householdId: id, firstName: 'Jo', lastName: names[i]!, email: 'jo@example.test' });
+    }
+    // The file has the household with the higher ID first.
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Household External ID', 'Billing Day'])
+      + row('High') + row('Low'), { duplicatePolicy });
+    const lowLocked = Promise.withResolvers<void>(), lockHigh = Promise.withResolvers<void>();
+    const holder = database.forGym(gymA, async tx => {
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, homes[0])).for('update');
+      lowLocked.resolve();
+      await lockHigh.promise;
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, homes[1])).for('update');
+    });
+    void holder.catch(() => undefined);
+    let importing: ReturnType<typeof source.run> | undefined;
+    try {
+      await lowLocked.promise;
+      importing = source.run();
+      // Also matches a wait in a member's insert, which names only its "household_id".
+      await waitingOnLock('household%');
+      lockHigh.resolve();
+      await holder;
+      const result = await importing;
+      expect(result.issues).toEqual([]);
+      expect(result.job).toMatchObject({ status: 'succeeded', committedRows: 2, errorCount: 0 });
+    } finally {
+      lockHigh.resolve();
+      await Promise.allSettled([holder, importing]);
+    }
+  });
+  it('never deadlocks with work that holds a later row\'s member and adds a link for a household', async () => {
+    const person = async (lastName: string) => factory('members', gymA, { firstName: 'Jo', lastName, email: 'jo@example.test',
+      householdId: (await factory('households', gymA, { billingDay: 5 })).id });
+    await person('First');
+    const second = await person('Second');
+    const source = await services().load(csvLine(['First Name', 'Last Name', 'Email', 'Billing Day'])
+      + csvLine(['Jo', 'First', 'jo@example.test', '12']) + csvLine(['Jo', 'Second', 'jo@example.test', '12']), { duplicatePolicy: 'update' });
+    const memberLocked = Promise.withResolvers<void>(), addLink = Promise.withResolvers<void>();
+    // An announcement locks its member, then adds the unsubscribe link, whose foreign key checks the household.
+    const holder = database.forGym(gymA, async tx => {
+      await tx.select({ id: members.id }).from(members).where(eq(members.id, second.id)).for('update');
+      memberLocked.resolve();
+      await addLink.promise;
+      await issueUnsubscribeLink(tx, gymA, second.id, clock.now());
+    });
+    void holder.catch(() => undefined);
+    let importing: ReturnType<typeof source.run> | undefined;
+    try {
+      await memberLocked.promise;
+      importing = source.run();
+      await waitingOnLock('members');
+      addLink.resolve();
+      await holder;
+      const result = await importing;
+      expect(result.issues).toEqual([]);
+      expect(result.job).toMatchObject({ status: 'succeeded', committedRows: 2, errorCount: 0 });
+    } finally {
+      addLink.resolve();
+      await Promise.allSettled([holder, importing]);
     }
   });
 

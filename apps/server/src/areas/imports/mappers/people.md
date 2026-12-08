@@ -54,6 +54,15 @@ its shared values, last names and lookup keys; a family of one is read from
 the row itself, preserving whether its household key or customer key won. Each
 chunk maps its own rows again, with the date order the file decided.
 
+Before writing its rows, a chunk locks all their existing households in ID order
+when there are several, as a price change, a membership import and the billing
+catch-up do, so they wait for each other instead of deadlocking. Each row then
+still locks the household it writes. These locks leave foreign-key checks free
+(`FOR NO KEY UPDATE`), so an announcement or a waiver link that holds a member
+while it adds a row for the household doesn't wait for the chunk. Filling a
+missing customer ID still takes the full lock, because that column is in a unique
+key.
+
 Member updates read the member's household ID unlocked, lock that household, and
 re-read the member's household ID unlocked before locking the member. If the
 member moved to another household in between, the update follows the member to
@@ -89,8 +98,11 @@ refuses (an invalid cell, a repeat of an earlier row, or a disagreement within i
 family) is never the first; a row refused for what only the database decides (it
 matches several members, or its Stripe customer or payment method is another
 household's) still is. During a run, each household keeps the first row an earlier
-chunk found, even after the run's own updates changed the details that row matched
-by. Members the run itself added don't count. A relative joining an existing
+chunk found, including one that matched several members, even after the run's own
+updates changed the details that row matched by, or the run passed midnight UTC.
+These first rows are kept in memory only: a run resumed after a crash or an error
+finds each one again from the members as they are then, so it can accept a value the
+preview refused. Members the run itself added don't count. A relative joining an existing
 household shows no billing day or collection in the preview, since joining doesn't
 change them. A customer or payment method already owned by another household is
 rejected. Existing saved methods, including revoked methods, are preserved; new
