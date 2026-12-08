@@ -55,7 +55,8 @@ roster switches like a visitor, through `?lang=`); the household page offers eac
 member the login decides for. Both name a saved tag that no pack has by that tag,
 and keep it until another is chosen. With none saved and a browser choice in
 another language than the gym's, the account menu shows that choice as the current
-one, so the gym's default can be chosen to clear it.
+one, an option of its own marked "this browser", so the plain language can be chosen
+to save it, or the gym's default to clear it.
 
 `GET /api/portal/context`, which the portal reads first after a sign-in, settles
 the browser's choice while the gym has the switcher on. When the login's own member

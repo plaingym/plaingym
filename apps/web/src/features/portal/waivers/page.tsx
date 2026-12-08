@@ -21,6 +21,7 @@ import { CheckIcon } from '../../../components/ui/icons.js';
 import { conflict, gymToday, knownMinor, needsGuardian, usePortalContext, usePortalScope, type PortalScope } from '../household/api.js';
 import { portalWaiverEndpoints, type PortalWaiverEndpoints } from './endpoints.js';
 import { WaiverDocument, useWaiverDocument } from '../../waivers/document.js';
+import { portalSend } from '../shell/sends.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/waivers:' + key, values);
 type Person = { id: string; firstName: string; lastName: string; dateOfBirth: string | null };
@@ -97,7 +98,7 @@ function PortalWaiversPage({ context, scope }: { context: PortalContext; scope: 
 /** Draw or type a signature; the server validates the template version, guardian rule and image, and stores one immutable snapshot. */
 export function SignWaiver({ template, member, minor, endpoints, scope, close, saved }: { template: WaiverTemplate; member: Person; minor: boolean;
   endpoints: PortalWaiverEndpoints; scope: PortalScope; close: () => void; saved: () => Promise<void> }) {
-  const { own } = scope;
+  const { own } = scope, cache = useQueryClient();
   const document = useWaiverDocument(template, scope.key, async () => own(await scope.call(endpoints.document, undefined, { templateId: template.id })));
   const canvas = useRef<HTMLCanvasElement>(null), drawing = useRef(false), hasInk = useRef(false);
   const uploaded = useRef<{ signatureImageKey: string; signatureImageHash: string } | null>(null);
@@ -111,9 +112,12 @@ export function SignWaiver({ template, member, minor, endpoints, scope, close, s
       const signer = String(data.get('signer')).trim(), node = canvas.current!, ctx = node.getContext('2d')!;
       if (typed) { ctx.clearRect(0, 0, node.width, node.height); ctx.fillStyle = '#000'; ctx.font = '32px sans-serif'; ctx.fillText(signer, 12, 65, 560); }
       else if (!hasInk.current) { setError(text('signatureRequired')); return; }
-      uploaded.current ??= own(await scope.call(endpoints.upload, { memberId: member.id, pngBase64: node.toDataURL('image/png').split(',')[1] })).data;
-      own(await scope.call(endpoints.sign, { memberId: member.id, templateId: template.id, templateVersion: template.version, consent: true, ...uploaded.current,
-        signer: minor ? { kind: 'guardian', name: signer, relationship: String(data.get('relationship')).trim() } : { kind: 'self', name: signer } }));
+      // One send from the image to the signature, so nothing loads the page again between them.
+      await portalSend(cache, async () => {
+        uploaded.current ??= own(await scope.call(endpoints.upload, { memberId: member.id, pngBase64: node.toDataURL('image/png').split(',')[1] })).data;
+        own(await scope.call(endpoints.sign, { memberId: member.id, templateId: template.id, templateVersion: template.version, consent: true, ...uploaded.current,
+          signer: minor ? { kind: 'guardian', name: signer, relationship: String(data.get('relationship')).trim() } : { kind: 'self', name: signer } }));
+      });
       await saved();
     } catch (failure) { setError(text(failure instanceof ApiError && failure.status === 429 ? failure.reason.includes('busy') ? 'retry' : 'limited' : conflict(failure) ? 'changed' : 'signFailed')); } finally { setBusy(false); }
   }

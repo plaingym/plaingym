@@ -1066,6 +1066,58 @@ describe('setup wizard’s kept country choice', () => {
     await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
     expect(screen.queryByText(changed)).toBeNull();
   });
+  it.each(['a typed key', 'a key being checked', 'a skip being sent', 'a refused key’s message'] as const)('holds the reload of a slow read for %s on the Stripe step', async what => {
+    const bootstrap = await services.loadBootstrap();
+    try {
+      const server = start(2);
+      await screen.findByText('Brasil · Português (Brasil) · BRL');
+      const answer = server.fetcher.getMockImplementation()!;
+      // Another browser moves setup on to Stripe, and the read of the gym's language is slow.
+      let read!: () => void, send!: () => void;
+      const reading = new Promise<void>(resolve => { read = resolve; }), sending = new Promise<void>(resolve => { send = resolve; });
+      vi.mocked(services.loadBootstrap).mockClear().mockImplementation(async () => { await reading; return bootstrap; });
+      server.fetcher.mockImplementation(async (path, options) => {
+        if (String(path) !== '/api/setup/stripe') return answer(path, options);
+        if (what === 'a refused key’s message') return Response.json({}, { status: 500 });
+        await sending;
+        return answer(path, options);
+      });
+      statusAnswer = () => Response.json({ data: { currentStep: 6, completedSteps: [0, 1, 2, 3, 4, 5], completed: false, revision: 2, googleSkipped: true } });
+      fireEvent(window, new Event('visibilitychange'));
+      const key = await waitFor(() => {
+        const input = document.querySelector<HTMLInputElement>('input[name="restrictedKey"]');
+        expect(input).not.toBeNull();
+        return input!;
+      });
+      if (what === 'a skip being sent') await userEvent.click(screen.getByRole('button', { name: 'Configurar depois' }));
+      else {
+        await userEvent.type(key, 'rk_test_SYNTHETIC');
+        if (what !== 'a typed key') fireEvent.submit(key.form!);
+        if (what === 'a refused key’s message') await screen.findByRole('alert');
+      }
+      await act(async () => read());
+      await settle();
+      expect(reloadPage).not.toHaveBeenCalled();
+      statusAnswer = null;
+      if (what === 'a typed key') {
+        expect(key.value).toBe('rk_test_SYNTHETIC');
+        await userEvent.clear(key);
+      }
+      if (what === 'a key being checked') {
+        await act(async () => send());
+        // The confirmation holds it next.
+        const next = await screen.findByRole('button', { name: 'Continuar para os backups' });
+        expect(reloadPage).not.toHaveBeenCalled();
+        await userEvent.click(next);
+      }
+      if (what === 'a skip being sent') await act(async () => send());
+      if (what === 'a refused key’s message') {
+        server.fetcher.mockImplementation(answer);
+        await userEvent.click(screen.getByRole('button', { name: 'Configurar depois' }));
+      }
+      await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+    } finally { vi.mocked(services.loadBootstrap).mockReset().mockResolvedValue(bootstrap); }
+  });
   it.each(['owner step', 'sign-in form'] as const)('holds the reload for the “check your inbox” note of a link sent from the %s', async from => {
     const bootstrap = await services.loadBootstrap();
     let signedIn = false;

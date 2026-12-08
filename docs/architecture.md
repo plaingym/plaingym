@@ -139,7 +139,8 @@ manage rule), staff set any member's through the member update, and each staff u
 (`PUT /api/account/language`, on their staff profile). Saving one's own language, the gym's default included, expires
 the `lang` cookie and the sign-in page's mark beside it, so the saved language applies from the next page. While someone
 has none saved and the bootstrap answers in another language than the gym's (a choice the browser keeps), the account
-menu shows that language as chosen, so choosing the gym's default clears it.
+menu shows it as a current option of its own, marked "this browser": choosing the plain language saves it, and choosing
+the gym's default clears it.
 
 **After sign-in**, a saved language wins over a choice left in the browser (`preferSavedLanguage`): the shell bootstrap
 (`GET /api/auth/bootstrap`, the first read of the admin and the portal) and the portal's context read expire the `lang`

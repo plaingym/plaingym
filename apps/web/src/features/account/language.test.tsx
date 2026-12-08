@@ -124,22 +124,26 @@ describe('a staff user\'s own language in the account menu', () => {
     expect(location.reload).not.toHaveBeenCalled();
   });
 
-  it('shows the choice the browser keeps while none is saved, so the gym\'s default can be chosen', async () => {
+  it.each([
+    ['saved', 'pt-BR', 'pt-BR'],
+    ['dropped for the gym\'s default', '', null],
+  ])('shows the choice the browser keeps while none is saved as its own option, so it can be %s', async (_, value, language) => {
     answered.current = 'pt-BR';
     const { client, location } = staff(summary);
     const select = await screen.findByLabelText('Language') as HTMLSelectElement;
-    expect([select.value, select.options[0]!.text]).toEqual(['pt-BR', 'Gym default (English)']);
-    fireEvent.change(select, { target: { value: 'pt-BR' } });
-    expect(client.changeLanguage).not.toHaveBeenCalled();
-    fireEvent.change(select, { target: { value: '' } });
+    expect([...select.options].map(option => [option.text, option.lang])).toEqual([['Gym default (English)', ''],
+      ['Português (this browser)', ''], ['English', 'en'], ['Português (Brasil)', 'pt-BR']]);
+    expect(select.selectedOptions[0]!.text).toBe('Português (this browser)');
+    fireEvent.change(select, { target: { value } });
     await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/portal/schedule'));
-    expect(client.changeLanguage).toHaveBeenCalledExactlyOnceWith(null);
-    expect(select.value).toBe('');
-    // The new page is answered in the gym's language, the choice gone.
+    expect(client.changeLanguage).toHaveBeenCalledExactlyOnceWith(language);
+    expect(select.value).toBe(value);
+    // The new page is answered with the saved language, or the gym's, the browser's choice gone.
     cleanup();
-    answered.current = 'en';
-    staff(summary);
-    expect((await screen.findByLabelText('Language') as HTMLSelectElement).value).toBe('');
+    answered.current = language ?? 'en';
+    staff({ ...summary, language });
+    const next = await screen.findByLabelText('Language') as HTMLSelectElement;
+    expect([next.value, next.options.length]).toEqual([value, 3]);
   });
 
   it.each([

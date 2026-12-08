@@ -208,6 +208,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   const [backupKey, setBackupKey] = useState<{ privateKey: string; publicKey: string } | null>(null);
   const [done, setDone] = useState(false);
   const [finalFinishing, setFinalFinishing] = useState(false);
+  // The Stripe step sends its own requests and keeps what is typed in it, so it says when a reload would take something.
+  const [stripeOpen, setStripeOpen] = useState(false);
   // Saved in this visit: the page stays gone even before the refreshed bootstrap says Google sign-in is on.
   const [googleSaved, setGoogleSaved] = useState(false);
   const draft = useDraft(step >= 2 ? session.data?.gym?.id : undefined, step);
@@ -317,10 +319,11 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // The reload waits for what it would take with it: a save still running (its answer may say that setup changed
   // elsewhere), a message and then the next save that works, a confirmation, a backup key not yet confirmed, or the
   // finished screen. It also waits for the sign-in form's "check your inbox" note, from the moment the link is sent, while
-  // the read that puts that form up is still on its way. The unavailable screen shows none of the steps' own.
+  // the read that puts that form up is still on its way, and for what the Stripe step reports. The unavailable screen
+  // shows none of the steps' own.
   const inboxNote = sent && step >= 2 && !session.data?.session?.roles.includes('owner');
   const keepsPage = busy || complete || finalFinishing
-    || (!unavailable && (conflictPending || error !== null || unsaved || held !== null || backupKey !== null || inboxNote));
+    || (!unavailable && (conflictPending || error !== null || unsaved || held !== null || backupKey !== null || inboxNote || stripeOpen));
   useEffect(() => {
     if (!reloadDue || keepsPage) return;
     setReloadDue(false); reloadPage();
@@ -581,6 +584,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           // This step sends its own requests, and calls these only after one has saved, so an earlier message goes as in `run`.
           hold: (connected) => { setError(null); setUnsaved(false); setHeld({ kind: 'stripe', ...connected }); },
           release: async () => { setError(null); await refresh(); setUnsaved(false); setHeld(null); },
+          keep: setStripeOpen,
         }}><Stripe /></SetupHoldContext.Provider>
           : <><p>{t('setup/setup:stripeHint')}</p><SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('stripe', { choice: 'skip', revision }); await refresh(); })}>{t('setup/setup:continue')}</Button></SetupActions></>)}
         {step === 7 && <><p>{t('setup/setup:backupHint')}</p><p>{t('setup/setup:retention')}</p>

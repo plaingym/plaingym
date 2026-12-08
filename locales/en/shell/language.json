@@ -4,6 +4,7 @@
   "labelFor": "Language for {name}",
   "gymDefault": "Gym default ({language})",
   "gymDefaultFromForm": "Gym default; notices in {language}, chosen on a public form",
+  "thisBrowser": "{language} (this browser)",
   "saving": "Saving the language…",
   "failed": "The language wasn't saved. Try again.",
   "adminHint": "Only you see the admin in this language."

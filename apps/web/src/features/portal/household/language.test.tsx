@@ -38,16 +38,19 @@ describe('the portal header\'s language switcher', () => {
     expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language: 'pt-BR', revision: 3 }, { memberId: own.id }]);
   });
 
-  it('shows the choice the browser keeps for a member with none saved, so the gym\'s default can be chosen', async () => {
+  it.each([
+    ['saved', 'pt-BR', 'pt-BR'],
+    ['dropped for the gym\'s default', '', null],
+  ])('shows the choice the browser keeps for a member with none saved as its own option, so it can be %s', async (_, value, language) => {
     const own = member({ dateOfBirth: '1990-01-01' }), location = page();
     answered.current = 'pt-BR';
     call.mockResolvedValue({ data: own, householdId: 'home' });
     wrap(<PortalLanguageChoice memberId={own.id} location={location} />);
     const select = await screen.findByLabelText('Language') as HTMLSelectElement;
-    expect(select.value).toBe('pt-BR');
-    fireEvent.change(select, { target: { value: '' } });
+    expect(select.selectedOptions[0]!.text).toBe('Português (this browser)');
+    fireEvent.change(select, { target: { value } });
     await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/portal/household'));
-    expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language: null, revision: 3 }, { memberId: own.id }]);
+    expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language, revision: 3 }, { memberId: own.id }]);
   });
 
   it('shows a saved tag no pack has, in the menu and on the household page, and keeps it', async () => {

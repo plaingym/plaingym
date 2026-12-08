@@ -18,6 +18,7 @@ import { bootstrapLanguage } from '../../../lib/page-language.js';
 import { reloadPage } from '../../../lib/reload.js';
 import { PortalRecoveryNotice } from '../household/recovery.js';
 import { PortalLanguageChoice } from '../household/language.js';
+import { portalSendKey } from './sends.js';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Select } from '../../../components/ui/select.js';
@@ -94,14 +95,11 @@ function watchHome(history: ReturnType<typeof useRouter>['history']) {
   const stop = history.subscribe(() => { if (!atHome()) { stayed = false; stop(); } });
   return () => stayed;
 }
-/** Runs `then` now, or, while a sign-out is being sent, only if that sign-out fails: one that works leaves the portal. */
-function unlessSignedOut(cache: QueryClient, then: () => void) {
-  if (!cache.isMutating({ mutationKey: signOutKey })) return then();
-  const stop = cache.getMutationCache().subscribe(event => {
-    if (event.mutation?.options.mutationKey?.[0] !== signOutKey[0] || event.mutation.state.status !== 'error') return;
-    stop();
-    then();
-  });
+/** Runs `then` now, or once every send `portalSend` counts has ended. */
+function afterSends(cache: QueryClient, then: () => void) {
+  const sending = () => cache.isMutating({ mutationKey: portalSendKey }) > 0;
+  if (!sending()) return then();
+  const stop = cache.getMutationCache().subscribe(() => { if (!sending()) { stop(); then(); } });
 }
 /**
  * Drops everything cached for any household but the open one. Every portal query is keyed by the open household
@@ -288,7 +286,13 @@ function AuthenticatedPortal() {
     if (previousPath.current !== pathname) clearPortalRecoveryNotice(cache, portalLoginKey(gymId, userId));
     previousPath.current = pathname;
   }, [pathname, cache, gymId, userId]);
-  const signOut = useMutation({ mutationKey: signOutKey, mutationFn: async () => { await services.signOut(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); } });
+  // Set from the moment a sign-out is sent until its failure is put away, for a language reload that comes later: one that
+  // works leaves the portal, and one that fails keeps its message.
+  const signOutHolds = useRef(false);
+  const signOut = useMutation({ mutationKey: signOutKey, mutationFn: async () => { await services.signOut(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); },
+    onMutate: () => { signOutHolds.current = true; } });
+  // The household switch made here last: only its answer may load the page again.
+  const lastSwitch = useRef<symbol | undefined>(undefined);
   // While a sign-out is being sent, a failed view isn't read again under it, so its status stays.
   const unheld = (query: { state: { data: unknown } }) => !(signOut.isPending && query.state.data === undefined);
   const households = useQuery({ ...portalHouseholdsOptions(login, member), refetchOnWindowFocus: unheld, refetchOnReconnect: unheld });
@@ -316,6 +320,7 @@ function AuthenticatedPortal() {
       // From here the server has the switch, so whatever a later step does, the portal is the new household's. The name is
       // stale now, whatever else happens, so say so before anything below can be interrupted.
       const change = userId ? (rememberOpenHousehold(cache, userId, householdId), markNameStale(cache, userId)) : undefined;
+      lastSwitch.current = change;
       try {
         // The lists name the new household from here on, so every portal key is the new household's and the previous one's
         // entries are unreachable. A list load that started before the switch could still answer with the old name, so it is
@@ -333,15 +338,16 @@ function AuthenticatedPortal() {
         // This runs even if the layout that asked for the switch has gone.
         // A page shows the one language it loaded, so when the new household's member has another, the page loads again in
         // it. Only a choice made here does that, so a load never leads to another. The read may be slow, so by then the page
-        // loads again only if the person has stayed home and nothing is being sent (this switch itself may still count as
-        // pending); otherwise the new language shows from the next page load. A sign-out being sent isn't cut off.
+        // loads again only if the person has stayed home, hasn't signed out or tried to, and no mutation is being sent
+        // (this switch itself may still count as pending); otherwise the new language shows from the next page load. A
+        // send `portalSend` counts only puts the reload off until it ends, when all of that is asked again.
         if (userId && change) {
           const stayedHome = watchHome(router.history);
+          const mayReload = () => stayedHome() && !signOutHolds.current && lastSwitch.current === change && readOpenHousehold(cache, userId) === householdId
+            && !cache.isMutating({ predicate: mutation => mutation.options.mutationKey !== portalSendKey && mutation.state.variables !== householdId });
           void refreshName(cache, userId, change, answer => {
-            if (bootstrapLanguage(answer) === pageLanguage()) return;
-            unlessSignedOut(cache, () => {
-              if (stayedHome() && !cache.isMutating({ predicate: mutation => mutation.state.variables !== householdId })) reloadPage();
-            });
+            if (bootstrapLanguage(answer) === pageLanguage() || !mayReload()) return;
+            afterSends(cache, () => { if (mayReload()) reloadPage(); });
           });
         } else void cache.invalidateQueries({ queryKey: bootstrapKey });
       }
@@ -405,7 +411,7 @@ function AuthenticatedPortal() {
   // A sign-out that fails says so on whichever view asked for it.
   const signOutError = signOut.isError && <Alert variant="error" focusOnReveal className="mb-4">{text('signOutFailed')}</Alert>;
   // A retry or a household choice puts that message away. A sign-out still being sent is left alone, so its failure is told.
-  const clearSignOutError = () => { if (signOut.isError) signOut.reset(); };
+  const clearSignOutError = () => { if (signOut.isError) { signOutHolds.current = false; signOut.reset(); } };
   // The status is mounted with the view, so a sign-out sent from here is announced, and a retry waits for it.
   const failed = (retry: () => void) => <Page className="px-4 py-6 sm:px-6"><ErrorState message={text('failed')} onRetry={() => { clearSignOutError(); retry(); }} retryDisabled={signOut.isPending} /><Button onClick={() => signOut.mutate()} disabled={signOut.isPending}>{text('signOut')}</Button><FailedSignOutStatus ref={failedStatus} pending={signOut.isPending} />{signOutError}</Page>;
   // A loading step keeps the portal layout while a sign-out is being sent or after it failed, so the account menu and its status

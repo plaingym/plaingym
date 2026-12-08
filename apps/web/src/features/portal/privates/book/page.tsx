@@ -19,6 +19,7 @@ import { instantLabel, timeLabel } from '../../../../lib/instant.js';
 import { PortalRecovery } from '../../household/recovery.js';
 import { portalClient, type PortalClient } from '../../schedule/client.js';
 import { MemberPicker, usePortalMembers } from '../../schedule/members.js';
+import { portalSend } from '../../shell/sends.js';
 import { portalPrivateBookingClient, type PortalPrivateBookingClient } from './api.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('privates/portal:' + key, values);
@@ -88,7 +89,8 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
     if (request.current.key !== key) request.current = { key, id: crypto.randomUUID() };
     setSaving(true); setError(''); setBooked(null);
     try {
-      const answer = await client.book(scope, { requestId: request.current.id, memberId, lessonTypeId: type.id, instructorId, startsAt, pay });
+      const answer = await portalSend(cache, () => client.book(scope, { requestId: request.current.id, memberId, lessonTypeId: type.id, instructorId, startsAt, pay }),
+        booked => !!booked.checkoutUrl);
       request.current = { key: '', id: '' };
       void cache.invalidateQueries({ queryKey: [...scope.key, 'privates'] });
       if (answer.checkoutUrl) { setPaying(true); go(answer.checkoutUrl); return; }

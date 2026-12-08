@@ -25,6 +25,7 @@ import { MemberLanguage } from './language.js';
 import { resizeMemberPhoto } from '../../members/api.js';
 import { useDemoSandbox } from '../../demo/notice.js';
 import { ApiError } from '../../../lib/api.js';
+import { portalSend } from '../shell/sends.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/household:' + key, values);
 
@@ -148,7 +149,7 @@ function MemberPhoto({ member, scope, self, pending, start, finish }: {
     if (!start()) return;
     setStatus(null);
     try {
-      await action();
+      await portalSend(cache, action);
       await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
       setStatus(done);
     } catch (error) {

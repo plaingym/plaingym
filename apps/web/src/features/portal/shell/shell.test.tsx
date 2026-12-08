@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
@@ -18,6 +18,8 @@ import { portalNavigation } from './shell.js';
 
 // Keep shell request-order assertions independent of home summaries, covered in home.test.tsx and End-to-end.
 vi.mock('./home.js', () => ({ PortalHome: () => <h1>Welcome to your member portal</h1> }));
+// jsdom has no canvas, so the photo resize answers a fixed JPEG body.
+vi.mock('../../members/api.js', async original => ({ ...await original<typeof import('../../members/api.js')>(), resizeMemberPhoto: async () => 'cGhvdG8=' }));
 vi.mock('../../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
 
 /** Navigation entries a test registers beside the built-in ones. */
@@ -85,8 +87,8 @@ const gate = (): Gate => {
  * With `hold`, every bootstrap load after the first waits for its own gate (in `bootstrapGates`, in order); with `holdHouseholds`,
  * so does every household list load after the first. `release()` settles every gate, now and later.
  */
-function portal(initial: string | null, { path = '/portal', hold = false, holdHouseholds = false, holdCredits = false, holdInvoices = false, app = false, secondLanguage }:
-  { path?: string; hold?: boolean; holdHouseholds?: boolean; holdCredits?: boolean; holdInvoices?: boolean; app?: boolean; secondLanguage?: string } = {}) {
+function portal(initial: string | null, { path = '/portal', hold = false, holdHouseholds = false, holdCredits = false, holdInvoices = false, app = false, secondLanguage, modules = [] }:
+  { path?: string; hold?: boolean; holdHouseholds?: boolean; holdCredits?: boolean; holdInvoices?: boolean; app?: boolean; secondLanguage?: string; modules?: string[] } = {}) {
   vi.stubGlobal('scrollTo', vi.fn());
   let current = initial, released = false;
   const bootstrapGates: Gate[] = [], householdGates: Gate[] = [], creditGates: Gate[] = [], invoiceGates: Gate[] = [];
@@ -130,7 +132,7 @@ function portal(initial: string | null, { path = '/portal', hold = false, holdHo
     // With `secondLanguage`, it answers in that language while the second household is open, and in English otherwise.
     const language = secondLanguage && { language: current === ids.second ? secondLanguage : 'en' };
     if (hold && bootstrapLoads++ > 0 && !released) { const held = gate(); bootstrapGates.push(held); await held.wait; }
-    return { gym: { id: ids.user, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, ...(language || {}), session, login: { password: true, magicLink: false } };
+    return { gym: { id: ids.user, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: modules }, ...(language || {}), session, login: { password: true, magicLink: false } };
   }, signOut: vi.fn(async () => undefined), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
   // The same providers `App` supplies, with the cache in hand so a test can do what garbage collection does. With `app`,
@@ -327,20 +329,120 @@ it('keeps the page when a slow read finds a request being sent', async () => {
   await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
   expect(reloadPage).not.toHaveBeenCalled();
 });
-it.each(['stays home', 'has left home'] as const)('makes up for the reload a sign-out held back once it fails, while the person %s', async where => {
+/** The sends that aren't mutations: the page each starts on, the request that carries it, and what the person does. */
+const sends = {
+  'waiver signature': { page: '/portal/waivers', request: '/api/portal/household/waivers', start: async (user: ReturnType<typeof userEvent.setup>) => {
+    // jsdom has no canvas, so the typed signature is drawn on a stand-in.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ clearRect() {}, fillText() {} } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,c2lnbmVk');
+    await user.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    await user.type(screen.getByLabelText('Parent or guardian\'s full name'), 'Pat Rivera');
+    await user.type(screen.getByLabelText('Relationship to the member'), 'Parent');
+    await user.click(screen.getByLabelText('Use my typed name as my signature'));
+    await user.click(screen.getByLabelText('I have read this text and agree to sign it electronically.'));
+    await user.click(screen.getByRole('button', { name: 'Sign' }));
+  } },
+  photo: { page: '/portal/household', request: `/api/portal/members/${ids.member}/photo`, start: async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.upload(await screen.findByLabelText('Choose a photo for Kim Rivera'), new File(['photo'], 'kim.png', { type: 'image/png' }));
+  } },
+  'private booking': { page: '/portal/privates/book', request: '/api/portal/privates/bookings', start: async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.selectOptions(await screen.findByLabelText('Lesson type'), 'One-to-one (60 minutes)');
+    await user.click(await screen.findByLabelText(/with Ana Coach/));
+    await user.click(screen.getByRole('button', { name: /^Book( and pay)?$/ }));
+  } },
+} as const;
+/**
+ * Starts one of `sends` on its page, holds its request, then switches to the household that answers in Portuguese and
+ * waits for the switch to settle. `answer` settles the request, with `checkoutUrl` for a booking paid online.
+ */
+async function switchWhileSending(what: keyof typeof sends, checkoutUrl?: string) {
+  const f = portal(ids.first, { secondLanguage: 'pt-BR', modules: ['privates'] }), user = userEvent.setup(), held = gate();
+  const instructor = { instructorId: ids.invoice, displayName: 'Ana Coach', amountCents: 8000, currency: 'USD' }, startsAt = '2030-01-02T10:00:00.000Z';
+  const template = { id: ids.invoice, name: 'Participation', kind: 'waiver', version: 1, body: 'Terms', retiredAt: null, createdAt: '2026-11-18T12:00:00Z' };
+  const member = { id: ids.member, firstName: 'Kim', lastName: 'Rivera', email: null, phone: null, sms: { phoneValid: false, phoneE164: null, notices: null, announcements: null },
+    // A child, whom the payer signs for and whose photo they choose.
+    dateOfBirth: '2018-01-01', photoKey: null, status: 'active', emergencyContacts: [], revision: 1, manageable: true };
+  const answered = (data: unknown, list = false) => Response.json({ data, ...(list ? { pagination: { limit: 100, offset: 0, total: (data as unknown[]).length } } : {}), householdId: ids.first });
+  const fallback = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async (path, init) => {
+    if (init?.method === 'POST' && path === sends[what].request) {
+      await held.wait;
+      // The booking's answer is read; the others end with a refusal, which ends a send as well.
+      return checkoutUrl === undefined ? new Response(null, { status: 500 }) : answered({ checkoutUrl, booking: { id: ids.invoice, memberId: ids.member, memberFirstName: 'Kim', memberLastName: 'Rivera',
+        instructorId: ids.invoice, instructorDisplayName: 'Ana Coach', lessonTypeId: ids.invoice, lessonTypeName: 'One-to-one', startsAt, endsAt: '2030-01-02T11:00:00.000Z',
+        status: 'held', payment: 'checkout', amountCents: 8000, currency: 'USD', invoiceId: ids.invoice, holdExpiresAt: startsAt, cutoffAt: startsAt, cancelReturned: null, revision: 1 } });
+    }
+    if (path.startsWith('/api/portal/members?')) return answered([member], true);
+    if (path.startsWith('/api/portal/household/waivers/pending')) return answered([{ memberId: ids.member, template }], true);
+    if (path.startsWith('/api/portal/household/waivers?')) return answered([], true);
+    if (path === '/api/portal/household/waivers/signature-images') return answered({ signatureImageKey: 'gym/signature.png', signatureImageHash: 'a'.repeat(64) });
+    if (path === '/api/portal/schedule/members') return answered([{ id: ids.member, name: 'Kim Rivera' }]);
+    if (path.startsWith('/api/portal/privates/options')) return answered({ memberId: ids.member, pay: [checkoutUrl === undefined ? 'gym' : 'online'],
+      lessonTypes: [{ id: ids.invoice, name: 'One-to-one', description: null, durationMinutes: 60, currency: 'USD', credits: 0, instructors: [{ instructorId: ids.invoice, displayName: 'Ana Coach', amountCents: 8000 }] }] });
+    if (path.startsWith('/api/portal/privates/open-times')) return answered([{ startsAt, instructors: [instructor] }]);
+    return fallback(path, init);
+  });
+  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await act(() => f.router.navigate({ to: sends[what].page }));
+  await sends[what].start(user);
+  await waitFor(() => expect(f.fetcher.mock.calls.some(([path, init]) => path === sends[what].request && init?.method === 'POST')).toBe(true));
+  // A signature's dialog covers the header, so the choice is made on the switcher itself.
+  fireEvent.change(screen.getByLabelText('Household', { selector: 'select' }), { target: { value: ids.second } });
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  await settled();
+  expect(reloadPage).not.toHaveBeenCalled();
+  return { f, user, answer: async () => { await act(async () => held.settle()); await settled(); } };
+}
+it.each(['waiver signature', 'photo', 'private booking'] as const)('loads the page again only once a %s being sent across a household switch has ended', async what => {
+  const { answer } = await switchWhileSending(what);
+  await answer();
+  await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+});
+it.each(['another page', 'another switch', 'a failed sign-out'] as const)('drops a reload that waits for a send once %s comes first', async event => {
+  const { f, user, answer } = await switchWhileSending('photo');
+  if (event === 'another page') await act(() => f.router.navigate({ to: '/portal/schedule' }));
+  if (event === 'another switch') {
+    await user.selectOptions(screen.getByRole('combobox'), ids.first);
+    await waitFor(() => expect(identity()).toBe('Test User · Account holder'));
+  }
+  if (event === 'a failed sign-out') {
+    f.signOut.mockRejectedValue(new Error('offline'));
+    await user.click(await screen.findByRole('button', { name: 'Account' }));
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await screen.findByText(signOutFailed);
+  }
+  await answer();
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it('leaves the page to the Checkout a booking sent across a household switch answers with', async () => {
+  const { answer } = await switchWhileSending('private booking', 'https://checkout.example.test/pay');
+  await answer();
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it.each(['before', 'after'] as const)('keeps the page, and its message, when a sign-out fails %s the slow read answers', async order => {
   const { f, user } = await switchWithSlowRead();
   let fail!: () => void;
   f.signOut.mockImplementation(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }));
   await user.click(await screen.findByRole('button', { name: 'Account' }));
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  if (order === 'before') { await act(async () => fail()); await screen.findByText(signOutFailed); }
   f.release();
   await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
-  expect(reloadPage).not.toHaveBeenCalled();
-  if (where === 'has left home') await act(() => f.router.navigate({ to: '/portal/schedule' }));
-  await act(async () => fail());
+  if (order === 'after') await act(async () => fail());
   await screen.findByText(signOutFailed);
-  if (where === 'stays home') await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
-  else expect(reloadPage).not.toHaveBeenCalled();
+  await settled();
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it('loads the page again for a switch made after a failed sign-out', async () => {
+  const f = portal(ids.first, { secondLanguage: 'pt-BR' }), user = userEvent.setup();
+  f.signOut.mockRejectedValue(new Error('offline'));
+  await screen.findByRole('combobox');
+  await user.click(await screen.findByRole('button', { name: 'Account' }));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByText(signOutFailed);
+  await user.selectOptions(screen.getByRole('combobox'), ids.second);
+  await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+  expect(screen.queryByText(signOutFailed)).toBeNull();
 });
 it('updates the header name when the server opens another household on its own', async () => {
   const f = portal(ids.first);

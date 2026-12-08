@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { restrictedKeyPattern } from '@plaingym/shared/contracts';
-import { useContext, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
@@ -23,6 +23,12 @@ export function StripeStep({ fetcher = fetch, onComplete }: { fetcher?: typeof f
   const [failure, setFailure] = useState<'failed' | 'changed' | 'invalid' | null>(null);
   const queries = useQueryClient();
   const hold = useContext(SetupHoldContext);
+  // The wizard's own reload waits while this step has a request out, a typed key or a failure to show.
+  const keep = hold?.keep, open = busy || restrictedKey !== '' || failure !== null;
+  useEffect(() => {
+    keep?.(open);
+    return () => keep?.(false);
+  }, [keep, open]);
   async function save(choice: 'configure' | 'skip') {
     if (busy) return;
     if (choice === 'configure' && !restrictedKeyPattern.test(restrictedKey)) { setFailure('invalid'); return; }

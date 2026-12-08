@@ -12,7 +12,10 @@ which also cancels their loads in flight. It then reads the lists again, asks fo
 returns to the portal home without waiting for that refetch. When that bootstrap answers in another language than the
 page shows (the new household's member has their own, or the previous one had), the page loads again in it, but only
 while the person has stayed on the portal home since the switch and nothing is being sent: otherwise the new language
-shows from the next page load. While a sign-out is being sent the reload waits, and runs if that sign-out fails. A
+shows from the next page load. Nor does it load again during a sign-out, or over a failed sign-out's message. A waiver
+signature, a member's photo and a private booking aren't mutations, so their pages count them with `portalSend`
+(`sends.ts`): one being sent puts the reload off until it ends, and a booking that goes on to a payment page leaves the
+page to that. A
 household the server opens on its own keeps the page, and its notice, until the next load. Every portal answer names the household the server read it for. An answer, the shell's context or a
 page's, for a household other than the one its key names is never stored (the household lists are read again instead).
 A page shows loading during a recovery it started, with its forms and signatures still mounted. One the shell started leaves the page on screen until the lists answer.

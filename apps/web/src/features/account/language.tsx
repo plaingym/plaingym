@@ -50,20 +50,33 @@ export function defaultLanguageLabel(gymLanguage: string, fallback?: string | nu
   return fallback ? text('gymDefaultFromForm', { language: languageName(fallback) }) : text('gymDefault', { language: languageName(gymLanguage) });
 }
 
+/** The value of the option for the choice the browser keeps; no language tag has a space. */
+const keptValue = 'this browser';
+/** A pack's name without its region, so it fits a phone's menu beside a few more words; in full if another pack shares it. */
+function shortLanguageName(tag: string) {
+  const name = languageName(tag), short = name.split(' (')[0]!;
+  return languagePacks.filter(pack => pack.name.split(' (')[0] === short).length > 1 ? name : short;
+}
+
 /**
  * The language choices: the gym's default, naming its language (null, so the person follows the gym if it changes), then
  * `LanguageOptions`. A visitor's switcher leaves the gym's default out: a visitor has nothing saved to clear. `fallback`
- * is the language notices use while none is saved (a member's lead's), named by the default option.
+ * is the language notices use while none is saved (a member's lead's), named by the default option. `kept` adds an option
+ * for the choice the browser keeps, shown as the current one while `chosen`; choosing it changes nothing.
  */
-export function LanguageSelect({ label, value, onChange, disabled = false, hint, gymDefault = true, fallback }: {
+export function LanguageSelect({ label, value, onChange, disabled = false, hint, gymDefault = true, fallback, kept }: {
   label: string; value: string | null; onChange(language: string | null): void; disabled?: boolean; hint?: ReactNode; gymDefault?: boolean; fallback?: string | null;
+  kept?: { language: string; chosen: boolean } | undefined;
 }) {
   const id = useId(), hintId = useId(), { gymLanguage } = useGymLanguage();
   return <div className="min-w-0 space-y-2">
     <Label htmlFor={id}>{label}</Label>
-    <Select id={id} value={value ?? ''} disabled={disabled} aria-describedby={hint ? hintId : undefined}
-      onChange={event => onChange(event.target.value || null)}>
+    {/* With the kept option, less padding, so its whole text shows in a phone's menu in the widest fonts. */}
+    <Select id={id} value={kept?.chosen ? keptValue : value ?? ''} disabled={disabled} aria-describedby={hint ? hintId : undefined}
+      className={kept ? 'px-1.5' : undefined}
+      onChange={event => { if (event.target.value !== keptValue) onChange(event.target.value || null); }}>
       {gymDefault && <option value="">{defaultLanguageLabel(gymLanguage, fallback)}</option>}
+      {kept && <option value={keptValue}>{text('thisBrowser', { language: shortLanguageName(kept.language) })}</option>}
       <LanguageOptions stored={value} />
     </Select>
     {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}
@@ -145,18 +158,21 @@ export function openInAnsweredLanguage(answered: string | undefined, destination
 }
 
 /**
- * An account menu's choice of one's own language: `saved`, or with none the choice the browser keeps, so the gym's
- * default can be chosen over it. It reads the bootstrap, so render it only once there is a saved value to show.
+ * An account menu's choice of one's own language: `saved`, or with none the choice the browser keeps, as an option of its
+ * own, so that language can be saved from the plain one and the gym's default chosen over it. It reads the bootstrap, so
+ * render it only once there is a saved value to show.
  */
 export function OwnLanguageMenu({ saved, save, hint, fallback = null }: {
   saved: string | null; hint?: ReactNode; fallback?: string | null;
   save: Pick<UseMutationResult<unknown, Error, string | null>, 'isPending' | 'isSuccess' | 'isError' | 'variables' | 'mutate'>;
 }) {
-  const kept = useKeptLanguage();
-  const busy = save.isPending || save.isSuccess, current = saved ?? kept;
+  const answered = useKeptLanguage(), kept = saved === null ? answered : null;
+  const busy = save.isPending || save.isSuccess;
   return <MenuLanguage>
-    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : current} disabled={busy} hint={hint}
-      fallback={fallback} onChange={language => { if (language !== current) save.mutate(language); }} />
+    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : saved} disabled={busy} hint={hint}
+      kept={kept ? { language: kept, chosen: !busy } : undefined} fallback={fallback}
+      // Over a kept choice, even the gym's default is a change: saving it drops that choice.
+      onChange={language => { if (kept || language !== saved) save.mutate(language); }} />
     <LanguageSaveStatus pending={busy} failed={save.isError} />
   </MenuLanguage>;
 }

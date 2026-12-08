@@ -45,9 +45,11 @@ browser, the page forgets the choice and shows the gym's language, or a listed `
 gym's switcher is on. An open wizard that has to reload for this waits while a save runs, while it shows a saved step's
 confirmation, an unconfirmed backup key, the sign-in form's "check your inbox" note or the finished screen, and, once it
 has shown an error (such as that setup changed in another window), until a later save works, even if the error has gone
-as the owner corrects a field.
+as the owner corrects a field. The Stripe step sends its own requests, so it reports through `SetupHoldContext`'s `keep`
+when one is out, a key is typed or a failure shows; the reload waits for that too, and the wizard never gets the key.
 An account menu's language select (`OwnLanguageMenu`) shows the choice the browser keeps for someone with no language
-saved (the bootstrap answers in another language than the gym's), so the gym's default can be chosen.
+saved (the bootstrap answers in another language than the gym's) as its own current option, marked "this browser", so
+the same language can be saved from the plain option and the gym's default chosen over it.
 The sign-in page's switcher (`VisitorLanguageChoice signIn`, `src/features/account/language.tsx`) marks its choice in a
 `lang_choice` cookie, so the server saves only that choice for a member with no language saved. A password sign-in
 stays in the page, so when the signed-in bootstrap answers in another language (the login's saved one),
