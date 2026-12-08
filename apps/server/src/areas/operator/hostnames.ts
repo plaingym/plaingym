@@ -24,7 +24,8 @@ export interface OperatorHostnameService {
   add(gymId: string, hostname: string): Promise<OperatorHostname>;
   /**
    * Fetches the check token back through `https://<hostname>`; only a match verifies the hostname. A failed check
-   * leaves no token served; one overtaken by another change answers that conflict, with no `reason`.
+   * leaves no token served; one overtaken by another change answers that conflict, with no `reason`. A hostname the gym
+   * already holds as verified is answered unchanged, with no check.
    */
   verify(gymId: string, hostname: string): Promise<OperatorHostname>;
   /** Removes a `custom` hostname, never the `default` one or the gym's last verified one. */
@@ -47,15 +48,14 @@ function normalized(hostname: string): string {
   return value;
 }
 /**
- * What `add` and `verify` take: a domain name with a dot, never an IP address. Normalizing already refuses an IPv6
- * address and writes every spelling of an IPv4 one as four dotted numbers. `remove` takes any hostname a gym holds.
+ * What a new gym, `add` and a check by `verify` take: a normalized hostname that is a domain name with a dot, never an
+ * IP address. Normalizing already refuses an IPv6 address and writes every spelling of an IPv4 one as four dotted
+ * numbers. `remove`, and `verify` of an already verified hostname, take any hostname a gym holds.
  */
-function domainName(hostname: string): string {
-  const value = normalized(hostname);
-  if (isIP(value) || !value.includes('.')) {
+export function assertDomainName(hostname: string): void {
+  if (isIP(hostname) || !hostname.includes('.')) {
     throw new AppError('invalid_request', 'A hostname must be a domain name with a dot, not an IP address.');
   }
-  return value;
 }
 /** Locks the gym's row, so one gym's hostname changes run one at a time; a missing gym is 404, a deleting one 409. */
 async function lockGym(tx: Transaction, gymId: string): Promise<void> {
@@ -117,7 +117,8 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
 
   return {
     async add(gymId, input) {
-      const hostname = domainName(input);
+      const hostname = normalized(input);
+      assertDomainName(hostname);
       const row = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
         const existing = await ownRow(tx, gymId, hostname);
@@ -133,13 +134,14 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
     },
 
     async verify(gymId, input) {
-      const hostname = domainName(input), token = randomBytes(32).toString('base64url');
+      const hostname = normalized(input), token = randomBytes(32).toString('base64url');
       // First commit a new token, which the check route serves for this hostname while it is unverified.
       const pending = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
         const row = await ownRow(tx, gymId, hostname);
+        if (row?.verifiedAt) return row;
+        assertDomainName(hostname);
         if (!row) throw notFound();
-        if (row.verifiedAt) return row;
         await tx.update(gymDomains).set({ verificationToken: token }).where(eq(gymDomains.id, row.id));
         return undefined;
       });

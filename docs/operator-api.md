@@ -81,7 +81,9 @@ give the same result:
 * `slug`: lower-case letters and digits, words joined by single hyphens; it names
   the gym for a retry (below).
 * `hostname`: the gym's first hostname, served at `https://<hostname>`. It is stored
-  in lower case without a port, as the app reads a request's `Host`.
+  in lower case without a port, as the app reads a request's `Host`. It must be a
+  domain name with a dot: a new gym with an IP address, or a name such as
+  `localhost`, answers 400 and creates nothing.
 * `ownerEmail`: the first owner, who gets an emailed sign-in link to
   `https://<hostname>` through the install's SMTP.
 * `timezone`: `UTC` or a region such as `America/Vancouver`; `currency`: a
@@ -96,15 +98,18 @@ and `auth.owner_provisioned` for its first owner. `gyms create` writes the same.
 * **A retry is safe.** The gym is saved before the owner is set up and emailed. If
   that fails (the answer is an error), send the identical request again: it finds
   the gym by its slug, answers 201 with the same `gymId`, and sends the link,
-  without making a second login or owner.
+  without making a second login or owner. If the owner was already made and only the
+  email failed, the retry grants no role; it only sends the link.
 * Once a create has finished (the owner was set up and the link sent), the
   identical request answers 409 `conflict` with `details.reason` `already_created`
   and the gym's ID in `details.gymId` (for a caller whose 201 answer was lost).
-  It makes nobody an owner and sends nothing, so a delayed or repeated request
-  can't hand the gym back to an owner its staff removed. `gyms create` prints that
-  the gym was already created and exits 1. A gym created by an earlier version has
-  no record of its finished create: its first identical request resumes as above,
-  once, and the ones after it answer 409.
+  So does the retry of a create whose email failed, when the owner it made no longer
+  has a role in the gym. Either way it makes nobody an owner and sends nothing, so a
+  delayed or repeated request can't hand the gym back to an owner its staff removed.
+  `gyms create` prints that the gym was already created and exits 1. A gym created
+  by an earlier version has no record that its link was sent: its first identical
+  request is handled like a retry after a failed email, and once that has sent the
+  link, the ones after it answer 409.
 * A hostname another gym holds answers 409 `conflict` with `details.reason`
   `hostname_taken` and creates nothing.
 * A slug that exists with any other detail than its gym has now (name, hostname,
@@ -130,9 +135,10 @@ port, and converts an international name to its ASCII form, as it does a request
 `Host`. A hostname that isn't valid answers 400, an unknown gym, or a hostname the
 gym doesn't hold, 404, and a gym being deleted 409. Add and verify also answer 400
 for an IP address, IPv4 or IPv6 however it is written, and for a name with no dot,
-such as `localhost`; remove still takes one the gym holds from before. Each change
-writes the gym's audit row with the `operator` actor (`gym.hostname_added`,
-`gym.hostname_verified`, `gym.hostname_removed`).
+such as `localhost`; remove still takes one the gym holds from before, and verify
+answers one the gym already holds as verified unchanged. Each change writes the gym's
+audit row with the `operator` actor (`gym.hostname_added`, `gym.hostname_verified`,
+`gym.hostname_removed`).
 
 | Action | Request | `gym-app` |
 | :--- | :--- | :--- |

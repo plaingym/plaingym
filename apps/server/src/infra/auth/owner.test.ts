@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { authUser, authAccount, staffRoles, auditEvents, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- One test reads backend PIDs to verify an owner step waits for the gym's row.
+import { eq, sql } from 'drizzle-orm';
+import { authUser, authAccount, staffRoles, auditEvents, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { isInTransaction } from '@plaingym/shared/transaction';
@@ -11,6 +12,7 @@ import { initializeDatabase, closeDatabase } from '@plaingym/db/client';
 import { captureSmtp } from '../email/test-smtp.js';
 import { TestClock } from '../../core/clock.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
+import { ownerProvisionedAction, provisionedOwners } from '../../core/tenancy-bootstrap.js';
 import { createAccountService } from './accounts.js';
 import { createAuthService } from './service.js';
 import { authConfig } from './config.js';
@@ -68,6 +70,51 @@ it('concurrently provisions one owner per gym without sharing another gym role',
   expect(await database.forGym(otherGym, (tx) => tx.select().from(staffRoles))).toEqual([]);
   const audits = await database.forGym(gymId, (tx) => tx.select().from(auditEvents));
   expect(audits.filter((event) => event.action === 'auth.owner_provisioned')).toHaveLength(1);
+});
+
+it('grants an existing login once when an overlapping repeat waits until after the owner was removed', async () => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const login = await factory('authUser', gymId), send = vi.fn(async () => {});
+  const provision = createOwnerService({ accounts, clock, sendMagicLink: send });
+  const input = { gymId, email: login.email, name: 'Owner', origin: 'https://overlap.example.test' };
+  // The holder stands for the first owner step and the removal after it: it has the gym's row, and commits the record
+  // that the owner was made with no role left.
+  const locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();
+  const holder = database.forGym(gymId, async (tx) => {
+    // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
+    const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+    expect(await provisionedOwners(tx, gymId)).toEqual([]);
+    locked.resolve(pid);
+    await release.promise;
+    await writeAudit(tx, { gymId, actorKind: 'system', action: ownerProvisionedAction, targetType: 'user', targetId: login.id, occurredAt: clock.now() });
+  });
+  holder.catch(locked.reject);
+  const pid = await locked.promise;
+  const repeat = provision(input).catch((error: unknown) => error);
+  try {
+    // From the gym pool: the waiting repeat may hold the only system connection.
+    await expect.poll(() => database.forGym(gymId, async (tx) =>
+      // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+      (await tx.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`))[0]!.n),
+    { timeout: 5000 }).toBe(1);
+  } finally { release.resolve(); await holder; }
+  expect(await repeat).toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
+  expect(await database.forGym(gymId, (tx) => tx.select().from(staffRoles))).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('makes no login or owner for the old address when the owner changed their sign-in email before a retry', async () => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const send = vi.fn(async () => {}).mockRejectedValueOnce(new Error('SMTP unavailable'));
+  const provision = createOwnerService({ accounts, clock, sendMagicLink: send });
+  const input = { gymId, email: 'before-move@example.test', name: 'Owner', origin: 'https://moved.example.test' };
+  await expect(provision(input)).rejects.toThrow('SMTP unavailable');
+  const owner = (await accounts.findUserByEmail(input.email))!;
+  await database.system.db.update(authUser).set({ email: 'after-move@example.test' }).where(eq(authUser.id, owner.id));
+  await expect(provision(input)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['already_created'], gymId: [gymId] } });
+  expect(await accounts.findUserByEmail(input.email)).toBeNull();
+  expect(await database.forGym(gymId, (tx) => tx.select().from(staffRoles))).toMatchObject([{ userId: owner.id, role: 'owner' }]);
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it('does not replace an existing staff role and rolls back new identities if the owner write fails', async () => {

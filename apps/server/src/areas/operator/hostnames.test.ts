@@ -278,18 +278,27 @@ describe('IP addresses and single-label names', () => {
     expect(await gymRows(database, a.id)).toEqual(before);
   });
 
-  it('are refused by verify with 400, fetching nothing, and one stored earlier can still be removed', async () => {
+  it('are refused by verify with 400, fetching nothing, unless already verified, and one stored earlier can still be removed', async () => {
     // Gym B holds them, so the removals leave gym A's audit rows to the removal tests below.
+    const verifiedAt = new Date('2026-11-01T00:00:00Z');
     await database.forSystem((tx) => tx.insert(gymDomains).values([
-      { gymId: b.id, hostname: '10.0.0.9', kind: 'custom', verifiedAt: new Date() },
+      { gymId: b.id, hostname: '10.0.0.9', kind: 'custom', verifiedAt },
       { gymId: b.id, hostname: 'intranet', kind: 'custom' },
     ]));
     const api = operatorTestApi(database, { fetch: throughInstall }), before = await gymRows(database, b.id);
     fetches.length = 0;
-    for (const hostname of ['10.0.0.9', 'intranet']) {
+    // One the gym holds unverified, and ones it doesn't hold.
+    for (const hostname of ['intranet', '10.0.0.10', 'localhost']) {
       expect((await send(api, 'POST', hostnamePath(b, hostname, true))).status, hostname).toBe(400);
       expect(await run(['verify', b.id, hostname]), hostname).toMatchObject({ code: 1, out: [] });
     }
+    // Another gym's verified one is no different from one nobody holds.
+    expect((await send(api, 'POST', hostnamePath(a, '10.0.0.9', true))).status).toBe(400);
+    const unchanged = { hostname: '10.0.0.9', kind: 'custom', verifiedAt: verifiedAt.toISOString() };
+    const verified = await send(api, 'POST', hostnamePath(b, '10.0.0.9', true));
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toEqual({ data: unchanged });
+    expect(await run(['verify', b.id, '10.0.0.9'])).toEqual({ code: 0, out: [JSON.stringify(unchanged)], err: [] });
     expect(fetches).toEqual([]);
     expect(await gymRows(database, b.id)).toEqual(before);
     expect((await send(api, 'DELETE', hostnamePath(b, '10.0.0.9'))).status).toBe(200);

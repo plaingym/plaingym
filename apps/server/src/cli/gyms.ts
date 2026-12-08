@@ -7,6 +7,7 @@ import { normalizeHostname, tenancyMode, type TenancyMode } from '../core/tenanc
 import { finishGymBootstrap, reserveGym } from '../core/tenancy-bootstrap.js';
 import { parseEncryptionKey } from '../core/secrets.js';
 import { createDefaultOwnerService, type ProvisionOwner, type OwnerBootstrapResult } from '../areas/staff/auth.owner.js';
+import { assertDomainName } from '../areas/operator/hostnames.js';
 import type { Command, CommandIO } from './index.js';
 import { subcommands as hostnameSubcommands } from './gyms-hostnames.js';
 import { subcommands as statusSubcommands } from './gyms-status.js';
@@ -17,8 +18,10 @@ const demoRefusal = () => new AppError('forbidden', 'Create demo gyms through th
 /**
  * Creates a gym and its first owner's sign-in, for `gyms create` and the operator API alike: an operator action either
  * way, so its `gym.created`, `auth.user_created` and `auth.owner_provisioned` audit rows name the `operator` actor. An
- * identical repeat resumes a create whose owner step or email failed; once both succeeded, it answers a conflict and
- * grants and sends nothing. `demo` defaults to `DEMO_MODE`, which refuses.
+ * identical repeat resumes a create whose owner step or email failed. Once the owner was made it only sends the link;
+ * once the link went out too, or when that person has no role there any more, it answers a conflict and grants and sends
+ * nothing. A new gym's hostname is a domain name with a dot, never an IP address. `demo` defaults to `DEMO_MODE`, which
+ * refuses.
  */
 export function createGymService(options: { mode?: TenancyMode; demo?: boolean; system?: typeof forSystem; clock?: Clock; key: Buffer;
   provisionOwner: ProvisionOwner }) {
@@ -36,7 +39,7 @@ export function createGymService(options: { mode?: TenancyMode; demo?: boolean; 
     if (!money.success) throw new AppError('invalid_request', 'Use a three-letter currency code such as CAD for the currency');
     const timezone = zone.data, currency = money.data;
     const gymId = await reserveGym({ ...input, name: input.name.trim(), hostname, ownerEmail: email, timezone, currency },
-      { system, clock, key: options.key, actor: { kind: 'operator' } });
+      { system, clock, key: options.key, actor: { kind: 'operator' }, checkHostname: assertDomainName });
     // The reservation commits before identity/owner creation. Identical retries resume it until the owner step and its
     // email succeed; account and owner writes share a second transaction, and the finished mark a third.
     const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname, actor: { kind: 'operator' } });

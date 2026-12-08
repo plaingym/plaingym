@@ -7,6 +7,7 @@ import { isInTransaction } from '@plaingym/shared/transaction';
 import { createGymService, createGymsCommand } from './gyms.js';
 import { decryptSecret, parseEncryptionKey } from '../core/secrets.js';
 import { TestClock } from '../core/clock.js';
+import { reserveGym } from '../core/tenancy-bootstrap.js';
 const database = useTestDatabase(), key = parseEncryptionKey('ab'.repeat(32)), clock = new TestClock('2026-10-22Z');
 const input = { slug: 'test-gym', hostname: 'TEST.example.test:443', ownerEmail: 'OWNER@Example.test', name: 'Test Gym', timezone: 'America/Vancouver', currency: 'CAD' };
 it('commits one audited gym and domain before owner provisioning, including concurrent retries', async () => {
@@ -49,6 +50,17 @@ it('refuses a hostname another gym holds as a conflict, leaving no gym row and t
   expect(provisionOwner).not.toHaveBeenCalled();
   expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, 'clash')))).toHaveLength(0);
   expect(await holderRows()).toEqual(before);
+});
+it.each(['10.0.0.5', 'localhost'])('reserves %s for a single-gym setup, and a multi-gym create still finishes a gym reserved with it', async (hostname) => {
+  const provisionOwner = vi.fn(async () => ({ userId: 'owner', delivery: 'email' as const }));
+  const held = { ...input, slug: 'held-' + hostname.replaceAll('.', '-'), hostname, ownerEmail: 'owner@example.test' };
+  // Setup's reservation, and an earlier release's create, take any hostname.
+  const gymId = await reserveGym(held, { system: database.forSystem, key, clock });
+  const create = createGymService({ mode: 'multi', system: database.forSystem, key, clock, provisionOwner });
+  expect(await create(held)).toMatchObject({ gymId });
+  await expect(create({ ...held, slug: held.slug + '-new' })).rejects.toMatchObject({ code: 'invalid_request' });
+  expect(await database.forSystem((tx) => tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.slug, held.slug + '-new')))).toHaveLength(0);
+  expect(provisionOwner).toHaveBeenCalledTimes(1);
 });
 it('refuses in a demo install before reserving anything', async () => {
   const provisionOwner = vi.fn();

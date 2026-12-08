@@ -4,6 +4,7 @@ import { auditActor, staffRoles, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { clock as defaultClock } from '../../core/clock.js';
+import { alreadyCreated, ownerProvisionedAction, provisionedOwners } from '../../core/tenancy-bootstrap.js';
 import { createAccountService, type AccountService, type ProvisionAccount, type ProvisionActor } from '../../infra/auth/accounts.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { createAuthService } from '../../infra/auth/service.js';
@@ -26,7 +27,10 @@ export interface OwnerBootstrap {
 export interface OwnerBootstrapResult { userId: string; delivery: 'email' | 'password'; }
 export type ProvisionOwner = (input: OwnerBootstrap) => Promise<OwnerBootstrapResult>;
 
-/** Shared by gym creation and setup. A delivery failure leaves a retryable owner. */
+/**
+ * Shared by gym creation and setup. A delivery failure leaves a retryable owner: once an emailed owner was made, a retry
+ * grants nothing. It sends the link while that person has a role in the gym, else answers `already_created`.
+ */
 export function createOwnerService(options: {
   accounts: Pick<AccountService, 'provisionUser' | 'createPasswordUser'>;
   sendMagicLink(input: OwnerBootstrap): Promise<void>;
@@ -43,13 +47,21 @@ export function createOwnerService(options: {
       if (!created) {
         const [existing] = await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId));
         if (existing?.role !== 'owner') throw new AppError('conflict', 'Account already has a different staff role');
-      } else await writeAudit(tx, { gymId: input.gymId, ...auditActor(actor), action: 'auth.owner_provisioned', targetType: 'user', targetId: userId, occurredAt: clock.now() });
+      } else await writeAudit(tx, { gymId: input.gymId, ...auditActor(actor), action: ownerProvisionedAction, targetType: 'user', targetId: userId, occurredAt: clock.now() });
+    };
+    const grantOnce: ProvisionAccount = async (tx, userId) => {
+      const owners = await provisionedOwners(tx, input.gymId);
+      if (!owners.length) return grant(tx, userId);
+      const [role] = await tx.select({ id: staffRoles.id }).from(staffRoles).where(eq(staffRoles.userId, userId));
+      // The owner may have changed their sign-in email since: whoever has the old address now isn't them. Throwing also
+      // takes back a login this retry made for it.
+      if (!role || !owners.includes(userId)) throw alreadyCreated(input.gymId);
     };
     if (input.password !== undefined) {
       const user = await options.accounts.createPasswordUser(input.gymId, email, input.name, input.password, clock, grant);
       return { userId: user.userId, delivery: 'password' };
     }
-    const user = await options.accounts.provisionUser(input.gymId, email, input.name, clock, grant, actor);
+    const user = await options.accounts.provisionUser(input.gymId, email, input.name, clock, grantOnce, actor);
     await options.sendMagicLink({ ...input, email });
     return { userId: user.id, delivery: 'email' };
   };

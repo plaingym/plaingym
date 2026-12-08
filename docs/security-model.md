@@ -1335,9 +1335,15 @@ A multi-gym install's operator runs its gyms through the operator API under
   hostnames (its own context), and one held by another gym is a 409. The default
   hostname and a gym's last verified one can't be removed. The fetched body never
   appears in an answer or a log. The operator chooses the hostname the install
-  fetches; add and verify refuse an IP address and a name with no dot, though a
+  fetches; creating a gym, add and verify refuse an IP address and a name with no
+  dot (verify answers one already verified unchanged and fetches nothing), though a
   domain name can still point at any address, the install's own network included.
   The fetch carries no credentials and returns only a failure reason.
+* **Repeating a create never hands a gym back.** The transaction that makes a gym's
+  first owner records it in the audit log, which the app can't change. A repeat of
+  the create reads that record under a lock on the gym's row and grants no role
+  after it. Until the create is marked finished, which follows a sent link, a repeat
+  sends the sign-in link again, and only while that person has a role in the gym.
 
 ## Demo mode
 

@@ -84,8 +84,10 @@ makes with the `gymDomains` factory sets `verifiedAt`. `createOperatorHostnameSe
 changes a gym's rows in its own context (`scope`), which sees only that gym's
 hostnames, so a hostname another gym holds shows up only as the unique constraint's
 conflict (409). Each change locks the gym's row first, so one gym's changes run one at
-a time. `add` and `verify` take only a domain name with a dot, never an IP address;
-`remove` takes any hostname the gym holds. Verify runs in three steps: store a new
+a time. `add` and `verify` take only a domain name with a dot, never an IP address
+(`assertDomainName`, which `createGymService` also runs on a new gym's hostname);
+`remove` takes any hostname the gym holds, and `verify` answers any the gym already
+holds as verified unchanged. Verify runs in three steps: store a new
 random token and commit; fetch it back through
 `https://<hostname>/.well-known/plaingym-hostname` with `fetch`, outside every
 transaction (no redirect, 10 s, 1 KB); then, in a new transaction, set `verified_at`

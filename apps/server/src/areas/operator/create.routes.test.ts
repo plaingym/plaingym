@@ -105,6 +105,63 @@ describe('POST /api/operator/gyms', () => {
     expect((await post(details('resend'), { createGym: createFlaky })).status).toBe(409);
   });
 
+  /** A create whose owner was made and whose sign-in link then failed. */
+  async function failedSend(label: string) {
+    const provision = createOwnerService({ accounts: createAccountService(config, () => database.system.db), clock,
+      sendMagicLink: async () => { throw new AppError('unavailable', 'Owner email delivery requires SMTP'); } });
+    const failing = createGymService({ mode: 'multi', demo: false, system: database.forSystem, clock, key, provisionOwner: provision });
+    expect((await post(details(label), { createGym: failing })).status).toBe(503);
+    const gymId = (await gymsWithSlug(`created-${label}`))[0]!.id;
+    const roles = () => database.forGym(gymId, (tx) => tx.select({ userId: staffRoles.userId, role: staffRoles.role }).from(staffRoles));
+    const [owner] = await roles();
+    expect(owner).toMatchObject({ role: 'owner' });
+    return { gymId, userId: owner!.userId, roles };
+  }
+
+  it('grants and sends nothing on the retry of a failed send once the owner was removed, through the API and the command', async () => {
+    const { gymId, userId, roles } = await failedSend('removed');
+    await database.forGym(gymId, (tx) => tx.delete(staffRoles).where(eq(staffRoles.userId, userId)));
+    const before = await gymRows(database, gymId), sentBefore = links.length;
+    const retry = await post(details('removed'));
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['already_created'], gymId: [gymId] } } });
+    const input = details('removed'), stderr: string[] = [];
+    expect(await createGymsCommand(createGym).run(['create', input.slug, input.hostname, input.ownerEmail, input.name, input.timezone, input.currency],
+      { stdout: () => {}, stderr: (line) => stderr.push(line) })).toBe(1);
+    expect(stderr).toEqual(['This gym was already created and its first owner set up; nothing was granted or sent']);
+    expect(await roles()).toEqual([]);
+    expect(links).toHaveLength(sentBefore);
+    expect(await gymRows(database, gymId)).toEqual(before);
+  });
+
+  it('only sends the link on the retry when the owner has another role by then', async () => {
+    const { gymId, userId, roles } = await failedSend('demoted');
+    await database.forGym(gymId, (tx) => tx.update(staffRoles).set({ role: 'coach' }).where(eq(staffRoles.userId, userId)));
+    expect((await post(details('demoted'))).status).toBe(201);
+    expect(await roles()).toEqual([{ userId, role: 'coach' }]);
+    expect(links.filter((link) => link.email === 'owner-demoted@example.test')).toHaveLength(1);
+  });
+
+  it.each(['10.0.0.5', 'localhost'])('refuses %s as a new gym\'s hostname, through the API and the command, leaving no gym', async (hostname) => {
+    const input = { ...details('address'), hostname }, sentBefore = links.length;
+    const args = ['create', input.slug, hostname, input.ownerEmail, input.name, input.timezone, input.currency];
+    const run = async (create: typeof createGym) => {
+      const stderr: string[] = [];
+      expect(await createGymsCommand(create).run(args, { stdout: () => {}, stderr: (line) => stderr.push(line) })).toBe(1);
+      return stderr;
+    };
+    const response = await post(input);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: expect.stringContaining('domain name') } });
+    expect(await run(createGym)).toEqual(['A hostname must be a domain name with a dot, not an IP address.']);
+    // A single-gym install creates its gym in setup, so there the create is refused as for any other hostname.
+    const single = createGymService({ mode: 'single', demo: false, system: database.forSystem, clock, key, provisionOwner });
+    expect((await post(input, { createGym: single })).status).toBe(403);
+    expect(await run(single)).toEqual(['Gym creation requires TENANCY=multi']);
+    expect(await gymsWithSlug(input.slug)).toEqual([]);
+    expect(links).toHaveLength(sentBefore);
+  });
+
   it('answers 409 for a hostname gym B holds, creates no gym and leaves B as it was', async () => {
     const before = await gymRows(database, b.id), sentBefore = links.length;
     const response = await post({ ...details('clash'), hostname: b.hostname.toUpperCase() });
