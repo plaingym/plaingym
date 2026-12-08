@@ -439,7 +439,8 @@ export function createMembersService(options: MembersOptions = {}) {
           ...(typeof billing?.customerId === 'string' && billing.customerId ? { customerId: billing.customerId } : {}) },
           { ...queued, idempotencyKey: `detach:${card.id}`, runAt: new Date(now.getTime() + 60_000) }, transaction);
         // A held invoice's stored Checkout stays payable at Stripe until it is expired, after commit; the job reads the invoice again.
-        for (const release of releases) await cleanup.jobs.enqueue(releaseErasedCheckoutJob, release,
+        // The payload's erasure time bounds how long a failing job waits before it uses its attempts.
+        for (const release of releases) await cleanup.jobs.enqueue(releaseErasedCheckoutJob, { ...release, erasedAt: now.toISOString() },
           { ...queued, idempotencyKey: `release-checkout:${erasure.id}:${release.invoiceId}` }, transaction);
         const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
         await queueReleasedFiles(transaction, cleanup, files, `release:${id}`, now);

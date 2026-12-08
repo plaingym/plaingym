@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, invoices, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
-import { FakeJobs } from '../../infra/jobs/index.js';
+import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createPaymentService } from '../billing/payments.js';
@@ -64,7 +64,7 @@ describe('the Checkout a last-member erasure leaves on a held invoice', () => {
     expect(queued).toHaveLength(1);
     const [erasure] = await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
       .where(and(eq(auditEvents.action, 'household.anonymized'), eq(auditEvents.targetId, f.home.id))));
-    expect(queued[0]!.payload).toEqual({ invoiceId: f.invoice.id, sessionId: session.id });
+    expect(queued[0]!.payload).toEqual({ invoiceId: f.invoice.id, sessionId: session.id, erasedAt: '2026-10-25T12:00:00.000Z' });
     expect(queued[0]!.options).toMatchObject({ idempotencyKey: `release-checkout:${erasure!.id}:${f.invoice.id}`, maxAttempts: 12 });
     expect(await sessionStatus(f, session.id)).toMatchObject({ value: { object: { status: 'open' } } });
 
@@ -105,8 +105,112 @@ describe('the Checkout a last-member erasure leaves on a held invoice', () => {
     const f = await fixture(), ctx = { jobId: 'release', gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock };
     await expect(handler(createErasureJobs({}))({ invoiceId: f.invoice.id, sessionId: 'cs_x' }, ctx)).rejects.toThrow('not configured');
     const spy = vi.fn(async () => undefined), configured = handler(createErasureJobs({ releaseCheckout: spy }));
-    for (const payload of [{ invoiceId: 'x', sessionId: 'cs_x' }, { invoiceId: f.invoice.id }, {}])
+    for (const payload of [{ invoiceId: 'x', sessionId: 'cs_x' }, { invoiceId: f.invoice.id }, {},
+      { invoiceId: f.invoice.id, sessionId: 'cs_x', erasedAt: 'yesterday' }])
       await expect(configured(payload, ctx)).rejects.toThrow();
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+const minute = 60_000, hour = 60 * minute;
+
+/** The real queue running only the release job, so its delays and attempts are the ones an install gets. */
+function releaseQueue(f: Fixture) {
+  const queue = new PostgresJobs({ database: db, clock: f.clock });
+  const jobs = createErasureJobs({ releaseCheckout: (gymId, invoiceId, sessionId) =>
+    f.service.releaseStoredCheckout({ gymId, actor: { kind: 'system' } }, invoiceId, sessionId) });
+  const attempts: number[] = [], release = handler(jobs);
+  queue.handle(releaseErasedCheckoutJob, (payload, ctx) => { attempts.push(f.clock.now().getTime()); return release(payload, ctx); });
+  /** Moves the clock on `step` by `step`, running whatever has come due. */
+  const pass = async (duration: number, step: number) => {
+    for (const end = f.clock.now().getTime() + duration; f.clock.now().getTime() < end;) {
+      f.clock.advance(step);
+      while (await queue.runNext());
+    }
+  };
+  return { queue, attempts, pass };
+}
+async function eraseInto(f: Fixture, queue: PostgresJobs) {
+  await createMembersService({ scope: db.forGym, clock: f.clock }).eraseMember({ gymId: f.gymId, actor: { kind: 'system' } }, f.member.id,
+    { revision: 1 }, { jobs: queue, timezone: 'UTC' });
+  const [erasure] = await db.forGym(f.gymId, tx => tx.select().from(auditEvents)
+    .where(and(eq(auditEvents.action, 'household.anonymized'), eq(auditEvents.targetId, f.home.id))));
+  return `release-checkout:${erasure!.id}:${f.invoice.id}`;
+}
+const unfinished = (f: Fixture, queue: PostgresJobs, key: string) => queue.unfinishedJobs(releaseErasedCheckoutJob, [key], { gymId: f.gymId });
+const failed = (f: Fixture, queue: PostgresJobs, key: string) => queue.failedJobs(releaseErasedCheckoutJob, [key], { gymId: f.gymId });
+/** As the Stripe adapter answers in an outage or with a refused key: the expiry is uncertain and the read throws. */
+function outage(f: Fixture) {
+  const spies = [vi.spyOn(f.provider, 'expireCheckout').mockResolvedValue({ status: 'uncertain' }),
+    vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValue(new Error('Stripe is unavailable'))];
+  return () => spies.forEach(spy => spy.mockRestore());
+}
+
+describe('a release that fails', () => {
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => undefined); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('closes the session within an hour of a three-hour outage ending', async () => {
+    const f = await fixture(), session = await stored(f), { queue, attempts, pass } = releaseQueue(f);
+    const key = await eraseInto(f, queue), erasedAt = f.clock.now().getTime();
+    const recover = outage(f);
+    await pass(3 * hour, minute);
+    expect(await unfinished(f, queue, key)).toEqual([key]);
+    // Still trying after 12 attempts alone would have run out (about 34 minutes), never more than an hour apart.
+    expect(attempts.at(-1)! - erasedAt).toBeGreaterThan(hour);
+    const gaps = attempts.map((at, index) => at - (attempts[index - 1] ?? erasedAt));
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(hour + minute);
+    expect((await invoiceRow(f)).checkoutSessionId).toBe(session.id);
+
+    recover();
+    await pass(hour, minute);
+    expect(await unfinished(f, queue, key)).toEqual([]);
+    expect(await failed(f, queue, key)).toEqual([]);
+    expect(await sessionStatus(f, session.id)).toMatchObject({ value: { object: { status: 'expired' } } });
+    expect(await invoiceRow(f)).toMatchObject({ status: 'open', needsReview: true, checkoutSessionId: null });
+  });
+
+  it('keeps trying for 24 hours after the erasure, then fails', async () => {
+    const f = await fixture(), session = await stored(f), { queue, attempts, pass } = releaseQueue(f);
+    const key = await eraseInto(f, queue), erasedAt = f.clock.now().getTime();
+    outage(f);
+    await pass(24 * hour - 10 * minute, 10 * minute);
+    expect(await unfinished(f, queue, key)).toEqual([key]);
+    expect(await failed(f, queue, key)).toEqual([]);
+    const before = attempts.length;
+
+    // Past the window the job's 12 attempts count; the steps outlast the longest backoff between them.
+    await pass(12 * hour, 40 * minute);
+    expect(await failed(f, queue, key)).toHaveLength(1);
+    expect(attempts.slice(before).filter(at => at - erasedAt >= 24 * hour)).toHaveLength(12);
+    expect((await invoiceRow(f)).checkoutSessionId).toBe(session.id);
+  });
+
+  it('never treats a session paid during the outage as closed', async () => {
+    const f = await fixture(), session = await stored(f), { queue, pass } = releaseQueue(f);
+    const key = await eraseInto(f, queue);
+    const recover = outage(f);
+    await pass(hour, minute);
+    f.provider.completeCheckout(session.id);
+    recover();
+    await pass(2 * hour, 10 * minute);
+    expect(await unfinished(f, queue, key)).toEqual([key]);
+    expect(await invoiceRow(f)).toMatchObject({ status: 'open', needsReview: true, checkoutSessionId: session.id });
+
+    await pass(36 * hour, 40 * minute);
+    expect(await failed(f, queue, key)).toHaveLength(1);
+    expect(await invoiceRow(f)).toMatchObject({ status: 'open', needsReview: true, checkoutSessionId: session.id });
+  });
+
+  it('runs a payload without an erasure time, and counts its failures from the first', async () => {
+    const f = await fixture(), session = await stored(f);
+    await erase(f);
+    const old = { invoiceId: f.invoice.id, sessionId: session.id };
+    const recover = outage(f);
+    await expect(run(f, old)).rejects.toThrow('Stripe is unavailable');
+    recover();
+    await run(f, old);
+    expect(await sessionStatus(f, session.id)).toMatchObject({ value: { object: { status: 'expired' } } });
+    expect((await invoiceRow(f)).checkoutSessionId).toBeNull();
   });
 });

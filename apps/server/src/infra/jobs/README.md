@@ -183,7 +183,10 @@ exact job name. Internal orchestration uses it to retain polling progress while
 a failed demo seed's tenant reservation is being replaced; gym jobs are excluded.
 A handler that throws `JobDeferred` is deferred like a job its policy defers (below):
 the job stays pending, keeps its key and uses no attempt. Use it only for work that
-waits for an owner's action, such as cleanup owed to a disconnected Stripe account.
+waits for an owner's action, such as cleanup owed to a disconnected Stripe account, or
+to outlast a provider outage until a fixed time, as the release of an erased household's
+Checkout does: log each error, since a deferred job never counts as failed, and after
+that time throw it so the attempts count.
 The optional `eligibleGym` policy is checked immediately before a gym handler.
 A false or `skip` result acknowledges the queued job without calling its handler.
 `defer` returns the job to pending with its attempt count unchanged; `true` runs

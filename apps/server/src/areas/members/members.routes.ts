@@ -12,7 +12,7 @@ import { createMembersService, releaseErasedCheckoutJob, type MembersService } f
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
-import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
+import { JobDeferred, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
 import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
@@ -67,7 +67,10 @@ export { redactCustomerJob, releaseErasedFilesJob };
  * payloads named it.
  */
 const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional(), marker: c.idSchema.optional() });
-const releaseCheckoutPayload = z.object({ invoiceId: c.idSchema, sessionId: z.string().min(1) });
+/** `erasedAt` is absent on a job queued before payloads carried it: that job only has its attempts. */
+const releaseCheckoutPayload = z.object({ invoiceId: c.idSchema, sessionId: z.string().min(1), erasedAt: c.instantSchema.optional() });
+/** A Checkout session is payable for a day at most, so a failed release waits this long after the erasure before it uses attempts. */
+const releaseCheckoutWindowMs = 24 * 60 * 60_000;
 /** StripePayments' refusal for a customer or method with no gym tag (a deleted customer is not untagged): a people CSV linked it untagged, and the detach job adopts it. */
 const untaggedRefusal = (error: unknown) =>
   [error, (error as { cause?: unknown } | null)?.cause].some(value => value instanceof PaymentObjectUntagged);
@@ -82,8 +85,9 @@ export function configureMembers(options: ErasureOptions & PromotionNoticeOption
 /**
  * The erasure's retries: redaction of an erased household's provider customer (the payload carries the ID the erasure
  * cleared) and the release of the erased member's files (the payload carries their keys). Card detaches use the billing
- * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service. While
- * Stripe is disconnected, the jobs that write to the customer wait for a key.
+ * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service; a
+ * failed expiry is tried again at least hourly for a day after the erasure. While Stripe is disconnected, the jobs that
+ * write to the customer wait for a key.
  */
 export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
   caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, supplied?.scope)): readonly JobRegistration[] {
@@ -106,10 +110,16 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
     await releaseErasedFiles(payload, ctx.gymId, uploadsFor);
   } },
   { id: releaseErasedCheckoutJob, async handler(payload, ctx) {
-    const { invoiceId, sessionId } = releaseCheckoutPayload.parse(payload);
+    const { invoiceId, sessionId, erasedAt } = releaseCheckoutPayload.parse(payload);
     const release = (supplied ?? configured)?.releaseCheckout;
     if (!release) throw new Error('Checkout release is not configured');
-    await release(ctx.gymId, invoiceId, sessionId);
+    try { await release(ctx.gymId, invoiceId, sessionId); }
+    catch (error) {
+      if (!erasedAt || ctx.clock.now().getTime() - Date.parse(erasedAt) >= releaseCheckoutWindowMs) throw error;
+      // A deferred job records no failure of its own, so log the error to keep a lasting one visible.
+      logError('members.erasure.release_checkout_deferred', { gymId: ctx.gymId, invoiceId }, error);
+      throw new JobDeferred('The erased household\'s Checkout is not released yet', { cause: error });
+    }
   } },
   // Customers erased before the redaction covered every field are queued once each (a marker audit keeps a rerun quiet), then
   // the same check keeps every later erasure's redaction from being lost with an exhausted job. It needs no start-up wiring.

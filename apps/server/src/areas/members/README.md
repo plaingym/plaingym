@@ -311,7 +311,14 @@ For each held invoice that stores a Checkout session it queues
 `release-checkout:<household erasure audit ID>:<invoice ID>`, 12 attempts, no
 delay), which expires that session at Stripe and clears it from the invoice as
 recording a cash payment does, unless by then the invoice stores another session
-or can't be paid; the invoice stays held.
+or can't be paid; the invoice stays held. A release that fails (Stripe is
+unreachable or refuses the key) is tried again after a growing delay of at most an
+hour, using no attempts, for 24 hours after the erasure (the payload's
+`erasedAt`), logged each time as `members.erasure.release_checkout_deferred`.
+From then on a failure counts as an attempt, so the job ends up failed. A session
+that was paid is never cleared this way: with the household's customer link gone
+the payment isn't recorded, so the job keeps failing. A job queued without
+`erasedAt` uses its attempts from the first failure.
 `eraseMember` takes the job queue and the gym's
 timezone as a required argument and inserts every cleanup job in the erasure
 transaction, so the erasure and its jobs commit or roll back together:
